@@ -20,7 +20,8 @@ import type {
   StageObjectKind,
   TextStyle,
   TextTemplate,
-  Theme
+  Theme,
+  ThemeTextSlot
 } from './types'
 import { segmentKind } from './types'
 import { CLOUD_TRANSCRIPTION_LIVE } from './cloud'
@@ -98,6 +99,10 @@ export const makeId = (): string =>
  * slide made without a theme wore it — 3,220 imported ProPresenter songs among
  * them, which in ProPresenter have no background at all. A theme, when an item
  * has one, still gives its slides their background.
+ *
+ * Its text box is called Text, the name every theme's main box has
+ * (shared/text-slots.ts): it used to be named after its own first line, so no
+ * two slides' boxes shared a name a theme could style them by.
  */
 export const textSlide = (text: string, over: Partial<Slide> = {}): Slide => ({
   id: makeId(),
@@ -108,7 +113,7 @@ export const textSlide = (text: string, over: Partial<Slide> = {}): Slide => ({
     {
       id: makeId(),
       kind: 'text',
-      name: text.split('\n')[0]?.slice(0, 40) || 'Text',
+      name: 'Text',
       rect: { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 },
       rotation: 0,
       opacity: 1,
@@ -185,6 +190,10 @@ const themeShape = (id: string, name: string, rect: Rect, fill: string): ShapeLa
  * A theme's layers are stamped above the slide's own, so a bar meant to sit
  * behind the words is the text box's background, never a layer; the layers
  * here only ever sit beside the words.
+ *
+ * Each has a Title box beside its words (shared/text-slots.ts): a slide's
+ * text box named Title, or named as one ("points-title", "Title 1"), takes
+ * it, and one with no title is left as it was.
  */
 export const builtInThemes = (): Theme[] => {
   const now = Date.now()
@@ -193,7 +202,7 @@ export const builtInThemes = (): Theme[] => {
     bg: Background,
     sample: string,
     style: Partial<TextStyle> = {},
-    over: Partial<Pick<Theme, 'textRect' | 'layers'>> = {}
+    over: Partial<Pick<Theme, 'textRect' | 'layers' | 'textSlots'>> = {}
   ): Theme => ({
     id: `theme-${name.toLowerCase().replace(/\s+/g, '-')}`,
     name,
@@ -207,6 +216,9 @@ export const builtInThemes = (): Theme[] => {
     updatedAt: now,
     ...over
   })
+  const title = (theme: string, sample: string, rect: Rect, style: Partial<TextStyle>): ThemeTextSlot[] => [
+    { id: `theme-${theme}-title`, name: 'Title', style: defaultTextStyle({ autofit: 'shrink', ...style }), rect, sampleText: sample }
+  ]
   return [
     /*
      * Clean: the words and nothing else.
@@ -215,12 +227,26 @@ export const builtInThemes = (): Theme[] => {
      * centred, with a soft shadow that keeps them legible over a bright
      * picture. No placement either: the words stay where each slide has them.
      */
-    mk('Clean', noFill(), 'Amazing grace, how sweet the sound\nThat saved a wretch like me', {
-      fontWeight: 700,
-      lineHeight: 1.15,
-      letterSpacing: -0.01,
-      shadow: { x: 0, y: 4, blur: 28, color: 'rgba(0,0,0,.65)' }
-    }),
+    mk(
+      'Clean',
+      noFill(),
+      'Amazing grace, how sweet the sound\nThat saved a wretch like me',
+      {
+        fontWeight: 700,
+        lineHeight: 1.15,
+        letterSpacing: -0.01,
+        shadow: { x: 0, y: 4, blur: 28, color: 'rgba(0,0,0,.65)' }
+      },
+      {
+        textSlots: title('clean', 'Amazing Grace', { x: 96, y: 48, w: 1728, h: 120 }, {
+          fontSize: 64,
+          fontWeight: 700,
+          letterSpacing: 0.02,
+          textTransform: 'uppercase',
+          shadow: { x: 0, y: 4, blur: 28, color: 'rgba(0,0,0,.65)' }
+        })
+      }
+    ),
 
     /*
      * Lower third: the words in a dark bar near the bottom, over video.
@@ -244,7 +270,16 @@ export const builtInThemes = (): Theme[] => {
       },
       {
         textRect: { x: 96, y: 684, w: 1728, h: 348 },
-        layers: [themeShape('lower-third-edge', 'Accent', { x: 96, y: 684, w: 12, h: 348 }, '#f5b942')]
+        layers: [themeShape('lower-third-edge', 'Accent', { x: 96, y: 684, w: 12, h: 348 }, '#f5b942')],
+        // Just above the bar, in its accent's gold.
+        textSlots: title('lower-third', 'It Is Well', { x: 96, y: 596, w: 1728, h: 80 }, {
+          fontFamily: 'Inter',
+          fontSize: 44,
+          fontWeight: 700,
+          align: 'left',
+          color: '#f5b942',
+          shadow: { x: 0, y: 2, blur: 12, color: 'rgba(0,0,0,.6)' }
+        })
       }
     ),
 
@@ -270,7 +305,18 @@ export const builtInThemes = (): Theme[] => {
       },
       {
         textRect: { x: 150, y: 290, w: 1620, h: 660 },
-        layers: [themeShape('bold-bar', 'Accent', { x: 154, y: 220, w: 200, h: 18 }, '#ff4f2e')]
+        layers: [themeShape('bold-bar', 'Accent', { x: 154, y: 220, w: 200, h: 18 }, '#ff4f2e')],
+        // Above the red bar, in its red.
+        textSlots: title('bold', 'Holy, Holy, Holy', { x: 150, y: 96, w: 1620, h: 110 }, {
+          fontFamily: 'Anton',
+          fontWeight: 400,
+          fontSize: 64,
+          align: 'left',
+          verticalAlign: 'bottom',
+          letterSpacing: 0.02,
+          textTransform: 'uppercase',
+          color: '#ff4f2e'
+        })
       }
     ),
 
@@ -295,7 +341,16 @@ export const builtInThemes = (): Theme[] => {
         layers: [
           themeShape('serif-rule-top', 'Rule', { x: 900, y: 172, w: 120, h: 3 }, 'rgba(242,232,213,.55)'),
           themeShape('serif-rule-bottom', 'Rule', { x: 900, y: 905, w: 120, h: 3 }, 'rgba(242,232,213,.55)')
-        ]
+        ],
+        // Above the top rule, small, spaced capitals.
+        textSlots: title('serif', 'Be Thou My Vision', { x: 240, y: 70, w: 1440, h: 84 }, {
+          fontFamily: 'Playfair Display',
+          fontWeight: 500,
+          fontSize: 40,
+          color: 'rgba(242,232,213,.8)',
+          letterSpacing: 0.18,
+          textTransform: 'uppercase'
+        })
       }
     ),
 
@@ -317,7 +372,17 @@ export const builtInThemes = (): Theme[] => {
         boxOpacity: 100
       },
       // Wide enough that a line of a hymn stays one line, and tall enough for four, at full size.
-      { textRect: { x: 210, y: 320, w: 1500, h: 440 } }
+      {
+        textRect: { x: 210, y: 320, w: 1500, h: 440 },
+        // On a smaller card of its own, just above the words.
+        textSlots: title('boxed', 'Doxology', { x: 210, y: 200, w: 1500, h: 100 }, {
+          fontFamily: 'Inter',
+          fontSize: 48,
+          fontWeight: 700,
+          color: '#ffffff',
+          shadow: { x: 0, y: 3, blur: 18, color: 'rgba(0,0,0,.55)' }
+        })
+      }
     ),
 
     /*
@@ -335,7 +400,16 @@ export const builtInThemes = (): Theme[] => {
         lineHeight: 1.08,
         letterSpacing: -0.02
       },
-      { textRect: { x: 140, y: 140, w: 1640, h: 800 } }
+      {
+        textRect: { x: 140, y: 140, w: 1640, h: 800 },
+        textSlots: title('gradient', 'Joyful, Joyful', { x: 140, y: 36, w: 1640, h: 96 }, {
+          fontWeight: 800,
+          fontSize: 52,
+          color: '#1d0a12',
+          letterSpacing: 0.04,
+          textTransform: 'uppercase'
+        })
+      }
     )
   ]
 }

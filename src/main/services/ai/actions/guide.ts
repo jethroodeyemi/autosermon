@@ -25,7 +25,12 @@ export const LAYER_GUIDE =
   'shape: {shape (rectangle|rounded|circle|ellipse|triangle|star|arrow), fill (CSS), stroke? ({width, color} or null), radius?}; ' +
   'timer: {format (ms|hms), showSessionName?, hideWhenInactive?, onEnd (zero|hide), onOverrun (color|blink), style?} — shows the app’s timer; ' +
   'icon: {glyph (one character or emoji), color}; html: {html, css}. ' +
-  'A ticker is usually a shape layer as the bar with a text layer over it with scroll: true. Layers are listed back to front.'
+  'A ticker is usually a shape layer as the bar with a text layer over it with scroll: true. Layers are listed back to front. ' +
+  'A text box’s name is what a slide theme styles it by: name the words Text, a heading Title, then Subtitle or Reference.'
+
+export const THEME_GUIDE =
+  'A slide theme styles each text box of a slide by name: its main box, Text (textStyle, textRect and the text fields), and its named textBoxes (Title, Subtitle, Reference, or a church’s own names). ' +
+  'A slide’s box takes the theme box of the same name (case and dashes ignored), else one whose name says it is the same kind ("points-title" is a Title), else Text.'
 
 export const BACKGROUND_GUIDE =
   'A background: a CSS colour ("#0b1d3a"), a CSS gradient ("linear-gradient(…)"), "none" (see-through: the media layer or black shows), ' +
@@ -56,6 +61,7 @@ export const guidesFor = (name: string, domain: string): string[] => {
   if (/theme|slide|prop|item|layout/.test(name)) out.push(BACKGROUND_GUIDE)
   if (/add_slides|create_item/.test(name)) out.push(SLIDE_GUIDE)
   if (/slide_action/.test(name)) out.push(SLIDE_ACTION_GUIDE)
+  if (/^(create|update)_theme$/.test(name)) out.push(THEME_GUIDE)
   if (/stage_object|create_stage_layout/.test(name)) out.push(STAGE_OBJECT_GUIDE)
   return out
 }

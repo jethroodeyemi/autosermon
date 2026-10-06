@@ -1064,6 +1064,15 @@ export const systemActions: ActionSpec[] = [
     args: object({ view: opt(oneOf(['grid', 'list'], 'Grid or list.')), thumbnailWidth: opt(int('Thumbnail width in pixels.', { minimum: 80, maximum: 600 })) })
   },
   {
+    name: 'show_rail_tab',
+    domain: 'ui',
+    summary: 'Show Props, Messages, Stage or Timer in the right column of the Presentation and Bible screens.',
+    risk: 'read',
+    runs: 'renderer',
+    store: ['setRailTab', 'setScreen'],
+    args: object({ tab: oneOf(['props', 'messages', 'stage', 'timer'], 'Which tab.') })
+  },
+  {
     name: 'set_bible_tab',
     domain: 'ui',
     summary: 'Switch the Bible screen between its chapter browser and the chat search.',

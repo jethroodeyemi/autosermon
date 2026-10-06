@@ -330,7 +330,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await rig.pane.getByLabel('Layer opacity').fill('50')
   await rig.type(rig.field('Rotation'), '10')
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
-  await page().locator('select[title="Entrance for Sample text"]').selectOption('rise')
+  await page().locator('select[title="Entrance for Text"]').selectOption('rise')
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
   await expect(unsaved()).toBeVisible()
   await page().locator('button[title^="Save ("]').click()
@@ -364,7 +364,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await rig.pane.getByLabel('Layer opacity').fill('100')
   await rig.type(rig.field('Rotation'), '0')
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
-  await page().locator('select[title="Entrance for Sample text"]').selectOption('none')
+  await page().locator('select[title="Entrance for Text"]').selectOption('none')
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
   await page().locator('button[title^="Save ("]').click()
   await expect(unsaved()).toHaveCount(0)
@@ -373,6 +373,116 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   expect(plain).toMatchObject({ textOpacity: 1, textRotation: 0 })
   await rig.closeEditor()
 })
+
+/* ------------------------------------------------- text boxes by name */
+
+const PTS = `${P}-pts`
+const PTS_TEXT_RECT = { x: 100, y: 400, w: 1720, h: 500 }
+
+test('a theme’s named text boxes: added, renamed, saved, and taken by slides’ boxes of that name or kind', async () => {
+  const now = Date.now()
+  await invoke(page(), 'library:saveTheme', {
+    ...seedTheme(),
+    id: PTS,
+    name: `${P} Points`,
+    textRect: PTS_TEXT_RECT,
+    textStyle: defaultTextStyle({ fontSize: 70, color: '#ffffff' }),
+    createdAt: now,
+    updatedAt: now
+  })
+  await rig.closeEditor()
+  await rig.store('refreshLibrary')
+  await rig.store('openThemeEditor', PTS)
+  const main = row(`theme:${PTS}:text`)
+  await expect(main).toContainText('Text')
+  const boxes = page().locator(`[data-editor-layer^="theme:${PTS}:slot:"]`)
+  await expect(boxes).toHaveCount(0)
+
+  // The Text box tool adds one of the theme's boxes: Title first.
+  await page().locator('button[title="Text box"]').click()
+  await expect(boxes).toHaveCount(1)
+  await expect(boxes.first()).toContainText('Title')
+  // Shown and unlocked always, as the main box is.
+  await expect(boxes.first().getByRole('button', { name: 'Hide Title', exact: true })).toBeDisabled()
+  await rig.tab('Layer')
+  await expect(rig.pane.getByLabel('Styles slides’ text of this name')).toBeChecked()
+  await rig.type(rig.field('Y'), '30')
+  await rig.type(rig.field('Height'), '120')
+  await rig.tab('Text')
+  await rig.type(rig.field('Font size'), '44')
+
+  // Renamed to the church's own name; a name another box has is refused.
+  const rename = async (to: string): Promise<void> => {
+    await boxes.first().locator('button[class*="layerMain"]').click({ button: 'right' })
+    await menuItem('Rename').click()
+    const dialog = page().getByRole('dialog', { name: 'Rename layer' })
+    await dialog.getByLabel('Layer name').fill(to)
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await rename('points-title')
+  await expect(boxes.first()).toContainText('points-title')
+  await rename('TEXT')
+  await expect(page().getByText('This theme already has a text box called “Text”.')).toBeVisible()
+  await expect(boxes.first()).toContainText('points-title')
+
+  await page().locator('button[title^="Save ("]').click()
+  await expect(unsaved()).toHaveCount(0)
+  const saved = await savedTheme2(PTS)
+  expect(saved.textSlots).toHaveLength(1)
+  expect(saved.textSlots![0]).toMatchObject({ name: 'points-title', rect: { y: 30, h: 120 } })
+  expect(saved.textSlots![0].style.fontSize).toBe(44)
+  expect(saved.layers.filter((l) => l.kind === 'text')).toHaveLength(0)
+
+  // An item named the ProPresenter way, and one whose title box is named another way.
+  const ITEM = `${P}-pts-item`
+  const textBox = (id: string, name: string, text: string): TextLayer =>
+    ({ ...textLayer(id, text, { fontSize: 20 }), name, rect: { x: 10, y: 10, w: 300, h: 100 } }) as TextLayer
+  await rig.closeEditor()
+  await rig.putItem(ITEM, `${P} Testimony`, [
+    slideOf(`${P}-pts-0`, [textBox(`${P}-pt`, 'points-text', 'Grace'), textBox(`${P}-ph`, 'points-title', 'Testimony 1 of 5')]),
+    slideOf(`${P}-pts-1`, [textBox(`${P}-t1`, 'Title 1', 'Point two'), textBox(`${P}-c1`, 'Content Placeholder 2', 'Mercy')])
+  ])
+  await rig.store('applyTheme', ITEM, PTS)
+  await expect.poll(async () => (await rig.saved(ITEM)).themeId).toBe(PTS)
+  const slides = (await rig.saved(ITEM)).slides
+  const layerOf = (i: number, id: string): TextLayer => slides[i].layers.find((l) => l.id === id) as TextLayer
+  // By name: the title takes the theme's title box, its size and its place; the words take Text.
+  expect(layerOf(0, `${P}-ph`).style.fontSize).toBe(44)
+  expect(layerOf(0, `${P}-ph`).rect).toMatchObject({ y: 30, h: 120 })
+  expect(layerOf(0, `${P}-pt`).style.fontSize).toBe(70)
+  expect(layerOf(0, `${P}-pt`).rect).toEqual(PTS_TEXT_RECT)
+  // By kind: "Title 1" is a title, "Content Placeholder 2" the words.
+  expect(layerOf(1, `${P}-t1`).style.fontSize).toBe(44)
+  expect(layerOf(1, `${P}-c1`).rect).toEqual(PTS_TEXT_RECT)
+  // Their own words stay.
+  expect(layerOf(0, `${P}-ph`).text).toBe('Testimony 1 of 5')
+
+  // Unticked, the box is words shown on every slide; ticked again, one of the theme's boxes.
+  await rig.store('openThemeEditor', PTS)
+  await boxes.first().locator('button[class*="layerMain"]').click()
+  await rig.tab('Layer')
+  const asBox = rig.pane.getByLabel('Styles slides’ text of this name')
+  await asBox.uncheck()
+  await expect(boxes).toHaveCount(0)
+  await page().locator('button[title^="Save ("]').click()
+  await expect(unsaved()).toHaveCount(0)
+  const fixed = await savedTheme2(PTS)
+  expect(fixed.textSlots).toBeUndefined()
+  expect(fixed.layers.filter((l) => l.kind === 'text').map((l) => l.name)).toEqual(['points-title'])
+  await rig.pane.getByLabel('Styles slides’ text of this name').check()
+  await expect(boxes).toHaveCount(1)
+  await page().locator('button[title^="Save ("]').click()
+  await expect(unsaved()).toHaveCount(0)
+  expect((await savedTheme2(PTS)).textSlots?.map((s) => s.name)).toEqual(['points-title'])
+  await rig.closeEditor()
+})
+
+const savedTheme2 = async (id: string): Promise<Theme> => {
+  const t = (await rig.snapshot()).themes.find((x) => x.id === id)
+  if (!t) throw new Error(`theme ${id} is not in the library`)
+  return t
+}
 
 /* ------------------------------------------------- recovered changes */
 

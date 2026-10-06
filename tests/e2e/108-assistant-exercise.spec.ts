@@ -209,6 +209,15 @@ test.describe('the window and its editors', () => {
     expect(await ui<boolean>('quickTimerOpen')).toBe(true)
     await close()
 
+    // The right column's Timer tab, from another screen: the column's screen opens with it.
+    await d.exercise('open_screen', { screen: 'timer' })
+    await d.exercise('show_rail_tab', { tab: 'timer' })
+    expect(await ui<string>('railTab')).toBe('timer')
+    expect(await ui<string>('screen')).toBe('service')
+    await expect(h.page.locator('[data-rail-pane="timer"] [data-rail-timer]')).toBeVisible()
+    await d.exercise('show_rail_tab', { tab: 'props' })
+    expect(await ui<string>('railTab')).toBe('props')
+
     await d.exercise('open_window', { window: 'recovered_changes' })
     expect(await ui<boolean>('draftRecoveryOpen')).toBe(true)
     await expect(h.page.getByRole('dialog', { name: 'Recovered changes' })).toContainText('No unsaved changes were kept.')

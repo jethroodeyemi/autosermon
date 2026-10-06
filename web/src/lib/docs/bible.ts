@@ -95,7 +95,7 @@ export const BIBLE: DocGroup = {
       sections: [
         {
           h: 'Layout',
-          p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media dock below them, and the Program preview with the Props, Messages and Stage tabs on the right.',
+          p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media dock below them, and the Program preview with the Props, Messages, Stage and Timer tabs on the right.',
           list: [
             'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list, and Scripture theme opens the scripture theme editor.',
             'Settings → Features → Bible hides the whole screen if your church does not use it.'

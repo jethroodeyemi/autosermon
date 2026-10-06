@@ -32,6 +32,7 @@ import {
   textSlide,
   timerSlide
 } from '@shared/defaults'
+import { TEXT_NAMES, freeName } from '@shared/text-slots'
 import type {
   ImportResult,
   LibraryLooks,
@@ -209,12 +210,14 @@ const COLLECTION_VERSION = 1
  * that no longer ship (RETIRED_IN). Props and message themes at 2 are given
  * the samples added since (PROPS_ADDED_IN, MESSAGE_THEMES_ADDED_IN). Stage
  * layouts start at 1, named so the first change to them has a number to move
- * on from.
+ * on from. Themes at 4 give the built-ins the Title box they now ship with,
+ * and items at 3 give their text boxes the names a theme matches them by
+ * (NAMED_IN, shared/text-slots.ts).
  */
 const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = {
-  themes: 3,
+  themes: 4,
   layouts: 4,
-  items: 2,
+  items: 3,
   stageLayouts: 1,
   props: 2,
   messageThemes: 2
@@ -226,6 +229,35 @@ const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = {
  * (retired-builtins.ts).
  */
 const RETIRED_IN = { themes: 3, layouts: 4 } as const
+
+/**
+ * The versions that named text boxes for themes to find (shared/text-slots.ts):
+ * built-in themes given their Title box, and items' boxes the names Text,
+ * Text 2… in place of their first line, which is what they were called.
+ */
+const NAMED_IN = { themes: 4, items: 3 } as const
+
+/** The name a text box was given when it was made: its first line (defaults.ts textSlide, before 1.0.2). */
+const firstLineName = (text: string): string => text.split('\n')[0]?.slice(0, 40) ?? ''
+
+/**
+ * A slide's text boxes named as a theme finds them: each still called by its
+ * own first line, as every made box was, becomes Text, Text 2… A name anybody
+ * chose is left alone; so is a box whose words changed after it was named.
+ */
+export const nameTextBoxes = (slide: Slide): Slide | null => {
+  const taken = slide.layers.filter((l) => !(l.kind === 'text' && l.name && l.name === firstLineName(l.text))).map((l) => l.name)
+  let changed = false
+  const layers = slide.layers.map((l) => {
+    if (l.kind !== 'text' || !l.name || l.name !== firstLineName(l.text)) return l
+    const name = freeName(TEXT_NAMES.text, taken)
+    taken.push(name)
+    if (name === l.name) return l
+    changed = true
+    return { ...l, name }
+  })
+  return changed ? { ...slide, layers } : null
+}
 
 /** The blue gradient every slide made without a theme wore until 1.0.2 (defaults.ts textSlide). */
 const OLD_SLIDE_FILL: Background = gradientBg(PRESET_BACKGROUNDS[0])
@@ -1152,7 +1184,7 @@ class LibraryStore {
      * import made, and only on slides still exactly that gradient — one a
      * church gave a background of its own keeps it.
      */
-    if (items.version < versionOf('items')) {
+    if (items.version < 2) {
       let cleared = 0
       this.items = this.items.map((item) => {
         if (!item.tags.some((tag) => tag.startsWith('propresenter:'))) return item
@@ -1168,6 +1200,38 @@ class LibraryStore {
       this.markDirty('items')
       if (cleared > 0) log.info(`library: ${cleared} imported ProPresenter slide(s) given no fill`)
     }
+    /*
+     * Text boxes named for themes to find: each still called by its first
+     * line becomes Text, Text 2…, so a theme's boxes style the songs and
+     * slides already in the library without anybody renaming them one by one.
+     */
+    if (items.version < NAMED_IN.items && !items.missing) {
+      let named = 0
+      this.items = this.items.map((item) => {
+        let changed = false
+        const slides = item.slides.map((slide) => {
+          const next = nameTextBoxes(slide)
+          if (!next) return slide
+          changed = true
+          named += 1
+          return next
+        })
+        return changed ? { ...item, slides } : item
+      })
+      this.markDirty('items')
+      if (named > 0) log.info(`library: text boxes on ${named} slide(s) named for themes`)
+    }
+
+    /* The built-in themes' Title box, on a library written before they had one; one a church gave boxes of its own keeps them. */
+    if (themes.version < NAMED_IN.themes && !themes.missing) {
+      const shipped = new Map(builtInThemes().map((t) => [t.id, t]))
+      this.themes = this.themes.map((theme) => {
+        const slots = shipped.get(theme.id)?.textSlots
+        return slots && !theme.textSlots?.length ? { ...theme, textSlots: slots } : theme
+      })
+      this.markDirty('themes')
+    }
+
     const seedSchedule = schedules.missing && this.schedules.length === 0
     if (seedSchedule) {
       this.schedules = [sampleSchedule()]

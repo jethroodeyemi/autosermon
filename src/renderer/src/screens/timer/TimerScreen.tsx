@@ -26,6 +26,7 @@ import {
   useToast
 } from '@/components/ui'
 import { minutes, pad, relativeDate, timerDisplay } from '@/lib/format'
+import { useLiveRemaining } from '@/lib/timerLive'
 import { ScheduleTable } from './ScheduleTable'
 import { ScheduleReview } from './ScheduleReview'
 import { SessionDialog } from './SessionDialog'
@@ -62,26 +63,6 @@ const imageName = (path: string): string => {
   const file = path.split(/[\\/]/).pop() ?? ''
   const words = file.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
   return words || 'Imported schedule'
-}
-
-/** Interpolates the main-process countdown so the stage clock ticks smoothly. */
-function useLiveRemaining(remaining: number, running: boolean, allowOverrun: boolean): number {
-  const [, bump] = useState(0)
-  const base = useRef({ remaining, at: Date.now() })
-
-  useEffect(() => {
-    base.current = { remaining, at: Date.now() }
-  }, [remaining, running])
-
-  useEffect(() => {
-    if (!running) return
-    const id = window.setInterval(() => bump((n) => (n + 1) % 1000), 250)
-    return () => window.clearInterval(id)
-  }, [running])
-
-  if (!running) return remaining
-  const live = base.current.remaining - Math.floor((Date.now() - base.current.at) / 1000)
-  return allowOverrun ? live : Math.max(0, live)
 }
 
 /**

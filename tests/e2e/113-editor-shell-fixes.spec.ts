@@ -880,7 +880,7 @@ test.describe('the theme editor keeps only what a theme can store', () => {
 
     // The words are always shown, and cannot be renamed, hidden or deleted from the menu.
     const sample = row(scope, SAMPLE)
-    await expect(sample.getByRole('button', { name: 'Hide Sample text' })).toBeDisabled()
+    await expect(sample.getByRole('button', { name: 'Hide Text', exact: true })).toBeDisabled()
     await expect(row(scope, `${P}-t-box`).getByRole('button', { name: `Hide ${P} Theme box` }), 'the control for an ordinary layer is off too').toBeEnabled()
     await contextMenu(sample)
     await expect(menuItem('Rename')).toBeDisabled()

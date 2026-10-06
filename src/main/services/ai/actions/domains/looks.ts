@@ -6,8 +6,9 @@
  */
 import { CANVAS, defaultTextStyle, makeId, stageTextStyle } from '@shared/defaults'
 import { themedItem } from '@shared/theming'
+import { MAIN_SLOT, normalName } from '@shared/text-slots'
 import { STAGE_OBJECT_KINDS, newStageObject } from '@shared/stage'
-import type { DisplayLayout, LayoutRegion, LayoutRegionKind, StageLayout, StageObject, StageObjectKind, Theme } from '@shared/types'
+import type { DisplayLayout, LayoutRegion, LayoutRegionKind, StageLayout, StageObject, StageObjectKind, Theme, ThemeTextSlot } from '@shared/types'
 import { coerceLayout, coerceStageLayout, coerceTheme } from '../../../formats'
 import { buildBackground, buildLayer, mergeStyle, placeRect } from '../build'
 import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
@@ -44,7 +45,63 @@ const THEME_FIELDS = {
   textOpacity: opt(nullable(num('The words’ opacity, 0 to 1; null leaves each slide’s own.'))),
   textRotation: opt(nullable(num('The words’ turn in degrees, clockwise; null leaves each slide’s own.'))),
   textEntrance: opt(nullable(oneOf(['fade', 'rise', 'zoom', 'none'], 'How the words come on as a slide appears; none or null leaves each slide’s own.'))),
+  textBoxes: opt(
+    list(
+      anyObject(
+        'A named text box: {name, textStyle?, rect? or position + size?, opacity?, rotation?, entrance?, sampleText?}. A slide’s text box of that name, or one whose name says it is the same kind (title, subtitle, reference), takes its style and place. Changes the box of that name, or adds it; rect null leaves each slide’s box where it is.'
+      ),
+      'The theme’s named text boxes beside its main one, Text (which textStyle, textRect and the text fields change).'
+    )
+  ),
+  removeTextBoxes: opt(list(str('A named text box.'), 'Named text boxes to take off the theme.')),
   active: opt(bool('Shown in the theme menus.'))
+}
+
+/** The theme's named text boxes with these arguments: added or changed by name, or taken off. */
+const withBoxes = (a: Record<string, unknown>, theme: Theme): Theme => {
+  let slots: ThemeTextSlot[] = clone(theme.textSlots ?? [])
+  if (Array.isArray(a.removeTextBoxes)) {
+    for (const name of a.removeTextBoxes) {
+      const key = normalName(String(name))
+      if (!slots.some((s) => normalName(s.name) === key)) throw new ActionError(`${q(theme.name)} has no text box called ${q(String(name))}.`)
+      slots = slots.filter((s) => normalName(s.name) !== key)
+    }
+  }
+  if (Array.isArray(a.textBoxes)) {
+    a.textBoxes.forEach((spec, i) => {
+      const path = `textBoxes[${i}]`
+      if (!isRecord(spec) || typeof spec.name !== 'string' || !spec.name.trim()) throw new ActionError(`${path} needs a name.`)
+      const name = spec.name.trim().slice(0, 60)
+      if (normalName(name) === normalName(MAIN_SLOT)) {
+        throw new ActionError('Text is the theme’s main text box: change it with textStyle, textRect and the text fields.')
+      }
+      const at = slots.findIndex((s) => normalName(s.name) === normalName(name))
+      const current: ThemeTextSlot = at >= 0 ? slots[at] : { id: makeId(), name, style: { ...theme.textStyle }, rect: null, sampleText: name }
+      const next: ThemeTextSlot = { ...current, name }
+      if (spec.textStyle !== undefined) next.style = mergeStyle(current.style, spec.textStyle, `${path}.textStyle`)
+      if (spec.rect === null) next.rect = null
+      else if (spec.rect !== undefined || spec.position !== undefined || spec.size !== undefined) {
+        const fallback = current.rect ?? { x: 96, y: 60, w: CANVAS.width - 192, h: 160 }
+        next.rect = placeRect({ rect: spec.rect, position: spec.position, size: spec.size }, 'text', fallback)
+      }
+      if (spec.opacity === null) delete next.opacity
+      else if (typeof spec.opacity === 'number') {
+        if (spec.opacity < 0 || spec.opacity > 1) throw new ActionError(`${path}.opacity goes from 0 to 1.`)
+        next.opacity = spec.opacity
+      }
+      if (spec.rotation === null) delete next.rotation
+      else if (typeof spec.rotation === 'number') next.rotation = spec.rotation
+      if (spec.entrance === null || spec.entrance === 'none') delete next.entrance
+      else if (spec.entrance === 'fade' || spec.entrance === 'rise' || spec.entrance === 'zoom') next.entrance = spec.entrance
+      else if (spec.entrance !== undefined) throw new ActionError(`${path}.entrance must be fade, rise, zoom or none.`)
+      if (typeof spec.sampleText === 'string') next.sampleText = spec.sampleText
+      if (at >= 0) slots[at] = next
+      else slots.push(next)
+    })
+  }
+  const out: Theme = { ...theme, textSlots: slots }
+  if (slots.length === 0) delete out.textSlots
+  return out
 }
 
 /** The words' opacity, turn and entrance with these arguments: null (or none) takes one away, so each slide keeps its own. */
@@ -71,7 +128,7 @@ const themeAfter = (a: Record<string, unknown>, env: ActionEnv, before: Theme): 
   next.textRect = textRectFrom(a, before.textRect ?? null)
   if (typeof a.sampleText === 'string') next.sampleText = a.sampleText
   if (typeof a.active === 'boolean') next.active = a.active
-  return withWords(a, next)
+  return withBoxes(a, withWords(a, next))
 }
 
 /* -------------------------------------------------------------- layouts */
@@ -174,7 +231,7 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'create_theme',
     domain: 'themes',
-    summary: 'Make a slide theme: background, text style, where the words sit, and layers stamped on every slide.',
+    summary: 'Make a slide theme: background, text style, where the words sit, named text boxes (a title…), and layers stamped on every slide.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTheme'],
@@ -196,7 +253,7 @@ export const lookActions: ActionSpec[] = [
         updatedAt: now
       }
       base.textRect = textRectFrom(a, null)
-      const clean = coerceTheme(withWords(a, base))
+      const clean = coerceTheme(withBoxes(a, withWords(a, base)))
       if (!clean) throw new ActionError('That theme could not be made.')
       const saved = await saveTheme(env, clean, null)
       return { summary: `Made the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
@@ -205,7 +262,7 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'update_theme',
     domain: 'themes',
-    summary: 'Change a slide theme’s name, background, text style, text position or visibility in menus.',
+    summary: 'Change a slide theme’s name, background, text style, text position, named text boxes or visibility in menus.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTheme'],
@@ -217,7 +274,10 @@ export const lookActions: ActionSpec[] = [
       const next = themeAfter(a, env, before)
       const changes = [
         ...fieldChanges({ background: before.background, textRect: before.textRect ?? null }, { background: next.background, textRect: next.textRect ?? null }),
-        ...fieldChanges(before.textStyle as unknown as Record<string, unknown>, next.textStyle as unknown as Record<string, unknown>)
+        ...fieldChanges(before.textStyle as unknown as Record<string, unknown>, next.textStyle as unknown as Record<string, unknown>),
+        ...(stableJson(before.textSlots ?? []) !== stableJson(next.textSlots ?? [])
+          ? [`text boxes ${(before.textSlots ?? []).map((s) => s.name).join(', ') || 'none'} → ${(next.textSlots ?? []).map((s) => s.name).join(', ') || 'none'}`]
+          : [])
       ]
       return changes.length ? [`Restyle the slide theme ${q(before.name)} (screens wearing it change at once, items when it is applied again): ${changes.join(', ')}`] : []
     },

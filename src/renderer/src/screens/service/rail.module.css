@@ -361,3 +361,61 @@
   margin-top: 0;
   border-top: 0;
 }
+
+/* ---------------------------------------------------------------- timer */
+
+.timerCard {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.timerHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 4px;
+}
+.timerClosed svg {
+  transform: rotate(-90deg);
+}
+.timerDigits {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.timerOver {
+  color: var(--danger);
+}
+.timerRunning {
+  color: var(--fg);
+}
+.timerFields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px 34px;
+  border-top: 1px solid var(--border);
+}
+.timerField {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.timerCheck {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.timerSchedule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 0 8px;
+}

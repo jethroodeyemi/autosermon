@@ -341,7 +341,8 @@ const applyLayout = (slide: Slide, boxes: number): void => {
     const box: TextLayer = {
       ...layer,
       id: makeId(),
-      name: text.split('\n')[0]?.slice(0, 40) || `Text ${index + 1}`,
+      // Text, Text 2, Text 3: the names a theme's main box styles (shared/text-slots.ts).
+      name: index === 0 ? 'Text' : `Text ${index + 1}`,
       text,
       rect: { x: layer.rect.x, y: top + index * (height + gap), w: layer.rect.w, h: height },
       highlights: layer.highlights.filter((phrase) => text.includes(phrase))

@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (254)
+## Actions (255)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -56,8 +56,8 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `create_theme` | change | main | Make a slide theme: background, text style, where the words sit, and layers stamped on every slide. | `library:saveTheme` |
-| `update_theme` | change | main | Change a slide theme’s name, background, text style, text position or visibility in menus. | `library:saveTheme` |
+| `create_theme` | change | main | Make a slide theme: background, text style, where the words sit, named text boxes (a title…), and layers stamped on every slide. | `library:saveTheme` |
+| `update_theme` | change | main | Change a slide theme’s name, background, text style, text position, named text boxes or visibility in menus. | `library:saveTheme` |
 | `duplicate_theme` | change | main | Copy a slide theme to make one of your own from it. | `library:saveTheme` |
 | `delete_theme` | destructive | main | Delete a slide theme of your own (built-in ones stay). Items wearing it keep their slides. | `library:deleteTheme` |
 | `apply_theme` | change | main | Put a theme on an item: every slide takes its background, text style, text position and layers. | `library:saveItem`, store.applyTheme |
@@ -362,6 +362,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
 | `close_windows` | read | renderer | Close every open window and editor, except an editor with unsaved edits. | store.closeOverlays |
 | `set_view` | change | renderer | Show slides as a grid or a list, and how big the thumbnails are. | store.setView, store.setThumbWidth |
+| `show_rail_tab` | read | renderer | Show Props, Messages, Stage or Timer in the right column of the Presentation and Bible screens. | store.setRailTab, store.setScreen |
 | `set_bible_tab` | read | renderer | Switch the Bible screen between its chapter browser and the chat search. | store.setVerseTab, store.setScreen |
 
 ### assistant — The assistant itself
@@ -704,6 +705,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setLibraryView` | `open_folder` | |
 | `showPlaylist` | `open_playlist` | |
 | `setVerseTab` | `set_bible_tab` | |
+| `setRailTab` | `show_rail_tab` | |
 | `setProgramWatching` | — | Which screen the Program preview mirrors: a view, not a change. |
 | `setSettingsPage` | `open_settings`, `sign_in` | |
 | `setActiveItem` | `open_item` | |

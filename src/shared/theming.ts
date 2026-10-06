@@ -10,6 +10,8 @@
  * lives in the renderer; see `applyThemeToSlide` in lib/theme.
  */
 import type { Id, Layer, ServiceItem, Slide, Theme } from './types'
+import { textSlide } from './defaults'
+import { MAIN_SLOT_ID, matchSlots, themeTextLayers } from './text-slots'
 
 /**
  * Layers a theme stamped onto an item's slides carry this in their id.
@@ -36,46 +38,37 @@ export const primaryTextId = (slide: Slide): string | null =>
 /**
  * An item's slide as a theme makes it.
  *
- * Everything the theme card promises: the background, the text style, where
- * the words sit, and the theme's own layers on top. The layers used to be left
- * off, so a logo shown as "added to every slide" was added to none.
+ * Everything the theme card promises: the background, each text box styled
+ * and placed by the theme box it matches (shared/text-slots.ts), and the
+ * theme's own layers on top. The layers used to be left off, so a logo shown
+ * as "added to every slide" was added to none.
  */
-/**
- * What a theme says about its words beyond their style: their opacity, turn
- * and entrance, each only when the theme sets it (absent leaves the slide's).
- * For the first text box, as the theme's place for the words is.
- */
-export const themeWords = (theme: Theme): Partial<Pick<Layer, 'opacity' | 'rotation' | 'entrance'>> => ({
-  ...(typeof theme.textOpacity === 'number' ? { opacity: theme.textOpacity } : {}),
-  ...(typeof theme.textRotation === 'number' ? { rotation: theme.textRotation } : {}),
-  ...(theme.textEntrance ? { entrance: theme.textEntrance } : {})
-})
-
 export function themeItemSlide(slide: Slide, theme: Theme): Slide {
   const own = slide.layers.filter((l) => !isThemeLayer(l))
-  const primary = own.find((l) => l.kind === 'text')?.id ?? null
   return {
     ...slide,
     background: { ...theme.background },
     layers: [
-      ...own.map((l) =>
-        l.kind === 'text'
-          ? {
-              ...l,
-              style: { ...theme.textStyle },
-              /*
-               * Only the first text box moves. A theme that says "lower third"
-               * means the words of the slide, not a caption or a reference in
-               * the corner, which would otherwise be stacked on top of them.
-               */
-              rect: theme.textRect && l.id === primary ? { ...theme.textRect } : l.rect,
-              ...(l.id === primary ? themeWords(theme) : {})
-            }
-          : l
-      ),
+      ...themeTextLayers(own, theme),
       ...theme.layers.map((l) => ({ ...l, id: `${THEME_LAYER}${theme.id}:${l.id}` }) as Layer)
     ]
   }
+}
+
+/**
+ * A theme shown on a slide of its own: its main words, and each of its named
+ * text boxes with its sample words, as the theme makes them. What the theme
+ * cards and pickers show, so a theme's title is seen as well as its words.
+ */
+export const themeSampleSlide = (theme: Theme): Slide => {
+  const base = textSlide(theme.sampleText || 'Sample text')
+  const boxes = (theme.textSlots ?? []).map((slot): Layer => ({
+    ...(base.layers[0] as Layer & { kind: 'text' }),
+    id: `sample:${slot.id}`,
+    name: slot.name,
+    text: slot.sampleText || slot.name
+  }))
+  return themeItemSlide({ ...base, layers: [...base.layers, ...boxes] }, theme)
 }
 
 /**
@@ -120,13 +113,15 @@ const same = (a: unknown, b: unknown): boolean => {
   return true
 }
 
-/** Whether a slide looks the way `themeItemSlide` would have left it. */
+/** Whether a slide looks the way `themeItemSlide` would have left it: its main text box, as the theme's main box makes it. */
 const wears = (slide: Slide, theme: Theme): boolean => {
   if (!same(slide.background, theme.background)) return false
-  const primary = slide.layers.find((l) => l.kind === 'text')
-  if (!primary || primary.kind !== 'text') return false
-  if (!same(primary.style, theme.textStyle)) return false
-  return !theme.textRect || same(primary.rect, theme.textRect)
+  const own = slide.layers.filter((l) => !isThemeLayer(l))
+  const match = matchSlots(own, theme)
+  const main = own.find((l) => match.get(l.id)?.place === true && match.get(l.id)?.slot.id === MAIN_SLOT_ID)
+  if (!main || main.kind !== 'text') return false
+  if (!same(main.style, theme.textStyle)) return false
+  return !theme.textRect || same(main.rect, theme.textRect)
 }
 
 /**

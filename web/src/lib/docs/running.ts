@@ -78,6 +78,10 @@ export const RUNNING: DocGroup = {
           ]
         },
         {
+          h: 'The Timer tab',
+          p: 'The Timer tab, beside Props, Messages and Stage on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type and Time, Allows overrun and Show on screens, then Start, Pause or Reset it. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
+        },
+        {
           h: 'Timer on screens',
           p: 'Show timer, in Settings → Outputs → Timer, puts the countdown in the corner of every audience screen, and Timer on this screen, in Settings → Outputs → Screens, sets it for one screen (see Timer on a screen, in Scripture themes). For a countdown on a slide, choose Add timer in the slide editor; it has its own format, Show session name, Hide when timer is inactive, When timer ends and On overrun options.'
         },

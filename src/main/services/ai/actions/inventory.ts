@@ -126,6 +126,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   setLibraryView: by('open_folder'),
   showPlaylist: by('open_playlist'),
   setVerseTab: by('set_bible_tab'),
+  setRailTab: by('show_rail_tab'),
   setProgramWatching: no('Which screen the Program preview mirrors: a view, not a change.'),
   setSettingsPage: by('open_settings', 'sign_in'),
   setActiveItem: by('open_item'),

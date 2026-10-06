@@ -6,8 +6,8 @@
  */
 import React, { useMemo, useState } from 'react'
 import type { Slide, Theme } from '@shared/types'
-import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg, textSlide } from '@shared/defaults'
-import { themeItemSlide } from '@shared/theming'
+import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg } from '@shared/defaults'
+import { themeSampleSlide } from '@shared/theming'
 import { useStore } from '@/store'
 import { newId } from '@/lib/id'
 import type { MenuItemSpec } from '@/components/ui'
@@ -42,7 +42,7 @@ const PREVIEW: React.CSSProperties = { position: 'relative', aspectRatio: '16 / 
  * The theme on a slide of its sample words, the way an item wears it: the
  * background, the text style, where the words sit and the theme's layers.
  */
-const sampleSlide = (t: Theme): Slide => themeItemSlide(textSlide(t.sampleText || 'Sample text'), t)
+const sampleSlide = (t: Theme): Slide => themeSampleSlide(t)
 
 /** A new slide theme; the editor's rail makes one the same way. */
 export const newTheme = (over: Partial<Theme> = {}): Theme => {

@@ -34,6 +34,12 @@ export interface InspectorLayerProps {
   onPickMedia: (kind: 'image' | 'video') => void
   onDuplicate: () => void
   onDelete: () => void
+  /**
+   * In a theme, a text box's part in it: one of its boxes, which slides' text
+   * boxes of its name take the look of, or words shown on every slide.
+   * `main` is the theme's own box, Text, which is always one.
+   */
+  themeBox?: { on: boolean; main: boolean; onChange: (on: boolean) => void }
 }
 
 export const InspectorLayer: React.FC<InspectorLayerProps> = ({
@@ -47,6 +53,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   onRadius,
   onMedia,
   onPickMedia,
+  themeBox,
   onDuplicate,
   onDelete
 }) => {
@@ -107,6 +114,26 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           {LAYER_GLYPH[layer.kind]} {layer.kind}
         </Badge>
       </div>
+
+      {themeBox && (
+        <label
+          className={s.check}
+          title={
+            themeBox.main
+              ? 'The theme’s main text box: a slide’s text box takes it unless it matches another of the theme’s boxes'
+              : 'A slide’s text box with this name, or one named as the same kind (“points-title” is a title), takes this box’s look and place. Off: these words show on every slide as they are.'
+          }
+        >
+          <input
+            type="checkbox"
+            aria-label="Styles slides’ text of this name"
+            checked={themeBox.on}
+            disabled={themeBox.main}
+            onChange={(e) => themeBox.onChange(e.target.checked)}
+          />
+          Styles slides’ “{layer.name}” text
+        </label>
+      )}
 
       <div className={s.two}>
         {(

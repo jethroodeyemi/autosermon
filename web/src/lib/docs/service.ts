@@ -12,7 +12,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides with the media dock under them in the middle, and the Program preview with the Props, Messages and Stage tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage and Timer tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Items and folders',
@@ -203,7 +203,7 @@ export const SERVICE: DocGroup = {
           steps: [
             'Open the item on the Presentation screen.',
             'Click Theme ▾ above the slides, or ··· → Theme. It lists the themes with Show in menus ticked in Settings → Themes; the one new items start with is tagged Default. Manage themes… opens Settings → Themes.',
-            'Choose a theme. Every slide in the item takes its background, text style, text position and layers, such as a logo.',
+            'Choose a theme. Every slide in the item takes its background and layers, such as a logo, and each text box takes the theme’s text box of the same name (see Text boxes by name).',
             'To restyle only some slides, select them, right-click one and choose Theme.'
           ],
           note: 'A theme changes the slides themselves, so choosing another later replaces it, layers included. A screen whose look sets a Slide theme (Settings → Outputs → Screens → Looks) shows slides in that theme instead, on that screen only.'
@@ -223,7 +223,19 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Editing a theme',
-          p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the sample text to where the words should go, add any layers, and save. The sample text’s opacity, rotation and entrance are kept too, and every slide that takes the theme gets them.'
+          p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the Text box to where the words should go, add any layers, and save. Each text box’s opacity, rotation and entrance are kept too, and every slide that takes the theme gets them.'
+        },
+        {
+          h: 'Text boxes by name',
+          p: 'A theme styles a slide’s text boxes by their names, as ProPresenter does. Its main box is called Text; add more with the Text box tool (T), named Title, Subtitle, Reference or your own name, such as points-title. Right-click one to rename it.',
+          list: [
+            'A slide’s text box takes the theme’s box with the same name. Case, spaces and dashes do not matter.',
+            'Otherwise it takes the box its name says it is: points-title or Title 1 is a title, points-text or Lyrics is the words.',
+            'Anything else takes the main Text box, so slides with one text box need no renaming.',
+            'The built-in themes have a Title box. AutoSermon names its own text boxes Text, and ProPresenter presentations keep the names they had.',
+            'Save as theme…, on a slide whose title and words you designed, makes a theme with a box for each of them.',
+            'In the Layer tab, untick Styles slides’ “…” text to make a theme’s text box words shown on every slide, or tick it to make it a named box again.'
+          ]
         },
         {
           h: 'Text import templates',

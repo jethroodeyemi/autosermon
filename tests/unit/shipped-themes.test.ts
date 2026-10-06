@@ -485,7 +485,7 @@ describe('a library written before the old built-ins were retired', () => {
     expect(settings.display.notesLayoutId).toBe('layout-notes')
 
     await library.dispose?.()
-    expect(read('themes.json').version).toBe(3)
+    expect(read('themes.json').version).toBe(4)
     expect(read('layouts.json').version).toBe(4)
   })
 
@@ -889,5 +889,40 @@ describe('the fonts', () => {
       expect(html, page).not.toMatch(/fonts\.(googleapis|gstatic)\.com/)
     }
     expect(readFileSync(join(root, 'src/renderer/src/theme/global.css'), 'utf8')).toContain("@import './fonts.css';")
+  })
+})
+
+describe('a library written before themes matched text boxes by name', () => {
+  let dir = ''
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'autosermon-named-'))
+    // The built-ins as they shipped before they had a Title box, and a church's own theme.
+    const old = builtInThemes().map(({ textSlots: _slots, ...t }) => t)
+    const own = { ...old[0], id: 'theme-own', name: 'Ours', system: false }
+    writeFileSync(join(dir, 'themes.json'), JSON.stringify({ version: 3, records: [...old, own] }))
+    // A song whose box is called by its first line, as every made box was, and one a church named.
+    const song = item('song', null)
+    song.slides = [
+      { ...textSlide(''), id: 's1', layers: [{ ...textSlide('').layers[0], id: 'l1', name: 'Amazing grace', text: 'Amazing grace\nhow sweet' }] },
+      { ...textSlide(''), id: 's2', layers: [{ ...textSlide('').layers[0], id: 'l2', name: 'points-title', text: 'Point one' }] }
+    ]
+    writeFileSync(join(dir, 'items.json'), JSON.stringify({ version: 2, records: [song] }))
+  })
+  afterAll(async () => {
+    await library.dispose?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('gives the built-ins their Title box, names made boxes Text, and leaves what a church chose', async () => {
+    const lib = await startLibrary(dir, defaultSettings())
+    const { themes, items } = await snapshot(lib)
+    for (const t of builtInThemes()) expect(themes.find((x) => x.id === t.id)?.textSlots?.map((s) => s.name), t.name).toEqual(['Title'])
+    expect(themes.find((t) => t.id === 'theme-own')?.textSlots).toBeUndefined()
+    const song = items.find((i) => i.id === 'song')!
+    expect(song.slides.map((s) => s.layers[0].name)).toEqual(['Text', 'points-title'])
+    await library.dispose?.()
+    const written = (name: string): number => (JSON.parse(readFileSync(join(dir, name), 'utf8')) as { version: number }).version
+    expect(written('themes.json')).toBe(4)
+    expect(written('items.json')).toBe(3)
   })
 })

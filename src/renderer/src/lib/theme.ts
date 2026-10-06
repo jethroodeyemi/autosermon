@@ -13,7 +13,8 @@
  * @shared/theming; it is re-exported here for the renderer.
  */
 import type { Layer, Slide, Theme } from '@shared/types'
-import { isThemeLayer, primaryTextId, themeWords } from '@shared/theming'
+import { isThemeLayer } from '@shared/theming'
+import { themeTextLayers } from '@shared/text-slots'
 
 export {
   copiedLayerId,
@@ -32,23 +33,15 @@ export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined)
      * An item theme's own logos give way to the screen's. The screen's theme
      * restyles the slide for that screen, and two logos is nobody's design.
      */
-    ...slide.layers.filter((l) => !isThemeLayer(l)).map((l) =>
-      l.kind === 'text'
-        ? {
-            ...l,
-            style: { ...theme.textStyle },
-            /*
-             * Only the first text box moves.
-             *
-             * A theme that says "lower third" means the words of the slide, not
-             * every text layer on it — a slide carrying its own caption or a
-             * reference in the corner would have them all stacked in the same
-             * band, on top of each other.
-             */
-            rect: theme.textRect && l.id === primaryTextId(slide) ? { ...theme.textRect } : l.rect,
-            ...(l.id === primaryTextId(slide) ? themeWords(theme) : {})
-          }
-        : l
+    /*
+     * Each text box styled and placed by the theme box it matches, by name or
+     * by what its name says it is (shared/text-slots.ts). A theme that says
+     * "lower third" places one box in it, never every text layer on top of
+     * each other.
+     */
+    ...themeTextLayers(
+      slide.layers.filter((l) => !isThemeLayer(l)),
+      theme
     ),
     // Logos and lower thirds the theme carries sit above the slide's own.
     ...theme.layers

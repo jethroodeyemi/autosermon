@@ -16,6 +16,7 @@ import { coerceDismiss } from '@shared/messages'
 import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
 import { coerceSlideActions } from '@shared/slide-actions'
 import { isLayerEntrance } from '@shared/entrance'
+import { MAIN_SLOT, normalName } from '@shared/text-slots'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
   AutoLiveKind,
@@ -52,6 +53,7 @@ import type {
   TextStyle,
   TextTemplate,
   Theme,
+  ThemeTextSlot,
   Transition
 } from '@shared/types'
 
@@ -490,7 +492,39 @@ export const coerceTheme = (v: unknown): Theme | null => {
   if (typeof v.textOpacity === 'number' && Number.isFinite(v.textOpacity)) theme.textOpacity = clamp(v.textOpacity, 0, 1)
   if (typeof v.textRotation === 'number' && Number.isFinite(v.textRotation)) theme.textRotation = v.textRotation
   if (isLayerEntrance(v.textEntrance)) theme.textEntrance = v.textEntrance
+  const slots = coerceTextSlots(v.textSlots)
+  if (slots.length > 0) theme.textSlots = slots
   return theme
+}
+
+/**
+ * A theme's named text boxes beside its main one (shared/text-slots.ts).
+ *
+ * Each needs a name, since the name is what a slide's box is matched by; a
+ * second box of a name already taken, or one called Text (the main box's
+ * name), could never be reached and is dropped.
+ */
+const coerceTextSlots = (v: unknown): ThemeTextSlot[] => {
+  const out: ThemeTextSlot[] = []
+  const taken = new Set([normalName(MAIN_SLOT)])
+  for (const raw of arr(v)) {
+    if (!isRecord(raw)) continue
+    const name = str(raw.name).trim().slice(0, 60)
+    if (!name || taken.has(normalName(name))) continue
+    taken.add(normalName(name))
+    const slot: ThemeTextSlot = {
+      id: str(raw.id) || makeId(),
+      name,
+      style: coerceTextStyle(raw.style),
+      rect: isRecord(raw.rect) ? coerceRect(raw.rect) : null,
+      sampleText: str(raw.sampleText, name)
+    }
+    if (typeof raw.opacity === 'number' && Number.isFinite(raw.opacity)) slot.opacity = clamp(raw.opacity, 0, 1)
+    if (typeof raw.rotation === 'number' && Number.isFinite(raw.rotation)) slot.rotation = raw.rotation
+    if (isLayerEntrance(raw.entrance)) slot.entrance = raw.entrance
+    out.push(slot)
+  }
+  return out
 }
 
 /** Every segment kind, for validating one off disk. */

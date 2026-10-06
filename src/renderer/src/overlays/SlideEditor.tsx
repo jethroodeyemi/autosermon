@@ -31,11 +31,13 @@ import type {
   TextLayer,
   TextStyle,
   Theme,
+  ThemeTextSlot,
   TimerLayer,
   TransitionKind,
   EditorDraftRecord
 } from '@shared/types'
 import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
+import { MAIN_SLOT, TEXT_NAMES, freeName, normalName, roleOf } from '@shared/text-slots'
 import { withActions } from '@shared/slide-actions'
 import type { SlideAction } from '@shared/types'
 import { useStore } from '@/store'
@@ -179,7 +181,8 @@ const themeToSlide = (theme: Theme): Slide => ({
     {
       id: `theme:${theme.id}:text`,
       kind: 'text',
-      name: 'Sample text',
+      // The theme's main box, by the name a slide's words are matched with (shared/text-slots.ts).
+      name: MAIN_SLOT,
       // Where the theme puts the words, so a lower third is edited as one.
       rect: theme.textRect ? { ...theme.textRect } : { ...THEME_TEXT_RECT },
       rotation: theme.textRotation ?? 0,
@@ -192,6 +195,24 @@ const themeToSlide = (theme: Theme): Slide => ({
       highlights: [],
       linkedKey: null
     },
+    // Its named boxes, each with its sample words where it puts them.
+    ...(theme.textSlots ?? []).map(
+      (slot): TextLayer => ({
+        id: slotLayerId(theme.id, slot.id),
+        kind: 'text',
+        name: slot.name,
+        rect: slot.rect ? { ...slot.rect } : { ...THEME_TEXT_RECT },
+        rotation: slot.rotation ?? 0,
+        opacity: slot.opacity ?? 1,
+        visible: true,
+        locked: false,
+        ...(slot.entrance ? { entrance: slot.entrance } : {}),
+        text: slot.sampleText || slot.name,
+        style: slot.style,
+        highlights: [],
+        linkedKey: null
+      })
+    ),
     ...theme.layers
   ]
 })
@@ -210,25 +231,60 @@ const buildDoc = (item: ServiceItem | null, theme: Theme | null): EditorDoc =>
 /** A theme's own words: the one text box every theme has, found by the id themeToSlide gives it. */
 const isSampleLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.endsWith(':text')
 
+/** A theme's named text boxes beside its main one: their ids carry the box's own id after this mark. */
+const SLOT_MARK = ':slot:'
+const slotLayerId = (themeId: string, slotId: string): string => `theme:${themeId}${SLOT_MARK}${slotId}`
+const isSlotLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.includes(SLOT_MARK)
+const slotIdOf = (layerId: string): string => layerId.slice(layerId.indexOf(SLOT_MARK) + SLOT_MARK.length)
+/** Every text box a theme styles slides' text boxes with: its main one and its named ones. */
+const isThemeBox = (l: Layer): l is TextLayer => isSampleLayer(l) || isSlotLayer(l)
+
+/** The name a new theme text box gets: Title, Subtitle and Reference while the theme has none of each, then Text 2… */
+const nextBoxName = (layers: readonly Layer[]): string => {
+  const boxes = layers.filter(isThemeBox)
+  for (const name of [TEXT_NAMES.title, TEXT_NAMES.subtitle, TEXT_NAMES.reference]) {
+    if (!boxes.some((b) => roleOf(b.name) === roleOf(name) || normalName(b.name) === normalName(name))) return name
+  }
+  return freeName(TEXT_NAMES.text, boxes.map((b) => b.name))
+}
+
+/** The theme's named boxes from the editor's slide: each keeps its name, style, place, opacity, turn, entrance and words. */
+const slotsFrom = (layers: readonly Layer[]): ThemeTextSlot[] | undefined => {
+  const slots = layers.filter(isSlotLayer).map(
+    (l): ThemeTextSlot => ({
+      id: slotIdOf(l.id),
+      name: l.name.trim() || TEXT_NAMES.title,
+      style: l.style,
+      rect: { ...l.rect },
+      opacity: l.opacity,
+      rotation: l.rotation,
+      ...(l.entrance ? { entrance: l.entrance } : {}),
+      sampleText: l.text
+    })
+  )
+  return slots.length ? slots : undefined
+}
+
 /**
- * A theme keeps its sample's words, style, place, opacity, turn and entrance,
- * its background and its extra layers, and nothing else: no transition, and
- * the sample cannot be hidden, renamed, locked, linked, highlighted or
- * scrolled. An edit to those was shown, marked unsaved, "saved" and gone on
- * reopening, so a theme document is held to what a theme can store after
- * every edit.
+ * A theme keeps its text boxes' words, style, place, opacity, turn and
+ * entrance, its background and its extra layers, and nothing else: no
+ * transition, and no text box of its can be hidden, locked, linked,
+ * highlighted or scrolled (nor its main one, Text, renamed). An edit to those
+ * was shown, marked unsaved, "saved" and gone on reopening, so a theme
+ * document is held to what a theme can store after every edit.
  */
 const settledTheme = (doc: EditorDoc): EditorDoc => {
   let changed = false
   const slides = doc.slides.map((sl) => {
     const layers = sl.layers.map((l) => {
-      if (!isSampleLayer(l)) return l
+      if (!isThemeBox(l)) return l
+      const main = isSampleLayer(l)
       const whole =
-        l.name === 'Sample text' && l.visible && !l.locked && l.linkedKey === null && l.highlights.length === 0 && !l.scroll
+        (!main || l.name === MAIN_SLOT) && l.visible && !l.locked && l.linkedKey === null && l.highlights.length === 0 && !l.scroll
       if (whole) return l
       changed = true
       const { scroll: _scroll, ...rest } = l
-      return { ...rest, name: 'Sample text', visible: true, locked: false, linkedKey: null, highlights: [] } as Layer
+      return { ...rest, ...(main ? { name: MAIN_SLOT } : {}), visible: true, locked: false, linkedKey: null, highlights: [] } as Layer
     })
     const fade = sl.transition.kind === 'fade' && sl.transition.duration === 220
     if (!fade) changed = true
@@ -260,7 +316,8 @@ const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
      * slide its own.
      */
     ...wordsFrom(base, primary),
-    layers: (slide?.layers ?? []).filter((l) => !isSampleLayer(l)),
+    textSlots: slotsFrom(slide?.layers ?? []),
+    layers: (slide?.layers ?? []).filter((l) => !isThemeBox(l)),
     updatedAt: Date.now()
   }
 }
@@ -606,6 +663,36 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const pasteNext = useRef<'slide' | 'layers'>('slide')
   const slide: Slide | null = slides[slideIndex] ?? null
   const layers = slide?.layers ?? []
+
+  /**
+   * A new text box. On a slide, named Text (Text 2 beside another) so a theme
+   * styles it; in a theme, one of its named boxes: Title, Subtitle and
+   * Reference while it has none, in the theme's own style.
+   */
+  const newTextBox = (): TextLayer => {
+    const base = makeText()
+    if (themeMode && theme) {
+      const name = nextBoxName(layers)
+      const main = layers.find(isSampleLayer)
+      return { ...base, id: slotLayerId(theme.id, newId()), name, text: name, style: main ? { ...main.style } : base.style }
+    }
+    return { ...base, name: freeName(TEXT_NAMES.text, layers.map((l) => l.name)) }
+  }
+
+  /** A theme's text box made one of its named boxes (slides' boxes of its name take its look), or words shown on every slide. */
+  const setThemeBox = (id: string, on: boolean): void => {
+    const target = layers.find((l) => l.id === id)
+    // The main box is always one; a box already as asked is left.
+    const main = layers.some((l) => l.id === id && isSampleLayer(l))
+    const already = layers.some((l) => l.id === id && isSlotLayer(l)) === on
+    if (!theme || !target || target.kind !== 'text' || main || already) return
+    const others = layers.filter((l) => l.id !== id)
+    const taken = others.some((o) => isThemeBox(o) && normalName(o.name) === normalName(target.name))
+    const name = on && (taken || !target.name.trim()) ? nextBoxName(others) : target.name
+    const nextId = on ? slotLayerId(theme.id, newId()) : newId()
+    setLayers(layers.map((l) => (l.id === id ? ({ ...l, id: nextId, name } as Layer) : l)))
+    setSelection([nextId])
+  }
   const selectedLayers = layers.filter((l) => selection.includes(l.id))
   const primaryLayer = selectedLayers.length === 1 ? selectedLayers[0] : null
 
@@ -977,6 +1064,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   /** The layers a theme's document holds fixed: its sample words stay, and take no hide, rename or delete. */
   const heldIds = themeMode ? layers.filter(isSampleLayer).map((l) => l.id) : []
+  /** A theme's text boxes, which are always shown and never locked: their eye and padlock are off. */
+  const boxIds = themeMode ? layers.filter(isThemeBox).map((l) => l.id) : []
 
   const deleteLayers = useCallback(
     (ids: string[]) => {
@@ -1469,7 +1558,33 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const saveAsTheme = useCallback(
     async (name: string) => {
       const src = slide
-      const primary = src?.layers.find((l): l is TextLayer => l.kind === 'text')
+      const texts = (src?.layers ?? []).filter((l): l is TextLayer => l.kind === 'text')
+      // The words: the box named Text, or named as words ("points-text"), else the first.
+      const primary =
+        texts.find((l) => normalName(l.name) === normalName(MAIN_SLOT)) ?? texts.find((l) => roleOf(l.name) === 'text') ?? texts[0]
+      /*
+       * The slide's other text boxes become the theme's named boxes, so a
+       * slide whose title and words a church has designed ("points-title",
+       * "points-text") makes a theme that styles every slide named that way.
+       */
+      const taken: string[] = [MAIN_SLOT]
+      const slots = texts
+        .filter((l) => l.id !== primary?.id)
+        .map((l): ThemeTextSlot => {
+          const clash = !l.name.trim() || taken.some((t) => normalName(t) === normalName(l.name))
+          const boxName = clash ? freeName(TEXT_NAMES.title, taken) : l.name.trim()
+          taken.push(boxName)
+          return {
+            id: newId(),
+            name: boxName,
+            style: l.style,
+            rect: { ...l.rect },
+            opacity: l.opacity,
+            rotation: l.rotation,
+            ...(l.entrance ? { entrance: l.entrance } : {}),
+            sampleText: l.text
+          }
+        })
       const now = Date.now()
       const next: Theme = {
         id: newId(),
@@ -1478,7 +1593,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         active: true,
         background: src?.background ?? { type: 'gradient', value: PRESET_BACKGROUNDS[0] },
         textStyle: primary?.style ?? defaultTextStyle(),
-        layers: (src?.layers ?? []).filter((l) => l.id !== primary?.id),
+        ...(slots.length ? { textSlots: slots } : {}),
+        layers: (src?.layers ?? []).filter((l) => l.kind !== 'text'),
         sampleText: primary?.text || 'This is a line of text',
         createdAt: now,
         updatedAt: now
@@ -1703,7 +1819,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     // T adds a text box, as Add text box on the canvas menu says.
     if (e.key.toLowerCase() === 't' && !mod && !e.altKey && (item || theme || overlayRecord)) {
       stop()
-      insertLayer(makeText())
+      insertLayer(newTextBox())
       return
     }
     // Enter on a button the keyboard has reached presses it, as it does everywhere.
@@ -1854,11 +1970,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const hide = picked.every((x) => x.visible)
         return {
           label: hide ? 'Hide' : 'Show',
-          disabled: picked.every((x) => heldIds.includes(x.id)),
+          disabled: picked.every((x) => boxIds.includes(x.id)),
           onSelect: () =>
             setLayers(
               layers.map((x) =>
-                ids.includes(x.id) && !heldIds.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x
+                ids.includes(x.id) && !boxIds.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x
               )
             )
         }
@@ -1868,11 +1984,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const unlock = picked.every((x) => x.locked)
         return {
           label: unlock ? 'Unlock' : 'Lock',
-          disabled: picked.every((x) => heldIds.includes(x.id)),
+          disabled: picked.every((x) => boxIds.includes(x.id)),
           onSelect: () =>
             setLayers(
               layers.map((x) =>
-                ids.includes(x.id) && !heldIds.includes(x.id) && x.locked === unlock ? ({ ...x, locked: !unlock } as Layer) : x
+                ids.includes(x.id) && !boxIds.includes(x.id) && x.locked === unlock ? ({ ...x, locked: !unlock } as Layer) : x
               )
             )
         }
@@ -1889,7 +2005,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   }
 
   const canvasMenuItems = (): MenuItemSpec[] => [
-    { label: 'Add text box', right: 'T', onSelect: () => insertLayer(makeText()) },
+    { label: 'Add text box', right: 'T', onSelect: () => insertLayer(newTextBox()) },
     { label: 'Add timer', onSelect: () => insertLayer(makeTimer()) },
     { label: 'Add HTML layer', onSelect: () => insertLayer(makeHtml()) },
     { sep: true },
@@ -1942,7 +2058,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const sessionName = schedule?.sessions.find((x) => x.id === timer.currentSessionId)?.name
 
   const tools: Array<{ glyph: string; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
-    { glyph: 'T', title: 'Text box', onClick: () => insertLayer(makeText()) },
+    { glyph: 'T', title: 'Text box', onClick: () => insertLayer(newTextBox()) },
     { glyph: '◷', title: 'Timer', onClick: () => insertLayer(makeTimer()) },
     // A picture or a video as a layer on this slide, which is what these do; not a slide of their own.
     { glyph: '▣', title: 'Image', onClick: () => pickMedia('image', 'layer') },
@@ -1993,7 +2109,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           }}
           onDuplicate={duplicateSelection}
           onDelete={deleteSelection}
-          onAddText={() => insertLayer(makeText())}
+          onAddText={() => insertLayer(newTextBox())}
           onScroll={(scroll, coalesce) => {
             if (primaryLayer?.kind !== 'text') return
             updateLayer(primaryLayer.id, (l) => (l.kind === 'text' ? ({ ...l, scroll } as Layer) : l), coalesce)
@@ -2046,6 +2162,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <InspectorLayer
           layer={primaryLayer}
           media={media}
+          themeBox={
+            themeMode && primaryLayer?.kind === 'text'
+              ? {
+                  on: isThemeBox(primaryLayer),
+                  main: isSampleLayer(primaryLayer),
+                  onChange: (on) => setThemeBox(primaryLayer.id, on)
+                }
+              : undefined
+          }
           onRect={(rect, coalesce) =>
             primaryLayer && updateLayer(primaryLayer.id, (l) => ({ ...l, rect } as Layer), coalesce)
           }
@@ -2495,7 +2620,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 selectLayer(pickLayers(layers.map((l) => l.id), selection, pickAnchor.current, id, how))
                 if (how !== 'range') pickAnchor.current = id
               }}
-              held={heldIds}
+              held={boxIds}
               onToggleVisible={(id) => updateLayer(id, (l) => ({ ...l, visible: !l.visible } as Layer))}
               onToggleLock={(id) => updateLayer(id, (l) => ({ ...l, locked: !l.locked } as Layer))}
               onReorder={reorderLayer}
@@ -2667,7 +2792,17 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         label="Layer name"
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
-          if (renaming) updateLayer(renaming.id, (l) => ({ ...l, name } as Layer))
+          if (!renaming) return
+          const target = layers.find((l) => l.id === renaming.id)
+          // A theme's boxes are matched by name, so each name is one box's, and Text is the main one's.
+          if (themeMode && target && isSlotLayer(target)) {
+            const clash = layers.find((o) => o.id !== target.id && isThemeBox(o) && normalName(o.name) === normalName(name))
+            if (clash) {
+              push('error', `This theme already has a text box called “${clash.name}”.`)
+              return
+            }
+          }
+          updateLayer(renaming.id, (l) => ({ ...l, name } as Layer))
         }}
         onClose={() => setRenaming(null)}
       />

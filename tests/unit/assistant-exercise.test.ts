@@ -446,6 +446,34 @@ describe('slide themes', () => {
     await exercise('delete_theme', { themeId: copy.result.themeId })
     expect(await theme(copy.result.themeId as string)).toBeUndefined()
   })
+
+  it('a theme’s named text boxes: added, styling slides’ boxes of that name or kind, changed and taken off', async () => {
+    const made = await exercise('create_theme', {
+      name: 'Ex points',
+      textStyle: { fontSize: 70 },
+      textBoxes: [{ name: 'points-title', textStyle: { fontSize: 44, color: '#f5b942' }, rect: { x: 96, y: 30, w: 1728, h: 120 }, sampleText: 'Point' }]
+    })
+    const themeId = made.result.themeId as string
+    const theme = async (): Promise<Theme | undefined> => (await parts<Theme>('themes')).find((t) => t.id === themeId)
+    expect((await theme())?.textSlots?.map((s) => [s.name, s.style.fontSize, s.rect?.y])).toEqual([['points-title', 44, 30]])
+
+    // A slide whose title box is called Title takes the points-title box: its name says it is a title.
+    const target = await exercise('create_item', { name: 'Ex testimony', themeId: null, slides: [{ layers: [
+      { kind: 'text', name: 'Title', text: 'Testimony 1 of 5', position: 'top', size: 'small' },
+      { kind: 'text', name: 'Text', text: 'I want to thank the Lord', position: 'center', size: 'large' }
+    ] }] })
+    await exercise('apply_theme', { itemId: target.result.itemId, themeId })
+    const layers = (await item(target.result.itemId)).slides[0].layers
+    expect(layers.map((l) => (l.kind === 'text' ? [l.name, l.style.fontSize] : null))).toEqual([['Title', 44], ['Text', 70]])
+    expect(layers[0].rect).toMatchObject({ y: 30, h: 120 })
+
+    const changed = await exercise('update_theme', { themeId, textBoxes: [{ name: 'Points Title', opacity: 0.8 }, { name: 'Reference', textStyle: { fontSize: 30 } }] })
+    expect(changed.card).toMatch(/text boxes points-title → points-title, Reference|Restyle/)
+    expect((await theme())?.textSlots?.map((s) => [s.name, s.opacity])).toEqual([['Points Title', 0.8], ['Reference', undefined]])
+
+    await exercise('update_theme', { themeId, removeTextBoxes: ['reference', 'points title'] })
+    expect((await theme())?.textSlots).toBeUndefined()
+  })
 })
 
 describe('scripture and AI notes looks', () => {

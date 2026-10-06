@@ -436,7 +436,11 @@ export interface Theme {
   /** Shown in the Theme picker menus. */
   active: boolean
   background: Background
-  /** Applied to the primary text box of any slide the theme is applied to. */
+  /**
+   * The theme's main text box, named Text (shared/text-slots.ts): its style,
+   * and below its place, opacity, turn and entrance and sample words. A slide's
+   * text box that matches none of the theme's other boxes takes this one.
+   */
   textStyle: TextStyle
   /**
    * Where the text sits, in canvas units, or null to leave it where authored.
@@ -455,11 +459,33 @@ export interface Theme {
   textRotation?: number
   /** How the words come on as a slide appears (shared/entrance.ts), or absent to leave each slide's own. */
   textEntrance?: 'fade' | 'rise' | 'zoom'
+  /**
+   * The theme's other text boxes, by name: a Title, a Reference, or the
+   * names a church's own slides use ("points-title"). A slide's text box of
+   * the same name, or one whose name says it is the same kind, takes it.
+   */
+  textSlots?: ThemeTextSlot[]
   /** Optional extra layers stamped onto each slide (logos, lower thirds). */
   layers: Layer[]
   sampleText: string
   createdAt: number
   updatedAt: number
+}
+
+/** One of a theme's named text boxes beside its main one (shared/text-slots.ts). */
+export interface ThemeTextSlot {
+  id: Id
+  /** What a slide's text box is matched by: its name, with case and spacing ignored. */
+  name: string
+  style: TextStyle
+  /** Where the words go, or null to leave each slide's box where it is. */
+  rect: Rect | null
+  /** Opacity 0–1, turn in degrees and entrance, each absent to leave the slide's own. */
+  opacity?: number
+  rotation?: number
+  entrance?: 'fade' | 'rise' | 'zoom'
+  /** The words the theme editor and previews show in it. */
+  sampleText: string
 }
 
 /* ------------------------------------------------------------ scripture */

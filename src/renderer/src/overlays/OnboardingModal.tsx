@@ -30,8 +30,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo } from '@shared/types'
-import { textSlide } from '@shared/defaults'
-import { themeItemSlide } from '@shared/theming'
+import { themeSampleSlide } from '@shared/theming'
 import type { PermissionState } from '@shared/ipc'
 import { CONTACT_EMAIL, PLANS, effectivePlan, planOf, sellablePlans } from '@shared/entitlements'
 import { useStore } from '@/store'
@@ -327,7 +326,7 @@ export const OnboardingModal: React.FC = () => {
   const pickable = useMemo(() => themes.filter((t) => t.active), [themes])
   // Each theme on its own sample words, as Settings → Themes shows it: a card, a lower third, a font.
   const samples = useMemo(
-    () => new Map(pickable.map((t) => [t.id, themeItemSlide(textSlide(t.sampleText || 'Sample text'), t)])),
+    () => new Map(pickable.map((t) => [t.id, themeSampleSlide(t)])),
     [pickable]
   )
   const resolveAsset = useAssetResolver()

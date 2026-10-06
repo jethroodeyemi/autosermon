@@ -86,7 +86,7 @@ const messageTheme = (id: string, name: string, layers: Layer[]): MessageTheme =
   return { id, name, slide: slideOf(id, layers), textLayerId: null, createdAt: now, updatedAt: now }
 }
 
-/** A slide theme: its words are the editor's "Sample text" box, and these layers go above them. */
+/** A slide theme: its words are the editor's "Text" box, and these layers go above them. */
 const slideTheme = (id: string, name: string, layers: Layer[]): Theme => {
   const now = Date.now()
   return {
@@ -215,7 +215,7 @@ const MODES: Mode[] = [
     },
     x: `${P}-tx`,
     y: `${P}-ty`,
-    words: 'Sample text'
+    words: 'Text'
   }
 ]
 

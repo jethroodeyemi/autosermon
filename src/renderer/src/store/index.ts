@@ -270,6 +270,20 @@ export const assistantWindowFacts = (state: AppState): Record<string, unknown> =
 
 
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
+
+/** The tabs of the right column's pane (screens/service/RailPane). */
+export type RailTab = 'props' | 'messages' | 'stage' | 'timer'
+export const RAIL_TABS: readonly RailTab[] = ['props', 'messages', 'stage', 'timer']
+const RAIL_TAB_KEY = 'autosermon.rail.tab'
+/** The tab this computer last had open, or Props. */
+const savedRailTab = (): RailTab => {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(RAIL_TAB_KEY) ?? 'null')
+    return RAIL_TABS.includes(saved as RailTab) ? (saved as RailTab) : 'props'
+  } catch {
+    return 'props'
+  }
+}
 export type { LeftTab, LibraryView }
 
 /*
@@ -493,6 +507,8 @@ export interface AppState {
   quickImportOpen: boolean | 'song' | 'ai'
   /** Quick timer: a countdown started from any screen (QuickTimerModal). */
   quickTimerOpen: boolean
+  /** The tab open in the right column's pane: Props, Messages, Stage or Timer (RailPane). Kept on this computer. */
+  railTab: RailTab
   /** A kept draft the editor opening now restores at once, chosen in the recovery window (DraftRecoveryModal). */
   recoverDraftKey: string | null
   /** Recovered changes: the unsaved drafts kept from before, offered back at start (DraftRecoveryModal). */
@@ -556,6 +572,8 @@ export interface AppActions {
   /** The Library tab with a playlist's items listed; `id` also makes it the open playlist. */
   showPlaylist: (id?: Id | null) => void
   setVerseTab: (tab: VerseTab) => void
+  /** Opens a tab of the right column's pane: Props, Messages, Stage or Timer. */
+  setRailTab: (tab: RailTab) => void
   setProgramWatching: (id: string) => void
   setSettingsPage: (page: string, tab?: string | null) => void
   setActiveItem: (id: Id | null) => void
@@ -887,6 +905,15 @@ export const useStore = create<Store>()(
     quickImportOpen: false,
     quickTimerOpen: false,
     recoverDraftKey: null,
+    railTab: savedRailTab(),
+    setRailTab: (railTab) => {
+      set({ railTab })
+      try {
+        window.localStorage.setItem(RAIL_TAB_KEY, JSON.stringify(railTab))
+      } catch {
+        /* storage unavailable: the choice lasts until the window closes */
+      }
+    },
     draftRecoveryOpen: false,
     menuRequest: null,
     transcriptHistoryOpen: false,
