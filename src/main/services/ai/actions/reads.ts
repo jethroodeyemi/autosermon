@@ -374,7 +374,22 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         outputOn: s.live,
         blackout: s.blackout,
         content: contentBrief(s.content, itemName),
-        media: s.media ? { type: s.media.type, assetId: s.media.assetId ?? null } : null,
+        media: s.media
+          ? {
+              type: s.media.type,
+              assetId: s.media.assetId ?? null,
+              ...(s.media.type === 'video'
+                ? {
+                    // Seconds since it went up (or where it is paused); the media controls move it.
+                    seconds: Math.round((typeof s.mediaPausedAt === 'number' ? s.mediaPausedAt : (Date.now() - (s.mediaAt ?? Date.now())) / 1000) * 10) / 10,
+                    paused: typeof s.mediaPausedAt === 'number',
+                    loop: s.media.loop !== false,
+                    sound: s.media.muted === false,
+                    volume: s.media.volume ?? 1
+                  }
+                : {})
+            }
+          : null,
         props: s.props.map((x) => ({ id: x.id, name: x.name })),
         messages: s.messages.map((m) => ({ id: m.id, name: m.name, text: m.text })),
         stageMessage: s.stageMessage?.text ?? null,

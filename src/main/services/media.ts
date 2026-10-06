@@ -9,8 +9,8 @@
  * length are made in another such window, once; see media-previews.ts.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { createReadStream, existsSync } from 'node:fs'
+import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { BrowserWindow, dialog, nativeImage, shell } from 'electron'
@@ -24,6 +24,7 @@ import { coerceCrop, isMediaFit } from '@shared/media-fit'
 import { log } from '../log'
 import { explorerPath } from '../paths'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
+import { PLAYBACK_DIR, PlaybackCopies, playbackTarget } from './media-playback'
 import {
   GRAB_TITLE,
   PreviewJobs,
@@ -461,6 +462,8 @@ export interface MediaStore {
   has: (id: Id) => boolean
   absPath: (asset: MediaAsset) => string
   url: (id: Id) => string
+  /** The playback copy the screens play instead of a video (relative to the media folder), or null. */
+  playbackFile: (asset: MediaAsset) => string | null
   bytes: (id: Id) => Promise<MediaBytes | null>
   /** `internal`: files for an item's slides; see ImportOptions. Without it, a person's pick. */
   importPaths: (paths: string[], options?: ImportOptions) => Promise<MediaAsset[]>
@@ -505,6 +508,8 @@ class MediaStoreImpl implements MediaStore {
   private previewIdle: NodeJS.Timeout | null = null
   /** The file being drawn right now, whose deletion waits for it. */
   private previewing: Id | null = null
+  /** Lighter copies of videos too large for the screens; see media-playback.ts. Started after load. */
+  private copies: PlaybackCopies | null = null
   private closed = false
   /** The version the index was read at; below INDEX_VERSION means it still needs migrating. */
   loadedVersion = INDEX_VERSION
@@ -679,9 +684,80 @@ class MediaStoreImpl implements MediaStore {
     return join(this.dir, basename(asset.file))
   }
 
+  /**
+   * Where the screens load a file from: a video's playback copy when there is
+   * one for the size Settings asks for, else the file itself.
+   */
   url(id: Id): string {
     const asset = this.assets.get(id)
-    return asset ? `asset://media/${encodeURIComponent(asset.file)}` : ''
+    if (!asset) return ''
+    const copy = this.playbackFile(asset)
+    return copy ? `asset://media/${PLAYBACK_DIR}/${encodeURIComponent(copy.slice(PLAYBACK_DIR.length + 1))}` : `asset://media/${encodeURIComponent(asset.file)}`
+  }
+
+  /** The playback copy the screens play instead of this file (relative to the media folder), or null. */
+  playbackFile(asset: MediaAsset): string | null {
+    const p = asset.playback
+    if (!p?.file || asset.kind !== 'video') return null
+    const target = playbackTarget(this.ctx.settings().display?.videoPlayback)
+    if (target === null || p.target !== target) return null
+    return existsSync(join(this.dir, p.file)) ? p.file : null
+  }
+
+  /** Starts making playback copies: every video in the library now, and each one added later. */
+  startCopies(): void {
+    if (this.copies || this.closed || !this.ctx.paths.models) return
+    this.copies = new PlaybackCopies({
+      modelsDir: this.ctx.paths.models,
+      mediaDir: this.dir,
+      size: () => this.ctx.settings().display?.videoPlayback ?? 'auto',
+      assets: () => this.list(),
+      absPath: (asset) => this.absPath(asset),
+      record: async (id, playback) => {
+        const asset = this.assets.get(id)
+        if (!asset) return
+        this.assets.set(id, { ...asset, playback })
+        await this.flush()
+        // Copies of this file at another size go: one copy per video on disk.
+        if (playback.file) await this.removeCopies(id, playback.file)
+        this.ctx.emit({ type: 'library:changed', collections: ['media'] })
+      }
+    })
+    void this.tidyCopies().finally(() => this.copies?.scan())
+  }
+
+  /** Looks again for videos that need a copy: after an import, or Settings asking for another size. */
+  rescanCopies(): void {
+    this.copies?.scan()
+  }
+
+  /** A video's copies, all of them or all but `keep`. */
+  private async removeCopies(id: Id, keep?: string): Promise<void> {
+    const dir = join(this.dir, PLAYBACK_DIR)
+    let names: string[]
+    try {
+      names = await readdir(dir)
+    } catch {
+      return
+    }
+    for (const name of names) {
+      if (name.startsWith(`${id}-`) && `${PLAYBACK_DIR}/${name}` !== keep) await rm(join(dir, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  /** Copies whose video is gone, and halves of copies a closed app left behind. */
+  private async tidyCopies(): Promise<void> {
+    const dir = join(this.dir, PLAYBACK_DIR)
+    let names: string[]
+    try {
+      names = await readdir(dir)
+    } catch {
+      return
+    }
+    for (const name of names) {
+      const owner = this.assets.get(name.split('-')[0] ?? '')
+      if (!owner || owner.playback?.file !== `${PLAYBACK_DIR}/${name}`) await rm(join(dir, name), { force: true }).catch(() => undefined)
+    }
   }
 
   async bytes(id: Id): Promise<MediaBytes | null> {
@@ -840,6 +916,7 @@ class MediaStoreImpl implements MediaStore {
     this.schedule()
     // A video's poster, or a picture too big to have been thumbnailed: made after, not waited for.
     if (!internal) this.previewSoon(asset)
+    if (kind === 'video') this.copies?.scan()
     return asset
   }
 
@@ -1148,10 +1225,12 @@ class MediaStoreImpl implements MediaStore {
         this.ctx.toast('warn', `Removed ${asset.name} from the library, but the file is still on disk.`)
       }
     }
+    if (asset.kind === 'video') await this.removeCopies(id)
   }
 
   disposeRenderer(): void {
     this.closed = true
+    this.copies?.stop()
     this.previews.stop()
     this.holdPreviewWindow()
     this.previewRenderer?.dispose()
@@ -1176,6 +1255,8 @@ const MEDIA_FILTERS = [
   { name: 'Audio', extensions: AUDIO_EXTENSIONS },
   { name: 'All files', extensions: ['*'] }
 ]
+
+let stopCopies = (): void => undefined
 
 const mod: ServiceModule = {
   name: 'media',
@@ -1396,6 +1477,27 @@ const mod: ServiceModule = {
       sweepInternal
     }
 
+    /*
+     * Playback copies: a little after launch, so the models and the screens
+     * have the computer first; then for each video added. A change to the
+     * size asked for looks again, and the screens read their addresses again
+     * (a copy, another copy or the original).
+     */
+    const copiesSoon = setTimeout(() => store.startCopies(), 15_000)
+    // Nothing to wait for at quit.
+    copiesSoon.unref?.()
+    let playbackSize = ctx.settings().display?.videoPlayback
+    const unsubscribe = ctx.onSettingsChanged((next) => {
+      if (next.display?.videoPlayback === playbackSize) return
+      playbackSize = next.display?.videoPlayback
+      store.rescanCopies()
+      ctx.emit({ type: 'library:changed', collections: ['media'] })
+    })
+    stopCopies = () => {
+      clearTimeout(copiesSoon)
+      unsubscribe()
+    }
+
     ctx.handle('media:reveal', async (id: Id) => {
       const asset = store.get(id)
       if (!asset) {
@@ -1407,6 +1509,7 @@ const mod: ServiceModule = {
   },
 
   async dispose(): Promise<void> {
+    stopCopies()
     const store = current
     current = null
     if (!store) return

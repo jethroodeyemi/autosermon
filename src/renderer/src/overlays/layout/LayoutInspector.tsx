@@ -670,6 +670,18 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             })
           }
         />
+        {/* The box's corners, as a slide's text box has them (Text tab › Corner radius). */}
+        {boxOn && (
+          <Range
+            label="Corner radius"
+            title="Box corner radius"
+            value={st.boxRadius ?? 0}
+            min={0}
+            max={200}
+            read={`${st.boxRadius ?? 0}px`}
+            onChange={(boxRadius) => onStyle({ boxRadius })}
+          />
+        )}
       </div>
 
       {/* --------------------------------------------- background */}

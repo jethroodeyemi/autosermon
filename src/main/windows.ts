@@ -6,10 +6,9 @@
  * jailed to two directories and supports byte ranges (video scrubbing).
  */
 import { app, BrowserWindow, protocol, screen, session, shell } from 'electron'
-import { createReadStream, existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { open, stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
-import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import type { DisplayInfo, MainEvent } from '../shared/types'
 import { TITLE_BAR_HEIGHT, titleBarColors } from '../shared/chrome'
@@ -653,6 +652,62 @@ function mimeFor(file: string): string {
   return MIME[extname(file).toLowerCase()] ?? 'application/octet-stream'
 }
 
+/** What is read from the file for each piece the page asks for. */
+const CHUNK = 512 * 1024
+
+/**
+ * Bytes `start` to `end` of a file, read as the page asks for them.
+ *
+ * Each pull reads one piece, and nothing more is read until the page has
+ * taken it, so a 4K video's player is fed at the pace it plays; a cancelled
+ * request (a player seeking, or gone) closes the file. This replaced a Node
+ * stream bridged with Readable.toWeb, under which a player could be left
+ * waiting on a request that had stopped delivering: a 590 MB, 50 Mbit/s 4K
+ * clip on the media layer froze on two screens within half a minute, with
+ * the player still waiting for data.
+ */
+function fileBody(file: string, start: number, end: number): ReadableStream<Uint8Array> {
+  let handle: Awaited<ReturnType<typeof open>> | null = null
+  let at = start
+  const finish = async (): Promise<void> => {
+    const h = handle
+    handle = null
+    await h?.close().catch(() => undefined)
+  }
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          handle ??= await open(file, 'r')
+          const want = Math.min(CHUNK, end + 1 - at)
+          if (want <= 0) {
+            await finish()
+            controller.close()
+            return
+          }
+          const buffer = new Uint8Array(want)
+          const { bytesRead } = await handle.read(buffer, 0, want, at)
+          if (bytesRead === 0) {
+            await finish()
+            controller.close()
+            return
+          }
+          at += bytesRead
+          controller.enqueue(bytesRead === want ? buffer : buffer.subarray(0, bytesRead))
+        } catch (err) {
+          await finish()
+          controller.error(err)
+        }
+      },
+      async cancel() {
+        await finish()
+      }
+    },
+    // One piece read ahead of the page, no more.
+    { highWaterMark: 1 }
+  )
+}
+
 function installAssetProtocol(paths: AppPaths): void {
   const roots: Record<AssetRoot, string> = {
     media: resolve(paths.media),
@@ -694,9 +749,7 @@ function installAssetProtocol(paths: AppPaths): void {
         return new Response(null, { status: range ? 206 : 200, headers })
       }
 
-      const stream = createReadStream(file, { start, end })
-      const body = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>
-      return new Response(body, { status: range ? 206 : 200, headers })
+      return new Response(fileBody(file, start, end), { status: range ? 206 : 200, headers })
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | undefined)?.code
       if (code !== 'ENOENT') log.error(`asset: could not serve "${file}"`, err)

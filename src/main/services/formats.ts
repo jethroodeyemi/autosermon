@@ -800,6 +800,12 @@ export const coerceMediaAsset = (v: unknown): MediaAsset | null => {
   if (isMediaFit(v.fit)) asset.fit = v.fit
   const crop = coerceCrop(v.crop)
   if (crop) asset.crop = crop
+  // A playback copy is only ever a file in the media folder's playback shelf, named for this asset.
+  const p = v.playback
+  if (isRecord(p) && [p.target, p.width, p.height].every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0)) {
+    const copy = typeof p.file === 'string' && p.file.startsWith(`playback/${id}-`) && /^playback\/[\w-]+\.mp4$/.test(p.file) ? p.file : null
+    asset.playback = { file: copy, target: p.target as number, width: p.width as number, height: p.height as number }
+  }
   return asset
 }
 

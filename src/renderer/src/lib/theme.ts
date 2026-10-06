@@ -23,7 +23,8 @@ export {
   themeById,
   themedItem,
   themeItemSlide,
-  themeNewSlides
+  themeNewSlides,
+  newSlideTheme
 } from '@shared/theming'
 
 export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined): Slide {

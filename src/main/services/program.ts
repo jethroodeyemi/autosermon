@@ -628,6 +628,7 @@ const readMedia = (raw: unknown): Background | null => {
   if (typeof m.autoplay === 'boolean') media.autoplay = m.autoplay
   if (typeof m.muted === 'boolean') media.muted = m.muted
   if (typeof m.dim === 'number' && Number.isFinite(m.dim)) media.dim = Math.max(0, Math.min(1, m.dim))
+  if (typeof m.volume === 'number' && Number.isFinite(m.volume)) media.volume = Math.max(0, Math.min(1, m.volume))
   return media
 }
 
@@ -718,6 +719,8 @@ const publish = (): void => {
   if (media !== lastMediaKey) {
     lastMediaKey = media
     state.mediaAt = media ? Date.now() : undefined
+    // Something else went up: it plays from the start.
+    delete state.mediaPausedAt
   }
   // Worked out on every publish rather than only when a slide goes up, so an
   // item edited while it is live gives the stage screens its new next slide
@@ -1501,6 +1504,89 @@ const showMedia = (raw: unknown): void => {
   publish()
 }
 
+/**
+ * The media controls beside the program: the video on the media layer
+ * played, paused, sought, looped or given its sound, on every screen at
+ * once. Where it is comes from when it went up (`mediaAt`) and where it was
+ * paused (`mediaPausedAt`); a seek moves `mediaAt`, which every screen
+ * follows.
+ */
+const mediaTransport = (raw: unknown): void => {
+  const media = state.media
+  if (!media || media.type !== 'video' || !raw || typeof raw !== 'object') return
+  const cmd = raw as { action?: unknown; seconds?: unknown; on?: unknown; level?: unknown }
+  const now = Date.now()
+  const length = media.assetId ? ctx?.services.media?.get(media.assetId)?.duration : undefined
+  const loop = media.loop !== false
+  /** Where the video is now, in seconds. */
+  const at = (): number => {
+    if (typeof state.mediaPausedAt === 'number') return state.mediaPausedAt
+    const elapsed = Math.max(0, (now - (state.mediaAt ?? now)) / 1000)
+    if (!length) return elapsed
+    return loop ? elapsed % length : Math.min(elapsed, length)
+  }
+  const clamp = (s: number): number => Math.max(0, length ? Math.min(s, Math.max(0, length - 0.05)) : s)
+  const goTo = (s: number): void => {
+    const to = clamp(s)
+    if (typeof state.mediaPausedAt === 'number') state.mediaPausedAt = to
+    else state.mediaAt = now - to * 1000
+  }
+  const play = (): void => {
+    if (typeof state.mediaPausedAt === 'number') {
+      state.mediaAt = now - state.mediaPausedAt * 1000
+      delete state.mediaPausedAt
+      // Played to its end and not looping: Play starts it again.
+      if (!loop && length && at() >= length - 0.1) state.mediaAt = now
+    } else if (!loop && length && at() >= length - 0.1) state.mediaAt = now
+  }
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  switch (cmd.action) {
+    case 'play':
+      play()
+      break
+    case 'pause':
+      if (typeof state.mediaPausedAt !== 'number') state.mediaPausedAt = at()
+      break
+    case 'toggle':
+      if (typeof state.mediaPausedAt === 'number') play()
+      else state.mediaPausedAt = at()
+      break
+    case 'restart':
+      if (typeof state.mediaPausedAt === 'number') delete state.mediaPausedAt
+      state.mediaAt = now
+      break
+    case 'seek': {
+      const s = num(cmd.seconds)
+      if (s === null) return
+      goTo(s)
+      break
+    }
+    case 'skip': {
+      const s = num(cmd.seconds)
+      if (s === null) return
+      goTo(at() + s)
+      break
+    }
+    case 'loop':
+      if (typeof cmd.on !== 'boolean') return
+      state.media = { ...media, loop: cmd.on }
+      break
+    case 'sound':
+      if (typeof cmd.on !== 'boolean') return
+      state.media = { ...media, muted: !cmd.on }
+      break
+    case 'volume': {
+      const v = num(cmd.level)
+      if (v === null) return
+      state.media = { ...media, volume: Math.max(0, Math.min(1, v)) }
+      break
+    }
+    default:
+      return
+  }
+  publish()
+}
+
 /** Takes the media layer down and leaves the slide where it is. */
 const clearMedia = (): void => {
   state.media = null
@@ -1746,6 +1832,10 @@ const mod: ServiceModule = {
 
     context.handle('program:clearMedia', async () => {
       clearMedia()
+    })
+
+    context.handle('program:mediaTransport', async (command: unknown) => {
+      mediaTransport(command)
     })
 
     context.handle('program:clearSlide', async () => {

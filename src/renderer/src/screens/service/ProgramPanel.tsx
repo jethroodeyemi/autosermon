@@ -47,6 +47,16 @@ function useMeasuredBox(): [React.RefObject<HTMLDivElement>, { w: number; h: num
   return [ref, box]
 }
 
+/** Between the picture and the row under it (.previewStack's gap), and the picture's border, top and bottom. */
+const PREVIEW_GAP = 8
+const PREVIEW_BORDER = 2
+/**
+ * The scrollbar's width (theme/global.css), kept free beside the tiles of
+ * every screen: they scroll when there are more than fit, and drawn the full
+ * width they jumped narrower a frame after the scrollbar came.
+ */
+const SCROLLBAR = 8
+
 const displayNumber = (displays: DisplayInfo[], id: number | null): number =>
   id === null ? -1 : displays.findIndex((d) => d.id === id)
 
@@ -96,7 +106,16 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
   const resolveAsset = useAssetResolver()
-  const [areaRef, area] = useMeasuredBox()
+  /*
+   * The space the picture may take: the column below the clear buttons, less
+   * the row under the picture. Measured on a box the column sizes, never on
+   * one the picture sizes. Measured on the picture's own box, which shrinks to
+   * it, a screen picked from All outputs grew two pixels a frame — its border
+   * — for seconds before it filled the space.
+   */
+  const [stackRef, stack] = useMeasuredBox()
+  const [rowRef, row] = useMeasuredBox()
+  const area = { w: stack.w, h: stack.h > 0 ? Math.max(0, stack.h - row.h - PREVIEW_GAP) : 0 }
 
   /*
    * Which output the preview mirrors. "all" tiles every one, which is how an
@@ -124,7 +143,13 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
    * there are more screens than the height shows.
    */
   const previewWidth =
-    area.w <= 0 ? 0 : multiview || area.h <= 0 ? Math.floor(area.w) : Math.floor(Math.min(area.w, (area.h * 16) / 9))
+    area.w <= 0
+      ? 0
+      : multiview
+        ? Math.floor(area.w) - SCROLLBAR
+        : area.h <= 0
+          ? Math.floor(area.w)
+        : Math.floor(Math.min(area.w, ((area.h - PREVIEW_BORDER) * 16) / 9))
   // Two per row, so four screens stay legible in a panel this size.
   const tileWidth = Math.max(0, Math.floor((previewWidth - 8) / 2))
 
@@ -369,7 +394,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         ))}
       </div>
 
-      <div ref={areaRef} className={cx(s.previewArea, multiview && s.previewAreaScroll)}>
+      <div ref={stackRef} className={s.previewStack}>
+      <div className={cx(s.previewArea, multiview && s.previewAreaScroll)}>
       <div
         className={s.preview}
         data-program-preview=""
@@ -444,7 +470,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       </div>
       </div>
 
-      <div className={s.statusRow}>
+      <div ref={rowRef} className={s.statusRow}>
         {status && (
           <>
             <Dot color={program.blackout ? 'var(--fg-ghost)' : 'var(--danger)'} pulse={program.live} />
@@ -471,6 +497,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         >
           {watchingLabel} ▾
         </button>
+      </div>
       </div>
 
       {menu}

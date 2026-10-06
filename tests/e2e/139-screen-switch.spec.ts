@@ -154,3 +154,60 @@ test('the deck outlines the selected slide from its first frame, and nothing mov
     expect(new Set(deckFrames.map((f) => f.selected)), JSON.stringify(toDeck)).toEqual(new Set([3]))
   }
 })
+
+test('one screen picked from All outputs fills its space from the first frame', async () => {
+  /*
+   * Five screens, which All outputs tiles three to a row in two rows: a grid
+   * well under one screen's height, in a wide column with a tall pane. The
+   * one screen picked then grew three pixels a frame, for a second or more,
+   * from the grid's height to its own.
+   */
+  for (const o of await invoke<Array<{ id: string; windowed?: boolean; enabled: boolean }>>(h.page, 'program:outputs')) {
+    if (!o.windowed && o.enabled) await invoke(h.page, 'program:updateOutput', o.id, { enabled: false })
+  }
+  const a = await invoke<{ id: string }>(h.page, 'program:addOutput', 'Screen 139 A', null, { windowed: true })
+  while ((await invoke<unknown[]>(h.page, 'program:outputs')).length < 5) {
+    await invoke(h.page, 'program:addOutput', 'Screen 139 more', null, { windowed: true })
+  }
+  await h.page.evaluate(() => {
+    const panel = document.querySelector('[data-panel="program"]') as HTMLElement
+    panel.style.height = '560px'
+    panel.style.maxHeight = '560px'
+    ;(document.querySelector('[data-panel="rail"]') as HTMLElement).style.width = '560px'
+  })
+  // The column takes its new width before anything is measured.
+  await expect.poll(() => h.page.evaluate(() => Math.round((document.querySelector('[data-program-preview]') as HTMLElement).getBoundingClientRect().width))).toBeGreaterThan(500)
+  const pick = (id: string): Promise<number[]> =>
+    h.page.evaluate(
+      (which) =>
+        new Promise<number[]>((resolve) => {
+          const st = (window as unknown as { __STORE__: { getState: () => { setProgramWatching: (id: string) => void } } }).__STORE__.getState()
+          st.setProgramWatching(which)
+          const widths: number[] = []
+          const read = (): void => {
+            const el = document.querySelector('[data-program-preview]') as HTMLElement | null
+            widths.push(el ? Math.round(el.getBoundingClientRect().width) : -1)
+            if (widths.length < 45) requestAnimationFrame(read)
+            else resolve(widths)
+          }
+          requestAnimationFrame(read)
+        }),
+      id
+    )
+  for (let round = 0; round < 2; round++) {
+    const all = await pick('all')
+    const one = await pick(a.id)
+    // The tiles take the column's width; one screen as wide as the space lets it be, from its first frame.
+    expect(new Set(one), JSON.stringify(one)).toEqual(new Set([one[0]]))
+    expect(new Set(all), JSON.stringify(all)).toEqual(new Set([all[0]]))
+  }
+  // As wide as the column, or as tall as the space under the clear buttons: one or the other is full.
+  const fit = await h.page.evaluate(() => {
+    const pic = (document.querySelector('[data-program-preview]') as HTMLElement).getBoundingClientRect()
+    const stack = (document.querySelector('[data-program-preview]') as HTMLElement).parentElement!.parentElement!.getBoundingClientRect()
+    const row = (document.querySelector('[data-program-preview]') as HTMLElement).parentElement!.nextElementSibling!.getBoundingClientRect()
+    return { widthLeft: Math.round(stack.width - pic.width), heightLeft: Math.round(stack.height - row.height - 8 - pic.height) }
+  })
+  expect(Math.min(fit.widthLeft, fit.heightLeft), JSON.stringify(fit)).toBeLessThanOrEqual(2)
+  await h.page.evaluate(() => (window as unknown as { __STORE__: { getState: () => { setProgramWatching: (id: string) => void } } }).__STORE__.getState().setProgramWatching('all'))
+})

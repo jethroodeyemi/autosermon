@@ -225,6 +225,40 @@ test.describe('effects', () => {
 })
 
 test.describe('saving', () => {
+  test('the text box takes a corner radius, on the canvas, in the saved theme and on the screens', async () => {
+    await openLayout()
+    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+    // The scripture text's box, with a background to round.
+    await editor.getByRole('tab', { name: 'Scripture text', exact: true }).click()
+    const box = editor.getByText('Box background', { exact: true })
+    const radius = editor.locator('[title="Box corner radius"]')
+    if (!(await radius.isVisible())) await box.click()
+    await expect(radius).toBeVisible()
+    await radius.fill('24')
+    await expect(editor.getByText('24px', { exact: true })).toBeVisible()
+    /** The rounded corner of the box the verse is drawn in, in CSS pixels, on a surface. */
+    const corner = (root: string): Promise<number> =>
+      h.page.evaluate((sel) => {
+        const host = document.querySelector(sel)
+        const el = Array.from(host?.querySelectorAll('*') ?? []).find((e) => /For God so loved|Tracktest 14/.test(e.textContent ?? '') && parseFloat(getComputedStyle(e).borderTopLeftRadius) > 0) as HTMLElement | undefined
+        return el ? parseFloat(getComputedStyle(el).borderTopLeftRadius) : 0
+      }, root)
+    await expect.poll(() => corner('[data-screen-label="Output theme editor"]')).toBeGreaterThan(0)
+
+    await btn('Save theme').click()
+    await expect
+      .poll(async () => (await layouts()).some((l) => l.target === 'scripture' && l.regions.some((r) => r.kind === 'scripture' && r.style.boxRadius === 24)))
+      .toBe(true)
+    await closeLayout()
+
+    // On the screens: the program preview draws the verse in a box with rounded corners.
+    await goTo(h.page, 'bible')
+    const verse = { book: 'Tracktest', chapter: 1, verse: 1, text: 'Tracktest 14 words in a rounded box', translation: 'KJV' }
+    await invoke(h.page, 'program:show', { type: 'scripture', verses: [verse], ref: 'Tracktest 1:1', translation: 'KJV' })
+    await expect.poll(() => corner('[data-program-preview]')).toBeGreaterThan(0)
+    await invoke(h.page, 'program:clear')
+  })
+
   test('Save layout persists the change to the library', async () => {
     await openLayout()
     const before = await layouts()

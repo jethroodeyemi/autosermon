@@ -266,6 +266,16 @@ input[type='radio'] {
   }
 }
 
+/* The last slide's layers going, under the next one's coming in (components/slide/handover.ts). */
+@keyframes programFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes programSlide {
   from {
     transform: translateX(6%);

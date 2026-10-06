@@ -7,12 +7,15 @@
  * kept in view; one with unsaved changes carries a dot until Save. A
  * right-click opens the entry's own menu, open or not.
  */
-import React, { useLayoutEffect, useRef } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
 import { SlideViewAuto } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
 import { cx, Spinner } from '@/components/ui'
 import s from './editor.module.css'
+
+/** What a dragged layer row carries (LayerList), so an entry in the rail can take a copy. */
+export const LAYERS_DRAG = 'application/x-autosermon-layers'
 
 export interface EntryRow {
   id: string
@@ -36,6 +39,8 @@ export interface EntryListProps {
   /** Right-click: the entry's own menu, whether or not it is the one open. */
   onContextMenu?: (id: string, e: React.MouseEvent) => void
   onAdd?: () => void
+  /** Layers of the entry being edited, dropped on another: copies go there. */
+  onDropLayers?: (id: string, layerIds: string[]) => void
 }
 
 export const EntryList: React.FC<EntryListProps> = ({
@@ -49,9 +54,12 @@ export const EntryList: React.FC<EntryListProps> = ({
   timerActive,
   onSelect,
   onContextMenu,
-  onAdd
+  onAdd,
+  onDropLayers
 }) => {
   const resolveAsset = useAssetResolver()
+  /** The entry a dragged layer is over. */
+  const [dropOn, setDropOn] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const opened = useRef(false)
 
@@ -112,11 +120,30 @@ export const EntryList: React.FC<EntryListProps> = ({
               className={cx(s.slideRow, s.entryRow, on && s.slideRowOn)}
               data-editor-entry={entry.id}
               data-dirty={entry.dirty || undefined}
+              data-drop-target={dropOn === entry.id || undefined}
               aria-current={on || undefined}
               aria-label={entry.name}
               title={entry.name}
               onClick={() => onSelect(entry.id)}
               onContextMenu={onContextMenu ? (e) => onContextMenu(entry.id, e) : undefined}
+              onDragOver={(e) => {
+                if (on || !onDropLayers || !e.dataTransfer.types.includes(LAYERS_DRAG)) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'copy'
+                setDropOn(entry.id)
+              }}
+              onDragLeave={() => setDropOn((cur) => (cur === entry.id ? null : cur))}
+              onDrop={(e) => {
+                setDropOn(null)
+                const raw = e.dataTransfer.getData(LAYERS_DRAG)
+                if (!raw || !onDropLayers) return
+                e.preventDefault()
+                try {
+                  onDropLayers(entry.id, JSON.parse(raw) as string[])
+                } catch {
+                  // Not ours.
+                }
+              }}
             >
               <span className={s.slideRowLabel}>
                 <span className="truncate">{entry.name}</span>

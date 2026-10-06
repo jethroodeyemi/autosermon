@@ -92,6 +92,17 @@ export interface SlideViewProps {
   onEditText?: (id: string, text: string) => void
   className?: string
   style?: React.CSSProperties
+  /**
+   * The screens' slide changes (handover.ts): the element each layer is drawn
+   * as, so a layer that carries on from the last slide is the same element;
+   * the animation a layer fades in with; the background's, when it fades in
+   * over the last one; and the last slide's layers fading out, drawn between
+   * the background and this slide's layers.
+   */
+  layerKey?: (layer: Layer) => string
+  layerAnimation?: (layer: Layer) => string | undefined
+  backgroundAnimation?: string
+  underlay?: React.ReactNode
 }
 
 export const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | undefined): React.CSSProperties => {
@@ -883,7 +894,11 @@ export const SlideView: React.FC<SlideViewProps> = ({
   clock,
   message,
   className,
-  style
+  style,
+  layerKey,
+  layerAnimation,
+  backgroundAnimation,
+  underlay
 }) => {
   const scale = width / CANVAS.width
   const height = width * (CANVAS.height / CANVAS.width)
@@ -897,19 +912,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
         slide.layers.find((l) => l.kind === 'text'))?.id ?? null
     : null
   const mediaBg = backgroundMedia(slide.background, resolveAsset)
-
-  return (
-    <div
-      className={className}
-      style={{
-        position: 'relative',
-        width,
-        height,
-        overflow: 'hidden',
-        ...background,
-        ...style
-      }}
-    >
+  const backdrop = (
+    <>
       {mediaBg && (
         <MediaFrame
           kind={mediaBg.kind}
@@ -927,6 +931,30 @@ export const SlideView: React.FC<SlideViewProps> = ({
       {typeof slide.background.dim === 'number' && slide.background.dim > 0 && (
         <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${slide.background.dim})` }} />
       )}
+    </>
+  )
+
+  return (
+    <div
+      className={className}
+      style={{
+        position: 'relative',
+        width,
+        height,
+        overflow: 'hidden',
+        // Fading in, the background is drawn in a box of its own, over the last slide's.
+        ...(backgroundAnimation ? {} : background),
+        ...style
+      }}
+    >
+      {backgroundAnimation ? (
+        <div data-slide-backdrop="" style={{ position: 'absolute', inset: 0, ...background, animation: backgroundAnimation }}>
+          {backdrop}
+        </div>
+      ) : (
+        backdrop
+      )}
+      {underlay}
 
       {showSafeArea && (
         <div style={{ position: 'absolute', inset: '6%', border: '1px dashed rgba(255,255,255,.15)', pointerEvents: 'none' }} />
@@ -936,6 +964,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
         if (!layer.visible) return null
         // Back to front, one after another, as the editor's preview plays them.
         const enter = entrances && !still && layer.entrance ? layer.entrance : null
+        // A layer with an entrance makes that entrance; otherwise it fades in as the slide changes.
+        const fade = enter ? undefined : layerAnimation?.(layer)
         const view = (
           <LayerView
             layer={layer}
@@ -955,7 +985,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
         )
         return (
           <div
-            key={layer.id}
+            key={layerKey?.(layer) ?? layer.id}
             data-slide-layer={layer.id}
             onClick={
               onSelectLayer
@@ -994,6 +1024,11 @@ export const SlideView: React.FC<SlideViewProps> = ({
               >
                 {view}
               </div>
+            ) : fade ? (
+              // Inside the layer, so the fade ends at the layer's own opacity rather than replacing it.
+              <div data-layer-fade="" style={{ position: 'absolute', inset: 0, animation: fade }}>
+                {view}
+              </div>
             ) : (
               view
             )}
@@ -1020,9 +1055,23 @@ export const SlideViewAuto: React.FC<Omit<SlideViewProps, 'width'>> = (props) =>
     setW(el.clientWidth)
     return () => ro.disconnect()
   }, [])
+  /*
+   * The box takes its height from its width in CSS, and nothing drawn inside
+   * it reaches the layout around it (`contain: strict`). A list of these
+   * within a few pixels of fitting could not settle otherwise: each redraw
+   * at a new width laid the list out again, and the browser, laying out a
+   * list that only fits with its scrollbar or only overflows without it,
+   * flips the scrollbar each time. The tiles redrew at the new width, which
+   * laid the list out again — every frame, seen as the message theme
+   * editor's list jumping until the pane was widened.
+   */
   return (
-    <div ref={ref} style={{ width: '100%', position: 'relative' }}>
-      {w > 0 && <SlideView {...props} width={w} />}
+    <div
+      ref={ref}
+      data-slide-auto=""
+      style={{ width: '100%', position: 'relative', aspectRatio: `${CANVAS.width} / ${CANVAS.height}`, overflow: 'hidden', contain: 'strict' }}
+    >
+      {w > 0 && <SlideView {...props} width={w} style={{ ...props.style, position: 'absolute', left: 0, top: 0 }} />}
     </div>
   )
 }

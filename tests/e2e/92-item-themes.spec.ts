@@ -171,6 +171,49 @@ test('the editor’s add-slide button takes the item’s theme too', async () =>
   await closeOverlays()
 })
 
+test('an item with no theme of its own adds new slides in the default theme', async () => {
+  /*
+   * Reported from the desk: an announcements item brought in without a theme
+   * added "New slide" in a teal and then a brown gradient, with plain text,
+   * while the default theme for new things was one with no background at all.
+   */
+  const was = (await storeState<Settings>(h.page, 'settings')).ui.defaultThemeId
+  await setDefaultTheme(GOLD.id)
+  const now = Date.now()
+  const bare = await invoke<ServiceItem>(h.page, 'library:saveItem', {
+    id: 'e2e92-unthemed',
+    kind: 'presentation',
+    name: 'E2E92 unthemed item',
+    color: '#8b9cf5',
+    slides: [],
+    tags: [],
+    arrangement: null,
+    folderId: null,
+    themeId: null,
+    createdAt: now,
+    updatedAt: now
+  })
+  await expect.poll(async () => (await storeState<ServiceItem[]>(h.page, 'items')).some((i) => i.id === bare.id)).toBe(true)
+  await setActiveItem(bare.id)
+  await newSlideButton().click()
+  await newSlideButton().click()
+  await expect.poll(async () => (await itemById(bare.id)).slides.length).toBe(2)
+  ;(await itemById(bare.id)).slides.forEach((slide, i) => expectWears(slide, GOLD, `grid slide ${i + 1}`))
+
+  // And in the editor.
+  await setOverlay({ editorOpen: true, editorItemId: bare.id })
+  await h.page.waitForSelector('text=Slide editor', { timeout: 10_000 })
+  await h.page.locator('button[title="Add slide"]').click()
+  await h.page.locator('button[title^="Save ("]').click()
+  await expect.poll(async () => (await itemById(bare.id)).slides.length, { timeout: 8000 }).toBe(3)
+  const item = await itemById(bare.id)
+  expectWears(item.slides[2]!, GOLD, 'editor slide')
+  // The item is still unthemed: its other slides are its own.
+  expect(item.themeId).toBeNull()
+  await closeOverlays()
+  await setDefaultTheme(was)
+})
+
 test('a slide’s own Theme entry changes that slide only', async () => {
   const made = await createItem({ name: 'E2E92 one slide', themeId: GOLD.id, playlistId: null })
   await setActiveItem(made.id)

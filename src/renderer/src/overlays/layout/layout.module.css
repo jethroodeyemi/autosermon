@@ -551,6 +551,11 @@
   background: var(--surface);
   color: var(--fg);
 }
+/* A layout an object is dragged over: it takes a copy when dropped. */
+.screen[data-drop-target] {
+  border-color: var(--accent);
+  background: var(--surface);
+}
 .screenName,
 .screenSub {
   min-width: 0;

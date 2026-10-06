@@ -707,9 +707,17 @@ export const StageViewAuto: React.FC<Omit<StageViewProps, 'width'>> = (props) =>
     setW(el.clientWidth)
     return () => ro.disconnect()
   }, [])
+  // Its height from its width in CSS, not from the stage drawn inside it; see SlideViewAuto.
   return (
-    <div ref={ref} style={{ width: '100%', position: 'relative', lineHeight: 0 }}>
-      {w > 0 && <StageView {...props} width={w} />}
+    <div
+      ref={ref}
+      style={{ width: '100%', position: 'relative', lineHeight: 0, aspectRatio: `${CANVAS.width} / ${CANVAS.height}`, overflow: 'hidden', contain: 'strict' }}
+    >
+      {w > 0 && (
+        <div style={{ position: 'absolute', left: 0, top: 0 }}>
+          <StageView {...props} width={w} />
+        </div>
+      )}
     </div>
   )
 }

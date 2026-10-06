@@ -1493,13 +1493,37 @@ test('the slide transition: Animations and the slide menu set the kind and the l
     if (!(await heading.isVisible())) await animations.click()
     await expect(heading).toBeVisible()
   }
-  /** What the audience window plays when the saved slide goes live, and what the app reads as the program's transition. */
-  const played = async (): Promise<{ name: string; duration: string; state: { kind: string; duration: number } }> => {
-    const css = await rig.out.evaluate(() => {
-      const el = document.querySelector('[data-program-content]') as HTMLElement
-      const cs = getComputedStyle(el)
-      return { name: cs.animationName, duration: cs.animationDuration }
+  /*
+   * What the audience window plays when the saved slide goes live, from a
+   * clear screen, and what the app reads as the program's transition. Slide
+   * and Zoom move the whole slide; a Fade fades in what changes
+   * (components/slide/handover.ts) — from nothing, all of it — so what is
+   * read is the first animation that starts on the slide.
+   */
+  const pushFresh = async (): Promise<void> => {
+    await invoke(rig.page, 'program:clear')
+    await rig.out.evaluate(() => {
+      const w = window as unknown as { __played?: Array<{ name: string; duration: string }>; __listening?: boolean }
+      w.__played = []
+      if (w.__listening) return
+      w.__listening = true
+      document.addEventListener(
+        'animationstart',
+        (e) => {
+          const t = e.target as HTMLElement
+          if (!t.closest('[data-program-content]') || e.animationName === 'programFadeOut') return
+          w.__played?.push({ name: e.animationName, duration: getComputedStyle(t).animationDuration })
+        },
+        true
+      )
     })
+    await rig.push()
+  }
+  const played = async (): Promise<{ name: string; duration: string; state: { kind: string; duration: number } }> => {
+    await rig.out.waitForTimeout(200)
+    const css = await rig.out.evaluate(
+      () => (window as unknown as { __played?: Array<{ name: string; duration: string }> }).__played?.[0] ?? { name: 'none', duration: '0s' }
+    )
     const state = await invoke<{ transition: { kind: string; duration: number } }>(rig.page, 'program:state')
     return { ...css, state: state.transition }
   }
@@ -1515,7 +1539,7 @@ test('the slide transition: Animations and the slide menu set the kind and the l
   for (const [label, kind] of [['Fade', 'fade'], ['Slide', 'slide'], ['Zoom', 'zoom'], ['None', 'none']] as const) {
     await kindButton(label).click()
     await expect(kindButton(label)).toHaveClass(/groupBtnOn/)
-    await rig.push()
+    await pushFresh()
     expect((await rig.savedSlide()).transition, label).toEqual({ kind, duration: 480 })
     const p = await played()
     expect(p.name, `${label} plays ${ANIMATION[kind]}`).toBe(ANIMATION[kind])
@@ -1529,7 +1553,7 @@ test('the slide transition: Animations and the slide menu set the kind and the l
   for (const ms of [900, 1500, 20]) {
     await length.fill(String(ms))
     await expect(popover.getByText(`${ms}ms`, { exact: true })).toBeVisible()
-    await rig.push()
+    await pushFresh()
     expect((await rig.savedSlide()).transition).toEqual({ kind: 'fade', duration: ms })
     const p = await played()
     expect(p.name).toBe('programFade')
@@ -1538,7 +1562,7 @@ test('the slide transition: Animations and the slide menu set the kind and the l
     await openPopover()
   }
   await length.fill('0')
-  await rig.push()
+  await pushFresh()
   expect((await rig.savedSlide()).transition).toEqual({ kind: 'fade', duration: 0 })
   expect((await played()).name).toBe('none')
   await openPopover()
@@ -1566,7 +1590,7 @@ test('the slide transition: Animations and the slide menu set the kind and the l
   for (const other of ['None', 'Slide', 'Zoom']) await expect(entry(other)).not.toContainText('✓')
   await entry('Zoom').click()
   await expect(rig.page.locator('[role="menu"]')).toHaveCount(0)
-  await rig.push()
+  await pushFresh()
   expect((await rig.savedSlide(1)).transition).toEqual({ kind: 'zoom', duration: 220 })
   expect((await rig.savedSlide(0)).transition).toEqual({ kind: 'fade', duration: 480 })
   const zoom = await played()

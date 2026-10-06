@@ -137,6 +137,8 @@ export interface HttpDeps {
   displayConfig: () => Record<string, unknown>
   /** Hand freshly uploaded files to the media library. */
   registerMedia: (files: string[]) => Promise<number>
+  /** A large video's playback copy (relative to the media folder), which the browser plays as the screens do; absent or null, the file. */
+  playbackFile?: (asset: import('../../../shared/types').MediaAsset) => string | null
   log: (message: string) => void
 }
 
@@ -883,7 +885,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       const asset = snap.media.find((m) => m.id === req.params.id)
       if (!asset) return fail(res, 404, 'not found')
       const root = path.resolve(ctx.paths.media)
-      const full = path.resolve(root, asset.file)
+      // A large video's playback copy, as the app's own screens play: a phone or a browser decodes it as easily.
+      const full = path.resolve(root, deps.playbackFile?.(asset) ?? asset.file)
       if (full !== root && !full.startsWith(root + path.sep)) return fail(res, 403, 'forbidden')
       try {
         await stat(full)

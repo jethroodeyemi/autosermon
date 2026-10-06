@@ -9,7 +9,7 @@
  * the layers a slide theme stamps on every slide (see targets.ts).
  */
 import { makeId } from '@shared/defaults'
-import { themeNewSlides } from '@shared/theming'
+import { newSlideTheme, themeNewSlides } from '@shared/theming'
 import { assetSrc } from '@shared/media'
 import type { Layer, ServiceItem, Slide, SlideAction } from '@shared/types'
 import { buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
@@ -63,7 +63,7 @@ export const slideActions: ActionSpec[] = [
     async run(a, env) {
       const before = await R.item(env, a.itemId)
       const made = (a.slides as unknown[]).map((spec, i) => buildSlide(spec, env, `slides[${i}]`))
-      const theme = before.themeId ? env.ctx.services.library?.getTheme(before.themeId) : undefined
+      const theme = newSlideTheme(before.themeId, env.ctx.settings().ui.defaultThemeId, (id) => env.ctx.services.library?.getTheme(id))
       const slides = before.slides.slice()
       const at = typeof a.at === 'number' ? Math.min(a.at, slides.length) : slides.length
       slides.splice(at, 0, ...themeNewSlides(made, theme))

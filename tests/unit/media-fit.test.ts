@@ -338,6 +338,7 @@ describe('the media store keeps a file’s fit', () => {
       emit: () => undefined,
       toast: () => undefined,
       settings: () => ({}),
+      onSettingsChanged: () => () => undefined,
       services: {
         library: {
           assetHolders: () => ({ items: [], themes: [], layouts: [], props: [], messageThemes: [] }),

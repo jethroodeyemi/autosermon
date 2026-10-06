@@ -84,6 +84,24 @@ const ScreensTab: React.FC = () => {
           onCommit={(autoClearSeconds) => void patchSettings({ display: { autoClearSeconds } })}
         />
       </Card>
+      {/*
+        Larger videos play from a lighter copy (main/services/media-playback.ts):
+        a 4K file on two screens stalls the graphics card. 720p is for a
+        computer that struggles with 1080p.
+      */}
+      <Card title="Video">
+        <SelectRow
+          label="Playback size"
+          desc="Larger videos play from a copy at this size"
+          value={settings.display.videoPlayback ?? 'auto'}
+          options={[
+            { value: 'auto', label: '1080p' },
+            { value: '720', label: '720p (slower computers)' },
+            { value: 'original', label: 'Original' }
+          ]}
+          onChange={(v) => void patchSettings({ display: { videoPlayback: v as 'auto' | '720' | 'original' } })}
+        />
+      </Card>
       <DefaultThemeCard />
       {/* Above the screens, for the reason Automatic slides is: after four of them it would be out of sight. */}
       <LooksCard />

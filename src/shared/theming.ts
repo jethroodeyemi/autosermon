@@ -84,6 +84,19 @@ export const themeSampleSlide = (theme: Theme): Slide => {
 export const themeNewSlides = (slides: Slide[], theme: Theme | null | undefined): Slide[] =>
   theme ? slides.map((slide) => themeItemSlide(slide, theme)) : slides
 
+/**
+ * The theme a slide added to an item wears: the item's own, else the one new
+ * items start in (Settings › Themes, the Default). An item made before a
+ * default was chosen, or brought in from elsewhere, has none of its own, and
+ * its new slides came out in a preset gradient with plain text, whatever the
+ * church's default looked like.
+ */
+export const newSlideTheme = (
+  itemThemeId: Id | null | undefined,
+  defaultThemeId: Id | null | undefined,
+  find: (id: Id) => Theme | null | undefined
+): Theme | null => (itemThemeId ? find(itemThemeId) : null) ?? (defaultThemeId ? find(defaultThemeId) : null) ?? null
+
 /** The theme an item wears, when it still exists. */
 export const themeById = (themes: readonly Theme[], id: Id | null | undefined): Theme | null =>
   (id ? themes.find((t) => t.id === id) : undefined) ?? null

@@ -809,6 +809,29 @@ function applyMedia(st){
   el.innerHTML=pic+mediaDim(m);
   el.style.cssText=bgCss(m);
 }
+/*
+ * The desk's media controls: a pause holds the frame it was paused on, and a
+ * seek moves the clip by as much as the desk moved it. Moved by the change in
+ * when it went up, not by the clock: this browser's clock is not the desk's.
+ */
+var tKey=null,tAt=null,tPaused=null;
+function syncTransport(st){
+  var el=document.getElementById('medial');
+  var v=el?el.querySelector('video'):null;
+  var m=st&&st.media;
+  if(!v||!m||m.type!=='video'){tKey=null;tAt=null;tPaused=null;return;}
+  if(typeof m.volume==='number')v.volume=Math.max(0,Math.min(1,m.volume));
+  var paused=typeof st.mediaPausedAt==='number';
+  if(paused){
+    if(!v.paused)v.pause();
+    if(Math.abs(v.currentTime-st.mediaPausedAt)>0.15)v.currentTime=st.mediaPausedAt;
+  }else{
+    if(tKey===mediaKey&&tPaused===false&&tAt!=null&&st.mediaAt!=null&&st.mediaAt!==tAt)
+      v.currentTime=Math.max(0,v.currentTime+(tAt-st.mediaAt)/1000);
+    if(v.paused&&!(m.loop===false&&v.ended)){var p=v.play();if(p&&p.catch)p.catch(function(){});}
+  }
+  tKey=mediaKey;tAt=st.mediaAt;tPaused=paused;
+}
 function sceneHtml(st){
   if(!st||!st.live||st.blackout||!st.content||!layerOn('slides'))return '';
   var c=st.content;
@@ -934,6 +957,7 @@ function apply(st){
   // The media layer is independent of the crossfade, so it is applied on
   // every state — a media change with no slide change must still land.
   applyMedia(st);
+  syncTransport(st);
   var ofade=Math.max(0,num(st&&st.propsFadeMs,600));
   applyOverlays('props',st&&st.props,ofade);
   applyOverlays('messages',st&&st.messages,ofade);

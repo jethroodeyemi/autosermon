@@ -330,6 +330,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* The tiles are sized for the width without the bar, so the bar arriving does not resize them. */
+  scrollbar-gutter: stable;
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -431,6 +433,11 @@
 }
 .entryRow:hover .thumb:not(.thumbOn) {
   border-color: var(--fg-ghost);
+}
+/* An entry a layer is dragged over: it takes a copy when dropped. */
+.entryRow[data-drop-target] .thumb {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 .entryDirty {
   width: 6px;

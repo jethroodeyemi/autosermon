@@ -63,6 +63,7 @@ import {
 import { StageView } from '@/components/slide/StageView'
 import { useAssetResolver } from '@/lib/assets'
 import { keyLabel } from '@/lib/chord'
+import { clipFrom, clipStageObjects, copyStageObjects } from '@/lib/editorClipboard'
 import { RegionBox, type SnapState } from './layout/RegionBox'
 import { HexField } from './layout/HexField'
 import { toHex, withAlpha } from './layout/LayoutInspector'
@@ -97,7 +98,8 @@ const HISTORY_LIMIT = 100
  * Copied objects, kept for as long as the window is open: a paste goes into
  * whichever layout is open then, so objects move between layouts.
  */
-let clipboard: StageObject[] = []
+/** What a dragged object row carries, so a layout in the list can take a copy. */
+export const STAGE_OBJECTS_DRAG = 'application/x-autosermon-stage-objects'
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
@@ -264,6 +266,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   }, [])
 
   const [selection, setSelection] = useState<string[]>([])
+  /** The layout in the list a dragged object is over. */
+  const [dropOn, setDropOn] = useState<string | null>(null)
 
   /** Loads a layout into the editor as it is saved, with a fresh history. */
   const load = (layout: StageLayout | null): void => {
@@ -386,21 +390,45 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     setSelection([])
   }
 
-  const copyObjectsOf = (ids: readonly string[] = selection): void => {
-    const picked = objectsOf(ids)
-    if (picked.length) clipboard = clone(picked)
-  }
+  // The editors' clipboard (lib/editorClipboard.ts): a text box copied here pastes into a theme or a slide, and back.
+  const copyObjectsOf = (ids: readonly string[] = selection): void => copyStageObjects(objectsOf(ids), draft?.id ?? null)
   const cutObjects = (ids: readonly string[] = selection): void => {
     copyObjectsOf(ids)
     removeObjects(ids)
   }
   const paste = (): void => {
-    if (clipboard.length === 0 || !draft) return
-    const copies = copyObjects(clipboard)
+    const held = clipStageObjects()
+    if (!held || !draft) return
+    // Into the layout they came from, a step on so they do not hide the originals; anywhere else, where they were.
+    const copies = copyObjects(held, clipFrom() === draft.id ? 40 : 0)
     // The next paste lands a step further on, so pasted copies never hide each other.
-    clipboard = clone(copies)
+    copyStageObjects(copies, draft.id)
     insert(copies)
   }
+
+  /*
+   * Copies of objects into another layout, which the editor then opens with
+   * them selected: from an object's Copy to menu, or dragged from the
+   * objects list onto a layout. A layout with unsaved changes asks first,
+   * as opening another one always does.
+   */
+  const carried = useRef<StageObject[] | null>(null)
+  const copyToLayout = (target: Id, ids: readonly string[] = selection): void => {
+    const picked = objectsOf(ids)
+    const into = find(target)
+    if (picked.length === 0 || !into || target === draft?.id) return
+    guard(() => {
+      carried.current = clone(picked)
+      load(into)
+    })
+  }
+  useEffect(() => {
+    const src = carried.current
+    if (!src || !draft) return
+    carried.current = null
+    insert(copyObjects(src, 0))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.id])
   const duplicateObjects = (ids: readonly string[] = selection): void => insert(copyObjects(objectsOf(ids)))
   const selectAll = (): void => setSelection(objects.map((o) => o.id))
   const restack = (to: 'forward' | 'backward' | 'front' | 'back', ids: readonly string[] = selection): void => {
@@ -675,7 +703,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     ['next-slide', 'Picture']
   ])
   const canvasMenu = (): MenuItemSpec[] => [
-    { label: 'Paste', right: keyLabel('Mod+V'), disabled: clipboard.length === 0, onSelect: paste },
+    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(), onSelect: paste },
     { label: 'Select all', right: keyLabel('Mod+A'), disabled: objects.length === 0, onSelect: selectAll },
     { sep: true },
     { label: 'Current slide', items: currentMenu },
@@ -696,7 +724,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     return [
       { label: 'Cut', right: keyLabel('Mod+X'), onSelect: () => cutObjects(ids) },
       { label: 'Copy', right: keyLabel('Mod+C'), onSelect: () => copyObjectsOf(ids) },
-      { label: 'Paste', right: keyLabel('Mod+V'), disabled: clipboard.length === 0, onSelect: paste },
+      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(), onSelect: paste },
       { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateObjects(ids) },
       { sep: true },
       { label: 'Bring forward', right: keyLabel('Mod+]'), onSelect: () => restack('forward', ids) },
@@ -822,8 +850,28 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
               aria-pressed={l.id === draft?.id}
               title={l.name}
               data-stage-layout={l.id}
+              data-drop-target={dropOn === l.id || undefined}
               onClick={() => open(l.id)}
               onContextMenu={(e) => openAt(e, layoutMenu(l))}
+              onDragOver={(e) => {
+                // Objects dragged from the list: a copy goes into this layout.
+                if (l.id === draft?.id || !e.dataTransfer.types.includes(STAGE_OBJECTS_DRAG)) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'copy'
+                setDropOn(l.id)
+              }}
+              onDragLeave={() => setDropOn((cur) => (cur === l.id ? null : cur))}
+              onDrop={(e) => {
+                setDropOn(null)
+                const raw = e.dataTransfer.getData(STAGE_OBJECTS_DRAG)
+                if (!raw) return
+                e.preventDefault()
+                try {
+                  copyToLayout(l.id, JSON.parse(raw) as string[])
+                } catch {
+                  // Not ours.
+                }
+              }}
             >
               <span className={s.screenName}>{l.id === draft?.id ? draft.name : l.name}</span>
               <span className={s.screenSub}>{usedBy(l)}</span>
@@ -1111,8 +1159,10 @@ const ObjectList: React.FC<{
               draggable
               onDragStart={(e) => {
                 setDrag(i)
-                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.effectAllowed = 'copyMove'
                 e.dataTransfer.setData('text/plain', obj.id)
+                // Dropped on another layout, it and the rest of the selection are copied there.
+                e.dataTransfer.setData(STAGE_OBJECTS_DRAG, JSON.stringify(selection.includes(obj.id) ? selection : [obj.id]))
               }}
               onDragOver={(e) => {
                 e.preventDefault()

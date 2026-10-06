@@ -72,7 +72,8 @@ import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import { aligned, restacked, type Restack } from './editor/layer-order'
 import { receiveEditorMedia, type EditorMediaPick, type PickOutcome } from './editor/media-pick'
-import { copiedLayerId, themeById, themeNewSlides } from '@/lib/theme'
+import { copiedLayerId, newSlideTheme, themeById, themeNewSlides } from '@/lib/theme'
+import { clipLayers, copyLayers, noteSlideCopied, pastesLayers } from '@/lib/editorClipboard'
 import { blankMessageTheme, blankProp, copyMessageTheme, copyProp } from '@/lib/overlays'
 import { newTheme } from '@/screens/settings/pages/ThemesPage'
 import s from './editor/editor.module.css'
@@ -610,8 +611,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const themeMode = theme !== null
   // One slide, with no deck around it: a theme, a prop or a message theme.
   const single = themeMode || overlayMode
-  // The item's theme, which a slide made here takes. A theme being edited has no item.
-  const itemTheme = themeMode ? null : themeById(themes, item?.themeId)
+  // The theme a slide made here takes: the item's, else the default. A theme being edited has no item.
+  const defaultThemeId = useStore((st) => st.settings?.ui.defaultThemeId ?? null)
+  const itemTheme = themeMode ? null : newSlideTheme(item?.themeId, defaultThemeId, (id) => themeById(themes, id))
   const { push } = useToast()
   const { menu, openAt, openUnder, close: closeMenu, isOpen: menuOpen } = useMenu()
   /** What this editor is called to the rest of the app while it holds unsaved edits (hooks/useUnsavedWork.ts). */
@@ -653,14 +655,18 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  /** The slide whose name is being changed, by position. */
+  const [slideRename, setSlideRename] = useState<number | null>(null)
   const [themePrompt, setThemePrompt] = useState(false)
   const [assetUrls, setAssetUrls] = useState<Record<string, string>>({})
 
   const clipboard = useRef<Slide | null>(null)
-  /** Layers copied or cut with Ctrl+C or Ctrl+X; kept across entries, so one prop's box goes onto another. */
-  const layerClipboard = useRef<Layer[] | null>(null)
-  /** Which of the two Ctrl+V pastes: whatever was copied last. */
-  const pasteNext = useRef<'slide' | 'layers'>('slide')
+  /*
+   * Layers copied or cut with Ctrl+C or Ctrl+X go on the editors' clipboard
+   * (lib/editorClipboard.ts), which every editor shares: one theme's box goes
+   * onto another theme, a prop, a message theme or a slide. Ctrl+V pastes
+   * whichever was copied last, layers or a slide.
+   */
   const slide: Slide | null = slides[slideIndex] ?? null
   const layers = slide?.layers ?? []
 
@@ -1138,8 +1144,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const copySelection = useCallback((): Layer[] => {
     const picked = layers.filter((l) => selection.includes(l.id))
     if (picked.length === 0) return picked
-    layerClipboard.current = structuredClone(picked)
-    pasteNext.current = 'layers'
+    copyLayers(picked, slide?.id ?? null)
     return picked
   }, [layers, selection])
 
@@ -1149,8 +1154,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
    * they land a little down and right, so the copy is not hidden under the
    * original; anywhere else they keep their place.
    */
-  const pasteLayers = useCallback(() => {
-    const src = layerClipboard.current
+  const placeLayers = useCallback((src: Layer[] | null) => {
     if (!src?.length) return
     const target = slides.length === 0 ? 0 : Math.min(slideIndex, slides.length - 1)
     const here = new Set((slides[target]?.layers ?? []).map((l) => l.id))
@@ -1175,6 +1179,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     setEditingLayerId(null)
     setPanel(copies.length === 1 ? panelForKind(copies[0].kind) : 'layer')
   }, [commitSlides, itemTheme, slideIndex, slides])
+  const pasteLayers = useCallback(() => placeLayers(clipLayers()), [placeLayers])
 
   /* ---------------------------------------------------------- select */
 
@@ -1251,6 +1256,28 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     setEditingLayerId(null)
     setPop(null)
   }
+
+  /*
+   * Layers copied into another theme, prop or message theme, which the editor
+   * then moves to with the copies selected: from a layer's Copy to menu, or
+   * dragged from the layer list onto an entry in the rail. They keep their
+   * place, as a paste into another entry does; the entry left keeps its draft.
+   */
+  const carried = useRef<Layer[] | null>(null)
+  const copyLayersTo = (target: string, ids: readonly string[]): void => {
+    const picked = layers.filter((l) => ids.includes(l.id))
+    if (!kind || picked.length === 0 || target === entryId || !seedOf(target)) return
+    carried.current = structuredClone(picked)
+    switchEntry(target)
+  }
+  // Once the editor is on the entry they were carried to, they go down there, selected.
+  useEffect(() => {
+    const src = carried.current
+    if (!src) return
+    carried.current = null
+    placeLayers(src)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId])
 
   /** A new entry of the kind, made the way Settings › Themes makes one, and opened. */
   const addEntry = async (): Promise<void> => {
@@ -1747,11 +1774,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         return
       }
       clipboard.current = slide
-      pasteNext.current = 'slide'
+      noteSlideCopied()
       push('info', 'Slide copied')
       return
     }
-    if (mod && e.key.toLowerCase() === 'v' && pasteNext.current === 'layers' && layerClipboard.current) {
+    if (mod && e.key.toLowerCase() === 'v' && pastesLayers()) {
       stop()
       pasteLayers()
       return
@@ -1892,10 +1919,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         right: keyLabel('Mod+C'),
         onSelect: () => {
           clipboard.current = target ?? null
-          pasteNext.current = 'slide'
+          noteSlideCopied()
         }
       },
       { label: 'Duplicate', right: keyLabel('Mod+D'), disabled: single, onSelect: () => duplicateSlide(i) },
+      { label: 'Rename…', disabled: single, onSelect: () => setSlideRename(i) },
       { sep: true },
       {
         label: 'Group',
@@ -1940,6 +1968,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const stack = (how: Restack): (() => void) => () => setLayers(restacked(layers, ids, how))
     return [
       { label: 'Rename', disabled: picked.length > 1 || heldIds.includes(id), onSelect: () => setRenaming({ id, name: l.name }) },
+      {
+        label: 'Copy',
+        right: keyLabel('Mod+C'),
+        onSelect: () => {
+          copyLayers(picked, slide?.id ?? null)
+          push('info', picked.length === 1 ? 'Layer copied' : `${picked.length} layers copied`)
+        }
+      },
+      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(), onSelect: () => pasteLayers() },
       { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateLayers(ids) },
       {
         label: 'Bring forward',
@@ -2009,6 +2046,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     { label: 'Add timer', onSelect: () => insertLayer(makeTimer()) },
     { label: 'Add HTML layer', onSelect: () => insertLayer(makeHtml()) },
     { sep: true },
+    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(), onSelect: () => pasteLayers() },
     {
       label: 'Paste slide',
       right: keyLabel('Mod+V'),
@@ -2591,6 +2629,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 onSelect={(id) => switchEntry(id)}
                 onContextMenu={(id, e) => openAt(e, entryMenuItems(id), 200)}
                 onAdd={() => void addEntry()}
+                onDropLayers={(id, ids) => copyLayersTo(id, ids)}
               />
             ) : (
               <SlideList
@@ -2609,6 +2648,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                   selectSlideAt(i)
                   openAt(e, slideMenuItems(i))
                 }}
+                onRename={(i) => setSlideRename(i)}
                 onAdd={addSlide}
                 onExport={() => void exportImages()}
               />
@@ -2835,6 +2875,22 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           />
         </>
       )}
+
+      <PromptDialog
+        open={slideRename !== null}
+        title="Rename slide"
+        label="Slide name"
+        defaultValue={(slideRename !== null && slides[slideRename]?.title) || ''}
+        placeholder={slideRename !== null ? slides[slideRename]?.group || `Slide ${slideRename + 1}` : ''}
+        confirmLabel="Rename"
+        allowEmpty
+        onSubmit={(name) => {
+          const at = slideRename
+          // Cleared, it is named by its group or its number again.
+          if (at !== null) updateSlideAt(at, (sl) => ({ ...sl, title: name || undefined }))
+        }}
+        onClose={() => setSlideRename(null)}
+      />
 
       <PromptDialog
         open={themePrompt}

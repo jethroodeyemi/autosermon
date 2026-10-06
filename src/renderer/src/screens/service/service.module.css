@@ -741,6 +741,15 @@
   gap: 8px;
 }
 
+/* The picture and the row under it, in all the height the column has: what the picture is sized from. */
+.previewStack {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /*
  * Shrinks to the picture: when the column's width is what limits it, the
  * spare height goes below the status row rather than between the picture and
@@ -760,7 +769,9 @@
   overflow: hidden;
 }
 .previewAreaScroll {
-  overflow-y: auto;
+  overflow: hidden auto;
+  /* Kept for the scrollbar whether or not it shows; the tiles are drawn that much narrower (ProgramPanel's SCROLLBAR). */
+  scrollbar-gutter: stable;
 }
 
 .previewArea > .preview {
@@ -812,6 +823,7 @@
 }
 
 .statusRow {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;

@@ -10,6 +10,7 @@
 import type { AppMenuItem, EditCommand } from './chrome'
 import type {
   EditorDraftRecord,
+  MediaTransport,
   AiCompletionRequest,
   AiCompletionResponse,
   AiProviderId,
@@ -707,6 +708,8 @@ export interface ApiSchema {
   'program:showMedia': (media: Background | null) => Promise<void>
   /** Takes the media layer down, leaving whatever slide is up. */
   'program:clearMedia': () => Promise<void>
+  /** Plays, pauses, seeks, loops or sets the sound of the video on the media layer, on every screen. */
+  'program:mediaTransport': (command: MediaTransport) => Promise<void>
   /** Takes the slide down, leaving the media layer up. */
   'program:clearSlide': () => Promise<void>
   /**
@@ -999,7 +1002,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
-  'program:show', 'program:clear', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:show', 'program:clear', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:mediaTransport', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:stageMessage', 'program:stageLayout',
   'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',

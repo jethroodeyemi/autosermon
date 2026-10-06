@@ -304,6 +304,9 @@ export const ServiceScreen: React.FC = () => {
     return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'}?${also}`
   }, [deleteTarget, playlists])
   const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
+  /** The slide whose name is being changed, by position in the item. */
+  const [slideRename, setSlideRename] = useState<number | null>(null)
+  const renamingSlide = slideRename !== null ? item?.slides[slideRename] : undefined
 
   /* ---------------------------------------------------- slide actions */
 
@@ -846,6 +849,7 @@ export const ServiceScreen: React.FC = () => {
         { label: 'Edit slide', right: isSectionKey('e') ? 'F2' : 'E', onSelect: () => openEditor(item.id, index) },
         { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(item.id, index) },
         { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? selection : [index]) },
+        { label: 'Rename…', onSelect: () => setSlideRename(index) },
         { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
         { sep: true },
         // What the slides do as they go live, as ProPresenter's Add Action and Add Media Action.
@@ -1267,6 +1271,22 @@ export const ServiceScreen: React.FC = () => {
           if (renameTarget) void updateItem(renameTarget.id, (it) => ({ ...it, name: value }))
         }}
         onClose={() => setRenameTarget(null)}
+      />
+
+      <PromptDialog
+        open={renamingSlide !== undefined}
+        title="Rename slide"
+        label="Slide name"
+        defaultValue={renamingSlide?.title ?? ''}
+        placeholder={renamingSlide?.group || (slideRename !== null ? `Slide ${slideRename + 1}` : '')}
+        confirmLabel="Rename"
+        allowEmpty
+        onSubmit={(value) => {
+          const at = slideRename
+          // Cleared, it is named by its group or its number again.
+          if (item && at !== null) void updateSlide(item.id, at, (sl) => ({ ...sl, title: value || undefined }))
+        }}
+        onClose={() => setSlideRename(null)}
       />
 
       <DestinationDialog

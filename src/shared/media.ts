@@ -15,6 +15,25 @@ import { assetFit } from './media-fit'
 export const assetSrc = (asset: Pick<MediaAsset, 'file'>): string => `asset://media/${encodeURIComponent(asset.file)}`
 
 /**
+ * The media id an asset:// address is for, or null for any other address.
+ *
+ * A file is named for its id (`<id>.<ext>`), and so is a video's playback
+ * copy (`playback/<id>-<height>.mp4`, main/services/media-playback.ts): two
+ * addresses with the same id are the same picture, at another size.
+ */
+export const assetIdOf = (url: string): string | null => {
+  if (!url.startsWith('asset://media/')) return null
+  let last = url.slice(url.lastIndexOf('/') + 1)
+  try {
+    last = decodeURIComponent(last)
+  } catch {
+    return null
+  }
+  last = last.slice(last.lastIndexOf('/') + 1)
+  return /^([0-9a-f]{32})(?:[.-]|$)/.exec(last)?.[1] ?? null
+}
+
+/**
  * The program media layer an asset becomes when it is sent to the output.
  *
  * One definition for the media dock's click and a slide's media action, so a

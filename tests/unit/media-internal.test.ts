@@ -418,6 +418,7 @@ const register = async (): Promise<void> => {
     emit: () => undefined,
     toast: (_level: string, message: string) => h.toasts.push(message),
     settings: () => ({}),
+    onSettingsChanged: () => () => undefined,
     services: {
       library: {
         assetHolders: () => h.library.holders,

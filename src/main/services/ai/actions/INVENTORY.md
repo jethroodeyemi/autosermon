@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (255)
+## Actions (256)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -124,6 +124,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `previous_slide` | live | renderer | Go back a slide on the screens. | store.prevSlide |
 | `show_scripture` | live | main | Put a Bible passage on the screens, in an installed translation. | `bible:parseRef`, `bible:verses`, `program:show` |
 | `show_media` | live | main | Put a picture or video on the media layer, under whatever slide is up. | `program:showMedia` |
+| `media_controls` | live | main | Play, pause, restart, seek or skip the video on the media layer, or set its loop, sound and volume, on every screen. | `program:mediaTransport` |
 | `show_ai_note` | live | renderer | Put an AI note from the notes panel on the screens. | store.goLive |
 | `show_detection` | live | renderer | Put a verse the transcript raised (Detected panel) on the screens. | store.goLive |
 | `clear` | live | main | Clear the screens: everything, or one layer (slide, media, props, messages). | `program:clear`, `program:clearSlide`, `program:clearMedia`, `program:clearProps`, `program:clearMessages`, store.clearLive, store.clearSlide, store.clearMedia, store.clearProps, store.clearMessages |
@@ -440,7 +441,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (239)
+## IPC keys (240)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -590,6 +591,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:retranslate` | `retranslate_live` |  |
 | `program:showMedia` | `show_media` |  |
 | `program:clearMedia` | `clear` |  |
+| `program:mediaTransport` | `media_controls` |  |
 | `program:clearSlide` | `clear` |  |
 | `program:setLive` | `set_output_live` |  |
 | `program:blackout` | `blackout` |  |

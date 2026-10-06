@@ -24,6 +24,8 @@ export interface SlideListProps {
   onSelect: (index: number) => void
   onReorder: (from: number, to: number) => void
   onContextMenu: (index: number, e: React.MouseEvent) => void
+  /** Double-click on a slide's name. */
+  onRename?: (index: number) => void
   onAdd: () => void
   onExport: () => void
 }
@@ -44,6 +46,7 @@ export const SlideList: React.FC<SlideListProps> = ({
   onSelect,
   onReorder,
   onContextMenu,
+  onRename,
   onAdd,
   onExport
 }) => {
@@ -92,7 +95,7 @@ export const SlideList: React.FC<SlideListProps> = ({
         </div>
       </div>
 
-      <div className={s.slidesScroll} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+      <div className={s.slidesScroll} data-editor-slides="" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
         {slides.length === 0 ? (
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
@@ -134,7 +137,11 @@ export const SlideList: React.FC<SlideListProps> = ({
                 setOver(null)
               }}
             >
-              <span className={s.slideRowLabel}>
+              <span
+                className={s.slideRowLabel}
+                data-slide-name=""
+                onDoubleClick={onRename && !themeMode ? () => onRename(i) : undefined}
+              >
                 {slide.group && <span className={s.groupDot} style={{ background: groupColor[slide.group] ?? 'var(--fg-ghost)' }} />}
                 <span className="truncate">{labelFor(slide, i)}</span>
               </span>

@@ -320,6 +320,8 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
     textDecoration: decoration || undefined,
     padding: st.padding * scale,
     background: st.boxBackground ?? undefined,
+    // Rounded corners belong to the fill: a box without one has none to round.
+    borderRadius: st.boxBackground && st.boxRadius ? st.boxRadius * scale : undefined,
     WebkitTextStroke: st.stroke ? `${Math.max(0, st.stroke.width) * scale}px ${st.stroke.color}` : undefined,
     textShadow: st.shadow
       ? `${st.shadow.x * scale}px ${st.shadow.y * scale}px ${st.shadow.blur * scale}px ${st.shadow.color}`

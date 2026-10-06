@@ -14,6 +14,7 @@ import { createPortal } from 'react-dom'
 import { useStore } from '@/store'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
 import { ProgramPanel } from './ProgramPanel'
+import { MediaTransport } from './MediaTransport'
 import { RailPane } from './RailPane'
 
 /** The column's own panel in each screen's group: the same id and bounds on both. */
@@ -80,14 +81,16 @@ export function useDockSizes(
 
 /**
  * The split inside the column, one group id for both screens. The program
- * is the fixed panel, so its height is what is remembered; the tabs below take
- * the rest of the column, to the bottom.
+ * and the media controls under it are fixed panels, so their heights are what
+ * is remembered; the tabs below take the rest of the column, to the bottom.
  */
 const SPLIT_PANELS: PanelSpec[] = [
   { id: 'program', defaultSize: 290, minSize: 170, maxSize: 760 },
+  { id: 'transport', defaultSize: 104, minSize: 84, maxSize: 220 },
   { id: 'railPane', flex: true }
 ]
-const SPLIT_PANEL_IDS = SPLIT_PANELS.map((p) => p.id)
+/** In the order they are saved: the media controls came later, so a saved program height still reads as one. */
+const SPLIT_PANEL_IDS = ['program', 'railPane', 'transport']
 
 /**
  * A screen's panel sizes, with the column's width read from and written to
@@ -124,6 +127,7 @@ const RightRailView: React.FC = () => {
         onSizes={split.onSizes}
       >
         <ProgramPanel />
+        <MediaTransport />
         <RailPane />
       </PanelGroup>
     </div>

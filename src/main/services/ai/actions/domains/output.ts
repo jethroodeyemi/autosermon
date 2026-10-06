@@ -6,11 +6,11 @@
  */
 import { LAYOUT_SUCCESSORS, THEME_SUCCESSORS } from '@shared/defaults'
 import { assetBackground } from '@shared/media'
-import type { Look, Output, VerseRef } from '@shared/types'
+import type { Look, MediaTransport, Output, VerseRef } from '@shared/types'
 import { formatRef } from '../../../bible/parser'
 import { clone, link, q, remember } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, bool, id, int, nullable, object, oneOf, opt, str } from '../schema'
+import { anyObject, bool, id, int, nullable, num, object, oneOf, opt, str } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -254,6 +254,49 @@ export const outputActions: ActionSpec[] = [
       if (asset.kind === 'audio') throw new ActionError(`"${asset.name}" is audio; only pictures and videos go on the media layer.`)
       await env.ctx.invoke('program:showMedia', assetBackground(asset))
       return { summary: `Put ${q(asset.name)} on the media layer` }
+    }
+  },
+  {
+    name: 'media_controls',
+    domain: 'output',
+    summary: 'Play, pause, restart, seek or skip the video on the media layer, or set its loop, sound and volume, on every screen.',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['program:mediaTransport'],
+    notes: 'Only a video on the media layer (read scope "program" says what is up and where it is). seek takes seconds from the start; skip takes seconds to move by (negative is back).',
+    args: object({
+      action: oneOf(['play', 'pause', 'restart', 'seek', 'skip', 'loop', 'sound', 'volume'], 'What to do.'),
+      seconds: opt(num('seek: seconds from the start; skip: seconds to move by, negative to go back.')),
+      on: opt(bool('loop: loop it; sound: its sound on the audience screens.')),
+      level: opt(num('volume: 0 to 1.', { minimum: 0, maximum: 1 }))
+    }),
+    async run(a, env) {
+      const s = await env.ctx.invoke('program:state')
+      if (s.media?.type !== 'video') throw new ActionError('There is no video on the media layer.')
+      const action = String(a.action) as MediaTransport['action']
+      if ((action === 'seek' || action === 'skip') && typeof a.seconds !== 'number') throw new ActionError(`${action} needs seconds.`)
+      if ((action === 'loop' || action === 'sound') && typeof a.on !== 'boolean') throw new ActionError(`${action} needs on: true or false.`)
+      if (action === 'volume' && typeof a.level !== 'number') throw new ActionError('volume needs a level from 0 to 1.')
+      const command: MediaTransport =
+        action === 'seek' || action === 'skip'
+          ? { action, seconds: a.seconds as number }
+          : action === 'loop' || action === 'sound'
+            ? { action, on: a.on as boolean }
+            : action === 'volume'
+              ? { action, level: a.level as number }
+              : { action }
+      await env.ctx.invoke('program:mediaTransport', command)
+      const said: Record<string, string> = {
+        play: 'Playing the video',
+        pause: 'Paused the video',
+        restart: 'Started the video again',
+        seek: `Moved the video to ${a.seconds} s`,
+        skip: `Moved the video ${(a.seconds as number) < 0 ? 'back' : 'on'} ${Math.abs(a.seconds as number)} s`,
+        loop: a.on ? 'The video loops' : 'The video plays once',
+        sound: a.on ? 'The video’s sound is on' : 'The video’s sound is off',
+        volume: `Video volume ${Math.round((a.level as number) * 100)}%`
+      }
+      return { summary: said[action] ?? 'Done' }
     }
   },
   {

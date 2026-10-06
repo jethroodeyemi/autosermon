@@ -63,6 +63,8 @@ export interface Background {
   muted?: boolean
   /** 0..1 dim overlay painted above the background. */
   dim?: number
+  /** 0..1, how loud a video with its sound on plays; absent is full. Set from the media controls. */
+  volume?: number
 }
 
 export interface TextStyle {
@@ -1084,6 +1086,13 @@ export interface MediaAsset {
   fit?: MediaFit
   /** With `fit: 'custom'`. */
   crop?: MediaCrop
+  /**
+   * A video's lighter copy, which the screens play instead of the file
+   * (main/services/media-playback.ts). `file` null means the video was
+   * measured and is no larger than `target`: it plays as it is. Made again
+   * when the setting asks for another size.
+   */
+  playback?: { file: string | null; target: number; width: number; height: number }
 }
 
 /* -------------------------------------------------------------- output */
@@ -1280,6 +1289,18 @@ export interface OutputLayers {
 }
 
 /** What the audience is currently seeing. */
+/** What the media controls ask of the video on the media layer. */
+export type MediaTransport =
+  | { action: 'play' }
+  | { action: 'pause' }
+  | { action: 'toggle' }
+  | { action: 'restart' }
+  | { action: 'seek'; seconds: number }
+  | { action: 'skip'; seconds: number }
+  | { action: 'loop'; on: boolean }
+  | { action: 'sound'; on: boolean }
+  | { action: 'volume'; level: number }
+
 export interface ProgramState {
   /** null when output is cleared. */
   content: ProgramContent | null
@@ -1321,6 +1342,12 @@ export interface ProgramState {
    * starting over.
    */
   mediaAt?: number
+  /**
+   * Seconds into the media layer's video where it stands paused (the media
+   * controls beside the program); absent while it plays. Every screen holds
+   * that frame.
+   */
+  mediaPausedAt?: number
   /** Audience output enabled (the header's "Output on" button). */
   live: boolean
   /**
@@ -2224,6 +2251,12 @@ export interface Settings {
      * off, for a church that would rather the last thing shown stayed.
      */
     autoClearSeconds: number
+    /**
+     * The largest video the screens play: a video bigger than this plays from
+     * a copy made at this size (main/services/media-playback.ts). 'auto' is
+     * 1080p; 'original' plays every file as it is.
+     */
+    videoPlayback: 'auto' | '720' | 'original'
     scriptureLayoutId: Id | null
     notesLayoutId: Id | null
     /** The audience surfaces. Empty until the first one is created. */

@@ -1092,6 +1092,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
      * expounded, short enough that it is not still up during the next thing.
      */
     autoClearSeconds: 120,
+    // Videos larger than 1080p play from a 1080p copy: a 4K file on two screens stalls the graphics card.
+    videoPlayback: 'auto',
     scriptureLayoutId: 'layout-scripture',
     notesLayoutId: 'layout-notes',
     // Created on first use from whatever the display settings point at, so a

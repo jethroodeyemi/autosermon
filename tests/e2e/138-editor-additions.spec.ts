@@ -673,6 +673,55 @@ test('Discard and Discard all in the window; a draft whose item is gone is let g
   await expect(recovery()).toHaveCount(0)
 })
 
+/* ----------------------------------------------------------- slide names */
+
+const NAMED = `${P}-named`
+
+test('a slide is renamed from its menu or a double-click in the editor, and from the grid', async () => {
+  // Slides with no name of their own: the list calls them by number.
+  const unnamed = (id: string, words: string) => ({ ...slideOf(id, [textLayer(`${id}-t`, words)]), title: undefined })
+  await rig.putItem(NAMED, `${P} Named`, [unnamed(`${NAMED}-0`, 'One'), unnamed(`${NAMED}-1`, 'Two')])
+  await rig.openEditor(NAMED)
+  const names = page().locator('[data-editor-slide] [data-slide-name]')
+  await expect(names.nth(1)).toHaveText('Slide 2')
+
+  // The slide's menu.
+  await page().locator('[data-editor-slide]').nth(1).click({ button: 'right' })
+  await menuItem('Rename…').click()
+  const field = page().getByRole('dialog').getByRole('textbox')
+  await expect(field).toHaveAttribute('placeholder', 'Slide 2')
+  await field.fill('Social presence')
+  await page().getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(names.nth(1)).toHaveText('Social presence')
+
+  // A double-click on the name; cleared, it is the slide's number again.
+  await names.nth(0).dblclick()
+  await expect(field).toBeVisible()
+  await field.fill('Welcome')
+  await field.press('Enter')
+  await expect(names.nth(0)).toHaveText('Welcome')
+  await names.nth(1).dblclick()
+  await expect(field).toHaveValue('Social presence')
+  await field.fill('')
+  await page().getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(names.nth(1)).toHaveText('Slide 2')
+
+  await rig.save()
+  expect((await rig.savedSlide(0, NAMED)).title).toBe('Welcome')
+  expect((await rig.savedSlide(1, NAMED)).title).toBeUndefined()
+  await rig.closeEditor()
+
+  // On the Presentation grid, the slide's own menu.
+  await rig.store('setScreen', 'service')
+  await rig.store('setActiveItem', NAMED)
+  const card = page().locator('[data-tour="slides"] [data-slide-index="1"]').first()
+  await card.click({ button: 'right' })
+  await menuItem('Rename…').click()
+  await field.fill('Social presence')
+  await field.press('Enter')
+  await expect.poll(async () => (await rig.savedSlide(1, NAMED)).title).toBe('Social presence')
+})
+
 test('a window that crashes mid-edit comes back offering the edit', async () => {
   test.setTimeout(180_000)
   await editWithoutSaving(DRAFT_ITEM, 15)

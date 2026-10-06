@@ -6,7 +6,7 @@
 import { DEFAULT_HOTKEYS, makeId } from '@shared/defaults'
 import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER, normaliseChord, type KeyPlatform } from '@shared/keyClash'
 import type { AutoSermonDocKind, MidiAction, MidiBinding, Slide } from '@shared/types'
-import { themeNewSlides } from '@shared/theming'
+import { newSlideTheme, themeNewSlides } from '@shared/theming'
 import { checkPeer } from '@shared/sync-peers'
 import { INTERNAL_SETTINGS, SECRET_SETTINGS, SETTINGS_BY_ACTION, SETTINGS_GUIDE } from '../settings-guide'
 import { kindForFile } from '../../../formats'
@@ -394,7 +394,7 @@ export const systemActions: ActionSpec[] = [
       if (!slides.length) throw new ActionError('No slides came out of that text.')
       if (a.itemId) {
         const before = await R.item(env, a.itemId)
-        const theme = before.themeId ? env.ctx.services.library?.getTheme(before.themeId) : undefined
+        const theme = newSlideTheme(before.themeId, env.ctx.settings().ui.defaultThemeId, (id) => env.ctx.services.library?.getTheme(id))
         const saved = await saveItem(env, { ...before, slides: [...before.slides, ...themeNewSlides(slides as Slide[], theme)] }, before)
         return { summary: `Added ${slides.length} slides to ${q(saved.name)}`, data: { itemId: saved.id }, link: openItem(saved.id) }
       }

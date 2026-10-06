@@ -623,6 +623,7 @@ const startServer = async (): Promise<ServerStatus> => {
       mediaSessions,
       displayConfig,
       registerMedia,
+      playbackFile: (asset) => mediaStore()?.playbackFile(asset) ?? null,
       log: (message) => log.info(`server: ${message}`)
     })
 

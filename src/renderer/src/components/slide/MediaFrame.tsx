@@ -16,8 +16,9 @@
  * the video already playing into a 64-pixel canvas, a frame at a time, and
  * the browser enlarges and blurs that.
  */
-import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { MediaCrop, MediaFit } from '@shared/types'
+import { assetIdOf } from '@shared/media'
 import {
   BLUR_BLEED,
   backdropSize,
@@ -54,6 +55,10 @@ export interface MediaFrameProps {
    * drawn after that joins where it has got to instead of starting over.
    */
   startedAt?: number
+  /** Seconds in where the media controls paused it (ProgramState.mediaPausedAt). */
+  pausedAt?: number
+  /** 0..1; absent is full. */
+  volume?: number
 }
 
 /*
@@ -150,6 +155,169 @@ function useJoinedVideo(
   }
 }
 
+/** How long a playing video's picture may stand still before it is started again. */
+export const STALL_MS = 4000
+/** And one that has not started at all, which may still be opening a large file. */
+export const START_MS = 12_000
+/** How long a video whose lighter copy is waiting may stand still before it moves to the copy. */
+export const COPY_STALL_MS = 1500
+
+/**
+ * The source a playing video keeps, and a watchdog that starts it again when
+ * its picture sticks.
+ *
+ * A 4K background on two screens froze for good on a GTX 1650 — the graphics
+ * card's decoders gave out with seconds of video buffered — and nothing
+ * started it again short of sending it again. Now a video that is playing
+ * (not paused, not ended, on a page that is showing) and whose time has not
+ * moved for STALL_MS is loaded again where it was, which hands it a new
+ * decoder; a second stall waits longer before the next try, up to a minute.
+ *
+ * A new address for the same file — its playback copy, ready while it plays
+ * — is not taken mid-picture while the video plays well: it waits for the
+ * loop back to the start, a cut the picture already has. A video that is
+ * struggling (stuck for COPY_STALL_MS, or at under half speed over the last
+ * few seconds, as a 4K original on two screens plays) takes it at once.
+ * A different file is taken at once.
+ */
+function useSteadyVideo(
+  ref: React.RefObject<HTMLVideoElement>,
+  src: string,
+  active: boolean,
+  startedAt: number | undefined
+): string {
+  const held = useRef(src)
+  const latest = useRef(src)
+  latest.current = src
+  const [, bump] = useReducer((n: number) => n + 1, 0)
+  if (held.current !== src) {
+    const v = ref.current
+    const playing = active && !!v && !v.paused && v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    const same = assetIdOf(held.current) !== null && assetIdOf(held.current) === assetIdOf(src)
+    if (!(playing && same)) held.current = src
+  }
+  const shown = held.current
+
+  useEffect(() => {
+    const v = ref.current
+    if (!active || !v) return
+    let last = -1
+    let since = performance.now()
+    let played = false
+    let wait = STALL_MS
+    let notBefore = 0
+    let healthySince = performance.now()
+    // How far the video got in each of the last few seconds.
+    const steps: number[] = []
+    const timer = window.setInterval(() => {
+      const now = performance.now()
+      if (v.paused || v.ended || document.visibilityState === 'hidden') {
+        last = v.currentTime
+        since = now
+        steps.length = 0
+        return
+      }
+      const time = v.currentTime
+      const looped = last >= 0 && time + 0.5 < last
+      if (last >= 0 && !looped) steps.push(time - last)
+      if (steps.length > 4) steps.shift()
+      const waiting = latest.current !== held.current
+      // The copy goes up at the loop, or now if this one is struggling.
+      const slow = steps.length === 4 && steps.reduce((a, b) => a + b, 0) < 2
+      const moved = time !== last
+      if (moved) {
+        if (last >= 0) played = true
+        last = time
+        since = now
+      }
+      if (!waiting && moved) {
+        // A minute of playing well and the next stall is tried again at once.
+        if (now - healthySince > 60_000) wait = STALL_MS
+        return
+      }
+      if (waiting) {
+        if (!looped && !slow && (moved || now - since < COPY_STALL_MS)) return
+      } else if (now - since < (played ? STALL_MS : START_MS) || now < notBefore) return
+      if (!waiting) {
+        notBefore = now + wait
+        wait = Math.min(wait * 2, 60_000)
+      }
+      healthySince = now
+      since = now
+      steps.length = 0
+      const at = v.currentTime
+      // Where it was, unless it joins the screens at their own place (useJoinedVideo).
+      v.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (!startedAt && at > 0 && Math.abs(v.currentTime - at) > 0.25) v.currentTime = at
+          void v.play().catch(() => undefined)
+        },
+        { once: true }
+      )
+      // Why it changed, for whoever is watching: the loop, a struggle, or a stall.
+      v.dataset.switched = waiting ? (looped ? 'loop' : slow ? 'struggle' : 'stall') : 'restart'
+      v.dataset.switchedAt = String(Math.round(time * 100) / 100)
+      if (latest.current !== held.current) {
+        held.current = latest.current
+        bump()
+      } else {
+        v.load()
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [ref, active, shown, startedAt])
+
+  return shown
+}
+
+/**
+ * The media controls beside the program (program:mediaTransport), on this
+ * element: a pause holds the frame it was paused on, a seek — `startedAt`
+ * moved — goes to where the screens now are, and Play carries on. The sound
+ * and its level are set here too: React gives an element `muted` only when
+ * it makes it, so turning the sound on later did nothing.
+ */
+function useTransport(
+  ref: React.RefObject<HTMLVideoElement>,
+  active: boolean,
+  startedAt: number | undefined,
+  pausedAt: number | undefined,
+  loop: boolean | undefined,
+  muted: boolean,
+  volume: number | undefined
+): void {
+  useEffect(() => {
+    const v = ref.current
+    if (v && active) v.muted = muted
+  }, [ref, active, muted])
+  useEffect(() => {
+    const v = ref.current
+    if (v && active) v.volume = Math.max(0, Math.min(1, volume ?? 1))
+  }, [ref, active, volume])
+  useEffect(() => {
+    const v = ref.current
+    if (!v || !active || startedAt === undefined) return
+    const sync = (): void => {
+      if (typeof pausedAt === 'number') {
+        if (!v.paused) v.pause()
+        if (Math.abs(v.currentTime - pausedAt) > 0.15) v.currentTime = pausedAt
+        return
+      }
+      const length = v.duration
+      if (Number.isFinite(length) && length > 0) {
+        const elapsed = Math.max(0, (Date.now() - startedAt) / 1000)
+        const at = loop === false ? Math.min(elapsed, Math.max(0, length - 0.05)) : elapsed % length
+        if (Math.abs(v.currentTime - at) > 0.5) v.currentTime = at
+      }
+      if (v.paused && !(loop === false && v.ended)) void v.play().catch(() => undefined)
+    }
+    if (v.readyState >= HTMLMediaElement.HAVE_METADATA) sync()
+    else v.addEventListener('loadedmetadata', sync, { once: true })
+    return () => v.removeEventListener('loadedmetadata', sync)
+  }, [ref, active, startedAt, pausedAt, loop])
+}
+
 /**
  * True beneath a surface that only shows the picture: the operator's previews
  * and a stage screen. A clip set to play with sound makes it on the audience's
@@ -173,14 +341,20 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   radius,
   style,
   tag,
-  startedAt
+  startedAt,
+  pausedAt,
+  volume
 }) => {
   const objectFit = objectFitOf(fit)
   const video = kind === 'video'
   const videoRef = useRef<HTMLVideoElement>(null)
+  const steady = useSteadyVideo(videoRef, src, video && !still && autoPlay !== false, startedAt)
+  // A picture's address is used as it comes; a video's is the one it keeps playing.
+  if (video) src = steady
   const joined = useJoinedVideo(videoRef, src, startedAt, loop, !video || still)
   useReleasedVideo(videoRef, src, video)
   const silent = useContext(SilentMedia)
+  useTransport(videoRef, video && !still, startedAt, pausedAt, loop, Boolean(still || silent || muted), volume)
   // The same three rules SlideView's thumbnails follow: a still never plays and never makes a sound.
   const videoProps = {
     autoPlay: still ? false : autoPlay,

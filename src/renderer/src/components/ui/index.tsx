@@ -822,9 +822,11 @@ export const PromptDialog: React.FC<{
   defaultValue?: string
   placeholder?: string
   confirmLabel?: string
+  /** Empty is an answer too: a slide's name cleared goes back to its group or its number. */
+  allowEmpty?: boolean
   onSubmit: (value: string) => void
   onClose: () => void
-}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = 'Save', onSubmit, onClose }) => {
+}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = 'Save', allowEmpty, onSubmit, onClose }) => {
   const [value, setValue] = useState(defaultValue)
   useEffect(() => {
     if (open) setValue(defaultValue)
@@ -841,7 +843,7 @@ export const PromptDialog: React.FC<{
           <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={!value.trim()}
+            disabled={!allowEmpty && !value.trim()}
             onClick={() => {
               onSubmit(value.trim())
               onClose()
@@ -861,7 +863,7 @@ export const PromptDialog: React.FC<{
           placeholder={placeholder}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && value.trim()) {
+            if (e.key === 'Enter' && (allowEmpty || value.trim())) {
               onSubmit(value.trim())
               onClose()
             }

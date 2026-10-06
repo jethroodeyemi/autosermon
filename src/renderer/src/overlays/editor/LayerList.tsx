@@ -8,6 +8,7 @@ import React, { useState } from 'react'
 import type { Layer, LayerKind } from '@shared/types'
 import { LockIcon, cx } from '@/components/ui'
 import s from './editor.module.css'
+import { LAYERS_DRAG } from './EntryList'
 import { pickHow, type PickHow } from './layer-select'
 
 export const LAYER_GLYPH: Record<LayerKind, string> = {
@@ -88,7 +89,9 @@ export const LayerList: React.FC<LayerListProps> = ({
               draggable
               onDragStart={(e) => {
                 setDrag(i)
-                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.effectAllowed = 'copyMove'
+                // Dropped on another theme, prop or message theme in the rail, it and the rest of the selection are copied there.
+                e.dataTransfer.setData(LAYERS_DRAG, JSON.stringify(selection.includes(l.id) ? selection : [l.id]))
               }}
               onDragOver={(e) => {
                 e.preventDefault()

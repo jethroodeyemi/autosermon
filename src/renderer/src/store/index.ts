@@ -9,7 +9,7 @@ import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
-import { themeById, themeItemSlide, themeNewSlides } from '@/lib/theme'
+import { newSlideTheme, themeById, themeItemSlide, themeNewSlides } from '@/lib/theme'
 import type {
   AiToolResult,
   AssistantAttachment,
@@ -1652,7 +1652,8 @@ export const useStore = create<Store>()(
       // The theme is read inside the write, so it is the item's as saved, not as last rendered.
       await get().updateItem(itemId, (item) => {
         const next = item.slides.slice()
-        next.splice(at ?? next.length, 0, ...themeNewSlides(slides, themeById(get().themes, item.themeId)))
+        const theme = newSlideTheme(item.themeId, get().settings?.ui.defaultThemeId, (id) => themeById(get().themes, id))
+        next.splice(at ?? next.length, 0, ...themeNewSlides(slides, theme))
         return { ...item, slides: next }
       })
     },

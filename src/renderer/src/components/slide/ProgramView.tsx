@@ -6,7 +6,7 @@
  * page served over the LAN. Scripture and notes are laid out through the user's
  * DisplayLayout so the layout editor genuinely drives the output.
  */
-import React, { useContext, useEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Background,
   DisplayLayout,
@@ -24,6 +24,7 @@ import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle } from './SlideView'
 import { MediaFrame, SilentMedia } from './MediaFrame'
 import { OverlayStack } from './OverlayStack'
+import { useSlideHandover } from './useSlideHandover'
 import { fitFontSize, regionFontBase } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
 import { timerDisplay } from '@/lib/format'
@@ -83,6 +84,7 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
   // font size this box inherits.
   padding: `${r.style.padding * scale}px`,
   background: r.style.boxBackground ?? undefined,
+  borderRadius: r.style.boxBackground && r.style.boxRadius ? r.style.boxRadius * scale : undefined,
   WebkitTextStroke: r.style.stroke ? `${r.style.stroke.width * scale}px ${r.style.stroke.color}` : undefined,
   textShadow: r.style.shadow
     ? `${r.style.shadow.x * scale}px ${r.style.shadow.y * scale}px ${r.style.shadow.blur * scale}px ${r.style.shadow.color}`
@@ -249,6 +251,38 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   // Key the fade on the content identity so each change re-triggers the animation.
   const contentKey = contentIdentity(content)
 
+  /*
+   * One slide to the next, with a fade or a cut: what the two share carries on
+   * and only what changes fades (handover.ts). Slide and Zoom move the whole
+   * picture, so they still bring the whole slide in.
+   */
+  const slideTheme = output?.themeId ? (themes?.find((t) => t.id === output.themeId) ?? null) : null
+  const liveSlide = useMemo(
+    () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : null),
+    [content, slideTheme]
+  )
+  const kind = state.transition?.kind ?? 'fade'
+  const handover = content?.type === 'slide' && (preview || kind === 'fade' || kind === 'none')
+  const hand = useSlideHandover(
+    handover && layers.slides && !state.blackout && !output?.blackout ? liveSlide : null,
+    contentKey,
+    !preview && kind === 'fade',
+    state.transition?.duration ?? 0
+  )
+  /*
+   * Verse to verse, and note to note: the theme's boxes stay and only the
+   * words fade, so a box with a fill no longer dips with every verse. Its
+   * boxes come in with the first verse; after that only the words change.
+   */
+  const lane = handover ? 'slides' : content?.type === 'scripture' || content?.type === 'note' ? `words:${content.type}` : contentKey
+  const lastLane = useRef<string | null>(null)
+  const sameLane = lastLane.current === lane
+  useEffect(() => {
+    lastLane.current = lane
+  })
+  const fadeIn = `programFade ${state.transition?.duration ?? 0}ms ease both`
+  const fadeOut = `programFadeOut ${state.transition?.duration ?? 0}ms ease both`
+
   /**
    * The layout to paint a content family with, most specific first: this
    * output's own choice, then the program-wide default from Settings, then
@@ -306,6 +340,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             style={{ position: 'absolute', inset: 0 }}
             tag="media"
             startedAt={state.mediaAt}
+            pausedAt={state.mediaPausedAt}
+            volume={media.volume}
           />
         )}
         {typeof media.dim === 'number' && media.dim > 0 && (
@@ -322,10 +358,11 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
 
     if (content.type === 'slide') {
       // An output's theme restyles the slide on the way to this screen only.
-      const theme = output?.themeId ? themes?.find((t) => t.id === output.themeId) : null
+      const slide = liveSlide ?? content.slide
+      const out = handover ? hand.outgoing : null
       return (
         <SlideView
-          slide={applyThemeToSlide(content.slide, theme)}
+          slide={slide}
           width={width}
           entrances={!preview}
           clock={state.contentAt}
@@ -334,6 +371,26 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           timerActive={timerActive}
           timerHidden={timerHidden}
           resolveAsset={resolveAsset}
+          layerKey={handover ? (l) => hand.keys.get(l.id) ?? l.id : undefined}
+          layerAnimation={handover && hand.fadeIn.size > 0 ? (l) => (hand.fadeIn.has(l.id) ? fadeIn : undefined) : undefined}
+          backgroundAnimation={handover && hand.background ? fadeIn : undefined}
+          underlay={
+            out && out.layers.size > 0 ? (
+              // The last slide's layers that do not carry on, going beneath this one's.
+              <SlideView
+                slide={{ ...out.slide, background: { type: 'none', value: '' }, layers: out.slide.layers.filter((l) => out.layers.has(l.id)) }}
+                width={width}
+                clock={state.contentAt}
+                timerSeconds={timerSeconds}
+                timerLabel={timerLabel}
+                timerActive={timerActive}
+                timerHidden={timerHidden}
+                resolveAsset={resolveAsset}
+                layerAnimation={() => fadeOut}
+                style={{ position: 'absolute', left: 0, top: 0 }}
+              />
+            ) : undefined
+          }
         />
       )
     }
@@ -358,7 +415,9 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
                 letterSpacing={trackingOf(scripture)}
                 deps={[contentKey, width, layout]}
               >
-                <ScriptureBody verses={content.verses} layout={layout} attribution={attribution} />
+                <span key={contentKey} style={wordsFade}>
+                  <ScriptureBody verses={content.verses} layout={layout} attribution={attribution} />
+                </span>
               </FitText>
             </div>
           )}
@@ -369,7 +428,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
                 letterSpacing={trackingOf(reference)}
                 deps={[contentKey, width, layout]}
               >
-                <span>
+                <span key={contentKey} style={wordsFade}>
                   {content.ref}
                   {layout.showTranslationName || licensed ? ` (${content.translation})` : ''}
                 </span>
@@ -392,7 +451,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
               letterSpacing={trackingOf(region)}
               deps={[contentKey, width, layout]}
             >
-              <span>
+              <span key={contentKey} style={wordsFade}>
                 {layout.showNoteType && (
                   <span style={{ opacity: 0.6, marginRight: '.5em', textTransform: 'uppercase', fontSize: '.6em' }}>
                     {content.note.type}
@@ -446,6 +505,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     content?.type === 'note' ? (themed?.regions.some((r) => r.kind === 'note') ? themed : undefined) : themed
   const animation =
     preview || (themed && themed.fadeOnChange === false) ? undefined : transitionCss(state.transition)
+  // The words of the next verse or note, when the boxes are already up.
+  const wordsFade: React.CSSProperties | undefined = sameLane && animation ? { animation: `${animation} both` } : undefined
 
   /*
    * The theme's background, as a sibling of the keyed content node.
@@ -484,13 +545,24 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
 
       {backdrop()}
 
+      {/* The last slide's background, whole beneath the next one's until that has faded in over it. */}
+      {handover && hand.outgoing?.background && (
+        <SlideView
+          slide={{ ...hand.outgoing.slide, layers: [] }}
+          width={width}
+          resolveAsset={resolveAsset}
+          style={{ position: 'absolute', left: 0, top: 0, animation: hand.outgoing.backgroundFades ? fadeOut : undefined }}
+        />
+      )}
+
       <div
-        key={preview ? undefined : contentKey}
+        key={preview ? undefined : lane}
         data-program-content=""
         style={{
           position: 'absolute',
           inset: 0,
-          animation
+          // A cleared screen has nothing to bring in.
+          animation: handover || !content ? undefined : animation
         }}
       >
         {body()}

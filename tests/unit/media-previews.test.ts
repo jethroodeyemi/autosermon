@@ -448,6 +448,7 @@ describe('the media store’s previews', () => {
       emit: () => undefined,
       toast: () => undefined,
       settings: () => ({}),
+      onSettingsChanged: () => () => undefined,
       services: {},
       mainWindow: () => null,
       projectionWindow: () => null

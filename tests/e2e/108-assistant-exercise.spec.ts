@@ -392,6 +392,18 @@ test.describe('what the screens show', () => {
     const assets = await invoke<MediaAsset[]>(h.page, 'media:list')
     expect(media?.assetId).toBe(assets.find((a) => a.name.startsWith('background'))?.id)
 
+    // A video on the media layer, and its controls: pause, seek, sound and play, on every screen.
+    await invoke(h.page, 'program:showMedia', { type: 'video', value: 'asset://media/e2e108-none.mp4', loop: true, autoplay: true, muted: true })
+    await d.exercise('media_controls', { action: 'pause' }, { explicit: true })
+    expect(typeof (await program()).mediaPausedAt).toBe('number')
+    await d.exercise('media_controls', { action: 'seek', seconds: 4 }, { explicit: true })
+    expect((await program()).mediaPausedAt).toBe(4)
+    await d.exercise('media_controls', { action: 'sound', on: true }, { explicit: true })
+    expect((await program()).media?.muted).toBe(false)
+    await d.exercise('media_controls', { action: 'play' }, { explicit: true })
+    expect((await program()).mediaPausedAt).toBeUndefined()
+    await invoke(h.page, 'program:clearMedia')
+
     // A note from the notes panel, as the notes engine delivers one.
     const note = { id: `ex-note-${Date.now()}`, text: 'God gives grace to the humble', type: 'point', at: Date.now(), starred: false, shared: false }
     await h.page.evaluate((n) => {
