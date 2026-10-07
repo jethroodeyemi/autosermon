@@ -217,6 +217,9 @@ jobs:
             NVIDIA_MODELS_KEEP="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
           # The Intel build, under Rosetta, with the weights the first run downloaded.
           softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          # Rosetta translates an Intel app the first time it opens: 54 s here for 1.0.3, and over
+          # the harness's 60 s launch for 1.0.4. Once, as Node, so the launch measures the app.
+          time ELECTRON_RUN_AS_NODE=1 "$PWD/release/$VERSION/mac/AutoSermon.app/Contents/MacOS/AutoSermon" -e "console.log(process.arch)"
           E2E_EXECUTABLE="$PWD/release/$VERSION/mac/AutoSermon.app/Contents/MacOS/AutoSermon" E2E_ARCH=x64 \
             NVIDIA_MODELS_FROM="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
 
