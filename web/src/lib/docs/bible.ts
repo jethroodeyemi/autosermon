@@ -41,7 +41,7 @@ export const BIBLE: DocGroup = {
             'A reference that was said goes live at once.',
             'A quoted passage goes live only when its confidence reaches the percentage beside Auto live, 85 by default. Below that, it waits in the panel.',
             'The same reference is not sent again by itself within two minutes.',
-            'An item in the order of service can set what Auto live sends while it runs, such as nothing during the songs.',
+            'An item in the order of service can set what Auto live sends while it runs, such as only its songs, or nothing at all.',
             'Verses must be on under Auto live sends, in Settings → Bible & AI → General.'
           ],
           note: 'Auto live starts off each time the app opens. While Auto runs the service, it is on and the switch is disabled.'
@@ -75,7 +75,7 @@ export const BIBLE: DocGroup = {
           h: 'General settings',
           p: 'Settings → Bible & AI → General:',
           list: [
-            'Auto live sends: what Auto live may put on screen. Verses, Points, Applications and Quotes are on by default; Summaries are off.',
+            'Auto live sends: what Auto live may put on screen. Songs, Verses, Points, Applications and Quotes are on by default; Summaries are off. Turn off Songs to put song slides up by hand.',
             'Follow new detections: scrolls the Detected panel to each new find. Off by default.',
             'Add detections to the search history when found, or when sent live.',
             'Follow live verse in Bible tab: the chapter browser moves to whatever verse is live.',

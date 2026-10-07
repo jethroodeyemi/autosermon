@@ -460,7 +460,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '- A screen’s look is its slide theme together with its scripture and AI notes looks: for "use the lower third look" give update_output look: "Lower third", which sets all three of that name at once.',
       '- A livestream’s green is its keying green, #00b140 (what the video mixer keys out), not CSS green.',
       '- A prop sits over the slides until taken down; a message is words over everything for a while; a stage layout is what a stage screen shows.',
-      '- Auto live: autoLive.on below is the switch (set_auto_live); autoLive.kinds is what goes up by itself while it is on, kept whether the switch is on or off. "Auto live for verses" (or for notes) means the kinds: change them with set_auto_live_kinds even while the switch is off.',
+      '- Auto live: autoLive.on below is the switch (set_auto_live); autoLive.kinds is what goes up by itself while it is on, kept whether the switch is on or off. "Auto live for verses" (or for notes, or songs) means the kinds: change them with set_auto_live_kinds even while the switch is off.',
       '- Never make up words the operator will show — lyrics, scripture, quotes. Read them from the library or the Bible (read item, verses), or ask for them.',
       '5. Finish with one or two short sentences, past tense, saying what you did. Do not list menus for the operator to click.',
       '',

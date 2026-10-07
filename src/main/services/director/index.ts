@@ -668,6 +668,19 @@ const reload = async (): Promise<void> => {
 
 /* ------------------------------------------------------------- actions */
 
+/**
+ * Whether a followed song's slides go up by themselves here: the item's own
+ * Auto live list where it has one, else the church's (AUTO_LIVE_KINDS 'song').
+ *
+ * A held slide is a refusal like the screens' (see showSlide): nothing moves,
+ * because a position with nothing up holds back verses and notes for singing
+ * no screen is showing.
+ */
+const songsGoLive = (): boolean => {
+  const own = sessions[tracker.state.index]?.autoLive
+  return (own ?? ctxRef?.settings().bible.general.autoLiveKinds ?? ['song']).includes('song')
+}
+
 /** Puts a song slide on the screens. */
 /**
  * @param settled whether a line the recogniser has committed to put this up.
@@ -684,6 +697,11 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
   const item = items.get(itemId)
   const slide = item?.slides[slideIndex]
   if (!item || !slide) return
+  // Held back by this item, or by the church: the operator puts the songs up, and nothing here moves.
+  if (!songsGoLive()) {
+    follow({ k: 'held', at: now(), name: item.name, slide: slideIndex, settled, wall: Date.now() })
+    return
+  }
   /*
    * A slide the screens refused is a slide that did not happen.
    *

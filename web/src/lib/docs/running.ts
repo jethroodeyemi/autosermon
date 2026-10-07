@@ -45,7 +45,7 @@ export const RUNNING: DocGroup = {
             'Press Add session, or Ctrl+Enter (⌘Enter on a Mac).'
           ],
           list: [
-            'Auto live, in the same dialog, sets what may go on screen by itself during this item: Use the setting (Settings → Bible & AI), Nothing, or your pick of Verses, Points, Applications, Quotes and Summaries. A row with its own choice shows a tag: Nothing auto, or Auto and the number chosen.',
+            'Auto live, in the same dialog, sets what may go on screen by itself during this item: Use the setting (Settings → Bible & AI), Nothing, or your pick of Songs, Verses, Points, Applications, Quotes and Summaries. Nothing includes songs: the song slides are yours to put up. A row with its own choice shows a tag: Nothing auto, or Auto and the number chosen.',
             'Each row has Start, Edit and ×. Right-click a row for Start, Edit, Duplicate, Move up, Move down and Delete.',
             'Drag rows to reorder them, or select one and press Alt+↑ or Alt+↓ (⌥↑ or ⌥↓ on Mac). Enter starts the selected row.',
             'Click the minister cell to type a name in place.',
@@ -56,7 +56,7 @@ export const RUNNING: DocGroup = {
           h: 'Session types',
           p: 'The Type sets what the app does in that part of the service. Each row shows its type as a tag. From the name reads the type from the session name.',
           list: [
-            'Songs: while Auto runs, follows the songs on its playlist. Verses and notes stay off the screens unless the item has its own Auto live choice.',
+            'Songs: while Auto runs, follows the songs on its playlist and puts them up, unless its Auto live leaves out Songs. Verses and notes stay off the screens unless the item has its own Auto live choice.',
             'Sermon, Prayer, Scripture reading and Communion: verses go up, and so do AI notes (points, applications, quotes and summaries), as Auto live allows.',
             'Announcements, Offering, Closing and Other: verses only.'
           ]

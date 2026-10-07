@@ -473,12 +473,12 @@ export const sourceActions: ActionSpec[] = [
   {
     name: 'set_auto_live_kinds',
     domain: 'transcription',
-    summary: 'Choose what Auto live may put on the screens by itself: verses, points, applications, quotes, summaries.',
+    summary: 'Choose what Auto live may put on the screens by itself: songs, verses, points, applications, quotes, summaries.',
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
-    notes: '"Turn off auto live for verses" is every kind but verse. The Auto live switch itself is set_auto_live.',
-    args: object({ kinds: list(oneOf(['verse', 'point', 'application', 'quote', 'summary'], 'A kind.'), 'Every kind that may go up by itself ([] for none).') }),
+    notes: '"Turn off auto live for verses" is every kind but verse; "put the songs up by hand" is every kind but song. One part of the service decides for itself with update_session autoLive. The Auto live switch itself is set_auto_live.',
+    args: object({ kinds: list(oneOf(['song', 'verse', 'point', 'application', 'quote', 'summary'], 'A kind.'), 'Every kind that may go up by itself ([] for none).') }),
     async run(a, env) {
       const was = env.ctx.settings().bible.general.autoLiveKinds
       const kinds = [...new Set(a.kinds as string[])]

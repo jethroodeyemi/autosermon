@@ -63,7 +63,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.general.directColor': g('bible', 'Colour of verses read by reference.'),
   'bible.general.paraphraseColor': g('bible', 'Colour of paraphrased verses.'),
   'bible.general.autoLiveThreshold': g('bible', 'How sure a paraphrase must be before Auto live sends it, 0–100.', { min: 0, max: 100 }),
-  'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself (remove "verse" to stop verses going up by themselves).', { items: ['verse', 'point', 'application', 'quote', 'summary'] }),
+  'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself (remove "verse" to stop verses going up by themselves, "song" for songs).', { items: ['song', 'verse', 'point', 'application', 'quote', 'summary'] }),
 
   /* AI providers */
   'ai.defaultProvider': g('ai', 'The AI provider used ("" picks the first connected).', { values: ['', 'cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] }),

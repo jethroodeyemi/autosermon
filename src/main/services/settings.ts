@@ -46,7 +46,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 4
+const SETTINGS_VERSION = 5
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -197,6 +197,21 @@ const migrations: Record<number, Migration> = {
     if (ai && ai.defaultProvider === 'cloud') {
       ai.defaultProvider = ''
       ai.defaultModel = ''
+    }
+    return data
+  },
+  4: (data) => {
+    /*
+     * Songs joined Auto live's list.
+     *
+     * Song slides went up whatever the list said, so a church's saved list
+     * says nothing about them: it is given Songs, and songs keep going up
+     * until the church takes them off.
+     */
+    const bible = isRecord(data.bible) ? data.bible : null
+    const general = bible && isRecord(bible.general) ? bible.general : null
+    if (general && Array.isArray(general.autoLiveKinds) && !general.autoLiveKinds.includes('song')) {
+      general.autoLiveKinds = ['song', ...general.autoLiveKinds]
     }
     return data
   }

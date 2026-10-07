@@ -13,7 +13,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { coerceSchedule } from '../../src/main/services/formats'
-import { AUTO_LIVE_KINDS } from '../../src/shared/types'
+import { migrateSettings } from '../../src/main/services/settings'
+import { defaultSettings } from '../../src/shared/defaults'
+import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, inheritedAutoLive } from '../../src/shared/types'
 import type { AutoLiveKind, Schedule, Session } from '../../src/shared/types'
 
 const session = (over: Partial<Session> = {}): Session => ({
@@ -30,7 +32,8 @@ const roundTrip = (sessions: Session[]): Session[] => {
     name: 'Order of service',
     sessions,
     createdAt: 0,
-    updatedAt: 0
+    updatedAt: 0,
+    version: SCHEDULE_VERSION
   }
   // Through JSON, because that is what the disk and the network do to it.
   return coerceSchedule(JSON.parse(JSON.stringify(schedule)))!.sessions
@@ -58,17 +61,62 @@ describe('what a session allows on the screens', () => {
   })
 
   it('ignores an autoLive that is not a list at all', () => {
-    const raw = { id: 's', name: 'x', sessions: [{ ...session(), autoLive: 'verse' }], createdAt: 0, updatedAt: 0 }
+    const raw = { id: 's', name: 'x', sessions: [{ ...session(), autoLive: 'verse' }], createdAt: 0, updatedAt: 0, version: SCHEDULE_VERSION }
     expect(coerceSchedule(raw)!.sessions[0].autoLive).toBeUndefined()
   })
 
   it('offers every kind the type allows, once', () => {
     const kinds = AUTO_LIVE_KINDS.map((k) => k.kind)
     expect(new Set(kinds).size).toBe(kinds.length)
-    expect(kinds).toEqual(['verse', 'point', 'application', 'quote', 'summary'])
+    expect(kinds).toEqual(['song', 'verse', 'point', 'application', 'quote', 'summary'])
     for (const entry of AUTO_LIVE_KINDS) {
       expect(entry.label.trim(), `${entry.kind} has no label`).not.toBe('')
       expect(entry.hint.trim(), `${entry.kind} has no hint`).not.toBe('')
     }
+  })
+})
+
+/*
+ * Songs joined the list. Before, a session's own list held back verses and
+ * notes and never songs, which went up whatever it said; a list from then
+ * keeps its songs, and "Nothing" is now nothing, songs included.
+ */
+describe('songs, added to what a session allows', () => {
+  const old = (sessions: Session[]): Session[] =>
+    coerceSchedule(JSON.parse(JSON.stringify({ id: 's', name: 'Before songs', sessions, createdAt: 0, updatedAt: 0 })))!.sessions
+
+  it('keeps songs going up in a list written before Songs could be in it', () => {
+    const [out] = old([session({ name: 'Praise & Worship', kind: 'praise', autoLive: ['verse'] })])
+    expect(out.autoLive).toEqual(['song', 'verse'])
+  })
+
+  it('leaves an old "Nothing" as nothing, and an old inherit as inherit', () => {
+    const [quiet, inherit] = old([session({ autoLive: [] }), session({ id: 'sess-2' })])
+    expect(quiet.autoLive).toEqual([])
+    expect(inherit.autoLive).toBeUndefined()
+  })
+
+  it('brings a schedule forward once: a list saved since keeps its songs taken off', () => {
+    const [upgraded] = old([session({ autoLive: ['verse'] })])
+    const [kept] = roundTrip([{ ...upgraded, autoLive: ['verse'] }])
+    expect(kept.autoLive, 'Songs came back after the operator took them off').toEqual(['verse'])
+    expect(coerceSchedule({ id: 's', name: 'x', sessions: [], createdAt: 0, updatedAt: 0 })!.version).toBe(SCHEDULE_VERSION)
+  })
+
+  it('gives a church’s saved setting Songs, once', () => {
+    const before = migrateSettings({ version: 4, bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
+    expect(((before.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['song', 'verse', 'point'])
+    expect(before.version).toBe(defaultSettings().version)
+    // Taken off since: left off.
+    const since = migrateSettings({ version: defaultSettings().version, bible: { general: { autoLiveKinds: ['verse'] } } })
+    expect(((since.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['verse'])
+    expect(defaultSettings().bible.general.autoLiveKinds).toContain('song')
+  })
+
+  it('shows a singing item its songs, and every other item the rest', () => {
+    const church = defaultSettings().bible.general.autoLiveKinds
+    expect(inheritedAutoLive('praise', church)).toEqual(['song'])
+    expect(inheritedAutoLive('thanksgiving', ['verse'])).toEqual([])
+    expect(inheritedAutoLive('word', church)).toEqual(church.filter((k) => k !== 'song'))
   })
 })

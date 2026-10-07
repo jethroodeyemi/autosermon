@@ -18,7 +18,7 @@ import { coerceSlideActions } from '@shared/slide-actions'
 import { isLayerEntrance } from '@shared/entrance'
 import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
-import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
+import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
   AutoLiveKind,
   AutoSermonDocKind,
@@ -593,12 +593,25 @@ const coerceSession = (v: unknown): Session | null => {
 export const coerceSchedule = (v: unknown): Schedule | null => {
   if (!isRecord(v)) return null
   const now = Date.now()
+  const version = num(v.version, 1)
+  let sessions = arr(v.sessions).map(coerceSession).filter(notNull)
+  /*
+   * Songs joined Auto live in version 2 (SCHEDULE_VERSION). Before, a session's
+   * own list held back verses and notes and never songs, so a list written
+   * then keeps its songs going up. "Nothing" was nothing, and stays so.
+   */
+  if (version < 2) {
+    sessions = sessions.map((s) =>
+      s.autoLive?.length && !s.autoLive.includes('song') ? { ...s, autoLive: ['song', ...s.autoLive] } : s
+    )
+  }
   return {
     id: str(v.id) || makeId(),
     name: str(v.name, 'Untitled schedule'),
-    sessions: arr(v.sessions).map(coerceSession).filter(notNull),
+    sessions,
     createdAt: num(v.createdAt, now),
-    updatedAt: num(v.updatedAt, now)
+    updatedAt: num(v.updatedAt, now),
+    version: SCHEDULE_VERSION
   }
 }
 

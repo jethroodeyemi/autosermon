@@ -15,6 +15,7 @@
  * they will be needed, with the schedule pointing at them.
  */
 import type { Id, Playlist, Schedule, SegmentKind, ServiceItem, Session } from '@shared/types'
+import { SCHEDULE_VERSION } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { DEFAULT_LINES_PER_SLIDE, looksLikeSongSheet, songbookFromText } from './songbook'
 import {
@@ -246,7 +247,8 @@ const scheduleOf = (plan: ServicePlan, sessions: Session[]): Schedule => {
     name: plan.date ? `${plan.name} — ${plan.date}` : plan.name,
     sessions,
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    version: SCHEDULE_VERSION
   }
 }
 

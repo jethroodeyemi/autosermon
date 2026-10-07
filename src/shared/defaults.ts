@@ -23,7 +23,7 @@ import type {
   Theme,
   ThemeTextSlot
 } from './types'
-import { segmentKind } from './types'
+import { SCHEDULE_VERSION, segmentKind } from './types'
 import { CLOUD_TRANSCRIPTION_LIVE } from './cloud'
 import { defaultStreamSettings } from './stream'
 
@@ -854,7 +854,8 @@ export const sampleSchedule = (): Schedule => {
       mk('Closing', '11:28', 5)
     ],
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    version: SCHEDULE_VERSION
   }
 }
 
@@ -968,7 +969,7 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
 }
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 4,
+  version: 5,
   account: {
     deviceName: 'This computer',
     deviceId: makeId(),
@@ -1076,11 +1077,12 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        */
       autoLiveThreshold: 85,
       /*
-       * Everything short enough to read off a screen at a glance. "summary" is
-       * a recap of several minutes and belongs in the panel, not in front of a
-       * congregation, so it is offered but not on.
+       * Everything short enough to read off a screen at a glance, and the
+       * songs as they are sung. "summary" is a recap of several minutes and
+       * belongs in the panel, not in front of a congregation, so it is offered
+       * but not on.
        */
-      autoLiveKinds: ['verse', 'point', 'application', 'quote']
+      autoLiveKinds: ['song', 'verse', 'point', 'application', 'quote']
     }
   },
   display: {

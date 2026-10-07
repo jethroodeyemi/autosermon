@@ -4,7 +4,7 @@
  * triggers, and running a service through the header's Run service.
  */
 import { makeId } from '@shared/defaults'
-import { AUTO_LIVE_KINDS, SEGMENT_KINDS, segmentKind } from '@shared/types'
+import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS, segmentKind } from '@shared/types'
 import type { AutoLiveKind, Schedule, SegmentKind, Session } from '@shared/types'
 import { normalizeClock } from '../../slides'
 import { andList, clone, effect, fieldChanges, link, q, remember } from '../helpers'
@@ -308,7 +308,7 @@ const sessionLosses = (env: ActionEnv, before: Session[], after: Session[]): str
 
 const SESSION_NOTES =
   'A session: {name, minutes, start? ("10:30"), kind? (praise, thanksgiving, word, prayer, reading, communion, testimony, welcome, offering, specials, closing, other — read from the name when left out), ' +
-  'minister?, notes?, trigger ({itemId, slide}: that slide goes live when the session starts; null: none — give it for every session the operator decided), playlistId? (the songs it sings from; such a session needs no trigger), presentationId? (the deck it is preached from), autoLive? (what may go live by itself here)}. ' +
+  'minister?, notes?, trigger ({itemId, slide}: that slide goes live when the session starts; null: none — give it for every session the operator decided), playlistId? (the songs it sings from; such a session needs no trigger), presentationId? (the deck it is preached from), autoLive? (what may go live by itself here: a list of song, verse, point, application, quote, summary; [] for nothing, songs included; null follows the church’s setting)}. ' +
   'startsAt: "10:30" gives the first session that start and each later one the time the one before ends; "when started" leaves the schedule timed from when it is started, with no clock time on any session. ' +
   'The result gives totalMinutes: when the operator named a length ("a 70 minute schedule"), the minutes must add up to it. ' +
   'What the operator did not say is not guessed: without startsAt (or a start on a session) and a trigger (or null) on each session — or with ones the operator never spoke of — the action answers needsAnswer with the questions and the options to offer. ' +
@@ -471,7 +471,7 @@ export const timerActions: ActionSpec[] = [
       if (questions.length) throw askFirst('create_schedule', questions)
       const sessions = applyStartsAt(built, startsAt)
       const now = Date.now()
-      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: String(a.name).trim() || 'New schedule', sessions, createdAt: now, updatedAt: now }, null, a.load !== false)
+      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: String(a.name).trim() || 'New schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
       return {
         summary: `Made the schedule ${q(saved.name)} with ${saved.sessions.length} session${saved.sessions.length === 1 ? '' : 's'} (${totalMinutes(saved.sessions)} min)${loaded ? ', loaded in the Timer' : ''}`,
         data: { scheduleId: saved.id, totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
@@ -647,7 +647,7 @@ export const timerActions: ActionSpec[] = [
       remember(env, 'schedule', s.id, s, true)
       if (wasLoaded) {
         const now = Date.now()
-        await env.ctx.invoke('timer:setSchedule', { id: makeId(), name: 'Service schedule', sessions: [], createdAt: now, updatedAt: now })
+        await env.ctx.invoke('timer:setSchedule', { id: makeId(), name: 'Service schedule', sessions: [], createdAt: now, updatedAt: now, version: SCHEDULE_VERSION })
       }
       return { summary: `Deleted the schedule ${q(s.name)} (in Recovery)`, effects: wasLoaded ? [effect('load_schedule', { id: null })] : [] }
     }
@@ -665,7 +665,7 @@ export const timerActions: ActionSpec[] = [
       const sessions = await env.ctx.invoke('timer:sessionFromPlaylist', pl.id)
       if (!sessions.length) throw new ActionError(`${q(pl.name)} has nothing to schedule.`)
       const now = Date.now()
-      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: `${pl.name} (songs)`, sessions, createdAt: now, updatedAt: now }, null, a.load !== false)
+      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: `${pl.name} (songs)`, sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
       return { summary: `Made ${q(saved.name)} with ${sessions.length} sessions`, data: { scheduleId: saved.id }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
@@ -702,7 +702,7 @@ export const timerActions: ActionSpec[] = [
       const sessions = await env.ctx.invoke('ai:scheduleFromImage', file.path)
       if (!sessions.length) throw new ActionError(`No schedule could be read from ${file.name}.`)
       const now = Date.now()
-      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Service schedule', sessions, createdAt: now, updatedAt: now }, null, a.load !== false)
+      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Service schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
       return { summary: `Read ${sessions.length} sessions from ${file.name} into ${q(saved.name)}`, data: { scheduleId: saved.id, sessions: describeSessions(saved.sessions) }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },

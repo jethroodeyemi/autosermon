@@ -7,7 +7,7 @@
  */
 import React, { useState } from 'react'
 import type { Id, Session } from '@shared/types'
-import { SEGMENT_KIND_NAMES, segmentKind, segmentSings } from '@shared/types'
+import { AUTO_LIVE_KINDS, SEGMENT_KIND_NAMES, segmentKind, segmentSings } from '@shared/types'
 import { cx, useMenu } from '@/components/ui'
 import { minutes, pad, timeRange } from '@/lib/format'
 import css from './timer.module.css'
@@ -166,7 +166,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   title={
                     s.autoLive.length === 0
                       ? 'Nothing goes live automatically'
-                      : `Only ${s.autoLive.join(', ')} go live automatically`
+                      : `Only ${AUTO_LIVE_KINDS.filter((k) => s.autoLive?.includes(k.kind)).map((k) => k.label.toLowerCase()).join(', ')} go live automatically`
                   }
                 >
                   {s.autoLive.length === 0 ? 'Nothing auto' : `Auto: ${s.autoLive.length}`}

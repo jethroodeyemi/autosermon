@@ -42,6 +42,7 @@ import type {
   SaveDialogResult
 } from '@shared/ipc'
 import type { LibraryCollection } from '@shared/types'
+import { SCHEDULE_VERSION } from '@shared/types'
 import type {
   AutoSermonDocKind,
   Background,
@@ -3160,7 +3161,8 @@ const mod: ServiceModule = {
                 name: basename(doc.name, extname(doc.name)),
                 sessions,
                 createdAt: Date.now(),
-                updatedAt: Date.now()
+                updatedAt: Date.now(),
+                version: SCHEDULE_VERSION
               }
             ],
             warnings: built.warnings.filter((w) => !w.startsWith(`${doc.name}:`))

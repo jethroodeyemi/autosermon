@@ -211,7 +211,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `accept_request` | live | main | Carry out a request from the room that the app only offered. | `transcribe:requestAccept` |
 | `undo_request` | live | main | Put back what a request from the room changed, while it can still be undone. | `transcribe:requestUndo` |
 | `set_auto_live` | live | renderer | Turn the Auto live switch on or off, for everything. To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds. | store.setAutoLive |
-| `set_auto_live_kinds` | change | main | Choose what Auto live may put on the screens by itself: verses, points, applications, quotes, summaries. | `settings:patch` |
+| `set_auto_live_kinds` | change | main | Choose what Auto live may put on the screens by itself: songs, verses, points, applications, quotes, summaries. | `settings:patch` |
 
 ### recorder — Recording
 

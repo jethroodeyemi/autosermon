@@ -12,6 +12,7 @@ import { unzipSync } from 'fflate'
 import { makeId, textSlide } from '@shared/defaults'
 import { themedItem } from '@shared/theming'
 import type { Schedule, ServiceItem, Session, Slide, Theme } from '@shared/types'
+import { SCHEDULE_VERSION } from '@shared/types'
 import { coerceItem, coerceSchedule, coerceSlide, isRecord, PRESENTATION_EXTENSIONS } from './formats'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
@@ -872,7 +873,8 @@ const parseScheduleCsv = (text: string, name: string): ForeignImport => {
     id: makeId(),
     name: basename(name, extname(name)) || 'Imported schedule',
     sessions,
-    ...nowPair()
+    ...nowPair(),
+    version: SCHEDULE_VERSION
   })
   return result
 }
@@ -981,7 +983,8 @@ const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport =>
         id: makeId(),
         name: plan.date ? `${plan.name} — ${plan.date}` : plan.name,
         sessions: planToSessions(plan),
-        ...nowPair()
+        ...nowPair(),
+        version: SCHEDULE_VERSION
       })
     }
     if (result.schedules.length) return result

@@ -201,7 +201,8 @@ const load = async (): Promise<void> => {
     if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
       config.overrunPolicy = p.overrunPolicy
     }
-    if (isSchedule(p.schedule)) schedule = p.schedule
+    // Read as any schedule is, so one saved by an older version is brought forward (SCHEDULE_VERSION).
+    if (isSchedule(p.schedule)) schedule = coerceSchedule(p.schedule)
     if (typeof p.currentSessionId === 'string') {
       const exists = schedule?.sessions.some((s) => s.id === p.currentSessionId)
       config.currentSessionId = exists ? p.currentSessionId : null

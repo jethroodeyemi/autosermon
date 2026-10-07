@@ -870,6 +870,19 @@ export const segmentSings = (kind: SegmentKind | null | undefined): boolean =>
   kind === 'praise' || kind === 'thanksgiving'
 
 /**
+ * What goes up by itself during an item that has not said, out of what the
+ * church allows.
+ *
+ * A singing item shows its songs and nothing else: a verse or a point
+ * arriving over the lyrics the congregation is reading is held back
+ * (store/index.ts sessionAutoLive). Any other item has no songs to follow.
+ */
+export const inheritedAutoLive = (
+  kind: SegmentKind | null | undefined,
+  church: readonly AutoLiveKind[]
+): AutoLiveKind[] => church.filter((k) => (k === 'song') === segmentSings(kind))
+
+/**
  * Which kind an item's name means, in the order the tests have to run.
  *
  * Order matters more than it looks. "Closing Prayers, Pastoral Blessing,
@@ -1017,7 +1030,22 @@ export interface Schedule {
   sessions: Session[]
   createdAt: number
   updatedAt: number
+  /**
+   * What the sessions' fields mean, as SCHEDULE_VERSION. Required, so a
+   * schedule built anywhere says it is current: one read without it is from
+   * before the last change and is brought forward (formats.ts coerceSchedule).
+   */
+  version: number
 }
+
+/**
+ * The version a schedule written now carries.
+ *
+ * 2: Songs joined Auto live. A session's own list said nothing about songs,
+ * which went up whatever it said; a list from before keeps them, and
+ * "Nothing" (an empty list) stays nothing.
+ */
+export const SCHEDULE_VERSION = 2
 
 export type OverrunPolicy = 'none' | 'compress' | 'shift'
 
@@ -1793,7 +1821,7 @@ export interface AiProviderConfig {
 }
 
 /** Something the app may put on the screens without being asked. */
-export type AutoLiveKind = 'verse' | 'point' | 'application' | 'quote' | 'summary'
+export type AutoLiveKind = 'song' | 'verse' | 'point' | 'application' | 'quote' | 'summary'
 
 /**
  * What Auto live may send, in the order a service meets them.
@@ -1806,6 +1834,7 @@ export type AutoLiveKind = 'verse' | 'point' | 'application' | 'quote' | 'summar
  * make the same choice for itself and the two lists must not drift.
  */
 export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string; hint: string }> = [
+  { kind: 'song', label: 'Songs', hint: 'Song slides, as the songs are sung' },
   { kind: 'verse', label: 'Verses', hint: 'Scripture read or paraphrased' },
   { kind: 'point', label: 'Points', hint: 'The point being made, in one line' },
   { kind: 'application', label: 'Applications', hint: 'What the congregation is asked to do' },

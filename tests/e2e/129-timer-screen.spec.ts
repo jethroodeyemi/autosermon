@@ -760,9 +760,9 @@ test.describe('the session dialog', () => {
     expect(((await programState()).content as { slideIndex: number }).slideIndex).toBe(2)
   })
 
-  test('Auto live: following the setting shows its kinds, one is taken out or added, Nothing and Use the setting go back', async () => {
+  test('Auto live: following the setting shows what the item takes of it, one is taken out or added, Nothing and Use the setting go back', async () => {
     const original = (await settings()).bible.general.autoLiveKinds
-    await invoke(page, 'settings:patch', { bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
+    await invoke(page, 'settings:patch', { bible: { general: { autoLiveKinds: ['song', 'verse', 'point'] } } })
     const sch = await makeSchedule('Auto')
     await load(sch)
     const dlg = dialogOf('Edit session')
@@ -774,16 +774,18 @@ test.describe('the session dialog', () => {
 
     await edit()
     await pressed('Use the setting', true)
-    // The kinds the church allows are the ones that read as on.
-    await pressed('Verses', true)
-    await pressed('Points', true)
-    await pressed('Applications', false)
+    // A singing item takes the church's songs and holds verses and notes back over them.
+    await pressed('Songs', true)
+    await pressed('Verses', false)
+    await pressed('Points', false)
     await pressed('Quotes', false)
 
-    await pill('Points').click()
+    await pill('Verses').click()
     await pressed('Use the setting', false)
-    await pressed('Points', false)
     await pressed('Verses', true)
+    await pressed('Songs', true)
+    await pill('Songs').click()
+    await pressed('Songs', false)
     await pill('Quotes').click()
     await pressed('Quotes', true)
     await dlg.getByRole('button', { name: 'Save session' }).click()
@@ -793,7 +795,7 @@ test.describe('the session dialog', () => {
     await pressed('Use the setting', false)
     await pressed('Verses', true)
     await pressed('Quotes', true)
-    await pressed('Points', false)
+    await pressed('Songs', false)
     await pill('Verses').click()
     await pressed('Verses', false)
     await pill('Nothing').click()
@@ -807,7 +809,7 @@ test.describe('the session dialog', () => {
     await edit()
     await pill('Use the setting').click()
     await pressed('Use the setting', true)
-    await pressed('Verses', true)
+    await pressed('Songs', true)
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Auto Praise'))?.autoLive).toBeUndefined()
     await expect(row('Auto Praise').getByText('Nothing auto')).toHaveCount(0)

@@ -14,6 +14,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, Id, Playlist, PlaylistSeparator, ServiceItem } from '@shared/types'
+import { SCHEDULE_VERSION } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
@@ -300,7 +301,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           name: `${p.name} (songs)`,
           sessions,
           createdAt: now,
-          updatedAt: now
+          updatedAt: now,
+          version: SCHEDULE_VERSION
         })
         setScreen('timer')
         push('success', `Built ${sessions.length} sessions from “${p.name}”.`)

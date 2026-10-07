@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Id, OverrunPolicy, Playlist, Schedule, Session, TimerMode, TimerState } from '@shared/types'
+import { SCHEDULE_VERSION } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
@@ -182,7 +183,7 @@ export const TimerScreen: React.FC = () => {
   const playlists = useStore((s) => s.playlists)
   const items = useStore((s) => s.items)
   const panels = useStore((s) => s.settings?.panels)
-  const inheritedAutoLive = useStore((s) => s.settings?.bible.general.autoLiveKinds)
+  const churchAutoLive = useStore((s) => s.settings?.bible.general.autoLiveKinds)
   const remotePin = useStore((s) => s.settings?.network.remote?.pin ?? '')
   const server = useStore((s) => s.server)
   const saveSchedule = useStore((s) => s.saveSchedule)
@@ -258,7 +259,8 @@ export const TimerScreen: React.FC = () => {
           name: 'Service schedule',
           sessions: [],
           createdAt: Date.now(),
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
+          version: SCHEDULE_VERSION
         }
       try {
         await saveSchedule({ ...base, name: name ?? base.name, sessions: list, updatedAt: Date.now() })
@@ -403,7 +405,8 @@ export const TimerScreen: React.FC = () => {
         name: `${p.name} (songs)`,
         sessions: built,
         createdAt: Date.now(),
-        updatedAt: Date.now()
+        updatedAt: Date.now(),
+        version: SCHEDULE_VERSION
       })
       push('success', `Built ${built.length} sessions from “${p.name}”.`)
     } catch (err) {
@@ -421,7 +424,7 @@ export const TimerScreen: React.FC = () => {
   const startNewSchedule = async (name: string): Promise<void> => {
     const named = name.trim() || 'New schedule'
     try {
-      await saveSchedule({ id: makeId(), name: named, sessions: [], createdAt: Date.now(), updatedAt: Date.now() })
+      await saveSchedule({ id: makeId(), name: named, sessions: [], createdAt: Date.now(), updatedAt: Date.now(), version: SCHEDULE_VERSION })
       push('success', `Started “${named}”.`)
     } catch (err) {
       push('error', `Could not start a new schedule. ${errText(err)}`)
@@ -517,7 +520,8 @@ export const TimerScreen: React.FC = () => {
       name,
       sessions: imageRead.sessions.map((s) => ({ ...s, id: makeId(), triggered: false })),
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      version: SCHEDULE_VERSION
     }
     setImageRead(null)
     await loadSchedule(sch)
@@ -590,7 +594,8 @@ export const TimerScreen: React.FC = () => {
       name,
       sessions: sessions.map((s) => ({ ...s, id: makeId(), triggered: false })),
       createdAt: Date.now(),
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      version: SCHEDULE_VERSION
     }
     try {
       /*
@@ -624,7 +629,8 @@ export const TimerScreen: React.FC = () => {
           name: 'Service schedule',
           sessions: [],
           createdAt: Date.now(),
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
+          version: SCHEDULE_VERSION
         })
         // And this screen, which kept showing it until something else was loaded.
         useStore.setState({ schedule: null })
@@ -825,7 +831,7 @@ export const TimerScreen: React.FC = () => {
         session={editing}
         items={items}
         playlists={playlists}
-        inheritedAutoLive={inheritedAutoLive ?? ['verse']}
+        churchAutoLive={churchAutoLive ?? ['song', 'verse']}
         onClose={() => {
           setDialogOpen(false)
           setEditing(null)

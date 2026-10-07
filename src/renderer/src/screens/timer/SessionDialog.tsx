@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import type { AutoLiveKind, Playlist, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
-import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, offeredKind, segmentKind } from '@shared/types'
+import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, inheritedAutoLive, offeredKind, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { servicePlaylist } from '@shared/service-playlist'
 import { useStore } from '@/store'
@@ -24,10 +24,11 @@ export interface SessionDialogProps {
   /** Song lists an item of the service can be told to sing from. */
   playlists: Playlist[]
   /**
-   * What the church allows live by itself, for a session that has not
-   * overridden it — shown as the starting point when one is being built.
+   * What the church allows live by itself (Settings → Bible & AI). A session
+   * that has not overridden it is shown its part of that: the songs in a
+   * singing item, the rest elsewhere (inheritedAutoLive).
    */
-  inheritedAutoLive: AutoLiveKind[]
+  churchAutoLive: AutoLiveKind[]
   onClose: () => void
   onSubmit: (session: Session) => void
 }
@@ -107,7 +108,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
   session,
   items,
   playlists,
-  inheritedAutoLive,
+  churchAutoLive,
   onClose,
   onSubmit
 }) => {
@@ -285,8 +286,9 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </button>
             <span className={css.pillGap} aria-hidden="true" />
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
-              // Following the setting, the kinds it allows are the ones shown on.
-              const shown = draft.autoLive ?? inheritedAutoLive
+              // Following the setting, the kinds it allows here are the ones shown on.
+              const shown =
+                draft.autoLive ?? inheritedAutoLive(draft.kind || segmentKind(draft.name.trim() || 'x'), churchAutoLive)
               const on = shown.includes(kind)
               return (
                 <button
@@ -300,7 +302,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
                     // the church allows, so the operator subtracts from a
                     // familiar list rather than building one from nothing.
                     patch({
-                      autoLive: on ? shown.filter((k) => k !== kind) : [...shown, kind]
+                      autoLive: AUTO_LIVE_KINDS.map((k) => k.kind).filter((k) => (k === kind ? !on : shown.includes(k)))
                     })
                   }}
                 >
