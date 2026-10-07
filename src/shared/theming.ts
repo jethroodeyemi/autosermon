@@ -11,7 +11,7 @@
  */
 import type { Id, Layer, ServiceItem, Slide, Theme } from './types'
 import { textSlide } from './defaults'
-import { MAIN_SLOT_ID, matchSlots, themeTextLayers } from './text-slots'
+import { MAIN_SLOT_ID, matchSlots, themedLayers } from './text-slots'
 
 /**
  * Layers a theme stamped onto an item's slides carry this in their id.
@@ -48,10 +48,12 @@ export function themeItemSlide(slide: Slide, theme: Theme): Slide {
   return {
     ...slide,
     background: { ...theme.background },
-    layers: [
-      ...themeTextLayers(own, theme),
-      ...theme.layers.map((l) => ({ ...l, id: `${THEME_LAYER}${theme.id}:${l.id}` }) as Layer)
-    ]
+    // The theme's layers under the slide's own, unless the theme puts one in front (Theme.stack).
+    layers: themedLayers(
+      own,
+      theme.layers.map((l) => ({ ...l, id: `${THEME_LAYER}${theme.id}:${l.id}` }) as Layer),
+      theme
+    )
   }
 }
 

@@ -102,7 +102,7 @@ const OUTPUT_FIELDS = {
   look: opt(str('The screen’s look by name ("Lower third", "Clean"…): its slide theme, scripture look and AI notes look of that name, set together.')),
   enabled: opt(bool('On or off (off keeps it set up without lighting it).')),
   role: opt(oneOf(['audience', 'stage'], 'audience paints the program through its theme; stage faces the platform and shows a stage layout.')),
-  themeId: opt(nullable(id('Slide theme for this screen; null leaves slides as authored'))),
+  themeId: opt(nullable(id('Slide theme for this screen; null is As designed (no slide theme: slides appear as they were made, the Slide theme menu’s first choice)'))),
   scriptureLayoutId: opt(nullable(id('Scripture look; null uses the default'))),
   notesLayoutId: opt(nullable(id('AI notes look; null uses the default'))),
   stageLayoutId: opt(nullable(id('Stage layout (stage screens)'))),
@@ -490,7 +490,7 @@ export const outputActions: ActionSpec[] = [
       name: opt(str('New name')),
       outputId: opt(id('Audience screen to change in this look')),
       layers: opt(anyObject('{media, slides, props, messages}: true/false each, for that screen.')),
-      themeId: opt(nullable(id('Slide theme for that screen; null leaves slides as designed'))),
+      themeId: opt(nullable(id('Slide theme for that screen in this look; null is As designed (no slide theme: slides appear as they were made, the Slide theme menu’s first choice)'))),
       scriptureLayoutId: opt(nullable(id('Scripture look for that screen; null uses the default'))),
       notesLayoutId: opt(nullable(id('AI notes look for that screen; null uses the default')))
     }),

@@ -37,7 +37,7 @@ import type {
   EditorDraftRecord
 } from '@shared/types'
 import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
-import { MAIN_SLOT, TEXT_NAMES, freeName, normalName, roleOf } from '@shared/text-slots'
+import { MAIN_SLOT, MAIN_SLOT_ID, TEXT_NAMES, freeName, isPlainStack, normalName, roleOf, stackKey, themeStack } from '@shared/text-slots'
 import { withActions } from '@shared/slide-actions'
 import type { SlideAction } from '@shared/types'
 import { useStore } from '@/store'
@@ -178,7 +178,8 @@ const themeToSlide = (theme: Theme): Slide => ({
   title: 'Theme sample',
   background: theme.background,
   transition: { kind: 'fade', duration: 220 },
-  layers: [
+  // In the order the screens draw them (Theme.stack): the theme's layers under its boxes unless put in front.
+  layers: inStackOrder(theme, [
     {
       id: `theme:${theme.id}:text`,
       kind: 'text',
@@ -215,8 +216,24 @@ const themeToSlide = (theme: Theme): Slide => ({
       })
     ),
     ...theme.layers
-  ]
+  ])
 })
+
+/** The editor's key for one of a theme's pieces in its stack (Theme.stack). */
+const stackKeyOf = (l: Layer): string => {
+  const id = l.id
+  if (isSampleLayer(l)) return stackKey.text(MAIN_SLOT_ID)
+  return isSlotLayer(l) ? stackKey.text(slotIdOf(id)) : stackKey.layer(id)
+}
+
+/** A theme's pieces as the editor shows them, back to front in the theme's stack. */
+const inStackOrder = (theme: Theme, layers: Layer[]): Layer[] => {
+  const at = new Map(themeStack(theme).map((k, i) => [k, i]))
+  return layers
+    .map((l, i) => ({ l, i, z: at.get(stackKeyOf(l)) ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => a.z - b.z || a.i - b.i)
+    .map((x) => x.l)
+}
 
 const buildDoc = (item: ServiceItem | null, theme: Theme | null): EditorDoc =>
   theme
@@ -319,8 +336,16 @@ const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
     ...wordsFrom(base, primary),
     textSlots: slotsFrom(slide?.layers ?? []),
     layers: (slide?.layers ?? []).filter((l) => !isThemeBox(l)),
+    // The order as the layer list has it, kept only where a layer is in front of a text box (Theme.stack).
+    stack: stackFrom(slide?.layers ?? []),
     updatedAt: Date.now()
   }
+}
+
+/** The theme's stack from the editor's layers: none when every layer is under every text box, as a theme is without one. */
+const stackFrom = (layers: readonly Layer[]): string[] | undefined => {
+  const stack = layers.map(stackKeyOf)
+  return isPlainStack(stack) ? undefined : stack
 }
 
 const sameRect = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
@@ -2220,6 +2245,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <InspectorLayer
           layer={primaryLayer}
           media={media}
+          // What a Visibility condition can name: a theme's boxes, or the slide's text boxes.
+          boxNames={[...new Set(layers.filter((l) => l.kind === 'text' && (!themeMode || isThemeBox(l))).map((l) => l.name.trim()).filter(Boolean))]}
+          onShowWhen={(showWhen) =>
+            primaryLayer && updateLayer(primaryLayer.id, (l) => (showWhen ? ({ ...l, showWhen } as Layer) : (({ showWhen: _gone, ...rest }) => rest as Layer)(l)))
+          }
           themeBox={
             themeMode && primaryLayer?.kind === 'text'
               ? {

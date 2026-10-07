@@ -217,3 +217,43 @@ describe('naming the library’s text boxes for themes', () => {
     expect(nameTextBoxes(slideWith([box('a', 'Text', 'words')]))).toBeNull()
   })
 })
+
+describe('the order of a theme’s pieces and a slide’s', () => {
+  const banner = { ...box('banner', 'Banner'), kind: 'image', assetId: 'b1', url: null, fit: 'cover' } as unknown as Layer
+  const logo = { ...box('logo', 'Logo'), kind: 'image', assetId: 'l1', url: null, fit: 'contain' } as unknown as Layer
+  const photo = { ...box('photo', 'Photo'), kind: 'image', assetId: 'p1', url: null, fit: 'cover' } as unknown as Layer
+  const ids = (layers: Layer[]): string[] => layers.map((l) => l.id.replace(/^theme-layer:th:/, 'theme:'))
+
+  it('lays a theme’s pictures under the slide’s words and pictures, on screen and in the item', () => {
+    /*
+     * Reported from the desk: a banner a title was meant to sit on covered the
+     * title, and a slide's own full-screen picture had the theme's accent bar
+     * and logo drawn across it.
+     */
+    const t = theme({ layers: [banner, logo] })
+    const slide = slideWith([photo, box('w', 'Text', 'Welcome'), box('h', 'Title', 'Notices')])
+    expect(ids(applyThemeToSlide(slide, t).layers)).toEqual(['banner', 'logo', 'photo', 'w', 'h'])
+    expect(ids(themeItemSlide(slide, t).layers)).toEqual(['theme:banner', 'theme:logo', 'photo', 'w', 'h'])
+  })
+
+  it('keeps a layer the theme puts in front of its boxes in front of the slide’s', () => {
+    // A logo meant to stay on top; the banner under the title; the words over both.
+    const t = theme({ layers: [banner, logo], stack: ['layer:banner', 'text:t', 'text:main', 'layer:logo'] })
+    const slide = slideWith([photo, box('w', 'Text', 'Welcome'), box('h', 'Title', 'Notices')])
+    // The slide's own picture at the bottom of its content, under its first box.
+    expect(ids(applyThemeToSlide(slide, t).layers)).toEqual(['banner', 'photo', 'h', 'w', 'logo'])
+  })
+
+  it('puts a box or layer the stack does not name where a theme without one has it', () => {
+    const t = theme({ layers: [banner, logo], stack: ['text:main', 'layer:banner'] })
+    // The Title box joins the boxes; the logo, added since, goes to the back.
+    const slide = slideWith([box('w', 'Text', 'Welcome'), box('h', 'Title', 'Notices')])
+    expect(ids(applyThemeToSlide(slide, t).layers)).toEqual(['logo', 'w', 'h', 'banner'])
+  })
+
+  it('keeps the stack on disk, and drops what is not one', () => {
+    const read = coerceTheme({ ...theme({ layers: [banner] }), stack: ['layer:banner', 'text:main', 'text:main', 42, 'nonsense'] })!
+    expect(read.stack).toEqual(['layer:banner', 'text:main'])
+    expect(coerceTheme({ ...theme(), stack: 'layer:banner' })!.stack).toBeUndefined()
+  })
+})

@@ -9,6 +9,7 @@
  * picture's own proportions.
  */
 import { LAYER_ENTRANCES, isLayerEntrance } from '@shared/entrance'
+import { coerceShowWhen } from '@shared/visibility'
 import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
 import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
 import { MEDIA_FITS } from '@shared/media-fit'
@@ -280,7 +281,7 @@ export const assetFor = (env: ActionEnv, ref: unknown, path: string): MediaAsset
 
 const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html'] as const
 
-const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'id']
+const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'showWhen', 'id']
 const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
   text: ['text', 'style', 'scroll', 'highlights', 'linkedKey'],
   image: ['assetId', 'url', 'fit', 'crop', 'radius'],
@@ -380,6 +381,15 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     if (spec.entrance === null || spec.entrance === 'none') delete next.entrance
     else if (isLayerEntrance(spec.entrance)) next.entrance = spec.entrance
     else throw new ActionError(`${path}.entrance must be one of none, ${LAYER_ENTRANCES.join(', ')}.`)
+  }
+  // Its Visibility (shared/visibility.ts): shown only while the conditions hold; null is always.
+  if (spec.showWhen !== undefined) {
+    if (spec.showWhen === null) delete next.showWhen
+    else {
+      const when = coerceShowWhen(spec.showWhen)
+      if (!when) throw new ActionError(`${path}.showWhen must be {match: all|any, conditions: [{box: a text box's name, test: has-text|no-text}]}, or null.`)
+      next.showWhen = when
+    }
   }
 
   let natural: { width?: number; height?: number } | undefined
@@ -555,6 +565,7 @@ export const layerSummary = (layer: Layer): Record<string, unknown> => {
   const out: Record<string, unknown> = { id: layer.id, kind: layer.kind, name: layer.name, rect: layer.rect }
   if (!layer.visible) out.visible = false
   if (layer.opacity !== 1) out.opacity = layer.opacity
+  if (layer.showWhen) out.showWhen = layer.showWhen
   switch (layer.kind) {
     case 'text':
       out.text = layer.text.length > 300 ? `${layer.text.slice(0, 300)}…` : layer.text

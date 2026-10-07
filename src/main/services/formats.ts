@@ -16,6 +16,7 @@ import { coerceDismiss } from '@shared/messages'
 import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
 import { coerceSlideActions } from '@shared/slide-actions'
 import { isLayerEntrance } from '@shared/entrance'
+import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
@@ -262,7 +263,9 @@ export const coerceLayer = (v: unknown): Layer | null => {
     opacity: clamp(num(v.opacity, 1), 0, 1),
     visible: bool(v.visible, true),
     locked: bool(v.locked, false),
-    ...(isLayerEntrance(v.entrance) ? { entrance: v.entrance } : {})
+    ...(isLayerEntrance(v.entrance) ? { entrance: v.entrance } : {}),
+    // Its Visibility conditions, only when it has any (shared/visibility.ts).
+    ...(coerceLayerShowWhen(v.showWhen) ? { showWhen: coerceLayerShowWhen(v.showWhen) } : {})
   }
   switch (kind) {
     case 'text': {
@@ -496,6 +499,11 @@ export const coerceTheme = (v: unknown): Theme | null => {
   if (isLayerEntrance(v.textEntrance)) theme.textEntrance = v.textEntrance
   const slots = coerceTextSlots(v.textSlots)
   if (slots.length > 0) theme.textSlots = slots
+  // Its pieces back to front: only keys a theme writes, each once.
+  if (Array.isArray(v.stack)) {
+    const stack = [...new Set(v.stack.filter((k): k is string => typeof k === 'string' && /^(text|layer):./.test(k)))].slice(0, 500)
+    if (stack.length > 0) theme.stack = stack
+  }
   return theme
 }
 
@@ -1350,7 +1358,14 @@ export const reidThemes = (themes: Theme[], ctx: ImportContext): Theme[] => {
     const theme = structuredClone(raw)
     theme.id = ctx.remap.assign(theme.id)
     theme.system = false
-    for (const layer of theme.layers) layer.id = ctx.remap.assign(layer.id)
+    // Its layers get new ids here, so its stack names them by the new ones.
+    const renamed = new Map<string, string>()
+    for (const layer of theme.layers) {
+      const was = layer.id
+      layer.id = ctx.remap.assign(layer.id)
+      renamed.set(`layer:${was}`, `layer:${layer.id}`)
+    }
+    if (theme.stack) theme.stack = theme.stack.map((k) => renamed.get(k) ?? k)
     remapBackgroundAsset(theme.background, ctx)
     for (const layer of theme.layers) {
       if (layer.kind === 'image' || layer.kind === 'video') {

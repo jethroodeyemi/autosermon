@@ -46,6 +46,9 @@ const ROLE_WORDS: ReadonlyArray<readonly [TextRole, RegExp]> = [
   ['text', /\b(text|texts|body|lyrics?|words|content|main|verses?|scripture|points?|notes?|paragraph)\b/]
 ]
 
+/** The same words as patterns, for a page that cannot import them (the browser display's script). */
+export const ROLE_PATTERNS: ReadonlyArray<readonly [TextRole, string]> = ROLE_WORDS.map(([role, re]) => [role, re.source] as const)
+
 /** What a box's name says it is, or null when it says nothing (a line of a song, an old default name). */
 export const roleOf = (name: string): TextRole | null => {
   const n = normalName(name)
@@ -123,6 +126,87 @@ export const styledBySlot = (layer: TextLayer, match: SlotMatch): TextLayer => (
   style: { ...match.slot.style },
   ...(match.place ? { ...(match.slot.rect ? { rect: { ...match.slot.rect } } : {}), ...slotWords(match.slot) } : {})
 })
+
+/** What a theme's pieces go by in its stack (Theme.stack). */
+export const stackKey = {
+  text: (slotId: string): string => `text:${slotId}`,
+  layer: (layerId: string): string => `layer:${layerId}`
+}
+
+/**
+ * The theme's stack as it stands now: a key for every box and layer it has,
+ * back to front. Without one of its own, the theme's layers lie under its
+ * boxes. A box added since the stack was written goes in with the other
+ * boxes; a layer added since goes at the back, where a theme's layers lie.
+ */
+export const themeStack = (theme: Theme): string[] => {
+  const boxes = themeSlots(theme).map((s) => stackKey.text(s.id))
+  const layers = theme.layers.map((l) => stackKey.layer(l.id))
+  if (!theme.stack?.length) return [...layers, ...boxes]
+  const known = new Set([...boxes, ...layers])
+  const out = theme.stack.filter((k, i) => known.has(k) && theme.stack!.indexOf(k) === i)
+  const lastBox = out.reduce((at, k, i) => (k.startsWith('text:') ? i : at), -1)
+  out.splice(lastBox + 1, 0, ...boxes.filter((k) => !out.includes(k)))
+  out.unshift(...layers.filter((k) => !out.includes(k)))
+  return out
+}
+
+/** Whether a stack is the one a theme has without one: every layer under every box. */
+export const isPlainStack = (stack: readonly string[]): boolean => {
+  const firstBox = stack.findIndex((k) => k.startsWith('text:'))
+  return firstBox < 0 || stack.slice(firstBox).every((k) => k.startsWith('text:'))
+}
+
+/**
+ * A slide's own layers with a theme's, back to front.
+ *
+ * A theme is the look a slide's content is placed on, as ProPresenter has it:
+ * its accent bars, logos and banners lie on its background, under the slide's
+ * words and pictures. They went over them, so a banner a title was meant to
+ * sit on covered the title, and a slide's own full-screen picture had the
+ * theme's accent bar and logo drawn across it. A layer the theme's editor puts
+ * in front of its text boxes (a logo bug meant to stay on top) stays there
+ * (Theme.stack): each of the slide's text boxes goes where the theme box it
+ * takes sits, and the slide's other layers (its pictures) at the bottom of its
+ * content, just under the first of them.
+ *
+ * `themeLayers` are the theme's layers as they are to be drawn (stamped with
+ * their own ids where a slide keeps them), in the theme's own order.
+ */
+export const themedLayers = (own: readonly Layer[], themeLayers: readonly Layer[], theme: Theme): Layer[] => {
+  const match = matchSlots(own, theme)
+  const styled = own.map((l) => (l.kind === 'text' ? styledBySlot(l, match.get(l.id)!) : l))
+  const stack = themeStack(theme)
+  if (isPlainStack(stack)) return [...themeLayers, ...styled]
+  const groups = new Map<string, Layer[]>()
+  const pictures: Layer[] = []
+  styled.forEach((l, i) => {
+    const raw = own[i]!
+    if (raw.kind !== 'text') {
+      pictures.push(l)
+      return
+    }
+    const key = stackKey.text(match.get(raw.id)!.slot.id)
+    groups.set(key, [...(groups.get(key) ?? []), l])
+  })
+  const byKey = new Map(theme.layers.map((l, i) => [stackKey.layer(l.id), themeLayers[i]]))
+  const out: Layer[] = []
+  let placedPictures = false
+  for (const key of stack) {
+    if (key.startsWith('text:')) {
+      if (!placedPictures) {
+        out.push(...pictures)
+        placedPictures = true
+      }
+      out.push(...(groups.get(key) ?? []))
+    } else {
+      const layer = byKey.get(key)
+      if (layer) out.push(layer)
+    }
+  }
+  if (!placedPictures) out.push(...pictures)
+  return out
+}
 
 /** Every text box of `layers` restyled by `theme`'s boxes; anything else as it is. */
 export const themeTextLayers = (layers: readonly Layer[], theme: Theme): Layer[] => {

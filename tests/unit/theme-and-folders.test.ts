@@ -60,7 +60,9 @@ describe('themeItemSlide', () => {
     const once = themeItemSlide(textSlide('x'), theme('t1', [logo]))
     const stamped = once.layers.find(isThemeLayer)!
     expect(copiedLayerId(stamped, () => 'fresh')).toBe(stamped.id)
-    expect(copiedLayerId(once.layers[0], () => 'fresh')).toBe('fresh')
+    // The theme's pieces lie under the slide's own words.
+    expect(once.layers.findIndex(isThemeLayer)).toBeLessThan(once.layers.findIndex((l) => !isThemeLayer(l)))
+    expect(copiedLayerId(once.layers.find((l) => !isThemeLayer(l))!, () => 'fresh')).toBe('fresh')
   })
 
   it('gives way to a screen theme, which brings its own layers', () => {

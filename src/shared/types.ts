@@ -114,6 +114,20 @@ export interface LayerBase {
   locked: boolean
   /** How it comes onto the screens as its slide appears (shared/entrance.ts); none when absent. */
   entrance?: 'fade' | 'rise' | 'zoom'
+  /** Shown on the screens only while these hold (shared/visibility.ts); absent is always. */
+  showWhen?: LayerShowWhen | null
+}
+
+/** A layer's Visibility in the Layer tab, as ProPresenter's: all of the conditions, or any of them. */
+export interface LayerShowWhen {
+  match: 'all' | 'any'
+  conditions: LayerCondition[]
+}
+
+/** One condition: a text box on the slide, by name, has words or has none. */
+export interface LayerCondition {
+  box: string
+  test: 'has-text' | 'no-text'
 }
 
 export interface TextLayer extends LayerBase {
@@ -471,6 +485,14 @@ export interface Theme {
   textSlots?: ThemeTextSlot[]
   /** Optional extra layers stamped onto each slide (logos, lower thirds). */
   layers: Layer[]
+  /**
+   * The theme's pieces back to front, as the editor's layer list has them:
+   * "text:main" for its main box, "text:<slot id>" for a named box,
+   * "layer:<layer id>" for another layer. Absent, its other layers lie under
+   * its boxes, and so under a slide's words and pictures; set when one is put
+   * in front of a box (a logo meant to stay on top). See shared/text-slots.ts.
+   */
+  stack?: string[]
   sampleText: string
   createdAt: number
   updatedAt: number

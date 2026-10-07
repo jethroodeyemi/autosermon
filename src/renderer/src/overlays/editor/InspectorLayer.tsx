@@ -4,7 +4,7 @@
  * layer when you need exact numbers.
  */
 import React from 'react'
-import type { Layer, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
+import type { Layer, LayerCondition, LayerShowWhen, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
 import { LAYER_GLYPH } from './LayerList'
@@ -40,6 +40,10 @@ export interface InspectorLayerProps {
    * `main` is the theme's own box, Text, which is always one.
    */
   themeBox?: { on: boolean; main: boolean; onChange: (on: boolean) => void }
+  /** The text boxes a Visibility condition can name: the slide's, or the theme's. */
+  boxNames: string[]
+  /** The layer's Visibility (shared/visibility.ts); null is Always. */
+  onShowWhen: (next: LayerShowWhen | null) => void
 }
 
 export const InspectorLayer: React.FC<InspectorLayerProps> = ({
@@ -54,6 +58,8 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   onMedia,
   onPickMedia,
   themeBox,
+  boxNames,
+  onShowWhen,
   onDuplicate,
   onDelete
 }) => {
@@ -304,6 +310,8 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
         </div>
       )}
 
+      <LayerVisibility layer={layer} boxNames={boxNames} onShowWhen={onShowWhen} />
+
       <div className={s.actions}>
         <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
           Duplicate
@@ -313,6 +321,89 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
         </button>
       </div>
     </>
+  )
+}
+
+/**
+ * Visibility, as ProPresenter's: the layer shows on the screens only while
+ * its conditions hold, each naming a text box that has words or has none.
+ * A theme's accent bar set to "Text has text" goes with the words.
+ */
+const LayerVisibility: React.FC<{
+  layer: Layer
+  boxNames: string[]
+  onShowWhen: (next: LayerShowWhen | null) => void
+}> = ({ layer, boxNames, onShowWhen }) => {
+  const when = layer.showWhen ?? null
+  // Its own name is no condition on itself.
+  const others = boxNames.filter((n) => n !== layer.name)
+  const first = others[0] ?? boxNames[0] ?? 'Text'
+  const set = (next: LayerShowWhen | null): void => onShowWhen(next && next.conditions.length ? next : null)
+  const change = (i: number, patch: Partial<LayerCondition>): void => {
+    if (!when) return
+    set({ ...when, conditions: when.conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)) })
+  }
+  return (
+    <div className={s.section} data-layer-visibility="">
+      <div className={s.secLabel}>Visibility</div>
+      <Select
+        title="Shown"
+        aria-label="Shown"
+        value={when ? when.match : 'always'}
+        onChange={(e) => {
+          const v = e.target.value
+          if (v === 'always') set(null)
+          else set({ match: v === 'any' ? 'any' : 'all', conditions: when?.conditions.length ? when.conditions : [{ box: first, test: 'has-text' }] })
+        }}
+        options={[
+          { value: 'always', label: 'Always' },
+          { value: 'all', label: 'When all of these are met' },
+          { value: 'any', label: 'When any of these is met' }
+        ]}
+      />
+      {when?.conditions.map((c, i) => (
+        <div key={i} className={s.inline} data-layer-condition={i}>
+          <Select
+            title="Text box"
+            aria-label="Text box"
+            value={c.box}
+            onChange={(e) => change(i, { box: e.target.value })}
+            // A box no longer on the slide stays listed, so the condition reads as it was set.
+            options={[...new Set([...others, ...(others.includes(c.box) ? [] : [c.box])])].map((n) => ({ value: n, label: n }))}
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <Select
+            title="Condition"
+            aria-label="Condition"
+            value={c.test}
+            onChange={(e) => change(i, { test: e.target.value === 'no-text' ? 'no-text' : 'has-text' })}
+            options={[
+              { value: 'has-text', label: 'Has text' },
+              { value: 'no-text', label: 'Has no text' }
+            ]}
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <button
+            type="button"
+            className={s.miniBtn}
+            title="Remove condition"
+            aria-label="Remove condition"
+            onClick={() => set({ ...when, conditions: when.conditions.filter((_, j) => j !== i) })}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      {when && (
+        <button
+          type="button"
+          className={s.textBtn}
+          onClick={() => set({ ...when, conditions: [...when.conditions, { box: first, test: 'has-text' }] })}
+        >
+          + Condition
+        </button>
+      )}
+    </div>
   )
 }
 

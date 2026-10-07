@@ -14,7 +14,7 @@
  */
 import type { Layer, Slide, Theme } from '@shared/types'
 import { isThemeLayer } from '@shared/theming'
-import { themeTextLayers } from '@shared/text-slots'
+import { themedLayers } from '@shared/text-slots'
 
 export {
   copiedLayerId,
@@ -40,12 +40,12 @@ export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined)
      * "lower third" places one box in it, never every text layer on top of
      * each other.
      */
-    ...themeTextLayers(
+    // Logos and lower thirds the theme carries lie under the slide's content unless the theme puts them in front (Theme.stack).
+    ...themedLayers(
       slide.layers.filter((l) => !isThemeLayer(l)),
+      theme.layers,
       theme
-    ),
-    // Logos and lower thirds the theme carries sit above the slide's own.
-    ...theme.layers
+    )
   ]
   return { ...slide, background: { ...theme.background }, layers }
 }

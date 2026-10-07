@@ -9,6 +9,7 @@
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Autofit, Background, Layer, Slide, TextLayer, TimerLayer } from '@shared/types'
+import { shownLayers } from '@shared/visibility'
 import { CANVAS } from '@shared/defaults'
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
 import { activeScroll, scrollingText } from '@shared/props'
@@ -103,6 +104,12 @@ export interface SlideViewProps {
   layerAnimation?: (layer: Layer) => string | undefined
   backgroundAnimation?: string
   underlay?: React.ReactNode
+  /**
+   * Every layer, whatever its Visibility conditions say: the editor's canvas,
+   * where a layer that would be hidden on the screens still has to be seen to
+   * be edited. Elsewhere a layer shows only while its conditions hold.
+   */
+  allLayers?: boolean
 }
 
 export const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | undefined): React.CSSProperties => {
@@ -898,7 +905,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
   layerKey,
   layerAnimation,
   backgroundAnimation,
-  underlay
+  underlay,
+  allLayers
 }) => {
   const scale = width / CANVAS.width
   const height = width * (CANVAS.height / CANVAS.width)
@@ -960,7 +968,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
         <div style={{ position: 'absolute', inset: '6%', border: '1px dashed rgba(255,255,255,.15)', pointerEvents: 'none' }} />
       )}
 
-      {slide.layers.map((layer, order) => {
+      {(allLayers ? slide.layers : shownLayers(slide.layers)).map((layer, order) => {
         if (!layer.visible) return null
         // Back to front, one after another, as the editor's preview plays them.
         const enter = entrances && !still && layer.entrance ? layer.entrance : null

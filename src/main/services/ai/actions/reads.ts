@@ -60,14 +60,14 @@ export const MAIN_SCOPES: Record<string, string> = {
   messages: 'Messages, their words, fill-ins and themes.',
   message_themes: 'Message themes with their layers.',
   message_theme: 'One message theme (id).',
-  themes: 'Slide themes.',
+  themes: 'Slide themes. A screen or a look can also have no slide theme: As designed, slides as they were made.',
   theme: 'One slide theme (id).',
   layouts: 'Scripture and AI notes looks with their regions.',
   layout: 'One look (id).',
   stage_layouts: 'Stage layouts with their objects.',
   stage_layout: 'One stage layout (id).',
-  outputs: 'The screens: role, look, theme, stage layout, colour, layers, monitor.',
-  looks: 'Saved looks: each audience screen’s layers and themes, and which one is live.',
+  outputs: 'The screens: role, look, slide theme (As designed when it has none), stage layout, colour, layers, monitor.',
+  looks: 'Saved looks: each audience screen’s layers and themes (a slide theme of As designed is none: slides as they were made), and which one is live.',
   displays: 'Monitors connected.',
   program: 'What is on the screens now: slide or verse, media, props, messages, blackout, stage message.',
   timer: 'The timer and the schedule loaded in it.',
@@ -340,7 +340,9 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
           outputId,
           screen: outputs.find((o) => o.id === outputId)?.name ?? null,
           layers: s.layers,
-          theme: name(themes, s.themeId),
+          // No slide theme is the Slide theme menu's "As designed": slides as they were made.
+          themeId: s.themeId ?? null,
+          theme: s.themeId ? name(themes, s.themeId) : 'As designed',
           scriptureLayout: name(layouts, s.scriptureLayoutId),
           notesLayout: name(layouts, s.notesLayoutId)
         }))
@@ -358,7 +360,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         displayId: o.displayId,
         ...((o.role ?? 'audience') === 'stage'
           ? { stageLayoutId: o.stageLayoutId ?? null, stageLayout: name(stage, o.stageLayoutId ?? stage[0]?.id) }
-          : { themeId: o.themeId, theme: name(themes, o.themeId), scriptureLayoutId: o.scriptureLayoutId, scriptureLayout: name(layouts, o.scriptureLayoutId), notesLayoutId: o.notesLayoutId }),
+          : { themeId: o.themeId ?? null, theme: o.themeId ? name(themes, o.themeId) : 'As designed', scriptureLayoutId: o.scriptureLayoutId, scriptureLayout: name(layouts, o.scriptureLayoutId), notesLayoutId: o.notesLayoutId }),
         background: o.background ?? null,
         showTimer: o.showTimer,
         blackout: o.blackout,

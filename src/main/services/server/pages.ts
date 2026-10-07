@@ -10,6 +10,7 @@
  */
 
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '../../../shared/entrance'
+import { MAIN_SLOT, ROLE_PATTERNS, normalName } from '../../../shared/text-slots'
 
 /** HTML-escape for text interpolated into a page. */
 export const escapeHtml = (value: unknown): string =>
@@ -189,6 +190,36 @@ export interface DisplayVars {
   display: Record<string, unknown>
 }
 
+/**
+ * The browser display's half of shared/visibility.ts: a layer with
+ * Visibility conditions shows only while they hold, its text boxes found by
+ * name or by what their names say (the app's own words, shared/text-slots.ts).
+ */
+const VISIBILITY_JS =
+  'var ROLES=' + JSON.stringify(ROLE_PATTERNS) + '.map(function(r){return [r[0],new RegExp(r[1])]});' +
+  "var MAIN_BOX=" + JSON.stringify(normalName(MAIN_SLOT)) + ";" +
+  String.raw`
+function nname(s){return String(s==null?'':s).trim().toLowerCase().replace(/[\s_\-.]+/g,' ').trim()}
+function roleOf(n){n=nname(n);for(var i=0;i<ROLES.length;i++)if(ROLES[i][1].test(n))return ROLES[i][0];return null}
+function boxesNamed(ls,name){
+  var texts=ls.filter(function(l){return l&&l.kind==='text'});
+  var want=nname(name);
+  var exact=texts.filter(function(l){return nname(l.name)===want});
+  if(exact.length)return exact;
+  var role=roleOf(name);
+  if(role){var same=texts.filter(function(l){return roleOf(l.name)===role});if(same.length)return same}
+  if(want===MAIN_BOX||role==='text')return texts.filter(function(l){return roleOf(l.name)===null});
+  return [];
+}
+function boxHasText(ls,name){return boxesNamed(ls,name).some(function(l){return l.visible!==false&&String(l.text||'').trim()!==''})}
+function conditionsHold(l,ls){
+  var w=l&&l.showWhen;if(!w||!w.conditions||!w.conditions.length)return true;
+  var r=w.conditions.map(function(c){return c.test==='has-text'?boxHasText(ls,c.box):!boxHasText(ls,c.box)});
+  return w.match==='any'?r.some(Boolean):r.every(Boolean);
+}
+function shownLayers(ls){return ls.some(function(l){return l&&l.showWhen})?ls.filter(function(l){return conditionsHold(l,ls)}):ls}
+`
+
 const DISPLAY = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AutoSermon Display</title><style>
@@ -274,6 +305,7 @@ var tBase=0,tAt=0,tRun=false;
    that computer's time, so it runs in step with the screens in the room. */
 var skew=0;
 /* Whether the screen this page mirrors paints a layer (Settings > Outputs > Layers). */
+${VISIBILITY_JS}
 function layerOn(name){var L=disp&&disp.layers;return !L||L[name]!==false}
 /* The mirrored screen's own colour, as #rrggbb, or black. */
 function screenBg(){var b=disp&&disp.background;return (typeof b==='string'&&/^#[0-9a-fA-F]{3,8}$/.test(b))?b:'#000'}
@@ -732,7 +764,7 @@ function slideHtml(s,fill){
   }
   var dim=num(bg.dim,0);
   if(dim>0)h+='<div class="dim" style="opacity:'+Math.min(1,dim)+'"></div>';
-  var ls=s.layers||[];
+  var ls=shownLayers(s.layers||[]);
   for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill,i);
   return h;
 }

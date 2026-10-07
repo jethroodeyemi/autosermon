@@ -154,7 +154,8 @@ export const SERVICE: DocGroup = {
             'In the theme, props and message theme editors, drag a layer from the layer list onto another one in the list on the left to copy it there.',
             'Ctrl+] and Ctrl+[ (⌘] and ⌘[ on Mac) move a layer forward and backward; add Shift for front and back.',
             'Rotation, in the Layer tab, turns a layer clockwise by the degrees you type. Or drag the round handle above a selected layer; hold Shift for 15° steps.',
-            'Pictures and videos have Fit in the Layer tab: Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur or Custom Fit. Videos also have Autoplay video, Loop and Play sound. Sound plays from the audience screens only; the editor, previews and stage screens stay silent.'
+            'Pictures and videos have Fit in the Layer tab: Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur or Custom Fit. Videos also have Autoplay video, Loop and Play sound. Sound plays from the audience screens only; the editor, previews and stage screens stay silent.',
+            'Visibility, in the Layer tab, shows a layer on the screens only while a text box has text, or has none: choose When all of these are met or When any of these is met, then a text box and Has text or Has no text for each condition. An accent bar set to Text has text goes with the words and is gone on a blank slide. The editor always shows the layer, so you can still edit it.'
           ]
         },
         {
@@ -196,6 +197,7 @@ export const SERVICE: DocGroup = {
           h: 'Three different things',
           list: [
             'A theme is a slide look: a background, a text style and any extra layers such as a logo. You apply it to an item.',
+            'A theme’s extra layers lie under the slide’s own words and pictures, so a banner sits behind the Title and a slide’s full-screen picture covers an accent bar. To keep one on top, such as a logo, select it in the theme editor and choose Bring to front.',
             'Scripture and AI notes themes set how verses and notes look on a screen. You attach them to screens (see Scripture themes).',
             'A text import template decides how Quick import splits text into slides.'
           ]

@@ -695,6 +695,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {previewSlide && (
                   <SilentMedia.Provider value>
                   <SlideView transparency
+                    // A layer the screens hide by its Visibility still has to be seen here to be edited.
+                    allLayers
                     slide={previewSlide}
                     width={docW}
                     timerSeconds={timerSeconds}
