@@ -16,7 +16,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Items and folders',
-          p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric; Enter opens the result and Shift+Enter sends it live.',
+          p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric. Each item is listed once; one found by its words shows the line and opens on that slide. The highlighted result shows beside the list, as Words or Slides; click a slide there to open the item at it. Enter opens the result and Shift+Enter sends it live.',
           list: [
             'New folder: on the Library tab, click the + beside Folders.',
             'Click a folder or playlist to list its items below; click it again to close the list.',

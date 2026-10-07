@@ -175,9 +175,10 @@ test('Enter on a song opens it on the service screen, at its first slide', async
   expect((await program()).content, 'Enter must only open, not send it live').toBeNull()
 })
 
-test('a slide hit opens its song on that slide, by click or by Enter', async () => {
-  const row = await find('Quillfeather', 'Quillfeather bright morning')
-  await expect(row.locator('..')).toContainText('slide 2')
+test('a song found by its words opens on the slide they are on, by click or by Enter', async () => {
+  const row = await find('Quillfeather', 'Zephyrwind Anthem')
+  await expect(row).toContainText('“Quillfeather bright morning”')
+  await expect(row).toContainText('slide 2')
   await row.click()
   expect(await state<string>('activeItemId')).toBe(SONG)
   expect(await state<number>('selectedSlideIndex')).toBe(1)
@@ -186,20 +187,20 @@ test('a slide hit opens its song on that slide, by click or by Enter', async () 
   await page.evaluate(() =>
     (window as unknown as { __STORE__: { getState: () => { selectSlide: (n: number) => void } } }).__STORE__.getState().selectSlide(0)
   )
-  const again = await find('Marrowbone', 'Marrowbone harvest song')
+  const again = await find('Marrowbone', 'Zephyrwind Anthem')
   await highlight(again)
   await page.keyboard.press('Enter')
   expect(await state<number>('selectedSlideIndex')).toBe(2)
 })
 
-test('Shift+Enter on a song and Shift+click on a slide send them to the program output', async () => {
+test('Shift+Enter on a song, and Shift+click on one found by its words, send them to the program output', async () => {
   const song = await find('Zephyrwind Anthem', 'Zephyrwind Anthem')
   await highlight(song)
   await page.keyboard.press('Shift+Enter')
   await expect(box()).toBeHidden()
   await expect.poll(async () => (await program()).content).toMatchObject({ type: 'slide', itemId: SONG, slideIndex: 0 })
 
-  const slide = await find('Marrowbone', 'Marrowbone harvest song')
+  const slide = await find('Marrowbone', 'Zephyrwind Anthem')
   await slide.click({ modifiers: ['Shift'] })
   await expect(box()).toBeHidden()
   await expect.poll(async () => (await program()).content).toMatchObject({ type: 'slide', itemId: SONG, slideIndex: 2 })
@@ -366,14 +367,14 @@ test('with no query the palette lists recent picks, and a click on one opens it'
   await expect(page.locator('#palette-results [role="group"]', { hasText: 'Recent' })).toBeVisible()
 })
 
-test('"Title and slide content" off drops slide matches, and the choice is kept', async () => {
+test('"Title and slide content" off drops matches in the words, and the choice is kept', async () => {
   const check = (): Locator => page.getByLabel('Title and slide content')
   await openPalette('Quillfeather')
-  await expect(rowTitled('Quillfeather bright morning')).toBeVisible()
+  await expect(rowTitled('Zephyrwind Anthem')).toBeVisible()
   await expect(check()).toBeChecked()
 
   await check().uncheck()
-  await expect(rowTitled('Quillfeather bright morning'), 'a slide hit stayed with content search off').toHaveCount(0)
+  await expect(rowTitled('Zephyrwind Anthem'), 'a match in the words stayed with content search off').toHaveCount(0)
   await expect(page.getByText('No results for “Quillfeather”')).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('autosermon.palette.scope'))).toBe('title')
 
@@ -388,7 +389,58 @@ test('"Title and slide content" off drops slide matches, and the choice is kept'
   await check().check()
   expect(await page.evaluate(() => localStorage.getItem('autosermon.palette.scope'))).toBe('content')
   await box().fill('Quillfeather')
-  await expect(rowTitled('Quillfeather bright morning')).toBeVisible()
+  await expect(rowTitled('Zephyrwind Anthem')).toBeVisible()
+})
+
+/*
+ * Asked from the desk (7 Oct): a song came up once per list it was sung in
+ * and once per slide its words were on. Each item is one row now, and the
+ * highlighted row's words or slides show beside the list, as ProPresenter's
+ * search shows them.
+ */
+test('an item is one row, however many of its slides match', async () => {
+  // Its name and its first slide both say Zephyrwind.
+  await openPalette('Zephyrwind')
+  await expect(rowTitled('Zephyrwind Morning')).toHaveCount(1)
+  await expect(rowTitled('Zephyrwind Anthem')).toHaveCount(1)
+  await expect(rowTitled('Zephyrwind rising over the hills'), 'a slide came up as a row of its own').toHaveCount(0)
+  // Found by its name, it says what it is.
+  await expect(rowTitled('Zephyrwind Anthem')).toContainText('song')
+})
+
+test('the preview shows the highlighted song’s words, marks the line found, and its slides open where clicked', async () => {
+  const row = await find('Quillfeather', 'Zephyrwind Anthem')
+  await highlight(row)
+  const preview = page.locator(`[data-palette-preview="${SONG}"]`)
+  await expect(preview).toBeVisible()
+  await expect(preview).toContainText('Zephyrwind rising over the hills')
+  await expect(preview).toContainText('Marrowbone harvest song')
+  await expect(preview.locator('[data-preview-match]')).toHaveText('Quillfeather bright morning')
+
+  await preview.getByRole('tab', { name: 'Slides' }).click()
+  await expect(preview.locator('button[data-preview-slide]')).toHaveCount(3)
+  expect(await page.evaluate(() => localStorage.getItem('autosermon.palette.view'))).toBe('slides')
+  await preview.locator('button[data-preview-slide="2"]').click()
+  await expect(box()).toBeHidden()
+  expect(await state<string>('activeItemId')).toBe(SONG)
+  expect(await state<number>('selectedSlideIndex')).toBe(2)
+  expect((await program()).content, 'opening from the preview must not send it live').toBeNull()
+
+  // The view is kept; Open goes to the line found.
+  const again = await find('Quillfeather', 'Zephyrwind Anthem')
+  await highlight(again)
+  await expect(preview.locator('button[data-preview-slide]')).toHaveCount(3)
+  await preview.getByRole('tab', { name: 'Words' }).click()
+  await preview.getByRole('button', { name: 'Open', exact: true }).click()
+  expect(await state<number>('selectedSlideIndex')).toBe(1)
+})
+
+test('a playlist’s preview is its running order', async () => {
+  const row = await find('Zephyrwind Morning', 'Zephyrwind Morning')
+  await highlight(row)
+  const preview = page.locator(`[data-palette-preview="${LIST}"]`)
+  await expect(preview).toContainText('Zephyrwind Anthem')
+  await page.keyboard.press('Escape')
 })
 
 test('a search with no match offers to search scripture for it', async () => {

@@ -144,6 +144,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Open the editor',
           p: 'A scripture theme lays out verses on an audience screen, and an AI notes theme lays out notes. Slide themes are in Settings → Themes, and stage screens use stage layouts instead (see Stage screens).',
           list: [
+            'Themes ▾ in the header lists every kind of theme: slide, scripture and AI notes themes, message themes, props and stage layouts. Click one to open it in its editor.',
             'Scripture theme, beside the translation button on the Bible screen.',
             'Output → Scripture Theme… in the menu bar.',
             'Edit scripture theme, on the Program preview’s right-click menu.',
@@ -250,7 +251,7 @@ export const OUTPUTS: DocGroup = {
             'Insert puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
             'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
             'Update shows new values on a message that is already up.',
-            'Right-click a message to show or hide, edit, duplicate, rename or delete it. + makes a new one, Filter finds one by name or text, and Clear takes every message down.',
+            'Right-click a message to show or hide, edit, edit its theme, duplicate, rename or delete it. + makes a new one, Filter finds one by name or text, and Clear takes every message down.',
             'New libraries start with Announcement, Nursery call and Starting soon.',
             'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box that holds the words. New libraries start with Bottom ticker, Top banner, Corner notice and Alert.',
             'Phone page lists the message on the messages page for phones (see Web display and phone pages).'

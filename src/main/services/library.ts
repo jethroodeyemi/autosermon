@@ -534,6 +534,10 @@ interface SearchHit {
   slideIndex?: number
   /** A session's schedule: its `id` is the session's own. */
   scheduleId?: Id
+  /** An item's own kind (song, presentation…). */
+  itemKind?: string
+  /** An item found by its words rather than its name: the line that matched, on slideIndex. */
+  match?: string
 }
 
 interface SearchEntry extends SearchHit {
@@ -1621,6 +1625,7 @@ class LibraryStore {
       entries.push({
         id: item.id,
         kind: 'item',
+        itemKind: item.kind,
         title: item.name,
         sub,
         color: item.color,
@@ -1723,14 +1728,41 @@ class LibraryStore {
     if (tokens.length === 0) return []
     if (!this.index) this.index = this.buildIndex()
 
-    const scored: Array<{ entry: SearchEntry; score: number }> = []
+    /*
+     * One row per item.
+     *
+     * Each slide was a row of its own, so a song sung in four lists came up
+     * four times over and a chorus line once per slide it is on (7 Oct). An
+     * item matched by its name, artist or tags is that row; one matched only
+     * by its words is the same row, carrying its best line and that slide,
+     * and ranked at half, so the songs named for the words come first, as
+     * ProPresenter lists them.
+     */
+    const scored: Array<{ entry: SearchEntry; score: number; match?: SearchEntry }> = []
+    const items = new Map<Id, { own: number; entry: SearchEntry | null; best: { entry: SearchEntry; score: number } | null }>()
     for (const entry of this.index) {
       const score = scoreEntry(entry, tokens)
+      if (entry.kind === 'item' || entry.kind === 'slide') {
+        const seen = items.get(entry.id) ?? { own: 0, entry: null, best: null }
+        if (entry.kind === 'item') {
+          seen.entry = entry
+          seen.own = score
+        } else if (score > 0 && (!seen.best || score > seen.best.score)) {
+          seen.best = { entry, score }
+        }
+        items.set(entry.id, seen)
+        continue
+      }
       if (score > 0) scored.push({ entry, score })
+    }
+    for (const { own, entry, best } of items.values()) {
+      if (!entry) continue
+      if (own > 0) scored.push({ entry, score: own })
+      else if (best) scored.push({ entry, score: best.score / 2, match: best.entry })
     }
     scored.sort((a, b) => b.score - a.score || a.entry.title.length - b.entry.title.length)
 
-    return scored.slice(0, SEARCH_LIMIT).map(({ entry }) => {
+    return scored.slice(0, SEARCH_LIMIT).map(({ entry, match }) => {
       const hit: SearchHit = {
         id: entry.id,
         kind: entry.kind,
@@ -1738,7 +1770,11 @@ class LibraryStore {
         sub: entry.sub,
         color: entry.color
       }
-      if (entry.slideIndex !== undefined) hit.slideIndex = entry.slideIndex
+      if (entry.itemKind !== undefined) hit.itemKind = entry.itemKind
+      if (match) {
+        hit.match = match.title
+        if (match.slideIndex !== undefined) hit.slideIndex = match.slideIndex
+      }
       if (entry.scheduleId !== undefined) hit.scheduleId = entry.scheduleId
       return hit
     })

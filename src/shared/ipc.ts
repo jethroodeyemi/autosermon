@@ -475,7 +475,7 @@ export interface ApiSchema {
   'messages:saveTheme': (theme: MessageTheme) => Promise<MessageTheme>
   'messages:deleteTheme': (id: Id) => Promise<void>
   'library:search': (q: string) => Promise<
-    Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number; scheduleId?: Id }>
+    Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number; scheduleId?: Id; itemKind?: string; match?: string }>
   >
 
   /* ----- documents / file formats ----- */

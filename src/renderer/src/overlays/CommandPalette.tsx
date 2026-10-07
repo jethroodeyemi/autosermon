@@ -7,6 +7,9 @@
  * the right screen, Shift+Enter sends it straight to the program output —
  * a slide, a verse, a playlist's first item or a schedule item's countdown.
  * Themes and templates have nothing to put live, so Shift+Enter opens them.
+ *
+ * Each item is one row, found by its name or by its words, and the
+ * highlighted row's words or slides show beside the list (PalettePreview).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,6 +20,7 @@ import { Button, Kbd, SearchIcon, Spinner, cx } from '@/components/ui'
 import s from './overlays.module.css'
 import { keyLabel } from '@/lib/chord'
 import { pointerMoved } from '@/lib/pointer'
+import { PalettePreview } from './PalettePreview'
 
 /** What `library:search` hands back, plus the fields we need to act on it. */
 interface Hit {
@@ -28,6 +32,10 @@ interface Hit {
   slideIndex?: number
   /** A session's schedule: `id` is then the session's own. */
   scheduleId?: string
+  /** An item's own kind (song, presentation…). */
+  itemKind?: string
+  /** Found by its words, not its name: the line that matched, on slideIndex. */
+  match?: string
 }
 
 type Row = { key: string; hit: Hit } | { key: string; verse: SearchResult }
@@ -38,11 +46,18 @@ const RECENTS_KEY = 'autosermon.palette.recents'
 const SCOPE_KEY = 'autosermon.palette.scope'
 const RECENTS_MAX = 6
 
+/** One recent entry per item, whichever slide it was opened at, as the results have one row per item. */
+const recentKey = (h: Hit): string => (h.kind === 'item' || h.kind === 'slide' ? `item:${h.id}` : `${h.kind}:${h.id}`)
+
 const readRecents = (): Hit[] => {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? '[]')
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((x): x is Hit => !!x && typeof (x as Hit).id === 'string').slice(0, RECENTS_MAX)
+    const seen = new Set<string>()
+    return parsed
+      .filter((x): x is Hit => !!x && typeof (x as Hit).id === 'string')
+      .filter((h) => !seen.has(recentKey(h)) && !!seen.add(recentKey(h)))
+      .slice(0, RECENTS_MAX)
   } catch {
     return []
   }
@@ -50,8 +65,8 @@ const readRecents = (): Hit[] => {
 
 const writeRecent = (hit: Hit): void => {
   try {
-    const key = `${hit.kind}:${hit.id}:${hit.slideIndex ?? ''}`
-    const next = [hit, ...readRecents().filter((h) => `${h.kind}:${h.id}:${h.slideIndex ?? ''}` !== key)]
+    const key = recentKey(hit)
+    const next = [hit, ...readRecents().filter((h) => recentKey(h) !== key)]
     localStorage.setItem(RECENTS_KEY, JSON.stringify(next.slice(0, RECENTS_MAX)))
   } catch {
     /* private mode / storage disabled — recents are a convenience only */
@@ -166,7 +181,7 @@ export const CommandPalette: React.FC = () => {
   const filtered = useMemo(() => {
     if (scopeContent) return hits
     const lower = trimmed.toLowerCase()
-    return hits.filter((h) => h.kind !== 'slide' && h.title.toLowerCase().includes(lower))
+    return hits.filter((h) => h.kind !== 'slide' && !h.match && h.title.toLowerCase().includes(lower))
   }, [hits, scopeContent, trimmed])
 
   const sections = useMemo(() => {
@@ -300,6 +315,7 @@ export const CommandPalette: React.FC = () => {
 
   if (!open) return null
 
+  const current = flat[active] ?? null
   let cursor = -1
 
   return createPortal(
@@ -335,77 +351,92 @@ export const CommandPalette: React.FC = () => {
           <Kbd>Esc</Kbd>
         </div>
 
-        <div className={s.palList} ref={listRef} id="palette-results" role="listbox" aria-label="Results">
-          {error && (
-            <div className={s.errorBox} style={{ margin: 8 }}>
-              <span style={{ flex: 1 }}>Search is unavailable. {error}</span>
-              <Button size="xs" onClick={() => setReload((n) => n + 1)}>
-                Retry
-              </Button>
-            </div>
-          )}
-
-          {!error && sections.length === 0 && !short && (
-            <div className={s.palState}>
-              {busy ? (
-                <span>Searching…</span>
-              ) : (
-                <>
-                  <span>No results for “{trimmed}”</span>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      const st = useStore.getState()
-                      st.setScreen('verses')
-                      st.setVerseTab('chat')
-                      void st.runSearch(trimmed)
-                      close()
-                    }}
-                  >
-                    Search scripture for “{trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed}”
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
-
-          {sections.map((sec) => (
-            <div key={sec.id} role="group" aria-labelledby={`palette-group-${sec.id}`}>
-              <div className={s.palHead} id={`palette-group-${sec.id}`}>
-                {sec.label}
+        <div className={s.palBody}>
+          <div className={cx(s.palList, current && s.palListBeside)} ref={listRef} id="palette-results" role="listbox" aria-label="Results">
+            {error && (
+              <div className={s.errorBox} style={{ margin: 8 }}>
+                <span style={{ flex: 1 }}>Search is unavailable. {error}</span>
+                <Button size="xs" onClick={() => setReload((n) => n + 1)}>
+                  Retry
+                </Button>
               </div>
-              {sec.rows.map((row) => {
-                cursor += 1
-                const idx = cursor
-                const title = isVerseRow(row) ? row.verse.verse.ref : row.hit.title
-                const sub = isVerseRow(row) ? row.verse.verse.text : row.hit.sub
-                const kind = isVerseRow(row)
-                  ? row.verse.verse.translation.toLowerCase()
-                  : row.hit.kind + (row.hit.slideIndex !== undefined ? ` ${row.hit.slideIndex + 1}` : '')
-                return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    data-idx={idx}
-                    id={`palette-option-${idx}`}
-                    role="option"
-                    aria-selected={idx === active}
-                    className={cx(s.palRow, idx === active && s.palRowOn)}
-                    title={title}
-                    // A real move only: the list redraws under a resting pointer as the query changes (lib/pointer.ts).
-                    onMouseMove={(e) => pointerMoved(e) && active !== idx && setActive(idx)}
-                    onClick={(e) => run(row, e.shiftKey)}
-                  >
-                    <span className={s.palLabel}>
-                      <span className={s.palTitle}>{title}</span>
-                      {sub && <span className={s.palSub}> · {sub}</span>}
-                    </span>
-                    <span className={s.palKind}>{kind}</span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+            )}
+
+            {!error && sections.length === 0 && !short && (
+              <div className={s.palState}>
+                {busy ? (
+                  <span>Searching…</span>
+                ) : (
+                  <>
+                    <span>No results for “{trimmed}”</span>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const st = useStore.getState()
+                        st.setScreen('verses')
+                        st.setVerseTab('chat')
+                        void st.runSearch(trimmed)
+                        close()
+                      }}
+                    >
+                      Search scripture for “{trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed}”
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {sections.map((sec) => (
+              <div key={sec.id} role="group" aria-labelledby={`palette-group-${sec.id}`}>
+                <div className={s.palHead} id={`palette-group-${sec.id}`}>
+                  {sec.label}
+                </div>
+                {sec.rows.map((row) => {
+                  cursor += 1
+                  const idx = cursor
+                  const title = isVerseRow(row) ? row.verse.verse.ref : row.hit.title
+                  const sub = isVerseRow(row) ? row.verse.verse.text : row.hit.match ? `“${row.hit.match}”` : row.hit.sub
+                  const kind = isVerseRow(row)
+                    ? row.verse.verse.translation.toLowerCase()
+                    : row.hit.kind === 'item'
+                      ? row.hit.match && row.hit.slideIndex !== undefined
+                        ? `slide ${row.hit.slideIndex + 1}`
+                        : (row.hit.itemKind ?? 'item')
+                      : row.hit.kind + (row.hit.slideIndex !== undefined ? ` ${row.hit.slideIndex + 1}` : '')
+                  return (
+                    <button
+                      key={row.key}
+                      type="button"
+                      data-idx={idx}
+                      id={`palette-option-${idx}`}
+                      role="option"
+                      aria-selected={idx === active}
+                      className={cx(s.palRow, idx === active && s.palRowOn)}
+                      title={title}
+                      // A real move only: the list redraws under a resting pointer as the query changes (lib/pointer.ts).
+                      onMouseMove={(e) => pointerMoved(e) && active !== idx && setActive(idx)}
+                      onClick={(e) => run(row, e.shiftKey)}
+                    >
+                      <span className={s.palLabel}>
+                        <span className={s.palTitle}>{title}</span>
+                        {sub && <span className={s.palSub}> · {sub}</span>}
+                      </span>
+                      <span className={s.palKind}>{kind}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
+          {current && (
+            <PalettePreview
+              hit={isVerseRow(current) ? null : current.hit}
+              verse={isVerseRow(current) ? current.verse : null}
+              onOpen={(slideIndex) =>
+                isVerseRow(current) ? run(current, false) : void openHit({ ...current.hit, slideIndex }, false)
+              }
+            />
+          )}
         </div>
 
         <div className={s.palFoot}>

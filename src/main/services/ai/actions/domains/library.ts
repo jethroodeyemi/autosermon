@@ -672,7 +672,7 @@ export const libraryActions: ActionSpec[] = [
       const hits = await env.ctx.invoke('library:search', String(a.query ?? ''))
       return {
         summary: `Searched the library for ${q(String(a.query))}: ${hits.length} found`,
-        data: { results: hits.slice(0, 30).map((h) => ({ id: h.id, kind: h.kind, title: h.title, sub: h.sub, ...(h.slideIndex !== undefined ? { slideIndex: h.slideIndex } : {}) })) }
+        data: { results: hits.slice(0, 30).map((h) => ({ id: h.id, kind: h.kind, title: h.title, sub: h.sub, ...(h.match ? { match: h.match } : {}), ...(h.slideIndex !== undefined ? { slideIndex: h.slideIndex } : {}) })) }
       }
     }
   }
