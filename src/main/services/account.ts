@@ -283,10 +283,28 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
   }
 }
 
+/**
+ * The refresh under way, which every caller shares.
+ *
+ * The gateway keeps one access token per sign-in, and each refresh replaces
+ * it. Two at once, as the launch's sync and the window's first focus made,
+ * left one caller holding a token the other had replaced: its /me came back
+ * 401, read as "signed out from the workspace", and the sign-in was thrown
+ * away while the other sync wrote "signed in" back over it (7 Oct).
+ */
+let refreshing: Promise<string | null> | null = null
+
 /** Exchanges the refresh token for a bearer, reusing one until it nearly expires. */
 const accessToken = async (): Promise<string | null> => {
   if (access && access.expiresAt > Date.now() + 30_000) return access.token
   if (!refreshToken) return null
+  refreshing ??= refreshAccess().finally(() => {
+    refreshing = null
+  })
+  return refreshing
+}
+
+const refreshAccess = async (): Promise<string | null> => {
   try {
     const res = await call<{ accessToken: string; expiresIn: number }>('/api/v1/device/refresh', {
       method: 'POST',
@@ -314,8 +332,22 @@ interface MeResponse {
   usage: Partial<Usage>
 }
 
+/** The sync under way: one asked for meanwhile is the same sync. */
+let syncing: Promise<AccountState> | null = null
+
 /** Pulls the authoritative entitlement snapshot. Never throws at the caller. */
-const syncEntitlements = async (): Promise<AccountState> => {
+const syncEntitlements = (): Promise<AccountState> => {
+  syncing ??= syncOnce().finally(() => {
+    syncing = null
+  })
+  return syncing
+}
+
+/**
+ * @param confirming the /me before this one was refused, and this asks again
+ *   with a token fresh from refresh before taking that as a sign-out.
+ */
+const syncOnce = async (confirming = false): Promise<AccountState> => {
   if (!refreshToken) return state
   try {
     // Hand over anything metered locally since the last sync so the gateway's
@@ -335,6 +367,8 @@ const syncEntitlements = async (): Promise<AccountState> => {
       ? { usedCredits: unreported.credits, usedMinutes: unreported.minutes, reportId }
       : {}
     const me = await call<MeResponse>('/api/v1/me', { method: 'POST', body, auth: true })
+    // Signed out while it was asked: that stands.
+    if (!refreshToken) return state
     unreported = { credits: 0, minutes: 0 }
     reportId = null
     state = {
@@ -357,6 +391,18 @@ const syncEntitlements = async (): Promise<AccountState> => {
      * read the 401 as "offline". Anything but an auth failure still means the
      * network, and must not throw away a working session mid-service.
      */
+    // Signed out meanwhile (refresh refused the sign-in, and said so).
+    if (!refreshToken) return state
+    /*
+     * Asked once more with a fresh token before believing it. A token that
+     * something else replaced is refused here though the sign-in is good; a
+     * device signed out from the workspace is refused by refresh itself.
+     */
+    if ((status === 401 || status === 403) && !confirming) {
+      log.info('account: /me refused the access token; asking again with a fresh one')
+      access = null
+      return syncOnce(true)
+    }
     if (status === 401 || status === 403) {
       log.warn('account: this device was signed out from the workspace')
       access = null

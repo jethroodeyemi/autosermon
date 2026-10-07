@@ -55,6 +55,12 @@ interface FakeBackend {
   deviceToken: { mode: 'refused' | 'granted' }
   /** The status `/api/v1/me` answers with next; 200 unless a test asks otherwise. */
   meStatus: { code: number }
+  /**
+   * How long an access token lasts, and how many refreshes have issued one.
+   * As the real gateway (web/src/lib/gateway.ts issueAccess), each refresh
+   * replaces the token and /me takes only the newest.
+   */
+  access: { ttl: number; issued: number }
   /** Replies the chat endpoint hands out, in order, before falling back. */
   chatQueue: Array<Record<string, unknown>>
   /** Every chat request the app sent, as it sent it. */
@@ -72,6 +78,7 @@ interface FakeBackend {
 async function startBackend(): Promise<FakeBackend> {
   const deviceToken: FakeBackend['deviceToken'] = { mode: 'refused' }
   const meStatus: FakeBackend['meStatus'] = { code: 200 }
+  const access: FakeBackend['access'] = { ttl: 3600, issued: 0 }
   const chatQueue: Array<Record<string, unknown>> = []
   const chatBodies: FakeBackend['chatBodies'] = []
 
@@ -106,7 +113,8 @@ async function startBackend(): Promise<FakeBackend> {
         return
       }
       if (path.endsWith('/device/refresh')) {
-        json(200, { accessToken: 'spec39-access-token', expiresIn: 3600 })
+        access.issued += 1
+        json(200, { accessToken: `spec39-access-token-${access.issued}`, expiresIn: access.ttl })
         return
       }
       if (path.endsWith('/device/revoke')) {
@@ -116,6 +124,10 @@ async function startBackend(): Promise<FakeBackend> {
       if (path.endsWith('/api/v1/me')) {
         if (meStatus.code !== 200) {
           json(meStatus.code, { error: 'this device was signed out from the workspace' })
+          return
+        }
+        if (req.headers.authorization !== `Bearer spec39-access-token-${access.issued}`) {
+          json(401, { error: 'This device is signed out.' })
           return
         }
         json(200, {
@@ -153,6 +165,7 @@ async function startBackend(): Promise<FakeBackend> {
     url: `http://127.0.0.1:${port}`,
     deviceToken,
     meStatus,
+    access,
     chatQueue,
     chatBodies,
     close: () => new Promise<void>((done) => server.close(() => done()))
@@ -867,6 +880,8 @@ test.describe('account events against a real device flow', () => {
 
   test('a granted poll signs in, and the entitlement snapshot follows', async () => {
     backend.deviceToken.mode = 'granted'
+    // Access tokens that expire at once from here: every sync refreshes, as the first ones after a launch do.
+    backend.access.ttl = 1
     await clearEvents(h.page)
     await invoke(h.page, 'account:signIn')
 
@@ -881,6 +896,27 @@ test.describe('account events against a real device flow', () => {
     await expect
       .poll(async () => (await storeState<AccountState>(h.page, 'account')).email)
       .toBe('spec39@example.com')
+  })
+
+  /*
+   * Reported 7 Oct: signed out the morning after. The launch's sync and the
+   * window's first focus each refreshed at once; the gateway keeps one access
+   * token per sign-in, so one sync held a replaced token, its /me came back
+   * 401 and the sign-in was thrown away. The tokens expire at once (above),
+   * so every sync refreshes, as a launch's do.
+   */
+  test('syncs at the same moment keep the sign-in', async () => {
+    try {
+      await clearEvents(h.page)
+      const before = backend.access.issued
+      await Promise.all([invoke(h.page, 'account:refresh'), invoke(h.page, 'account:refresh'), invoke(h.page, 'account:refresh')])
+      expect(backend.access.issued - before, 'every sync refreshed for itself').toBe(1)
+      const account = await storeState<AccountState>(h.page, 'account')
+      expect(account.signedIn, 'a sync at the same moment signed this device out').toBe(true)
+      expect((await seen(h.page, 'toast')).filter((e) => /signed out|expired/i.test(e.message))).toEqual([])
+    } finally {
+      backend.access.ttl = 3600
+    }
   })
 
   test('a workspace that revokes this device is signed out of it, told why, the moment the gateway says so', async () => {
