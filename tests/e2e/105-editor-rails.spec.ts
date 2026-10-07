@@ -598,7 +598,7 @@ test.describe('the rail’s right-click menu', () => {
     await expect(editor).toHaveCount(0)
   })
 
-  test('slide themes: Show in menus and Rename on one that is not open, and a shipped theme cannot be renamed or deleted', async () => {
+  test('slide themes: Show in menus and Rename on one that is not open, and a shipped theme can be renamed and deleted too', async () => {
     const editor = await openOn(themes, `${P}-tx`)
 
     await row(editor, `${P}-ty`).click({ button: 'right' })
@@ -620,9 +620,10 @@ test.describe('the rail’s right-click menu', () => {
 
     const shipped = (await storeState<Theme[]>(h.page, 'themes')).find((t) => t.system)
     if (shipped) {
+      // A church sets the app up as it likes (7 Oct): what ships goes like its own.
       await row(editor, shipped.id).click({ button: 'right' })
-      await expect(menuItem('Rename')).toBeDisabled()
-      await expect(menuItem('Delete')).toBeDisabled()
+      await expect(menuItem('Rename')).toBeEnabled()
+      await expect(menuItem('Delete')).toBeEnabled()
       await expect(menuItem('Duplicate')).toBeEnabled()
       await h.page.keyboard.press('Escape')
       await expect(menuItem('Duplicate')).toHaveCount(0)

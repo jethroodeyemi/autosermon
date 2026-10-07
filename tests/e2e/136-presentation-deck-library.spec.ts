@@ -136,7 +136,7 @@ test.describe('toolbar Theme ▾', () => {
     const it = await saveItem(item('136 Toolbar Theme Target', [textSlide('Before the theme')]))
     await open(it)
 
-    await h.page.getByRole('button', { name: /^Theme/ }).click()
+    await h.page.getByRole('button', { name: /^Theme ▾/ }).click()
     await h.page.getByRole('menuitemcheckbox', { name: new RegExp(`^${theme.name}`) }).click()
     await expect(toast(`Applied "${theme.name}".`).or(toast(`Applied “${theme.name}”.`))).toBeVisible()
     await expect.poll(async () => (await currentItem(it.id)).themeId).toBe(theme.id)

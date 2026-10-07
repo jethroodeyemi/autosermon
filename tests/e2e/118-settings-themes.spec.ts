@@ -207,14 +207,13 @@ test.describe('slide themes', () => {
     await expect(filterFor(`${P} a copy`)).toHaveCount(1)
   })
 
-  test('the right-click menu has every action, and a system theme cannot be renamed or deleted', async () => {
+  test('the right-click menu has every action, a system theme’s Rename and Delete included', async () => {
     const system = (await themes()).find((t) => t.system)!
     await card(system.id).click({ button: 'right' })
-    for (const name of ['Preview', 'Edit theme', 'Duplicate', 'Export']) {
+    // A church sets the app up as it likes (7 Oct): what ships goes like its own.
+    for (const name of ['Preview', 'Edit theme', 'Duplicate', 'Rename', 'Export', 'Delete']) {
       await expect(menu().getByRole('menuitem', { name, exact: true })).toBeEnabled()
     }
-    await expect(menu().getByRole('menuitem', { name: 'Rename', exact: true })).toBeDisabled()
-    await expect(menu().getByRole('menuitem', { name: 'Delete', exact: true })).toBeDisabled()
     await h.page.keyboard.press('Escape')
     await expect(menu()).toHaveCount(0)
 
@@ -341,7 +340,7 @@ test.describe('slide themes', () => {
     )
     await goTo(h.page, 'service')
     await h.page.evaluate((i) => (window as unknown as { __STORE__: { getState: () => { setActiveItem: (id: string) => void } } }).__STORE__.getState().setActiveItem(i), made.id)
-    await h.page.getByRole('button', { name: /^Theme/ }).click()
+    await h.page.getByRole('button', { name: /^Theme ▾/ }).click()
     const themeMenu = h.page.locator('[role="menu"]').last()
     await expect(themeMenu).toBeVisible()
     await expect(themeMenu.getByRole('menuitemcheckbox', { name: new RegExp(`^${P} b`) }), 'a hidden theme').toHaveCount(0)

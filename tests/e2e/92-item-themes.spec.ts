@@ -311,7 +311,7 @@ test('the Theme menu tags the default, not every built-in', async () => {
   const made = await createItem({ name: 'E2E92 menu item', themeId: GOLD.id, playlistId: null })
   await setActiveItem(made.id)
 
-  await h.page.getByRole('button', { name: /^Theme/ }).click()
+  await h.page.getByRole('button', { name: /^Theme ▾/ }).click()
   const menu = h.page.locator('[role="menu"]').last()
   await expect(menu).toBeVisible()
   await expect(menu).not.toContainText('(default)')
