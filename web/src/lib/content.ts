@@ -370,6 +370,7 @@ export const RELEASES: Release[] = [
       { kind: 'NEW', text: 'Themes in the header opens any slide, scripture or AI notes theme, message theme, prop or stage layout in its editor.' },
       { kind: 'NEW', text: 'Songs is one of Auto live’s choices, for an item of the service and in Settings → Bible & AI. An item set to Nothing puts nothing up, songs included, and one can leave out Songs to put them up by hand.' },
       { kind: 'NEW', text: 'Right-click a message and choose Edit theme to change the look it is shown in.' },
+      { kind: 'NEW', text: 'Import files reads Zefania and OpenSong XML Bibles (.xml, .xmm), the ones other church programs use, and a .zip holding them. A long file name gives a short name: Bible_English_NKJV.zip installs as NKJV.' },
       { kind: 'CHANGE', text: 'Auto live starts with Songs and Verses. Points, applications and quotes go up by themselves only once you turn them on in Settings → Bible & AI; a setting you changed is kept.' },
       { kind: 'CHANGE', text: 'The themes, scripture themes and stage layouts that come with AutoSermon can be renamed and deleted, and one deleted stays deleted.' },
       { kind: 'CHANGE', text: 'The assistant puts a picture or video on a slide as a layer you can move and size, and in the background only when you ask for one.' },

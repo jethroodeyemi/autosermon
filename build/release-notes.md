@@ -4,6 +4,7 @@
 - Songs is one of Auto live's choices. An item set to Nothing puts nothing up, songs included.
 - Auto live starts with Songs and Verses; turn on points, applications and quotes in Settings → Bible & AI.
 - Right-click a message and choose Edit theme.
+- Bible import reads Zefania and OpenSong XML, and a .zip holding them.
 - Built-in themes, scripture themes and stage layouts can be renamed and deleted.
 - The assistant puts a picture on a slide as a layer, and in the background only when asked.
 - A PowerPoint deck drawn by PowerPoint comes in as a picture layer on each slide.
