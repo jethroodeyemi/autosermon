@@ -369,10 +369,13 @@ export const RELEASES: Release[] = [
       { kind: 'NEW', text: 'Media controls above Props, Messages and Stage: play, pause, restart, back and forward 10 seconds, position, loop, sound and volume. Every screen and the browser display follow them.' },
       { kind: 'NEW', text: 'Videos larger than 1080p play from a lighter copy made in the background, and a video that sticks starts again where it was. Settings → Outputs → Screens → Video sets the size: 1080p, 720p or the original.' },
       { kind: 'NEW', text: 'One clipboard for every editor: a layer copied in one theme pastes into another theme, a prop, a message theme or a slide, and text boxes go between stage layouts and themes. A layer dragged onto another theme in the editor’s list is copied there.' },
+      { kind: 'NEW', text: 'Visibility in the Layer tab, as ProPresenter has it: a layer shows only while a text box has text, or has none, so a theme’s accent bar can go with the words and leave a blank slide alone.' },
       { kind: 'NEW', text: 'Rename a slide from its menu in the editor or the slide grid, or double-click its name in the editor.' },
       { kind: 'NEW', text: 'The scripture theme’s text box can have rounded corners.' },
       { kind: 'CHANGE', text: 'Slide changes no longer dip: what two slides share stays on the screen, a text box takes its new words at once, the same background keeps playing, and only what changes fades in. From verse to verse, only the words fade.' },
       { kind: 'CHANGE', text: 'New slides take the item’s theme, or the default theme when the item has none.' },
+      { kind: 'CHANGE', text: 'A theme’s pictures and shapes sit under the slide’s own words and pictures, so a banner stays behind its title and a slide’s full-screen picture covers an accent bar. The theme editor keeps the order you set, and Bring to front keeps a logo on top.' },
+      { kind: 'CHANGE', text: 'The assistant knows a screen or look with no slide theme as As designed, and can set it.' },
       { kind: 'FIX', text: 'A 4K video background no longer freezes when it plays on two screens.' },
       { kind: 'FIX', text: 'Lists of slide pictures in the editors and the Props tab no longer jump up and down.' },
       { kind: 'FIX', text: 'Picking one screen in the program preview fills the space at once instead of growing into it.' }

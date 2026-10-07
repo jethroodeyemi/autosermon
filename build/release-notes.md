@@ -3,6 +3,8 @@
 - Media controls above Props, Messages and Stage: play, pause, restart, skip, position, loop, sound and volume, on every screen.
 - Videos larger than 1080p play from a lighter copy made in the background, so a 4K background no longer freezes on two screens. Settings → Outputs → Screens → Video.
 - Copy a layer in one theme and paste it into another theme, a prop, a message theme or a slide. Text boxes go between stage layouts and themes too.
+- A theme's pictures and shapes sit under the slide's words and pictures, and the theme editor keeps the order you set.
+- Visibility in the Layer tab shows a layer only while a text box has text, or has none: an accent bar can go with the words.
 - Rename a slide from its menu, or double-click its name in the editor.
 - New slides take the item's theme, or the default theme.
 - The scripture theme's text box can have rounded corners.
