@@ -319,7 +319,6 @@ export const lookActions: ActionSpec[] = [
     },
     async run(a, env) {
       const theme = await R.theme(env, a.themeId)
-      if (theme.system) throw new ActionError(`${q(theme.name)} comes with AutoSermon and cannot be deleted. Duplicate it to make your own.`)
       remember(env, 'theme', theme.id, theme)
       await env.ctx.invoke('library:deleteTheme', theme.id)
       return { summary: `Deleted the theme ${q(theme.name)}` }
@@ -664,7 +663,7 @@ export const lookActions: ActionSpec[] = [
     },
     async run(a, env) {
       const layout = await R.stageLayout(env, a.layoutId)
-      if (layout.system) throw new ActionError(`${q(layout.name)} comes with AutoSermon and cannot be deleted.`)
+      if ((await R.stageLayouts(env)).length <= 1) throw new ActionError(`${q(layout.name)} is the only stage layout: a stage screen needs one. Make another first.`)
       remember(env, 'stageLayout', layout.id, layout)
       await env.ctx.invoke('library:deleteStageLayout', layout.id)
       return { summary: `Deleted the stage layout ${q(layout.name)}` }

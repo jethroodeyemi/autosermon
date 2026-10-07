@@ -940,6 +940,32 @@ class LibraryStore {
   stageLayouts: StageLayout[] = []
   trash: TrashEntry[] = []
 
+  /**
+   * Built-ins the church deleted, by collection, kept in that collection's
+   * file. Built-ins missing by id are added back at every launch (load), so
+   * a shipped theme deleted would return; these are left out. A record saved
+   * again under the id is the church's again.
+   */
+  private removed: Partial<Record<CollectionName, Set<Id>>> = {}
+
+  isRemoved(name: CollectionName, id: Id): boolean {
+    return this.removed[name]?.has(id) ?? false
+  }
+
+  markRemoved(name: CollectionName, id: Id): void {
+    ;(this.removed[name] ??= new Set()).add(id)
+    this.markDirty(name)
+  }
+
+  unremove(name: CollectionName, id: Id): void {
+    if (this.removed[name]?.delete(id)) this.markDirty(name)
+  }
+
+  /** A restore brings the built-ins back with everything else. */
+  clearRemoved(): void {
+    this.removed = {}
+  }
+
   private dirty = new Set<CollectionName>()
   /**
    * The items changed since the last write, when only some did; null when
@@ -971,6 +997,9 @@ class LibraryStore {
   ): Promise<{ records: T[]; missing: boolean; version: number }> {
     const file = this.file(name)
     const read = await readJsonFile(file)
+    if (read.ok && isRecord(read.value) && Array.isArray(read.value.removed)) {
+      this.removed[name] = new Set(read.value.removed.filter((id): id is string => typeof id === 'string'))
+    }
     if (!read.ok) {
       if (read.missing) return { records: [], missing: true, version: 0 }
       // Never silently discard a church's work: park the bad file, start this
@@ -1095,12 +1124,13 @@ class LibraryStore {
      * operator has edited exactly as they left it.
      */
     for (const theme of builtInThemes()) {
-      if (this.themes.some((existing) => existing.id === theme.id)) continue
+      // One the church deleted stays deleted.
+      if (this.themes.some((existing) => existing.id === theme.id) || this.isRemoved('themes', theme.id)) continue
       this.themes.push(theme)
       this.markDirty('themes')
     }
     for (const layout of defaultLayouts()) {
-      if (this.layouts.some((existing) => existing.id === layout.id)) continue
+      if (this.layouts.some((existing) => existing.id === layout.id) || this.isRemoved('layouts', layout.id)) continue
       this.layouts.push(layout)
       this.markDirty('layouts')
     }
@@ -1116,7 +1146,7 @@ class LibraryStore {
       this.markDirty('stageLayouts')
     }
     for (const layout of defaultStageLayouts()) {
-      if (this.stageLayouts.some((existing) => existing.id === layout.id)) continue
+      if (this.stageLayouts.some((existing) => existing.id === layout.id) || this.isRemoved('stageLayouts', layout.id)) continue
       this.stageLayouts.push(layout)
       this.markDirty('stageLayouts')
     }
@@ -1366,10 +1396,12 @@ class LibraryStore {
         let wrote = 0
         for (const name of pending) {
           try {
+            const removed = this.removed[name]
             await writeJsonAtomic(this.file(name), {
               version: versionOf(name),
               savedAt: nowStamp(),
-              records: this.snapshotOf(name)
+              records: this.snapshotOf(name),
+              ...(removed?.size ? { removed: [...removed] } : {})
             })
             wrote += 1
           } catch (err) {
@@ -2497,6 +2529,7 @@ const mod: ServiceModule = {
         updatedAt: nowStamp()
       }
       upsert(library.themes, saved)
+      library.unremove('themes', saved.id)
       library.markDirty('themes')
       return saved
     })
@@ -2504,11 +2537,9 @@ const mod: ServiceModule = {
     ctx.handle('library:deleteTheme', async (id) => {
       const theme = library.getTheme(id)
       if (!theme) return
-      if (theme.system) {
-        ctx.toast('warn', `"${theme.name}" is a built-in theme and cannot be deleted.`)
-        return
-      }
       removeById(library.themes, id)
+      // A built-in the church deletes stays deleted (load adds missing ones back).
+      if (theme.system) library.markRemoved('themes', id)
       let touchedItems = false
       for (const item of library.items) {
         if (item.themeId !== id) continue
@@ -2592,6 +2623,7 @@ const mod: ServiceModule = {
       const incoming = coerceLayout(layout)
       if (!incoming) throw new Error('That display layout could not be saved.')
       upsert(library.layouts, incoming)
+      library.unremove('layouts', incoming.id)
       library.markDirty('layouts')
       return incoming
     })
@@ -2600,6 +2632,8 @@ const mod: ServiceModule = {
       const layout = removeById(library.layouts, id)
       if (!layout) return
       library.markDirty('layouts')
+      // A shipped one (known by its id) stays deleted.
+      if (defaultLayouts().some((shipped) => shipped.id === layout.id)) library.markRemoved('layouts', layout.id)
 
       // Never leave the audience display pointing at a layout that is gone.
       const display = ctx.settings().display
@@ -2721,6 +2755,7 @@ const mod: ServiceModule = {
       if (existing?.system) saved.system = true
       else delete saved.system
       upsert(library.stageLayouts, saved)
+      library.unremove('stageLayouts', saved.id)
       library.markDirty('stageLayouts')
       return saved
     })
@@ -2729,10 +2764,11 @@ const mod: ServiceModule = {
       if (typeof id !== 'string' || !id) return
       const layout = library.getStageLayout(id)
       if (!layout) return
-      // The shipped ones stay, so a stage screen always has a layout to fall back to.
-      if (layout.system) throw new Error('A layout that comes with AutoSermon cannot be deleted.')
+      // One stays, so a stage screen always has a layout to fall back to (stageLayoutFor).
+      if (library.stageLayouts.length <= 1) throw new Error('A stage screen needs a layout. Make another before deleting this one.')
       removeById(library.stageLayouts, id)
       library.markDirty('stageLayouts')
+      if (layout.system) library.markRemoved('stageLayouts', id)
     })
 
     ctx.handle('library:duplicateStageLayout', async (id) => {
@@ -3319,6 +3355,7 @@ const mod: ServiceModule = {
       for (const prop of backup.props ?? []) retargetSlides([prop.slide], assetMap)
       for (const theme of backup.messageThemes ?? []) retargetSlides([theme.slide], assetMap)
 
+      library.clearRemoved()
       library.items = backup.items
       library.playlists = backup.playlists
       library.folders = backup.folders

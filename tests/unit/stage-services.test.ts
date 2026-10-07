@@ -395,14 +395,31 @@ describe('stage layouts in the library', () => {
     await lib.call('library:deleteStageLayout', 'multiview')
   })
 
-  it('keeps a shipped layout shipped through an edit, and will not delete it', async () => {
-    const lib = await startLibrary()
+  it('keeps a shipped layout shipped through an edit; deleted, it stays deleted, and the last one stays', async () => {
+    let lib = await startLibrary()
     const words = (await stageLayoutsOf(lib)).find((l) => l.id === 'stage-words')!
     const edited = (await lib.call('library:saveStageLayout', { ...words, system: false, background: '#202020' })) as StageLayout
     expect(edited.system).toBe(true)
     expect(edited.background).toBe('#202020')
-    await expect(lib.call('library:deleteStageLayout', 'stage-words')).rejects.toThrow(/cannot be deleted/)
-    expect((await stageLayoutsOf(lib)).some((l) => l.id === 'stage-words')).toBe(true)
+
+    // A church sets the app up as it likes: a shipped layout goes, and is not added back at the next launch.
+    await lib.call('library:deleteStageLayout', 'stage-words')
+    expect((await stageLayoutsOf(lib)).some((l) => l.id === 'stage-words')).toBe(false)
+    await library.dispose?.()
+    expect((JSON.parse(readFileSync(file(), 'utf8')) as { removed?: string[] }).removed).toEqual(['stage-words'])
+    lib = await startLibrary()
+    expect((await stageLayoutsOf(lib)).some((l) => l.id === 'stage-words'), 'a deleted shipped layout came back').toBe(false)
+
+    // But a stage screen always has one to fall back to.
+    const rest = await stageLayoutsOf(lib)
+    for (const l of rest.slice(1)) await lib.call('library:deleteStageLayout', l.id)
+    await expect(lib.call('library:deleteStageLayout', rest[0]!.id)).rejects.toThrow(/needs a layout/)
+
+    // Saved again, they are the church's again: the rest of this file has them back.
+    for (const l of [edited, ...rest.slice(1)]) await lib.call('library:saveStageLayout', l)
+    await library.dispose?.()
+    expect((JSON.parse(readFileSync(file(), 'utf8')) as { removed?: string[] }).removed).toBeUndefined()
+    lib = await startLibrary()
   })
 
   it('duplicates as a church’s own copy with new ids, and deletes that', async () => {

@@ -279,7 +279,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Stage layouts',
           p: 'A stage layout arranges what a stage screen shows. New libraries start with Current & next, Pictures, Words only and Countdown.',
           list: [
-            'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage, where + New layout makes one. The layouts that come with AutoSermon cannot be renamed or deleted.',
+            'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage, where + New layout makes one. Any layout can be renamed or deleted, the ones that come with AutoSermon too, except the last one.',
             'Add objects from the toolbar: Current slide (text, picture or notes), Next slide (text or picture), Clock, Timer, Stage message, Item, Group, Text and Output. With a verse up, next is the verse after it. An Output object shows another screen, live, as it shows.',
             'Drag an object to move it and its handles to resize it. Shift-click or Ctrl-click selects several. Drag a row in Objects to put it in front of or behind another; the eye hides it.',
             'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and the object’s own options: the Clock and Timer formats, the Timer’s Overrun colour and Show session name, and the screen an Output object shows.',

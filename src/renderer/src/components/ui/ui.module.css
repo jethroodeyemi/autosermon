@@ -465,11 +465,20 @@
 .menuItemActive {
   background: var(--hover);
 }
+/*
+ * Greyed, as every menu shows an entry it cannot do now. It looked like the
+ * rest, so a locked layer's Delete or a theme's Text box's Rename read as
+ * broken: clicked, and nothing happened (7 Oct).
+ */
 .menuItem:disabled {
   cursor: default;
+  color: var(--fg-faint);
 }
 .menuItemDanger {
   color: var(--danger);
+}
+.menuItemDanger:disabled {
+  color: var(--fg-faint);
 }
 .menuItemHeader {
   color: var(--fg-subtle);

@@ -305,6 +305,7 @@ const Editor: React.FC = () => {
       danger: true,
       // The last theme of a family cannot go: something has to paint scripture.
       disabled: family.length <= 1,
+      title: family.length <= 1 ? 'A screen needs a theme for this. Make another before deleting this one.' : undefined,
       onSelect: () => setDeleting(l)
     }
   ]

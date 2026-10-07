@@ -193,10 +193,10 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     { label: 'Preview', onSelect: () => setPreviewing(t) },
     { label: 'Edit theme', onSelect: () => openThemeEditor(t.id) },
     { label: 'Duplicate', onSelect: () => void duplicate(t) },
-    { label: 'Rename', disabled: t.system, onSelect: () => setRenaming(t) },
+    { label: 'Rename', onSelect: () => setRenaming(t) },
     { sep: true },
     { label: 'Export', onSelect: () => void exportTheme(t) },
-    { label: 'Delete', danger: true, disabled: t.system, onSelect: () => setDeleting(t) }
+    { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
   ]
 
   return (

@@ -72,9 +72,10 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
   const menuFor = (l: StageLayout): MenuItemSpec[] => [
     { label: 'Edit', onSelect: () => openStageEditor(l.id) },
     { label: 'Duplicate', onSelect: () => duplicate(l) },
-    { label: 'Rename', disabled: l.system, onSelect: () => setRenaming(l) },
+    { label: 'Rename', onSelect: () => setRenaming(l) },
     { sep: true },
-    { label: 'Delete', danger: true, disabled: l.system, onSelect: () => setDeleting(l) }
+    // One stays, for a stage screen to fall back to.
+    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'A stage screen needs a layout. Make another before deleting this one.' : undefined, onSelect: () => setDeleting(l) }
   ]
 
   return (

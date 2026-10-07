@@ -370,6 +370,8 @@ export interface MenuItemSpec {
   /** Header rendered as-is rather than shouted — for values, not captions. */
   plain?: boolean
   disabled?: boolean
+  /** Shown on hover: above all why a disabled entry cannot be chosen. */
+  title?: string
   checked?: boolean
   onSelect?: () => void
   /** Nested submenu, opened on hover. */
@@ -462,6 +464,7 @@ export const Menu: React.FC<{
                 role={it.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
                 aria-checked={it.checked === undefined ? undefined : it.checked}
                 disabled={it.disabled}
+                title={it.title}
                 className={cx(s.menuItem, it.danger && s.menuItemDanger, openSub === i && s.menuItemActive)}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -562,6 +565,7 @@ const SubMenu: React.FC<{
               role={sub.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
               aria-checked={sub.checked === undefined ? undefined : sub.checked}
               disabled={sub.disabled}
+              title={sub.title}
               className={cx(s.menuItem, sub.danger && s.menuItemDanger, openSub === j && s.menuItemActive)}
               onClick={(e) => {
                 e.stopPropagation()

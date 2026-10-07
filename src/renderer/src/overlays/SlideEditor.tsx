@@ -1509,10 +1509,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       )
     }
     const rec = kind === 'theme' ? allThemes.find((t) => t.id === id) : undefined
-    // A theme that ships with the app keeps its name and cannot be deleted, as in Settings › Themes.
-    const shipped = rec?.system === true
     items.push(
-      { label: 'Rename', disabled: shipped, onSelect: () => setEntryRename({ id, name: row.name }) },
+      { label: 'Rename', onSelect: () => setEntryRename({ id, name: row.name }) },
       { label: 'Duplicate', onSelect: () => void duplicateEntry(id) }
     )
     if (rec) {
@@ -1528,7 +1526,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         { label: 'Export…', onSelect: () => void exportTheme(id) }
       )
     }
-    items.push({ sep: true }, { label: 'Delete', danger: true, disabled: shipped, onSelect: () => setEntryDelete({ id, name: row.name }) })
+    items.push({ sep: true }, { label: 'Delete', danger: true, onSelect: () => setEntryDelete({ id, name: row.name }) })
     return items
   }
 
@@ -2011,8 +2009,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const ids = selection.includes(id) ? selection : [id]
     const picked = layers.filter((x) => ids.includes(x.id))
     const stack = (how: Restack): (() => void) => () => setLayers(restacked(layers, ids, how))
+    // Why an entry cannot be chosen, on hover: a theme's Text box styles slides' words, and a locked layer stays.
+    const HELD = 'Every theme has a Text box: slides’ words take their style from it.'
+    const boxes = picked.every((x) => boxIds.includes(x.id))
     return [
-      { label: 'Rename', disabled: picked.length > 1 || heldIds.includes(id), onSelect: () => setRenaming({ id, name: l.name }) },
+      {
+        label: 'Rename',
+        disabled: picked.length > 1 || heldIds.includes(id),
+        title: heldIds.includes(id) ? HELD : picked.length > 1 ? 'Rename one layer at a time.' : undefined,
+        onSelect: () => setRenaming({ id, name: l.name })
+      },
       {
         label: 'Copy',
         right: keyLabel('Mod+C'),
@@ -2052,7 +2058,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const hide = picked.every((x) => x.visible)
         return {
           label: hide ? 'Hide' : 'Show',
-          disabled: picked.every((x) => boxIds.includes(x.id)),
+          disabled: boxes,
+          title: boxes ? 'A theme’s text boxes are always shown.' : undefined,
           onSelect: () =>
             setLayers(
               layers.map((x) =>
@@ -2066,7 +2073,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const unlock = picked.every((x) => x.locked)
         return {
           label: unlock ? 'Unlock' : 'Lock',
-          disabled: picked.every((x) => boxIds.includes(x.id)),
+          disabled: boxes,
+          title: boxes ? 'A theme’s text boxes are never locked.' : undefined,
           onSelect: () =>
             setLayers(
               layers.map((x) =>
@@ -2081,6 +2089,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         danger: true,
         right: '⌫',
         disabled: picked.every((x) => heldIds.includes(x.id) || x.locked),
+        title: picked.every((x) => heldIds.includes(x.id) || x.locked)
+          ? picked.some((x) => heldIds.includes(x.id))
+            ? HELD
+            : 'Locked. Unlock it to delete it.'
+          : undefined,
         onSelect: () => deleteLayers(ids)
       }
     ]

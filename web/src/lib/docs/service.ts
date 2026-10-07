@@ -214,7 +214,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Managing themes',
-          p: 'The Slides tab of Settings → Themes shows the built-in themes and your own, filtered by All, System or My themes. Each has Preview, Edit and Duplicate; right-click one for Rename, Export and Delete too. Built-in themes cannot be renamed or deleted.',
+          p: 'The Slides tab of Settings → Themes shows the built-in themes and your own, filtered by All, System or My themes. Each has Preview, Edit and Duplicate; right-click one for Rename, Export and Delete too. Built-in themes can be renamed and deleted like your own, and a deleted one stays deleted.',
           list: [
             'Built in: Clean, Lower third, Bold, Serif, Boxed and Gradient. Duplicate one to make it your own.',
             '+ New theme opens a new theme in the slide editor.',

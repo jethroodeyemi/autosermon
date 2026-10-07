@@ -527,9 +527,10 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
 
   const layoutMenu = (l: StageLayout): MenuItemSpec[] => [
     { label: 'Duplicate', onSelect: () => duplicateLayout(l) },
-    { label: 'Rename', disabled: l.system, onSelect: () => setRenaming(l) },
+    { label: 'Rename', onSelect: () => setRenaming(l) },
     { sep: true },
-    { label: 'Delete', danger: true, disabled: l.system, onSelect: () => setDeleting(l) }
+    // One stays, for a stage screen to fall back to.
+    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'A stage screen needs a layout. Make another before deleting this one.' : undefined, onSelect: () => setDeleting(l) }
   ]
 
   /** Saves and closes; with `stay`, saves and keeps editing (Ctrl+S). */
@@ -983,8 +984,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 <Input
                   value={draft.name}
                   aria-label="Layout name"
-                  disabled={draft.system}
-                  title={draft.system ? 'Built-in layouts cannot be renamed' : undefined}
                   onChange={(e) => {
                     const name = e.target.value
                     commit((l) => ({ ...l, name }), 'name')

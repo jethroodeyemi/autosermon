@@ -247,12 +247,14 @@ test.describe('themes', () => {
     expect((await snap()).themes.some((t) => t.id === theme.id)).toBe(false)
   })
 
-  test('a system theme cannot be deleted', async () => {
+  test('a built-in theme can be deleted, so a church sets up only the themes it uses', async () => {
     const system = (await snap()).themes.find((t) => t.system)
     expect(system, 'built-in themes should ship').toBeTruthy()
 
-    await invoke(h.page, 'library:deleteTheme', system!.id).catch(() => undefined)
-    // Deleting what the app ships would leave slides referencing nothing.
+    await invoke(h.page, 'library:deleteTheme', system!.id)
+    expect((await snap()).themes.some((t) => t.id === system!.id)).toBe(false)
+    // Saved again under its id, it is back (an undo does this).
+    await invoke(h.page, 'library:saveTheme', system)
     expect((await snap()).themes.some((t) => t.id === system!.id)).toBe(true)
   })
 })
