@@ -2629,6 +2629,11 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('library:deleteLayout', async (id) => {
+      const going = library.layouts.find((entry) => entry.id === id)
+      // The last of a kind stays: something has to paint the verses, or the notes.
+      if (going && library.layouts.filter((entry) => entry.target === going.target).length <= 1) {
+        throw new Error('The screens need a theme of this kind. Make another before deleting this one.')
+      }
       const layout = removeById(library.layouts, id)
       if (!layout) return
       library.markDirty('layouts')

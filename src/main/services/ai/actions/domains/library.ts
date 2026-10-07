@@ -663,7 +663,7 @@ export const libraryActions: ActionSpec[] = [
   {
     name: 'search_library',
     domain: 'library',
-    summary: 'Search items, slides, playlists and more by words (as the command palette does).',
+    summary: 'Search items, playlists and more by words, as the command palette does: one result per item; one found by its words carries the line (match) and its slide (slideIndex).',
     risk: 'read',
     runs: 'main',
     ipc: ['library:search'],

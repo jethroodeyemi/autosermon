@@ -309,7 +309,7 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'delete_theme',
     domain: 'themes',
-    summary: 'Delete a slide theme of your own (built-in ones stay). Items wearing it keep their slides.',
+    summary: 'Delete a slide theme, a built-in one too (it stays deleted). Items wearing it keep their slides.',
     risk: 'destructive',
     runs: 'main',
     ipc: ['library:deleteTheme'],
@@ -485,7 +485,7 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'delete_layout',
     domain: 'layouts',
-    summary: 'Delete a scripture or AI notes look; screens on it move to another.',
+    summary: 'Delete a scripture or AI notes look, a built-in one too (the last of each kind stays); screens on it move to another.',
     risk: 'destructive',
     runs: 'main',
     ipc: ['library:deleteLayout'],
@@ -495,6 +495,9 @@ export const lookActions: ActionSpec[] = [
     },
     async run(a, env) {
       const layout = await R.layout(env, a.layoutId)
+      if ((await R.layouts(env)).filter((l) => l.target === layout.target).length <= 1) {
+        throw new ActionError(`${q(layout.name)} is the only ${layout.target === 'scripture' ? 'scripture' : 'AI notes'} look: the screens need one. Make another first.`)
+      }
       remember(env, 'layout', layout.id, layout)
       await env.ctx.invoke('library:deleteLayout', layout.id)
       return { summary: `Deleted the look ${q(layout.name)}` }
@@ -653,7 +656,7 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'delete_stage_layout',
     domain: 'stage',
-    summary: 'Delete a stage layout of your own (the shipped ones stay); its screens take the first layout.',
+    summary: 'Delete a stage layout, a shipped one too (one always stays); its screens take the first layout.',
     risk: 'destructive',
     runs: 'main',
     ipc: ['library:deleteStageLayout'],

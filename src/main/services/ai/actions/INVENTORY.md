@@ -32,7 +32,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `delete_template` | destructive | main | Delete a text import template. | `library:deleteTemplate` |
 | `proofread` | read | main | Correct spelling, grammar and punctuation in some text, keeping the voice and any quoted scripture. | `ai:proofread` |
 | `recap_slides` | change | main | Make a sermon recap item from a transcript’s points and verses (the live one unless one is named). | `ai:recapSlides`, `library:saveItem` |
-| `search_library` | read | main | Search items, slides, playlists and more by words (as the command palette does). | `library:search` |
+| `search_library` | read | main | Search items, playlists and more by words, as the command palette does: one result per item; one found by its words carries the line (match) and its slide (slideIndex). | `library:search` |
 
 ### slides — Slides and layers: text, styles, backgrounds, media, timers, slide actions
 
@@ -59,7 +59,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `create_theme` | change | main | Make a slide theme: background, text style, where the words sit, named text boxes (a title…), and layers stamped on every slide. | `library:saveTheme` |
 | `update_theme` | change | main | Change a slide theme’s name, background, text style, text position, named text boxes or visibility in menus. | `library:saveTheme` |
 | `duplicate_theme` | change | main | Copy a slide theme to make one of your own from it. | `library:saveTheme` |
-| `delete_theme` | destructive | main | Delete a slide theme of your own (built-in ones stay). Items wearing it keep their slides. | `library:deleteTheme` |
+| `delete_theme` | destructive | main | Delete a slide theme, a built-in one too (it stays deleted). Items wearing it keep their slides. | `library:deleteTheme` |
 | `apply_theme` | change | main | Put a theme on an item: every slide takes its background, text style, text position and layers. | `library:saveItem`, store.applyTheme |
 | `set_default_theme` | change | main | Choose the theme new items start in (null: none). | `settings:patch` |
 
@@ -71,7 +71,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `update_layout` | change | main | Change a scripture or AI notes look: its name, background, verse numbers, translation name, fades. | `library:saveLayout` |
 | `update_layout_region` | change | main | Move, resize, restyle, show or hide one part of a look: the verse text, the reference, the note, the timer or the message. | `library:saveLayout` |
 | `duplicate_layout` | change | main | Copy a scripture or AI notes look. | `library:saveLayout` |
-| `delete_layout` | destructive | main | Delete a scripture or AI notes look; screens on it move to another. | `library:deleteLayout` |
+| `delete_layout` | destructive | main | Delete a scripture or AI notes look, a built-in one too (the last of each kind stays); screens on it move to another. | `library:deleteLayout` |
 | `set_default_layout` | change | main | Choose the scripture or AI notes look every screen uses unless it names its own. | `settings:patch` |
 
 ### stage — Stage layouts, stage message
@@ -84,7 +84,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `update_stage_object` | change | main | Change a stage object: place, size, style, words, clock or timer format, visibility conditions… | `library:saveStageLayout` |
 | `remove_stage_object` | change | main | Remove an object from a stage layout. | `library:saveStageLayout` |
 | `duplicate_stage_layout` | change | main | Copy a stage layout ("… copy"). | `library:duplicateStageLayout` |
-| `delete_stage_layout` | destructive | main | Delete a stage layout of your own (the shipped ones stay); its screens take the first layout. | `library:deleteStageLayout` |
+| `delete_stage_layout` | destructive | main | Delete a stage layout, a shipped one too (one always stays); its screens take the first layout. | `library:deleteStageLayout` |
 | `set_stage_layout` | live | main | Switch a stage screen (or every stage screen) to a stage layout. | `program:stageLayout` |
 | `show_stage_message` | live | main | Show words to the people on the platform, on every stage screen’s message box. | `program:stageMessage` |
 | `clear_stage_message` | live | main | Take the stage message down. | `program:stageMessage` |
