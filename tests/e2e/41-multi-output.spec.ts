@@ -1076,8 +1076,13 @@ test('a theme decides where content lands, and each output can have a different 
       return -1
     })
 
-  const low = await until(winA, () => verseAt(winA), (v) => v > 0, 'the projector never painted the verse')
-  const high = await until(winB, () => verseAt(winB), (v) => v > 0, 'the foyer never painted the verse')
+  /*
+   * Wait for each band, not the first paint. A new layout reaches the screens
+   * on `library:changed`, after the library's debounced write; until then a
+   * screen draws the verse with the default layout, in the middle.
+   */
+  const low = await until(winA, () => verseAt(winA), (v) => v > 0.55, 'the projector never put the verse in its lower third')
+  const high = await until(winB, () => verseAt(winB), (v) => v > 0 && v < 0.45, 'the foyer never put the verse in its upper third')
 
   expect(low, 'the lower-third theme puts the verse in the bottom half').toBeGreaterThan(0.55)
   expect(high, 'the upper-third theme puts it in the top half').toBeLessThan(0.45)

@@ -869,7 +869,8 @@ test.describe('the theme editor keeps only what a theme can store', () => {
 
   test('the sample words cannot be hidden, renamed, linked or deleted, and a theme has no transition', async () => {
     const scope = await openThemeDoc()
-    expect(await layerIds(scope)).toEqual([SAMPLE, `${P}-t-box`, `${P}-t-text`])
+    // The theme's own layers under its words, as the screens draw them.
+    expect(await layerIds(scope)).toEqual([`${P}-t-box`, `${P}-t-text`, SAMPLE])
 
     // An item has a slide transition to set; a theme has nothing to keep one in.
     await scope.getByRole('button', { name: 'Animations', exact: true }).click()
@@ -926,16 +927,19 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     await expect(unsaved(item)).toBeVisible()
   })
 
-  test('the words brought to the front are still the words when it is saved', async () => {
+  test('the words sent to the back are still the words when it is saved', async () => {
     const scope = await openThemeDoc()
 
+    // The words start in front of the theme's own layers; sent behind them, they are still the theme's words.
     await contextMenu(row(scope, SAMPLE))
-    await menuItem('Bring to front').click()
-    await expect.poll(() => layerIds(scope)).toEqual([`${P}-t-box`, `${P}-t-text`, SAMPLE])
+    await menuItem('Send to back').click()
+    await expect.poll(() => layerIds(scope)).toEqual([SAMPLE, `${P}-t-box`, `${P}-t-text`])
     await saveButton(scope).click()
     await expect(unsaved(scope)).toHaveCount(0)
 
     const saved = await savedTheme()
+    // And the order is kept: the words under the theme's layers.
+    expect(saved.stack).toEqual(['text:main', `layer:${P}-t-box`, `layer:${P}-t-text`])
     expect(saved.sampleText, 'another text box was taken for the sample words').toBe(`${P} sample`)
     expect(saved.layers.map((l) => l.name), 'the sample, or another layer, was written into the layers').toEqual([`${P} Theme box`, `${P} Lower third`])
     expect((saved.layers[1] as { text: string }).text).toBe('Lower')
