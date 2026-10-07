@@ -202,16 +202,23 @@ const migrations: Record<number, Migration> = {
   },
   4: (data) => {
     /*
-     * Songs joined Auto live's list.
+     * Songs joined Auto live's list, and the notes left its default.
      *
      * Song slides went up whatever the list said, so a church's saved list
      * says nothing about them: it is given Songs, and songs keep going up
-     * until the church takes them off.
+     * until the church takes them off. A list still exactly as it shipped
+     * (verses, points, applications, quotes) was never chosen, and becomes
+     * the new default, songs and verses; one a church changed keeps its
+     * choices.
      */
     const bible = isRecord(data.bible) ? data.bible : null
     const general = bible && isRecord(bible.general) ? bible.general : null
-    if (general && Array.isArray(general.autoLiveKinds) && !general.autoLiveKinds.includes('song')) {
-      general.autoLiveKinds = ['song', ...general.autoLiveKinds]
+    if (general && Array.isArray(general.autoLiveKinds)) {
+      const kinds = general.autoLiveKinds as unknown[]
+      const shipped = ['verse', 'point', 'application', 'quote']
+      const untouched = kinds.length === shipped.length && shipped.every((k) => kinds.includes(k))
+      if (untouched) general.autoLiveKinds = ['song', 'verse']
+      else if (!kinds.includes('song')) general.autoLiveKinds = ['song', ...kinds]
     }
     return data
   }

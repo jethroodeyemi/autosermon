@@ -107,10 +107,13 @@ describe('songs, added to what a session allows', () => {
     const before = migrateSettings({ version: 4, bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
     expect(((before.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['song', 'verse', 'point'])
     expect(before.version).toBe(defaultSettings().version)
+    // As it shipped, never chosen: the new default, songs and verses.
+    const shipped = migrateSettings({ version: 4, bible: { general: { autoLiveKinds: ['verse', 'point', 'application', 'quote'] } } })
+    expect(((shipped.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['song', 'verse'])
     // Taken off since: left off.
     const since = migrateSettings({ version: defaultSettings().version, bible: { general: { autoLiveKinds: ['verse'] } } })
     expect(((since.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['verse'])
-    expect(defaultSettings().bible.general.autoLiveKinds).toContain('song')
+    expect(defaultSettings().bible.general.autoLiveKinds).toEqual(['song', 'verse'])
   })
 
   it('shows a singing item its songs, and every other item the rest', () => {

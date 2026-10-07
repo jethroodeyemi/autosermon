@@ -1077,12 +1077,12 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        */
       autoLiveThreshold: 85,
       /*
-       * Everything short enough to read off a screen at a glance, and the
-       * songs as they are sung. "summary" is a recap of several minutes and
-       * belongs in the panel, not in front of a congregation, so it is offered
-       * but not on.
+       * The songs as they are sung and the verses as they are read. The AI
+       * notes (points, applications, quotes, summaries) are offered and off
+       * until a church turns them on: what the app writes by itself goes up
+       * only when it has been asked to (7 Oct).
        */
-      autoLiveKinds: ['song', 'verse', 'point', 'application', 'quote']
+      autoLiveKinds: ['song', 'verse']
     }
   },
   display: {

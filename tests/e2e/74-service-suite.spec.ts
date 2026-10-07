@@ -487,7 +487,8 @@ test('the app runs this whole service', async () => {
       searchMode: 'offline',
       aiNotes: { enabled: true },
       paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 },
-      general: { autoLiveThreshold: 85, autoLiveKinds: ['verse', 'point', 'application', 'quote'] }
+      // Songs and verses, and the notes this suite measures.
+      general: { autoLiveThreshold: 85, autoLiveKinds: ['song', 'verse', 'point', 'application', 'quote'] }
     },
     display: { autoClearSeconds: 120 }
   })
@@ -613,7 +614,8 @@ test('the app runs this whole service', async () => {
      * That is the church's own answer for these items, and the app's default
      * — set explicitly here so the replay measures it rather than inheriting.
      */
-    ...(segmentSings(p.kind) ? { playlistId: playlist.id, autoLive: [] as [] } : {}),
+    // Its songs and nothing else: ['song'] (an empty list is Nothing, songs included, since Songs joined Auto live).
+    ...(segmentSings(p.kind) ? { playlistId: playlist.id, autoLive: ['song'] as Session['autoLive'] } : {}),
     // A plan's item names its own list, its deck, and what it let go live.
     ...(() => {
       const planned = PLAN?.sessions.find((s) => s.name === p.name)
@@ -622,9 +624,10 @@ test('the app runs this whole service', async () => {
         playlistId: planned.playlist ? (planLists.get(planned.playlist) ?? null) : null,
         presentationId: planned.presentation ? (planDecks.get(planned.presentation) ?? null) : null,
         ...(planned.autoLive
-          ? { autoLive: planned.autoLive as Session['autoLive'] }
+          ? // A plan's list said nothing of songs, which went up whatever it said: a singing item's keeps them.
+            { autoLive: (segmentSings(p.kind) && !planned.autoLive.includes('song') ? ['song', ...planned.autoLive] : planned.autoLive) as Session['autoLive'] }
           : segmentSings(p.kind)
-            ? { autoLive: [] as [] }
+            ? { autoLive: ['song'] as Session['autoLive'] }
             : {})
       }
     })()

@@ -2,6 +2,7 @@
 - Search lists each song or presentation once; one found by its words opens on that slide. The highlighted result's words or slides show beside the list.
 - Themes in the header opens any slide, scripture or AI notes theme, message theme, prop or stage layout in its editor.
 - Songs is one of Auto live's choices. An item set to Nothing puts nothing up, songs included.
+- Auto live starts with Songs and Verses; turn on points, applications and quotes in Settings → Bible & AI.
 - Right-click a message and choose Edit theme.
 - Built-in themes, scripture themes and stage layouts can be renamed and deleted.
 - The assistant puts a picture on a slide as a layer, and in the background only when asked.

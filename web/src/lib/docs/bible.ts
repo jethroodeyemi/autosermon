@@ -75,7 +75,7 @@ export const BIBLE: DocGroup = {
           h: 'General settings',
           p: 'Settings → Bible & AI → General:',
           list: [
-            'Auto live sends: what Auto live may put on screen. Songs, Verses, Points, Applications and Quotes are on by default; Summaries are off. Turn off Songs to put song slides up by hand.',
+            'Auto live sends: what Auto live may put on screen. Songs and Verses are on by default; Points, Applications, Quotes and Summaries are off until you turn them on. Turn off Songs to put song slides up by hand.',
             'Follow new detections: scrolls the Detected panel to each new find. Off by default.',
             'Add detections to the search history when found, or when sent live.',
             'Follow live verse in Bible tab: the chapter browser moves to whatever verse is live.',
@@ -259,7 +259,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Auto live and notes',
-          p: 'With Auto live on, notes of the kinds ticked under Auto live sends, in Settings → Bible & AI → General, go to the screens by themselves: Points, Applications and Quotes by default. A verse on the screens is not replaced by a note.'
+          p: 'With Auto live on, notes of the kinds ticked under Auto live sends, in Settings → Bible & AI → General, go to the screens by themselves. None is ticked until you choose: Points, Applications, Quotes or Summaries. A verse on the screens is not replaced by a note.'
         },
         {
           h: 'Note guidance',
