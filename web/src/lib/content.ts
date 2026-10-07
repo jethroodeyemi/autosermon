@@ -281,7 +281,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.4'
+export const APP_VERSION = '1.0.5'
 
 export interface Download {
   os: string
@@ -361,6 +361,24 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.5',
+    date: 'October 7, 2026',
+    title: 'Search with a preview, a Themes menu and songs in Auto live',
+    items: [
+      { kind: 'NEW', text: 'Search lists each song or presentation once. One found by its words shows the line and opens on that slide. Beside the results, as ProPresenter has it: the highlighted item’s words or slides, a playlist’s running order or a verse, and Open.' },
+      { kind: 'NEW', text: 'Themes in the header opens any slide, scripture or AI notes theme, message theme, prop or stage layout in its editor.' },
+      { kind: 'NEW', text: 'Songs is one of Auto live’s choices, for an item of the service and in Settings → Bible & AI. An item set to Nothing puts nothing up, songs included, and one can leave out Songs to put them up by hand.' },
+      { kind: 'NEW', text: 'Right-click a message and choose Edit theme to change the look it is shown in.' },
+      { kind: 'CHANGE', text: 'The themes, scripture themes and stage layouts that come with AutoSermon can be renamed and deleted, and one deleted stays deleted.' },
+      { kind: 'CHANGE', text: 'The assistant puts a picture or video on a slide as a layer you can move and size, and in the background only when you ask for one.' },
+      { kind: 'CHANGE', text: 'A PowerPoint deck drawn by PowerPoint comes in as a picture layer filling each slide, not as its background.' },
+      { kind: 'CHANGE', text: 'A menu entry you cannot use now is greyed, and the editors say why when you point at it.' },
+      { kind: 'FIX', text: 'Opening AutoSermon could sign the computer out while it still showed the account, and AutoSermon Cloud then asked to sign in.' },
+      { kind: 'FIX', text: 'A scripture theme’s text box opacity set by the assistant now shows on the screens.' },
+      { kind: 'FIX', text: 'The Automatic switching choices on the Stream page fill their bar.' }
+    ]
+  },
   {
     v: '1.0.4',
     date: 'October 6, 2026',

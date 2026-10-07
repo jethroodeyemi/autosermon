@@ -1,11 +1,11 @@
-## Smooth slide changes, media controls and lighter videos
-- Slide changes no longer dip: a text box stays and takes its new words at once, the same background keeps playing, and only what changes fades in.
-- Media controls above Props, Messages and Stage: play, pause, restart, skip, position, loop, sound and volume, on every screen.
-- Videos larger than 1080p play from a lighter copy made in the background, so a 4K background no longer freezes on two screens. Settings → Outputs → Screens → Video.
-- Copy a layer in one theme and paste it into another theme, a prop, a message theme or a slide. Text boxes go between stage layouts and themes too.
-- A theme's pictures and shapes sit under the slide's words and pictures, and the theme editor keeps the order you set.
-- Visibility in the Layer tab shows a layer only while a text box has text, or has none: an accent bar can go with the words.
-- Rename a slide from its menu, or double-click its name in the editor.
-- New slides take the item's theme, or the default theme.
-- The scripture theme's text box can have rounded corners.
-- Lists of slide pictures no longer jump, and the program preview fills its space at once.
+## Search with a preview, a Themes menu and songs in Auto live
+- Search lists each song or presentation once; one found by its words opens on that slide. The highlighted result's words or slides show beside the list.
+- Themes in the header opens any slide, scripture or AI notes theme, message theme, prop or stage layout in its editor.
+- Songs is one of Auto live's choices. An item set to Nothing puts nothing up, songs included.
+- Right-click a message and choose Edit theme.
+- Built-in themes, scripture themes and stage layouts can be renamed and deleted.
+- The assistant puts a picture on a slide as a layer, and in the background only when asked.
+- A PowerPoint deck drawn by PowerPoint comes in as a picture layer on each slide.
+- Menu entries you cannot use now are greyed, and the editors say why.
+- Opening AutoSermon no longer signs the computer out of AutoSermon Cloud.
+- A scripture theme's text box opacity set by the assistant shows on the screens.
