@@ -8,12 +8,14 @@
  * it — one reader for both, so what the owner uploads is what the app reads.
  *
  * Formats: AutoSermon's own .asbible; JSON in the layouts `rowsFromUnknown`
- * absorbs; OSIS XML; USFM (a folder's files are one translation's books);
- * CSV, tab/|-separated and written-out verse lines (bible/import.ts).
+ * absorbs; OSIS, Zefania and OpenSong XML; USFM (a folder's files are one
+ * translation's books); CSV, tab/|-separated and written-out verse lines
+ * (bible/import.ts); and any of those inside a .zip.
  */
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname } from 'node:path'
-import { rowsFromOsis, rowsFromText, rowsFromUsfm, sniffFormat, usfmSetName } from './import'
+import { unzipSync } from 'fflate'
+import { rowsFromBibleXml, rowsFromOsis, rowsFromText, rowsFromUsfm, sniffFormat, usfmSetName } from './import'
 import { buildDocument, rowsFromUnknown, type StoredTranslation, type VerseRow } from './kjv'
 import { BOOKS } from './books'
 import { DocumentError, readDocument } from '../formats'
@@ -84,7 +86,13 @@ export interface ParsedTranslation {
  * One file's text that is not USFM (USFM is read as a set, below).
  * `fallbackId` names it when the format carries no id of its own.
  */
-export function parseTranslationText(text: string, ext: string, fallbackId: string, label = 'The file'): ParsedTranslation {
+export function parseTranslationText(
+  text: string,
+  ext: string,
+  fallbackId: string,
+  label = 'The file',
+  fallbackName = ''
+): ParsedTranslation {
   let rows: VerseRow[] = []
   let header: Pick<StoredTranslation, 'id' | 'name' | 'language' | 'copyright'> | null = null
   const trimmed = text.trimStart()
@@ -111,6 +119,11 @@ export function parseTranslationText(text: string, ext: string, fallbackId: stri
         language: osis.language || 'en',
         copyright: ''
       }
+    } else if (format === 'zefania' || format === 'opensong') {
+      const xml = rowsFromBibleXml(text, format)
+      rows = xml.rows
+      // Named by the file (fallbackId) unless it names itself; its own biblename codes are no one's abbreviation.
+      header = { id: fallbackId, name: xml.name || fallbackName || fallbackId, language: xml.language || 'en', copyright: '' }
     } else if (format === 'usfm') {
       rows = rowsFromUsfm(text).rows
     } else {
@@ -121,7 +134,7 @@ export function parseTranslationText(text: string, ext: string, fallbackId: stri
 
   const id = (header ? toId(header.id) : '') || fallbackId
   const doc = buildDocument(id, rows, {
-    name: header?.name || id,
+    name: header?.name || fallbackName || id,
     language: header?.language || 'en',
     source: 'import',
     copyright: header?.copyright ?? ''
@@ -171,15 +184,98 @@ export async function documentFromAsbible(file: string): Promise<ParsedTranslati
   return { id, doc }
 }
 
+/**
+ * A translation file's bytes as text, in the encoding it is written in.
+ *
+ * Not every Bible file is UTF-8: XML Bibles shared between church programs
+ * are often ISO-8859-1 and say so in their declaration, and some files are
+ * UTF-16. Read as UTF-8, their curly quotes and accents became U+FFFD. A
+ * file that declares nothing and is not valid UTF-8 is read as Windows-1252,
+ * which ISO-8859-1 files are in practice.
+ */
+export const decodeTranslation = (bytes: Uint8Array): string => {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2))
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder('utf-8').decode(bytes.subarray(3))
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 512))
+  const declared = /encoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1]?.toLowerCase() ?? ''
+  if (/^(iso-?8859-1|latin-?1|windows-1252|cp-?1252)$/.test(declared)) return new TextDecoder('windows-1252').decode(bytes)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
 /** A file's text, after the checks every import makes. */
 export async function readTranslationText(file: string): Promise<string> {
   const info = await stat(file)
   if (!info.isFile()) throw new DocumentError('That path is not a file.')
   if (info.size > MAX_TRANSLATION_BYTES) throw new DocumentError('That file is too large to import.')
-  return (await readFile(file, 'utf8')).replace(/^﻿/, '')
+  return decodeTranslation(new Uint8Array(await readFile(file)))
 }
 
 export const extensionOf = (file: string): string => extname(file).replace(/^\./, '').toLowerCase()
+
+/** The kinds of file a translation is read from, inside a .zip as well as on its own. */
+const READABLE = new Set(['json', 'usfm', 'sfm', 'xml', 'xmm', 'osis', 'csv', 'txt', 'tsv', 'vpl'])
+
+/**
+ * The translation files a .zip holds, each by its own name.
+ *
+ * Bibles are handed out zipped, one XML inside. Files of other kinds, and
+ * the __MACOSX copies a Mac adds, are left in it; one past the size a
+ * translation can be is not opened.
+ */
+export async function filesFromZip(file: string): Promise<Array<{ name: string; text: string }>> {
+  const info = await stat(file)
+  if (!info.isFile()) throw new DocumentError('That path is not a file.')
+  if (info.size > MAX_TRANSLATION_BYTES) throw new DocumentError('That file is too large to import.')
+  let entries: Record<string, Uint8Array>
+  try {
+    entries = unzipSync(new Uint8Array(await readFile(file)), {
+      filter: (f) =>
+        !f.name.endsWith('/') &&
+        !f.name.startsWith('__MACOSX/') &&
+        READABLE.has(extensionOf(f.name)) &&
+        f.originalSize <= MAX_TRANSLATION_BYTES
+    })
+  } catch {
+    throw new DocumentError('it is not a .zip that can be opened.')
+  }
+  return Object.entries(entries).map(([name, bytes]) => ({ name, text: decodeTranslation(bytes) }))
+}
+
+/** "Bible_English_NKJV", "NewInternationalVersion", "AmplifiedBible" as words. */
+const wordsOf = (name: string): string[] =>
+  name
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .split(/[\s_\-.]+/)
+    .filter(Boolean)
+
+const GENERIC = new Set(['bible', 'english', 'version', 'translation', 'holy'])
+
+/**
+ * The id and name a translation file gives itself by its name.
+ *
+ * Ids are 12 letters, so "Bible_English_NKJV" and "Bible_English_NLT" were
+ * both BIBLEENGLISH, and the second replaced the first. A name that fits is
+ * its id as it always was; a longer one is known by its abbreviation (NKJV),
+ * the initials of three or more words (New International Version: NIV), or
+ * what is left without the words every Bible's name has (Amplified).
+ */
+export const idForFile = (file: string): { id: string; name: string } => {
+  const base = basename(file, extname(file))
+  const words = wordsOf(base)
+  const name = words.join(' ')
+  const plain = toId(base)
+  if (base.toUpperCase().replace(/[^A-Z0-9]/g, '').length <= 12) return { id: plain || 'BIBLE', name: plain ? '' : name }
+  const abbreviation = [...words].reverse().find((w) => /^[A-Z0-9]{2,6}$/.test(w) && !GENERIC.has(w.toLowerCase()))
+  if (abbreviation) return { id: abbreviation, name }
+  if (words.length >= 3) return { id: toId(words.map((w) => w[0]).join('')), name }
+  const kept = words.filter((w) => !GENERIC.has(w.toLowerCase()))
+  return { id: toId(kept.join('')) || plain || 'BIBLE', name }
+}
 
 /**
  * Every translation in a set of files, the way Import files reads them: each
@@ -196,17 +292,21 @@ export async function convertFiles(paths: string[]): Promise<ParsedTranslation[]
       out.push(await documentFromAsbible(file))
       continue
     }
-    const text = await readTranslationText(file)
-    const trimmed = text.trimStart()
-    const json = trimmed.startsWith('{') || trimmed.startsWith('[')
-    if (!json && sniffFormat(text, ext) === 'usfm') {
-      const folder = dirname(file)
-      const set = usfm.get(folder)
-      if (set) set.push({ file, text })
-      else usfm.set(folder, [{ file, text }])
-      continue
+    // A .zip is its files, each read as if picked; its USFM books are one translation.
+    const read = ext === 'zip' ? await filesFromZip(file) : [{ name: file, text: await readTranslationText(file) }]
+    for (const { name, text } of read) {
+      const trimmed = text.trimStart()
+      const json = trimmed.startsWith('{') || trimmed.startsWith('[')
+      if (!json && sniffFormat(text, extensionOf(name)) === 'usfm') {
+        const folder = ext === 'zip' ? file : dirname(file)
+        const set = usfm.get(folder)
+        if (set) set.push({ file: name, text })
+        else usfm.set(folder, [{ file: name, text }])
+        continue
+      }
+      const named = idForFile(name)
+      out.push(parseTranslationText(text, extensionOf(name), named.id, basename(name), named.name))
     }
-    out.push(parseTranslationText(text, ext, toId(basename(file, extname(file))) || 'BIBLE', basename(file)))
   }
   for (const files of usfm.values()) out.push(documentFromUsfm(files))
   return out

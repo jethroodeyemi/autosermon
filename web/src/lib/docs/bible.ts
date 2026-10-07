@@ -187,11 +187,13 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Importing your own files',
-          p: 'On the Import tab, press Import files and pick one or more files. Each file becomes a translation named after it, so NIV.json installs as NIV; importing the same name again replaces it.',
+          p: 'On the Import tab, press Import files and pick one or more files. Each file becomes a translation named after it, so NIV.json installs as NIV; importing the same name again replaces it. A longer file name gives a short ID: Bible_English_NKJV.zip installs as NKJV, NewInternationalVersion.xml as NIV.',
           list: [
             'AutoSermon translation files (.asbible)',
             'USFM (.usfm, .sfm). Select every book file of a translation together: files picked from one folder become one translation, named after what their file names share. Footnotes, cross references and headings are left out.',
             'OSIS XML (.xml, .osis), in either verse form. The name and ID come from the file’s header when it has them.',
+            'Zefania XML and OpenSong XML (.xml, .xmm), the Bibles other church programs use, in UTF-8 or ISO-8859-1.',
+            'A .zip holding any of these files: each file in it is imported as if you had picked it.',
             'JSON Bibles laid out by book, chapter and verse (.json)',
             'CSV (.csv): Book, Chapter, Verse and Text columns, with or without a header row. Quote text that contains commas.',
             'Text files with one verse per line (.txt, .tsv, .vpl), written out or separated by tabs or |, as below'

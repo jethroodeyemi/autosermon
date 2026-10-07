@@ -207,6 +207,68 @@ export const usfmSetName = (names: string[], codes: string[]): string => {
   return first && stripped.every((s) => s.toLowerCase() === first.toLowerCase()) ? first : ''
 }
 
+/* ------------------------------------------------- Zefania and OpenSong */
+
+export interface BibleXmlResult {
+  rows: VerseRow[]
+  name?: string
+  language?: string
+}
+
+/** The elements of one tag, with what is inside each: `[whole, attributes, body]`. */
+const elements = (xml: string, tag: string): IterableIterator<RegExpMatchArray> =>
+  xml.matchAll(new RegExp(`<${tag}\\b([^>]*)>([\\s\\S]*?)</${tag}>`, 'gi'))
+
+/**
+ * The plain XML Bibles shared between church programs.
+ *
+ * Zefania (<XMLBIBLE><BIBLEBOOK bnumber bname><CHAPTER cnumber><VERS
+ * vnumber>), as Bibles for many programs are handed out, often zipped; and
+ * OpenSong's (<bible><b n><c n><v n>), which some sites also give out as
+ * .xmm. A book is found by its number, else its name, else, in a file that
+ * names neither, by its place. Notes inside a verse are not its words.
+ */
+export const rowsFromBibleXml = (raw: string, format: 'zefania' | 'opensong'): BibleXmlResult => {
+  const xml = raw.replace(/^﻿/, '').replace(/<!--[\s\S]*?-->/g, '')
+  const result: BibleXmlResult = { rows: [] }
+  const zefania = format === 'zefania'
+  const [bookTag, chapterTag, verseTag] = zefania ? ['BIBLEBOOK', 'CHAPTER', 'VERS'] : ['b', 'c', 'v']
+
+  if (zefania) {
+    const info = /<INFORMATION\b[\s\S]*?<\/INFORMATION>/i.exec(xml)?.[0] ?? ''
+    const title = collapse(decodeXml(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(info)?.[1] ?? ''))
+    const language = collapse(/<language\b[^>]*>([\s\S]*?)<\/language>/i.exec(info)?.[1] ?? '')
+    if (title) result.name = title
+    if (language) result.language = language.toLowerCase()
+  }
+
+  let place = 0
+  for (const book of elements(xml, bookTag)) {
+    place += 1
+    const attrs = book[1] ?? ''
+    let b: number
+    if (zefania && attribute(attrs, 'bnumber') !== undefined) {
+      // A number past the 66 (the deuterocanon) is left out, not put in a book's place.
+      b = resolveBookCell(attribute(attrs, 'bnumber') ?? '')
+    } else {
+      const name = attribute(attrs, zefania ? 'bname' : 'n') ?? ''
+      b = resolveBookCell(name) || (place <= BOOKS.length ? place : 0)
+    }
+    if (!b) continue
+    for (const chapter of elements(book[2] ?? '', chapterTag)) {
+      const c = Number.parseInt(attribute(chapter[1] ?? '', zefania ? 'cnumber' : 'n') ?? '', 10)
+      if (!(c > 0)) continue
+      for (const verse of elements(chapter[2] ?? '', verseTag)) {
+        const v = Number.parseInt(attribute(verse[1] ?? '', zefania ? 'vnumber' : 'n') ?? '', 10)
+        const body = (verse[2] ?? '').replace(/<NOTE\b[\s\S]*?<\/NOTE>/gi, ' ').replace(/<[^>]+>/g, ' ')
+        const t = verseText(decodeXml(body))
+        if (v > 0 && t) result.rows.push({ b, c, v, t })
+      }
+    }
+  }
+  return result
+}
+
 /* ----------------------------------------------------------------- OSIS */
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
@@ -501,13 +563,16 @@ export const rowsFromLines = (text: string): VerseRow[] => {
 
 /* ------------------------------------------------------------- choosing */
 
-export type TextFormat = 'osis' | 'usfm' | 'rows'
+export type TextFormat = 'osis' | 'usfm' | 'zefania' | 'opensong' | 'rows'
 
 /** What a text file holds, from its extension and its first few kilobytes. */
 export const sniffFormat = (text: string, ext: string): TextFormat => {
   const e = ext.toLowerCase()
   const head = text.slice(0, 8192)
   if (e === 'osis' || /<osis[\s>]|<osisText[\s>]/.test(head)) return 'osis'
+  // The two plain XML Bibles other church programs share (rowsFromBibleXml).
+  if (/<XMLBIBLE[\s>]/i.test(head)) return 'zefania'
+  if (/<bible[\s>]/i.test(head) && /<b\s+n\s*=/i.test(head)) return 'opensong'
   if (e === 'usfm' || e === 'sfm' || /^\s*\\id\s+\S/m.test(head) || (/\\c\s+\d/.test(head) && /\\v\s+\d/.test(head))) {
     return 'usfm'
   }

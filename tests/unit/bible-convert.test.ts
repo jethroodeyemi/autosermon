@@ -69,3 +69,65 @@ describe('a stored header', () => {
     expect(coerceTranslation({ source: 'pirated' }, 'X').source).toBe('import')
   })
 })
+
+/*
+ * Bibles as other church programs hand them out (7 Oct): Zefania XML, often
+ * one file in a .zip; OpenSong XML, also given out as .xmm, in ISO-8859-1.
+ * The texts below are made up for the test.
+ */
+describe('Zefania and OpenSong XML, zipped or not', () => {
+  const zefania = (name: string): string =>
+    '﻿<?xml version="1.0" encoding="UTF-8"?>\n<XMLBIBLE biblename="' + name + '">\n' +
+    '  <BIBLEBOOK bnumber="1" bname="Genesis"><CHAPTER cnumber="1">\n' +
+    '    <VERS vnumber="1"> First words [here]. </VERS>\n' +
+    '    <VERS vnumber="2">Second <NOTE>a footnote</NOTE>words &amp; more.</VERS>\n' +
+    '  </CHAPTER></BIBLEBOOK>\n' +
+    '  <BIBLEBOOK bnumber="43" bname="John"><CHAPTER cnumber="3"><VERS vnumber="16">Loved words.</VERS></CHAPTER></BIBLEBOOK>\n' +
+    '  <BIBLEBOOK bnumber="67" bname="Tobit"><CHAPTER cnumber="1"><VERS vnumber="1">Not of the 66.</VERS></CHAPTER></BIBLEBOOK>\n' +
+    '</XMLBIBLE>\n'
+
+  it('reads Zefania by book number, leaves notes and books past the 66 out', () => {
+    const { doc } = parseTranslationText(zefania('ENGLISHTST'), 'xml', 'TST')
+    expect(doc.verses).toEqual([
+      { b: 1, c: 1, v: 1, t: 'First words [here].' },
+      { b: 1, c: 1, v: 2, t: 'Second words & more.' },
+      { b: 43, c: 3, v: 16, t: 'Loved words.' }
+    ])
+  })
+
+  it('reads OpenSong by book name, in ISO-8859-1, from any extension', async () => {
+    // 0x93 and 0x94 are curly quotes in the Windows code page these files are written in.
+    const head = '<?xml version="1.0" encoding="ISO-8859-1"?>\r\n<bible>\r\n<b n="Genesis">\r\n<c n="1">\r\n<v n="1">And he said, '
+    const tail = 'Let there be words.\x94</v>\r\n</c>\r\n</b>\r\n<b n="Psalms"><c n="23"><v n="1">A song.</v></c></b>\r\n</bible>\r\n'
+    const bytes = Buffer.concat([Buffer.from(head, 'latin1'), Buffer.from([0x93]), Buffer.from(tail, 'latin1')])
+    const file = join(dir, 'AmplifiedBible.xmm')
+    writeFileSync(file, bytes)
+    const [one] = await convertFiles([file])
+    expect(one.doc.verses[0]).toEqual({ b: 1, c: 1, v: 1, t: 'And he said, “Let there be words.”' })
+    expect(one.doc.verses[1]).toMatchObject({ b: 19, c: 23, v: 1 })
+    // A name too long for an id: what is left of it, and the words as its name.
+    expect(one.id).toBe('AMPLIFIED')
+    expect(one.doc.translation.name).toBe('Amplified Bible')
+  })
+
+  it('opens a .zip and reads what it holds, and two zips of one series keep their own ids', async () => {
+    const { zipSync, strToU8 } = await import('fflate')
+    const a = join(dir, 'Bible_English_TSTA.zip')
+    const b = join(dir, 'Bible_English_TSTB.zip')
+    writeFileSync(a, zipSync({ 'Bible_English_TSTA.xml': strToU8(zefania('ENGLISHA')), '__MACOSX/._x.xml': strToU8('junk'), 'readme.pdf': strToU8('x') }))
+    writeFileSync(b, zipSync({ 'Bible_English_TSTB.xml': strToU8(zefania('ENGLISHB')) }))
+    const read = await convertFiles([a, b])
+    // Both were BIBLEENGLISH, and the second replaced the first.
+    expect(read.map((r) => r.id)).toEqual(['TSTA', 'TSTB'])
+    expect(read[0].doc.verses).toHaveLength(3)
+    expect(read[0].doc.translation.name).toBe('Bible English TSTA')
+  })
+
+  it('names a long file by its initials when it is three words or more', async () => {
+    const file = join(dir, 'NewInternationalTestament.xml')
+    writeFileSync(file, '<?xml version="1.0"?><bible><b n="John"><c n="3"><v n="16">Loved.</v></c></b></bible>')
+    const [one] = await convertFiles([file])
+    expect(one.id).toBe('NIT')
+    expect(one.doc.translation.name).toBe('New International Testament')
+  })
+})

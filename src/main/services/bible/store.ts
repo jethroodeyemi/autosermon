@@ -36,6 +36,8 @@ import {
   coerceTranslation,
   documentFromAsbible,
   documentFromUsfm,
+  filesFromZip,
+  idForFile,
   parseTranslationText,
   readTranslationText
 } from './convert'
@@ -312,11 +314,12 @@ export { rowsFromLines } from './import'
 export const IMPORT_FILTERS = [
   {
     name: 'Bible translations',
-    extensions: ['asbible', 'json', 'usfm', 'sfm', 'xml', 'osis', 'csv', 'txt', 'tsv', 'vpl']
+    extensions: ['asbible', 'json', 'usfm', 'sfm', 'xml', 'xmm', 'osis', 'csv', 'txt', 'tsv', 'vpl', 'zip']
   },
   { name: 'AutoSermon translation', extensions: ['asbible'] },
   { name: 'USFM', extensions: ['usfm', 'sfm'] },
-  { name: 'OSIS', extensions: ['xml', 'osis'] },
+  { name: 'OSIS, Zefania and OpenSong XML', extensions: ['xml', 'xmm', 'osis'] },
+  { name: 'Zip', extensions: ['zip'] },
   { name: 'JSON', extensions: ['json'] },
   { name: 'CSV', extensions: ['csv'] },
   { name: 'Text', extensions: ['txt', 'tsv', 'vpl'] },
@@ -1180,9 +1183,10 @@ export class BibleStore {
   private async documentFromFile(file: string, preread?: string): Promise<ParsedImport | null> {
     const ext = extname(file).replace(/^\./, '').toLowerCase()
     if (ext === 'asbible') return documentFromAsbible(file)
-    const fallbackId = normaliseId(basename(file, extname(file))) || 'BIBLE'
+    // Named by the file when the format names nothing; a long name by its abbreviation (idForFile).
+    const named = idForFile(file)
     const text = preread ?? (await readTranslationText(file))
-    return parseTranslationText(text, ext, fallbackId, basename(file))
+    return parseTranslationText(text, ext, normaliseId(named.id) || 'BIBLE', basename(file), named.name)
   }
 
   /**
@@ -1220,24 +1224,34 @@ export class BibleStore {
         await save(basename(file), () => this.documentFromFile(file))
         continue
       }
-      let text: string
+      /*
+       * A .zip is the files it holds, each read as if it had been picked
+       * (Bibles are handed out zipped); its USFM books are one translation.
+       */
+      let read: Array<{ name: string; text: string }>
       try {
-        text = await readTranslationText(file)
+        read = ext === 'zip' ? await filesFromZip(file) : [{ name: file, text: await readTranslationText(file) }]
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         this.ctx.toast('error', `Could not import ${basename(file)}: ${message}`)
         continue
       }
-      const trimmed = text.trimStart()
-      const json = trimmed.startsWith('{') || trimmed.startsWith('[')
-      if (!json && sniffFormat(text, ext) === 'usfm') {
-        const folder = dirname(file)
-        const set = usfm.get(folder)
-        if (set) set.push({ file, text })
-        else usfm.set(folder, [{ file, text }])
+      if (read.length === 0) {
+        this.ctx.toast('error', `Could not import ${basename(file)}: it holds no Bible file AutoSermon reads.`)
         continue
       }
-      await save(basename(file), () => this.documentFromFile(file, text))
+      for (const { name, text } of read) {
+        const trimmed = text.trimStart()
+        const json = trimmed.startsWith('{') || trimmed.startsWith('[')
+        if (!json && sniffFormat(text, extname(name).replace(/^\./, '').toLowerCase()) === 'usfm') {
+          const folder = ext === 'zip' ? file : dirname(file)
+          const set = usfm.get(folder)
+          if (set) set.push({ file: name, text })
+          else usfm.set(folder, [{ file: name, text }])
+          continue
+        }
+        await save(basename(name), () => this.documentFromFile(name, text))
+      }
     }
 
     for (const files of usfm.values()) {

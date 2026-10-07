@@ -606,7 +606,7 @@ export const TranslationsModal: React.FC = () => {
 
           {tab === 'more' && (
             <>
-              <p className={s.copy}>Supported files: USFM, OSIS, JSON, CSV and text</p>
+              <p className={s.copy}>Supported files: USFM, OSIS, Zefania and OpenSong XML, JSON, CSV and text, or a .zip of them</p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" onClick={() => void window.autosermon['app:openExternal'](SOURCES_URL)}>
                   Find Bible sources ↗
