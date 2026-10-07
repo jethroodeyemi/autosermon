@@ -165,20 +165,33 @@ test('writes down what it hears, through the engine it just installed', async ()
     { samples: Array.from(all), rate: 16_000 }
   )
 
-  // The settled reading lands a little after the sentence closes.
+  /*
+   * The settled reading lands a little after the sentence closes. An Intel
+   * build on an Apple silicon runner (CI's Intel check) runs under Rosetta,
+   * on three cores, far slower than an Intel Mac runs it: there it proves the
+   * engine loads and hears, given the time to. 1.0.3's passed with seconds to
+   * spare; 1.0.4's was still reading when 20 s ran out.
+   */
+  const emulated = process.arch === 'arm64' && where.endsWith('/x64')
   let written = ''
-  const deadline = Date.now() + 20_000
+  let hearing = ''
+  const deadline = Date.now() + (emulated ? 180_000 : 20_000)
   while (Date.now() < deadline) {
     const lines = await storeState<TranscriptLine[]>(h.page, 'transcript')
     written = lines.filter((l) => l.final).map((l) => l.text).join(' ')
+    hearing = lines.filter((l) => !l.final).map((l) => l.text).join(' ')
     if (heardShare(SAID, written) >= 0.85) break
     await new Promise((r) => setTimeout(r, 500))
   }
+  const engine = await storeState<{ state: string; mode: string; message?: string }>(h.page, 'transcription')
   await invoke(h.page, 'transcribe:stop').catch(() => undefined)
 
   const share = heardShare(SAID, written)
-  console.log(`heard ${(share * 100).toFixed(0)}% of the reading on ${where}: "${written}"`)
-  expect(share, `wrote down "${written}"`).toBeGreaterThanOrEqual(0.85)
+  console.log(`heard ${(share * 100).toFixed(0)}% of the reading on ${where}${emulated ? ' (Rosetta)' : ''}: "${written}"`)
+  expect(
+    share,
+    `wrote down "${written}"; still hearing "${hearing}"; the engine was ${engine.state} (${engine.mode})${engine.message ? `: ${engine.message}` : ''}`
+  ).toBeGreaterThanOrEqual(0.85)
 })
 
 type Offered = Array<{ id: string; installed: boolean; recommended: boolean }>
