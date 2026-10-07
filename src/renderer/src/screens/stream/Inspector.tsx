@@ -35,6 +35,7 @@ export const AutoSection: React.FC<{
         </Button>
       </div>
       <Segmented
+        fill
         value={settings.auto.mode}
         onChange={onMode}
         options={[

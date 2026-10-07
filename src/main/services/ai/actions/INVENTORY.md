@@ -39,7 +39,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `add_slides` | change | main | Add slides to an item, at the end or at a position. New slides take the item’s theme. | `library:saveItem` |
-| `add_media_slides` | change | main | Add one slide per picture or video, each filling the screen (as dropping media on the deck does). | `library:saveItem` |
+| `add_media_slides` | change | main | Add one slide per picture or video, each filling the screen as an image or video layer (background: true puts it in the slide’s background). | `library:saveItem` |
 | `update_slide` | change | main | Change a slide’s words, title, group, notes, background or transition. | `library:saveItem`, `props:save`, `messages:saveTheme` |
 | `delete_slides` | destructive | main | Remove slides from an item. | `library:saveItem` |
 | `move_slide` | change | main | Move a slide to another position in its item. | `library:saveItem` |
@@ -357,7 +357,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_message_theme_editor` | read | renderer | Open the editor on a message theme. | store.openOverlayEditor |
 | `open_theme_editor` | read | renderer | Open the editor on a slide theme. | store.openThemeEditor |
 | `open_stage_layout_editor` | read | renderer | Open the stage layout editor (on a layout, for a stage screen). | store.openStageEditor |
-| `open_layout_editor` | read | renderer | Open the scripture and AI notes look editor (for a screen). | store.setOverlay |
+| `open_layout_editor` | read | renderer | Open the scripture and AI notes look editor (on one look, or for a screen). | store.setOverlay |
 | `open_playlist` | read | renderer | Open a playlist in the Library tab. | store.showPlaylist, store.setActivePlaylist |
 | `open_folder` | read | renderer | Show a folder’s items in the Library tab. | store.setLibraryView |
 | `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |

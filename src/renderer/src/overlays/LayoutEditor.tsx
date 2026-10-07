@@ -132,7 +132,19 @@ const Editor: React.FC = () => {
   const outputs = React.useMemo(() => allOutputs.filter((o) => o.role !== 'stage'), [allOutputs])
   const displays = useStore((st) => st.displays)
 
-  const [target, setTarget] = useState<Target>('scripture')
+  /*
+   * A particular theme asked for (the header's Themes menu, the assistant),
+   * taken once as the editor opens and then let go, so the next opening lands
+   * where it always has.
+   */
+  const [asked] = useState(() => {
+    const id = useStore.getState().layoutThemeId
+    return id ? (layouts.find((l) => l.id === id) ?? null) : null
+  })
+  useEffect(() => {
+    if (useStore.getState().layoutThemeId) setOverlay({ layoutThemeId: null })
+  }, [setOverlay])
+  const [target, setTarget] = useState<Target>(asked?.target ?? 'scripture')
   /** Themes for the family being edited, newest additions last. */
   const family = layouts.filter((l) => l.target === target)
   /*
@@ -152,6 +164,7 @@ const Editor: React.FC = () => {
   const themeIdFor = (t: Target): string | null => {
     const from = outputs.find((o) => o.id === openedFor)
     const candidates = [
+      asked?.target === t ? asked.id : null,
       from ? (t === 'scripture' ? from.scriptureLayoutId : from.notesLayoutId) : null,
       t === 'scripture' ? defaultIds?.scriptureLayoutId : defaultIds?.notesLayoutId
     ]
@@ -160,7 +173,7 @@ const Editor: React.FC = () => {
     }
     return layouts.find((l) => l.target === t)?.id ?? null
   }
-  const [themeId, setThemeId] = useState<string | null>(() => themeIdFor('scripture'))
+  const [themeId, setThemeId] = useState<string | null>(() => themeIdFor(asked?.target ?? 'scripture'))
 
   const themeOf = (id: string | null, t: Target): DisplayLayout => {
     const found = layouts.find((l) => l.id === id && l.target === t)
@@ -177,7 +190,7 @@ const Editor: React.FC = () => {
    */
   const [hist, setHist] = useState<{ past: DisplayLayout[]; present: DisplayLayout; future: DisplayLayout[] }>(() => ({
     past: [],
-    present: themeOf(themeId, 'scripture'),
+    present: themeOf(themeId, asked?.target ?? 'scripture'),
     future: []
   }))
   const draft = hist.present

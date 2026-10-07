@@ -337,12 +337,30 @@ export const importPresentation = async (
       const image = pictures?.images[i]
       if (image) {
         const asset = await file(store, `${deckName} — slide ${source.number}.png`, new Uint8Array(await readFile(image)))
+        /*
+         * The slide as PowerPoint drew it, as a picture layer filling the
+         * slide: something the operator can size, crop and put words over,
+         * which a theme's background does not replace. Black shows beside a
+         * deck of another shape, as it did around the old background.
+         */
         slides.push({
           id: makeId(),
           kind: 'image',
           title: said.title || undefined,
-          background: { type: 'image', value: '', assetId: asset.id, fit: 'contain' },
-          layers: [],
+          background: { type: 'solid', value: '#000000' },
+          layers: [
+            {
+              ...baseLayer(`Slide ${source.number}`, { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }, { offX: 0, offY: 0, scale: 1 }),
+              kind: 'image',
+              assetId: asset.id,
+              url: null,
+              fit: 'contain',
+              loop: false,
+              autoplay: false,
+              muted: true,
+              radius: 0
+            }
+          ],
           transition: FADE,
           notes: said.notes || undefined
         })

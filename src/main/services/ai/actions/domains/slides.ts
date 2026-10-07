@@ -15,7 +15,7 @@ import type { Layer, ServiceItem, Slide, SlideAction } from '@shared/types'
 import { buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
 import { andList, clone, editItem, fieldChanges, gist, indices, q, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, anyValue, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
+import { anyObject, anyValue, bool, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
 import { SLIDE_FIELDS, TARGET_FIELDS, layerOf, resolveTarget } from '../targets'
 import { ActionError, type ActionSpec } from '../types'
 
@@ -78,17 +78,46 @@ export const slideActions: ActionSpec[] = [
   {
     name: 'add_media_slides',
     domain: 'slides',
-    summary: 'Add one slide per picture or video, each filling the screen (as dropping media on the deck does).',
+    summary: 'Add one slide per picture or video, each filling the screen as an image or video layer (background: true puts it in the slide’s background).',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem'],
-    args: object({ itemId: id('Item'), assetIds: list(id('Media file'), 'Pictures or videos, in order.', { minItems: 1 }), at: opt(int('0-based index to insert at.', { minimum: 0 })) }),
+    args: object({
+      itemId: id('Item'),
+      assetIds: list(id('Media file'), 'Pictures or videos, in order.', { minItems: 1 }),
+      at: opt(int('0-based index to insert at.', { minimum: 0 })),
+      background: opt(bool('true puts each in the slide’s background instead of a layer. Only when the operator asks for a background.'))
+    }),
     async run(a, env) {
       const before = await R.item(env, a.itemId)
       const made: Slide[] = []
-      for (const ref of a.assetIds as unknown[]) {
+      for (const [i, ref] of (a.assetIds as unknown[]).entries()) {
         const asset = await R.media(env, ref)
         if (asset.kind === 'audio') throw new ActionError(`"${asset.name}" is audio; only pictures and videos make slides.`)
+        /*
+         * A layer unless a background was asked for: a picture put on a slide
+         * is a picture on it, which the operator can move, size and stack, and
+         * which a theme's background does not replace.
+         */
+        if (a.background !== true) {
+          const video = asset.kind === 'video' ? { loop: true, autoplay: true, muted: true } : {}
+          made.push({
+            id: makeId(),
+            kind: asset.kind,
+            title: asset.name.replace(/\.[^.]+$/, ''),
+            background: { type: 'none', value: '' },
+            layers: [
+              buildLayer(
+                { kind: asset.kind, assetId: asset.id, position: 'full', fit: asset.fit ?? 'cover', ...(asset.crop ? { crop: asset.crop } : {}), ...video },
+                env,
+                undefined,
+                `assetIds[${i}]`
+              )
+            ],
+            transition: { kind: 'fade', duration: 220 }
+          })
+          continue
+        }
         made.push({
           id: makeId(),
           kind: asset.kind,

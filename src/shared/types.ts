@@ -1715,7 +1715,7 @@ export type AssistantTarget =
   | { kind: 'messageTheme'; id: Id }
   | { kind: 'theme'; id: Id }
   | { kind: 'stageLayout'; id: Id; outputId?: Id | null }
-  | { kind: 'layout'; outputId?: Id | null }
+  | { kind: 'layout'; outputId?: Id | null; id?: Id }
   | { kind: 'playlist'; id: Id }
   | { kind: 'folder'; id: Id }
   | { kind: 'schedule'; id?: Id }

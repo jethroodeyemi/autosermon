@@ -491,6 +491,11 @@ export interface AppState {
    */
   layoutOutputId: Id | null
   /**
+   * A scripture or AI notes theme the editor is to open on (the header's
+   * Themes menu, the assistant), taken once as it opens.
+   */
+  layoutThemeId: Id | null
+  /**
    * Slides waiting for the operator to say where they go.
    *
    * "Add as slide" used to drop them into whatever item happened to be
@@ -708,7 +713,7 @@ export interface AppActions {
 
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
-    | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
+    | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'layoutThemeId' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen' | 'unsavedWork'>>) => void
@@ -898,6 +903,7 @@ export const useStore = create<Store>()(
     editorThemeId: null,
     layoutOpen: false,
     layoutOutputId: null,
+    layoutThemeId: null,
     addSlideTo: null,
     assistantOpen: false,
     mediaModal: null,

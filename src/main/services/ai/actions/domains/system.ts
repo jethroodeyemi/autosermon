@@ -1003,13 +1003,16 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_layout_editor',
     domain: 'ui',
-    summary: 'Open the scripture and AI notes look editor (for a screen).',
+    summary: 'Open the scripture and AI notes look editor (on one look, or for a screen).',
     risk: 'read',
     runs: 'renderer',
     store: ['setOverlay'],
-    args: object({ outputId: opt(id('Screen')) }),
+    args: object({ layoutId: opt(id('Scripture or AI notes look')), outputId: opt(id('Screen')) }),
     async prepare(a, env) {
-      return { outputId: a.outputId ? (await R.output(env, a.outputId)).id : null }
+      return {
+        layoutId: a.layoutId ? (await R.layout(env, a.layoutId)).id : null,
+        outputId: a.outputId ? (await R.output(env, a.outputId)).id : null
+      }
     }
   },
   {

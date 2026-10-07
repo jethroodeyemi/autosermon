@@ -319,7 +319,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         st.openStageEditor((a.layoutId as string | null) ?? null, (a.outputId as string | null) ?? null)
         return done('Opened the stage layout editor')
       case 'open_layout_editor':
-        st.setOverlay({ layoutOpen: true, layoutOutputId: (a.outputId as string | null) ?? null })
+        st.setOverlay({ layoutOpen: true, layoutOutputId: (a.outputId as string | null) ?? null, layoutThemeId: (a.layoutId as string | null) ?? null })
         return done('Opened the scripture and notes look editor')
       case 'open_playlist':
         st.setScreen('service')
@@ -468,7 +468,7 @@ export function openAssistantTarget(target: AssistantTarget): void {
       st.openStageEditor(target.id, target.outputId ?? null)
       return
     case 'layout':
-      st.setOverlay({ layoutOpen: true, layoutOutputId: target.outputId ?? null })
+      st.setOverlay({ layoutOpen: true, layoutOutputId: target.outputId ?? null, layoutThemeId: target.id ?? null })
       return
     case 'playlist':
       st.setScreen('service')

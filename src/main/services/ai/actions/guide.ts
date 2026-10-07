@@ -34,11 +34,13 @@ export const THEME_GUIDE =
 
 export const BACKGROUND_GUIDE =
   'A background: a CSS colour ("#0b1d3a"), a CSS gradient ("linear-gradient(…)"), "none" (see-through: the media layer or black shows), ' +
-  'or {assetId, fit?, dim? (0–1 darkening)} for a picture or video from the media library.'
+  'or {assetId, fit?, dim? (0–1 darkening)} for a picture or video from the media library — only when the operator asks for a background. ' +
+  'A picture or video put on a slide is otherwise an image or video layer ({kind: image|video, assetId, position: "full", fit: "cover"} fills the slide).'
 
 export const SLIDE_GUIDE =
   'A slide: {text?, title?, group? ("Verse 1", "Chorus"), notes?, background?, layers?, transition? ({kind: none|fade|slide|zoom, duration ms}), textStyle? (style of the words when text is given)} — ' +
-  'or just a string of its words. Words alone make the app’s own text slide, which the item’s theme then styles; add layers for anything else.'
+  'or just a string of its words. Words alone make the app’s own text slide, which the item’s theme then styles; add layers for anything else. ' +
+  'A picture or video on a slide is an image or video layer; background takes one only when the operator says background.'
 
 export const SLIDE_ACTION_GUIDE =
   'Slide actions run when the slide goes live: {kind:"clear", target: all|slide|media|props|messages}; {kind:"media", assetId}; {kind:"prop", propId, show}; ' +

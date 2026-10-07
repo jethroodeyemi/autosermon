@@ -11,6 +11,7 @@ import { STAGE_OBJECT_KINDS, newStageObject } from '@shared/stage'
 import type { DisplayLayout, LayoutRegion, LayoutRegionKind, StageLayout, StageObject, StageObjectKind, Theme, ThemeTextSlot } from '@shared/types'
 import { coerceLayout, coerceStageLayout, coerceTheme } from '../../../formats'
 import { buildBackground, buildLayer, mergeStyle, placeRect } from '../build'
+import { paintedBox } from '@shared/box-fill'
 import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, bool, id, list, nullable, num, object, oneOf, opt, str, objectOrText } from '../schema'
@@ -164,7 +165,8 @@ const applyRegion = (layout: DisplayLayout, spec: Record<string, unknown>, path:
   const next: LayoutRegion = {
     ...current,
     rect: spec.rect !== undefined ? regionRect(spec.rect, current.rect, `${path}.rect`) : current.rect,
-    style: spec.style !== undefined ? mergeStyle(current.style, spec.style, `${path}.style`) : current.style,
+    // A look's box is painted as its colour says (paintedBox), so the opacity goes into the colour.
+    style: spec.style !== undefined ? paintedBox(mergeStyle(current.style, spec.style, `${path}.style`), isRecord(spec.style) ? spec.style : {}) : current.style,
     visible: typeof spec.visible === 'boolean' ? spec.visible : current.visible
   }
   const regions = layout.regions.slice()
@@ -214,7 +216,7 @@ const buildStageObject = (spec: unknown, existing: StageObject | null, path: str
   if (spec.rect !== undefined || spec.position !== undefined || spec.size !== undefined) {
     next.rect = placeRect({ rect: spec.rect, position: spec.position, size: spec.size, margin: spec.margin }, 'text', base.rect)
   }
-  if (spec.style !== undefined) next.style = mergeStyle(base.style ?? stageTextStyle(), spec.style, `${path}.style`)
+  if (spec.style !== undefined) next.style = paintedBox(mergeStyle(base.style ?? stageTextStyle(), spec.style, `${path}.style`), isRecord(spec.style) ? spec.style : {})
   for (const key of ['text', 'outputId', 'caption', 'visible', 'rotation', 'opacity', 'border', 'boxShadow', 'radius', 'showWhen', 'clock', 'timer', 'flash'] as const) {
     if (spec[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = spec[key]
   }
@@ -400,7 +402,7 @@ export const lookActions: ActionSpec[] = [
         layout = applyRegion(layout, spec, `regions[${i}]`)
       })
       const saved = await saveLayout(env, layout, null)
-      return { summary: `Made the ${saved.target} look ${q(saved.name)}`, data: { layoutId: saved.id }, link: link('Open', { kind: 'layout' }) }
+      return { summary: `Made the ${saved.target} look ${q(saved.name)}`, data: { layoutId: saved.id }, link: link('Open', { kind: 'layout', id: saved.id }) }
     }
   },
   {
@@ -431,7 +433,7 @@ export const lookActions: ActionSpec[] = [
       const before = await R.layout(env, a.layoutId)
       const next = layoutAfter(a, env, before)
       const saved = await saveLayout(env, next, before)
-      return { summary: `Updated the look ${q(saved.name)}`, data: { layoutId: saved.id }, link: link('Open', { kind: 'layout' }) }
+      return { summary: `Updated the look ${q(saved.name)}`, data: { layoutId: saved.id }, link: link('Open', { kind: 'layout', id: saved.id }) }
     }
   },
   {

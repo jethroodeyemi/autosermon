@@ -17,6 +17,10 @@ import type { ServiceItem, Slide } from '../../src/shared/types'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import { goTo, invoke, launch, type Harness } from './helpers'
 
+/** The picture PowerPoint drew for a slide: its image layer. */
+const pictureOf = (slide: { layers: Array<{ kind: string }> }): string =>
+  (slide.layers.find((l) => l.kind === 'image') as { assetId?: string } | undefined)?.assetId ?? ''
+
 const DECK = join(__dirname, 'fixtures', 'faith-sermon.pptx')
 
 const hasPowerPoint = (): boolean => {
@@ -118,8 +122,11 @@ test.describe('with PowerPoint', () => {
     expect(shownSlides(item)).toHaveLength(4)
     for (const slide of item.slides) {
       expect(slide.kind).toBe('image')
-      expect(slide.background.type).toBe('image')
-      expect(slide.background.assetId).toBeTruthy()
+      // The drawn slide is a picture layer filling the slide, not its background.
+      expect(slide.background.type).toBe('solid')
+      expect(slide.layers).toHaveLength(1)
+      expect(slide.layers[0]).toMatchObject({ kind: 'image', rect: { x: 0, y: 0, w: 1920, h: 1080 } })
+      expect(pictureOf(slide)).toBeTruthy()
     }
     expect(item.slides[3]!.notes).toContain('believe that ye receive them')
 
@@ -131,7 +138,7 @@ test.describe('with PowerPoint', () => {
     const snapshot = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
     expect(snapshot.mediaFolders.map((f) => f.name)).not.toContain('PowerPoint')
     expect(snapshot.mediaFolders.map((f) => f.name)).not.toContain('faith-sermon')
-    const ids = item.slides.map((s) => s.background.assetId!)
+    const ids = item.slides.map(pictureOf)
     const kept = ids.map((id) => snapshot.media.find((a) => a.id === id))
     expect(kept.every((a) => a?.internal === true), 'a slide picture is not kept as the slide’s own').toBe(true)
     expect(kept[0]).toMatchObject({ width: 1920, height: 1080 })
@@ -173,17 +180,17 @@ test.describe('with PowerPoint', () => {
     const { page } = h
     const snapshot = await invoke<LibrarySnapshot>(page, 'library:snapshot')
     const item = snapshot.items.find((i) => i.name === 'faith-sermon')!
-    const picture = snapshot.media.find((a) => a.id === item.slides[0]!.background.assetId)!
+    const picture = snapshot.media.find((a) => a.id === pictureOf(item.slides[0]!))!
     const url = `asset://media/${encodeURIComponent(picture.file)}`
 
-    /** Whether a page paints an element with this picture as its background, and the picture loads there. */
+    /** Whether a page paints this picture, as a picture or an element's background, and it loads there. */
     const paints = (target: typeof page, scope: string) =>
       target.evaluate(
         async ([sel, want]) => {
           const root = document.querySelector(sel)
           if (!root) return 'no root'
-          const hit = [root, ...Array.from(root.querySelectorAll('*'))].find((el) =>
-            getComputedStyle(el).backgroundImage.includes(want)
+          const hit = [root, ...Array.from(root.querySelectorAll('*'))].find(
+            (el) => getComputedStyle(el).backgroundImage.includes(want) || (el instanceof HTMLImageElement && el.src.includes(want))
           )
           if (!hit) return 'not painted'
           const loaded = await new Promise<number>((resolve) => {
@@ -233,7 +240,7 @@ test.describe('with PowerPoint', () => {
     const { page } = h
     const snapshot = await invoke<LibrarySnapshot>(page, 'library:snapshot')
     const item = snapshot.items.find((i) => i.name === 'faith-sermon')!
-    const files = item.slides.map((s) => snapshot.media.find((a) => a.id === s.background.assetId)!.file)
+    const files = item.slides.map((s) => snapshot.media.find((a) => a.id === pictureOf(s))!.file)
     const info = await invoke<{ paths: { media: string } }>(page, 'app:info')
     const onDisk = (): boolean[] => files.map((f) => existsSync(join(info.paths.media, f)))
     expect(onDisk().every(Boolean)).toBe(true)
@@ -246,6 +253,6 @@ test.describe('with PowerPoint', () => {
     await invoke(page, 'library:purgeDeleted', item.id)
     await expect.poll(() => onDisk().some(Boolean), { timeout: 10_000 }).toBe(false)
     const after = await invoke<LibrarySnapshot>(page, 'library:snapshot')
-    expect(after.media.filter((a) => item.slides.some((s) => s.background.assetId === a.id))).toEqual([])
+    expect(after.media.filter((a) => item.slides.some((s) => pictureOf(s) === a.id))).toEqual([])
   })
 })

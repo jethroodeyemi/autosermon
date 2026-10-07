@@ -327,7 +327,14 @@ describe('slides and layers', () => {
     await exercise('add_media_slides', { itemId, assetIds: [picture] })
     const withMedia = await item(itemId)
     expect(withMedia.slides).toHaveLength(5)
-    expect(withMedia.slides[4].background).toMatchObject({ assetId: picture })
+    // A picture put on a slide is a layer filling it; the background only when asked for.
+    expect(withMedia.slides[4].background.type).toBe('none')
+    expect(withMedia.slides[4].layers).toEqual([expect.objectContaining({ kind: 'image', assetId: picture, rect: { x: 0, y: 0, w: 1920, h: 1080 } })])
+    await exercise('add_media_slides', { itemId, assetIds: [picture], background: true })
+    const asBackground = (await item(itemId)).slides[5]
+    expect(asBackground.background).toMatchObject({ assetId: picture })
+    expect(asBackground.layers).toEqual([])
+    await exercise('delete_slides', { itemId, slides: [5] })
 
     const reworded = await exercise('update_slide', { itemId, slide: 0, text: 'First, reworded', notes: 'Read slowly.' })
     expect(reworded.card).toMatch(/Replace the words of “Ex slides” slide 1: “First” → “First, reworded”/)
@@ -491,6 +498,14 @@ describe('scripture and AI notes looks', () => {
     const region = await exercise('update_layout_region', { layoutId, kind: 'scripture', rect: { y: 65, h: 25 } })
     expect(region.card).toMatch(/y 60 → 65/)
     expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.rect).toEqual({ x: 10, y: 65, w: 80, h: 25 })
+
+    // A look paints its box colour as written, so the opacity goes into the colour, as its editor puts it (7 Oct).
+    await exercise('update_layout_region', { layoutId, kind: 'scripture', style: { boxBackground: '#102030', boxOpacity: 40 } })
+    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.style).toMatchObject({ boxBackground: 'rgba(16,32,48,0.4)', boxOpacity: 40 })
+    await exercise('update_layout_region', { layoutId, kind: 'scripture', style: { boxOpacity: 75 } })
+    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.style).toMatchObject({ boxBackground: 'rgba(16,32,48,0.75)', boxOpacity: 75 })
+    await exercise('update_layout_region', { layoutId, kind: 'scripture', style: { boxBackground: 'rgba(0,0,0,0.5)' } })
+    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.style).toMatchObject({ boxBackground: 'rgba(0,0,0,0.5)', boxOpacity: 50 })
 
     const copy = await exercise('duplicate_layout', { layoutId, name: 'Ex look copy' })
     expect(await look(copy.result.layoutId as string)).toMatchObject({ name: 'Ex look copy', target: 'scripture' })

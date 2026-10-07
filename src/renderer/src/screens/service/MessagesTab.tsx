@@ -51,6 +51,7 @@ export const MessagesTab: React.FC = () => {
   const deleteMessage = useStore((st) => st.deleteMessage)
   const clearMessages = useStore((st) => st.clearMessages)
   const messageThemes = useStore((st) => st.messageThemes)
+  const openOverlayEditor = useStore((st) => st.openOverlayEditor)
   const { push } = useToast()
   const { menu, openAt } = useMenu()
 
@@ -103,6 +104,11 @@ export const MessagesTab: React.FC = () => {
   const menuFor = (message: Message): MenuItemSpec[] => [
     { label: up.has(message.id) ? 'Hide' : 'Show', onSelect: () => void toggle(message) },
     { label: 'Edit', onSelect: () => setSelectedId(message.id) },
+    (() => {
+      // Straight into the editor of the theme this message wears.
+      const theme = messageThemes.find((t) => t.id === message.themeId)
+      return { label: 'Edit theme', disabled: !theme, onSelect: () => theme && openOverlayEditor('messageTheme', theme.id) }
+    })(),
     {
       label: 'Duplicate',
       onSelect: () =>

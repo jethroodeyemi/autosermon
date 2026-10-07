@@ -459,6 +459,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '- A running order is a playlist (create_playlist). A schedule is the order of service with times, run by the Timer (create_schedule).',
       '- A screen’s look is its slide theme together with its scripture and AI notes looks: for "use the lower third look" give update_output look: "Lower third", which sets all three of that name at once.',
       '- A livestream’s green is its keying green, #00b140 (what the video mixer keys out), not CSS green.',
+      '- A picture or video put on a slide is an image or video layer (add_layer, a slide’s layers, add_media_slides), placed and sized like any layer; it goes in the slide’s background only when the operator says background.',
       '- A prop sits over the slides until taken down; a message is words over everything for a while; a stage layout is what a stage screen shows.',
       '- Auto live: autoLive.on below is the switch (set_auto_live); autoLive.kinds is what goes up by itself while it is on, kept whether the switch is on or off. "Auto live for verses" (or for notes, or songs) means the kinds: change them with set_auto_live_kinds even while the switch is off.',
       '- Never make up words the operator will show — lyrics, scripture, quotes. Read them from the library or the Bible (read item, verses), or ask for them.',
