@@ -7,8 +7,9 @@
  * and that picture is the slide. Where it is not, the importer builds editable
  * slides from the file instead (see `pptx.ts`).
  *
- * Driven over COM from PowerShell, with the file opened read-only and no
- * window, so the operator sees nothing and the file is never written. If the
+ * On Windows, driven over COM from PowerShell, with the file opened read-only
+ * and no window, so the operator sees nothing and the file is never written.
+ * On a Mac, over AppleScript (pptx-mac.ts). If the
  * import started PowerPoint it closes it again; one the operator already had
  * open is left exactly as it was.
  */
@@ -16,6 +17,7 @@ import { spawn, execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { log } from '../../log'
+import { renderWithPowerPointMac } from './pptx-mac'
 
 /*
  * Paths arrive through the environment rather than the command line, so a
@@ -63,6 +65,11 @@ export interface OfficeRender {
   hidden: boolean[]
 }
 
+/** PowerPoint is there but could not draw the slides: why, for the operator. */
+export interface OfficeProblem {
+  problem: string
+}
+
 /** Whether PowerPoint is running now, so an import that started it can close it. */
 const powerPointRunning = (): Promise<boolean> =>
   new Promise((resolve) => {
@@ -86,10 +93,17 @@ export const renderWithPowerPoint = async (
   width: number,
   onSlide?: (done: number, total: number) => void,
   copyTo?: string
-): Promise<OfficeRender | null> => {
-  if (process.platform !== 'win32') return null
+): Promise<OfficeRender | OfficeProblem | null> => {
   // What a church PC without Office does, on one that has it: the suite drives both.
   if (process.env.AUTOSERMON_NO_POWERPOINT === '1') return null
+  if (process.platform === 'darwin') {
+    // An old .ppt is read through a .pptx copy, which only the Windows route makes.
+    if (copyTo) return null
+    const drawn = await renderWithPowerPointMac(file, outDir, width, onSlide)
+    if (drawn && 'problem' in drawn) log.info(`pptx: drawing with PowerPoint did not work (${drawn.problem}); building the slides instead`)
+    return drawn
+  }
+  if (process.platform !== 'win32') return null
   const wasRunning = await powerPointRunning()
 
   return new Promise((resolve) => {

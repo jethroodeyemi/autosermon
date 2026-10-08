@@ -107,6 +107,7 @@ mac:
     NSMicrophoneUsageDescription: AutoSermon listens to the service so it can transcribe the sermon and detect scripture references.
     NSCameraUsageDescription: AutoSermon records video of your service when you start the recorder.
     NSLocalNetworkUsageDescription: AutoSermon serves the audience display and remote control to other devices on your network.
+    NSAppleEventsUsageDescription: AutoSermon asks PowerPoint to draw your slides when you import a presentation.
 
 dmg:
   artifactName: ${productName}-${version}-${arch}.${ext}
