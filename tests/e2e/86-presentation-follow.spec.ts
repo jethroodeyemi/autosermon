@@ -135,7 +135,7 @@ test('a verse its slide carries stays the slide, even with Auto live on', async 
   await h.page.waitForTimeout(1_500)
   expect((await program()).content?.type, 'the verse went up over the slide that carries it').toBe('slide')
   expect(await shownSlide()).toBe(0)
-  await autoLive(false)
+  // Left on: turned off while the service runs, the deck is held too (spec 153), and the tests after this follow it.
 })
 
 test('preaching what the next slide says moves the deck there', async () => {
