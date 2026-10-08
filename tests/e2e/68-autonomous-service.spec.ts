@@ -286,22 +286,23 @@ test('hands the service over from the order of service alone', async () => {
   expect(started.segmentIndex).toBe(-1)
 })
 
-test('holds the microphone and Auto live on while it runs', async () => {
+test('Auto live switches off and back on while it runs', async () => {
   /*
-   * A service running itself with the microphone off, or scripture held back,
-   * looks exactly like the app being broken: the detector goes on finding
-   * verses and the screens go on showing nothing. The only control that
-   * releases them is the one that stops the service running itself.
+   * It was held on while a service ran, as the microphone is, until an
+   * operator needed the screens back without stopping the service (8 Oct).
+   * It is theirs to switch now; spec 153 has what it holds back while off.
+   * Left on here, for the songs that follow.
    */
-  const locked = await h.page.evaluate(() => {
+  const switched = await h.page.evaluate(() => {
     const store = (window as unknown as {
       __STORE__: { getState: () => { autoLive: boolean; setAutoLive: (v: boolean) => void } }
     }).__STORE__
-    store.getState().setAutoLive(true)
     store.getState().setAutoLive(false)
-    return store.getState().autoLive
+    const off = store.getState().autoLive
+    store.getState().setAutoLive(true)
+    return [off, store.getState().autoLive]
   })
-  expect(locked, 'Auto live could be switched off mid-service').toBe(true)
+  expect(switched, 'Auto live could not be switched mid-service').toEqual([false, true])
 })
 
 test('follows the choir through praise and worship', async () => {

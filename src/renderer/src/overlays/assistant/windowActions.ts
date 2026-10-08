@@ -395,7 +395,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'set_auto_live': {
         const on = a.on === true
         st.setAutoLive(on)
-        if (useStore.getState().autoLive !== on) return fail('Auto live stays on while the app is running the service; stop the service first.')
+        if (!on && st.director?.enabled) return done('Auto live is off: the service is still followed, and nothing goes up by itself')
         return done(`Auto live is ${on ? 'on' : 'off'}`)
       }
       case 'new_transcript':

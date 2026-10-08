@@ -783,6 +783,8 @@ export interface ApiSchema {
   /** Hands the service over to the app; throws when no order of service is loaded. */
   'director:start': () => Promise<import('./types').DirectorState>
   'director:stop': () => Promise<import('./types').DirectorState>
+  /** The Auto live switch: off, a running service puts nothing up and takes nothing down by itself. */
+  'director:autoLive': (on: boolean) => Promise<void>
   /** Chooses the order of service and the playlist to run. */
   'director:use': (
     scheduleId: string | null,
@@ -1009,7 +1011,7 @@ export const API_KEYS: ApiKey[] = [
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',
   'program:looks', 'program:applyLook', 'program:saveLook', 'program:newLook', 'program:removeLook',
-  'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment', 'director:resume',
+  'director:state', 'director:start', 'director:stop', 'director:autoLive', 'director:use', 'director:goToSegment', 'director:resume',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist', 'timer:scheduleFromPeer',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',

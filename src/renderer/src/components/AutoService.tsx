@@ -10,9 +10,11 @@
  * scripture held back is not a thing anybody wants.
  *
  * So: one button. It starts listening, turns Auto live on, and takes the
- * service — and holds both of those on for as long as it is running, because
- * switching either off mid-service leaves the app looking like it is working
- * while doing nothing.
+ * service. Listening is held on while it runs. Auto live was too, and an
+ * operator could not take the screens back without stopping the service
+ * (8 Oct): it is free now, in the Detected panel and in this menu, and the
+ * button turns amber while it is off, so a service followed with nothing going
+ * up never looks like one being put up.
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import type { DirectorState } from '@shared/types'
@@ -28,6 +30,7 @@ export const AutoService: React.FC = () => {
    * run a service the Timer was no longer showing.
    */
   const loadedSchedule = useStore((s) => s.schedule)
+  const autoLive = useStore((s) => s.autoLive)
   const setAutoLive = useStore((s) => s.setAutoLive)
   const { push } = useToast()
   const { menu, openBelow } = useMenu()
@@ -86,7 +89,7 @@ export const AutoService: React.FC = () => {
       openBelow(target, itemsFor(fresh), 260)
     },
     // `itemsFor` is rebuilt from the state passed in, so it does not belong here.
-    [openBelow, state] // eslint-disable-line react-hooks/exhaustive-deps
+    [openBelow, state, autoLive] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
   const running = state?.enabled === true
@@ -140,10 +143,9 @@ export const AutoService: React.FC = () => {
   /**
    * Undoes everything Start turned on, not only the director.
    *
-   * Start holds transcription and Auto live on for as long as the service
-   * runs, by the file's own design (see the top of this file) — so a Stop
-   * that left them running had the mic still open and the Auto live switch
-   * still lit with nothing actually following the service, which looks
+   * Start turns transcription and Auto live on (see the top of this file) —
+   * so a Stop that left them running had the mic still open and the Auto live
+   * switch still lit with nothing actually following the service, which looks
    * exactly like the app still working.
    */
   const stop = useCallback(async (): Promise<void> => {
@@ -219,6 +221,8 @@ export const AutoService: React.FC = () => {
     const elsewhere = loadedSchedule && at.scheduleId && loadedSchedule.id !== at.scheduleId
     return [
       { label: 'Stop running the service', onSelect: () => void stop() },
+      // The service is still followed with it off; only what goes up by itself stops.
+      { label: 'Auto live', checked: autoLive, onSelect: () => setAutoLive(!autoLive) },
       /*
        * A service moved by hand stays there, so the menu says so and offers the
        * way back — otherwise an operator who moved it once at 10:40 would find
@@ -279,6 +283,11 @@ export const AutoService: React.FC = () => {
   }
 
   const label = running ? (state?.segmentName ?? 'Listening…') : 'Auto'
+  /*
+   * Running with Auto live off: followed, with nothing going up by itself.
+   * Amber and still, so it never reads as the app putting the service up.
+   */
+  const handsOff = running && !autoLive
 
   return (
     <>
@@ -286,13 +295,16 @@ export const AutoService: React.FC = () => {
         type="button"
         className="no-drag"
         data-tour="auto"
+        data-auto-live={running ? String(autoLive) : undefined}
         disabled={busy}
         title={
-          running
-            ? `Running ${name ?? 'the service'}`
-            : name
-              ? `Run ${name} automatically`
-              : 'Load an order of service in Timer first'
+          handsOff
+            ? `Running ${name ?? 'the service'} · Auto live off: nothing goes up by itself`
+            : running
+              ? `Running ${name ?? 'the service'}`
+              : name
+                ? `Run ${name} automatically`
+                : 'Load an order of service in Timer first'
         }
         onClick={(e) => void open(e.currentTarget)}
         style={{
@@ -302,16 +314,16 @@ export const AutoService: React.FC = () => {
           alignItems: 'center',
           gap: 8,
           padding: '0 12px',
-          border: `1px solid ${running ? 'rgba(74,222,128,.4)' : 'var(--border-strong)'}`,
+          border: `1px solid ${handsOff ? 'rgba(251,191,36,.45)' : running ? 'rgba(74,222,128,.4)' : 'var(--border-strong)'}`,
           borderRadius: 6,
-          background: running ? 'rgba(74,222,128,.1)' : 'transparent',
+          background: handsOff ? 'rgba(251,191,36,.1)' : running ? 'rgba(74,222,128,.1)' : 'transparent',
           color: running ? 'var(--fg)' : 'var(--fg-muted)',
           fontSize: 13,
           fontWeight: 500,
           cursor: 'pointer'
         }}
       >
-        <Dot color={running ? '#4ade80' : 'var(--fg-ghost)'} pulse={running} size={7} />
+        <Dot color={handsOff ? '#fbbf24' : running ? '#4ade80' : 'var(--fg-ghost)'} pulse={running && !handsOff} size={7} />
         <span className="truncate">{label}</span>
       </button>
       {menu}

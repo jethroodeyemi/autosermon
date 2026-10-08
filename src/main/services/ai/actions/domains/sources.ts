@@ -464,9 +464,10 @@ export const sourceActions: ActionSpec[] = [
   {
     name: 'set_auto_live',
     domain: 'transcription',
-    summary: 'Turn the Auto live switch on or off, for everything. To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds.',
+    summary: 'Turn the Auto live switch on or off, for everything, a running service included (off, it is still followed and nothing goes up or comes down by itself). To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds.',
     risk: 'live',
     runs: 'renderer',
+    ipc: ['director:autoLive'],
     store: ['setAutoLive'],
     args: object({ on: bool('true turns it on.') })
   },

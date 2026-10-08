@@ -1020,6 +1020,8 @@ export const useStore = create<Store>()(
         })
         // A change heard while the snapshot was on its way may be newer than it.
         if (libraryChangesHeard !== heardBefore) void get().refreshLibrary()
+        // The director holds songs by the switch as this window shows it, a reloaded window included.
+        void api()['director:autoLive'](get().autoLive).catch(() => undefined)
         await get().loadChapter(get().bibleRef)
         void api()['stream:state']()
           .then((stream) => set({ stream }))
@@ -2013,17 +2015,16 @@ export const useStore = create<Store>()(
 
     setDetFilter: (detFilter) => set({ detFilter }),
     /*
-     * Auto live is held on while the app is running the service.
+     * Auto live, on or off, whether or not the app is running the service.
      *
-     * A service running itself with scripture held back is not a thing anybody
-     * wants: the detector would go on finding verses and the screens would go
-     * on showing nothing, which looks exactly like the app being broken. The
-     * one control that turns it off is the one that stops the service running
-     * itself.
+     * It was held on while a service ran, so the only way to take the screens
+     * back was to stop the service (8 Oct). Off, the service is still followed
+     * but nothing goes up by itself: verses and notes are held here, and the
+     * director, told of it, holds songs and the followed presentation.
      */
     setAutoLive: (autoLive) => {
-      if (!autoLive && get().director?.enabled) return
       set({ autoLive })
+      void api()['director:autoLive'](autoLive).catch(() => undefined)
     },
     starDetection: (id) =>
       set((st) => ({

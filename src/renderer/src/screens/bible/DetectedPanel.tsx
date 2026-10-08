@@ -74,6 +74,9 @@ export const DetectedPanel: React.FC = () => {
   const setDetFilter = useStore((st) => st.setDetFilter)
   const autoLive = useStore((st) => st.autoLive)
   const autoRunning = useStore((st) => st.director?.enabled === true)
+  const autoLiveTitle = autoRunning
+    ? 'Put songs, verses and notes up automatically as the service runs'
+    : 'Send detected verses live automatically'
   const setAutoLive = useStore((st) => st.setAutoLive)
   const settings = useStore((st) => st.settings)
   const patchSettings = useStore((st) => st.patchSettings)
@@ -350,30 +353,14 @@ export const DetectedPanel: React.FC = () => {
       <div className={s.detToggles}>
         <div className={s.togRow}>
           {/*
-            Held on while the app is running the service.
-            Scripture held back there means the detector goes on finding verses
-            and the screens go on showing nothing, which looks exactly like the
-            app being broken.
+            Free while the app is running the service too (8 Oct): off, the
+            service is still followed and nothing goes up by itself.
           */}
-          <Toggle
-            checked={autoLive}
-            onChange={setAutoLive}
-            disabled={autoRunning}
-            title={
-              autoRunning
-                ? 'Controlled by Auto'
-                : 'Send detected verses live automatically'
-            }
-          />
+          <Toggle checked={autoLive} onChange={setAutoLive} title={autoLiveTitle} />
           <button
             type="button"
             className={s.togLabel}
-            title={
-              autoRunning
-                ? 'Controlled by Auto'
-                : 'Send detected verses live automatically'
-            }
-            disabled={autoRunning}
+            title={autoLiveTitle}
             onClick={() => setAutoLive(!autoLive)}
           >
             Auto live

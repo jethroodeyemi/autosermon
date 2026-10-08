@@ -210,7 +210,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `delete_transcript` | destructive | main | Delete a transcript from history. | `transcribe:deleteSession` |
 | `accept_request` | live | main | Carry out a request from the room that the app only offered. | `transcribe:requestAccept` |
 | `undo_request` | live | main | Put back what a request from the room changed, while it can still be undone. | `transcribe:requestUndo` |
-| `set_auto_live` | live | renderer | Turn the Auto live switch on or off, for everything. To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds. | store.setAutoLive |
+| `set_auto_live` | live | renderer | Turn the Auto live switch on or off, for everything, a running service included (off, it is still followed and nothing goes up or comes down by itself). To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds. | `director:autoLive`, store.setAutoLive |
 | `set_auto_live_kinds` | change | main | Choose what Auto live may put on the screens by itself: songs, verses, points, applications, quotes, summaries. | `settings:patch` |
 
 ### recorder — Recording
@@ -622,6 +622,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `director:state` | read `director` |  |
 | `director:start` | `start_service` |  |
 | `director:stop` | `stop_service` |  |
+| `director:autoLive` | `set_auto_live` |  |
 | `director:use` | `start_service`, `choose_service` |  |
 | `director:goToSegment` | `go_to_segment` |  |
 | `director:resume` | `resume_service` |  |

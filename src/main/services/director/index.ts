@@ -159,6 +159,15 @@ let left: (SongPosition & { at: number; settled: boolean }) | null = null
  * `takeOperatorSong`.
  */
 let knownUp: string | null = null
+/**
+ * The Auto live switch, which the window owns and reports (director:autoLive).
+ *
+ * It was held on while a service ran; an operator could not take the screens
+ * back without stopping the service (8 Oct). Off, the service is still
+ * followed — its parts, its timer, the place in a song — but nothing here puts
+ * a slide up or takes one down; verses and notes the window holds itself.
+ */
+let autoLiveOn = true
 /** The place in the song is gone, and with it the slide just left. */
 const forgetPlace = (): void => {
   position = null
@@ -677,6 +686,7 @@ const reload = async (): Promise<void> => {
  * no screen is showing.
  */
 const songsGoLive = (): boolean => {
+  if (!autoLiveOn) return false
   const own = sessions[tracker.state.index]?.autoLive
   return (own ?? ctxRef?.settings().bible.general.autoLiveKinds ?? ['song']).includes('song')
 }
@@ -777,7 +787,7 @@ const deckFor = (index: number): DeckFollower | null => {
  * keeps the screens while it is held, and a refusal changes nothing here.
  */
 const showDeckSlide = (to: number, why: string): void => {
-  if (!deck) return
+  if (!deck || !autoLiveOn) return
   const item = items.get(deck.itemId)
   const slide = item?.slides[to]
   if (!item || !slide) return
@@ -956,7 +966,8 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
    * part of the service it is, and a song still being sung when only the
    * clock moved stays up with its place: see `songAtEntry`.
    */
-  if (song === 'clear') ctx().services.program?.clearSlide()
+  // With Auto live off, what is up is the operator's to take down.
+  if (song === 'clear' && autoLiveOn) ctx().services.program?.clearSlide()
 
   /*
    * The item's presentation, followed from here. Its first slide goes up only
@@ -1734,7 +1745,7 @@ const onLine = (line: TranscriptLine): void => {
     SINGING_MEMORY_MS
   )
   if (position && !stillSinging && at - lastSongAt > SONG_IDLE_MS) {
-    ctx().services.program?.clearSlide()
+    if (autoLiveOn) ctx().services.program?.clearSlide()
     forgetPlace()
     publish()
   }
@@ -1886,6 +1897,8 @@ const start = async (): Promise<void> => {
     throw new Error('There is no order of service loaded. Import one, or build a schedule first.')
   }
   enabled = true
+  // Starting a service turns Auto live on (the header's Start, the assistant's start_service).
+  autoLiveOn = true
   if (ticker) clearInterval(ticker)
   ticker = null
   startedWallAt = Date.now()
@@ -1998,6 +2011,10 @@ const mod: ServiceModule = {
     context.handle('director:stop', async () => {
       stop()
       return state()
+    })
+
+    context.handle('director:autoLive', async (on: boolean) => {
+      autoLiveOn = on !== false
     })
 
     context.handle('director:use', async (schedule: Id | null, playlist: Id | null) => {
