@@ -39,7 +39,8 @@ jobs:
       # display with a window manager, speakers and a microphone, a keyring.
       - name: A desktop for Linux
         if: inputs.os == 'linux'
-        run: sudo apt-get install -y -qq xvfb openbox pulseaudio gnome-keyring dbus-x11 > /dev/null
+        # The runner's package index can be behind the mirror (404s on 8 Oct), so it is read again first.
+        run: sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq xvfb openbox pulseaudio gnome-keyring dbus-x11 > /dev/null
       # The web display and phone pages are checked in a plain browser too.
       - run: npx playwright install ${{ inputs.os == 'linux' && '--with-deps' || '' }} chromium
       - name: The suite

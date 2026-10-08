@@ -191,6 +191,8 @@ jobs:
         run: |
           app=$(ls "$PWD/release/$VERSION/"*.AppImage)
           chmod +x "$app"
+          # The runner's package index can be behind the mirror (404s), so it is read again first.
+          sudo apt-get update -qq >/dev/null
           sudo apt-get install -y -qq libfuse2t64 >/dev/null
           # A desktop Ubuntu 24.04 keeps programs from making user namespaces; the runner may not by itself.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
