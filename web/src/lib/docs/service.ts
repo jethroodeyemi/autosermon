@@ -452,8 +452,9 @@ export const SERVICE: DocGroup = {
           h: 'PowerPoint',
           p: '+ Add content → PowerPoint… imports .pptx, .ppsx, .ppt and .pps files into the folder you choose. Hidden slides are left out. Each slide’s words and speaker notes go into its notes, which Auto uses to follow the deck as it is preached.',
           list: [
-            'On Windows with PowerPoint installed, each slide is a picture of the slide exactly as it looks in PowerPoint.',
-            'Without PowerPoint, and on Mac and Linux, slides are built with editable text boxes and pictures. Fonts, effects and SmartArt can differ, so check the deck before the service.',
+            'With PowerPoint installed, on Windows or a Mac, each slide is a picture of the slide exactly as it looks in PowerPoint.',
+            'On a Mac, the first import asks to let AutoSermon control PowerPoint: choose Allow. If it was refused, turn on Microsoft PowerPoint under AutoSermon in System Settings → Privacy & Security → Automation.',
+            'Without PowerPoint, and on Linux, slides are built with editable text boxes and pictures. Fonts, effects and SmartArt can differ, so check the deck before the service.',
             'Old .ppt and .pps files need PowerPoint on Windows. Anywhere else, save them as .pptx first.'
           ]
         },

@@ -16,9 +16,13 @@
  * own readers (src/main/services/bible/import.ts) on 30 Sep 2026: eBible's WEB
  * as USFM (31,095 verses) and as its VPL text file (30,657), the BSB's bsb.txt
  * (31,086), open-bibles' .osis.xml files (KJV 31,102), and scrollmapper's JSON
- * and CSV (ASV 30,682). USFX, USX and Zefania files read nothing, and a SWORD
- * module exported with mod2vpl carries its OSIS markup into every verse
- * (mod2osis refuses to run), which is why those are listed as not importing.
+ * and CSV (ASV 30,682). USFX and USX files read nothing, and a SWORD module
+ * exported with mod2vpl carries its OSIS markup into every verse (mod2osis
+ * refuses to run), which is why those are listed as not importing. Zefania
+ * files do import since 1.0.5: open-bibles' eng-asv.zefania.xml read 31,102
+ * verses on 8 Oct 2026. eBible's _vpl.zip still does not as a whole (the
+ * .xml beside its .txt cannot be read, and one unreadable file stops the
+ * import), so its .txt is named on its own.
  */
 
 export interface OfficialTranslation {
@@ -72,7 +76,7 @@ export const BIBLE_SOURCES: readonly BibleSource[] = [
     href: 'https://github.com/seven1m/open-bibles',
     site: 'github.com/seven1m/open-bibles',
     about: 'Public-domain Bibles in over 20 languages.',
-    download: 'The files ending .osis.xml. The USFX and Zefania files there do not import.',
+    download: 'The files ending .osis.xml or .zefania.xml. The USFX files there do not import.',
     licence: 'Listed for each file in the README.'
   },
   {
@@ -95,7 +99,8 @@ export interface ImportFormat {
 /** Import files: IMPORT_FILTERS in the desktop's bible/store.ts. */
 export const IMPORT_FORMATS: readonly ImportFormat[] = [
   { name: 'USFM', extensions: ['usfm', 'sfm'], note: 'Select every book file together' },
-  { name: 'OSIS XML', extensions: ['xml', 'osis'] },
+  { name: 'OSIS, Zefania and OpenSong XML', extensions: ['xml', 'xmm', 'osis'] },
+  { name: 'Zip', extensions: ['zip'], note: 'Holding any of these' },
   { name: 'JSON', extensions: ['json'], note: 'By book, chapter and verse' },
   { name: 'CSV', extensions: ['csv'], note: 'Book, Chapter, Verse and Text columns' },
   { name: 'Text', extensions: ['txt', 'tsv', 'vpl'], note: 'One verse per line' },

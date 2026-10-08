@@ -75,7 +75,7 @@ export const DetectedPanel: React.FC = () => {
   const autoLive = useStore((st) => st.autoLive)
   const autoRunning = useStore((st) => st.director?.enabled === true)
   const autoLiveTitle = autoRunning
-    ? 'Put songs, verses and notes up automatically as the service runs'
+    ? 'Put songs, verses and notes up automatically'
     : 'Send detected verses live automatically'
   const setAutoLive = useStore((st) => st.setAutoLive)
   const settings = useStore((st) => st.settings)
@@ -578,7 +578,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
         in the old one (8 Oct).
       */}
       {d.verses[0]?.translation && (
-        <span className={s.detVersion} title="The version of these words" data-det-version="">
+        <span className={s.detVersion} title="Bible version" data-det-version="">
           {d.verses[0].translation}
         </span>
       )}
@@ -593,7 +593,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
       )}
       {d.wentLive && <span className={s.detSent} title="Sent to the output in this session">sent</span>}
       {d.chapterOpening && !d.wentLive && (
-        <span className={s.detHeld} title="Only the chapter was heard: its first verse, not sent live automatically">
+        <span className={s.detHeld} title="Only the chapter was heard: send it yourself">
           {HELD_BACK}
         </span>
       )}

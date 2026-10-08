@@ -1080,7 +1080,7 @@ export const TimerScreen: React.FC = () => {
                 {timer.hidden ? 'Show on display' : 'Hide from display'}
               </button>
             </div>
-            {draft && <div className={css.pendingHint}>Press Reset to use the new time.</div>}
+            {draft && <div className={css.pendingHint}>Press Reset to use the new time</div>}
           </div>
 
           <div className={css.clockPane} style={{ background: paneBg }}>

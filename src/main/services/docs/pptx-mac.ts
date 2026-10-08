@@ -93,6 +93,15 @@ function run(argv) {
   return 'PAGES ' + n
 }`
 
+/**
+ * Why PowerPoint could not draw the slides: `detail` for the log, and `fix`,
+ * when there is one, for the operator: the setting that lets it.
+ */
+export interface MacProblem {
+  detail: string
+  fix?: string
+}
+
 /** What a script printed, or why it failed; `onLine` hears its log as it comes. */
 const osascript = (
   args: string[],
@@ -133,16 +142,16 @@ export const rasterizePdf = async (
   outDir: string,
   width: number,
   onPage?: (page: number) => void
-): Promise<{ images: string[] } | { problem: string }> => {
+): Promise<{ images: string[] } | MacProblem> => {
   const ran = await osascript(['-l', 'JavaScript', '-e', RASTERIZE_SCRIPT, pdf, outDir, String(width)], 600_000, (line) => {
     const page = /^PAGE (\d+)$/.exec(line.trim())
     if (page) onPage?.(Number(page[1]))
   })
-  if (ran.error) return { problem: `macOS could not draw the PDF (${ran.error})` }
+  if (ran.error) return { detail: `macOS could not draw the PDF (${ran.error})` }
   const pages = /^PAGES (\d+)$/.exec(ran.out)
-  if (!pages) return { problem: ran.out.replace(/^FAILED /, '') || 'macOS drew nothing' }
+  if (!pages) return { detail: ran.out.replace(/^FAILED /, '') || 'macOS drew nothing' }
   const images = Array.from({ length: Number(pages[1]) }, (_, i) => join(outDir, `slide${String(i + 1).padStart(4, '0')}.png`))
-  if (!images.every((p) => existsSync(p))) return { problem: 'macOS did not draw every page' }
+  if (!images.every((p) => existsSync(p))) return { detail: 'macOS did not draw every page' }
   return { images }
 }
 
@@ -161,14 +170,17 @@ export const renderWithPowerPointMac = async (
   outDir: string,
   width: number,
   onSlide?: (done: number, total: number) => void
-): Promise<MacRender | { problem: string } | null> => {
+): Promise<MacRender | MacProblem | null> => {
   if (!existsSync(APP)) return null
   let work: string | null = null
   try {
     await mkdir(powerPointTmp(), { recursive: true })
     work = await mkdtemp(join(powerPointTmp(), 'autosermon-'))
   } catch (err) {
-    return { problem: `AutoSermon could not use PowerPoint’s folder (${(err as Error).message}). Allow it in System Settings → Privacy & Security → App Management` }
+    return {
+      detail: `PowerPoint’s folder could not be used (${(err as Error).message})`,
+      fix: 'Allow AutoSermon in System Settings → Privacy & Security → App Management'
+    }
   }
   try {
     const deckName = `deck${extname(file).toLowerCase() || '.pptx'}`
@@ -181,18 +193,17 @@ export const renderWithPowerPointMac = async (
       // -1743: the operator has not let AutoSermon control PowerPoint (Privacy & Security → Automation).
       const denied = /-1743|not allowed|not authori[sz]ed/i.test(saved.error)
       return {
-        problem: denied
-          ? 'AutoSermon is not allowed to control PowerPoint. Allow it in System Settings → Privacy & Security → Automation'
-          : `PowerPoint could not save the slides (${saved.error})`
+        detail: `PowerPoint could not save the slides (${saved.error})`,
+        ...(denied ? { fix: 'Allow AutoSermon to control Microsoft PowerPoint in System Settings → Privacy & Security → Automation' } : {})
       }
     }
     const flags = readSlideFlags(saved.out)
-    if (!flags || !existsSync(pdf)) return { problem: 'PowerPoint did not save the slides' }
+    if (!flags || !existsSync(pdf)) return { detail: `PowerPoint did not save the slides (${saved.out || 'nothing printed'})` }
 
     const drawn = await rasterizePdf(pdf, outDir, width, (page) => onSlide?.(page, flags.total))
-    if ('problem' in drawn) return drawn
+    if ('detail' in drawn) return drawn
     if (drawn.images.length !== flags.total) {
-      return { problem: `PowerPoint saved ${drawn.images.length} pages for ${flags.total} slides` }
+      return { detail: `PowerPoint saved ${drawn.images.length} pages for ${flags.total} slides` }
     }
     return { images: drawn.images, hidden: flags.hidden }
   } finally {

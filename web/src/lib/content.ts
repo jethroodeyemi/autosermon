@@ -159,7 +159,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Slide actions: clear a layer, start a timer, show a prop or message, or switch a look or stage layout as the slide goes live',
       'Canvas at 1920×1080, 4K or portrait',
       'ProPresenter presentations as they were designed, with their pictures, text and shapes as layers',
-      'PowerPoint files as editable slides, or as pictures when PowerPoint is installed on Windows',
+      'PowerPoint files as editable slides, or as pictures when PowerPoint is installed on Windows or a Mac',
       'Paste lyrics or notes and they are split into slides',
       'Export slides as PNG images, in 4K on Pro'
     ],
@@ -281,7 +281,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.5'
+export const APP_VERSION = '1.0.6'
 
 export interface Download {
   os: string
@@ -361,6 +361,24 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.6',
+    date: 'October 8, 2026',
+    title: 'Auto live during a service, timers that wait for Reset, PowerPoint on a Mac',
+    items: [
+      { kind: 'NEW', text: 'PowerPoint on a Mac: with PowerPoint installed, each slide comes in as a picture of the slide, as on Windows. The first import asks to let AutoSermon control PowerPoint.' },
+      { kind: 'NEW', text: 'Stage screens: Current slide and Next slide pictures can use any audience screen’s theme and look, chosen under Screen.' },
+      { kind: 'NEW', text: 'Each detected verse shows the version its words are in.' },
+      { kind: 'CHANGE', text: 'Auto live can be turned off while Auto runs the service, in the Detected panel or the Auto menu. Nothing then goes up or comes down by itself, and the Auto button turns amber.' },
+      { kind: 'CHANGE', text: 'A chapter heard without its verse still comes up at its first verse, now marked Held back for you to send: Auto live no longer puts it on the screens.' },
+      { kind: 'CHANGE', text: 'A new countdown type, length or target time, on the Timer screen or in the Timer tab, waits for Reset instead of reaching the screens as you type.' },
+      { kind: 'CHANGE', text: 'The Presentation screen stays as you left it when you switch to another screen and back.' },
+      { kind: 'CHANGE', text: 'A verse loaded in the chapter browser, such as Revelation 22:11, is scrolled to the top of the list.' },
+      { kind: 'FIX', text: 'Countdown to time can be typed by hand again; a half-typed time was put back every second.' },
+      { kind: 'FIX', text: 'Slide changes no longer flicker while pictures load.' },
+      { kind: 'FIX', text: 'On a Mac, an import PowerPoint could not draw says what to allow in System Settings.' }
+    ]
+  },
   {
     v: '1.0.5',
     date: 'October 7, 2026',

@@ -281,8 +281,9 @@ export const OUTPUTS: DocGroup = {
           list: [
             'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage, where + New layout makes one. Any layout can be renamed or deleted, the ones that come with AutoSermon too, except the last one.',
             'Add objects from the toolbar: Current slide (text, picture or notes), Next slide (text or picture), Clock, Timer, Stage message, Item, Group, Text and Output. With a verse up, next is the verse after it. An Output object shows another screen, live, as it shows.',
+            'Current slide and Next slide pictures use an audience screen’s theme and look: the first screen that is on, or the one chosen under Screen.',
             'Drag an object to move it and its handles to resize it. Shift-click or Ctrl-click selects several. Drag a row in Objects to put it in front of or behind another; the eye hides it.',
-            'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and the object’s own options: the Clock and Timer formats, the Timer’s Overrun colour and Show session name, and the screen an Output object shows.',
+            'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and the object’s own options: the Clock and Timer formats, the Timer’s Overrun colour and Show session name, the screen an Output object shows, and the Screen of a slide picture.',
             'Visibility, on the Shape tab, shows an object only when its conditions are met, such as the stage message having text or the timer running.',
             'The Text tab sets the font, size, colour, alignment, outline and shadow.',
             'The slide editor’s keys work here: Delete, Ctrl+C, X, V and D, Ctrl+Z and Ctrl+Y, Ctrl+A, the arrows to nudge, Ctrl+S to save. Save layout keeps the changes.',

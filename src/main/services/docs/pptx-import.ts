@@ -298,8 +298,8 @@ export const importPresentation = async (
   try {
     const copy = legacy ? join(work, 'deck.pptx') : undefined
     const rendered = await renderWithPowerPoint(path, work, CANVAS.width, onSlide, copy)
-    // PowerPoint is installed but could not draw them: the slides are built from the file, and the operator told why.
-    const problem = rendered && 'problem' in rendered ? rendered.problem : null
+    // PowerPoint is installed but could not draw them: the slides are built from the file, and the operator told what to allow.
+    const problem = rendered && 'fix' in rendered ? rendered : null
     const drawn = rendered && 'images' in rendered ? rendered : null
     if (legacy && !drawn) {
       return {
@@ -375,9 +375,11 @@ export const importPresentation = async (
     if (hidden) warnings.push(`${name}: ${hidden} hidden slide${hidden === 1 ? ' was' : 's were'} left out.`)
     if (!pictures) {
       warnings.push(
-        problem
-          ? `${name}: PowerPoint could not draw the slides: ${problem}. They were built from the file instead; check fonts and pictures before the service.`
-          : `${name}: imported without PowerPoint. Check fonts and pictures before the service.`
+        problem?.fix
+          ? `${name}: PowerPoint could not draw the slides. ${problem.fix}, then import it again.`
+          : problem
+            ? `${name}: PowerPoint could not draw the slides. Check fonts and pictures before the service.`
+            : `${name}: imported without PowerPoint. Check fonts and pictures before the service.`
       )
     }
     const now = Date.now()

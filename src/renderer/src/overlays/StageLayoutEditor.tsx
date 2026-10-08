@@ -1363,7 +1363,7 @@ const ShapeTab: React.FC<{
           <label className={ed.fieldLabel}>
             Screen
             <Select
-              title="The screen whose theme and look the slide is drawn in"
+              title="Screen whose theme and look the picture uses"
               aria-label="Screen"
               value={obj.outputId ?? ''}
               onChange={(e) => onOwn({ outputId: e.target.value || undefined })}

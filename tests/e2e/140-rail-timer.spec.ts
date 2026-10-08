@@ -48,11 +48,11 @@ test('a countdown: its length typed, put on the clock by Reset, started, paused 
   await length.fill('3:30')
   await length.press('Enter')
   await expect(length).toHaveValue('3:30')
-  await expect(card()).toContainText('Press Reset to use the new time.')
+  await expect(card()).toContainText('Press Reset to use the new time')
   expect((await timer()).duration).not.toBe(210)
   await reset()
   await expect.poll(async () => (await timer()).duration).toBe(210)
-  await expect(card()).not.toContainText('Press Reset to use the new time.')
+  await expect(card()).not.toContainText('Press Reset to use the new time')
   await expect(card()).toContainText('Countdown · 3:30')
 
   // Minutes alone, and h:mm:ss, are lengths too; words are not, and change nothing.

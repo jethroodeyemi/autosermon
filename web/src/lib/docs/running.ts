@@ -66,6 +66,7 @@ export const RUNNING: DocGroup = {
           p: 'Choose Countdown and set Hours, Minutes and Seconds, or choose Countdown to time and set a Target time. In the Hours, Minutes and Seconds fields, ↑ and ↓ change the value by 1, or by 10 with Shift held.',
           list: [
             'Start and Pause run the clock (Shift+S). Reset returns it to the time you set.',
+            'A new type, time or target time takes effect when you press Reset.',
             'Hide from display takes the countdown off every screen until you choose Show on display.',
             'Start on a row runs that item and sets the clock to its duration. Shift+N (Stage go next) starts the next item.',
             'Auto play starts the next item when the current one runs out.',
@@ -79,7 +80,7 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'The Timer tab',
-          p: 'The Timer tab, beside Props, Messages and Stage on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type and Time, Allows overrun and Show on screens, then Start, Pause or Reset it. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
+          p: 'The Timer tab, beside Props, Messages and Stage on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type and Time, Allows overrun and Show on screens, then Start, Pause or Reset it; a new Type or Time takes effect when you press Reset. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
         },
         {
           h: 'Timer on screens',
@@ -97,7 +98,8 @@ export const RUNNING: DocGroup = {
             'A Songs item stays open while the room is still singing, up to 20 minutes past its time. Everything after it then runs that much later.',
             'A sermon with a presentation stays open while its slides are still moving.',
             'While a presentation is followed, the Auto menu shows its name and the slide it is on.',
-            'While Auto runs, transcription and Auto live stay on, and slide triggers do not fire.',
+            'While Auto runs, transcription stays on and slide triggers do not fire.',
+            'Auto live can be turned off while Auto runs: in the Detected panel, in the Auto menu, or with A. Nothing then goes up or comes down by itself, and the Auto button turns amber.',
             'Stop running the service, in the Auto menu, hands everything back.'
           ],
           note: 'If starting shows “No songs found in this order of service”, the schedule’s playlist holds no song items. Name a playlist under Songs on the singing items.'
@@ -442,7 +444,8 @@ export const RUNNING: DocGroup = {
           list: [
             'Read the transcript. If the reference was misheard, the microphone or the model is the problem, not detection.',
             'Check the Detected panel on the Bible screen. A verse found there but not shown was held back, not missed.',
-            'Auto live must be on, in the Detected panel. A paraphrase goes up by itself only at or above the percentage beside it (85 by default).',
+            'Auto live must be on, in the Detected panel. A paraphrase goes up by itself only at or above the percentage beside it (85 by default). An amber Auto button means it is off.',
+            'A card marked Held back is a chapter heard without its verse; send it yourself.',
             'During a Songs item, verses stay off the screens unless the item has its own Auto live choice.',
             'The item’s Auto live, in the Timer, may be set to Nothing or leave out Verses.',
             'Settings → Bible & AI → General → Auto live sends must include Verses.',
@@ -453,6 +456,7 @@ export const RUNNING: DocGroup = {
           h: 'Songs are not followed',
           list: [
             'Songs are only followed while Auto is running. Check the header.',
+            'An amber Auto button means Auto live is off. Turn it on in the Auto menu.',
             'The item’s type must be Songs. Check the tag on its Timer row and change the Type if it is wrong.',
             'The song must be in the playlist named under the item’s Songs. With none named, it must be in the service playlist, the first choice under Songs.',
             'The song must be a song item with its lyrics on slides.',

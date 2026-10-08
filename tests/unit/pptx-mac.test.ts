@@ -38,7 +38,7 @@ describe.runIf(process.platform === 'darwin')('a PDF drawn as pictures by macOS'
   it('draws every page at the width asked, in the page’s own shape', async () => {
     const pages: number[] = []
     const drawn = await rasterizePdf(join(__dirname, 'fixtures', 'order-of-service.pdf'), out, 1920, (p) => pages.push(p))
-    expect('problem' in drawn ? drawn.problem : '').toBe('')
+    expect('detail' in drawn ? drawn.detail : '').toBe('')
     if (!('images' in drawn)) return
     expect(drawn.images.length).toBeGreaterThan(0)
     for (const image of drawn.images) {

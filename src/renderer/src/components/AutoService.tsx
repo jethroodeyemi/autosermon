@@ -299,7 +299,7 @@ export const AutoService: React.FC = () => {
         disabled={busy}
         title={
           handsOff
-            ? `Running ${name ?? 'the service'} · Auto live off: nothing goes up by itself`
+            ? `Running ${name ?? 'the service'} · Auto live off`
             : running
               ? `Running ${name ?? 'the service'}`
               : name

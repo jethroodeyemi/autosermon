@@ -17,7 +17,7 @@ export const BIBLE: DocGroup = {
             'Ranges: “Matthew 5:3-12”, “verses 3 to 5”, “from verse three to five”.',
             'A reference split across sentences: “Zechariah chapter four. Verse six.”',
             'A passage read on: once a chapter is named, “verse five” or “now verse six” is placed in that chapter for about three minutes.',
-            'A chapter on its own, such as “turn to Judges 4”: after a short wait for a verse number, it comes up as the chapter’s first verse.',
+            'A chapter on its own, such as “turn to Judges 4”: after a short wait for a verse number, it comes up as the chapter’s first verse, marked Held back. Auto live does not send it; click it to send it yourself.',
             'A misheard book name, when the chapter and verse were heard: the words read next decide the book.',
             'Passages quoted without a reference, when Paraphrase is on.'
           ],
@@ -25,7 +25,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'The Detected panel',
-          p: 'The Detected panel on the left of the Bible screen lists each find, newest first, with its confidence, the time, the verse and the words heard. The filters above it show All, Verses, Notes (AI notes) or ★ (starred).',
+          p: 'The Detected panel on the left of the Bible screen lists each find, newest first, with its confidence, the time, the verse and its version, and the words heard. The filters above it show All, Verses, Notes (AI notes) or ★ (starred).',
           list: [
             'Edge colours: green for a reference that was said, orange for a passage quoted without one, amber for a verse you starred from a search.',
             'Click a card to send it live. Shift-click selects it without sending; Shift+Enter then sends it.',
@@ -41,10 +41,11 @@ export const BIBLE: DocGroup = {
             'A reference that was said goes live at once.',
             'A quoted passage goes live only when its confidence reaches the percentage beside Auto live, 85 by default. Below that, it waits in the panel.',
             'The same reference is not sent again by itself within two minutes.',
+            'A chapter heard without its verse (Held back) is never sent by itself.',
             'An item in the order of service can set what Auto live sends while it runs, such as only its songs, or nothing at all.',
             'Verses must be on under Auto live sends, in Settings → Bible & AI → General.'
           ],
-          note: 'Auto live starts off each time the app opens. While Auto runs the service, it is on and the switch is disabled.'
+          note: 'Auto live starts off each time the app opens. Starting Auto turns it on; turned off while Auto runs, nothing goes up by itself, songs included.'
         },
         {
           h: 'Paraphrases',
@@ -121,6 +122,7 @@ export const BIBLE: DocGroup = {
           h: 'Chapter browser',
           p: 'The Bible tab shows a whole chapter. Type a reference such as John 3 or Psalm 23:1 and press Load, or use Browse Bible to pick a book, chapter and verse.',
           list: [
+            'Loading a verse, such as Revelation 22:11, puts it at the top of the list.',
             'Up and Down move between verses; Home and End jump to the first and last.',
             'Enter sends the selected verse live when Go live on Enter key is on. Shift+Enter always does.',
             'With Follow live verse in Bible tab on, the browser moves to whatever verse is live.'

@@ -65,9 +65,9 @@ export interface OfficeRender {
   hidden: boolean[]
 }
 
-/** PowerPoint is there but could not draw the slides: why, for the operator. */
+/** PowerPoint is there but could not draw the slides; what the operator can allow so it can, if anything. */
 export interface OfficeProblem {
-  problem: string
+  fix: string | null
 }
 
 /** Whether PowerPoint is running now, so an import that started it can close it. */
@@ -100,8 +100,9 @@ export const renderWithPowerPoint = async (
     // An old .ppt is read through a .pptx copy, which only the Windows route makes.
     if (copyTo) return null
     const drawn = await renderWithPowerPointMac(file, outDir, width, onSlide)
-    if (drawn && 'problem' in drawn) log.info(`pptx: drawing with PowerPoint did not work (${drawn.problem}); building the slides instead`)
-    return drawn
+    if (!drawn || 'images' in drawn) return drawn
+    log.info(`pptx: drawing with PowerPoint did not work (${drawn.detail}); building the slides instead`)
+    return { fix: drawn.fix ?? null }
   }
   if (process.platform !== 'win32') return null
   const wasRunning = await powerPointRunning()

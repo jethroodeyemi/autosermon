@@ -18,7 +18,7 @@ test('macOS draws every page of a PDF at the width asked', async () => {
   const out = mkdtempSync(join(tmpdir(), 'autosermon-150-'))
   try {
     const drawn = await rasterizePdf(join(__dirname, '..', 'unit', 'fixtures', 'order-of-service.pdf'), out, 1920)
-    expect('problem' in drawn ? drawn.problem : '').toBe('')
+    expect('detail' in drawn ? drawn.detail : '').toBe('')
     if (!('images' in drawn)) return
     expect(drawn.images.length).toBeGreaterThan(0)
     for (const image of drawn.images) {

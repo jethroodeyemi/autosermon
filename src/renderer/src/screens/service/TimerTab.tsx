@@ -183,7 +183,7 @@ export const TimerTab: React.FC = () => {
                   />
                 )}
               </label>
-              {draft && <span className={r.rowSub}>Press Reset to use the new time.</span>}
+              {draft && <span className={r.rowSub}>Press Reset to use the new time</span>}
               <label className={r.timerCheck}>
                 <input type="checkbox" checked={timer.allowOverrun} onChange={(e) => set({ allowOverrun: e.target.checked }, 'change overrun')} />
                 Allows overrun

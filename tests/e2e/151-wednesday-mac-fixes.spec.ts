@@ -139,13 +139,13 @@ test('on the Timer screen a new length waits for Reset, and a time to count to c
   expect(running.duration, 'the new length reached the clock as it was typed').toBe(120)
   expect(running.running).toBe(true)
   expect(running.remaining).toBeLessThanOrEqual(120)
-  await expect(page.getByText('Press Reset to use the new time.')).toBeVisible()
+  await expect(page.getByText('Press Reset to use the new time')).toBeVisible()
 
   // Reset puts it on the clock.
   await page.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect.poll(async () => (await timer()).duration).toBe(300)
   await expect.poll(async () => (await timer()).remaining).toBe(300)
-  await expect(page.getByText('Press Reset to use the new time.')).toHaveCount(0)
+  await expect(page.getByText('Press Reset to use the new time')).toHaveCount(0)
 
   // Countdown to time: the mode waits too, and the time typed is not taken back by the clock's ticks.
   await page.getByRole('tab', { name: 'Countdown to time' }).click()

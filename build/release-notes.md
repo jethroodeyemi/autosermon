@@ -1,13 +1,10 @@
-## Search with a preview, a Themes menu and songs in Auto live
-- Search lists each song or presentation once; one found by its words opens on that slide. The highlighted result's words or slides show beside the list.
-- Themes in the header opens any slide, scripture or AI notes theme, message theme, prop or stage layout in its editor.
-- Songs is one of Auto live's choices. An item set to Nothing puts nothing up, songs included.
-- Auto live starts with Songs and Verses; turn on points, applications and quotes in Settings → Bible & AI.
-- Right-click a message and choose Edit theme.
-- Bible import reads Zefania and OpenSong XML, and a .zip holding them.
-- Built-in themes, scripture themes and stage layouts can be renamed and deleted.
-- The assistant puts a picture on a slide as a layer, and in the background only when asked.
-- A PowerPoint deck drawn by PowerPoint comes in as a picture layer on each slide.
-- Menu entries you cannot use now are greyed, and the editors say why.
-- Opening AutoSermon no longer signs the computer out of AutoSermon Cloud.
-- A scripture theme's text box opacity set by the assistant shows on the screens.
+## Auto live during a service, timers that wait for Reset, PowerPoint on a Mac
+- PowerPoint on a Mac: with PowerPoint installed, each slide comes in as a picture of the slide. The first import asks to let AutoSermon control PowerPoint.
+- Auto live can be turned off while Auto runs the service, in the Detected panel or the Auto menu. Nothing then goes up by itself, and the Auto button turns amber.
+- A chapter heard without its verse comes up at its first verse, marked Held back for you to send.
+- Each detected verse shows its version.
+- A new countdown type, length or target time takes effect when you press Reset. Countdown to time can be typed by hand again.
+- Stage screens: Current slide and Next slide pictures can use any audience screen's theme and look, chosen under Screen.
+- The Presentation screen stays as you left it when you switch to another screen and back.
+- Loading a verse in the chapter browser puts it at the top of the list.
+- Slide changes no longer flicker while pictures load.
