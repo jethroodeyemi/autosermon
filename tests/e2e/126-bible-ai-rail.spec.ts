@@ -722,7 +722,7 @@ test.describe('Transcript panel', () => {
   })
 
   test('Start begins transcription, and Stop ends it', async () => {
-    const button = h.page.locator('[title*="Start / stop transcription"]')
+    const button = h.page.locator('[title*="Start / stop transcription"]:visible')
     await button.click()
     await expect
       .poll(async () => (await invoke<{ state: string }>(h.page, 'transcribe:status')).state)
@@ -763,7 +763,7 @@ test.describe('Transcript panel', () => {
         ]
       })
     )
-    await h.page.getByLabel('Search transcript').fill('mercy')
+    await h.page.getByLabel('Search transcript').filter({ visible: true }).fill('mercy')
     await expect(h.page.getByText('a second line about mercy')).toBeVisible()
     await expect(h.page.getByText('the first line about grace')).toHaveCount(0)
     await h.page.getByLabel('Clear transcript search').click()

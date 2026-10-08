@@ -694,7 +694,7 @@ const TOUR_STEPS = [
  */
 async function spotlights(page: Page, target: string): Promise<boolean> {
   const ring = await page.locator(`${TOUR} [class*="ring"]`).boundingBox().catch(() => null)
-  const el = await page.locator(`[data-tour="${target}"]`).boundingBox().catch(() => null)
+  const el = await page.locator(`[data-tour="${target}"]:visible`).boundingBox().catch(() => null)
   if (!ring || !el) return false
   const cx = el.x + el.width / 2
   const cy = el.y + el.height / 2

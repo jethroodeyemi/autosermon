@@ -248,7 +248,7 @@ test.describe('editing a slide’s words', () => {
 test('the transcript dragged all the way up leaves the list above its header, at any window height', async () => {
   const { page } = h
   await goTo(page, 'bible')
-  const group = '[data-panel-group="leftColumn"]'
+  const group = '[data-panel-group="leftColumn"]:visible'
   const list = page.locator(`${group} > [data-panel="list"]`)
   const transcript = page.locator(`${group} > [data-panel="transcript"]`)
   const header = list.getByText('Paraphrase', { exact: true })

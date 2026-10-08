@@ -144,6 +144,8 @@ const ScreenBody: React.FC = () => {
 
   return (
     <>
+      {/* The page showing comes first, so it is the first found of what both have (the left and right columns). */}
+      {!presentation && other}
       {kept.current && !slidesOff && (
         <Suspense fallback={null}>
           <Freeze frozen={!presentation}>
@@ -152,7 +154,6 @@ const ScreenBody: React.FC = () => {
         </Suspense>
       )}
       {presentation && slidesOff && <Disabled name="Presentation" />}
-      {!presentation && other}
     </>
   )
 }
