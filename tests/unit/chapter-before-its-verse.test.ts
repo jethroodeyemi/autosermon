@@ -269,3 +269,27 @@ describe('a complete citation', () => {
     expect(raised((d) => d.onProvisionalLine('open with me to Romans chapter 8 verse 28'))).toEqual([['Romans 8:28', 0]])
   })
 })
+
+describe('a chapter heard without its verse', () => {
+  /*
+   * 8 Oct, a Wednesday Bible study: a chapter said alone goes to the panel at
+   * its first verse, the place to start, but Auto live put that verse on the
+   * screens before the one the preacher went on to name. It is marked, so
+   * Auto live leaves it for the operator to send.
+   */
+  it('is marked as the chapter’s opening, and a verse said outright is not', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    const found: Detection[] = []
+    const detector = createDetector(context(), (d: Detection) => found.push(d))
+    detector.reset()
+    detector.onFinalLine('so turn with me to Psalm 133.')
+    vi.advanceTimersByTime(20_000)
+    detector.onFinalLine('and John 3:16 says for God so loved the world')
+    vi.advanceTimersByTime(20_000)
+    expect(found.map((d) => [d.ref, d.chapterOpening === true])).toEqual([
+      ['Psalms 133:1', true],
+      ['John 3:16', false]
+    ])
+  })
+})

@@ -67,7 +67,10 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
         return
       }
       await loadChapter(wanted)
-      if (verse !== undefined) setPendingVerse(verse - 1)
+      if (verse !== undefined) {
+        asked.current = verse - 1
+        setPendingVerse(verse - 1)
+      }
     } catch (err) {
       setRefError(err instanceof Error ? err.message : String(err))
     }
@@ -82,8 +85,20 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     setPendingVerse(null)
   }, [pendingVerse, chapterVerses.length, setCurrentVerse])
 
+  /*
+   * A verse asked for, or a chapter just opened, goes to the top of the list
+   * as far as it scrolls: Revelation 22:11 looked up sat at the bottom edge,
+   * under the ten verses before it (8 Oct). A step through the chapter moves
+   * only as far as it must.
+   */
+  const asked = useRef<number | null>(null)
+  const lastChapter = useRef(chapterVerses)
   useEffect(() => {
-    currentRef.current?.scrollIntoView({ block: 'nearest' })
+    const opened = lastChapter.current !== chapterVerses
+    lastChapter.current = chapterVerses
+    const sought = asked.current === currentVerseIndex
+    if (sought) asked.current = null
+    currentRef.current?.scrollIntoView({ block: opened || sought ? 'start' : 'nearest' })
   }, [currentVerseIndex, chapterVerses])
 
   /**

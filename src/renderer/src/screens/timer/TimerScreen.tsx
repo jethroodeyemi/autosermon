@@ -26,6 +26,7 @@ import {
   useMenu,
   useToast
 } from '@/components/ui'
+import { TimeOfDayInput } from '@/components/TimeOfDayInput'
 import { minutes, pad, relativeDate, timerDisplay } from '@/lib/format'
 import { useLiveRemaining } from '@/lib/timerLive'
 import { ScheduleTable } from './ScheduleTable'
@@ -238,12 +239,25 @@ export const TimerScreen: React.FC = () => {
   // every other AI feature.
   const imageGate = useAiEntitlement()
 
-  const [fields, setFields] = useState(() => splitDuration(timer.duration))
+  /*
+   * The type, length and target being set: a pending change (timerDraft)
+   * over the clock's own. They reach the clock, and the screens, at Reset.
+   */
+  const draft = useStore((s) => s.timerDraft)
+  const editTimer = useStore((s) => s.editTimer)
+  const resetClock = useStore((s) => s.resetTimer)
+  const staged = {
+    mode: draft?.mode ?? timer.mode,
+    duration: draft?.duration ?? timer.duration,
+    targetTime: draft?.targetTime ?? timer.targetTime
+  }
+
+  const [fields, setFields] = useState(() => splitDuration(staged.duration))
   const typing = useRef(false)
 
   useEffect(() => {
-    if (!typing.current) setFields(splitDuration(timer.duration))
-  }, [timer.duration])
+    if (!typing.current) setFields(splitDuration(staged.duration))
+  }, [staged.duration])
 
 
   const panelIds = useMemo(() => ['controls', 'clock'], [])
@@ -306,10 +320,7 @@ export const TimerScreen: React.FC = () => {
   /* ---------------------------------------------------------- actions */
 
   const pushDuration = (next: { h: string; m: string; s: string }): void => {
-    const duration = clampField(next.h) * 3600 + clampField(next.m) * 60 + clampField(next.s)
-    void api['timer:set']({ duration })
-      .then(() => refreshTimer())
-      .catch((err: unknown) => push('error', `Could not set the duration. ${errText(err)}`))
+    editTimer({ duration: clampField(next.h) * 3600 + clampField(next.m) * 60 + clampField(next.s) })
   }
 
   const onField = (key: 'h' | 'm' | 's', raw: string): void => {
@@ -330,11 +341,7 @@ export const TimerScreen: React.FC = () => {
     setFields((f) => ({ h: pad(clampField(f.h)), m: pad(clampField(f.m)), s: pad(clampField(f.s)) }))
   }
 
-  const setMode = (mode: TimerMode): void => {
-    void api['timer:set']({ mode })
-      .then(() => refreshTimer())
-      .catch((err: unknown) => push('error', `Could not switch timer mode. ${errText(err)}`))
-  }
+  const setMode = (mode: TimerMode): void => editTimer({ mode })
 
   const toggleRun = async (): Promise<void> => {
     try {
@@ -347,8 +354,7 @@ export const TimerScreen: React.FC = () => {
 
   const resetTimer = async (): Promise<void> => {
     try {
-      await api['timer:reset']()
-      await refreshTimer()
+      await resetClock()
     } catch (err) {
       push('error', `The timer did not respond. ${errText(err)}`)
     }
@@ -992,7 +998,7 @@ export const TimerScreen: React.FC = () => {
           <div className={css.controls}>
             <Segmented<TimerMode>
               fill
-              value={timer.mode}
+              value={staged.mode}
               onChange={setMode}
               options={[
                 { value: 'countdown', label: 'Countdown' },
@@ -1000,7 +1006,7 @@ export const TimerScreen: React.FC = () => {
               ]}
             />
 
-            {timer.mode === 'countdown' ? (
+            {staged.mode === 'countdown' ? (
               <div className={css.fields}>
                 {(['h', 'm', 's'] as const).map((key, i) => (
                   <React.Fragment key={key}>
@@ -1038,19 +1044,11 @@ export const TimerScreen: React.FC = () => {
               <div className={css.fields}>
                 <label className={css.field}>
                   <span className={css.fieldLabel}>Target time</span>
-                  <input
-                    type="time"
+                  <TimeOfDayInput
                     className={css.targetInput}
-                    value={timer.targetTime}
+                    value={staged.targetTime}
                     aria-label="Target time"
-                    onChange={(e) => {
-                      const targetTime = e.target.value || '00:00'
-                      void api['timer:set']({ targetTime })
-                        .then(() => refreshTimer())
-                        .catch((err: unknown) =>
-                          push('error', `Could not set the target time. ${errText(err)}`)
-                        )
-                    }}
+                    onChange={(targetTime) => editTimer({ targetTime })}
                   />
                 </label>
               </div>
@@ -1067,8 +1065,9 @@ export const TimerScreen: React.FC = () => {
               </button>
               <button
                 type="button"
-                className={css.ghostBtn}
-                title="Reset to the entered duration"
+                className={cx(css.ghostBtn, draft && css.ghostBtnPending)}
+                title={draft ? 'Put the new time on the clock' : 'Reset to the entered duration'}
+                data-timer-pending={draft ? '' : undefined}
                 onClick={() => void resetTimer()}
               >
                 Reset
@@ -1081,6 +1080,7 @@ export const TimerScreen: React.FC = () => {
                 {timer.hidden ? 'Show on display' : 'Hide from display'}
               </button>
             </div>
+            {draft && <div className={css.pendingHint}>Press Reset to use the new time.</div>}
           </div>
 
           <div className={css.clockPane} style={{ background: paneBg }}>

@@ -2357,7 +2357,8 @@ export const createDetector = (
          * from it is the place to start, and the next-verse control takes them
          * on from there.
          */
-        const ref: VerseRef = coversWholeChapter(raw) ? { ...raw, endVerse: undefined } : raw
+        const opening = coversWholeChapter(raw)
+        const ref: VerseRef = opening ? { ...raw, endVerse: undefined } : raw
         const label = formatRef(ref)
         const key = dedupeKey(label)
         if (local.has(key)) continue
@@ -2376,7 +2377,8 @@ export const createDetector = (
           }
           continue
         }
-        out.push(build('direct', label, verses, 100, text))
+        // Only the chapter was said: its first verse is the place to start, for the operator to send (Detection.chapterOpening).
+        out.push(opening ? { ...build('direct', label, verses, 100, text), chapterOpening: true } : build('direct', label, verses, 100, text))
       }
     }
     return out

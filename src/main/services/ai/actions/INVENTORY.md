@@ -435,8 +435,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `attachment_text` | main | The words of an attached text file (id). |
 | `undo` | main | What undo_last can put back, newest last. |
 | `devices` | renderer | Microphones, cameras and MIDI devices this computer has, with the ones chosen. |
-| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, editors. |
-| `detections` | renderer | Verses the transcript raised (the Detected panel), newest first. |
+| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset). |
+| `detections` | renderer | Verses the transcript raised (the Detected panel), newest first, each with its version; heldBack marks a chapter heard without its verse, which Auto live leaves for the operator. |
 | `notes` | renderer | AI notes from the sermon (the notes panel), newest first. |
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
@@ -783,6 +783,8 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `clearHistory` | — | Clears the Chat tab’s past searches on screen; nothing is kept to lose or change. |
 | `addToHistory` | — | Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand. |
 | `refreshTimer` | — | The window following the Timer; it does so on every change. |
+| `editTimer` | `set_timer` | |
+| `resetTimer` | `reset_timer`, `set_timer` | |
 | `setOverlay` | `open_window`, `open_layout_editor` | |
 | `closeOverlays` | `close_windows` | |
 | `openEditor` | `open_editor` | |

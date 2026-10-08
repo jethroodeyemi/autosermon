@@ -5,7 +5,8 @@
  * messages, so a countdown is set and started without leaving the slides.
  * This is the app's timer as the Timer screen runs it: its type, its time,
  * whether it runs over and whether the screens show it, with Reset and
- * Start; below it, the loaded schedule's sessions, each started from its row.
+ * Start. A new type, length or target waits for Reset, shared with the Timer
+ * screen (store timerDraft); below it, the loaded schedule's sessions, each started from its row.
  * Everything goes through the same timer, so the two places never disagree.
  */
 import React, { useState } from 'react'
@@ -13,6 +14,7 @@ import type { TimerMode } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, Select, cx, useToast } from '@/components/ui'
 import { timerDisplay } from '@/lib/format'
+import { TimeOfDayInput } from '@/components/TimeOfDayInput'
 import { useLiveRemaining } from '@/lib/timerLive'
 import r from './rail.module.css'
 
@@ -56,6 +58,14 @@ export const TimerTab: React.FC = () => {
   /** The length as it is being typed; null while it is not. */
   const [typed, setTyped] = useState<string | null>(null)
   const live = useLiveRemaining(timer.remaining, timer.running, timer.allowOverrun)
+  const draft = useStore((st) => st.timerDraft)
+  const editTimer = useStore((st) => st.editTimer)
+  const resetClock = useStore((st) => st.resetTimer)
+  const staged = {
+    mode: draft?.mode ?? timer.mode,
+    duration: draft?.duration ?? timer.duration,
+    targetTime: draft?.targetTime ?? timer.targetTime
+  }
 
   const act = (what: string, work: () => Promise<unknown>): void => {
     void work()
@@ -68,7 +78,7 @@ export const TimerTab: React.FC = () => {
     if (typed === null) return
     const seconds = parseLength(typed)
     setTyped(null)
-    if (seconds !== null && seconds !== timer.duration) set({ duration: seconds }, 'set the length')
+    if (seconds !== null) editTimer({ duration: seconds })
   }
 
   const summary = timer.mode === 'countto' ? `Countdown to ${clockTime(timer.targetTime)}` : `Countdown · ${timerDisplay(timer.duration)}`
@@ -107,10 +117,11 @@ export const TimerTab: React.FC = () => {
             </span>
             <button
               type="button"
-              className={r.rowEdit}
-              title="Reset"
+              className={cx(r.rowEdit, draft && r.timerRunning)}
+              title={draft ? 'Reset, with the new time' : 'Reset'}
               aria-label="Reset the timer"
-              onClick={() => act('reset the timer', () => api['timer:reset']())}
+              data-timer-pending={draft ? '' : undefined}
+              onClick={() => act('reset the timer', () => resetClock())}
             >
               <Icon d={RESET} />
             </button>
@@ -132,9 +143,9 @@ export const TimerTab: React.FC = () => {
               <label className={r.timerField}>
                 <span>Type</span>
                 <Select
-                  value={timer.mode}
+                  value={staged.mode}
                   aria-label="Timer type"
-                  onChange={(e) => set({ mode: e.target.value as TimerMode }, 'change the timer type')}
+                  onChange={(e) => editTimer({ mode: e.target.value as TimerMode })}
                   options={[
                     { value: 'countdown', label: 'Countdown' },
                     { value: 'countto', label: 'Countdown to time' }
@@ -143,14 +154,14 @@ export const TimerTab: React.FC = () => {
               </label>
               <label className={r.timerField}>
                 <span>Time</span>
-                {timer.mode === 'countdown' ? (
+                {staged.mode === 'countdown' ? (
                   <input
                     className={r.filter}
                     aria-label="Timer length"
                     inputMode="numeric"
-                    value={typed ?? timerDisplay(timer.duration)}
+                    value={typed ?? timerDisplay(staged.duration)}
                     onFocus={(e) => {
-                      setTyped(timerDisplay(timer.duration))
+                      setTyped(timerDisplay(staged.duration))
                       e.currentTarget.select()
                     }}
                     onChange={(e) => setTyped(e.target.value)}
@@ -164,15 +175,15 @@ export const TimerTab: React.FC = () => {
                     }}
                   />
                 ) : (
-                  <input
-                    type="time"
+                  <TimeOfDayInput
                     className={r.filter}
                     aria-label="Target time"
-                    value={timer.targetTime}
-                    onChange={(e) => set({ targetTime: e.target.value || '00:00' }, 'set the time')}
+                    value={staged.targetTime}
+                    onChange={(targetTime) => editTimer({ targetTime })}
                   />
                 )}
               </label>
+              {draft && <span className={r.rowSub}>Press Reset to use the new time.</span>}
               <label className={r.timerCheck}>
                 <input type="checkbox" checked={timer.allowOverrun} onChange={(e) => set({ allowOverrun: e.target.checked }, 'change overrun')} />
                 Allows overrun

@@ -641,6 +641,15 @@ export interface Detection {
    * speaker actually said.
    */
   manual?: boolean
+  /**
+   * Only a book and chapter were heard ("turn to Judges four"), and this is
+   * its first verse, the place to start.
+   *
+   * Shown in the panel for the operator to send, and never sent by Auto live:
+   * the verse the preacher means is usually the next thing said, and the top
+   * of the chapter going up first was the wrong verse on the screens (8 Oct).
+   */
+  chapterOpening?: boolean
 }
 
 export interface AiNote {

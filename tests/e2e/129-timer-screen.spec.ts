@@ -67,6 +67,10 @@ test.afterEach(async () => {
 /* ------------------------------------------------------------- shortcuts */
 
 const timerState = (): Promise<TimerState> => invoke<TimerState>(page, 'timer:state')
+/** The length the fields hold: on the clock once Reset is pressed (8 Oct). */
+const stagedDuration = async (): Promise<number> =>
+  (await storeState<number | undefined>(page, 'timerDraft.duration')) ?? (await timerState()).duration
+const reset = (): Promise<void> => page.getByRole('button', { name: 'Reset', exact: true }).click()
 /**
  * The schedule the timer itself holds, from the file it keeps (written 400ms
  * after a change). `timer:state` carries the running session, not the schedule.
@@ -370,55 +374,63 @@ test.describe('the clock and its buttons', () => {
   test('the mode tabs switch between a countdown and a countdown to a time', async () => {
     await expect(page.getByRole('tab', { name: 'Countdown', exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: 'Countdown to time' }).click()
-    await expect.poll(async () => (await timerState()).mode).toBe('countto')
     await expect(page.getByLabel('Target time')).toBeVisible()
     await expect(page.getByLabel('Minutes', { exact: true })).toHaveCount(0)
 
+    // The new type and time reach the clock with Reset.
     await page.getByLabel('Target time').fill('21:30')
-    await expect.poll(async () => (await timerState()).targetTime).toBe('21:30')
+    expect((await timerState()).mode).toBe('countdown')
+    await reset()
+    await expect.poll(async () => (await timerState()).mode).toBe('countto')
+    expect((await timerState()).targetTime).toBe('21:30')
 
     await page.getByRole('tab', { name: 'Countdown', exact: true }).click()
-    await expect.poll(async () => (await timerState()).mode).toBe('countdown')
     await expect(page.getByLabel('Minutes', { exact: true })).toBeVisible()
+    await reset()
+    await expect.poll(async () => (await timerState()).mode).toBe('countdown')
   })
 
-  test('Hours, Minutes and Seconds set the duration; the arrows nudge, Shift by ten', async () => {
+  test('Hours, Minutes and Seconds set the length, put on the clock by Reset; the arrows nudge, Shift by ten', async () => {
     const hours = page.getByLabel('Hours', { exact: true })
     const minutes = page.getByLabel('Minutes', { exact: true })
     const seconds = page.getByLabel('Seconds', { exact: true })
     await hours.fill('0')
     await minutes.fill('7')
     await seconds.fill('30')
-    await expect.poll(async () => (await timerState()).duration).toBe(450)
+    await expect.poll(stagedDuration).toBe(450)
 
     await seconds.press('ArrowUp')
-    await expect.poll(async () => (await timerState()).duration).toBe(451)
+    await expect.poll(stagedDuration).toBe(451)
     await seconds.press('Shift+ArrowUp')
-    await expect.poll(async () => (await timerState()).duration).toBe(461)
+    await expect.poll(stagedDuration).toBe(461)
     await seconds.press('ArrowDown')
-    await expect.poll(async () => (await timerState()).duration).toBe(460)
+    await expect.poll(stagedDuration).toBe(460)
     await seconds.press('Shift+ArrowDown')
-    await expect.poll(async () => (await timerState()).duration).toBe(450)
+    await expect.poll(stagedDuration).toBe(450)
     await minutes.press('ArrowUp')
-    await expect.poll(async () => (await timerState()).duration).toBe(510)
+    await expect.poll(stagedDuration).toBe(510)
     await hours.press('Shift+ArrowUp')
-    await expect.poll(async () => (await timerState()).duration).toBe(10 * 3600 + 510)
+    await expect.poll(stagedDuration).toBe(10 * 3600 + 510)
     // Not below nothing.
     await hours.fill('0')
     await minutes.fill('0')
     await seconds.fill('0')
     await seconds.press('ArrowDown')
-    await expect.poll(async () => (await timerState()).duration).toBe(0)
+    await expect.poll(stagedDuration).toBe(0)
     // And only digits are taken.
     await minutes.fill('1a2')
     await expect(minutes).toHaveValue('12')
+    await expect.poll(stagedDuration).toBe(720)
+    await reset()
     await expect.poll(async () => (await timerState()).duration).toBe(720)
+    expect(await storeState(page, 'timerDraft')).toBeNull()
   })
 
   test('Start runs it and becomes Pause; Reset rewinds; Hide and Show switch the audience display', async () => {
     await page.getByLabel('Hours', { exact: true }).fill('0')
     await page.getByLabel('Minutes', { exact: true }).fill('2')
     await page.getByLabel('Seconds', { exact: true }).fill('0')
+    await reset()
     await expect.poll(async () => (await timerState()).duration).toBe(120)
 
     await page.getByRole('button', { name: 'Start', exact: true }).first().click()

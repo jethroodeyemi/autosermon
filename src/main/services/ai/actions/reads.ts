@@ -38,8 +38,8 @@ export interface ReadParams {
 /** Scopes the window answers. */
 export const RENDERER_SCOPES: Record<string, string> = {
   devices: 'Microphones, cameras and MIDI devices this computer has, with the ones chosen.',
-  ui: 'What the window has open: screen, settings page, item and slide selected, editors.',
-  detections: 'Verses the transcript raised (the Detected panel), newest first.',
+  ui: 'What the window has open: screen, settings page, item and slide selected, editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset).',
+  detections: 'Verses the transcript raised (the Detected panel), newest first, each with its version; heldBack marks a chapter heard without its verse, which Auto live leaves for the operator.',
   notes: 'AI notes from the sermon (the notes panel), newest first.',
   requests: 'Requests from the room the app heard, and what it did.',
   updates: 'Whether an update is available, downloading or ready.'

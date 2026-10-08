@@ -585,6 +585,16 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
     <div className={s.detHead}>
       {!d.read && <span className={s.detUnread} style={{ background: color }} title="Unread" />}
       <span className={s.detRef}>{d.ref}</span>
+      {/*
+        The version its words are in: the one in use when it was heard. A
+        service moves between versions, and a card from before a switch reads
+        in the old one (8 Oct).
+      */}
+      {d.verses[0]?.translation && (
+        <span className={s.detVersion} title="The version of these words" data-det-version="">
+          {d.verses[0].translation}
+        </span>
+      )}
       {d.manual ? (
         <span className={s.detConf} title="Starred from a search">
           starred
@@ -595,6 +605,11 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
         </span>
       )}
       {d.wentLive && <span className={s.detSent} title="Sent to the output in this session">sent</span>}
+      {d.chapterOpening && !d.wentLive && (
+        <span className={s.detHeld} title="Only the chapter was heard: its first verse, not sent live automatically">
+          {HELD_BACK}
+        </span>
+      )}
       <span style={{ flex: 1 }} />
       <span className={s.detTime}>{new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
       <button

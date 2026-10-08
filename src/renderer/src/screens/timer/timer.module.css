@@ -752,3 +752,13 @@
   color: var(--warning);
   border-color: color-mix(in srgb, var(--warning) 45%, transparent);
 }
+
+/* Reset, when the type, length or target set will reach the clock with it (store timerDraft). */
+.ghostBtnPending {
+  border-color: var(--fg);
+}
+
+.pendingHint {
+  font-size: 12px;
+  color: var(--fg-muted);
+}

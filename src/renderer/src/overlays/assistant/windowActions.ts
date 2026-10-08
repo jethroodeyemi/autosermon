@@ -105,6 +105,8 @@ const readUi = (): Record<string, unknown> => {
     libraryView: st.libraryView,
     bibleTab: st.verseTab,
     chapter: st.bibleRef,
+    // A type, length or time typed on the Timer screen or tab, on the clock once Reset is pressed.
+    ...(st.timerDraft ? { timerAwaitingReset: st.timerDraft } : {}),
     ...assistantWindowFacts(st),
     open: {
       ...(st.editorOpen ? { editor: st.editorThemeId ? { themeId: st.editorThemeId } : { itemId: st.editorItemId } } : {}),
@@ -142,7 +144,7 @@ const read = async (scope: string): Promise<UiOutcome> => {
       return {
         ok: true,
         result: {
-          detections: st.detections.slice(0, 20).map((d) => ({ id: d.id, ref: d.ref, kind: d.kind, confidence: d.confidence, starred: d.starred, wentLive: d.wentLive, heard: d.sourceText.slice(0, 160) }))
+          detections: st.detections.slice(0, 20).map((d) => ({ id: d.id, ref: d.ref, version: d.verses[0]?.translation, kind: d.kind, confidence: d.confidence, starred: d.starred, wentLive: d.wentLive, ...(d.chapterOpening ? { heldBack: 'only the chapter was heard; its first verse, not sent by Auto live' } : {}), heard: d.sourceText.slice(0, 160) }))
         }
       }
     case 'notes':

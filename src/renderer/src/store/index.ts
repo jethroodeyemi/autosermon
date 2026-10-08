@@ -268,6 +268,17 @@ export const assistantWindowFacts = (state: AppState): Record<string, unknown> =
   }
 }
 
+/** A pending change to the timer's type, length or target (AppState.timerDraft). */
+export type TimerDraft = Partial<Pick<TimerState, 'mode' | 'duration' | 'targetTime'>>
+
+/** What of a draft the clock does not already have; null when it has it all. */
+const pendingDraft = (draft: TimerDraft, timer: TimerState): TimerDraft | null => {
+  const next: TimerDraft = { ...draft }
+  for (const key of Object.keys(next) as Array<keyof TimerDraft>) {
+    if (next[key] === timer[key]) delete next[key]
+  }
+  return Object.keys(next).length ? next : null
+}
 
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
 
@@ -450,6 +461,16 @@ export interface AppState {
 
   /* ----------------------------------------------------------- timer */
   timer: TimerState
+  /**
+   * The timer's type, length or target as the operator is setting them, not
+   * yet on the clock: Reset puts them on it (resetTimer).
+   *
+   * An edit on the Timer screen or the Timer tab went to the screens as it
+   * was typed, and a running countdown started again at each keystroke (8
+   * Oct). Shared, so both places show the same pending change. The
+   * assistant, the phone remote and slide actions still set the clock at once.
+   */
+  timerDraft: TimerDraft | null
   schedule: Schedule | null
 
   /* -------------------------------------------------------- recorder */
@@ -710,6 +731,10 @@ export interface AppActions {
 
   /* timer */
   refreshTimer: () => Promise<void>
+  /** Change the pending type, length or target (timerDraft). */
+  editTimer: (patch: TimerDraft) => void
+  /** Reset the clock, putting a pending change on it first. */
+  resetTimer: () => Promise<void>
 
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
@@ -885,6 +910,7 @@ export const useStore = create<Store>()(
     updateHistory: true,
 
     timer: emptyTimer,
+    timerDraft: null,
     schedule: null,
 
     recorder: emptyRecorder,
@@ -1155,6 +1181,8 @@ export const useStore = create<Store>()(
             sure &&
             (!singingNow || saidOutright) &&
             e.detection.verses.length &&
+            // A chapter heard without its verse is held for the operator (Detection.chapterOpening).
+            !e.detection.chapterOpening &&
             autoLives(get().settings, 'verse', overNothing ? null : sessionAutoLive(get())) &&
             // Nor one the presentation being followed quotes: that goes up as its slide.
             !quotedByDeck(get().director, e.detection) &&
@@ -1301,7 +1329,8 @@ export const useStore = create<Store>()(
           set({ director: e.state })
           break
         case 'timer:state':
-          set({ timer: e.state })
+          // Set on the clock some other way (the assistant, a quick timer): no longer waiting for Reset.
+          set((st) => ({ timer: e.state, timerDraft: st.timerDraft && pendingDraft(st.timerDraft, e.state) }))
           break
         case 'displays:changed':
           set({ displays: e.displays })
@@ -2094,6 +2123,16 @@ export const useStore = create<Store>()(
 
     async refreshTimer() {
       set({ timer: await api()['timer:state']() })
+    },
+
+    editTimer: (patch) => set((st) => ({ timerDraft: pendingDraft({ ...st.timerDraft, ...patch }, st.timer) })),
+
+    async resetTimer() {
+      const draft = get().timerDraft
+      if (draft) await api()['timer:set'](draft)
+      await api()['timer:reset']()
+      set({ timerDraft: null })
+      await get().refreshTimer()
     },
 
     /* ----------------------------------------------------- overlays */

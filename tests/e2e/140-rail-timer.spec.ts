@@ -12,6 +12,8 @@ let h: Harness
 const timer = (): Promise<TimerState> => invoke<TimerState>(h.page, 'timer:state')
 const tab = (): Locator => h.page.locator('[data-rail-pane="timer"]')
 const card = (): Locator => tab().locator('[data-rail-timer]')
+/** A new type, length or time reaches the clock with Reset (8 Oct). */
+const reset = (): Promise<void> => card().getByRole('button', { name: 'Reset the timer' }).click()
 
 test.describe.configure({ mode: 'serial' })
 
@@ -38,20 +40,25 @@ test('the Timer tab sits beside Props, Messages and Stage, and is remembered', a
   await expect(card()).toBeVisible()
 })
 
-test('a countdown: its length typed, started, paused and reset from the tab', async () => {
+test('a countdown: its length typed, put on the clock by Reset, started, paused and reset from the tab', async () => {
   await invoke(h.page, 'timer:reset')
   await card().getByLabel('Timer type').selectOption('countdown')
   const length = card().getByLabel('Timer length')
   await length.click()
   await length.fill('3:30')
   await length.press('Enter')
-  await expect.poll(async () => (await timer()).duration).toBe(210)
   await expect(length).toHaveValue('3:30')
+  await expect(card()).toContainText('Press Reset to use the new time.')
+  expect((await timer()).duration).not.toBe(210)
+  await reset()
+  await expect.poll(async () => (await timer()).duration).toBe(210)
+  await expect(card()).not.toContainText('Press Reset to use the new time.')
   await expect(card()).toContainText('Countdown · 3:30')
 
   // Minutes alone, and h:mm:ss, are lengths too; words are not, and change nothing.
   await length.fill('5')
   await length.press('Enter')
+  await reset()
   await expect.poll(async () => (await timer()).duration).toBe(300)
   await length.fill('soon')
   await length.press('Enter')
@@ -73,10 +80,12 @@ test('a countdown: its length typed, started, paused and reset from the tab', as
 
 test('countdown to a time, overrun and showing on the screens', async () => {
   await card().getByLabel('Timer type').selectOption('countto')
-  await expect.poll(async () => (await timer()).mode).toBe('countto')
   const target = card().getByLabel('Target time')
   await target.fill('14:15')
-  await expect.poll(async () => (await timer()).targetTime).toBe('14:15')
+  expect((await timer()).mode).toBe('countdown')
+  await reset()
+  await expect.poll(async () => (await timer()).mode).toBe('countto')
+  expect((await timer()).targetTime).toBe('14:15')
   await expect(card()).toContainText('Countdown to')
 
   const overrun = card().getByLabel('Allows overrun')
@@ -101,6 +110,7 @@ test('countdown to a time, overrun and showing on the screens', async () => {
   await expect(card().getByRole('button', { name: 'Start the timer' })).toBeVisible()
   await card().getByRole('button', { name: 'Show the timer’s settings' }).click()
   await card().getByLabel('Timer type').selectOption('countdown')
+  await reset()
   await expect.poll(async () => (await timer()).mode).toBe('countdown')
 })
 
