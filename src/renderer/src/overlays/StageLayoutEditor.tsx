@@ -37,6 +37,7 @@ import {
   alignObjects,
   blankStageLayout,
   copyObjects,
+  isSlidePicture,
   isStageOutput,
   newStageObject,
   nudgeObjects,
@@ -149,11 +150,11 @@ const asRegion = (obj: StageObject): LayoutRegion => ({
   visible: obj.visible
 })
 
-/** What an object is called in the list: a text object by its words, an output by the screen it shows. */
+/** What an object is called in the list: a text object by its words, an output or a slide picture by its screen. */
 const objectName = (obj: StageObject, outputs: readonly Output[]): string => {
   if (obj.kind === 'text' && obj.text?.trim()) return obj.text.trim().split('\n')[0]!
-  if (obj.kind === 'output' && obj.outputId) {
-    return `Output · ${outputs.find((o) => o.id === obj.outputId)?.name ?? 'not found'}`
+  if ((obj.kind === 'output' || isSlidePicture(obj.kind)) && obj.outputId) {
+    return `${STAGE_OBJECT_LABELS[obj.kind]} · ${outputs.find((o) => o.id === obj.outputId)?.name ?? 'not found'}`
   }
   return STAGE_OBJECT_LABELS[obj.kind]
 }
@@ -1357,6 +1358,27 @@ const ShapeTab: React.FC<{
             />
             <Check label="Show name" checked={obj.caption !== false} onChange={(caption) => onOwn({ caption })} />
           </>
+        )}
+        {isSlidePicture(obj.kind) && (
+          <label className={ed.fieldLabel}>
+            Screen
+            <Select
+              title="The screen whose theme and look the slide is drawn in"
+              aria-label="Screen"
+              value={obj.outputId ?? ''}
+              onChange={(e) => onOwn({ outputId: e.target.value || undefined })}
+              options={[
+                { value: '', label: 'First screen that’s on' },
+                ...outputs
+                  .filter((o) => !isStageOutput(o))
+                  .map((o) => ({ value: o.id, label: o.windowed ? `${o.name} · placeholder` : o.name })),
+                ...(obj.outputId && !outputs.some((o) => o.id === obj.outputId && !isStageOutput(o))
+                  ? [{ value: obj.outputId, label: 'Not available' }]
+                  : [])
+              ]}
+              style={{ width: '100%', height: 32 }}
+            />
+          </label>
         )}
         {obj.kind === 'clock' && (
           <div className={ed.two}>

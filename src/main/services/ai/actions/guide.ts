@@ -49,7 +49,7 @@ export const SLIDE_ACTION_GUIDE =
 
 export const STAGE_OBJECT_GUIDE =
   'A stage object: {kind (current-slide, next-slide, current-text, next-text, notes, clock, timer, message, item, group, text, output), rect | position+size, ' +
-  'style? (text style), text? (for text), outputId? (for output: another screen), caption?, visible?, rotation?, opacity?, border? ({width, color}), boxShadow?, radius?, ' +
+  'style? (text style), text? (for text), outputId? (for output: another screen; for current-slide and next-slide: the audience screen whose theme and look the picture is drawn in, left out: the first screen that is on), caption?, visible?, rotation?, opacity?, border? ({width, color}), boxShadow?, radius?, ' +
   'showWhen? ({match: all|any, conditions: [{source: current-text|next-text|notes|message|group|timer, test: has-text|no-text|running|stopped}]}), ' +
   'clock? ({hours: 12|24, seconds}), timer? ({format: ms|hms, showName, overrunColor}), flash? ({on, color} for the message box)}.'
 

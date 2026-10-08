@@ -722,6 +722,10 @@ const coerceStageObject = (v: unknown): StageObject | null => {
     // Absent is on, so only an explicit off is kept.
     if (v.caption === false) object.caption = false
   }
+  // The screen a slide picture is drawn as; absent is the first audience screen that is on.
+  if ((object.kind === 'current-slide' || object.kind === 'next-slide') && typeof v.outputId === 'string' && v.outputId) {
+    object.outputId = v.outputId
+  }
   // The box: each only when it says something, so an old layout reads as it was.
   const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
   if (finite(v.rotation)) object.rotation = Math.round((v.rotation % 360) * 10) / 10

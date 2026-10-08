@@ -1279,7 +1279,11 @@ export interface StageObject {
   style: TextStyle
   /** The words of a `text` object; the others ignore it. */
   text?: string
-  /** The output an `output` object shows; null until one is picked. */
+  /**
+   * The output an `output` object shows; null until one is picked. For a
+   * `current-slide` or `next-slide` picture, the audience screen whose theme
+   * and look it is drawn in; absent is the first one that is on.
+   */
   outputId?: Id | null
   /** An `output` object's name tag in its corner. Absent is on. */
   caption?: boolean

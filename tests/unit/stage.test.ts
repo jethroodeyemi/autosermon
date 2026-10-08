@@ -17,6 +17,7 @@ import {
   newStageObject,
   nextSlideOf,
   outputObjectView,
+  pictureOutputOf,
   slideBeside,
   slidePosition,
   slideWords,
@@ -204,6 +205,36 @@ describe('which layout and which picture', () => {
     expect(audienceOutputOf([stage, off, on])?.id).toBe('on')
     expect(audienceOutputOf([stage, off])?.id).toBe('off')
     expect(audienceOutputOf([stage])).toBeNull()
+  })
+
+  it('takes it from the audience screen a Current or Next slide names, and the first that is on otherwise', () => {
+    const stage = output({ id: 'stage', role: 'stage' })
+    const room = output({ id: 'room' })
+    const stream = output({ id: 'stream', enabled: false })
+    const outputs = [stage, room, stream]
+    // Named: that screen's theme and look, even switched off.
+    expect(pictureOutputOf(outputs, 'stream')?.id).toBe('stream')
+    // Not named, gone, or a stage screen: as it always was.
+    expect(pictureOutputOf(outputs, undefined)?.id).toBe('room')
+    expect(pictureOutputOf(outputs, null)?.id).toBe('room')
+    expect(pictureOutputOf(outputs, 'removed')?.id).toBe('room')
+    expect(pictureOutputOf(outputs, 'stage')?.id).toBe('room')
+  })
+
+  it('keeps the screen a Current or Next slide names through the reader, and on no other kind but Output', () => {
+    const read = coerceStageLayout({
+      id: 'mine',
+      name: 'Mine',
+      background: '#000000',
+      objects: [
+        { id: 'c', kind: 'current-slide', rect: { x: 0, y: 0, w: 960, h: 540 }, outputId: 'stream' },
+        { id: 'n', kind: 'next-slide', rect: { x: 960, y: 0, w: 960, h: 540 }, outputId: 'stream' },
+        { id: 'd', kind: 'current-slide', rect: { x: 0, y: 540, w: 960, h: 540 }, outputId: null },
+        { id: 'w', kind: 'current-text', rect: { x: 960, y: 540, w: 960, h: 540 }, outputId: 'stream' }
+      ]
+    })!
+    expect(read.objects.map((o) => o.outputId)).toEqual(['stream', 'stream', undefined, undefined])
+    expect(coerceStageLayout(JSON.parse(JSON.stringify(read)))).toEqual(read)
   })
 
   it('ships four layouts with fixed ids, each one coming back whole through the reader', () => {

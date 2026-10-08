@@ -21,7 +21,6 @@ import { CANVAS } from '@shared/defaults'
 import { formatClock } from '@shared/messages'
 import {
   STAGE_OBJECT_LABELS,
-  audienceOutputOf,
   contentGroup,
   contentItemName,
   contentNotes,
@@ -29,6 +28,7 @@ import {
   formatStageClock,
   formatStageTimer,
   outputObjectView,
+  pictureOutputOf,
   stageConditionsHold,
   stageLayoutFor,
   type StageFacts
@@ -510,18 +510,24 @@ const StageScreen: React.FC<StageViewProps> = ({
   const next = state.next ?? null
 
   /*
-   * The picture of the slide is the audience's picture: the first audience
-   * screen's theme and layers, without its blackout (a stage screen keeps
-   * showing what is loaded while the room is dark) and without its corner
-   * timer (a stage layout has its own).
+   * The picture of the slide is an audience screen's picture: the one the
+   * object names, else the first that is on (pictureOutputOf), with its theme
+   * and layers, without its blackout (a stage screen keeps showing what is
+   * loaded while the room is dark) and without its corner timer (a stage
+   * layout has its own).
    */
-  const audience = useMemo(() => audienceOutputOf(state.outputs), [state.outputs])
-  const pictureOutput = useMemo(
-    () => (audience ? { ...audience, blackout: false, showTimer: false } : null),
-    [audience]
+  const pictureOutputs = useMemo(
+    () => new Map(state.outputs.map((o) => [o.id, { ...o, blackout: false, showTimer: false }])),
+    [state.outputs]
   )
+  const pictureFor = (obj: StageObject): { output: Output | null; theme: Theme | null } => {
+    const screen = pictureOutputOf(state.outputs, obj.outputId)
+    return {
+      output: screen ? pictureOutputs.get(screen.id) ?? null : null,
+      theme: screen?.themeId ? themes?.find((t) => t.id === screen.themeId) ?? null : null
+    }
+  }
   const pictureState = useMemo(() => ({ ...state, blackout: false }), [state])
-  const theme = audience?.themeId ? themes?.find((t) => t.id === audience.themeId) ?? null : null
 
   const current = useMemo(() => contentWords(content), [content])
   // The next slide's words, or the next verse with its reference, as current-text reads them.
@@ -556,11 +562,12 @@ const StageScreen: React.FC<StageViewProps> = ({
       case 'current-slide': {
         if (!content && placeholders) return <PicturePlaceholder label={STAGE_OBJECT_LABELS[obj.kind]} width={w} />
         const frame = pictureFrame(w, h)
+        const picture = pictureFor(obj)
         return (
-          <div style={frame} data-stage-picture="current">
+          <div style={frame} data-stage-picture="current" data-stage-picture-of={picture.output?.id ?? ''}>
             <ProgramView
               state={pictureState}
-              output={pictureOutput}
+              output={picture.output}
               themes={themes}
               width={Number(frame.width)}
               layouts={layouts}
@@ -576,12 +583,13 @@ const StageScreen: React.FC<StageViewProps> = ({
       case 'next-slide': {
         if (!next) return placeholders ? <PicturePlaceholder label={STAGE_OBJECT_LABELS[obj.kind]} width={w} /> : null
         const frame = pictureFrame(w, h)
+        const picture = pictureFor(obj)
         return (
-          <div style={frame} data-stage-picture="next">
+          <div style={frame} data-stage-picture="next" data-stage-picture-of={picture.output?.id ?? ''}>
             {next.type === 'scripture' && nextState ? (
               <ProgramView
                 state={nextState}
-                output={pictureOutput}
+                output={picture.output}
                 themes={themes}
                 width={Number(frame.width)}
                 layouts={layouts}
@@ -593,7 +601,7 @@ const StageScreen: React.FC<StageViewProps> = ({
               />
             ) : next.type === 'slide' ? (
               <SlideView
-                slide={applyThemeToSlide(next.slide, theme)}
+                slide={applyThemeToSlide(next.slide, picture.theme)}
                 width={Number(frame.width)}
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}

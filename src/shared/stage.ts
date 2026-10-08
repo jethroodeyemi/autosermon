@@ -71,6 +71,23 @@ export const audienceOutputOf = (outputs: readonly Output[]): Output | null => {
   return audience.find((o) => o.enabled) ?? audience[0] ?? null
 }
 
+/**
+ * The screen a Current or Next slide object is drawn as: the audience screen
+ * it names, else the one audienceOutputOf picks.
+ *
+ * Each screen has its own theme and scripture look, so the picture is of one
+ * of them; a livestream's lower third and the room's full screen are not the
+ * same slide (8 Oct). A screen it names that is gone, or is a stage screen,
+ * is not one to draw the slide as.
+ */
+export const pictureOutputOf = (outputs: readonly Output[], outputId: string | null | undefined): Output | null => {
+  const named = outputId ? outputs.find((o) => o.id === outputId) : undefined
+  return named && !isStageOutput(named) ? named : audienceOutputOf(outputs)
+}
+
+/** The objects that draw the slide as a screen shows it, and take a screen to draw it as. */
+export const isSlidePicture = (kind: StageObjectKind): boolean => kind === 'current-slide' || kind === 'next-slide'
+
 /** The layout a stage screen paints: its own, else the first there is. */
 export const stageLayoutFor = (
   layouts: readonly StageLayout[],
