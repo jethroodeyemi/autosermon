@@ -28,8 +28,10 @@ export function runEdit(command: EditCommand): void {
     return
   }
   const { key, shift, mod } = KEYS[command]
+  // The deck on the page showing: Presentation is kept, hidden, while another page shows (App.tsx Freeze).
   const deck = document.querySelector<HTMLElement>('section[aria-label="Slide deck"]')
-  const target = active && active !== document.body ? active : (deck ?? document.body)
+  const shown = deck?.checkVisibility() ? deck : null
+  const target = active && active !== document.body ? active : (shown ?? document.body)
   target.dispatchEvent(
     new KeyboardEvent('keydown', {
       key,

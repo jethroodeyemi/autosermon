@@ -336,6 +336,8 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     const measure = (): void => {
       const width = gridEl.clientWidth
       const height = gridEl.clientHeight
+      // Hidden with its page (App.tsx Freeze): nothing to lay out, and the tiles stay as they were.
+      if (width === 0 && height === 0) return
       setViewport((v) => (v.width === width && v.height === height ? v : { width, height }))
     }
     measure()

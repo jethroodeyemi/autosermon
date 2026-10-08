@@ -14,6 +14,7 @@ import type {
   Output,
   ProgramContent,
   ProgramState,
+  Slide,
   Theme,
   Transition,
   Verse
@@ -215,6 +216,49 @@ const transitionCss = (t: Transition): string | undefined => {
 }
 
 /** A preview, or a picture inside a stage screen, shows a clip and leaves its sound to the audience's screens. */
+/** The pictures a slide paints: its background's and its picture layers'. */
+const pictureUrls = (slide: Slide, resolveAsset?: (id: string) => string | undefined): string[] => {
+  const urls: string[] = []
+  const bg = slide.background
+  if (bg.type === 'image') {
+    const url = bg.assetId ? resolveAsset?.(bg.assetId) : bg.value
+    if (url) urls.push(url)
+  }
+  for (const layer of slide.layers) {
+    if (layer.kind !== 'image') continue
+    const url = layer.assetId ? resolveAsset?.(layer.assetId) : layer.url
+    if (url) urls.push(url)
+  }
+  return urls
+}
+
+/**
+ * The next slide's pictures, read and decoded before it goes live.
+ *
+ * A picture was read and decoded only once its slide was on the screen, so
+ * on a MacBook a slide's pictures were still arriving as it faded in and the
+ * change flickered (8 Oct). Decoded while the slide before it is up, the same
+ * picture paints at once. Held until the slide after, so they are not let go.
+ */
+const usePredecoded = (
+  next: ProgramState['next'],
+  theme: Theme | null,
+  resolveAsset: ((id: string) => string | undefined) | undefined,
+  skip: boolean
+): void => {
+  const held = useRef<HTMLImageElement[]>([])
+  useEffect(() => {
+    if (skip || next?.type !== 'slide') return
+    held.current = pictureUrls(applyThemeToSlide(next.slide, theme), resolveAsset).map((url) => {
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = url
+      void img.decode().catch(() => undefined)
+      return img
+    })
+  }, [next, theme, resolveAsset, skip])
+}
+
 export const ProgramView: React.FC<ProgramViewProps> = (props) => {
   const silent = useContext(SilentMedia) || Boolean(props.preview)
   return (
@@ -257,6 +301,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * picture, so they still bring the whole slide in.
    */
   const slideTheme = output?.themeId ? (themes?.find((t) => t.id === output.themeId) ?? null) : null
+  usePredecoded(state.next, slideTheme, resolveAsset, Boolean(preview))
   const liveSlide = useMemo(
     () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : null),
     [content, slideTheme]

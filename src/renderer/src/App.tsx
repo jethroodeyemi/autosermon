@@ -1,7 +1,7 @@
 /**
  * Application shell: header, screen routing, global overlays and hotkeys.
  */
-import React, { useEffect } from 'react'
+import React, { Suspense, useEffect, useRef } from 'react'
 import { useStore } from '@/store'
 import { AppHeader } from '@/components/AppHeader'
 import { TitleBar } from '@/components/TitleBar'
@@ -81,8 +81,37 @@ const Screens: React.FC = () => {
   )
 }
 
+/** Never settles. A page that throws it is hidden as it stands and not rendered again until it stops (Freeze). */
+const NEVER = new Promise<never>(() => undefined)
+
+/**
+ * A page kept as it is while another one shows.
+ *
+ * Inside its own Suspense, a page that throws a promise that never settles is
+ * hidden with its DOM and state intact and is not re-rendered; its layout
+ * effects run again when it comes back (react-freeze's way, for React 18,
+ * which has no <Activity>). The right column it holds goes to the page that
+ * shows and comes back with it, as when the page was rebuilt.
+ */
+const Freeze: React.FC<{ frozen: boolean; children: React.ReactNode }> = ({ frozen, children }) => {
+  if (frozen) throw NEVER
+  return <>{children}</>
+}
+
 const ScreenBody: React.FC = () => {
   const screen = useStore((s) => s.screen)
+  /*
+   * Presentation is kept, once opened, while another page shows.
+   *
+   * It was built again on every visit: a folder of 3,000 items, a deck's slide
+   * pictures and the media dock's thumbnails each drawn and loaded afresh, which
+   * on a MacBook took seconds and filled in piece by piece (8 Oct). Kept, it is
+   * there as it was left.
+   */
+  const presentation = screen === 'service' || !OTHER_SCREENS.has(screen)
+  const kept = useRef(false)
+  if (presentation) kept.current = true
+  const slidesOff = useStore((s) => s.settings?.features?.slides === false)
   // Whether the screen showing is switched off, as a yes or no: the features
   // object is new with every settings change, and this re-renders the screen.
   const off = useStore((s) => {
@@ -96,23 +125,40 @@ const ScreenBody: React.FC = () => {
     return false
   })
 
-  switch (screen) {
-    case 'service':
-      return off ? <Disabled name="Presentation" /> : <ServiceScreen />
-    case 'verses':
-      return off ? <Disabled name="Bible" /> : <BibleScreen />
-    case 'timer':
-      return off ? <Disabled name="Timer" /> : <TimerScreen />
-    case 'recorder':
-      return off ? <Disabled name="Recorder" /> : <RecorderScreen />
-    case 'stream':
-      return off ? <Disabled name="Stream" /> : <StreamScreen />
-    case 'settings':
-      return <SettingsScreen />
-    default:
-      return <ServiceScreen />
-  }
+  const other = ((): React.ReactNode => {
+    switch (screen) {
+      case 'verses':
+        return off ? <Disabled name="Bible" /> : <BibleScreen />
+      case 'timer':
+        return off ? <Disabled name="Timer" /> : <TimerScreen />
+      case 'recorder':
+        return off ? <Disabled name="Recorder" /> : <RecorderScreen />
+      case 'stream':
+        return off ? <Disabled name="Stream" /> : <StreamScreen />
+      case 'settings':
+        return <SettingsScreen />
+      default:
+        return null
+    }
+  })()
+
+  return (
+    <>
+      {kept.current && !slidesOff && (
+        <Suspense fallback={null}>
+          <Freeze frozen={!presentation}>
+            <ServiceScreen />
+          </Freeze>
+        </Suspense>
+      )}
+      {presentation && slidesOff && <Disabled name="Presentation" />}
+      {!presentation && other}
+    </>
+  )
 }
+
+/** The pages other than Presentation, which is the one any other name opens. */
+const OTHER_SCREENS = new Set<string>(['verses', 'timer', 'recorder', 'stream', 'settings'])
 
 const Disabled: React.FC<{ name: string }> = ({ name }) => {
   const setSettingsPage = useStore((s) => s.setSettingsPage)

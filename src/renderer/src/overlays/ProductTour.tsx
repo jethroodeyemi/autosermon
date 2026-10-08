@@ -133,10 +133,18 @@ const rectOf = (el: Element): Rect => {
   }
 }
 
+/**
+ * The element a step points at, on the page showing. Presentation is kept,
+ * hidden, while another page shows (App.tsx Freeze), so a part both pages
+ * have, such as the transcript, is in the document twice.
+ */
+const tourTarget = (name: string): Element | null =>
+  Array.from(document.querySelectorAll(`[data-tour="${name}"]`)).find((el) => el.checkVisibility()) ?? null
+
 /** Resolves once the element exists, or null if it never turns up. */
 const waitForTarget = (name: string, signal: AbortSignal): Promise<Element | null> =>
   new Promise((resolve) => {
-    const find = (): Element | null => document.querySelector(`[data-tour="${name}"]`)
+    const find = (): Element | null => tourTarget(name)
     const immediate = find()
     if (immediate) return resolve(immediate)
 
@@ -215,9 +223,10 @@ export const ProductTour: React.FC = () => {
 
   /* Keep the cut-out on the element while the window resizes or scrolls. */
   useLayoutEffect(() => {
-    if (!open || !started || !step?.target) return
+    const target = step?.target
+    if (!open || !started || !target) return
     const track = (): void => {
-      const el = document.querySelector(`[data-tour="${step.target}"]`)
+      const el = tourTarget(target)
       if (el) setRect(rectOf(el))
     }
     window.addEventListener('resize', track)

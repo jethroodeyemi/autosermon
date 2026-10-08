@@ -639,9 +639,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   useEffect(() => {
     const el = splitRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setSplitTotal(el.getBoundingClientRect().height))
+    // Hidden with its page (App.tsx Freeze) it measures nothing: the last height stands.
+    const measure = (): void => {
+      const height = el.getBoundingClientRect().height
+      if (height > 0) setSplitTotal(height)
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
-    setSplitTotal(el.getBoundingClientRect().height)
+    measure()
     return () => ro.disconnect()
   }, [leftTab])
 
