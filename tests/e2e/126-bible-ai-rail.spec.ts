@@ -468,8 +468,13 @@ test.describe('Search tab', () => {
     await h.page.getByLabel('Bible search').fill('John 3:16 T126')
     await h.page.getByLabel('Bible search').press('Enter')
     await expect.poll(() => storeState<string>(h.page, 'translation')).toBe('T126')
-    const entries = await storeState<Array<{ results: Array<{ verse: Verse }> }>>(h.page, 'chatEntries')
-    expect(entries.at(-1)?.results[0]?.verse.translation).toBe('T126')
+    // The search runs once the switch is saved: on a slow machine it is still on its way here.
+    await expect
+      .poll(async () => {
+        const entries = await storeState<Array<{ results: Array<{ verse: Verse }> }>>(h.page, 'chatEntries')
+        return entries.at(-1)?.results[0]?.verse.translation
+      })
+      .toBe('T126')
     await h.page.evaluate(() => window.__STORE__.getState().setTranslation('KJV'))
   })
 
