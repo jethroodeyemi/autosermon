@@ -7,7 +7,7 @@ import React from 'react'
 import type { Layer, LayerCondition, LayerShowWhen, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
-import { LAYER_GLYPH } from './LayerList'
+import { LAYER_GLYPH, LAYER_KIND_NAME } from './LayerList'
 import { isBrowsable } from '@shared/media'
 import s from './editor.module.css'
 import { NumberInput } from './NumberInput'
@@ -123,7 +123,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           {layer.name}
         </span>
         <Badge mono>
-          {LAYER_GLYPH[layer.kind]} {layer.kind}
+          {LAYER_GLYPH[layer.kind]} {LAYER_KIND_NAME[layer.kind]}
         </Badge>
       </div>
 

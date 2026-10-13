@@ -6,12 +6,12 @@
  */
 import React, { useState } from 'react'
 import type { Layer, LayerKind } from '@shared/types'
-import { LockIcon, cx } from '@/components/ui'
+import { CameraIcon, LockIcon, cx } from '@/components/ui'
 import s from './editor.module.css'
 import { LAYERS_DRAG } from './EntryList'
 import { pickHow, type PickHow } from './layer-select'
 
-export const LAYER_GLYPH: Record<LayerKind, string> = {
+export const LAYER_GLYPH: Record<LayerKind, React.ReactNode> = {
   text: 'T',
   timer: '◷',
   html: '</>',
@@ -19,7 +19,20 @@ export const LAYER_GLYPH: Record<LayerKind, string> = {
   shape: '▢',
   image: '▣',
   video: '▶',
-  videoInput: '◉'
+  // An icon, not ◉: that is the row's own visibility mark.
+  videoInput: <CameraIcon size={12} />
+}
+
+/** A layer's kind in words: "video input", not its stored name. */
+export const LAYER_KIND_NAME: Record<LayerKind, string> = {
+  text: 'text',
+  timer: 'timer',
+  html: 'html',
+  icon: 'icon',
+  shape: 'shape',
+  image: 'image',
+  video: 'video',
+  videoInput: 'video input'
 }
 
 export interface LayerListProps {

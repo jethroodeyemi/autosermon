@@ -38,6 +38,7 @@ import { newId } from '@/lib/id'
 import { isMac, keyLabel } from '@/lib/chord'
 import {
   Button,
+  CameraIcon,
   ConfirmDialog,
   FolderIcon,
   GlobeIcon,
@@ -1171,8 +1172,8 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
             data-shelf-inputs=""
             onClick={() => go(INPUTS)}
           >
-            <span className={s.sideIcon} aria-hidden>
-              ◉
+            <span className={s.sideIcon}>
+              <CameraIcon size={12} />
             </span>
             <span className={s.sideName}>Video inputs</span>
           </button>

@@ -12,6 +12,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import type { VideoInput } from '@shared/types'
 import { resolutionSize } from '@shared/inputs'
 import { closeStream, openCamera } from '@/stream/devices'
+import { CameraIcon } from '@/components/ui'
 
 /**
  * The video inputs, and whether this surface opens them: the screens, the
@@ -64,7 +65,10 @@ export const LiveInput: React.FC<{
     // A thumbnail, or a layer with no input picked: where it goes, and which.
     return (
       <div style={{ ...box, display: 'grid', placeItems: 'center', background: '#111' }} data-video-input-placeholder="">
-        <span style={{ color: '#a1a1aa', fontSize: 'max(10px, 4cqmin)', textAlign: 'center', padding: 4 }}>◉ {input?.name ?? 'Video input'}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5em', color: '#a1a1aa', fontSize: 'max(10px, 4cqmin)', textAlign: 'center', padding: 4 }}>
+          <CameraIcon size={14} />
+          {input?.name ?? 'Video input'}
+        </span>
       </div>
     )
   }

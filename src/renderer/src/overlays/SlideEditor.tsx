@@ -49,6 +49,7 @@ import { GROUPS } from '@/theme/tokens'
 import {
   Badge,
   Button,
+  CameraIcon,
   ConfirmDialog,
   cx,
   Dot,
@@ -2173,7 +2174,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const liveIndex = liveSlideIndex(program, item?.id ?? null)
   const sessionName = schedule?.sessions.find((x) => x.id === timer.currentSessionId)?.name
 
-  const tools: Array<{ glyph: string; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
+  const tools: Array<{ glyph: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
     { glyph: 'T', title: 'Text box', onClick: () => insertLayer(newTextBox()) },
     { glyph: '◷', title: 'Timer', onClick: () => insertLayer(makeTimer()) },
     // A picture or a video as a layer on this slide, which is what these do; not a slide of their own.
@@ -2182,7 +2183,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
     { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
     { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) },
-    { glyph: '◉', title: 'Video input', onClick: () => insertLayer(makeVideoInput(firstInput)) }
+    { glyph: <CameraIcon size={14} />, title: 'Video input', onClick: () => insertLayer(makeVideoInput(firstInput)) }
   ]
 
   const iconMatches = ICONS.filter(([, name]) => name.includes(iconQuery.trim().toLowerCase()))
@@ -2426,7 +2427,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <div className={s.toolGroup}>
           {tools.map((t) => (
             <button
-              key={t.glyph}
+              key={t.title}
               type="button"
               className={cx(s.toolBtn, t.on && s.toolBtnOn)}
               title={t.title}

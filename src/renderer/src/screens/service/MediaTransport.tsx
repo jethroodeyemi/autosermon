@@ -13,6 +13,7 @@ import type { MediaTransport as Command } from '@shared/types'
 import { useStore } from '@/store'
 import { useAssetResolver } from '@/lib/assets'
 import { cx } from '@/components/ui'
+import { BackIcon, ClearIcon, ForwardIcon, LoopIcon, PauseIcon, PlayIcon, RestartIcon, SoundIcon } from './transportIcons'
 import r from './rail.module.css'
 
 /** 1:05, or 1:02:05 past the hour. */
@@ -28,26 +29,6 @@ const send = (command: Command): void => {
   void window.autosermon['program:mediaTransport'](command)
 }
 
-const glyph = (children: React.ReactNode): React.JSX.Element => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    {children}
-  </svg>
-)
-const RestartIcon = (): React.JSX.Element => glyph(<><path d="M6 5v14" /><path d="M18 6l-9 6 9 6z" /></>)
-const BackIcon = (): React.JSX.Element => glyph(<><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></>)
-const ForwardIcon = (): React.JSX.Element => glyph(<><path d="M21 12a9 9 0 1 1-3-6.7" /><path d="M21 4v5h-5" /></>)
-const PlayIcon = (): React.JSX.Element => glyph(<path d="M7 5l12 7-12 7z" fill="currentColor" />)
-const PauseIcon = (): React.JSX.Element => glyph(<><path d="M8 5v14" /><path d="M16 5v14" /></>)
-const LoopIcon = (): React.JSX.Element => glyph(<><path d="M17 2l4 4-4 4" /><path d="M3 11V9a3 3 0 0 1 3-3h15" /><path d="M7 22l-4-4 4-4" /><path d="M21 13v2a3 3 0 0 1-3 3H3" /></>)
-const SoundIcon = ({ on }: { on: boolean }): React.JSX.Element =>
-  glyph(
-    on ? (
-      <><path d="M11 5L6 9H2v6h4l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M19 5a10 10 0 0 1 0 14" /></>
-    ) : (
-      <><path d="M11 5L6 9H2v6h4l5 4z" /><path d="M22 9l-6 6M16 9l6 6" /></>
-    )
-  )
-const ClearIcon = (): React.JSX.Element => glyph(<path d="M6 6l12 12M18 6L6 18" />)
 
 /** A video's length from its file, when the library has not measured it yet. */
 function useLength(url: string | undefined, known: number | undefined): number | undefined {

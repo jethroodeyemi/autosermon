@@ -123,7 +123,7 @@ export const BIBLE: DocGroup = {
           p: 'The Bible tab shows a whole chapter. Type a reference such as John 3 or Psalm 23:1 and press Load, or use Browse Bible to pick a book, chapter and verse.',
           list: [
             'Loading a verse, such as Revelation 22:11, puts it at the top of the list.',
-            'Up and Down move between verses; Home and End jump to the first and last.',
+            'Up and Down move between verses; Home and End jump to the first and last. While a verse is on the screens, the verse they reach goes live too, without Enter.',
             'With a verse on the screens, Space, → and PageDown send the next verse live, into the next chapter at the end; Backspace, ← and PageUp send the one before. With none up, they move through the chapter.',
             'Enter sends the selected verse live when Go live on Enter key is on. Shift+Enter always does.',
             'With Follow live verse in Bible tab on, the browser moves to whatever verse is live.'

@@ -505,6 +505,7 @@
 
 /* ------------------------------------------------------------- audio */
 
+/* A track's mark: a note, or play and pause on the one that is up. */
 .trackGlyph {
   flex: none;
   width: 26px;
@@ -514,9 +515,9 @@
   border-radius: var(--r-md);
   background: var(--hover);
   color: var(--fg-muted);
-  font-size: 11px;
 }
-.live .trackGlyph {
+.live .trackGlyph,
+.held .trackGlyph {
   color: var(--danger);
 }
 
@@ -525,32 +526,12 @@
   outline-offset: -4px;
 }
 
-.transport {
+/* The Audio tab's transport, under its list: the media controls' parts (.transport…) in a box of its own. */
+.audioTransport {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 12px;
+  gap: 6px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--border);
-}
-.transportNow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-.transportSeek {
-  width: 100%;
-  min-width: 0;
-}
-.transportButtons {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.transportVolume {
-  flex: 1;
-  min-width: 40px;
-  margin-left: 6px;
 }

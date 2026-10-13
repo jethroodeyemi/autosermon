@@ -951,6 +951,14 @@ export const FolderIcon: React.FC<{ size?: number; color?: string }> = ({ size =
   </svg>
 )
 
+/** A camera or capture card: Settings → Inputs, the dock's Video inputs, a Video input layer. */
+export const CameraIcon: React.FC<{ size?: number; color?: string }> = ({ size = 14, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="2" y="6" width="14" height="12" rx="2" />
+    <path d="M16 10l6-3v10l-6-3z" />
+  </svg>
+)
+
 /** Marks something that comes from outside this church's own library. */
 export const GlobeIcon: React.FC<{ size?: number; color?: string }> = ({
   size = 14,

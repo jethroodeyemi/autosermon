@@ -716,8 +716,12 @@ export interface AppActions {
   prevSlide: () => Promise<void>
   /** The Bible screen's next and previous: the verse beside the one up, else the chapter browser's selection. */
   stepVerse: (delta: 1 | -1) => Promise<void>
-  /** Moves the chapter browser's selection, on the Bible tab. */
-  moveVerse: (delta: 1 | -1) => void
+  /**
+   * Moves the chapter browser's selection, on the Bible tab, by `delta`
+   * verses (clamped to the chapter). While a verse is on the screens the one
+   * selected goes up with it; before then it only selects.
+   */
+  moveVerse: (delta: number) => void
   setDisplay: (id: number | null) => Promise<void>
 
   /* transcription */
@@ -2109,9 +2113,22 @@ export const useStore = create<Store>()(
     },
 
     moveVerse(delta) {
-      const { verseTab, chapterVerses, currentVerseIndex } = get()
+      const { verseTab, chapterVerses, currentVerseIndex, program, translation } = get()
       if (verseTab !== 'bible' || chapterVerses.length === 0) return
-      set({ currentVerseIndex: Math.max(0, Math.min(chapterVerses.length - 1, currentVerseIndex + delta)) })
+      const next = Math.max(0, Math.min(chapterVerses.length - 1, currentVerseIndex + delta))
+      set({ currentVerseIndex: next })
+      /*
+       * Walking the chapter with a verse up changes the verse up, as
+       * ProPresenter's Bible does: an arrow, then Enter, for every verse of a
+       * reading was a key too many (12 Oct). With nothing up it stays a
+       * selection, so looking ahead before the service puts nothing on screen.
+       */
+      const verse = chapterVerses[next]
+      if (next === currentVerseIndex || !verse || program.content?.type !== 'scripture') return
+      if (program.content.verses.length === 1 && program.content.verses[0]!.ref === verse.ref) return
+      void get()
+        .goLive({ type: 'scripture', verses: [verse], ref: verse.ref, translation: verse.translation || translation }, null)
+        .catch(() => undefined)
     },
 
     async setDisplay(id) {

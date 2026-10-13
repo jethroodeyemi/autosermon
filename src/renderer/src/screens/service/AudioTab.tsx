@@ -15,6 +15,7 @@ import { keyLabel } from '@/lib/chord'
 import { ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { AUDIO_EXT } from '@/components/media/shared'
 import { useTrackLength, wantedAt } from '@/components/ProgramSound'
+import { LoopIcon, NextIcon, NoteIcon, PauseIcon, PlayIcon, PreviousIcon } from './transportIcons'
 import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -63,6 +64,11 @@ export const AudioTab: React.FC = () => {
     return () => window.clearInterval(timer)
   }, [audio, paused])
   const at = audio ? Math.min(wantedAt(audio), length || Infinity) : 0
+  const playing = Boolean(audio) && !paused
+
+  /** Where the bar is being dragged to; sent when it is let go, as the media controls do. */
+  const [drag, setDrag] = useState<number | null>(null)
+  const shownAt = drag ?? at
 
   const play = (a: MediaAsset): void => {
     void window.autosermon['program:playAudio'](a.id, shown.map((t) => t.id)).catch((err: unknown) =>
@@ -71,6 +77,11 @@ export const AudioTab: React.FC = () => {
   }
   const send = (command: AudioTransport): void => {
     void window.autosermon['program:audioTransport'](command).catch((err: unknown) => push('error', `Could not do that. ${errorText(err)}`))
+  }
+  const commitDrag = (): void => {
+    if (drag === null) return
+    send({ action: 'seek', seconds: drag })
+    setDrag(null)
   }
   const clear = (): void => {
     void clearAudio().catch((err: unknown) => push('error', `Could not clear the audio. ${errorText(err)}`))
@@ -167,7 +178,7 @@ export const AudioTab: React.FC = () => {
                   onContextMenu={(e) => openAt(e, menuFor(a))}
                 >
                   <span className={r.trackGlyph} aria-hidden>
-                    {up ? (paused ? '❚❚' : '▶') : '♪'}
+                    {up ? paused ? <PauseIcon size={13} /> : <PlayIcon size={13} /> : <NoteIcon size={13} />}
                   </span>
                   <span className={r.rowText}>
                     <span className={r.rowName}>{title(a)}</span>
@@ -180,67 +191,72 @@ export const AudioTab: React.FC = () => {
         )}
       </div>
 
-      <div className={r.transport} data-audio-transport="">
-        <div className={r.transportNow}>
-          <span className={r.rowName} data-audio-now="">
+      <div className={r.audioTransport} data-audio-transport="" aria-label="Audio controls">
+        <div className={r.transportHead}>
+          <span className={cx(r.transportName, !current && r.transportIdle)} data-audio-now="" title={current?.name}>
             {current ? title(current) : 'Nothing playing'}
           </span>
           {audio && (
-            <span className={r.value} data-audio-time="">
-              {trackTime(at)}
+            <span className={r.transportTime} data-audio-time="">
+              {trackTime(shownAt)}
               {length ? ` / ${trackTime(length)}` : ''}
             </span>
           )}
         </div>
         <input
           type="range"
-          className={r.transportSeek}
-          min={0}
-          max={Math.max(1, Math.round(length))}
-          step={1}
-          value={Math.round(at)}
-          disabled={!audio || !length}
+          className={r.transportBar}
           aria-label="Position"
-          onChange={(e) => send({ action: 'seek', seconds: Number(e.target.value) })}
+          title="Position"
+          min={0}
+          max={length ? Math.max(0.1, length) : 1}
+          step={0.1}
+          value={length ? Math.min(shownAt, length) : 0}
+          disabled={!audio || !length}
+          onChange={(e) => setDrag(Number(e.target.value))}
+          onPointerUp={commitDrag}
+          onKeyUp={commitDrag}
+          onBlur={commitDrag}
         />
-        <div className={r.transportButtons}>
-          <button type="button" className={r.iconBtn} title="Previous" aria-label="Previous" disabled={!audio} onClick={() => send({ action: 'previous' })}>
-            ⏮
+        <div className={r.transportButtons} role="toolbar" aria-label="Playback">
+          <button type="button" className={r.transportBtn} title="Previous" aria-label="Previous" disabled={!audio} onClick={() => send({ action: 'previous' })}>
+            <PreviousIcon />
           </button>
           <button
             type="button"
-            className={r.iconBtn}
-            title={paused ? 'Play' : 'Pause'}
-            aria-label={paused ? 'Play' : 'Pause'}
+            className={cx(r.transportBtn, r.transportPlay)}
+            title={playing ? 'Pause' : 'Play'}
+            aria-label={playing ? 'Pause' : 'Play'}
             disabled={!audio}
-            onClick={() => send({ action: paused ? 'play' : 'pause' })}
+            onClick={() => send({ action: playing ? 'pause' : 'play' })}
           >
-            {audio && !paused ? '❚❚' : '▶'}
+            {playing ? <PauseIcon /> : <PlayIcon />}
           </button>
-          <button type="button" className={r.iconBtn} title="Next" aria-label="Next" disabled={!audio} onClick={() => send({ action: 'next' })}>
-            ⏭
+          <button type="button" className={r.transportBtn} title="Next" aria-label="Next" disabled={!audio} onClick={() => send({ action: 'next' })}>
+            <NextIcon />
           </button>
+          <span className="spacer" />
           <button
             type="button"
-            className={cx(r.iconBtn, audio?.repeat && r.iconBtnOn)}
+            className={cx(r.transportBtn, audio?.repeat && r.transportOn)}
             title="Repeat the list"
             aria-label="Repeat"
             aria-pressed={audio?.repeat ?? false}
             disabled={!audio}
             onClick={() => send({ action: 'repeat', on: !audio?.repeat })}
           >
-            ↻
+            <LoopIcon />
           </button>
           <input
             type="range"
             className={r.transportVolume}
+            aria-label="Volume"
+            title={`Volume ${Math.round((audio?.volume ?? 1) * 100)}%`}
             min={0}
             max={100}
             step={1}
             value={Math.round((audio?.volume ?? 1) * 100)}
             disabled={!audio}
-            aria-label="Volume"
-            title={`Volume ${Math.round((audio?.volume ?? 1) * 100)}%`}
             onChange={(e) => send({ action: 'volume', level: Number(e.target.value) / 100 })}
           />
         </div>

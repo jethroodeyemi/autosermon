@@ -34,6 +34,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const chapterVerses = useStore((st) => st.chapterVerses)
   const currentVerseIndex = useStore((st) => st.currentVerseIndex)
   const setCurrentVerse = useStore((st) => st.setCurrentVerse)
+  const moveVerse = useStore((st) => st.moveVerse)
   const settings = useStore((st) => st.settings)
   const setOverlay = useStore((st) => st.setOverlay)
   const program = useStore((st) => st.program)
@@ -175,14 +176,14 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (chapterVerses.length === 0) return
+    // While a verse is up, these change the verse up too (store.moveVerse).
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       e.stopPropagation()
-      const next = Math.max(0, Math.min(chapterVerses.length - 1, currentVerseIndex + (e.key === 'ArrowDown' ? 1 : -1)))
-      setCurrentVerse(next)
+      moveVerse(e.key === 'ArrowDown' ? 1 : -1)
     } else if (e.key === 'Home' || e.key === 'End') {
       e.preventDefault()
-      setCurrentVerse(e.key === 'Home' ? 0 : chapterVerses.length - 1)
+      moveVerse(e.key === 'Home' ? -chapterVerses.length : chapterVerses.length)
     } else if (e.key === 'Enter') {
       const verse = chapterVerses[currentVerseIndex]
       if (!verse) return

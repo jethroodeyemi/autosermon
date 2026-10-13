@@ -3,7 +3,8 @@
  *
  * - On the Bible screen the arrows are the verses': → and ← put the next and
  *   previous verse up (they stepped the presentation's slides), ↑ ↓ move the
- *   chapter browser wherever the focus is.
+ *   chapter browser wherever the focus is, and with a verse up the verse
+ *   they reach goes up too, without Enter.
  * - Search adds the highlighted song to the open playlist (Ctrl+Enter), and an
  *   item opened from it is in view in the library.
  * - A built-in folder can be deleted: it and what it holds go to Recovery,
@@ -87,6 +88,47 @@ test('on the Bible screen → and ← put the next and previous verse up, and ne
   await page.keyboard.press('PageDown')
   await expect.poll(async () => (await program()).content).toMatchObject({ ref: 'John 4:1' })
   await invoke(page, 'program:clear')
+})
+
+test('with a verse up, ↓ and ↑ in the chapter browser put the verse they reach up, without Enter', async () => {
+  await store('setScreen', 'verses')
+  await store('setVerseTab', 'bible')
+  await store('loadChapter', 'Psalm 23')
+  await expect.poll(async () => (await storeState<Verse[]>(page, 'chapterVerses')).length).toBe(6)
+  const refs = (await storeState<Verse[]>(page, 'chapterVerses')).map((v) => v.ref)
+  const first = (await storeState<Verse[]>(page, 'chapterVerses'))[0]!
+  await invoke(page, 'program:show', { type: 'scripture', verses: [first], ref: first.ref, translation: first.translation })
+  // The browser follows the verse up.
+  await expect.poll(() => storeState<number>(page, 'currentVerseIndex')).toBe(0)
+  await page.locator('header').click({ position: { x: 5, y: 5 } }).catch(() => undefined)
+
+  const up = async (): Promise<string | undefined> => {
+    const c = (await program()).content
+    return c?.type === 'scripture' ? c.ref : undefined
+  }
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(up).toBe(refs[1])
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(up).toBe(refs[2])
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(up).toBe(refs[1])
+
+  // The same from the list itself, and End and Home.
+  const list = page.getByRole('group', { name: /arrow keys move/i })
+  await list.focus()
+  await list.press('ArrowDown')
+  await expect.poll(up).toBe(refs[2])
+  await list.press('End')
+  await expect.poll(up).toBe(refs[5])
+  await list.press('Home')
+  await expect.poll(up).toBe(refs[0])
+  expect(await storeState<number>(page, 'currentVerseIndex')).toBe(0)
+
+  // Taken down, the arrows only select again.
+  await invoke(page, 'program:clear')
+  await list.press('ArrowDown')
+  await expect.poll(() => storeState<number>(page, 'currentVerseIndex')).toBe(1)
+  expect((await program()).content).toBeNull()
 })
 
 /* ------------------------------------------------------------------ search */
