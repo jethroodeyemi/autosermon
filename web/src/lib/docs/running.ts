@@ -41,7 +41,7 @@ export const RUNNING: DocGroup = {
             'Check the Type. It is guessed from the name; change it if the guess is wrong.',
             'Set a Start time if the item has one. Left empty, the item follows the one before.',
             'Set the Duration in minutes and, optionally, the Minister and Notes.',
-            'For a singing item, pick the playlist under Songs, or keep Service playlist (…), the list the rest of the service sings from. For a sermon with slides, pick it under Presentation.',
+            'For a singing item, pick its playlist under Songs. For a sermon with slides, pick it under Presentation, where items are listed by folder. Type in either list to find one.',
             'Press Add session, or Ctrl+Enter (⌘Enter on a Mac).'
           ],
           list: [
@@ -49,7 +49,7 @@ export const RUNNING: DocGroup = {
             'Each row has Start, Edit and ×. Right-click a row for Start, Edit, Duplicate, Move up, Move down and Delete.',
             'Drag rows to reorder them, or select one and press Alt+↑ or Alt+↓ (⌥↑ or ⌥↓ on Mac). Enter starts the selected row.',
             'Click the minister cell to type a name in place.',
-            'Trigger sends a chosen slide live when the item starts: pick the Service item and the Slide. It is offered only for items with no Songs playlist. Once fired, the ◈ trigger tag dims; Reset triggers arms them all again.'
+            'Trigger sends a chosen slide live when the item starts: pick the Service item and the Slide, each with a search box. It is offered only for items with no Songs playlist. Once fired, the ◈ trigger tag dims; Reset triggers arms them all again.'
           ]
         },
         {
@@ -80,7 +80,7 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'The Timer tab',
-          p: 'The Timer tab, beside Props, Messages and Stage on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type and Time, Allows overrun and Show on screens, then Start, Pause or Reset it; a new Type or Time takes effect when you press Reset. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
+          p: 'The Timer tab, beside Props, Messages, Stage and Audio on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type and Time, Allows overrun and Show on screens, then Start, Pause or Reset it; a new Type or Time takes effect when you press Reset. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
         },
         {
           h: 'Timer on screens',
@@ -267,13 +267,15 @@ export const RUNNING: DocGroup = {
           h: 'Default shortcuts',
           p: 'These work from any screen unless noted. On a Mac, Shift is shown as ⇧.',
           list: [
-            'Next slide: Space, → or PageDown. Presentation and Bible screens.',
-            'Previous slide: Backspace, ← or PageUp. Presentation and Bible screens.',
+            'Next slide: Space, → or PageDown. Presentation screen; on the Bible screen, the next verse.',
+            'Previous slide: Backspace, ← or PageUp. Presentation screen; on the Bible screen, the verse before.',
             'Clear output: Shift+X. Every layer.',
             'Clear props: Shift+P.',
             'Clear messages: Shift+E.',
             'Clear slide layer: Shift+C. Leaves the background up.',
             'Clear media layer: Shift+M. Leaves the slide up.',
+            'Clear video input: Shift+V.',
+            'Clear audio: Shift+U.',
             'Blackout: Shift+B.',
             'Start / stop transcription: Shift+T.',
             'Auto live on / off: A.',
@@ -458,7 +460,7 @@ export const RUNNING: DocGroup = {
             'Songs are only followed while Auto is running. Check the header.',
             'An amber Auto button means Auto live is off. Turn it on in the Auto menu.',
             'The item’s type must be Songs. Check the tag on its Timer row and change the Type if it is wrong.',
-            'The song must be in the playlist named under the item’s Songs. With none named, it must be in the service playlist, the first choice under Songs.',
+            'The song must be in the playlist named under the item’s Songs. With none named, it must be in a playlist another item of the service names under Songs.',
             'The song must be a song item with its lyrics on slides.',
             'If the Auto menu shows Held on, choose Resume order of service to go back to the printed times.'
           ]

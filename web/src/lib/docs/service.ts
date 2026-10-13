@@ -12,17 +12,18 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage and Timer tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Items and folders',
-          p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric. Each item is listed once; one found by its words shows the line and opens on that slide. The highlighted result shows beside the list, as Words or Slides; click a slide there to open the item at it. Enter opens the result and Shift+Enter sends it live.',
+          p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric. Each item is listed once; one found by its words shows the line and opens on that slide. The highlighted result shows beside the list, as Words or Slides; click a slide there to open the item at it. Enter opens the result in the Library tab, scrolled into view, and Shift+Enter sends it live. Ctrl+Enter (⌘Enter on Mac), or Add to playlist beside the list, adds it to the open playlist.',
           list: [
             'New folder: on the Library tab, click the + beside Folders.',
+            'Folders are listed A–Z, and so are the folders inside each one.',
             'Click a folder or playlist to list its items below; click it again to close the list.',
             'Right-click a folder to Open, Rename or Delete it, or choose New folder inside.'
           ],
-          note: 'Deleting a folder never deletes its items. Items in a folder inside another move up to that folder; items in a top-level folder go back to the folder for their kind, such as Songs.'
+          note: 'Deleting a folder deletes the folders and items in it too, after asking. They wait in Settings → Recovery, where Restore puts the folder back with everything that was in it, in the playlists it was in.'
         },
         {
           h: 'Adding content',
@@ -62,7 +63,18 @@ export const SERVICE: DocGroup = {
             'Drag rows to reorder them.',
             'To divide the list, choose Section heading… from the + menu and drag the heading into place. Right-click a heading to rename or remove it.'
           ],
-          note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Load into timer schedule or Delete it. Deleting a playlist leaves its items in the library.'
+          note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Load into timer schedule, Move to a playlist folder or Delete it. Deleting a playlist leaves its items in the library.'
+        },
+        {
+          h: 'Playlist folders',
+          p: 'Keep playlists in folders, such as one per month or one per ministry. Playlists and their folders stay in the order you put them in.',
+          list: [
+            'New playlist folder: click the + beside Playlists, or right-click empty space on the Library tab.',
+            'Click a folder to open or close it.',
+            'Drag a playlist or a folder onto a folder to put it inside, or between two rows to move it there. Move to, on the right-click menu, does the same.',
+            'Right-click a folder for New playlist and New playlist folder inside it, Rename, Move to and Delete.',
+            'Deleting a folder deletes the playlists in it, after asking. They wait in Settings → Recovery; the items in them stay in the library.'
+          ]
         },
         {
           h: 'Slides and going live',
@@ -90,7 +102,7 @@ export const SERVICE: DocGroup = {
           h: 'Slide actions',
           p: 'An action does something else as its slide goes live. Right-click a slide, or a selection, and choose Add action. Slides with actions show small icons in the corner of the thumbnail; hover them to see what they do.',
           list: [
-            'Clear: All, Media, Props or Messages.',
+            'Clear: All, Media, Props, Messages, Video input or Audio.',
             'Media…, or Media action… on the same menu: put a picture or video from the media library on the media layer.',
             'Props and Message: show or hide one. A message shows with the words last typed into it.',
             'Timer: Start, Pause, Reset or Next session, or start a session from the loaded schedule.',
@@ -104,9 +116,9 @@ export const SERVICE: DocGroup = {
           list: [
             'Remove from playlist, on the right-click menu of an item under a playlist, takes the item out of this service only.',
             'Delete from library, on the right-click menu of an item under a folder, or under ··· above the slides, deletes the item and takes it out of every playlist.',
-            'Deleted items, playlists and schedules wait in Settings → Recovery for 60 days, or as long as Keep deleted items for says. Restore puts one back; a restored item returns to its playlists. Delete permanently removes one for good, and Empty recovery removes them all.'
+            'Deleted items, folders, playlists and schedules wait in Settings → Recovery for 60 days, or as long as Keep deleted items for says. Restore puts one back; a restored item returns to its playlists, and a restored folder brings back the folders and items it held. Delete permanently removes one for good, and Empty recovery removes them all.'
           ],
-          note: 'Deleted slides and folders cannot be restored.'
+          note: 'Deleted slides cannot be restored.'
         }
       ]
     },
@@ -333,7 +345,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The media dock',
-          p: 'The dock is under the slides on the Presentation and Bible screens; drag the divider up for more room. Its sidebar lists All media, your shelves and Stock; the sidebar button hides it, and the arrows go back and forward between places.',
+          p: 'The dock is under the slides on the Presentation and Bible screens; drag the divider up for more room. Its sidebar lists All media, your shelves, Stock and Video inputs; the sidebar button hides it, and the arrows go back and forward between places.',
           list: [
             'Add media, at the bottom, or files dragged from your desktop onto the dock, add pictures and video to the open shelf.',
             'The + beside the shelves makes a new one. Right-click a shelf to Rename or Delete it; its files stay in All media.',
@@ -364,7 +376,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Media controls',
-          p: 'Above the Props, Messages, Stage and Timer tabs, the media controls show the video on the media layer, how far it has played and how long it is. Every audience screen and the browser display follow them. Drag the line above the tabs to make them taller or shorter.',
+          p: 'Above the Props, Messages, Stage, Timer and Audio tabs, the media controls show the video on the media layer, how far it has played and how long it is. Every audience screen and the browser display follow them. Drag the line above the tabs to make them taller or shorter.',
           list: [
             'Play and pause, Restart, and back or forward 10 seconds.',
             'Drag the position bar to go to any point in the video.',
@@ -407,10 +419,47 @@ export const SERVICE: DocGroup = {
           list: [
             'Images: PNG, JPG, GIF, WebP, AVIF and BMP.',
             'Video: MP4, M4V, MOV and WebM.',
-            'Audio files can be kept in the media library but do not show in the dock.',
+            'Audio: MP3, M4A, AAC, WAV, OGG and FLAC. They play from the Audio tab (see Audio) and do not show in the dock.',
             'Delete, on a tile’s right-click menu or the Delete key (⌘⌫ on Mac), asks first. Slides that use the file lose it.'
           ],
           note: 'AVI, MKV, MPEG, WMV, HEIC and TIFF files do not play and are not added. Convert them to MP4, WebM, JPG or PNG first.'
+        }
+      ]
+    },
+
+    /* -------------------------------------------------------------- audio */
+    {
+      id: 'audio-tab',
+      title: 'Audio',
+      crumb: 'Slides and songs / Audio',
+      lede: 'Play music and other audio files from the Audio tab, out of this computer, above everything on the screens.',
+      sections: [
+        {
+          h: 'The Audio tab',
+          p: 'The Audio tab is on the right of the Presentation and Bible screens, beside Props, Messages, Stage and Timer. It lists the audio files in the media library, A–Z.',
+          list: [
+            'The + adds audio files from this computer. Files dragged from your desktop onto the list are added too.',
+            'Filter narrows the list by name.',
+            'Right-click a track to Play it, Pause or Resume the one playing, Rename it or Delete it.'
+          ]
+        },
+        {
+          h: 'Playing',
+          p: 'Click a track to play it from the start. Click the one playing to pause it, and again to carry on. The playing track is outlined in red, and dashed while it is paused.',
+          list: [
+            'The list as it is shown is the queue: when a track ends the next one plays, and Next and Previous move through it. A filter makes the queue just the tracks it shows.',
+            'Previous starts the track again; in its first 3 seconds it goes to the one before.',
+            'Repeat goes round to the first track at the end of the list. With it off, the audio stops there.',
+            'Drag the position bar to go to any point in the track, and the volume slider to set how loud it plays.'
+          ]
+        },
+        {
+          h: 'Where it plays',
+          p: 'Audio plays out of this computer’s sound output, the one the sound desk takes, and never from the screens. It is the audio layer, above the messages.',
+          list: [
+            'Clear audio (Shift+U), above the Program preview, or Clear on the Audio tab, stops it. Clear all (Shift+X) stops it too.',
+            'A slide can stop it as it goes live: Add action → Clear → Audio (see Slide actions).'
+          ]
         }
       ]
     },

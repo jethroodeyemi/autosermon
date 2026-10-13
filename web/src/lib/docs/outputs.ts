@@ -23,6 +23,14 @@ export const OUTPUTS: DocGroup = {
           note: 'With two or more monitors connected, the output on the screen AutoSermon runs on starts switched off each time the app opens. Switch it on under Enabled to show the program there too.'
         },
         {
+          h: 'Telling the monitors apart',
+          p: 'The map at the top of the Display card shows the monitors as the computer arranges them, each in its own colour with its number, name and size. A monitor showing the program is tagged LIVE.',
+          list: [
+            'Identify, at the top of the Display card, shows each monitor its number, colour and the name of its screen for five seconds, the way ProPresenter does, so you can see which cable goes where.',
+            'A monitor no screen is set to says Not used.'
+          ]
+        },
+        {
           h: 'Right-click a screen',
           p: 'Right-click an output, or its tile at the top of the Display card, for:',
           list: [
@@ -51,6 +59,11 @@ export const OUTPUTS: DocGroup = {
           note: 'Output → Output On and Output Off in the menu bar do the same. To switch off one screen from the screen itself, move the mouse over it and press Esc, or click the ✕ that appears.'
         },
         {
+          h: 'Output on at launch',
+          p: 'The output comes on as AutoSermon opens when a screen that is switched on is on another monitor or is a placeholder, so the screens are ready before the service. It never comes on over the only monitor there is.',
+          list: ['To open with the output off, turn off Output on at launch on the Output card in Settings → Outputs → Screens.']
+        },
+        {
           h: 'The Program preview',
           p: 'The Program preview, on the Presentation and Bible screens, shows what is on the screens. The line under it says where the program is live, such as Live on Main screen, Livestream.',
           list: [
@@ -61,12 +74,13 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'Clearing and blackout',
-          p: 'The program has four layers, bottom to top: media, the slide or verse, props and messages. Clear all, above the Program preview, takes them all down; the icons beside it clear one layer each and are lit while their layer has something on it. Right-click the preview for the same choices.',
+          p: 'The program has six layers, bottom to top: video input, media, the slide or verse, props, messages and audio. Clear all, above the Program preview, takes them all down; the icons beside it clear one layer each and are lit while their layer has something on it. Right-click the preview for the same choices.',
           list: [
             'Clear all (Shift+X): every layer. Output → Clear Output (Ctrl+Shift+X) does the same.',
             'Clear slide (Shift+C): the slide or verse. The background stays.',
             'Clear media (Shift+M): the background. The slide stays.',
             'Clear props (Shift+P) and Clear messages (Shift+E).',
+            'Clear video input (Shift+V): the camera beneath the media (see Video inputs). Clear audio (Shift+U): the track from the Audio tab.',
             'Blackout (Shift+B, or Output → Blackout) hides everything on every audience screen, props and messages included, without clearing it. The header shows Blacked out; click it to bring the screens back.',
             'A screen blacked out on its own shows in the header too, such as Livestream blacked out. Clicking it ends every blackout.',
             'Clear after, on the Automatic slides card in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds: 120 by default, 0 to turn it off. What you put up yourself stays.',
@@ -94,6 +108,48 @@ export const OUTPUTS: DocGroup = {
       ]
     },
     {
+      id: 'inputs',
+      title: 'Video inputs',
+      crumb: 'Screens and outputs / Video inputs',
+      lede: 'Show a camera or a capture card live on the screens, beneath the media or inside a slide.',
+      sections: [
+        {
+          h: 'Adding a camera',
+          p: 'Cameras and capture cards plugged into this computer are set up in Settings → Inputs → Video. Each one shows a live preview.',
+          steps: [
+            'Press Add video input.',
+            'Name it, such as Pulpit camera, and choose its device.',
+            'Choose the Resolution asked of it: Auto, 720p, 1080p or 4K, and 30 or 60 fps.',
+            'Choose the sound that plays with it: No sound, or one of the audio inputs below.',
+            'Turn on Mirror for a camera facing the speaker, to flip it left to right.'
+          ],
+          note: 'A device that is unplugged keeps its place and says not plugged in. Plug it back in and it is used again.'
+        },
+        {
+          h: 'Audio inputs',
+          p: 'Settings → Inputs → Audio lists the sound inputs a video input can take its sound from, such as the capture card’s own audio or a line from the sound desk. Press Add audio input and choose its device.',
+          list: ['A video input’s sound plays out of this computer while the video input is up, and stops when it comes down.', 'Removing an audio input leaves the video inputs that used it with no sound.']
+        },
+        {
+          h: 'On the screens',
+          p: 'Click Video inputs in the media dock’s sidebar, then click a camera to put it on the video input layer, beneath the media, on every audience screen. Its tile is tagged LIVE while it is up.',
+          list: [
+            'A picture or video on the media layer covers it, and so does a slide with a background of its own. Use a slide with no background to show words over the camera.',
+            'Clear video input (Shift+V), above the Program preview, takes it down. So does Clear video input on the tile’s right-click menu, and Clear all.',
+            'To leave it off one screen, untick Video input for that screen on the Looks card in Settings → Outputs → Screens.'
+          ]
+        },
+        {
+          h: 'In a slide or a theme',
+          p: 'In the slide editor, the Video input tool (◉), or Add video input on the canvas’s right-click menu, adds a Video input layer. Choose the camera and how it fits in the Layer tab: Scale to Fill, Scale to Fit or Stretch to Fill.',
+          list: [
+            'Added in a theme, the camera shows on every slide that takes the theme, such as a picture-in-picture beside the words.',
+            'Slide thumbnails show where the camera goes, with its name, rather than the picture itself.'
+          ]
+        }
+      ]
+    },
+    {
       id: 'looks',
       title: 'Looks',
       crumb: 'Screens and outputs / Looks',
@@ -103,7 +159,7 @@ export const OUTPUTS: DocGroup = {
           h: 'What a look holds',
           p: 'For each audience screen, a look keeps the layers it shows and the themes it uses.',
           list: [
-            'Layers: Messages, Props, Slides and Media. Slides includes scripture and AI notes.',
+            'Layers: Messages, Props, Slides, Media and Video input. Slides includes scripture and AI notes.',
             'Slide theme: As designed, or a theme that restyles every slide on that screen.',
             'Scripture theme and AI notes theme: Default, or a theme of their own (see Scripture themes).',
             'Stage screens show their stage layout and are not part of a look. Neither is a screen’s Background colour.'

@@ -96,7 +96,7 @@ export const BIBLE: DocGroup = {
       sections: [
         {
           h: 'Layout',
-          p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media dock below them, and the Program preview with the Props, Messages, Stage and Timer tabs on the right.',
+          p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media dock below them, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right.',
           list: [
             'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list, and Scripture theme opens the scripture theme editor.',
             'Settings → Features → Bible hides the whole screen if your church does not use it.'
@@ -124,6 +124,7 @@ export const BIBLE: DocGroup = {
           list: [
             'Loading a verse, such as Revelation 22:11, puts it at the top of the list.',
             'Up and Down move between verses; Home and End jump to the first and last.',
+            'With a verse on the screens, Space, → and PageDown send the next verse live, into the next chapter at the end; Backspace, ← and PageUp send the one before. With none up, they move through the chapter.',
             'Enter sends the selected verse live when Go live on Enter key is on. Shift+Enter always does.',
             'With Follow live verse in Bible tab on, the browser moves to whatever verse is live.'
           ]
