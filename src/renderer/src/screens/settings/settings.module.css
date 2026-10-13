@@ -285,6 +285,65 @@
   color: var(--fg-subtle);
 }
 
+/* ---------------------------------------------------- display map */
+
+.displayMap {
+  padding: 14px 14px 4px;
+}
+.displayMapArea {
+  position: relative;
+  max-width: 100%;
+  margin: 0 auto;
+  max-height: 220px;
+}
+.displayMapScreen {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid;
+  border-radius: var(--r);
+  /* A gap between monitors that touch. */
+  margin: 2px;
+  width: calc(100% - 4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+  padding: 4px;
+  cursor: default;
+  container-type: size;
+}
+.displayMapNumber {
+  font-size: min(42px, 40cqh);
+  font-weight: 800;
+  line-height: 1;
+}
+.displayMapName {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.displayMapRes {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.displayMapLive {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
 /* -------------------------------------------------------- themes */
 
 .themeGrid {

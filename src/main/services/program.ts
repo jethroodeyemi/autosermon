@@ -50,11 +50,13 @@ import {
 import { syncProPresenter } from './propresenter'
 import { runSlideActions, type ActionTargets } from './slide-actions'
 import { log } from '../log'
+import { displayColor } from '@shared/display-colors'
 import {
   closeProjectionWindow,
   createProjectionWindow,
   getMainWindow,
   getProjectionWindow,
+  identifyDisplays,
   listDisplays,
   projectionOutputIds,
   projectionWindowList
@@ -877,6 +879,20 @@ const setLive = async (live: boolean): Promise<void> => {
     ctx.toast('error', `Could not open the audience output: ${errorText(err)}`)
   }
   publish()
+}
+
+/**
+ * Output on as the app opens (Settings → Outputs), quietly: only when a
+ * switched-on screen is a placeholder or on a monitor other than the
+ * operator's, so a laptop on its own is never covered by its own output. A
+ * spec turns it on itself (AUTOSERMON_E2E_OUTPUT_ON_LAUNCH) or not at all.
+ */
+const outputOnLaunch = async (): Promise<void> => {
+  if (!ctx || state.live || ctx.settings().display.outputOnLaunch === false) return
+  if (process.env.AUTOSERMON_E2E === '1' && process.env.AUTOSERMON_E2E_OUTPUT_ON_LAUNCH !== '1') return
+  const operator = operatorDisplayId()
+  const elsewhere = ensureOutputs().some((o) => o.enabled && openable(o) && (o.windowed || o.displayId !== operator))
+  if (elsewhere) await setLive(true)
 }
 
 /**
@@ -2140,6 +2156,26 @@ const mod: ServiceModule = {
 
     context.handle('program:displays', async () => displays())
 
+    /*
+     * Identify: each monitor's number in the list, its colour on the map in
+     * Settings → Outputs, and the screen it is.
+     */
+    context.handle('program:identifyScreens', async () => {
+      const outputs = ensureOutputs()
+      return identifyDisplays(
+        displays().map((d, i) => {
+          const output = outputs.find((o) => !o.windowed && o.displayId === d.id)
+          return {
+            displayId: d.id,
+            number: i + 1,
+            color: displayColor(i),
+            title: output ? output.name : 'Not used',
+            sub: `${d.label === `Display ${i + 1}` ? d.label : `Display ${i + 1} · ${d.label}`} · ${d.bounds.width}×${d.bounds.height}`
+          }
+        })
+      )
+    })
+
     context.handle('program:state', async () => cloneState())
 
     context.handle('program:snapshot', async () => snapshot())
@@ -2185,6 +2221,7 @@ const mod: ServiceModule = {
     if (!ctx) return
     ctx.emit({ type: 'displays:changed', displays: displays() })
     publish()
+    void outputOnLaunch()
   },
 
   async dispose(): Promise<void> {

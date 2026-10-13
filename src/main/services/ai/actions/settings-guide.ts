@@ -81,6 +81,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'display.timer.show': g('display', 'Show the timer on the audience screens.'),
   'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 24, max: 600 }),
   'display.autoClearSeconds': g('display', 'Seconds before something the app put up by itself clears (0: never).', { min: 0, max: 3600 }),
+  'display.outputOnLaunch': g('display', 'Turn the output on when AutoSermon opens, when a switched-on screen is on another monitor or is a placeholder.'),
   'display.videoPlayback': g('display', 'Largest video the screens play: auto (1080p copies of larger videos), 720 (720p copies, for a slower computer) or original (every file as it is).', { values: ['auto', '720', 'original'] }),
 
   /* Songs */

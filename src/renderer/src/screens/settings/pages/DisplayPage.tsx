@@ -73,6 +73,14 @@ const ScreensTab: React.FC = () => {
         long scroll past things that look like the end of the page — which is
         where this was, and it may as well not have existed.
       */}
+      <Card title="Output">
+        <SwitchRow
+          label="Output on at launch"
+          desc="When a screen is on another monitor or is a placeholder"
+          checked={settings.display.outputOnLaunch !== false}
+          onChange={(outputOnLaunch) => void patchSettings({ display: { outputOnLaunch } })}
+        />
+      </Card>
       <Card title="Automatic slides">
         <NumberRow
           label="Clear after"

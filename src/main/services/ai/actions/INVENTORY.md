@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (261)
+## Actions (262)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -135,6 +135,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `blackout` | live | main | Cut every screen to black (on), or bring them back (off). | `program:blackout` |
 | `set_output_live` | live | main | Turn the output on (open the screens) or off — the header’s Output button. | `program:setLive`, store.setAudience |
 | `retranslate_live` | live | main | Show the verse on the screens in another installed translation. | `program:retranslate` |
+| `identify_screens` | live | main | Show each monitor its number, colour and screen name for a few seconds, to tell which connection is which (Identify in Settings → Outputs). | `program:identifyScreens` |
 | `setup_screens` | live | main | Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience. | `program:setupScreens` |
 | `add_output` | change | main | Add a screen: on a monitor, or a placeholder window. | `program:addOutput` |
 | `update_output` | change | main | Change a screen: name, on/off, role, slide theme, scripture/notes look, stage layout, colour, timer, layers, monitor. | `program:updateOutput` |
@@ -625,6 +626,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:removeLook` | `remove_look` |  |
 | `program:updateOutput` | `update_output` |  |
 | `program:setupScreens` | `setup_screens` |  |
+| `program:identifyScreens` | `identify_screens` |  |
 | `program:displays` | read `displays` |  |
 | `program:state` | read `program` |  |
 | `program:snapshot` | — | A picture of the output for previews; the assistant reads the program state instead. |

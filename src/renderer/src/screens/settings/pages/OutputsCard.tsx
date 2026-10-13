@@ -12,7 +12,8 @@
  * reaches for by accident.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { DisplayLayout, Output, OutputRole } from '@shared/types'
+import type { DisplayInfo, DisplayLayout, Output, OutputRole } from '@shared/types'
+import { displayColor } from '@shared/display-colors'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { Badge, Button, Card, Row, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useStore } from '@/store'
@@ -108,6 +109,66 @@ const OutputBackground: React.FC<{ id: string; name: string; value: string | nul
         cursor: 'pointer'
       }}
     />
+  )
+}
+
+/**
+ * The monitors laid out as the computer arranges them, scaled to fit: each in
+ * its colour with its number, the screen it drives, and LIVE while it is up.
+ * Monitors in the same place (mirrored) are set a little apart to show both.
+ */
+const DisplayMap: React.FC<{
+  displays: DisplayInfo[]
+  outputs: Output[]
+  live: boolean
+  onMenu: (e: React.MouseEvent, driver: Output | null, label: string) => void
+}> = ({ displays, outputs, live, onMenu }) => {
+  const placed = displays.map((d, i) => {
+    const same = displays.slice(0, i).filter((o) => o.bounds.x === d.bounds.x && o.bounds.y === d.bounds.y).length
+    return { d, i, x: d.bounds.x + same * d.bounds.width * 0.12, y: d.bounds.y + same * d.bounds.height * 0.12 }
+  })
+  const left = Math.min(...placed.map((p) => p.x))
+  const top = Math.min(...placed.map((p) => p.y))
+  const width = Math.max(...placed.map((p) => p.x + p.d.bounds.width)) - left
+  const height = Math.max(...placed.map((p) => p.y + p.d.bounds.height)) - top
+  return (
+    <div className={c.displayMap} data-display-map="">
+      <div className={c.displayMapArea} style={{ aspectRatio: `${width} / ${height}`, width: `min(100%, ${Math.round((200 * width) / height)}px)` }}>
+        {placed.map(({ d, i, x, y }) => {
+          const driver = outputs.find((o) => !o.windowed && o.displayId === d.id) ?? null
+          const color = displayColor(i)
+          const label = `Display ${i + 1}`
+          return (
+            <div
+              key={d.id}
+              className={c.displayMapScreen}
+              data-display={d.id}
+              data-display-color={color}
+              title={`${label}${d.label !== label ? ` · ${d.label}` : ''} · ${d.bounds.width}×${d.bounds.height} — right-click for options`}
+              style={{
+                left: `${((x - left) / width) * 100}%`,
+                top: `${((y - top) / height) * 100}%`,
+                width: `${(d.bounds.width / width) * 100}%`,
+                height: `${(d.bounds.height / height) * 100}%`,
+                borderColor: color,
+                background: `color-mix(in srgb, ${color} 22%, var(--surface))`
+              }}
+              onContextMenu={(e) => onMenu(e, driver, label)}
+            >
+              <span className={c.displayMapNumber} style={{ color }}>
+                {i + 1}
+              </span>
+              <span className={c.displayMapName}>{driver ? driver.name : 'Not used'}</span>
+              <span className={c.displayMapRes}>
+                {d.bounds.width}×{d.bounds.height}
+                {d.operator ? ' · this screen' : d.primary ? ' · primary' : ''}
+              </span>
+              {driver?.enabled && live && <span className={c.displayMapLive}>LIVE</span>}
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -214,6 +275,16 @@ export const OutputsCard: React.FC = () => {
             themes and eight layouts chosen from menus. Existing screens are
             matched by name, so pressing it twice is not eight screens.
           */}
+          {/* ProPresenter's Identify: each monitor shows its number, colour and name, to match the wall to the map. */}
+          <Button
+            size="sm"
+            variant="subtle"
+            disabled={busy || displays.length === 0}
+            title="Show each monitor's number and name on it"
+            onClick={() => void run('Could not identify the screens.', () => window.autosermon['program:identifyScreens']())}
+          >
+            Identify
+          </Button>
           <Button
             size="sm"
             variant="subtle"
@@ -258,32 +329,20 @@ export const OutputsCard: React.FC = () => {
         by being plugged in; a placeholder by being made here. Right-click
         either to design what it shows.
       */}
+      {/*
+        The monitors as the computer has them arranged, each in its colour, the
+        colour Identify shows on it (12 Oct): a row of equal tiles said nothing
+        about which was the one on the left of the stage.
+      */}
+      {displays.length > 0 && (
+        <DisplayMap
+          displays={displays}
+          outputs={program.outputs}
+          live={program.live}
+          onMenu={(e, driver, label) => openAt(e, surfaceMenu(driver, label))}
+        />
+      )}
       <div className={c.monitors}>
-        {displays.map((d, i) => {
-          const driver = program.outputs.find((o) => !o.windowed && o.displayId === d.id)
-          return (
-            <div
-              key={`d-${d.id}`}
-              className={driver ? `${c.monitor} ${c.monitorOn}` : c.monitor}
-              data-display={d.id}
-              onContextMenu={(e) => openAt(e, surfaceMenu(driver ?? null, `Display ${i + 1}`))}
-              title={`Display ${i + 1} — right-click for options`}
-            >
-              <span className={c.monitorTop}>
-                {d.primary ? <Badge>Primary</Badge> : <span />}
-                {driver ? <Badge title={`Driven by “${driver.name}”`}>{driver.name}</Badge> : null}
-              </span>
-              <span className={c.monitorScreen}>{driver?.enabled && program.live ? 'LIVE' : ''}</span>
-              {/* The OS often names a monitor "Display 1" too; do not say it twice. */}
-              <span className={c.monitorName}>
-                {d.label === `Display ${i + 1}` ? d.label : `Display ${i + 1} · ${d.label}`}
-              </span>
-              <span className={c.monitorRes}>
-                {d.bounds.width}×{d.bounds.height} · {Math.round(d.scaleFactor * 100)}%
-              </span>
-            </div>
-          )
-        })}
 
         {program.outputs.filter(disconnected).map((o) => (
           <div

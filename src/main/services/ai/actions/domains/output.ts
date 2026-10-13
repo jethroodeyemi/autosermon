@@ -377,6 +377,19 @@ export const outputActions: ActionSpec[] = [
     }
   },
   {
+    name: 'identify_screens',
+    domain: 'output',
+    summary: 'Show each monitor its number, colour and screen name for a few seconds, to tell which connection is which (Identify in Settings → Outputs).',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['program:identifyScreens'],
+    args: object({}),
+    async run(_a, env) {
+      const shown = await env.ctx.invoke('program:identifyScreens')
+      return { summary: shown ? `Showed the number and name on ${shown} monitor${shown === 1 ? '' : 's'}` : 'No monitor to show it on', link: outputLink }
+    }
+  },
+  {
     name: 'setup_screens',
     domain: 'output',
     summary: 'Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience.',

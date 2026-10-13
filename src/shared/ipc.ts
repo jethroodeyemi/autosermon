@@ -771,6 +771,8 @@ export interface ApiSchema {
   /** Creates or repairs the stage / back / livestream / audience rig in one go. */
   'program:setupScreens': () => Promise<import('./types').Output[]>
   'program:displays': () => Promise<DisplayInfo[]>
+  /** Each monitor shows its number, colour and name for a few seconds; resolves to how many did. */
+  'program:identifyScreens': () => Promise<number>
   'program:state': () => Promise<import('./types').ProgramState>
   'program:snapshot': () => Promise<string>
   /** The saved looks and the one the screens are in; made from the screens the first time. */
@@ -1016,7 +1018,7 @@ export const API_KEYS: ApiKey[] = [
   'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
-  'program:displays', 'program:state', 'program:snapshot',
+  'program:displays', 'program:identifyScreens', 'program:state', 'program:snapshot',
   'program:looks', 'program:applyLook', 'program:saveLook', 'program:newLook', 'program:removeLook',
   'director:state', 'director:start', 'director:stop', 'director:autoLive', 'director:use', 'director:goToSegment', 'director:resume',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',

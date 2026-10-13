@@ -2340,6 +2340,12 @@ export interface Settings {
      */
     autoClearSeconds: number
     /**
+     * Output on as AutoSermon opens, when a switched-on screen is on a monitor
+     * other than the operator's own (or is a placeholder): the screens are
+     * ready when the operator is (12 Oct). Never over the only screen there is.
+     */
+    outputOnLaunch: boolean
+    /**
      * The largest video the screens play: a video bigger than this plays from
      * a copy made at this size (main/services/media-playback.ts). 'auto' is
      * 1080p; 'original' plays every file as it is.

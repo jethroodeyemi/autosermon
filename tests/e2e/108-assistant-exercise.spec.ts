@@ -318,6 +318,15 @@ test.describe('the Bible', () => {
 /* ----------------------------------------------- what the screens show */
 
 test.describe('what the screens show', () => {
+  test('identify_screens puts a number on every monitor for a moment', async () => {
+    const monitors = (await invoke<unknown[]>(h.page, 'program:displays')).length
+    const ran = await d.exercise('identify_screens', {}, { explicit: true })
+    expect(JSON.stringify(ran.result)).toMatch(new RegExp(`${monitors} monitor`))
+    await expect.poll(() => h.app.windows().filter((w) => /^data:text\/html/.test(w.url())).length).toBe(monitors)
+    // Gone by itself.
+    await expect.poll(() => h.app.windows().filter((w) => /^data:text\/html/.test(w.url())).length, { timeout: 10_000 }).toBe(0)
+  })
+
   test('setup_screens, add_output, update_output, set_output_display', async () => {
     await d.exercise('setup_screens', {}, { explicit: true })
     expect((await outputs()).map((o) => o.name)).toEqual(expect.arrayContaining(['Stage', 'Confidence monitor', 'Livestream', 'Audience']))

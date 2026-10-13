@@ -430,6 +430,8 @@ export function createProjectionWindow(
     fullscreenable: true,
     hasShadow: false,
     roundedCorners: false,
+    // A Mac keeps a window below the menu bar unless it may be larger than the screen: a display-bound output covers it.
+    ...(isMac && !windowed ? { enableLargerThanScreen: true } : {}),
     webPreferences: {
       preload: preloadPath(),
       sandbox: false,
@@ -460,10 +462,16 @@ export function createProjectionWindow(
     if (win.isDestroyed()) return
     if (!windowed) {
       win.setBounds(display.bounds)
-      // Native full screen on macOS moves the window into its own Space, which
-      // breaks always-on-top; the simple variant stays put.
-      if (isMac) win.setSimpleFullScreen(true)
-      else win.setFullScreen(true)
+      /*
+       * Native full screen on macOS moves the window into its own Space, which
+       * breaks always-on-top. Simple full screen stayed put, but it sets the
+       * whole app's presentation options: while AutoSermon was in front the
+       * Dock and the menu bar hid on every screen, as if set to hide
+       * themselves, on a Mac where they were not (12 Oct). The window is
+       * already the display's size, above everything and on every Space,
+       * which is all full screen was for there.
+       */
+      if (!isMac) win.setFullScreen(true)
     }
     win.showInactive()
   })
@@ -540,6 +548,96 @@ export function listDisplays(): DisplayInfo[] {
     scaleFactor: d.scaleFactor,
     operator: d.id === operatorId
   }))
+}
+
+/* ----------------------------------------------------------------- identify */
+
+/** What Identify shows on one monitor. */
+export interface IdentifyCard {
+  displayId: number
+  number: number
+  color: string
+  /** The screen it is: its output's name, or that nothing uses it. */
+  title: string
+  /** Display 2 · 1920×1080. */
+  sub: string
+}
+
+let identifyWindows: BrowserWindow[] = []
+let identifyTimer: ReturnType<typeof setTimeout> | null = null
+
+const escapeHtml = (text: string): string =>
+  text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+
+/** The page Identify puts on a monitor: the mark, its number in its colour, and its name. */
+const identifyPage = (card: IdentifyCard): string => `<!doctype html><html><head><meta charset="utf-8"><title>Identify</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0b0d;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5vh;box-sizing:border-box;border:1.2vh solid ${card.color}}
+.mark{width:12vh;height:12vh;color:#fff;opacity:.9}
+.num{font-size:34vh;font-weight:800;line-height:1;color:${card.color}}
+.title{font-size:6vh;font-weight:600;max-width:90vw;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{font-size:3vh;color:#a1a1aa}
+.name{position:absolute;top:3vh;left:3.5vh;display:flex;align-items:center;gap:1.5vh;font-size:3vh;font-weight:600;letter-spacing:.02em}
+.name svg{width:4vh;height:4vh}
+</style></head><body>
+<div class="name">${MARK}AutoSermon</div>
+<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="8" d="M10 56 32 9l22 47"/><path stroke-width="4" d="M18 42h4l3-6 4 10 4-14 4 12 3-4h6"/></g></svg>
+<div class="num">${card.number}</div>
+<div class="title">${escapeHtml(card.title)}</div>
+<div class="sub">${escapeHtml(card.sub)}</div>
+</body></html>`
+
+const MARK =
+  '<svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="8" d="M10 56 32 9l22 47"/><path stroke-width="4" d="M18 42h4l3-6 4 10 4-14 4 12 3-4h6"/></g></svg>'
+
+/** Closes whatever Identify has up. */
+export function closeIdentify(): void {
+  if (identifyTimer) clearTimeout(identifyTimer)
+  identifyTimer = null
+  for (const win of identifyWindows) if (!win.isDestroyed()) win.destroy()
+  identifyWindows = []
+}
+
+/**
+ * Puts each monitor's number, colour and name on the monitor itself for a few
+ * seconds, as ProPresenter's Identify does, so a church can tell which
+ * connection is which wall (12 Oct). Over everything, outputs included; it
+ * takes nothing down and goes by itself.
+ */
+export function identifyDisplays(cards: IdentifyCard[], ms = 5000): number {
+  closeIdentify()
+  const isMac = process.platform === 'darwin'
+  const all = screen.getAllDisplays()
+  for (const card of cards) {
+    const display = all.find((d) => d.id === card.displayId)
+    if (!display) continue
+    const win = new BrowserWindow({
+      ...display.bounds,
+      frame: false,
+      show: false,
+      focusable: false,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      hasShadow: false,
+      backgroundColor: '#0b0b0d',
+      title: `Identify ${card.number}`,
+      ...(isMac ? { enableLargerThanScreen: true } : {}),
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, spellcheck: false }
+    })
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return
+      win.setBounds(display.bounds)
+      win.showInactive()
+    })
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(identifyPage(card))}`).catch((err) => log.warn('windows: identify page did not load', err))
+    identifyWindows.push(win)
+  }
+  identifyTimer = setTimeout(closeIdentify, ms)
+  return identifyWindows.length
 }
 
 /** Subscribe to display topology changes; returns an unsubscribe function. */
