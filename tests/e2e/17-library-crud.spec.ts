@@ -211,17 +211,29 @@ test.describe('folders', () => {
     expect(s.folders.some((f) => f.id === parent.id)).toBe(false)
   })
 
-  test('deleting a folder does not delete the items filed in it', async () => {
+  test('deleting a folder puts it in recovery with its items, and restore brings it back whole', async () => {
     const folder: Folder = { id: id('folder'), name: 'Temporary', parentId: null }
+    const inner: Folder = { id: id('folder'), name: 'Inner', parentId: folder.id }
     await invoke(h.page, 'library:saveFolder', folder)
+    await invoke(h.page, 'library:saveFolder', inner)
 
     const item = { ...(makeItem('Filed Away') as ServiceItem), folderId: folder.id }
+    const deeper = { ...(makeItem('Filed Deeper') as ServiceItem), folderId: inner.id }
     await invoke(h.page, 'library:saveItem', item)
+    await invoke(h.page, 'library:saveItem', deeper)
 
     await invoke(h.page, 'library:deleteFolder', folder.id)
-    const s = await snap()
-    expect(s.folders.some((f) => f.id === folder.id)).toBe(false)
-    expect(s.items.some((i) => i.id === item.id), 'items must survive their folder').toBe(true)
+    let s = await snap()
+    expect(s.folders.some((f) => f.id === folder.id || f.id === inner.id)).toBe(false)
+    expect(s.items.some((i) => i.id === item.id || i.id === deeper.id)).toBe(false)
+    expect(s.deleted.find((d) => d.id === folder.id)).toMatchObject({ kind: 'folder', name: 'Temporary', count: 2 })
+
+    await invoke(h.page, 'library:restoreItem', folder.id)
+    s = await snap()
+    expect(s.folders.find((f) => f.id === inner.id)?.parentId).toBe(folder.id)
+    expect(s.items.find((i) => i.id === item.id)?.folderId).toBe(folder.id)
+    expect(s.items.find((i) => i.id === deeper.id)?.folderId).toBe(inner.id)
+    expect(s.deleted.some((d) => d.id === folder.id)).toBe(false)
   })
 })
 

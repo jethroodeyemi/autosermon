@@ -1,10 +1,9 @@
 /**
  * Which playlist an order of service sings from, when an item names none.
  *
- * The director follows songs from it, and the session editor's Songs menu
- * names it as "Service playlist (…)". Both call servicePlaylist, and these
- * pin the order the director has always used: a list an item names, then the
- * list holding what the items trigger, then the library's first.
+ * The director follows songs from it. These pin its order: a list an item
+ * names, then the list holding what the items trigger; never the library's
+ * first, which no part of the service chose (12 Oct).
  */
 import { describe, expect, it } from 'vitest'
 import { servicePlaylist } from '../../src/shared/service-playlist'
@@ -46,14 +45,14 @@ describe('servicePlaylist', () => {
     expect(servicePlaylist(schedule, library)?.id).toBe('evening')
   })
 
-  it('falls back to the first playlist in the library', () => {
-    expect(servicePlaylist({ sessions: [item({}), item({ triggerItemId: 'not-in-any-list' })] }, library)?.id).toBe('old')
-    expect(servicePlaylist({ sessions: [] }, library)?.id).toBe('old')
+  it('is nothing when the service points at no playlist, not the library’s first', () => {
+    expect(servicePlaylist({ sessions: [item({}), item({ triggerItemId: 'not-in-any-list' })] }, library)).toBeUndefined()
+    expect(servicePlaylist({ sessions: [] }, library)).toBeUndefined()
   })
 
-  it('with no order of service, is the first playlist', () => {
-    expect(servicePlaylist(null, library)?.id).toBe('old')
-    expect(servicePlaylist(undefined, library)?.id).toBe('old')
+  it('with no order of service, is nothing', () => {
+    expect(servicePlaylist(null, library)).toBeUndefined()
+    expect(servicePlaylist(undefined, library)).toBeUndefined()
   })
 
   it('is nothing when the library has no playlists', () => {

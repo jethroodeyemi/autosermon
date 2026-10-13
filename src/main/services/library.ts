@@ -55,6 +55,7 @@ import type {
   Message,
   MessageTheme,
   Playlist,
+  PlaylistFolder,
   Prop,
   Schedule,
   ServiceItem,
@@ -85,6 +86,7 @@ import {
   type ImportContext,
   type ReadDocumentResult,
   coerceFolder,
+  coercePlaylistFolder,
   coerceItem,
   coerceLayout,
   coerceMessage,
@@ -166,6 +168,7 @@ type CollectionName =
   | 'messages'
   | 'messageThemes'
   | 'stageLayouts'
+  | 'playlistFolders'
   | 'trash'
 
 const COLLECTION_FILES: Record<CollectionName, string> = {
@@ -180,6 +183,7 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   messages: 'messages.json',
   messageThemes: 'message-themes.json',
   stageLayouts: 'stage-layouts.json',
+  playlistFolders: 'playlist-folders.json',
   trash: 'trash.json'
 }
 
@@ -196,6 +200,7 @@ const COLLECTION_LABELS: Record<CollectionName, string> = {
   messages: 'messages',
   messageThemes: 'message themes',
   stageLayouts: 'stage layouts',
+  playlistFolders: 'playlist folders',
   trash: 'deleted items'
 }
 
@@ -269,8 +274,8 @@ const sameFill = (a: Background, b: Background): boolean =>
   a.type === b.type && (a.value ?? '') === (b.value ?? '') && !a.assetId && !a.dim
 
 /**
- * A soft-deleted item, playlist or schedule, kept whole so a restore is
- * lossless. Exactly one of `item`, `playlist` and `schedule` is set.
+ * A soft-deleted item, playlist, schedule or folder, kept whole so a restore
+ * is lossless. Exactly one of `item`, `playlist`, `schedule` and `folder` is set.
  */
 interface TrashEntry {
   id: Id
@@ -286,8 +291,15 @@ interface TrashEntry {
   item?: ServiceItem
   playlist?: Playlist
   schedule?: Schedule
+  /** A folder with the folders and items in it, the first folder the one deleted. */
+  folder?: TrashedFolder
   /** Playlists the item belonged to, so restoring puts it back in the service. */
   playlistIds: Id[]
+}
+
+interface TrashedFolder {
+  folders: Folder[]
+  items: Array<{ item: ServiceItem; playlistIds: Id[] }>
 }
 
 /* ------------------------------------------------------------- tiny utils */
@@ -938,6 +950,7 @@ class LibraryStore {
   messages: Message[] = []
   messageThemes: MessageTheme[] = []
   stageLayouts: StageLayout[] = []
+  playlistFolders: PlaylistFolder[] = []
   trash: TrashEntry[] = []
 
   /**
@@ -1029,7 +1042,7 @@ class LibraryStore {
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash] =
+    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders] =
       await Promise.all([
         this.loadCollection('items', coerceItem),
         this.loadCollection('playlists', coercePlaylist),
@@ -1042,8 +1055,10 @@ class LibraryStore {
         this.loadCollection('messages', coerceMessage),
         this.loadCollection('messageThemes', coerceMessageTheme),
         this.loadCollection('stageLayouts', coerceStageLayout),
-        this.loadCollection('trash', coerceTrashEntry)
+        this.loadCollection('trash', coerceTrashEntry),
+        this.loadCollection('playlistFolders', coercePlaylistFolder)
       ])
+    this.playlistFolders = playlistFolders.records
 
     this.items = items.records
     // No items file: a first run, or a library folder gone missing. Either way nothing to vouch for pictures.
@@ -1378,6 +1393,8 @@ class LibraryStore {
         return this.messageThemes
       case 'stageLayouts':
         return this.stageLayouts
+      case 'playlistFolders':
+        return this.playlistFolders
       default:
         return this.trash
     }
@@ -1518,6 +1535,7 @@ class LibraryStore {
   forget(entries: TrashEntry[]): void {
     for (const entry of entries) {
       if (entry.item) for (const id of itemAssets(entry.item)) this.purgedAssets.add(id)
+      for (const { item } of entry.folder?.items ?? []) for (const id of itemAssets(item)) this.purgedAssets.add(id)
     }
   }
 
@@ -1579,6 +1597,7 @@ class LibraryStore {
       messages: [...this.messages],
       messageThemes: [...this.messageThemes],
       stageLayouts: [...this.stageLayouts],
+      playlistFolders: [...this.playlistFolders],
       deleted: this.deletedList()
     }
   }
@@ -1596,7 +1615,9 @@ class LibraryStore {
         ? { count: entry.playlist.itemIds.filter((id) => this.getItem(id)).length }
         : entry.schedule
           ? { count: entry.schedule.sessions.length }
-          : {})
+          : entry.folder
+            ? { count: entry.folder.items.length }
+            : {})
     }))
   }
 
@@ -1626,6 +1647,7 @@ class LibraryStore {
     if (want.has('messages')) out.messages = [...this.messages]
     if (want.has('messageThemes')) out.messageThemes = [...this.messageThemes]
     if (want.has('stageLayouts')) out.stageLayouts = [...this.stageLayouts]
+    if (want.has('playlistFolders')) out.playlistFolders = [...this.playlistFolders]
     if (want.has('media')) {
       out.media = mediaStore()?.list() ?? []
       out.mediaFolders = mediaStore()?.folders() ?? []
@@ -1816,6 +1838,28 @@ class LibraryStore {
 /** Trash rows are our own shape, so validate them here rather than in formats. */
 const coerceTrashEntry = (value: unknown): TrashEntry | null => {
   if (!isRecord(value)) return null
+  if (isRecord(value.folder) && Array.isArray(value.folder.folders)) {
+    const folders = value.folder.folders.map(coerceFolder).filter((x): x is Folder => x !== null)
+    const items = (Array.isArray(value.folder.items) ? value.folder.items : [])
+      .map((entry: unknown) => {
+        if (!isRecord(entry)) return null
+        const item = coerceItem(entry.item)
+        if (!item) return null
+        const playlistIds = Array.isArray(entry.playlistIds) ? entry.playlistIds.filter((id): id is string => typeof id === 'string') : []
+        return { item, playlistIds }
+      })
+      .filter((x): x is { item: ServiceItem; playlistIds: Id[] } => x !== null)
+    if (!folders[0]) return null
+    return {
+      id: folders[0].id,
+      kind: 'folder',
+      name: typeof value.name === 'string' ? value.name : folders[0].name,
+      deletedAt: typeof value.deletedAt === 'number' ? value.deletedAt : nowStamp(),
+      slides: items.reduce((n, { item }) => n + item.slides.length, 0),
+      folder: { folders, items },
+      playlistIds: []
+    }
+  }
   const playlist = isRecord(value.playlist) ? coercePlaylist(value.playlist) : null
   const schedule = !playlist && isRecord(value.schedule) ? coerceSchedule(value.schedule) : null
   const list = playlist ?? schedule
@@ -2315,6 +2359,11 @@ const mod: ServiceModule = {
         return
       }
       const [entry] = library.trash.splice(at, 1)
+      if (entry.folder) {
+        restoreFolder(entry.folder)
+        ctx.toast('success', `"${entry.name}" is back in your library.`)
+        return
+      }
       if (entry.playlist || entry.schedule) {
         restoreList(entry)
         ctx.toast('success', `"${entry.name}" is back in your library.`)
@@ -2425,6 +2474,78 @@ const mod: ServiceModule = {
       log.info(`library: playlist "${playlist.name}" moved to recovery`)
     })
 
+    /* ---------------------------------------------------- playlist folders */
+
+    ctx.handle('library:savePlaylistFolder', async (raw) => {
+      const incoming = coercePlaylistFolder(raw)
+      if (!incoming) throw new Error('That folder could not be saved.')
+      // A folder may not go inside itself, or the list loops forever.
+      for (let at: Id | null = incoming.parentId; at; at = library.playlistFolders.find((f) => f.id === at)?.parentId ?? null) {
+        if (at === incoming.id) throw new Error('A folder cannot go inside itself.')
+      }
+      upsert(library.playlistFolders, incoming)
+      library.markDirty('playlistFolders')
+      return incoming
+    })
+
+    /*
+     * A playlist folder goes with what is in it: the folders in it, and its
+     * playlists to Recovery one by one, where each is restored to the top of
+     * the list if its folder has gone.
+     */
+    ctx.handle('library:deletePlaylistFolder', async (id) => {
+      if (!library.playlistFolders.some((f) => f.id === id)) return
+      const inside = new Set([id])
+      for (let grew = true; grew; ) {
+        grew = false
+        for (const f of library.playlistFolders) {
+          if (f.parentId && inside.has(f.parentId) && !inside.has(f.id)) {
+            inside.add(f.id)
+            grew = true
+          }
+        }
+      }
+      const held = library.playlists.filter((p) => p.folderId && inside.has(p.folderId))
+      for (const playlist of held) toRecovery({ playlist })
+      library.playlists = library.playlists.filter((p) => !(p.folderId && inside.has(p.folderId)))
+      library.playlistFolders = library.playlistFolders.filter((f) => !inside.has(f.id))
+      library.markDirty('playlistFolders', ...(held.length ? (['playlists', 'trash'] as const) : []))
+    })
+
+    /** A drag in the playlist list: where each one moved now sits. */
+    ctx.handle('library:arrangePlaylists', async (places) => {
+      const folderIds = new Set(library.playlistFolders.map((f) => f.id))
+      let playlists = false
+      let folders = false
+      for (const place of Array.isArray(places) ? places : []) {
+        if (!place || typeof place.id !== 'string' || !Number.isFinite(place.position)) continue
+        const parentId = typeof place.parentId === 'string' && folderIds.has(place.parentId) ? place.parentId : null
+        if (place.kind === 'folder') {
+          const folder = library.playlistFolders.find((f) => f.id === place.id)
+          if (!folder) continue
+          // Not inside itself or one of its own.
+          let loops = false
+          for (let at: Id | null = parentId; at; at = library.playlistFolders.find((f) => f.id === at)?.parentId ?? null) {
+            if (at === folder.id) loops = true
+            if (loops) break
+          }
+          if (loops) continue
+          folder.parentId = parentId
+          folder.position = place.position
+          folders = true
+        } else {
+          const playlist = library.getPlaylist(place.id)
+          if (!playlist) continue
+          if (parentId) playlist.folderId = parentId
+          else delete playlist.folderId
+          playlist.position = place.position
+          playlists = true
+        }
+      }
+      if (folders) library.markDirty('playlistFolders')
+      if (playlists) library.markDirty('playlists')
+    })
+
     /** Files a deleted playlist or schedule in Recovery, newest first. */
     function toRecovery(what: { playlist: Playlist } | { schedule: Schedule }): void {
       const record = 'playlist' in what ? what.playlist : what.schedule
@@ -2438,6 +2559,30 @@ const mod: ServiceModule = {
         ...what,
         playlistIds: []
       })
+    }
+
+    /**
+     * Puts a folder from Recovery back whole: its folders under their own ids
+     * (at the top level when the folder above has gone since), its items, and
+     * each item in the playlists it was in.
+     */
+    function restoreFolder(trashed: TrashedFolder): void {
+      const ids = new Set(trashed.folders.map((f) => f.id))
+      for (const folder of trashed.folders) {
+        const parentId = folder.parentId && (ids.has(folder.parentId) || library.folders.some((f) => f.id === folder.parentId)) ? folder.parentId : null
+        upsert(library.folders, { ...folder, parentId })
+      }
+      for (const { item, playlistIds } of trashed.items) {
+        upsert(library.items, item)
+        for (const playlistId of playlistIds) {
+          const playlist = library.getPlaylist(playlistId)
+          if (!playlist || playlist.itemIds.includes(item.id)) continue
+          playlist.itemIds.push(item.id)
+          playlist.updatedAt = nowStamp()
+        }
+      }
+      if (trashed.items.length) library.markItemsDirty(trashed.items.map(({ item }) => item.id))
+      library.markDirty('folders', 'playlists', 'trash')
     }
 
     /**
@@ -2491,28 +2636,57 @@ const mod: ServiceModule = {
 
     ctx.handle('library:saveFolder', async (folder) => saveFolder(folder))
 
+    /*
+     * A folder goes with everything in it, into Recovery as one entry, as a
+     * folder does in Finder or ProPresenter.
+     *
+     * Its items used to move up a level, and a top-level folder's went back to
+     * the folder for their kind, which was made again if it had gone: deleting
+     * Presentations or Service assets put the same folder straight back (12 Oct).
+     */
     ctx.handle('library:deleteFolder', async (id) => {
-      const folder = removeById(library.folders, id)
-      if (!folder) return
-      // Grandchildren move up rather than vanishing with their parent.
-      for (const child of library.folders) {
-        if (child.parentId === id) child.parentId = folder.parentId
+      const root = library.folders.find((f) => f.id === id)
+      if (!root) return
+      const inside = new Set([id])
+      for (let grew = true; grew; ) {
+        grew = false
+        for (const f of library.folders) {
+          if (f.parentId && inside.has(f.parentId) && !inside.has(f.id)) {
+            inside.add(f.id)
+            grew = true
+          }
+        }
       }
-      let touchedItems = false
-      for (const item of library.items) {
-        if (item.folderId !== id) continue
-        item.folderId = folder.parentId
-        item.updatedAt = nowStamp()
-        touchedItems = true
-      }
+      const folders = [root, ...library.folders.filter((f) => f.id !== id && inside.has(f.id))]
+      const held = library.items.filter((item) => item.folderId && inside.has(item.folderId))
+      const items = held.map((item) => {
+        const playlistIds: Id[] = []
+        for (const playlist of library.playlists) {
+          if (!playlist.itemIds.includes(item.id)) continue
+          playlistIds.push(playlist.id)
+          playlist.itemIds = playlist.itemIds.filter((entry) => entry !== item.id)
+          playlist.updatedAt = nowStamp()
+        }
+        return { item, playlistIds }
+      })
+      library.folders = library.folders.filter((f) => !inside.has(f.id))
+      library.items = library.items.filter((item) => !(item.folderId && inside.has(item.folderId)))
       library.markDirty('folders')
-      if (touchedItems) library.markDirty('items')
-      /*
-       * A deleted top-level folder leaves its items pointing at null — no
-       * address at all. They are filed by kind instead, into the folder that
-       * kind belongs in, which is made if it is not there.
-       */
-      library.settleFolders()
+      // An empty folder is simply gone; one that held something can be put back whole.
+      if (items.length === 0 && folders.length === 1) return
+      library.trash = library.trash.filter((entry) => entry.id !== id)
+      library.trash.unshift({
+        id,
+        kind: 'folder',
+        name: root.name,
+        deletedAt: nowStamp(),
+        slides: held.reduce((n, item) => n + item.slides.length, 0),
+        folder: { folders, items },
+        playlistIds: []
+      })
+      if (held.length) library.markItemsDirty(held.map((item) => item.id))
+      library.markDirty('playlists', 'trash')
+      log.info(`library: folder "${root.name}" moved to recovery with ${held.length} item(s)`)
     })
 
     /* ----------------------------------------------------------- themes */
@@ -3420,6 +3594,8 @@ const mod: ServiceModule = {
           else program?.hideMessage(up.id)
         }
       }
+      // A backup from before playlist folders says nothing about them: the ones here stay.
+      if (backup.playlistFolders) library.playlistFolders = backup.playlistFolders
       // A backup from before stage layouts says nothing about them: the ones here stay.
       if (backup.stageLayouts) {
         library.stageLayouts = backup.stageLayouts
@@ -3455,6 +3631,7 @@ const mod: ServiceModule = {
         'messages',
         'messageThemes',
         'stageLayouts',
+        'playlistFolders',
         'trash'
       )
       await library.flush()
@@ -3690,7 +3867,8 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     props: library.props,
     messages: library.messages,
     messageThemes: library.messageThemes,
-    stageLayouts: library.stageLayouts
+    stageLayouts: library.stageLayouts,
+    playlistFolders: library.playlistFolders
   }
 }
 

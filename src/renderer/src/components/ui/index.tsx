@@ -737,7 +737,8 @@ export const Modal: React.FC<
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
+      // A list open inside it (a SearchSelect) closes itself first.
+      if (e.key === 'Escape' && !(e.target as Element | null)?.closest?.('[data-keeps-escape]')) {
         e.stopPropagation()
         onClose()
       }

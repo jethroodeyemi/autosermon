@@ -3,8 +3,9 @@
  *
  * A folder can hold folders ("New folder inside"), but every list of them was
  * drawn from the flat array, so a folder three deep sat beside the top level
- * with nothing to say where it lived. These put each one under its parent, in
- * the order they were made, with how deep it is.
+ * with nothing to say where it lived. These put each one under its parent,
+ * A to Z among its siblings, with how deep it is. They were in the order they
+ * were made, so a library grown over a year was in no order at all (12 Oct).
  */
 import type { Folder, Id, ItemKind } from '@shared/types'
 
@@ -14,7 +15,10 @@ export interface FolderRow {
   depth: number
 }
 
-/** Folders depth first, each after its parent. A parent that is gone counts as the top level. */
+/** A to Z as a person reads it: 2 before 10, and a capital no different from its small letter. */
+export const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+
+/** Folders depth first, each after its parent, A to Z. A parent that is gone counts as the top level. */
 export const folderTree = (folders: Folder[]): FolderRow[] => {
   const known = new Set(folders.map((f) => f.id))
   const children = new Map<Id | null, Folder[]>()
@@ -22,6 +26,7 @@ export const folderTree = (folders: Folder[]): FolderRow[] => {
     const parent = f.parentId && known.has(f.parentId) ? f.parentId : null
     children.set(parent, [...(children.get(parent) ?? []), f])
   }
+  for (const list of children.values()) list.sort((a, b) => byName(a.name, b.name))
   const rows: FolderRow[] = []
   const placed = new Set<Id>()
   const walk = (parent: Id | null, depth: number): void => {

@@ -568,8 +568,9 @@ test.describe('folder CRUD', () => {
     await expect(confirm).toBeVisible()
     await confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(async () => (await snapshot()).folders.some((f) => f.id === '136-folder-a')).toBe(false)
-    // Its nested folder moved to the top level rather than vanishing.
-    await expect.poll(async () => (await snapshot()).folders.find((f) => f.name === '136 Nested Folder')?.parentId).toBeNull()
+    // Its nested folder went with it, and the two wait in Recovery as one.
+    expect((await snapshot()).folders.some((f) => f.name === '136 Nested Folder')).toBe(false)
+    expect((await snapshot()).deleted.some((d) => d.id === '136-folder-a' && d.kind === 'folder')).toBe(true)
   })
 })
 
@@ -582,7 +583,9 @@ test.describe('playlist CRUD', () => {
 
   test('Playlists "+" creates a playlist', async () => {
     await goTo(h.page, 'service')
-    await h.page.getByRole('button', { name: 'New playlist', exact: true }).click()
+    // "+" offers a playlist or a playlist folder.
+    await h.page.getByRole('button', { name: 'New playlist or folder', exact: true }).click()
+    await h.page.getByRole('menuitem', { name: 'New playlist', exact: true }).click()
     const dialog = h.page.getByRole('dialog', { name: 'New playlist' })
     await dialog.getByRole('textbox').fill('136 Fresh Playlist')
     await dialog.getByRole('button', { name: 'Create' }).click()
@@ -597,7 +600,7 @@ test.describe('playlist CRUD', () => {
     await expect(playlistRow('136-playlist-a')).toBeVisible()
 
     await playlistRow('136-playlist-a').click({ button: 'right' })
-    await h.page.getByRole('menuitem', { name: 'New playlist' }).click()
+    await h.page.getByRole('menuitem', { name: 'New playlist', exact: true }).click()
     const newDialog = h.page.getByRole('dialog').filter({ hasText: 'New playlist' })
     await expect(newDialog).toBeVisible()
     const countBefore = (await snapshot()).playlists.length

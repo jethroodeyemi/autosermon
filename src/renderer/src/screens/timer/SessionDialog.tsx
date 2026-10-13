@@ -6,12 +6,14 @@
  * starts, which is how the design wires the schedule to the program output.
  */
 import React, { useEffect, useMemo, useState } from 'react'
-import type { AutoLiveKind, Playlist, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
+import type { AutoLiveKind, Folder, Playlist, PlaylistFolder, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
 import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, inheritedAutoLive, offeredKind, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
-import { servicePlaylist } from '@shared/service-playlist'
+import { playlistTree } from '@shared/playlist-tree'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Textarea, cx } from '@/components/ui'
+import { SearchSelect, type SearchOption } from '@/components/ui/SearchSelect'
+import { byName, folderTree } from '@/lib/folders'
 import { minutes, timeRange } from '@/lib/format'
 import css from './timer.module.css'
 
@@ -103,6 +105,51 @@ export const slideLabel = (slide: Slide, index: number): string => {
   return `${index + 1}. ${label || slide.kind}`
 }
 
+/** A folder's name with the folders above it: "Sundays / October". */
+const folderPath = <T extends { id: string; name: string; parentId: string | null }>(id: string | null | undefined, all: readonly T[]): string => {
+  const names: string[] = []
+  for (let at = all.find((x) => x.id === id), steps = 0; at && steps <= all.length; at = all.find((x) => x.id === at!.parentId), steps++) {
+    names.unshift(at.name)
+  }
+  return names.join(' / ')
+}
+
+/** Items under their library folder, the folders as the library lists them and A to Z in each. */
+export const itemOptions = (items: readonly ServiceItem[], folders: readonly Folder[], sub?: (item: ServiceItem) => string): SearchOption[] => {
+  const order = folderTree([...folders]).map((row) => row.folder.id)
+  const rank = (id: string | null | undefined): number => {
+    const i = id ? order.indexOf(id) : -1
+    return i < 0 ? order.length : i
+  }
+  return [...items]
+    .sort((a, b) => rank(a.folderId) - rank(b.folderId) || byName(a.name, b.name))
+    .map((item) => ({
+      value: item.id,
+      label: item.name,
+      group: folderPath(item.folderId, folders) || 'Other',
+      ...(sub ? { sub: sub(item) } : {})
+    }))
+}
+
+/** Playlists as the Playlists list orders them, under their playlist folder; those at the top first. */
+export const playlistOptions = (playlists: readonly Playlist[], folders: readonly PlaylistFolder[], items: readonly ServiceItem[]): SearchOption[] => {
+  const kinds = new Map(items.map((i) => [i.id, i.kind]))
+  const rows = playlistTree(playlists, folders, new Set()).flatMap((row) => (row.kind === 'playlist' ? [row.playlist] : []))
+  const top = rows.filter((p) => !p.folderId || !folders.some((x) => x.id === p.folderId))
+  const inFolders = rows.filter((p) => !top.includes(p))
+  return [...top, ...inFolders].map((p) => {
+    const songs = p.itemIds.filter((id) => kinds.get(id) === 'song').length
+    return {
+      value: p.id,
+      label: p.name,
+      group: top.includes(p) ? 'Playlists' : folderPath(p.folderId, folders),
+      sub: `${songs} song${songs === 1 ? '' : 's'}`
+    }
+  })
+}
+
+const KIND_LABELS: Record<string, string> = { song: 'Song', presentation: 'Presentation', scripture: 'Scripture', media: 'Media', assets: 'Assets' }
+
 export const SessionDialog: React.FC<SessionDialogProps> = ({
   open,
   session,
@@ -124,26 +171,22 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
 
   const patch = (p: Partial<Draft>): void => setDraft((d) => ({ ...d, ...p }))
 
+  const folders = useStore((st) => st.folders)
+  const playlistFolders = useStore((st) => st.playlistFolders)
   const presentations = useMemo(() => items.filter((i) => i.kind === 'presentation'), [items])
+  const songLists = useMemo(() => playlistOptions(playlists, playlistFolders, items), [playlists, playlistFolders, items])
+  const presentationChoices = useMemo(() => itemOptions(presentations, folders), [presentations, folders])
+  const itemChoices = useMemo(() => itemOptions(items, folders, (i) => KIND_LABELS[i.kind] ?? i.kind), [items, folders])
 
   const triggerItem = useMemo(
     () => items.find((i) => i.id === draft.triggerItemId) ?? null,
     [items, draft.triggerItemId]
   )
 
-  /*
-   * What "the service's playlist" is, named, exactly as the director will
-   * choose it (@shared/service-playlist): the order of service loaded in
-   * Timer, with this item as it would be saved with no list of its own.
-   */
-  const schedule = useStore((st) => st.schedule)
-  const serviceList = useMemo(() => {
-    const others = (schedule?.sessions ?? []).filter((x) => x.id !== session?.id)
-    return servicePlaylist(
-      { sessions: [...others, { playlistId: null, triggerItemId: triggerItem?.id ?? null }] },
-      playlists
-    )
-  }, [schedule, session?.id, triggerItem, playlists])
+  const slideChoices = useMemo<SearchOption[]>(
+    () => (triggerItem?.slides ?? []).map((sl, i) => ({ value: String(i), label: slideLabel(sl, i), ...(sl.group ? { sub: sl.group } : {}) })),
+    [triggerItem]
+  )
 
   const durationSeconds = Math.max(60, Math.round(Number(draft.durationMin) || 0) * 60)
   const nameError = touched && !draft.name.trim() ? 'Give the session a name.' : null
@@ -360,18 +403,13 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
           */}
           <label className={css.formField}>
             <span className={css.formLabel}>Songs</span>
-            <Select
-              size="md"
+            <SearchSelect
+              aria-label="Songs"
               value={draft.playlistId}
-              onChange={(e) => patch({ playlistId: e.target.value })}
-            >
-              <option value="">Service playlist ({serviceList?.name ?? 'none'})</option>
-              {playlists.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
+              none={{ value: '', label: 'None' }}
+              options={songLists}
+              onChange={(playlistId) => patch({ playlistId })}
+            />
             <span className={css.formHint}>Only songs in this list are followed</span>
           </label>
 
@@ -381,18 +419,13 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
           */}
           <label className={css.formField}>
             <span className={css.formLabel}>Presentation</span>
-            <Select
-              size="md"
+            <SearchSelect
+              aria-label="Presentation"
               value={draft.presentationId}
-              onChange={(e) => patch({ presentationId: e.target.value })}
-            >
-              <option value="">None</option>
-              {presentations.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
+              none={{ value: '', label: 'None' }}
+              options={presentationChoices}
+              onChange={(presentationId) => patch({ presentationId })}
+            />
             <span className={css.formHint}>
               {presentations.length === 0
                 ? 'No presentations yet. Import one on the Presentation screen'
@@ -420,37 +453,24 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             <div className={css.formRow}>
               <label className={css.formField}>
                 <span className={css.formLabel}>Service item</span>
-                <Select
-                  size="md"
+                <SearchSelect
+                  aria-label="Service item"
                   value={draft.triggerItemId}
-                  onChange={(e) => patch({ triggerItemId: e.target.value, triggerSlideIndex: 0 })}
-                >
-                  <option value="">No trigger</option>
-                  {items.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name}
-                    </option>
-                  ))}
-                </Select>
+                  none={{ value: '', label: 'No trigger' }}
+                  options={itemChoices}
+                  onChange={(triggerItemId) => patch({ triggerItemId, triggerSlideIndex: 0 })}
+                />
               </label>
               <label className={css.formField}>
                 <span className={css.formLabel}>Slide</span>
-                <Select
-                  size="md"
+                <SearchSelect
+                  aria-label="Slide"
                   disabled={!triggerItem || triggerItem.slides.length === 0}
                   value={String(draft.triggerSlideIndex)}
-                  onChange={(e) => patch({ triggerSlideIndex: Number(e.target.value) })}
-                >
-                  {!triggerItem || triggerItem.slides.length === 0 ? (
-                    <option value="0">{triggerItem ? 'This item has no slides' : 'Pick an item first'}</option>
-                  ) : (
-                    triggerItem.slides.map((sl, i) => (
-                      <option key={sl.id} value={String(i)}>
-                        {slideLabel(sl, i)}
-                      </option>
-                    ))
-                  )}
-                </Select>
+                  placeholder={triggerItem ? 'This item has no slides' : 'Pick an item first'}
+                  options={slideChoices}
+                  onChange={(v) => patch({ triggerSlideIndex: Number(v) })}
+                />
               </label>
             </div>
           )}

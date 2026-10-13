@@ -237,6 +237,34 @@ describe('library', () => {
     expect((await parts<Folder>('folders')).some((f) => f.id === folderId)).toBe(false)
   })
 
+  it('create_playlist_folder, rename_playlist_folder, move_playlist, delete_playlist_folder', async () => {
+    type PF = { id: string; name: string; parentId: string | null; position?: number }
+    const made = await exercise('create_playlist_folder', { name: 'Ex Sundays' })
+    const folderId = made.result.playlistFolderId as string
+    expect((await parts<PF>('playlistFolders')).find((f) => f.id === folderId)).toMatchObject({ name: 'Ex Sundays', parentId: null })
+    await exercise('rename_playlist_folder', { folderId, name: 'Ex October' })
+    expect((await parts<PF>('playlistFolders')).find((f) => f.id === folderId)?.name).toBe('Ex October')
+
+    // A playlist made in it, and one moved into it before that one.
+    const first = (await exercise('create_playlist', { name: 'Ex 5 Oct', folderId })).result.playlistId as string
+    const second = (await exercise('create_playlist', { name: 'Ex 12 Oct' })).result.playlistId as string
+    expect((await playlist(first))?.folderId).toBe(folderId)
+    await exercise('move_playlist', { id: second, before: first })
+    expect((await playlist(second))?.folderId).toBe(folderId)
+    expect((await playlist(second))!.position!).toBeLessThan((await playlist(first))!.position!)
+    // Out to the top of the list again.
+    await exercise('move_playlist', { id: second, folderId: null })
+    expect((await playlist(second))?.folderId).toBeUndefined()
+
+    // Deleted with what it holds: its playlist to Recovery.
+    const gone = await exercise('delete_playlist_folder', { folderId }, { explicit: true })
+    expect(gone.card).toMatch(/Delete the playlist folder “Ex October” and its 1 playlist/)
+    expect((await parts<PF>('playlistFolders')).some((f) => f.id === folderId)).toBe(false)
+    expect(await playlist(first)).toBeUndefined()
+    expect((await trash()).some((t) => t.id === first)).toBe(true)
+    await exercise('delete_playlist', { playlistId: second }, { explicit: true })
+  })
+
   it('create_playlist, update_playlist, add_to_playlist, remove_from_playlist, reorder_playlist', async () => {
     const grace = await named('Amazing Grace')
     const sermon = await named('Sample Sermon')

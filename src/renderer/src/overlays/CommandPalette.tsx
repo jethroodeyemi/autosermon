@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom'
 import type { SearchResult } from '@shared/types'
 import { quickSearchMode } from '@shared/bible-search'
 import { useStore } from '@/store'
-import { Button, Kbd, SearchIcon, Spinner, cx } from '@/components/ui'
+import { Button, Kbd, SearchIcon, Spinner, cx, useToast } from '@/components/ui'
 import s from './overlays.module.css'
 import { keyLabel } from '@/lib/chord'
 import { pointerMoved } from '@/lib/pointer'
@@ -87,6 +87,8 @@ export const CommandPalette: React.FC = () => {
   const translation = useStore((st) => st.translation)
   const threshold = useStore((st) => st.settings?.bible.threshold ?? 80)
   const searchMode = useStore((st) => st.settings?.bible.searchMode)
+  const openPlaylist = useStore((st) => st.playlists.find((p) => p.id === st.activePlaylistId) ?? null)
+  const { push } = useToast()
 
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[]>([])
@@ -252,13 +254,8 @@ export const CommandPalette: React.FC = () => {
         }
         default: {
           const index = hit.slideIndex ?? 0
-          if (live) {
-            await st.goLiveSlide(hit.id, index)
-          } else {
-            st.setActiveItem(hit.id)
-            st.selectSlide(index)
-            st.setScreen('service')
-          }
+          if (live) await st.goLiveSlide(hit.id, index)
+          else st.revealItem(hit.id, index)
           break
         }
       }
@@ -283,6 +280,33 @@ export const CommandPalette: React.FC = () => {
     [close]
   )
 
+  /*
+   * The open playlist takes the highlighted song or presentation, and the
+   * search stays open for the next one: building a running order from search
+   * meant opening each item and finding its row in the library (12 Oct).
+   */
+  const addable = (row: Row | null): row is { key: string; hit: Hit } =>
+    !!row && !isVerseRow(row) && (row.hit.kind === 'item' || row.hit.kind === 'slide')
+  const addToPlaylist = useCallback(
+    async (hit: Hit): Promise<void> => {
+      const st = useStore.getState()
+      const target = st.playlists.find((p) => p.id === st.activePlaylistId)
+      if (!target) return
+      if (target.itemIds.includes(hit.id)) {
+        push('info', `Already in “${target.name}”`)
+        return
+      }
+      try {
+        await st.savePlaylist({ ...target, itemIds: [...target.itemIds, hit.id], updatedAt: Date.now() })
+        writeRecent(hit)
+        push('success', `Added to “${target.name}”`)
+      } catch (err) {
+        push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
   const run = useCallback(
     (row: Row, live: boolean): void => {
       if (isVerseRow(row)) void openVerse(row.verse, live)
@@ -304,6 +328,10 @@ export const CommandPalette: React.FC = () => {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       if (flat.length) setActive((a) => (a - 1 + flat.length) % flat.length)
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      const row = flat[active] ?? null
+      e.preventDefault()
+      if (addable(row) && openPlaylist) void addToPlaylist(row.hit)
     } else if (e.key === 'Enter') {
       const row = flat[active]
       if (row) {
@@ -435,6 +463,8 @@ export const CommandPalette: React.FC = () => {
               onOpen={(slideIndex) =>
                 isVerseRow(current) ? run(current, false) : void openHit({ ...current.hit, slideIndex }, false)
               }
+              onAdd={addable(current) ? () => void addToPlaylist(current.hit) : undefined}
+              addTo={openPlaylist?.name ?? null}
             />
           )}
         </div>
@@ -457,6 +487,11 @@ export const CommandPalette: React.FC = () => {
             Title and slide content
           </label>
           <span className="spacer" />
+          {addable(current) && openPlaylist && (
+            <span>
+              <Kbd>{keyLabel('Mod+Enter')}</Kbd> add to playlist
+            </span>
+          )}
           <span>
             <Kbd>↵</Kbd> open
           </span>

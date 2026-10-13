@@ -13,10 +13,10 @@ import c from '../settings.module.css'
 
 type DeletedEntry = { id: string; kind: string; name: string; deletedAt: number; slides: number; count?: number }
 
-/** What a deleted entry held: slides for an item, items for a playlist, sessions for a schedule. */
+/** What a deleted entry held: slides for an item, items for a playlist or folder, sessions for a schedule. */
 const contents = (d: DeletedEntry): string => {
   const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
-  if (d.kind === 'playlist') return plural(d.count ?? 0, 'item')
+  if (d.kind === 'playlist' || d.kind === 'folder') return plural(d.count ?? 0, 'item')
   if (d.kind === 'schedule') return plural(d.count ?? 0, 'session')
   return plural(d.slides, 'slide')
 }

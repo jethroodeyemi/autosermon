@@ -610,8 +610,9 @@ const reload = async (): Promise<void> => {
    * The playlist that schedule belongs to, when nobody has named one.
    *
    * Same failure otherwise: `playlists[0]` is last year's, so the follower
-   * spends the morning matching a choir against songs nobody is singing.
-   * Shared with the session editor, whose Songs menu names this list.
+   * spends the morning matching a choir against songs nobody is singing. And
+   * with nothing in the service pointing at a list there is none: no song is
+   * followed from a list the church did not choose.
    */
   const playlist: Playlist | undefined = playlistId
     ? snapshot.playlists.find((p) => p.id === playlistId)

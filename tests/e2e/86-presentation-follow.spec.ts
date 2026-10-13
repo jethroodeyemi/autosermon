@@ -82,11 +82,17 @@ test('the session names its presentation in Edit session, and a change there is 
   await goTo(h.page, 'timer')
   const row = h.page.getByRole('row').filter({ hasText: 'The WORD' })
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
-  const picker = h.page.getByRole('dialog').getByLabel('Presentation')
-  await expect(picker).toHaveValue(deck.id)
-  await expect(picker.locator('option', { hasText: 'faith-sermon' })).toHaveCount(1)
-
-  await picker.selectOption('')
+  const picker = h.page.getByRole('dialog').getByRole('combobox', { name: 'Presentation', exact: true })
+  await expect(picker).toHaveAttribute('data-value', deck.id)
+  await expect(picker).toHaveText('faith-sermon')
+  // Its list finds it by name, and None takes it off.
+  await picker.click()
+  await h.page.getByRole('textbox', { name: 'Search presentation' }).fill('faith')
+  const list = h.page.getByRole('listbox', { name: 'Presentation' })
+  await expect(list.getByRole('option')).toHaveCount(1)
+  await h.page.getByRole('textbox', { name: 'Search presentation' }).fill('')
+  await list.locator('[data-value=""]').click()
+  await expect(picker).toHaveText('None')
   await h.page.getByRole('button', { name: 'Save session' }).click()
   const saved = async (): Promise<string | null | undefined> =>
     (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).schedules
@@ -95,7 +101,9 @@ test('the session names its presentation in Edit session, and a change there is 
   await expect.poll(saved).toBeNull()
 
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
-  await picker.selectOption(deck.id)
+  await picker.click()
+  await h.page.getByRole('listbox', { name: 'Presentation' }).locator(`[data-value="${deck.id}"]`).click()
+  await expect(picker).toHaveText('faith-sermon')
   await h.page.getByRole('button', { name: 'Save session' }).click()
   await expect.poll(saved).toBe(deck.id)
   // The running service follows the order it started on, so reload it with the edit.

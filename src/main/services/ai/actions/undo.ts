@@ -17,7 +17,7 @@
  * written over.
  */
 import { createHash } from 'node:crypto'
-import type { Folder, Id, Look, LibraryCollection, MediaAsset, Message, MessageTheme, Output, Playlist, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
+import type { Folder, Id, Look, LibraryCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
 import type { ServiceContext } from '../../../context'
 import { assetsInUse, assetsOnScreen } from '../../media-use'
 
@@ -26,6 +26,7 @@ export type UndoKind =
   | 'playlist'
   | 'schedule'
   | 'folder'
+  | 'playlistFolder'
   | 'prop'
   | 'theme'
   | 'layout'
@@ -181,6 +182,7 @@ const COLLECTIONS: Partial<Record<UndoKind, LibraryCollection>> = {
   playlist: 'playlists',
   schedule: 'schedules',
   folder: 'folders',
+  playlistFolder: 'playlistFolders',
   prop: 'props',
   theme: 'themes',
   layout: 'layouts',
@@ -223,6 +225,7 @@ const NOUN: Record<UndoKind, string> = {
   playlist: 'a playlist',
   schedule: 'a schedule',
   folder: 'a folder',
+  playlistFolder: 'a playlist folder',
   prop: 'a prop',
   theme: 'a theme',
   layout: 'a layout',
@@ -322,8 +325,17 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
       return 'done'
     }
     case 'folder':
-      if (before === null) await ctx.invoke('library:deleteFolder', id)
+      if (deleted) {
+        // One that held something is in Recovery whole; an empty one is made again.
+        const held = (await ctx.services.library?.snapshot())?.deleted.some((d) => d.id === id)
+        if (held) await ctx.invoke('library:restoreItem', id)
+        else if (before) await ctx.invoke('library:saveFolder', before as Folder)
+      } else if (before === null) await ctx.invoke('library:deleteFolder', id)
       else await ctx.invoke('library:saveFolder', before as Folder)
+      return 'done'
+    case 'playlistFolder':
+      if (before === null) await ctx.invoke('library:deletePlaylistFolder', id)
+      else await ctx.invoke('library:savePlaylistFolder', before as PlaylistFolder)
       return 'done'
     case 'prop':
       if (before === null) await ctx.invoke('props:delete', id)

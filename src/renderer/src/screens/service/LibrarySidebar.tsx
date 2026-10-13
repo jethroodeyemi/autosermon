@@ -13,12 +13,13 @@
  * dropped straight onto the playlist it belongs in.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Folder, Id, Playlist, PlaylistSeparator, ServiceItem } from '@shared/types'
+import type { Folder, Id, Playlist, PlaylistFolder, PlaylistSeparator, ServiceItem } from '@shared/types'
 import { SCHEDULE_VERSION } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
-import { KIND_FOLDER, folderTree } from '@/lib/folders'
+import { folderTree } from '@/lib/folders'
+import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
 import {
   SPLIT_DEFAULT,
   SPLIT_KEY,
@@ -28,12 +29,24 @@ import {
   readSplit,
   shownList
 } from '@/lib/librarySidebar'
-import { Button, ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { Button, ConfirmDialog, FolderIcon, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { AiNotesPanel } from './AiNotesPanel'
 import s from './service.module.css'
 
 const ITEM_DRAG = 'application/x-autosermon-playlist-item'
 const LIB_DRAG = 'application/x-autosermon-library-item'
+/** A playlist or playlist folder being moved in the Playlists list. */
+const PL_DRAG = 'application/x-autosermon-playlist'
+/** The playlist folders closed in this window, a convenience kept here only. */
+const CLOSED_KEY = 'autosermon.playlistFolders.closed'
+const readClosed = (): Set<Id> => {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]')
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
 
 const TABS: Array<{ id: LeftTab; label: string }> = [
   { id: 'library', label: 'Library' },
@@ -47,6 +60,8 @@ type PromptKind =
   | 'renameFolder'
   | 'newSeparator'
   | 'renameSeparator'
+  | 'newPlaylistFolder'
+  | 'renamePlaylistFolder'
 interface PromptState {
   kind: PromptKind
   id?: Id
@@ -58,7 +73,9 @@ const PROMPT_TITLES: Record<PromptKind, string> = {
   newFolder: 'New folder',
   renameFolder: 'Rename folder',
   newSeparator: 'New section heading',
-  renameSeparator: 'Rename section heading'
+  renameSeparator: 'Rename section heading',
+  newPlaylistFolder: 'New playlist folder',
+  renamePlaylistFolder: 'Rename playlist folder'
 }
 
 const PROMPT_LABELS: Record<PromptKind, string> = {
@@ -67,11 +84,13 @@ const PROMPT_LABELS: Record<PromptKind, string> = {
   newFolder: 'Folder name',
   renameFolder: 'Folder name',
   newSeparator: 'Heading',
-  renameSeparator: 'Heading'
+  renameSeparator: 'Heading',
+  newPlaylistFolder: 'Folder name',
+  renamePlaylistFolder: 'Folder name'
 }
 
 interface ConfirmState {
-  kind: 'playlist' | 'folder'
+  kind: 'playlist' | 'folder' | 'playlistFolder'
   id: Id
   name: string
 }
@@ -103,6 +122,10 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const setLibraryView = useStore((st) => st.setLibraryView)
   const showPlaylist = useStore((st) => st.showPlaylist)
   const playlists = useStore((st) => st.playlists)
+  const playlistFolders = useStore((st) => st.playlistFolders)
+  const savePlaylistFolder = useStore((st) => st.savePlaylistFolder)
+  const deletePlaylistFolder = useStore((st) => st.deletePlaylistFolder)
+  const arrangePlaylists = useStore((st) => st.arrangePlaylists)
   const activePlaylistId = useStore((st) => st.activePlaylistId)
   const setActivePlaylist = useStore((st) => st.setActivePlaylist)
   const items = useStore((st) => st.items)
@@ -140,6 +163,23 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const [libDragActive, setLibDragActive] = useState(false)
   /** The playlist a library item is being held over, to be dropped into. */
   const [dropPlaylist, setDropPlaylist] = useState<Id | null>(null)
+  /** A playlist or folder being moved in the Playlists list, and where it would land. */
+  const [plDrag, setPlDrag] = useState<PlaylistNode | null>(null)
+  const [plDrop, setPlDrop] = useState<{ node: PlaylistNode; where: 'before' | 'after' | 'into' } | null>(null)
+  const [closed, setClosed] = useState<Set<Id>>(readClosed)
+  const toggleFolder = (id: Id): void =>
+    setClosed((was) => {
+      const next = new Set(was)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      try {
+        localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]))
+      } catch {
+        /* storage disabled: closed for this session only */
+      }
+      return next
+    })
+  const playlistRows = useMemo(() => playlistTree(playlists, playlistFolders, closed), [playlists, playlistFolders, closed])
 
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
   const shown = shownList(libraryView, playlist, folders)
@@ -207,6 +247,21 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     () => (shownFolderId ? items.filter((i) => i.folderId === shownFolderId) : []),
     [items, shownFolderId]
   )
+
+  /*
+   * The open item's row in view, as an item opened from search lands in a long
+   * folder (revealItem). Nearest, so a click on a row that shows moves nothing.
+   */
+  const shownKey = shown.kind === 'folder' ? shown.folder.id : shown.kind === 'playlist' ? shown.playlist.id : ''
+  useEffect(() => {
+    if (!activeItemId) return
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(`[data-lib-item="${CSS.escape(activeItemId)}"]`)
+        ?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeItemId, shownKey])
 
   const slideCounts = useMemo(() => new Map(items.map((i) => [i.id, i.slides.length])), [items])
   const itemCount = (id: Id): number => slideCounts.get(id) ?? 0
@@ -338,9 +393,40 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     [push, savePlaylist]
   )
 
+  /** Moves a playlist or folder to the end of a folder, or of the list (null), from a menu. */
+  const moveTo = useCallback(
+    (node: PlaylistNode, folderId: Id | null): void => {
+      const target = folderId ? ({ kind: 'folder', id: folderId } as const) : null
+      const places = placesAfterDrop(playlists, playlistFolders, node, target, 'into')
+      if (places) void arrangePlaylists(places)
+    },
+    [arrangePlaylists, playlists, playlistFolders]
+  )
+
+  /** "Move to" for a playlist or folder: the top of the list and every folder it can go in. */
+  const moveToMenu = (node: PlaylistNode, current: Id | null): MenuItemSpec => ({
+    label: 'Move to',
+    items: [
+      { label: 'Playlists', checked: current === null, disabled: current === null, onSelect: () => moveTo(node, null) },
+      ...playlistFolders
+        .filter((f) => placesAfterDrop(playlists, playlistFolders, node, { kind: 'folder', id: f.id }, 'into') !== null)
+        .map((f) => ({ label: f.name, checked: current === f.id, disabled: current === f.id, onSelect: () => moveTo(node, f.id) }))
+    ]
+  })
+
+  const playlistFolderMenu = (f: PlaylistFolder): MenuItemSpec[] => [
+    { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', id: f.id, value: '' }) },
+    { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', id: f.id, value: '' }) },
+    { label: 'Rename', onSelect: () => setPrompt({ kind: 'renamePlaylistFolder', id: f.id, value: f.name }) },
+    moveToMenu({ kind: 'folder', id: f.id }, f.parentId),
+    { sep: true },
+    { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'playlistFolder', id: f.id, name: f.name }) }
+  ]
+
   const playlistMenu = useCallback(
     (p: Playlist | null): MenuItemSpec[] => [
       { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+      { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) },
       {
         label: 'Rename',
         disabled: !p,
@@ -349,6 +435,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       { label: 'Duplicate', disabled: !p, onSelect: () => p && void duplicatePlaylist(p) },
       { label: 'Export playlist', disabled: !p, onSelect: () => p && void exportPlaylist(p) },
       { label: 'Load into timer schedule', disabled: !p, onSelect: () => p && void loadIntoSchedule(p) },
+      ...(p && playlistFolders.length ? [moveToMenu({ kind: 'playlist', id: p.id }, p.folderId ?? null)] : []),
       { sep: true },
       {
         label: 'Delete',
@@ -357,7 +444,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         onSelect: () => p && setConfirm({ kind: 'playlist', id: p.id, name: p.name })
       }
     ],
-    [duplicatePlaylist, exportPlaylist, loadIntoSchedule]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [duplicatePlaylist, exportPlaylist, loadIntoSchedule, playlistFolders, playlists]
   )
 
   /**
@@ -422,6 +510,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const topMenu = (): MenuItemSpec[] => [
     { label: 'New folder', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
     { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+    { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) },
     { sep: true },
     { label: 'Add content', items: addContentItems() }
   ]
@@ -446,10 +535,23 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       if (!prompt) return
       try {
         if (prompt.kind === 'newPlaylist') {
-          await createPlaylist(value)
+          const made = await createPlaylist(value)
+          // Made inside a folder, or at the end of a list that has been put in order.
+          const folderId = prompt.id ?? null
+          const position = nextPosition(playlists, playlistFolders, folderId)
+          if (folderId || position !== undefined) {
+            await savePlaylist({ ...made, ...(folderId ? { folderId } : {}), ...(position !== undefined ? { position } : {}) })
+          }
           // From File ▸ New playlist the sidebar may be on AI notes; show what was made.
           showPlaylist()
           push('success', `Created “${value}”.`)
+        } else if (prompt.kind === 'newPlaylistFolder') {
+          const parentId = prompt.id ?? null
+          const position = nextPosition(playlists, playlistFolders, parentId)
+          await savePlaylistFolder({ id: newId(), name: value, parentId, ...(position !== undefined ? { position } : {}) })
+        } else if (prompt.kind === 'renamePlaylistFolder') {
+          const target = playlistFolders.find((x) => x.id === prompt.id)
+          if (target) await savePlaylistFolder({ ...target, name: value })
         } else if (prompt.kind === 'renamePlaylist') {
           const target = playlists.find((p) => p.id === prompt.id)
           if (target) await savePlaylist({ ...target, name: value, updatedAt: Date.now() })
@@ -488,31 +590,34 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         push('error', `Could not save. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [createPlaylist, folders, playlist, playlists, prompt, push, refreshLibrary, savePlaylist, showPlaylist]
+    [createPlaylist, folders, playlist, playlists, playlistFolders, prompt, push, refreshLibrary, savePlaylist, savePlaylistFolder, showPlaylist]
   )
 
-  /**
-   * Where a deleted folder's contents go, as library:deleteFolder moves them.
-   *
-   * It used to say "the top level", which is where nothing goes: a folder's
-   * items and folders move up to its parent, and a top-level folder's items go
-   * back to the folder for their kind while its folders become top-level ones.
-   */
+  /** What deleting a folder takes with it, as library:deleteFolder does: everything in it, to Recovery. */
   const folderDeleteMessage = (id: Id, name: string): string => {
-    const folder = folders.find((f) => f.id === id)
-    const parent = folders.find((f) => f.id === folder?.parentId)
-    const held = items.filter((i) => i.folderId === id)
-    const nested = folders.some((f) => f.parentId === id)
-    if (held.length === 0 && !nested) return `Delete “${name}”?`
-    if (parent) return `Delete “${name}”? What it holds moves to “${parent.name}”.`
-    const homes = [...new Set(held.map((i) => KIND_FOLDER[i.kind] ?? KIND_FOLDER.presentation))]
-    const where = homes.length > 1 ? `${homes.slice(0, -1).join(', ')} and ${homes[homes.length - 1]}` : homes[0]
-    const parts = [
-      ...(held.length ? [`its items move to ${where}`] : []),
-      ...(nested ? [held.length ? 'its folders to the top level' : 'its folders move to the top level'] : [])
-    ]
-    const said = parts.join(', and ')
-    return `Delete “${name}”? ${said.charAt(0).toUpperCase()}${said.slice(1)}.`
+    const inside = new Set([id])
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const f of folders) {
+        if (f.parentId && inside.has(f.parentId) && !inside.has(f.id)) {
+          inside.add(f.id)
+          grew = true
+        }
+      }
+    }
+    const held = items.filter((i) => i.folderId && inside.has(i.folderId)).length
+    if (held === 0 && inside.size === 1) return `Delete “${name}”?`
+    const what = held ? `its ${held} item${held === 1 ? '' : 's'}` : 'the folders in it'
+    return `Delete “${name}” and ${what}? You can restore it from Settings → Recovery.`
+  }
+
+  /** What deleting a playlist folder takes: the folders and playlists in it, the playlists to Recovery. */
+  const playlistFolderDeleteMessage = (id: Id, name: string): string => {
+    const count = playlistRows.find((r) => r.kind === 'folder' && r.folder.id === id)
+    const held = count?.kind === 'folder' ? count.count : 0
+    return held
+      ? `Delete “${name}” and its ${held} playlist${held === 1 ? '' : 's'}? You can restore them from Settings → Recovery.`
+      : `Delete “${name}”?`
   }
 
   const runConfirm = useCallback(async (): Promise<void> => {
@@ -520,6 +625,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     try {
       if (confirm.kind === 'playlist') {
         await deletePlaylist(confirm.id)
+        push('success', `Deleted “${confirm.name}”.`)
+      } else if (confirm.kind === 'playlistFolder') {
+        await deletePlaylistFolder(confirm.id)
         push('success', `Deleted “${confirm.name}”.`)
       } else {
         await window.autosermon['library:deleteFolder'](confirm.id)
@@ -531,7 +639,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     } catch (err) {
       push('error', `Delete failed. ${err instanceof Error ? err.message : ''}`.trim())
     }
-  }, [confirm, deletePlaylist, push, refreshLibrary, setLibraryView])
+  }, [confirm, deletePlaylist, deletePlaylistFolder, push, refreshLibrary, setLibraryView])
 
   /* -------------------------------------------------------------- drag */
 
@@ -594,8 +702,58 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   }
 
   /** A library item held over a playlist row goes into that playlist, at the end. */
+  /** Where a playlist or folder held over a row would land: above, below, or (a folder's middle) inside it. */
+  const placeFor = (e: React.DragEvent, node: PlaylistNode): 'before' | 'after' | 'into' => {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const at = (e.clientY - box.top) / Math.max(1, box.height)
+    if (node.kind === 'folder' && at > 0.25 && at < 0.75) return 'into'
+    return at < 0.5 ? 'before' : 'after'
+  }
+
+  /** A playlist or folder row as something to drag, and somewhere to drop one. */
+  const playlistMoveProps = (node: PlaylistNode) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData(PL_DRAG, JSON.stringify(node))
+      setPlDrag(node)
+    },
+    onDragEnd: () => {
+      setPlDrag(null)
+      setPlDrop(null)
+    }
+  })
+
+  const playlistMoveOver = (e: React.DragEvent, node: PlaylistNode): boolean => {
+    if (!plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return false
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const where = placeFor(e, node)
+    if (plDrop?.node.id !== node.id || plDrop.node.kind !== node.kind || plDrop.where !== where) setPlDrop({ node, where })
+    return true
+  }
+
+  const playlistMoveDrop = (e: React.DragEvent, node: PlaylistNode | null): boolean => {
+    if (!plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return false
+    e.preventDefault()
+    e.stopPropagation()
+    const where = node ? placeFor(e, node) : 'into'
+    const places = placesAfterDrop(playlists, playlistFolders, plDrag, node, where)
+    setPlDrag(null)
+    setPlDrop(null)
+    if (places) void arrangePlaylists(places)
+    return true
+  }
+
+  /** The line or highlight a drop would make on this row. */
+  const dropMark = (node: PlaylistNode): string | false => {
+    if (!plDrop || plDrop.node.id !== node.id || plDrop.node.kind !== node.kind) return false
+    return plDrop.where === 'into' ? s.folderRowDrop : plDrop.where === 'after' ? s.rowDropBelow : s.rowDropAbove
+  }
+
   const playlistDropProps = (p: Playlist) => ({
     onDragOver: (e: React.DragEvent) => {
+      if (playlistMoveOver(e, { kind: 'playlist', id: p.id })) return
       if (!libDragActive) return
       e.preventDefault()
       e.dataTransfer.dropEffect = 'copy'
@@ -606,6 +764,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       setDropPlaylist((cur) => (cur === p.id ? null : cur))
     },
     onDrop: (e: React.DragEvent) => {
+      if (playlistMoveDrop(e, { kind: 'playlist', id: p.id })) return
       e.preventDefault()
       e.stopPropagation()
       const id = e.dataTransfer.getData(LIB_DRAG)
@@ -788,6 +947,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
               dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
             )}
             title={it.name}
+            data-lib-item={it.id}
             draggable
             onDragStart={onItemDragStart(it.id)}
             onDragOver={onRowDragOver(it.id)}
@@ -824,6 +984,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         type="button"
         className={cx(s.libRow, it.id === activeItemId && s.navRowOn, it.id === liveItemId && s.libRowLive)}
         title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
+        data-lib-item={it.id}
         draggable
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = 'copy'
@@ -976,19 +1137,69 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
               <button
                 type="button"
                 className={s.plusBtn}
-                title="New playlist"
-                aria-label="New playlist"
-                onClick={() => setPrompt({ kind: 'newPlaylist', value: '' })}
+                title="New playlist or folder"
+                aria-label="New playlist or folder"
+                onClick={(e) =>
+                  openAt(e, [
+                    { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+                    { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) }
+                  ])
+                }
               >
                 +
               </button>
             </div>
 
-            {playlists.length === 0 ? (
+            {playlistRows.length === 0 ? (
               <p className={s.subtleNote}>No playlists yet</p>
             ) : (
-              <div className={s.rowList}>
-                {playlists.map((p) => {
+              <div
+                className={s.rowList}
+                data-playlist-list
+                // Below the last row: the end of the list.
+                onDragOver={(e) => {
+                  if (e.target !== e.currentTarget || !plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return
+                  e.preventDefault()
+                  setPlDrop(null)
+                }}
+                onDrop={(e) => {
+                  if (e.target === e.currentTarget) playlistMoveDrop(e, null)
+                }}
+              >
+                {playlistRows.map((row) => {
+                  if (row.kind === 'folder') {
+                    const f = row.folder
+                    const node = { kind: 'folder', id: f.id } as const
+                    return (
+                      <div
+                        key={`folder:${f.id}`}
+                        className={cx(s.folderRow, dropMark(node), plDrag?.id === f.id && s.dragging)}
+                        title={f.name}
+                        data-playlist-folder-row={f.id}
+                        data-folder-depth={row.depth}
+                        style={{ marginLeft: row.depth * 16 }}
+                        onContextMenu={(e) => openAt(e, playlistFolderMenu(f))}
+                        {...playlistMoveProps(node)}
+                        onDragOver={(e) => void playlistMoveOver(e, node)}
+                        onDrop={(e) => void playlistMoveDrop(e, node)}
+                      >
+                        <button
+                          type="button"
+                          className={s.folderName}
+                          aria-expanded={row.open}
+                          title={row.open ? `Close ${f.name}` : `Open ${f.name}`}
+                          onClick={() => toggleFolder(f.id)}
+                        >
+                          <Chevron open={row.open} />
+                          <FolderIcon size={13} color="var(--fg-subtle)" />
+                          <span className={s.rowName}>{f.name}</span>
+                        </button>
+                        <span className={s.rowCount}>{row.count}</span>
+                      </div>
+                    )
+                  }
+                  const p = row.playlist
+                  const node = { kind: 'playlist', id: p.id } as const
                   const on = shown.kind === 'playlist' && shown.playlist.id === p.id
                   const open = p.id === activePlaylistId
                   return (
@@ -998,13 +1209,17 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                         s.folderRow,
                         on && s.folderRowOn,
                         open && s.folderRowOpen,
-                        dropPlaylist === p.id && s.folderRowDrop
+                        dropPlaylist === p.id && s.folderRowDrop,
+                        dropMark(node),
+                        plDrag?.id === p.id && s.dragging
                       )}
                       title={p.name}
                       data-playlist-row={p.id}
                       data-listed={on || undefined}
                       aria-current={open ? 'true' : undefined}
+                      style={row.depth ? { marginLeft: row.depth * 16 } : undefined}
                       onContextMenu={(e) => openAt(e, playlistMenu(p))}
+                      {...playlistMoveProps(node)}
                       {...playlistDropProps(p)}
                     >
                       <button
@@ -1124,12 +1339,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       <ConfirmDialog
         open={confirm !== null}
         danger
-        title={confirm?.kind === 'playlist' ? 'Delete playlist' : 'Delete folder'}
+        title={confirm?.kind === 'playlist' ? 'Delete playlist' : confirm?.kind === 'playlistFolder' ? 'Delete playlist folder' : 'Delete folder'}
         confirmLabel="Delete"
         message={
           confirm?.kind === 'playlist'
             ? `Delete “${confirm.name}”? Its items stay in the library.`
-            : folderDeleteMessage(confirm?.id ?? '', confirm?.name ?? '')
+            : confirm?.kind === 'playlistFolder'
+              ? playlistFolderDeleteMessage(confirm.id, confirm.name)
+              : folderDeleteMessage(confirm?.id ?? '', confirm?.name ?? '')
         }
         onConfirm={() => void runConfirm()}
         onClose={() => setConfirm(null)}

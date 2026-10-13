@@ -207,9 +207,11 @@ export interface LibrarySnapshot {
   messageThemes: MessageTheme[]
   /** What stage screens show. */
   stageLayouts: StageLayout[]
+  /** Folders of playlists. */
+  playlistFolders: import('./types').PlaylistFolder[]
   /**
-   * Recovery: deleted items, and deleted playlists and schedules (`kind`
-   * 'playlist' / 'schedule', with `count` items or sessions).
+   * Recovery: deleted items, and deleted playlists, schedules and folders
+   * (`kind` 'playlist' / 'schedule' / 'folder', with `count` items or sessions).
    */
   deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number; count?: number }>
 }
@@ -446,6 +448,11 @@ export interface ApiSchema {
   'library:deletePlaylist': (id: Id) => Promise<void>
   'library:saveFolder': (folder: Folder) => Promise<Folder>
   'library:deleteFolder': (id: Id) => Promise<void>
+  'library:savePlaylistFolder': (folder: import('./types').PlaylistFolder) => Promise<import('./types').PlaylistFolder>
+  /** A playlist folder and the folders in it go; the playlists in them go to Recovery, each its own entry. */
+  'library:deletePlaylistFolder': (id: Id) => Promise<void>
+  /** Where playlists and playlist folders now sit, after a drag: each one's folder and place in it. */
+  'library:arrangePlaylists': (places: import('./types').PlaylistPlace[]) => Promise<void>
   'library:saveTheme': (theme: Theme) => Promise<Theme>
   'library:deleteTheme': (id: Id) => Promise<void>
   'library:saveTemplate': (template: TextTemplate) => Promise<TextTemplate>
@@ -980,7 +987,7 @@ export const API_KEYS: ApiKey[] = [
   'service:import',
   'library:snapshot', 'library:parts', 'library:looks', 'library:saveItem', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
   'library:duplicateItem', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
-  'library:deleteFolder', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
+  'library:deleteFolder', 'library:savePlaylistFolder', 'library:deletePlaylistFolder', 'library:arrangePlaylists', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',
   'library:deleteLayout', 'library:search',
   'library:saveStageLayout', 'library:deleteStageLayout', 'library:duplicateStageLayout',

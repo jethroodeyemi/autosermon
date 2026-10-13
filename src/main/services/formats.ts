@@ -37,6 +37,7 @@ import type {
   Message,
   MessageTheme,
   Playlist,
+  PlaylistFolder,
   Prop,
   Rect,
   Schedule,
@@ -440,6 +441,8 @@ export const coercePlaylist = (v: unknown): Playlist | null => {
   }
   if (typeof v.date === 'string') pl.date = v.date
   if (typeof v.notes === 'string') pl.notes = v.notes
+  if (typeof v.folderId === 'string' && v.folderId) pl.folderId = v.folderId
+  if (typeof v.position === 'number' && Number.isFinite(v.position)) pl.position = v.position
   /*
    * Headings, and only the ones still standing in the order.
    *
@@ -456,6 +459,17 @@ export const coercePlaylist = (v: unknown): Playlist | null => {
     if (seps.length) pl.separators = seps
   }
   return pl
+}
+
+export const coercePlaylistFolder = (v: unknown): PlaylistFolder | null => {
+  if (!isRecord(v)) return null
+  const folder: PlaylistFolder = {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled folder'),
+    parentId: nullableStr(v.parentId)
+  }
+  if (typeof v.position === 'number' && Number.isFinite(v.position)) folder.position = v.position
+  return folder
 }
 
 export const coerceFolder = (v: unknown): Folder | null => {
@@ -898,6 +912,8 @@ export interface BackupPayload {
   messageThemes?: MessageTheme[]
   /** Stage layouts; absent in older backups, read the same way as props. */
   stageLayouts?: StageLayout[]
+  /** Playlist folders; absent in older backups, read the same way as props. */
+  playlistFolders?: PlaylistFolder[]
 }
 
 /** Validated document body, discriminated by the manifest kind. */
@@ -1021,6 +1037,9 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
           : {}),
         ...(Array.isArray(raw.stageLayouts)
           ? { stageLayouts: raw.stageLayouts.map(coerceStageLayout).filter(notNull) }
+          : {}),
+        ...(Array.isArray(raw.playlistFolders)
+          ? { playlistFolders: raw.playlistFolders.map(coercePlaylistFolder).filter(notNull) }
           : {})
       }
       return { kind: 'backup', backup }

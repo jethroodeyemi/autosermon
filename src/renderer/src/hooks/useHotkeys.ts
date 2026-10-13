@@ -138,16 +138,28 @@ export function useHotkeys(): void {
       } else if (matches('toggleAutoTrigger')) {
         e.preventDefault()
         s.setAutoLive(!s.autoLive)
+      } else if (s.screen === 'verses' && !inDialog && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        // The chapter browser's selection, wherever the focus is on the Bible screen.
+        if (s.verseTab === 'bible' && s.chapterVerses.length > 0) {
+          e.preventDefault()
+          s.moveVerse(e.key === 'ArrowDown' ? 1 : -1)
+        }
       } else if (matches('nextSlide') || e.key === 'ArrowRight' || e.key === 'PageDown') {
-        // Advancing the deck is the single most-used key during a service.
-        if (!inDialog && (s.screen === 'service' || s.screen === 'verses')) {
+        // Advancing the deck is the single most-used key during a service; on the Bible screen it is the verses'.
+        if (!inDialog && s.screen === 'service') {
           e.preventDefault()
           void s.nextSlide()
+        } else if (!inDialog && s.screen === 'verses') {
+          e.preventDefault()
+          void s.stepVerse(1)
         }
       } else if (matches('prevSlide') || e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        if (!inDialog && (s.screen === 'service' || s.screen === 'verses')) {
+        if (!inDialog && s.screen === 'service') {
           e.preventDefault()
           void s.prevSlide()
+        } else if (!inDialog && s.screen === 'verses') {
+          e.preventDefault()
+          void s.stepVerse(-1)
         }
       } else if (s.screen === 'service' && !inDialog) {
         // Song-section hotkeys jump to the first slide of a named group.

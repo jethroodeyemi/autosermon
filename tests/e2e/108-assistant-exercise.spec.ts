@@ -283,6 +283,19 @@ test.describe('the Bible', () => {
     expect(await storeState<string>(h.page, 'screen')).toBe('verses')
     expect(await storeState<string>(h.page, 'bibleRef')).toBe('John 3')
     expect((await storeState<unknown[]>(h.page, 'chapterVerses')).length).toBeGreaterThan(30)
+
+    // step_verse: with no verse up it moves the selection; with one up, the next and previous go up.
+    await invoke(h.page, 'program:clear')
+    const before = await storeState<number>(h.page, 'currentVerseIndex')
+    await d.exercise('step_verse', { direction: 'next' }, { explicit: true })
+    expect(await storeState<number>(h.page, 'currentVerseIndex')).toBe(before + 1)
+    const john = await invoke<Array<{ ref: string }>>(h.page, 'bible:verses', 'KJV', { book: 'John', bookIndex: 43, chapter: 3, verse: 16 })
+    await invoke(h.page, 'program:show', { type: 'scripture', verses: john, ref: 'John 3:16', translation: 'KJV' })
+    await d.exercise('step_verse', { direction: 'next' }, { explicit: true })
+    await expect.poll(async () => (await invoke<{ content: { ref?: string } | null }>(h.page, 'program:state')).content?.ref).toBe('John 3:17')
+    await d.exercise('step_verse', { direction: 'previous' }, { explicit: true })
+    await expect.poll(async () => (await invoke<{ content: { ref?: string } | null }>(h.page, 'program:state')).content?.ref).toBe('John 3:16')
+    await invoke(h.page, 'program:clear')
   })
 
   test('buy_translation opens checkout; install_translation once owned; uninstall_translation', async () => {

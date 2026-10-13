@@ -86,18 +86,24 @@ describe('themeItemSlide', () => {
 })
 
 describe('folderTree', () => {
-  it('puts each folder under its parent, a step deeper', () => {
+  it('puts each folder under its parent, a step deeper, A to Z beside the folders next to it', () => {
     const folders: Folder[] = [
       { id: 'songs', name: 'Songs', parentId: null },
       { id: 'hymns', name: 'Hymns', parentId: 'songs' },
       { id: 'decks', name: 'Presentations', parentId: null },
-      { id: 'old', name: 'Old hymns', parentId: 'hymns' }
+      { id: 'old', name: 'Old hymns', parentId: 'hymns' },
+      { id: 'carols', name: 'carols', parentId: 'songs' },
+      { id: 'y10', name: 'Year 10', parentId: null },
+      { id: 'y9', name: 'Year 9', parentId: null }
     ]
     expect(folderTree(folders).map((r) => `${r.depth}:${r.folder.name}`)).toEqual([
+      '0:Presentations',
       '0:Songs',
+      '1:carols',
       '1:Hymns',
       '2:Old hymns',
-      '0:Presentations'
+      '0:Year 9',
+      '0:Year 10'
     ])
   })
 

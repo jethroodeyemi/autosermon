@@ -353,8 +353,32 @@ export interface Playlist {
   separators?: PlaylistSeparator[]
   date?: string
   notes?: string
+  /** The playlist folder it is in; absent or null is the top of the list. */
+  folderId?: Id | null
+  /** Its place among the playlists and folders beside it, lowest first; absent keeps the order it was made in. */
+  position?: number
   createdAt: number
   updatedAt: number
+}
+
+/**
+ * A folder of playlists, as ProPresenter has them: a year's Sundays, the
+ * youth services. Playlists and folders sit in the order they are dragged
+ * into, where library folders are A to Z (12 Oct).
+ */
+export interface PlaylistFolder {
+  id: Id
+  name: string
+  parentId: Id | null
+  position?: number
+}
+
+/** Where a playlist or playlist folder goes when one is dragged: its folder and its place there. */
+export interface PlaylistPlace {
+  id: Id
+  kind: 'playlist' | 'folder'
+  parentId: Id | null
+  position: number
 }
 
 export interface Folder {
@@ -2490,6 +2514,7 @@ export type LibraryCollection =
   | 'props'
   | 'messages'
   | 'messageThemes'
+  | 'playlistFolders'
   | 'stageLayouts'
   | 'trash'
   | 'media'

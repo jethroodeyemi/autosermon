@@ -34,6 +34,8 @@ import type {
   Message,
   MessageTheme,
   Playlist,
+  PlaylistFolder,
+  PlaylistPlace,
   ProgramContent,
   ProgramState,
   Prop,
@@ -403,6 +405,7 @@ export interface AppState {
   props: Prop[]
   messages: Message[]
   messageThemes: MessageTheme[]
+  playlistFolders: PlaylistFolder[]
   /** What stage screens show. */
   stageLayouts: StageLayout[]
   deleted: import('@shared/ipc').LibrarySnapshot['deleted']
@@ -603,6 +606,8 @@ export interface AppActions {
   setProgramWatching: (id: string) => void
   setSettingsPage: (page: string, tab?: string | null) => void
   setActiveItem: (id: Id | null) => void
+  /** Opens an item on the Presentation screen with its row in view in the library: its folder, unless the open playlist holds it. */
+  revealItem: (id: Id, slideIndex?: number) => void
   setActivePlaylist: (id: Id | null) => void
   selectSlide: (index: number) => void
   setView: (v: 'grid' | 'list') => void
@@ -654,6 +659,10 @@ export interface AppActions {
   removeSlide: (itemId: Id, index: number) => Promise<void>
   moveSlide: (itemId: Id, from: number, to: number) => Promise<void>
   savePlaylist: (p: Playlist) => Promise<void>
+  savePlaylistFolder: (f: PlaylistFolder) => Promise<PlaylistFolder>
+  deletePlaylistFolder: (id: Id) => Promise<void>
+  /** Where playlists and playlist folders sit after a drag. */
+  arrangePlaylists: (places: PlaylistPlace[]) => Promise<void>
   deletePlaylist: (id: Id) => Promise<void>
   createPlaylist: (name: string) => Promise<Playlist>
   saveTheme: (t: Theme) => Promise<void>
@@ -701,6 +710,10 @@ export interface AppActions {
   liveSlideAt: () => { itemId: Id | null; index: number }
   nextSlide: () => Promise<void>
   prevSlide: () => Promise<void>
+  /** The Bible screen's next and previous: the verse beside the one up, else the chapter browser's selection. */
+  stepVerse: (delta: 1 | -1) => Promise<void>
+  /** Moves the chapter browser's selection, on the Bible tab. */
+  moveVerse: (delta: 1 | -1) => void
   setDisplay: (id: number | null) => Promise<void>
 
   /* transcription */
@@ -866,6 +879,7 @@ export const useStore = create<Store>()(
     props: [],
     messages: [],
     messageThemes: [],
+    playlistFolders: [],
     stageLayouts: [],
     deleted: [],
 
@@ -1000,6 +1014,7 @@ export const useStore = create<Store>()(
           messages: snapshot.messages ?? [],
           messageThemes: snapshot.messageThemes ?? [],
           stageLayouts: snapshot.stageLayouts ?? [],
+          playlistFolders: snapshot.playlistFolders ?? [],
           deleted: snapshot.deleted,
           displays,
           program,
@@ -1447,6 +1462,27 @@ export const useStore = create<Store>()(
     setProgramWatching: (programWatching) => set({ programWatching }),
     setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
     setActiveItem: (activeItemId) => set({ activeItemId, selectedSlideIndex: 0 }),
+    /*
+     * An item found by search was opened with its slides, and its row was
+     * nowhere in the library: the list showed the open playlist or another
+     * folder, so it could not be right-clicked to add it to a playlist (12 Oct).
+     * The library now shows where it is, and LibrarySidebar scrolls to it.
+     */
+    revealItem: (id, slideIndex = 0) => {
+      const st = get()
+      const item = st.items.find((i) => i.id === id)
+      if (!item) return
+      const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
+      const listed = st.libraryView.kind === 'playlist' ? !!playlist?.itemIds.includes(id) : st.libraryView.kind === 'folder' && st.libraryView.id === item.folderId
+      set({
+        screen: 'service',
+        searchOpen: false,
+        activeItemId: id,
+        selectedSlideIndex: Math.max(0, Math.min(item.slides.length - 1, slideIndex)),
+        ...leftTabFrom('library'),
+        ...(!listed && item.folderId ? { libraryView: { kind: 'folder', id: item.folderId } as const } : {})
+      })
+    },
     setActivePlaylist: (activePlaylistId) => {
       const pl = get().playlists.find((p) => p.id === activePlaylistId)
       set({
@@ -1512,6 +1548,7 @@ export const useStore = create<Store>()(
         if (got.messages) next.messages = got.messages
         if (got.messageThemes) next.messageThemes = got.messageThemes
         if (got.stageLayouts) next.stageLayouts = got.stageLayouts
+        if (got.playlistFolders) next.playlistFolders = got.playlistFolders
         if (got.deleted) next.deleted = got.deleted
         if (got.schedules) {
           next.schedules = got.schedules
@@ -1538,6 +1575,7 @@ export const useStore = create<Store>()(
         messages: snapshot.messages ?? [],
         messageThemes: snapshot.messageThemes ?? [],
         stageLayouts: snapshot.stageLayouts ?? [],
+        playlistFolders: snapshot.playlistFolders ?? [],
         deleted: snapshot.deleted,
         /*
          * The loaded schedule follows its library copy: the timer writes an
@@ -1738,6 +1776,38 @@ export const useStore = create<Store>()(
         return { ...item, slides }
       })
       set({ selectedSlideIndex: to })
+    },
+
+    async savePlaylistFolder(folder) {
+      const saved = await api()['library:savePlaylistFolder'](folder)
+      set((st) => ({ playlistFolders: upsertBy(st.playlistFolders, saved) }))
+      return saved
+    },
+
+    async deletePlaylistFolder(id) {
+      await api()['library:deletePlaylistFolder'](id)
+      await get().refreshLibrary()
+    },
+
+    /*
+     * Shown where it was dropped at once; the library writes it and the next
+     * change it announces carries the same order back.
+     */
+    async arrangePlaylists(places) {
+      const at = new Map(places.map((p) => [`${p.kind}:${p.id}`, p]))
+      set((st) => ({
+        playlists: st.playlists.map((p) => {
+          const place = at.get(`playlist:${p.id}`)
+          if (!place) return p
+          const { folderId: _was, ...rest } = p
+          return { ...rest, ...(place.parentId ? { folderId: place.parentId } : {}), position: place.position }
+        }),
+        playlistFolders: st.playlistFolders.map((f) => {
+          const place = at.get(`folder:${f.id}`)
+          return place ? { ...f, parentId: place.parentId, position: place.position } : f
+        })
+      }))
+      await api()['library:arrangePlaylists'](places)
     },
 
     async savePlaylist(p) {
@@ -1994,6 +2064,40 @@ export const useStore = create<Store>()(
       const prev = pl.itemIds[pl.itemIds.indexOf(item.id) - 1]
       const prevItem = get().items.find((i) => i.id === prev)
       if (prevItem) await get().goLiveSlide(prevItem.id, Math.max(0, prevItem.slides.length - 1))
+    },
+
+    /*
+     * On the Bible screen the arrows and the next and previous slide keys are
+     * the verses'. They stepped the presentation's slides there, so an operator
+     * moving through a chapter put the sermon's next slide up instead (12 Oct).
+     * With a verse up, the one beside it goes up, into the next or previous
+     * chapter at the ends, as "next verse" does when spoken. With none up,
+     * the chapter browser's selection moves, and nothing goes up.
+     */
+    async stepVerse(delta) {
+      const up = get().program.content
+      if (up?.type !== 'scripture' || up.verses.length === 0) {
+        get().moveVerse(delta)
+        return
+      }
+      const anchor = delta > 0 ? up.verses[up.verses.length - 1]! : up.verses[0]!
+      const translation = up.translation || anchor.translation || get().translation
+      const at = (chapter: number, verse: number): Promise<Verse[]> =>
+        api()['bible:verses'](translation, { book: anchor.book, bookIndex: anchor.bookIndex, chapter, verse }).catch(() => [])
+      let next = anchor.verse + delta >= 1 ? await at(anchor.chapter, anchor.verse + delta) : []
+      if (next.length === 0 && delta > 0) next = await at(anchor.chapter + 1, 1)
+      if (next.length === 0 && delta < 0 && anchor.chapter > 1) {
+        const before = await api()['bible:chapter'](translation, anchor.book, anchor.chapter - 1).catch(() => [] as Verse[])
+        next = before.slice(-1)
+      }
+      if (next.length === 0) return
+      await get().goLive({ type: 'scripture', verses: next, ref: next[0]!.ref, translation: next[0]!.translation || translation }, null)
+    },
+
+    moveVerse(delta) {
+      const { verseTab, chapterVerses, currentVerseIndex } = get()
+      if (verseTab !== 'bible' || chapterVerses.length === 0) return
+      set({ currentVerseIndex: Math.max(0, Math.min(chapterVerses.length - 1, currentVerseIndex + delta)) })
     },
 
     async setDisplay(id) {

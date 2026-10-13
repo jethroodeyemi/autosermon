@@ -15,6 +15,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Id, ItemKind } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, Input, Modal } from '@/components/ui'
+import { folderTree, indentedName } from '@/lib/folders'
 
 export interface Destination {
   folderId: Id
@@ -181,9 +182,9 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
                   setItemId(NEW_ITEM)
                 }}
               >
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
+                {folderTree(folders).map((row) => (
+                  <option key={row.folder.id} value={row.folder.id}>
+                    {indentedName(row)}
                   </option>
                 ))}
               </select>

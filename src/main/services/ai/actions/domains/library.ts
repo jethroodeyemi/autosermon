@@ -5,6 +5,7 @@
  */
 import { makeId, textSlide } from '@shared/defaults'
 import { themeNewSlides } from '@shared/theming'
+import { nextPosition, placesAfterDrop } from '@shared/playlist-tree'
 import type { ItemKind, Playlist, ServiceItem, TextTemplate } from '@shared/types'
 import { buildSlide } from '../build'
 import { andList, clone, defaultTheme, fieldChanges, gist, link, openItem, paragraphs, q, remember, saveItem } from '../helpers'
@@ -51,6 +52,20 @@ const slideOrder = (item: ServiceItem, slideIds: string[]): string =>
       return at < 0 ? '?' : item.slides[at].group || String(at + 1)
     })
     .join(', ')
+
+/** A playlist folder's folders (itself first) and the playlists in them. */
+const insideFolder = async (env: ActionEnv, id: string): Promise<{ folders: import('@shared/types').PlaylistFolder[]; playlists: Playlist[] }> => {
+  const all = await R.playlistFolders(env)
+  const ids = new Set([id])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const f of all) if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) grew = !!ids.add(f.id)
+  }
+  return {
+    folders: all.filter((f) => ids.has(f.id)),
+    playlists: (await R.playlists(env)).filter((p) => p.folderId && ids.has(p.folderId))
+  }
+}
 
 export const libraryActions: ActionSpec[] = [
   /* ------------------------------------------------------------- items */
@@ -293,20 +308,139 @@ export const libraryActions: ActionSpec[] = [
   {
     name: 'delete_folder',
     domain: 'library',
-    summary: 'Delete a folder; its items and sub-folders move up a level.',
+    summary: 'Delete a folder with everything in it: its items and folders go to Recovery as one entry, where they can be restored.',
     risk: 'destructive',
     runs: 'main',
     ipc: ['library:deleteFolder'],
     args: object({ folderId: id('Folder') }),
     async describeCall(a, env) {
       const folder = await R.folder(env, a.folderId)
-      return `Delete the folder ${q(folder.name)}; what is in it moves up a level`
+      const all = await R.folders(env)
+      const inside = new Set([folder.id])
+      for (let grew = true; grew; ) {
+        grew = false
+        for (const f of all) if (f.parentId && inside.has(f.parentId) && !inside.has(f.id)) grew = !!inside.add(f.id)
+      }
+      const held = (await R.allItems(env)).filter((i) => i.folderId && inside.has(i.folderId)).length
+      return held ? `Delete the folder ${q(folder.name)} and its ${held} item${held === 1 ? '' : 's'}` : `Delete the folder ${q(folder.name)}`
     },
     async run(a, env) {
       const folder = await R.folder(env, a.folderId)
-      remember(env, 'folder', folder.id, folder)
+      remember(env, 'folder', folder.id, folder, true)
       await env.ctx.invoke('library:deleteFolder', folder.id)
       return { summary: `Deleted folder ${q(folder.name)}` }
+    }
+  },
+
+  /* --------------------------------------------------- playlist folders */
+  {
+    name: 'create_playlist_folder',
+    domain: 'library',
+    summary: 'Make a playlist folder, to group playlists (a year of Sundays, the youth services).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylistFolder'],
+    store: ['savePlaylistFolder'],
+    args: object({ name: str('Folder name.'), parentId: opt(id('Playlist folder to make it in; the top of the list when left out')) }),
+    async run(a, env) {
+      const parent = a.parentId ? await R.playlistFolder(env, a.parentId) : null
+      const position = nextPosition(await R.playlists(env), await R.playlistFolders(env), parent?.id ?? null)
+      const saved = await env.ctx.invoke('library:savePlaylistFolder', {
+        id: makeId(),
+        name: String(a.name).trim() || 'New folder',
+        parentId: parent?.id ?? null,
+        ...(position !== undefined ? { position } : {})
+      })
+      remember(env, 'playlistFolder', saved.id, null)
+      return { summary: `Made playlist folder ${q(saved.name)}`, data: { playlistFolderId: saved.id } }
+    }
+  },
+  {
+    name: 'rename_playlist_folder',
+    domain: 'library',
+    summary: 'Rename a playlist folder.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylistFolder'],
+    args: object({ folderId: id('Playlist folder'), name: str('New name.') }),
+    async run(a, env) {
+      const folder = await R.playlistFolder(env, a.folderId)
+      remember(env, 'playlistFolder', folder.id, folder)
+      const saved = await env.ctx.invoke('library:savePlaylistFolder', { ...folder, name: String(a.name).trim() || folder.name })
+      return { summary: `Renamed ${q(folder.name)} to ${q(saved.name)}` }
+    }
+  },
+  {
+    name: 'delete_playlist_folder',
+    domain: 'library',
+    summary: 'Delete a playlist folder with the folders in it; its playlists go to Recovery, each restorable.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:deletePlaylistFolder'],
+    store: ['deletePlaylistFolder'],
+    args: object({ folderId: id('Playlist folder') }),
+    async describeCall(a, env) {
+      const folder = await R.playlistFolder(env, a.folderId)
+      const inside = await insideFolder(env, folder.id)
+      return inside.playlists.length
+        ? `Delete the playlist folder ${q(folder.name)} and its ${inside.playlists.length} playlist${inside.playlists.length === 1 ? '' : 's'}`
+        : `Delete the playlist folder ${q(folder.name)}`
+    },
+    async run(a, env) {
+      const folder = await R.playlistFolder(env, a.folderId)
+      const inside = await insideFolder(env, folder.id)
+      // Undone last first: the folders are made again before their playlists come back.
+      for (const pl of inside.playlists) remember(env, 'playlist', pl.id, pl, true)
+      for (const f of [...inside.folders].reverse()) remember(env, 'playlistFolder', f.id, f)
+      await env.ctx.invoke('library:deletePlaylistFolder', folder.id)
+      return { summary: `Deleted playlist folder ${q(folder.name)}`, data: { playlists: inside.playlists.length } }
+    }
+  },
+  {
+    name: 'move_playlist',
+    domain: 'library',
+    summary: 'Move a playlist or playlist folder: into a folder or to the top of the list, and before another one there, as dragging it does.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:arrangePlaylists'],
+    store: ['arrangePlaylists'],
+    notes: 'id: a playlist or a playlist folder. folderId null (or left out with no before): the top of the list. before: a playlist or folder already in that list; left out, it goes at the end.',
+    args: object({
+      id: id('Playlist or playlist folder'),
+      folderId: opt(nullable(id('Playlist folder it goes in; null for the top of the list'))),
+      before: opt(id('Playlist or folder it goes before, in that list'))
+    }),
+    async run(a, env) {
+      const playlists = await R.playlists(env)
+      const folders = await R.playlistFolders(env)
+      const nodeOf = (ref: unknown): { kind: 'playlist' | 'folder'; id: string; name: string } | null => {
+        const p = playlists.find((x) => x.id === ref)
+        if (p) return { kind: 'playlist', id: p.id, name: p.name }
+        const f = folders.find((x) => x.id === ref)
+        return f ? { kind: 'folder', id: f.id, name: f.name } : null
+      }
+      const node = nodeOf(a.id)
+      if (!node) throw new ActionError('No playlist or playlist folder with that id; read playlists and playlistFolders.')
+      const before = a.before ? nodeOf(a.before) : null
+      if (a.before && !before) throw new ActionError('before names no playlist or playlist folder.')
+      const into = a.folderId ? await R.playlistFolder(env, a.folderId) : null
+      const places = before
+        ? placesAfterDrop(playlists, folders, node, before, 'before')
+        : placesAfterDrop(playlists, folders, node, into ? { kind: 'folder', id: into.id } : null, 'into')
+      if (!places) throw new ActionError(node.kind === 'folder' ? 'A folder cannot go inside itself.' : 'It is already there.')
+      for (const place of places) {
+        if (place.kind === 'playlist') {
+          const was = playlists.find((p) => p.id === place.id)
+          if (was) remember(env, 'playlist', was.id, was)
+        } else {
+          const was = folders.find((f) => f.id === place.id)
+          if (was) remember(env, 'playlistFolder', was.id, was)
+        }
+      }
+      await env.ctx.invoke('library:arrangePlaylists', places)
+      const where = into ? q(into.name) : before ? `before ${q(before.name)}` : 'the top of the list'
+      // The list it went into, in its new order.
+      return { summary: `Moved ${q(node.name)} to ${where}`, data: { order: places.map((place) => place.id) } }
     }
   },
 
@@ -322,16 +456,21 @@ export const libraryActions: ActionSpec[] = [
       name: str('Playlist name.'),
       itemIds: opt(list(id('Item'), 'Items in service order.')),
       date: opt(str('Service date, YYYY-MM-DD.')),
-      notes: opt(str('Notes.'))
+      notes: opt(str('Notes.')),
+      folderId: opt(id('Playlist folder to make it in; the top of the list when left out'))
     }),
     async run(a, env) {
       const items: ServiceItem[] = []
       for (const ref of ids(a.itemIds ?? [])) items.push(await R.item(env, ref))
+      const folder = a.folderId ? await R.playlistFolder(env, a.folderId) : null
+      const position = nextPosition(await R.playlists(env), await R.playlistFolders(env), folder?.id ?? null)
       const now = Date.now()
       const saved = await env.ctx.invoke('library:savePlaylist', {
         id: makeId(),
         name: String(a.name).trim() || 'New service',
         itemIds: items.map((i) => i.id),
+        ...(folder ? { folderId: folder.id } : {}),
+        ...(position !== undefined ? { position } : {}),
         ...(typeof a.date === 'string' && a.date ? { date: a.date } : {}),
         ...(typeof a.notes === 'string' ? { notes: a.notes } : {}),
         createdAt: now,

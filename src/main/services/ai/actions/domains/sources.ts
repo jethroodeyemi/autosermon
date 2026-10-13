@@ -182,6 +182,15 @@ export const sourceActions: ActionSpec[] = [
     args: object({ ref: str('A reference: "John 3" or "John 3:16".') })
   },
   {
+    name: 'step_verse',
+    domain: 'bible',
+    summary: 'Put the next or previous verse up, beside the one on the screens (into the next or previous chapter at the ends), as → and ← do on the Bible screen. With no verse up it only moves the chapter browser’s selection.',
+    risk: 'live',
+    runs: 'renderer',
+    store: ['stepVerse', 'moveVerse'],
+    args: object({ direction: oneOf(['next', 'previous'], 'Which way.') })
+  },
+  {
     name: 'star_detection',
     domain: 'bible',
     summary: 'Star or unstar a verse in the Detected panel.',

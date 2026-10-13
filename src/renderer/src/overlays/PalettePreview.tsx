@@ -43,7 +43,10 @@ export const PalettePreview: React.FC<{
   hit: PreviewHit | null
   verse: SearchResult | null
   onOpen: (slideIndex?: number) => void
-}> = ({ hit, verse, onOpen }) => {
+  /** Adds the item to the open playlist, named by `addTo`; absent for what cannot go in one. */
+  onAdd?: () => void
+  addTo?: string | null
+}> = ({ hit, verse, onOpen, onAdd, addTo }) => {
   const items = useStore((st) => st.items)
   const playlists = useStore((st) => st.playlists)
   const resolveAsset = useAssetResolver()
@@ -157,6 +160,17 @@ export const PalettePreview: React.FC<{
           />
         )}
         <span className="spacer" />
+        {item && onAdd && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!addTo}
+            title={addTo ? `Add to “${addTo}”` : 'Open a playlist first'}
+            onClick={onAdd}
+          >
+            Add to playlist
+          </Button>
+        )}
         <Button size="sm" onClick={() => onOpen(found)}>
           Open
         </Button>

@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (256)
+## Actions (261)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -18,7 +18,11 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `purge_deleted` | destructive | main | Remove one Recovery entry for good, or empty Recovery. | `library:purgeDeleted` |
 | `create_folder` | change | main | Make a library folder, optionally inside another. | `library:saveFolder` |
 | `update_folder` | change | main | Rename a folder or move it under another. | `library:saveFolder` |
-| `delete_folder` | destructive | main | Delete a folder; its items and sub-folders move up a level. | `library:deleteFolder` |
+| `delete_folder` | destructive | main | Delete a folder with everything in it: its items and folders go to Recovery as one entry, where they can be restored. | `library:deleteFolder` |
+| `create_playlist_folder` | change | main | Make a playlist folder, to group playlists (a year of Sundays, the youth services). | `library:savePlaylistFolder`, store.savePlaylistFolder |
+| `rename_playlist_folder` | change | main | Rename a playlist folder. | `library:savePlaylistFolder` |
+| `delete_playlist_folder` | destructive | main | Delete a playlist folder with the folders in it; its playlists go to Recovery, each restorable. | `library:deletePlaylistFolder`, store.deletePlaylistFolder |
+| `move_playlist` | change | main | Move a playlist or playlist folder: into a folder or to the top of the list, and before another one there, as dragging it does. | `library:arrangePlaylists`, store.arrangePlaylists |
 | `create_playlist` | change | main | Make a playlist (a service running order), optionally filled with items in order. | `library:savePlaylist` |
 | `update_playlist` | change | main | Rename a playlist or change its date or notes. | `library:savePlaylist` |
 | `add_to_playlist` | change | main | Add items to a playlist, at the end or at a position. | `library:savePlaylist` |
@@ -185,6 +189,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `import_bible` | change | main | Install a translation from an attached Bible file (.asbible, OSIS, Zefania, USFX, JSON…). | `bible:importFile` |
 | `build_search_index` | change | main | Build the meaning search index for a translation (better paraphrase and topic search). | `bible:buildIndex` |
 | `open_chapter` | read | renderer | Open a chapter in the Bible tab’s browser. | store.loadChapter, store.setScreen, store.setVerseTab |
+| `step_verse` | live | renderer | Put the next or previous verse up, beside the one on the screens (into the next or previous chapter at the ends), as → and ← do on the Bible screen. With no verse up it only moves the chapter browser’s selection. | store.stepVerse, store.moveVerse |
 | `star_detection` | change | renderer | Star or unstar a verse in the Detected panel. | store.starDetection |
 
 ### transcription — Transcription, speech models, transcripts
@@ -383,7 +388,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library` | main | Folders and playlists with counts, and how many items and Recovery entries. |
 | `items` | main | Library items (query, folderId, playlistId, kind, offset, limit). |
 | `item` | main | One item (id) with its slides; slide (index) for one slide’s layers, background and actions; full for stored JSON. |
-| `playlists` | main | Playlists (running orders). |
+| `playlists` | main | Playlists (running orders), each with its playlist folder. |
+| `playlistFolders` | main | Playlist folders, with what each holds. |
 | `playlist` | main | One playlist (id): its entries in order, headings included. |
 | `folders` | main | Library folders. |
 | `recovery` | main | Deleted items, playlists and schedules that can be restored. |
@@ -501,6 +507,9 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library:deletePlaylist` | `delete_playlist` |  |
 | `library:saveFolder` | `create_folder`, `update_folder` |  |
 | `library:deleteFolder` | `delete_folder` |  |
+| `library:savePlaylistFolder` | `create_playlist_folder`, `rename_playlist_folder` |  |
+| `library:deletePlaylistFolder` | `delete_playlist_folder` |  |
+| `library:arrangePlaylists` | `move_playlist` |  |
 | `library:saveTheme` | `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `create_theme`, `update_theme`, `duplicate_theme` |  |
 | `library:deleteTheme` | `delete_theme` |  |
 | `library:saveTemplate` | `create_template`, `update_template` |  |
@@ -712,6 +721,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setProgramWatching` | — | Which screen the Program preview mirrors: a view, not a change. |
 | `setSettingsPage` | `open_settings`, `sign_in` | |
 | `setActiveItem` | `open_item` | |
+| `revealItem` | `open_item` | |
 | `setActivePlaylist` | `open_playlist` | |
 | `selectSlide` | `select_slide`, `open_item` | |
 | `setView` | `set_view` | |
@@ -734,6 +744,9 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `savePlaylist` | `update_playlist`, `add_to_playlist`, `remove_from_playlist`, `reorder_playlist`, `add_playlist_heading` | |
 | `deletePlaylist` | `delete_playlist` | |
 | `createPlaylist` | `create_playlist` | |
+| `savePlaylistFolder` | `create_playlist_folder`, `rename_playlist_folder` | |
+| `deletePlaylistFolder` | `delete_playlist_folder` | |
+| `arrangePlaylists` | `move_playlist` | |
 | `saveTheme` | `create_theme`, `update_theme`, `duplicate_theme` | |
 | `saveProp` | `create_prop`, `update_prop`, `duplicate_prop` | |
 | `deleteProp` | `delete_prop` | |
@@ -765,6 +778,8 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setAudience` | `set_output_live` | |
 | `liveSlideAt` | — | Where the screens are, for Next and Back; read scope program says it. |
 | `nextSlide` | `next_slide` | |
+| `stepVerse` | `step_verse` | |
+| `moveVerse` | `step_verse`, `open_chapter` | |
 | `prevSlide` | `previous_slide` | |
 | `setDisplay` | `set_output_display` | |
 | `toggleTranscription` | `start_transcription`, `stop_transcription` | |

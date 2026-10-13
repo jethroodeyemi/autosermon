@@ -153,7 +153,12 @@ const field = (dlg: Locator, label: string): Locator =>
   dlg
     .locator('label')
     .filter({ has: page.locator('span', { hasText: new RegExp(`^${label.replace(/[()]/g, '\\$&')}$`) }) })
-    .locator('input, select, textarea')
+    .locator('input, select, textarea, [role="combobox"]')
+/** Picks a value in one of the session editor's searchable lists (SearchSelect). */
+const pick = async (dlg: Locator, label: string, value: string): Promise<void> => {
+  await field(dlg, label).click()
+  await page.locator(`[role="listbox"][aria-label="${label}"] [role="option"][data-value="${value}"]`).click()
+}
 
 /** Opens the Load schedule menu (its top level). */
 async function openMenu(): Promise<void> {
@@ -746,8 +751,8 @@ test.describe('the session dialog', () => {
     await field(dlg, 'Duration (minutes)').fill('12')
     await field(dlg, 'Minister').fill('Elder Sade')
     await field(dlg, 'Notes').fill('Collect the envelopes first')
-    await field(dlg, 'Service item').selectOption(item.id)
-    await field(dlg, 'Slide').selectOption('2')
+    await pick(dlg, 'Service item', item.id)
+    await pick(dlg, 'Slide', '2')
 
     await field(dlg, 'Notes').press('ControlOrMeta+Enter')
     await expect(dlg).toBeHidden()
@@ -863,8 +868,8 @@ test.describe('the session dialog', () => {
 
     await row('Songs Praise').getByRole('button', { name: 'Edit', exact: true }).click()
     const dlg = dialogOf('Edit session')
-    await expect(field(dlg, 'Service item')).toHaveValue(item.id)
-    await field(dlg, 'Songs').selectOption({ label: 's129 Songs set' })
+    await expect(field(dlg, 'Service item')).toHaveAttribute('data-value', item.id)
+    await pick(dlg, 'Songs', 's129-playlist')
     await expect(field(dlg, 'Service item')).toHaveCount(0)
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect(dlg).toBeHidden()
@@ -888,14 +893,15 @@ test.describe('the session dialog', () => {
     await load(sch)
     await row('Back Praise').getByRole('button', { name: 'Edit', exact: true }).click()
     const dlg = dialogOf('Edit session')
-    await field(dlg, 'Songs').selectOption({ label: 's129 Songs set' })
+    await pick(dlg, 'Songs', 's129-playlist')
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Back Praise'))?.playlistId).toBe('s129-playlist')
 
     await row('Back Praise').getByRole('button', { name: 'Edit', exact: true }).click()
-    await expect(field(dlg, 'Songs')).toHaveValue('s129-playlist')
-    await field(dlg, 'Songs').selectOption('')
-    await expect(field(dlg, 'Service item')).toHaveValue('')
+    await expect(field(dlg, 'Songs')).toHaveAttribute('data-value', 's129-playlist')
+    await pick(dlg, 'Songs', '')
+    await expect(field(dlg, 'Songs')).toHaveText('None')
+    await expect(field(dlg, 'Service item')).toHaveAttribute('data-value', '')
     await expect(field(dlg, 'Slide')).toBeDisabled()
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Back Praise'))?.playlistId ?? null).toBeNull()

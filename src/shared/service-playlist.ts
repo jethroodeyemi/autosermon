@@ -3,9 +3,13 @@
  *
  * Auto follows songs out of one list at a time. An item that names its own
  * list under Songs sings from that one; every other item sings from this, the
- * service's playlist. The director picks it and the session editor labels its
- * Songs option with it, and both call this so they cannot disagree about which
- * list that is.
+ * service's playlist, which is always one the order of service points at.
+ *
+ * It used to fall back to the library's first playlist, and the session
+ * editor offered it as "Service playlist (…)": a list nothing in the service
+ * had chosen, which read as attached at random (12 Oct). The editor now
+ * offers None or a playlist, and nothing is followed from a list the service
+ * does not name.
  */
 import type { Playlist, Session } from './types'
 
@@ -14,23 +18,21 @@ import type { Playlist, Session } from './types'
  *  1. a playlist an item of the service names — the church saying outright
  *     what the service sings;
  *  2. otherwise the playlist holding whatever the items put on screen when
- *     they start (their triggers);
- *  3. otherwise the first playlist in the library.
+ *     they start (their triggers).
  *
  * Library order decides between several candidates, not the order of the
- * items. With no order of service there is only the third. Undefined when the
- * library has no playlists at all.
+ * items. Undefined when the service points at no playlist.
  */
 export const servicePlaylist = (
   schedule: { sessions: Array<Pick<Session, 'playlistId' | 'triggerItemId'>> } | null | undefined,
   playlists: Playlist[]
 ): Playlist | undefined => {
-  const owned = schedule
-    ? (playlists.find((p) => schedule.sessions.some((x) => x.playlistId === p.id)) ??
-      playlists.find((p) => {
-        const ids = new Set(p.itemIds)
-        return schedule.sessions.some((x) => x.triggerItemId && ids.has(x.triggerItemId))
-      }))
-    : undefined
-  return owned ?? playlists[0]
+  if (!schedule) return undefined
+  return (
+    playlists.find((p) => schedule.sessions.some((x) => x.playlistId === p.id)) ??
+    playlists.find((p) => {
+      const ids = new Set(p.itemIds)
+      return schedule.sessions.some((x) => x.triggerItemId && ids.has(x.triggerItemId))
+    })
+  )
 }

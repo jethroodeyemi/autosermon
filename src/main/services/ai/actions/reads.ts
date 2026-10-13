@@ -49,7 +49,8 @@ export const MAIN_SCOPES: Record<string, string> = {
   library: 'Folders and playlists with counts, and how many items and Recovery entries.',
   items: 'Library items (query, folderId, playlistId, kind, offset, limit).',
   item: 'One item (id) with its slides; slide (index) for one slide’s layers, background and actions; full for stored JSON.',
-  playlists: 'Playlists (running orders).',
+  playlists: 'Playlists (running orders), each with its playlist folder.',
+  playlistFolders: 'Playlist folders, with what each holds.',
   playlist: 'One playlist (id): its entries in order, headings included.',
   folders: 'Library folders.',
   recovery: 'Deleted items, playlists and schedules that can be restored.',
@@ -210,7 +211,12 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       }
     }
     case 'playlists':
-      return page((await R.playlists(env)).filter((pl) => matches(pl.name, p.query)), p, 50).entries.map((pl) => ({ id: pl.id, name: pl.name, entries: pl.itemIds.length, ...(pl.date ? { date: pl.date } : {}) }))
+      return page((await R.playlists(env)).filter((pl) => matches(pl.name, p.query)), p, 50).entries.map((pl) => ({ id: pl.id, name: pl.name, entries: pl.itemIds.length, ...(pl.date ? { date: pl.date } : {}), ...(pl.folderId ? { folderId: pl.folderId } : {}) }))
+    case 'playlistFolders': {
+      const folders = await R.playlistFolders(env)
+      const lists = await R.playlists(env)
+      return folders.map((f) => ({ id: f.id, name: f.name, parentId: f.parentId, playlists: lists.filter((pl) => pl.folderId === f.id).map((pl) => pl.name) }))
+    }
     case 'playlist': {
       const pl = await R.playlist(env, p.id)
       const headings = new Map((pl.separators ?? []).map((s) => [s.id, s.name]))

@@ -93,7 +93,7 @@ test('an item pointing at a folder that no longer exists is re-filed on the next
   await invoke(h.page, 'library:deleteItem', '44-ghost-folder')
 })
 
-test('deleting a top-level folder re-files what was in it', async () => {
+test('deleting a top-level folder takes what was in it to Recovery, and it stays deleted', async () => {
   const folder = await invoke<Folder>(h.page, 'library:saveFolder', {
     id: '44-temp-folder',
     name: '44 Temporary',
@@ -115,14 +115,12 @@ test('deleting a top-level folder re-files what was in it', async () => {
 
   await invoke(h.page, 'library:deleteFolder', folder.id)
   const snap = await snapshot()
-  const item = snap.items.find((i) => i.id === '44-inside')
+  // Not re-filed into a folder made again for it: deleting a built-in folder used to put it straight back (12 Oct).
+  expect(snap.items.some((i) => i.id === '44-inside'), 'the item was re-filed instead of going with its folder').toBe(false)
+  expect(snap.folders.some((f) => f.id === folder.id)).toBe(false)
+  expect(snap.deleted.find((d) => d.id === folder.id)).toMatchObject({ kind: 'folder', count: 1 })
 
-  expect(item, 'deleting the folder took the item with it').toBeDefined()
-  const home = snap.folders.find((f) => f.id === item!.folderId)
-  expect(home, 'the item was left pointing at nothing after its folder went').toBeDefined()
-  expect(home!.name, 'a song lands with the songs').toBe('Songs')
-
-  await invoke(h.page, 'library:deleteItem', '44-inside')
+  await invoke(h.page, 'library:purgeDeleted', folder.id)
 })
 
 test('the library setup survives a restart', async () => {

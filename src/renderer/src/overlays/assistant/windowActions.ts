@@ -287,9 +287,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_item': {
         const item = st.items.find((i) => i.id === a.itemId)
         if (!item) return fail('That item is not in the library.')
-        st.setScreen('service')
-        st.setActiveItem(item.id)
-        st.selectSlide(typeof a.slide === 'number' ? a.slide : 0)
+        st.revealItem(item.id, typeof a.slide === 'number' ? a.slide : 0)
         return done(`Opened ${item.name}`)
       }
       case 'select_slide': {
@@ -364,6 +362,18 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         await st.loadChapter(str(a.ref))
         const now = useStore.getState()
         return now.bibleRef === str(a.ref) ? done(`Opened ${str(a.ref)}`, { verses: now.chapterVerses.length }) : fail(`"${str(a.ref)}" could not be opened.`)
+      }
+      case 'step_verse': {
+        const before = st.program.content
+        const wasUp = before?.type === 'scripture' ? before.ref : null
+        await st.stepVerse(a.direction === 'previous' ? -1 : 1)
+        const now = useStore.getState()
+        const up = now.program.content?.type === 'scripture' ? now.program.content.ref : null
+        if (!wasUp) {
+          const selected = now.chapterVerses[now.currentVerseIndex]
+          return selected ? done(`No verse is up; selected ${selected.ref}`) : fail('No verse is up and no chapter is open.')
+        }
+        return up && up !== wasUp ? done(`Showed ${up}`) : fail(`${wasUp} has no ${a.direction === 'previous' ? 'previous' : 'next'} verse.`)
       }
 
       /* the screens */
