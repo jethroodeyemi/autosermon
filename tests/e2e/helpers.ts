@@ -134,6 +134,14 @@ export async function launch(
       ...(packaged ? [] : [join(ROOT, 'out/main/index.js'), '--no-sandbox']),
       // Keep CI runners honest: no GPU, deterministic window size.
       ...(options.gpu ? [] : ['--disable-gpu']),
+      /*
+       * A window drawn whether or not another one covers it. On a desk in use,
+       * Windows reported the test window as covered, Chromium stopped drawing
+       * it, and a click waited out its 30 s for an element to hold still
+       * through two frames that never came (12 Oct).
+       */
+      '--disable-features=CalculateNativeWinOcclusion',
+      '--disable-backgrounding-occluded-windows',
       `--user-data-dir=${userData}`,
       /*
        * A microphone that is always there and always making a sound.
