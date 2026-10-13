@@ -275,7 +275,9 @@ test.describe('quick outputs and new playlists leave the running order and deck 
     await setActiveItem(source.id)
     await expect(card(0)).toBeVisible({ timeout: 8000 })
 
-    await h.page.getByRole('button', { name: 'New playlist' }).click()
+    // The + beside Playlists is a menu: a playlist, or a playlist folder.
+    await h.page.getByRole('button', { name: 'New playlist or folder', exact: true }).click()
+    await h.page.getByRole('menuitem', { name: 'New playlist', exact: true }).click()
     const dialog = h.page.getByRole('dialog', { name: 'New playlist' })
     await dialog.getByRole('textbox').fill('127 Fresh Playlist')
     await dialog.getByRole('button', { name: 'Create' }).click()

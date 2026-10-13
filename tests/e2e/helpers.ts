@@ -135,13 +135,13 @@ export async function launch(
       // Keep CI runners honest: no GPU, deterministic window size.
       ...(options.gpu ? [] : ['--disable-gpu']),
       /*
-       * A window drawn whether or not another one covers it. On a desk in use,
-       * Windows reported the test window as covered, Chromium stopped drawing
-       * it, and a click waited out its 30 s for an element to hold still
-       * through two frames that never came (12 Oct).
+       * No --disable-features=CalculateNativeWinOcclusion or
+       * --disable-backgrounding-occluded-windows. They were added to keep a
+       * covered window drawn and did the opposite: a window then drew no
+       * frame at all for some launches, and a click waited out its 30 s for
+       * an element to hold still. Measured 12 Oct: 4 stalls in 72 launches
+       * with them, on this build and on 1.0.6; none in 60 without.
        */
-      '--disable-features=CalculateNativeWinOcclusion',
-      '--disable-backgrounding-occluded-windows',
       `--user-data-dir=${userData}`,
       /*
        * A microphone that is always there and always making a sound.
@@ -195,6 +195,7 @@ export async function launch(
   await page.waitForLoadState('domcontentloaded')
   // The shell renders a boot spinner until the library snapshot resolves.
   await page.waitForSelector('header', { timeout: 30_000 })
+  await keepDrawing(app, page)
 
   return {
     app,
@@ -218,6 +219,59 @@ export async function launch(
       if (code !== null && code >>> 0 >= 0xc0000000) throw new Error(`the app crashed on its way out (0x${(code >>> 0).toString(16)})`)
     }
   }
+}
+
+/*
+ * A window that draws, before a spec clicks in it.
+ *
+ * Now and then on Windows a launched window drew no frame at all: the page
+ * said it was visible, and a click waited out its 30 s for an element to
+ * hold still through two frames that never came (12 Oct, about 1 launch in
+ * 50; more with the occlusion switches, which are no longer passed). Until
+ * two frames come the window is nudged: resized and back (a repaint did not
+ * wake it), then hidden and shown. Said when it happens, so a spec that
+ * still stalls can be told apart from one this saved.
+ */
+async function keepDrawing(app: ElectronApplication, page: Page): Promise<void> {
+  const draws = (): Promise<boolean> =>
+    page
+      .evaluate(
+        () =>
+          new Promise<boolean>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))
+            setTimeout(() => resolve(false), 1500)
+          })
+      )
+      .catch(() => true)
+  if (await draws()) return
+  const nudges: Array<[string, (electron: typeof import('electron')) => void]> = [
+    [
+      'resize',
+      ({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().forEach((w) => {
+          const b = w.getBounds()
+          w.setBounds({ ...b, width: b.width - 1 })
+          w.setBounds(b)
+        })
+    ],
+    [
+      'hide and show',
+      ({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().forEach((w) => {
+          if (!w.isVisible()) return
+          w.hide()
+          w.show()
+        })
+    ]
+  ]
+  for (const [name, nudge] of nudges) {
+    await app.evaluate(nudge).catch(() => undefined)
+    if (await draws()) {
+      console.warn(`[e2e] the window drew no frame after launch; drawn again after a ${name}`)
+      return
+    }
+  }
+  console.warn('[e2e] the window drew no frame after launch, and nothing woke it')
 }
 
 /*
