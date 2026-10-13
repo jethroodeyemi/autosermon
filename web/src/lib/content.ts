@@ -363,7 +363,7 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     v: '1.0.7',
-    date: 'October 12, 2026',
+    date: 'October 13, 2026',
     title: 'Video inputs, an Audio tab, playlist folders and screens you can identify',
     items: [
       { kind: 'NEW', text: 'Video inputs: show a camera or capture card live on the screens, beneath the media, from Video inputs in the media dock. Set them up, with their sound, in Settings → Inputs. A Video input layer puts one inside a slide or a theme.' },

@@ -3,7 +3,7 @@
 - The Audio tab plays audio files out of this computer, with Previous, Next, Repeat and volume. Clear audio is Shift+U.
 - Playlists can be kept in folders and dragged into any order.
 - Identify, in Settings → Outputs, shows each monitor its number and screen name, beside a map of the monitors.
-- In search, Ctrl+Enter or Add to playlist adds the result to the open playlist. An item opened from search is shown in the library.
+- In search, Ctrl+Enter (⌘Enter on a Mac) or Add to playlist adds the result to the open playlist. An item opened from search is shown in the library.
 - The output comes on as AutoSermon opens when a screen is on another monitor. Turn off Output on at launch to keep it off.
 - On the Bible screen, the arrow keys step through the verses. While a verse is up, the next one goes live without Enter.
 - Deleting a folder, built-in ones included, deletes what it holds; Settings → Recovery brings it all back. Folders are listed A–Z.
