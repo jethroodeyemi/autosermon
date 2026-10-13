@@ -368,7 +368,9 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         const wasUp = before?.type === 'scripture' ? before.ref : null
         await st.stepVerse(a.direction === 'previous' ? -1 : 1)
         const now = useStore.getState()
-        const up = now.program.content?.type === 'scripture' ? now.program.content.ref : null
+        // What is up, from the program itself: this window hears of the change a moment after it is made.
+        const shown = (await api()['program:state']()).content
+        const up = shown?.type === 'scripture' ? shown.ref : null
         if (!wasUp) {
           const selected = now.chapterVerses[now.currentVerseIndex]
           return selected ? done(`No verse is up; selected ${selected.ref}`) : fail('No verse is up and no chapter is open.')
