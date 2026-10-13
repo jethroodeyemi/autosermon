@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ActionEnv, ActionOutcome, ConversationScope } from '../../src/main/services/ai/actions/types'
-import type { MediaAsset, Output, ServiceItem, Look } from '../../src/shared/types'
+import type { Folder, MediaAsset, Output, Playlist, ServiceItem, Look } from '../../src/shared/types'
 
 const pick = vi.hoisted(() => ({ paths: [] as string[] }))
 
@@ -258,6 +258,82 @@ describe('what the operator changed since', () => {
     const reset = await itemNamed('Sample Sermon')
     ;(reset.slides[0].layers.find((l) => l.kind === 'text') as { text: string }).text = 'Back'
     await app.call('library:saveItem', reset)
+  })
+})
+
+/*
+ * Deleting a folder sends what it holds to Recovery, and a library folder's
+ * items out of every playlist: an undo that deleted the folder whatever was
+ * in it took the songs the operator had filed in it since out of Sunday's
+ * order of service.
+ */
+describe('a folder the assistant made', () => {
+  const folders = async (): Promise<Folder[]> => (await parts('folders')) as Folder[]
+  const playlists = async (): Promise<Playlist[]> => (await parts('playlists')) as Playlist[]
+  const deleted = async (): Promise<Array<{ id: string }>> => (await app.call<{ deleted?: Array<{ id: string }> }>('library:parts', ['trash'], null)).deleted ?? []
+
+  it('goes while it is empty', async () => {
+    const made = await act('create_folder', { name: 'Undo empty' })
+    const id = made.data?.folderId as string
+    const out = await act('undo_last')
+    expect(out.summary).toMatch(/^Undid: /)
+    expect((await folders()).some((f) => f.id === id)).toBe(false)
+  })
+
+  it('stays with the songs the operator filed in it since, and they stay in their playlists', async () => {
+    const made = await act('create_folder', { name: 'Easter' })
+    const id = made.data?.folderId as string
+    const grace = await itemNamed('Amazing Grace')
+    const was = grace.folderId
+    // By hand, afterwards.
+    await app.call('library:saveItem', { ...grace, folderId: id })
+    const holding = (await playlists()).filter((p) => p.itemIds.includes(grace.id)).map((p) => p.id)
+    expect(holding.length).toBeGreaterThan(0)
+
+    const out = await act('undo_last')
+    expect(out.summary).toBe('Nothing undone: kept “Easter”, which is in use')
+    expect((await folders()).some((f) => f.id === id)).toBe(true)
+    expect((await itemNamed('Amazing Grace')).folderId).toBe(id)
+    expect((await playlists()).filter((p) => p.itemIds.includes(grace.id)).map((p) => p.id)).toEqual(holding)
+    expect((await deleted()).some((d) => d.id === id)).toBe(false)
+
+    // Put it back for the tests that follow.
+    await app.call('library:saveItem', { ...(await itemNamed('Amazing Grace')), folderId: was })
+    await app.call('library:deleteFolder', id)
+  })
+
+  it('goes with the item the same request made in it', async () => {
+    const made = await act('create_folder', { name: 'Undo with a song' }, 'request-folder')
+    const id = made.data?.folderId as string
+    const song = await act('create_item', { name: 'Undo song', kind: 'song', folderId: id, text: 'La la' }, 'request-folder')
+    const out = await act('undo_last')
+    expect(out.summary).toMatch(/^Undid: /)
+    expect(out.summary).not.toMatch(/kept /)
+    expect((await folders()).some((f) => f.id === id)).toBe(false)
+    expect(((await parts('items')) as ServiceItem[]).some((i) => i.id === song.data?.itemId)).toBe(false)
+  })
+
+  it('a playlist folder stays with the playlists the operator filed in it, and they stay out of Recovery', async () => {
+    const made = await act('create_playlist_folder', { name: 'Undo 2026' })
+    const id = made.data?.playlistFolderId as string
+    const sample = (await playlists()).find((p) => p.name === 'Sample Service') as Playlist
+    await app.call('library:savePlaylist', { ...sample, folderId: id })
+
+    const out = await act('undo_last')
+    expect(out.summary).toBe('Nothing undone: kept “Undo 2026”, which is in use')
+    expect((await playlists()).find((p) => p.id === sample.id)?.folderId).toBe(id)
+    expect((await deleted()).some((d) => d.id === sample.id)).toBe(false)
+
+    const { folderId: _in, ...atTop } = (await playlists()).find((p) => p.id === sample.id) as Playlist
+    await app.call('library:savePlaylist', atTop)
+    await app.call('library:deletePlaylistFolder', id)
+  })
+
+  it('an empty playlist folder goes', async () => {
+    const made = await act('create_playlist_folder', { name: 'Undo empty list folder' })
+    const id = made.data?.playlistFolderId as string
+    await act('undo_last')
+    expect(((await parts('playlistFolders')) as Array<{ id: string }>).some((f) => f.id === id)).toBe(false)
   })
 })
 

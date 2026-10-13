@@ -1998,6 +1998,8 @@ export interface VideoInput {
   name: string
   /** The system's name for the device. Device ids differ from one window to the next; names do not. */
   device: string
+  /** Which of the devices with that name, from 0, for two identical cameras; absent is the first. */
+  deviceIndex?: number
   /** The size asked of the device; 'auto' takes what it gives. */
   resolution: VideoInputResolution
   frameRate: 30 | 60
@@ -2012,6 +2014,8 @@ export interface AudioInput {
   id: Id
   name: string
   device: string
+  /** Which of the devices with that name, from 0; absent is the first. */
+  deviceIndex?: number
 }
 
 export interface StreamCamera {

@@ -108,15 +108,18 @@ export const assetsInUse = (holders: AssetHolders): Set<Id> => {
  *
  * A slide stays up after its item is deleted — the program holds its own copy
  * — so a picture still being shown is never swept out from under the
- * congregation.
+ * congregation. The audio layer's track and the ones queued after it are
+ * counted too: Next plays them.
  */
-export const assetsOnScreen = (state: Pick<ProgramState, 'content' | 'media' | 'props' | 'messages'> | null | undefined): Set<Id> => {
+export const assetsOnScreen = (state: Pick<ProgramState, 'content' | 'media' | 'props' | 'messages' | 'audio'> | null | undefined): Set<Id> => {
   const out = new Set<Id>()
   if (!state) return out
   if (state.content?.type === 'slide') addSlide(state.content.slide, out)
   addBackground(state.media, out)
   for (const prop of state.props ?? []) addSlide(prop.slide, out)
   for (const message of state.messages ?? []) addSlide(message.slide, out)
+  if (state.audio?.assetId) out.add(state.audio.assetId)
+  for (const id of state.audio?.queue ?? []) out.add(id)
   return out
 }
 

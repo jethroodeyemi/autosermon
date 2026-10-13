@@ -3,8 +3,10 @@
  *
  * - The audio layer: the track from the Audio tab, kept where the program
  *   says it is (when it started, where it paused), so a seek or a pause from
- *   the assistant, the phone or the tab lands the same. When it runs out the
- *   next one in its queue plays.
+ *   the assistant, the phone or the tab lands the same. When it runs out, or
+ *   will not play, the next one in its queue plays. Paused or played from
+ *   outside the app (a media key, the system's media controls), the program
+ *   is told, so the tab and every remote say the same.
  * - The sound of a video input that has one (Settings → Inputs), while that
  *   input is on the video input layer.
  *
@@ -12,10 +14,12 @@
  * would come out of the speakers once per screen, a beat apart. Mounted above
  * the pages, so it plays on whichever one is showing.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { AudioTransport } from '@shared/types'
 import { useStore } from '@/store'
 import { useAssetResolver } from '@/lib/assets'
-import { closeStream, openSound } from '@/stream/devices'
+import { closeStream, deviceFailure, listDevices, openSound } from '@/stream/devices'
+import { useToast } from '@/components/ui'
 import { VideoInputs } from './slide/LiveInput'
 
 /** Where the track should be, in seconds, from the program's clock. */
@@ -42,11 +46,28 @@ const onLength = (f: () => void): (() => void) => {
 /** Seconds; 0 until the player has read it. */
 export const useTrackLength = (): number => useSyncExternalStore(onLength, () => trackLength)
 
+/** A track by its name, without the .mp3 its format already says, as the Audio tab shows it. */
+const title = (name: string): string => name.replace(/\.(mp3|m4a|aac|wav|ogg|oga|flac)$/i, '') || name
+
+/** How soon a sound input that would not open, or stopped, is tried again. */
+const SOUND_RETRY_MS = 3000
+
+const transport = (command: AudioTransport): void => void window.autosermon['program:audioTransport'](command).catch(() => undefined)
+
 const AudioLayer: React.FC = () => {
   const audio = useStore((st) => st.program.audio)
+  const media = useStore((st) => st.media)
   const resolve = useAssetResolver()
+  const { push } = useToast()
   const el = useRef<HTMLAudioElement>(null)
   const src = audio ? resolve(audio.assetId) : undefined
+  /*
+   * The pauses and plays asked of the player here and not yet heard back, so
+   * the ones that come from outside the app are told from them.
+   */
+  const own = useRef({ pause: 0, play: 0 })
+  // The tracks that would not play since one last did: once the whole queue has failed, it stops rather than going round.
+  const failed = useRef(new Set<string>())
 
   const sync = useCallback((): void => {
     const player = el.current
@@ -55,8 +76,15 @@ const AudioLayer: React.FC = () => {
     const at = wantedAt(audio)
     // Moved only when it is somewhere else: a nudge every change would stutter.
     if (Number.isFinite(player.duration) && Math.abs(player.currentTime - at) > 0.75) player.currentTime = Math.min(at, player.duration)
-    if (audio.pausedAt !== undefined) player.pause()
-    else if (player.paused) void player.play().catch(() => undefined)
+    if (audio.pausedAt !== undefined) {
+      if (!player.paused) {
+        own.current.pause++
+        player.pause()
+      }
+    } else if (player.paused) {
+      own.current.play++
+      void player.play().catch(() => undefined)
+    }
   }, [audio, src])
 
   useEffect(() => {
@@ -66,12 +94,16 @@ const AudioLayer: React.FC = () => {
       player.pause()
       player.removeAttribute('src')
       player.load()
+      // Loading drops the events still to come.
+      own.current = { pause: 0, play: 0 }
+      failed.current.clear()
       setTrackLength(0)
       return
     }
     if (player.getAttribute('src') !== src) {
       setTrackLength(0)
       player.setAttribute('src', src)
+      own.current = { pause: 0, play: 0 }
     }
     sync()
   }, [src, sync])
@@ -86,7 +118,39 @@ const AudioLayer: React.FC = () => {
         sync()
       }}
       onDurationChange={(e) => setTrackLength(e.currentTarget.duration)}
-      onEnded={() => void window.autosermon['program:audioTransport']({ action: 'ended' })}
+      onPlaying={() => failed.current.clear()}
+      onPause={(e) => {
+        if (own.current.pause > 0) {
+          own.current.pause--
+          return
+        }
+        // Paused from outside (a media key, the system's media controls): the program pauses with it. A track that ran out pauses too.
+        if (audio && audio.pausedAt === undefined && !e.currentTarget.ended) transport({ action: 'pause' })
+      }}
+      onPlay={() => {
+        if (own.current.play > 0) {
+          own.current.play--
+          return
+        }
+        if (audio && audio.pausedAt !== undefined) transport({ action: 'play' })
+      }}
+      onEnded={() => transport({ action: 'ended' })}
+      onError={(e) => {
+        /*
+         * A file the player cannot read: the queue moves on as if it had run
+         * out. Said for the first that fails since one last played, not for
+         * every one of a queue that will not play, a second apart.
+         */
+        if (!audio || !src || e.currentTarget.getAttribute('src') !== src) return
+        const asset = media.find((a) => a.id === audio.assetId)
+        if (failed.current.size === 0) push('error', `Could not play “${asset ? title(asset.name) : 'that track'}”; convert it to MP3 and add it again.`)
+        failed.current.add(audio.assetId)
+        // A track deleted since the queue was made is passed over, like one that would not play.
+        const left = audio.queue.filter((id) => !failed.current.has(id) && media.some((a) => a.id === id))
+        if (left.length > 0) return transport({ action: 'ended' })
+        if (failed.current.size > 1) push('error', `None of the ${failed.current.size} tracks would play; convert them to MP3 and add them again.`)
+        void window.autosermon['program:clearAudio']().catch(() => undefined)
+      }}
       style={{ display: 'none' }}
     />
   )
@@ -100,26 +164,67 @@ const VideoInputSound: React.FC = () => {
   const input = up ? inputs?.video.find((v) => v.id === up.inputId) : undefined
   const sound = input?.audioInputId ? inputs?.audio.find((a) => a.id === input.audioInputId) : undefined
   const device = sound?.device ?? ''
+  const index = sound?.deviceIndex ?? 0
+  // Counted up to open it again, as LiveInput does the picture: a capture card that drops out and comes back brings its sound too.
+  const [attempt, setAttempt] = useState(0)
+  // The sound input first opened for it: a stand-in gives it back when it is listed again (LiveInput's rule).
+  const home = useRef<{ key: string; id: string } | null>(null)
   useEffect(() => {
     if (!device) return
+    const key = `${device}#${index}`
+    const mine = home.current?.key === key ? home.current.id : undefined
     let stream: MediaStream | null = null
     let gone = false
-    void openSound(device)
+    let open = false
+    let timer: number | undefined
+    const again = (): void => {
+      if (!gone) setAttempt((n) => n + 1)
+    }
+    const later = (): void => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(again, SOUND_RETRY_MS)
+    }
+    const changed = (): void => {
+      if (!open) return again()
+      const now = stream?.getAudioTracks()[0]?.getSettings().deviceId
+      if (!mine || now === mine) return
+      void listDevices('audioinput')
+        .then((list) => {
+          if (!gone && list.some((d) => d.id === mine)) again()
+        })
+        .catch(() => undefined)
+    }
+    const ended = (): void => {
+      open = false
+      later()
+    }
+    navigator.mediaDevices.addEventListener('devicechange', changed)
+    void openSound(device, index, mine)
       .then((opened) => {
         if (gone) return closeStream(opened)
         stream = opened
+        open = true
+        const id = opened.getAudioTracks()[0]?.getSettings().deviceId
+        if (id && !mine) home.current = { key, id }
+        opened.getAudioTracks().forEach((t) => t.addEventListener('ended', ended))
         if (el.current) {
           el.current.srcObject = opened
           void el.current.play().catch(() => undefined)
         }
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        // Unplugged waits for it to be plugged back in; anything else is tried again shortly.
+        if (!gone && deviceFailure(err) !== 'missing') later()
+      })
     return () => {
       gone = true
+      window.clearTimeout(timer)
+      navigator.mediaDevices.removeEventListener('devicechange', changed)
+      stream?.getAudioTracks().forEach((t) => t.removeEventListener('ended', ended))
       if (el.current) el.current.srcObject = null
       closeStream(stream)
     }
-  }, [device])
+  }, [device, index, attempt])
   return device ? <audio ref={el} data-video-input-sound={sound?.id} style={{ display: 'none' }} /> : null
 }
 

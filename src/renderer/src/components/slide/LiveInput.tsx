@@ -7,11 +7,16 @@
  * frame rate, and let go of when it is not shown, so the camera's light goes
  * off. Where the surface is not live — a slide's thumbnail, of which a deck
  * has hundreds — it is a placeholder with the input's name instead.
+ *
+ * A device unplugged, or one that drops out mid-service and comes back, is
+ * opened again when the system's devices change; one that would not open for
+ * another reason, such as another app having it, is tried again every few
+ * seconds.
  */
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type { VideoInput } from '@shared/types'
 import { resolutionSize } from '@shared/inputs'
-import { closeStream, openCamera } from '@/stream/devices'
+import { closeStream, deviceFailure, listDevices, openCamera, type DeviceFailure } from '@/stream/devices'
 import { CameraIcon } from '@/components/ui'
 
 /**
@@ -22,6 +27,9 @@ export const VideoInputs = createContext<{ inputs: VideoInput[]; live: boolean; 
 
 const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
 
+/** How soon a device that would not open, or stopped, is tried again; one unplugged waits to be plugged back in. */
+const RETRY_MS = 3000
+
 export const LiveInput: React.FC<{
   inputId: string | null
   fit: 'contain' | 'cover' | 'fill'
@@ -31,36 +39,90 @@ export const LiveInput: React.FC<{
   const { inputs, live, showMissing } = useContext(VideoInputs)
   const input = inputId ? (inputs.find((i) => i.id === inputId) ?? null) : null
   const video = useRef<HTMLVideoElement>(null)
-  const [missing, setMissing] = useState(false)
+  const [failure, setFailure] = useState<DeviceFailure | null>(null)
+  // Counted up to open the device again.
+  const [attempt, setAttempt] = useState(0)
+  /*
+   * The device this surface first opened for its input. Of two identical
+   * cards, the other one stands in while this one is out, and gives it back
+   * when this one is listed again; a surface on its own device stays put
+   * whatever order the system lists them in.
+   */
+  const home = useRef<{ key: string; id: string } | null>(null)
 
   const device = input?.device ?? ''
+  const index = input?.deviceIndex ?? 0
   const resolution = input?.resolution ?? 'auto'
   const frameRate = input?.frameRate ?? 30
-  useEffect(() => {
+  /*
+   * A layout effect, so a page kept hidden (App's Freeze) lets go of the
+   * camera as well: React 18 cleans up a layout effect when Suspense hides
+   * its tree and runs it again when it shows, and leaves passive ones be.
+   */
+  useLayoutEffect(() => {
     if (!live || !device) return
+    const key = `${device}#${index}`
+    const mine = home.current?.key === key ? home.current.id : undefined
     let stream: MediaStream | null = null
     let gone = false
-    setMissing(false)
-    void openCamera(device, { ...resolutionSize(resolution), fps: frameRate })
+    let open = false
+    let timer: number | undefined
+    const again = (): void => {
+      if (!gone) setAttempt((n) => n + 1)
+    }
+    const later = (): void => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(again, RETRY_MS)
+    }
+    // Plugged in, or back after dropping out: until it is open, a change to the devices tries again; open on a stand-in, it goes home once home is back.
+    const changed = (): void => {
+      if (!open) return again()
+      const now = stream?.getVideoTracks()[0]?.getSettings().deviceId
+      if (!mine || now === mine) return
+      void listDevices('videoinput')
+        .then((list) => {
+          if (!gone && list.some((d) => d.id === mine)) again()
+        })
+        .catch(() => undefined)
+    }
+    const ended = (): void => {
+      open = false
+      later()
+    }
+    navigator.mediaDevices.addEventListener('devicechange', changed)
+    void openCamera(device, { ...resolutionSize(resolution), fps: frameRate }, index, mine)
       .then((opened) => {
         if (gone) {
           closeStream(opened)
           return
         }
         stream = opened
+        open = true
+        const id = opened.getVideoTracks()[0]?.getSettings().deviceId
+        if (id && !mine) home.current = { key, id }
+        opened.getVideoTracks().forEach((t) => t.addEventListener('ended', ended))
+        setFailure(null)
         if (video.current) video.current.srcObject = opened
       })
-      .catch(() => {
-        if (!gone) setMissing(true)
+      .catch((err: unknown) => {
+        if (gone) return
+        const why = deviceFailure(err)
+        setFailure(why)
+        if (why !== 'missing') later()
       })
     return () => {
       gone = true
+      window.clearTimeout(timer)
+      navigator.mediaDevices.removeEventListener('devicechange', changed)
+      stream?.getVideoTracks().forEach((t) => t.removeEventListener('ended', ended))
       if (video.current) video.current.srcObject = null
       closeStream(stream)
     }
-  }, [live, device, resolution, frameRate])
+  }, [live, device, index, resolution, frameRate, attempt])
 
   const box: React.CSSProperties = { ...FILL, overflow: 'hidden', borderRadius: radius, background: '#000', ...style }
+  // On the screens, a layer with no input, or one since removed, shows nothing; the operator's previews say where it goes.
+  if (!input && live && !showMissing) return null
   if (!input || !live) {
     // A thumbnail, or a layer with no input picked: where it goes, and which.
     return (
@@ -81,8 +143,11 @@ export const LiveInput: React.FC<{
         playsInline
         style={{ ...FILL, objectFit: fit, transform: input.mirror ? 'scaleX(-1)' : undefined }}
       />
-      {missing && showMissing && (
-        <div style={{ ...FILL, display: 'grid', placeItems: 'center', color: '#a1a1aa', fontSize: 12 }}>{input.name} is not connected</div>
+      {failure && device && showMissing && (
+        <div style={{ ...FILL, display: 'grid', placeContent: 'center', gap: 2, padding: 6, textAlign: 'center', color: '#a1a1aa', fontSize: 12 }} data-video-input-failure={failure}>
+          <span>{failure === 'missing' ? `${input.name} is not plugged in` : `Could not open ${input.name}`}</span>
+          {failure !== 'missing' && <span style={{ fontSize: 11, color: '#71717a' }}>{failure === 'denied' ? 'Allow the camera in Settings → Permissions' : 'Close other apps using it'}</span>}
+        </div>
       )}
     </div>
   )

@@ -4,12 +4,25 @@
  * A device's id is different in every window that asks for it, and can change
  * when it is plugged into another port; its name does not. Settings keep the
  * name, and each window finds the id it knows the device by when it opens it.
+ * Two identical cameras share a name; `index` says which of them, in the
+ * order the system lists them. The second of two that is not there is not
+ * plugged in: taking the first instead would show the other camera's picture
+ * under its name.
  */
 
 export class MissingDevice extends Error {
   constructor(readonly label: string) {
     super(`${label} is not plugged in.`)
   }
+}
+
+/** Why a device would not open: unplugged, refused by the system's privacy settings, or anything else, such as another app having it. */
+export type DeviceFailure = 'missing' | 'denied' | 'busy'
+
+export const deviceFailure = (err: unknown): DeviceFailure => {
+  if (err instanceof MissingDevice) return 'missing'
+  const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined
+  return name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'busy'
 }
 
 export interface DeviceChoice {
@@ -25,18 +38,25 @@ export const listDevices = async (kind: 'videoinput' | 'audioinput'): Promise<De
     .map((d) => ({ id: d.deviceId, label: d.label }))
 }
 
-const idFor = async (kind: 'videoinput' | 'audioinput', label: string): Promise<string> => {
-  const found = (await listDevices(kind)).find((d) => d.label === label)
+/**
+ * The id this window knows a device by, from its name and which of the
+ * same-named ones it is; `prefer`, the one a surface had open before, while
+ * it is still listed under that name.
+ */
+export const idFor = async (kind: 'videoinput' | 'audioinput', label: string, index = 0, prefer?: string): Promise<string> => {
+  const named = (await listDevices(kind)).filter((d) => d.label === label)
+  if (prefer && named.some((d) => d.id === prefer)) return prefer
+  const found = named[index]
   if (!found) throw new MissingDevice(label)
   return found.id
 }
 
 /** A camera or capture card, at about the size the stream needs. */
-export const openCamera = async (label: string, size: { width: number; height: number; fps: number }): Promise<MediaStream> =>
+export const openCamera = async (label: string, size: { width: number; height: number; fps: number }, index = 0, prefer?: string): Promise<MediaStream> =>
   navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
-      deviceId: { exact: await idFor('videoinput', label) },
+      deviceId: { exact: await idFor('videoinput', label, index, prefer) },
       width: { ideal: size.width },
       height: { ideal: size.height },
       frameRate: { ideal: size.fps }
@@ -47,11 +67,11 @@ export const openCamera = async (label: string, size: { width: number; height: n
  * A sound input as it comes from the desk: no echo cancelling, noise
  * suppression or gain riding, which are for voices on a call and ruin music.
  */
-export const openSound = async (label: string): Promise<MediaStream> =>
+export const openSound = async (label: string, index = 0, prefer?: string): Promise<MediaStream> =>
   navigator.mediaDevices.getUserMedia({
     video: false,
     audio: {
-      deviceId: { exact: await idFor('audioinput', label) },
+      deviceId: { exact: await idFor('audioinput', label, index, prefer) },
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,

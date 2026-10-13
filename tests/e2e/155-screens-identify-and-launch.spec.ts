@@ -121,3 +121,30 @@ test('the output comes on as the app opens with a placeholder switched on, and n
     await h.close()
   }
 })
+
+test('with one monitor, a placeholder switched on does not open the output over it at launch', async () => {
+  const userData = mkdtempSync(join(tmpdir(), 'autosermon-e2e-155-one-'))
+  const env = { AUTOSERMON_E2E_OUTPUT_ON_LAUNCH: '1' }
+  let h = await launch({ userData, env })
+  if ((await invoke<unknown[]>(h.page, 'program:displays')).length !== 1) {
+    await h.close()
+    test.skip(true, 'needs a computer with one monitor')
+  }
+  try {
+    // The monitor's own screen on, as a laptop alone has it, and a placeholder beside it.
+    for (const o of await invoke<Output[]>(h.page, 'program:outputs')) {
+      if (!o.windowed) await invoke(h.page, 'program:updateOutput', o.id, { enabled: true })
+    }
+    await invoke(h.page, 'program:addOutput', '155 One-monitor placeholder', null, { windowed: true })
+  } finally {
+    await h.app.close()
+  }
+
+  h = await launch({ userData, env })
+  try {
+    await h.page.waitForTimeout(2500)
+    expect((await invoke<ProgramState>(h.page, 'program:state')).live, 'the output opened over the only monitor').toBe(false)
+  } finally {
+    await h.close()
+  }
+})

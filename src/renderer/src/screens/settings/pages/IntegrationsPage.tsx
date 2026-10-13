@@ -6,7 +6,7 @@
  * the integration is doing right now rather than implying a connection that is
  * not there. ProPresenter import is a whole workspace coming the other way.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { ProPresenterScan, ProPresenterSelection } from '@shared/ipc'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
@@ -183,18 +183,27 @@ const ImportTab: React.FC = () => {
     setPlaylists(next.playlists.length > 0)
   }
 
+  /*
+   * The newest scan or pick wins. The guess made on opening the tab can take
+   * longer over a big workspace than a folder picked with Browse meanwhile,
+   * and it used to land last and replace the one the operator chose.
+   */
+  const asked = useRef(0)
+
   const rescan = async (path: string, guessed = false): Promise<void> => {
+    const mine = ++asked.current
     setScanning(true)
     try {
       const next = await window.autosermon['propresenter:scan'](path)
+      if (mine !== asked.current) return
       // A guess that misses says nothing. Documents/ProPresenter not being
       // there is the ordinary case on a computer that has no ProPresenter.
       if (guessed && !next.ok) return
       adopt(next)
     } catch (err) {
-      if (!guessed) push('error', `Could not read ${path}. ${err instanceof Error ? err.message : String(err)}`)
+      if (!guessed && mine === asked.current) push('error', `Could not read ${path}. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      setScanning(false)
+      if (mine === asked.current) setScanning(false)
     }
   }
 
@@ -202,7 +211,11 @@ const ImportTab: React.FC = () => {
     setScanning(true)
     try {
       const next = await window.autosermon['propresenter:pickWorkspace']()
-      if (next) adopt(next)
+      // A folder picked wins over a scan still running; the picker closed with none leaves that scan to land.
+      if (next) {
+        asked.current++
+        adopt(next)
+      }
     } catch (err) {
       push('error', `Could not open the folder picker. ${err instanceof Error ? err.message : String(err)}`)
     } finally {

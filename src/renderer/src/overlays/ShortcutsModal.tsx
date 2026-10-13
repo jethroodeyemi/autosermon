@@ -32,6 +32,8 @@ interface BindingSpec {
   desc?: string
   /** Literal chips for fixed keys. */
   fixed?: string[][]
+  /** Rebindable keys that do the same here, shown after the fixed ones while they are on. */
+  also?: string[]
 }
 
 /** "Shift+T" -> ["⇧", "T"] on a Mac and ["Shift", "T"] elsewhere; "Mod+K" -> ["⌘", "K"] or ["Ctrl", "K"]. */
@@ -71,7 +73,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { name: 'quickImport', label: 'Quick import' },
       {
         label: 'Also advances the deck',
-        desc: 'On the Presentation and Bible screens',
+        desc: 'On the Presentation screen',
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']]
       }
     ]
@@ -126,7 +128,18 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
         desc: 'In the chapter browser, when “Go live on Enter key” is on',
         fixed: [chips('Enter')]
       },
-      { label: 'Move through the verses', desc: 'In the chapter browser', fixed: [['↑'], ['↓'], ['Home'], ['End']] },
+      // On the Bible screen the deck's keys are the verses' (useHotkeys.ts, store stepVerse).
+      {
+        label: 'Previous, next verse',
+        desc: 'Live while a verse is up',
+        fixed: [['←'], ['→'], ['PageUp'], ['PageDown']],
+        also: ['prevSlide', 'nextSlide']
+      },
+      {
+        label: 'Move through the verses',
+        desc: 'In the chapter browser; live while a verse is up',
+        fixed: [['↑'], ['↓'], ['Home'], ['End']]
+      },
       {
         label: 'Compare translations',
         fixed: [['Right', 'click']]
@@ -217,7 +230,13 @@ export const ShortcutsModal: React.FC = () => {
     id: group.id,
     rows: group.bindings
       .map((b) => {
-        if (!b.name) return { label: b.label, desc: b.desc, combos: b.fixed ?? [], enabled: true, isFixed: true }
+        if (!b.name) {
+          const fixed = b.fixed ?? []
+          const also = (b.also ?? [])
+            .flatMap((name) => (hotkeys?.[name]?.enabled ? [chips(hotkeys[name]!.key)] : []))
+            .filter((combo) => !fixed.some((f) => f.join('+') === combo.join('+')))
+          return { label: b.label, desc: b.desc, combos: [...fixed, ...also], enabled: true, isFixed: !b.also }
+        }
         const binding = hotkeys?.[b.name]
         if (!binding) return null
         return { label: b.label, desc: b.desc, combos: [chips(binding.key)], enabled: binding.enabled, isFixed: false }

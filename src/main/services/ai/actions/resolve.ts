@@ -104,12 +104,9 @@ export const item = async (env: ActionEnv, ref: unknown): Promise<ServiceItem> =
 
 export const playlists = async (env: ActionEnv): Promise<Playlist[]> => (await parts(env, ['playlists'])).playlists ?? []
 export const playlistFolders = async (env: ActionEnv): Promise<PlaylistFolder[]> => (await parts(env, ['playlistFolders'])).playlistFolders ?? []
-export const playlistFolder = async (env: ActionEnv, ref: unknown): Promise<PlaylistFolder> => {
-  const all = await playlistFolders(env)
-  const found = all.find((f) => f.id === ref) ?? all.find((f) => typeof ref === 'string' && f.name.toLowerCase() === ref.trim().toLowerCase())
-  if (!found) throw new ActionError(`No playlist folder ${JSON.stringify(ref)}; read playlistFolders for the ids.`)
-  return found
-}
+// Two years of Sundays each have a January: a name both folders have is refused, not the first one taken.
+export const playlistFolder = async (env: ActionEnv, ref: unknown): Promise<PlaylistFolder> =>
+  pick(await playlistFolders(env), ref, 'playlist folder', 'read scope "playlistFolders" lists them.')
 export const playlist = async (env: ActionEnv, ref: unknown): Promise<Playlist> =>
   pick(await playlists(env), ref, 'playlist', 'read scope "playlists" lists them.')
 

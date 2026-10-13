@@ -292,13 +292,13 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Moving through a passage',
-          p: 'In the chapter browser, press Down to select the next verse and Enter to send it. With Follow live verse in Bible tab on, the browser is already on the live verse.',
+          p: 'In the chapter browser, press Down to select the next verse and Enter to send it; once a verse is up, Down and Up send the verse they reach without Enter. With Follow live verse in Bible tab on, the browser is already on the live verse.',
           list: [
             'On search results, Prev verse and Next verse step the card; click it to send.',
             'Voice commands act on the live verse: “next verse”, “previous verse”, “next chapter”, “previous chapter”, “go to verse 5”. Turn on Screen commands in Settings → Hotkeys first.',
             'Requests from the room can suggest or carry out “next verse, please” from the pulpit.'
           ],
-          note: 'Space and Backspace step through slides, not verses.'
+          note: 'On the Bible screen, Space, → and PageDown send the next verse live, and Backspace, ← and PageUp the one before; with no verse up they move the chapter browser’s selection.'
         },
         {
           h: 'How long a verse stays up',

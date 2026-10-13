@@ -12,7 +12,8 @@ import type { AudioInput, VideoInput, VideoInputResolution } from '@shared/types
 import { makeId } from '@shared/defaults'
 import { useStore } from '@/store'
 import { Button, Card, Input, Select, Toggle } from '@/components/ui'
-import { deviceOptions, useDevices } from '@/hooks/useDevices'
+import { inputDeviceOf, inputDeviceOptions, inputDeviceValue, useDevices, type InputDevice } from '@/hooks/useDevices'
+import type { DeviceChoice } from '@/stream/devices'
 import { LiveInput, VideoInputs } from '@/components/slide/LiveInput'
 import { NoteRow, PageBusy, PageHead, PageTabs, Stack, useSettings, useSettingsTab } from '../SettingsScreen'
 
@@ -26,6 +27,36 @@ const RESOLUTIONS: Array<{ value: VideoInputResolution; label: string }> = [
 ]
 
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '10px 14px', borderTop: '1px solid var(--border)' }
+
+/** The device a new input takes: the first plugged in that no input has yet, so the second of two identical cameras goes to the second input. */
+const freeDevice = (list: DeviceChoice[], inputs: InputDevice[]): InputDevice => {
+  const plugged = inputDeviceOptions(list, { device: '' })
+  const free = plugged.find((o) => !inputs.some((i) => inputDeviceValue(i) === o.value)) ?? plugged[0]
+  return free ? inputDeviceOf(free) : { device: '' }
+}
+
+/** A device for an input, each of two identical ones offered apart. */
+const DeviceSelect: React.FC<{
+  list: DeviceChoice[]
+  value: InputDevice
+  label: string
+  onChange: (device: InputDevice) => void
+  style?: React.CSSProperties
+}> = ({ list, value, label, onChange, style }) => {
+  const options = inputDeviceOptions(list, value)
+  return (
+    <Select
+      value={inputDeviceValue(value)}
+      aria-label={label}
+      options={options}
+      onChange={(e) => {
+        const chosen = options.find((o) => o.value === e.target.value)
+        if (chosen) onChange(inputDeviceOf(chosen))
+      }}
+      style={style}
+    />
+  )
+}
 
 export const InputsPage: React.FC = () => {
   const settings = useSettings()
@@ -54,11 +85,11 @@ export const InputsPage: React.FC = () => {
 const VideoCard: React.FC<{
   video: VideoInput[]
   audio: AudioInput[]
-  cameras: Array<{ label: string }>
+  cameras: DeviceChoice[]
   onChange: (video: VideoInput[]) => void
 }> = ({ video, audio, cameras, onChange }) => {
   const set = (id: string, change: Partial<VideoInput>): void => onChange(video.map((v) => (v.id === id ? { ...v, ...change } : v)))
-  const free = cameras.find((d) => !video.some((v) => v.device === d.label))
+  const free = freeDevice(cameras, video)
   // The previews here are live, like the screens.
   const live = useMemo(() => ({ inputs: video, live: true, showMissing: true }), [video])
   return (
@@ -75,7 +106,7 @@ const VideoCard: React.FC<{
               {
                 id: makeId(),
                 name: `Video input ${video.length + 1}`,
-                device: (free ?? cameras[0])?.label ?? '',
+                ...free,
                 resolution: 'auto',
                 frameRate: 30,
                 audioInputId: null,
@@ -103,13 +134,7 @@ const VideoCard: React.FC<{
                   onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== v.name && set(v.id, { name: e.target.value.trim() })}
                   style={{ width: 170, height: 26 }}
                 />
-                <Select
-                  value={v.device}
-                  aria-label={`${v.name} device`}
-                  options={deviceOptions(cameras as Array<{ id: string; label: string }>, v.device, 'Choose…').filter((o) => o.value !== '')}
-                  onChange={(e) => set(v.id, { device: e.target.value })}
-                  style={{ flex: 1, minWidth: 0 }}
-                />
+                <DeviceSelect list={cameras} value={v} label={`${v.name} device`} onChange={(device) => set(v.id, device)} style={{ flex: 1, minWidth: 0 }} />
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Select
@@ -154,11 +179,10 @@ const VideoCard: React.FC<{
 
 const AudioCard: React.FC<{
   audio: AudioInput[]
-  sound: Array<{ id: string; label: string }>
+  sound: DeviceChoice[]
   onChange: (audio: AudioInput[]) => void
 }> = ({ audio, sound, onChange }) => {
   const set = (id: string, change: Partial<AudioInput>): void => onChange(audio.map((a) => (a.id === id ? { ...a, ...change } : a)))
-  const free = sound.find((d) => !audio.some((a) => a.device === d.label))
   return (
     <Card
       title="Audio inputs"
@@ -167,7 +191,7 @@ const AudioCard: React.FC<{
           size="sm"
           disabled={sound.length === 0}
           title={sound.length === 0 ? 'No sound input is plugged in' : undefined}
-          onClick={() => onChange([...audio, { id: makeId(), name: `Audio input ${audio.length + 1}`, device: (free ?? sound[0])?.label ?? '' }])}
+          onClick={() => onChange([...audio, { id: makeId(), name: `Audio input ${audio.length + 1}`, ...freeDevice(sound, audio) }])}
         >
           Add audio input
         </Button>
@@ -182,13 +206,7 @@ const AudioCard: React.FC<{
             onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== a.name && set(a.id, { name: e.target.value.trim() })}
             style={{ width: 170, height: 26 }}
           />
-          <Select
-            value={a.device}
-            aria-label={`${a.name} device`}
-            options={deviceOptions(sound, a.device, 'Choose…').filter((o) => o.value !== '')}
-            onChange={(e) => set(a.id, { device: e.target.value })}
-            style={{ flex: 1, maxWidth: 360 }}
-          />
+          <DeviceSelect list={sound} value={a} label={`${a.name} device`} onChange={(device) => set(a.id, device)} style={{ flex: 1, maxWidth: 360 }} />
           <Button size="sm" onClick={() => onChange(audio.filter((x) => x.id !== a.id))}>
             Remove
           </Button>

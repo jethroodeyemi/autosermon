@@ -13,12 +13,24 @@ import c from '../settings.module.css'
 
 type DeletedEntry = { id: string; kind: string; name: string; deletedAt: number; slides: number; count?: number }
 
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+
 /** What a deleted entry held: slides for an item, items for a playlist or folder, sessions for a schedule. */
 const contents = (d: DeletedEntry): string => {
-  const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
   if (d.kind === 'playlist' || d.kind === 'folder') return plural(d.count ?? 0, 'item')
   if (d.kind === 'schedule') return plural(d.count ?? 0, 'session')
   return plural(d.slides, 'slide')
+}
+
+/*
+ * The Delete permanently confirm. A folder's slides are its items' slides,
+ * and a folder holding only folders read "and its 0 slides"; it goes with
+ * everything in it, so it says that.
+ */
+const purgeMessage = (d: DeletedEntry): string => {
+  if (d.kind === 'playlist' || d.kind === 'schedule') return `“${d.name}” cannot be recovered after this.`
+  if (d.kind === 'folder') return `“${d.name}” and everything in it cannot be recovered after this.`
+  return `“${d.name}” and its ${plural(d.slides, 'slide')} cannot be recovered after this.`
 }
 
 export const RecoveryPage: React.FC = () => {
@@ -131,11 +143,7 @@ export const RecoveryPage: React.FC = () => {
         title="Delete permanently"
         danger
         confirmLabel="Delete"
-        message={
-          purging && (purging.kind === 'playlist' || purging.kind === 'schedule')
-            ? `“${purging.name}” cannot be recovered after this.`
-            : `“${purging?.name ?? ''}” and its ${purging?.slides ?? 0} slides cannot be recovered after this.`
-        }
+        message={purging ? purgeMessage(purging) : undefined}
         onConfirm={() => {
           if (purging) void purge(purging.id)
         }}

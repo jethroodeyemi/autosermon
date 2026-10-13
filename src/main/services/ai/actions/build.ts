@@ -594,6 +594,12 @@ export const layerSummary = (layer: Layer): Record<string, unknown> => {
     case 'icon':
       out.glyph = layer.glyph
       break
+    case 'videoInput':
+      // Which camera it shows (null: none picked yet).
+      out.inputId = layer.inputId
+      out.fit = layer.fit
+      if (layer.radius) out.radius = layer.radius
+      break
     default:
       break
   }

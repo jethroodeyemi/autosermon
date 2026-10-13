@@ -175,7 +175,8 @@ test('a Video input layer added in the theme editor shows the camera on every sl
   await editor.locator('[class*="toolGroup"] button[aria-label="Video input"]').click()
   // The first input is picked for it, and the canvas shows it live.
   await expect(editor.locator('select[aria-label="Video input"]')).toHaveValue(input.id)
-  await expect.poll(() => ready(h.page, '[data-video-input] video'), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+  // The editor's canvas: a dock shelf left open on the hidden Presentation page holds a tile of the same input.
+  await expect.poll(() => ready(h.page, '[data-screen-label="Slide editor"] [data-video-input] video'), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
   await editor.getByRole('button', { name: 'Save', exact: true }).click()
   await expect
     .poll(async () => ((await invoke<Record<string, Theme[]>>(h.page, 'library:parts', ['themes'], null)).themes.find((t) => t.id === theme.id)?.layers ?? []).map((l) => [l.kind, (l as { inputId?: string }).inputId]))

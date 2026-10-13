@@ -35,6 +35,22 @@ const resolutionOf = (v: unknown): VideoInputResolution => {
   return word as VideoInputResolution
 }
 
+/**
+ * A device name as Settings → Inputs finds it again. The system's default
+ * device is listed twice more, as "Default - <name>" and "Communications -
+ * <name>", and an input opens only the real entry; "Microphone 1" and
+ * "Camera 1" are stand-ins while the names are hidden, and open nothing.
+ */
+export const deviceName = (raw: string): string => {
+  const name = raw.trim().replace(/^(?:Default|Communications) - /, '').trim()
+  if (/^(?:Microphone|Camera) \d+$/.test(name)) {
+    throw new ActionError(
+      `"${name}" is not a device name: the names are hidden until camera and microphone permission is given. Ask for it with request_permission, then read scope "devices" again.`
+    )
+  }
+  return name
+}
+
 /** The audio input a video input takes its sound from: by name or id; "none" or null for none. */
 const soundFor = (env: ActionEnv, ref: unknown): string | null => {
   if (ref === null || ref === '' || String(ref).toLowerCase() === 'none') return null
@@ -62,7 +78,7 @@ export const inputActions: ActionSpec[] = [
     args: object({ kind: oneOf(['video', 'audio'], 'Which kind of input.'), device: str('The device’s system name.'), ...VIDEO_FIELDS }),
     async run(a, env) {
       const inputs = inputsOf(env)
-      const device = String(a.device ?? '').trim()
+      const device = deviceName(String(a.device ?? ''))
       if (!device) throw new ActionError('Give the device’s system name, from read scope "devices".')
       if (a.kind === 'audio') {
         const made: AudioInput = { id: makeId(), name: String(a.name ?? '').trim() || `Audio input ${inputs.audio.length + 1}`, device }
@@ -94,19 +110,21 @@ export const inputActions: ActionSpec[] = [
       const inputs = inputsOf(env)
       const found = R.anyInput(env, a.input)
       const name = typeof a.name === 'string' && a.name.trim() ? a.name.trim() : undefined
-      const device = typeof a.device === 'string' && a.device.trim() ? a.device.trim() : undefined
+      const device = typeof a.device === 'string' && a.device.trim() ? deviceName(a.device) || undefined : undefined
+      // Another device is the first of its name: which of two identical ones the old one was does not carry over. The same one keeps it.
+      const moved = !device ? {} : device === found.input.device ? { device } : { device, deviceIndex: undefined }
       if (found.kind === 'audio') {
         const extra = ['resolution', 'frameRate', 'sound', 'mirror'].filter((k) => a[k] !== undefined)
         if (extra.length) throw new ActionError(`${q(found.input.name)} is an audio input: ${extra.join(', ')} belong to a video input.`)
         if (!name && !device) throw new ActionError('Nothing to change: give a name or a device.')
-        const next = { ...found.input, ...(name ? { name } : {}), ...(device ? { device } : {}) }
+        const next = { ...found.input, ...(name ? { name } : {}), ...moved }
         await patchInputs(env, 'audio', { ...inputs, audio: inputs.audio.map((x) => (x.id === next.id ? next : x)) })
         return { summary: `Updated the audio input ${q(next.name)}`, link: inputsLink('Audio') }
       }
       const next: VideoInput = {
         ...found.input,
         ...(name ? { name } : {}),
-        ...(device ? { device } : {}),
+        ...moved,
         ...(a.resolution !== undefined ? { resolution: resolutionOf(a.resolution) } : {}),
         ...(a.frameRate !== undefined ? { frameRate: String(a.frameRate) === '60' ? 60 : 30 } : {}),
         ...(a.sound !== undefined ? { audioInputId: soundFor(env, a.sound) } : {}),

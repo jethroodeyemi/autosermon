@@ -141,7 +141,7 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'In a slide or a theme',
-          p: 'In the slide editor, the Video input tool (◉), or Add video input on the canvas’s right-click menu, adds a Video input layer. Choose the camera and how it fits in the Layer tab: Scale to Fill, Scale to Fit or Stretch to Fill.',
+          p: 'In the slide editor, the Video input tool (the camera icon), or Add video input on the canvas’s right-click menu, adds a Video input layer. Choose the camera and how it fits in the Layer tab: Scale to Fill, Scale to Fit or Stretch to Fill.',
           list: [
             'Added in a theme, the camera shows on every slide that takes the theme, such as a picture-in-picture beside the words.',
             'Slide thumbnails show where the camera goes, with its name, rather than the picture itself.'

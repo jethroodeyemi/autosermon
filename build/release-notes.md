@@ -7,5 +7,6 @@
 - The output comes on as AutoSermon opens when a screen is on another monitor. Turn off Output on at launch to keep it off.
 - On the Bible screen, the arrow keys step through the verses. While a verse is up, the next one goes live without Enter.
 - Deleting a folder, built-in ones included, deletes what it holds; Settings → Recovery brings it all back. Folders are listed A–Z.
-- The session editor's lists are searchable and grouped by folder, and Service playlist is gone.
+- The session editor's lists are searchable and grouped by folder.
+- Songs are followed only from a playlist the order of service names. If yours names none, choose a playlist under Songs on its singing item in Timer.
 - On a Mac, the Dock and menu bar no longer hide while AutoSermon is open.

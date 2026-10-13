@@ -81,7 +81,8 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     const bible = ctx.services.bible
     if (!bible) return []
     try {
-      return bible.verses(translation, ref)
+      // The store reads a chapter past the book's last as the last, so "next verse" at Matthew 28:20 came back as 28:1.
+      return bible.verses(translation, ref).filter((v) => v.chapter === ref.chapter)
     } catch {
       return []
     }

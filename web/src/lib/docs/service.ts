@@ -57,7 +57,7 @@ export const SERVICE: DocGroup = {
           h: 'Playlists',
           p: 'A playlist is one service’s running order. It points at library items, so editing a song in a playlist edits it in the library. Headings from the order of service loaded in Timer also show in the list; they cannot be moved or removed here.',
           steps: [
-            'On the Library tab, click the + beside Playlists and name it. File → New Playlist (Ctrl+Shift+N, ⇧⌘N on Mac) does the same.',
+            'On the Library tab, click the + beside Playlists, choose New playlist and name it. File → New Playlist (Ctrl+Shift+N, ⇧⌘N on Mac) does the same.',
             'Click a playlist to list its items below, in running order.',
             'Add items with the + beside the item count, by dragging an item from a folder onto a playlist, or with Add to playlist on a library item’s right-click menu.',
             'Drag rows to reorder them.',
@@ -69,7 +69,7 @@ export const SERVICE: DocGroup = {
           h: 'Playlist folders',
           p: 'Keep playlists in folders, such as one per month or one per ministry. Playlists and their folders stay in the order you put them in.',
           list: [
-            'New playlist folder: click the + beside Playlists, or right-click empty space on the Library tab.',
+            'New playlist folder: click the + beside Playlists and choose New playlist folder, or right-click empty space on the Library tab.',
             'Click a folder to open or close it.',
             'Drag a playlist or a folder onto a folder to put it inside, or between two rows to move it there. Move to, on the right-click menu, does the same.',
             'Right-click a folder for New playlist and New playlist folder inside it, Rename, Move to and Delete.',
@@ -307,10 +307,10 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Following the singing',
-          p: 'While Auto in the header runs the service, with an order of service loaded in Timer, the app puts up the slide being sung and keeps its place through verses and repeated choruses. It follows only song items in the service’s playlist.',
+          p: 'While Auto in the header runs the service, with an order of service loaded in Timer, the app puts up the slide being sung and keeps its place through verses and repeated choruses. It follows only song items in the playlist the current item names under Songs; an item with none uses the playlist another item of the service names.',
           list: [
             'It looks for songs during items whose type is Songs, and when it hears singing elsewhere.',
-            'An item in the order of service can name its own playlist in its Songs field; only songs in that playlist are followed there.',
+            'Each singing item names its playlist in its Songs field; only songs in that playlist are followed there.',
             'With an AI provider set up, it asks the AI when it cannot tell which song is being sung.',
             'A song slide comes down about 45 seconds after the singing stops.',
             'While a verse is on the screens, song slides wait.'
@@ -319,7 +319,7 @@ export const SERVICE: DocGroup = {
         {
           h: 'Before the service',
           steps: [
-            'Put every song for the day in the playlist, or in the playlist each item names.',
+            'Put every song for the day in a playlist, and choose that playlist under Songs on each singing item.',
             'Check that each one is a song (see Getting songs in).',
             'Make the lyrics match what your choir sings, including the language and the repeats.',
             'In the order of service, set the Type of each singing item to Songs.'

@@ -890,15 +890,19 @@ const setLive = async (live: boolean): Promise<void> => {
 /**
  * Output on as the app opens (Settings → Outputs), quietly: only when a
  * switched-on screen is a placeholder or on a monitor other than the
- * operator's, so a laptop on its own is never covered by its own output. A
- * spec turns it on itself (AUTOSERMON_E2E_OUTPUT_ON_LAUNCH) or not at all.
+ * operator's, and never when going live would also open one over the
+ * operator's own monitor. With two or more monitors that one has already
+ * been switched off (settleOperatorScreen); on a laptop alone it has not, and
+ * a placeholder being on must not cover the only screen there is. A spec
+ * turns it on itself (AUTOSERMON_E2E_OUTPUT_ON_LAUNCH) or not at all.
  */
 const outputOnLaunch = async (): Promise<void> => {
   if (!ctx || state.live || ctx.settings().display.outputOnLaunch === false) return
   if (process.env.AUTOSERMON_E2E === '1' && process.env.AUTOSERMON_E2E_OUTPUT_ON_LAUNCH !== '1') return
   const operator = operatorDisplayId()
-  const elsewhere = ensureOutputs().some((o) => o.enabled && openable(o) && (o.windowed || o.displayId !== operator))
-  if (elsewhere) await setLive(true)
+  const opening = ensureOutputs().filter((o) => o.enabled && openable(o))
+  if (opening.some((o) => !o.windowed && o.displayId === operator)) return
+  if (opening.some((o) => o.windowed || o.displayId !== operator)) await setLive(true)
 }
 
 /**

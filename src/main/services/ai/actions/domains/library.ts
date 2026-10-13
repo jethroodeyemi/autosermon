@@ -413,21 +413,27 @@ export const libraryActions: ActionSpec[] = [
     async run(a, env) {
       const playlists = await R.playlists(env)
       const folders = await R.playlistFolders(env)
-      const nodeOf = (ref: unknown): { kind: 'playlist' | 'folder'; id: string; name: string } | null => {
-        const p = playlists.find((x) => x.id === ref)
-        if (p) return { kind: 'playlist', id: p.id, name: p.name }
-        const f = folders.find((x) => x.id === ref)
-        return f ? { kind: 'folder', id: f.id, name: f.name } : null
-      }
-      const node = nodeOf(a.id)
-      if (!node) throw new ActionError('No playlist or playlist folder with that id; read playlists and playlistFolders.')
-      const before = a.before ? nodeOf(a.before) : null
-      if (a.before && !before) throw new ActionError('before names no playlist or playlist folder.')
+      // By id, or by a name no other playlist or folder has.
+      const nodes = [
+        ...playlists.map((p) => ({ kind: 'playlist' as const, id: p.id, name: p.name })),
+        ...folders.map((f) => ({ kind: 'folder' as const, id: f.id, name: f.name }))
+      ]
+      const how = 'read scopes "playlists" and "playlistFolders" list them.'
+      const node = R.pick(nodes, a.id, 'playlist or playlist folder', how)
+      const before = a.before ? R.pick(nodes, a.before, 'playlist or playlist folder', how) : null
       const into = a.folderId ? await R.playlistFolder(env, a.folderId) : null
       const places = before
         ? placesAfterDrop(playlists, folders, node, before, 'before')
         : placesAfterDrop(playlists, folders, node, into ? { kind: 'folder', id: into.id } : null, 'into')
       if (!places) throw new ActionError(node.kind === 'folder' ? 'A folder cannot go inside itself.' : 'It is already there.')
+      // before decides the list; a folderId that names another one is refused, not ignored.
+      const parentId = places[0]?.parentId ?? null
+      if (before && a.folderId !== undefined && parentId !== (into?.id ?? null)) {
+        const actual = folders.find((f) => f.id === parentId)
+        throw new ActionError(
+          `${q(before.name)} is ${actual ? `in ${q(actual.name)}` : 'at the top of the list'}, not ${into ? `in ${q(into.name)}` : 'at the top of the list'}. Give a before in that list, or leave out folderId.`
+        )
+      }
       for (const place of places) {
         if (place.kind === 'playlist') {
           const was = playlists.find((p) => p.id === place.id)
@@ -438,9 +444,11 @@ export const libraryActions: ActionSpec[] = [
         }
       }
       await env.ctx.invoke('library:arrangePlaylists', places)
-      const where = into ? q(into.name) : before ? `before ${q(before.name)}` : 'the top of the list'
+      // Said from where it went, which before decides when there is one.
+      const dest = folders.find((f) => f.id === parentId)
+      const where = before ? `before ${q(before.name)}${dest ? ` in ${q(dest.name)}` : ''}` : `to ${dest ? q(dest.name) : 'the top of the list'}`
       // The list it went into, in its new order.
-      return { summary: `Moved ${q(node.name)} to ${where}`, data: { order: places.map((place) => place.id) } }
+      return { summary: `Moved ${q(node.name)} ${where}`, data: { order: places.map((place) => place.id) } }
     }
   },
 

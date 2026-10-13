@@ -166,6 +166,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   /** A playlist or folder being moved in the Playlists list, and where it would land. */
   const [plDrag, setPlDrag] = useState<PlaylistNode | null>(null)
   const [plDrop, setPlDrop] = useState<{ node: PlaylistNode; where: 'before' | 'after' | 'into' } | null>(null)
+  const playlistListRef = useRef<HTMLDivElement>(null)
   const [closed, setClosed] = useState<Set<Id>>(readClosed)
   const toggleFolder = (id: Id): void =>
     setClosed((was) => {
@@ -710,6 +711,22 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     return at < 0.5 ? 'before' : 'after'
   }
 
+  /*
+   * Where a drop on a row lands, as its line shows it. The line under an open
+   * folder is the line over its first row, and lands there: taken as "after
+   * the folder", the playlist went below everything in the folder.
+   */
+  const dropAt = (e: React.DragEvent, node: PlaylistNode): { node: PlaylistNode; where: 'before' | 'after' | 'into' } => {
+    const where = placeFor(e, node)
+    if (where !== 'after' || node.kind !== 'folder') return { node, where }
+    const i = playlistRows.findIndex((r) => r.kind === 'folder' && r.folder.id === node.id)
+    const row = playlistRows[i]
+    const first = playlistRows[i + 1]
+    if (!row || !first || first.depth <= row.depth) return { node, where }
+    const firstNode: PlaylistNode = first.kind === 'folder' ? { kind: 'folder', id: first.folder.id } : { kind: 'playlist', id: first.playlist.id }
+    return { node: firstNode, where: 'before' }
+  }
+
   /** A playlist or folder row as something to drag, and somewhere to drop one. */
   const playlistMoveProps = (node: PlaylistNode) => ({
     draggable: true,
@@ -728,8 +745,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (!plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return false
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
-    const where = placeFor(e, node)
-    if (plDrop?.node.id !== node.id || plDrop.node.kind !== node.kind || plDrop.where !== where) setPlDrop({ node, where })
+    const to = dropAt(e, node)
+    if (plDrop?.node.id !== to.node.id || plDrop.node.kind !== to.node.kind || plDrop.where !== to.where) setPlDrop(to)
     return true
   }
 
@@ -737,8 +754,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (!plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return false
     e.preventDefault()
     e.stopPropagation()
-    const where = node ? placeFor(e, node) : 'into'
-    const places = placesAfterDrop(playlists, playlistFolders, plDrag, node, where)
+    const to = node ? dropAt(e, node) : { node: null, where: 'into' as const }
+    const places = placesAfterDrop(playlists, playlistFolders, plDrag, to.node, to.where)
     setPlDrag(null)
     setPlDrop(null)
     if (places) void arrangePlaylists(places)
@@ -749,6 +766,27 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const dropMark = (node: PlaylistNode): string | false => {
     if (!plDrop || plDrop.node.id !== node.id || plDrop.node.kind !== node.kind) return false
     return plDrop.where === 'into' ? s.folderRowDrop : plDrop.where === 'after' ? s.rowDropBelow : s.rowDropAbove
+  }
+
+  /*
+   * Below the last playlist row: the end of the top list. The gaps between
+   * rows and the indent of a row in a folder are the list's own box too, and
+   * a drop there went to the end of the list with no line to say so. Only
+   * below the rows does now; anywhere else no row takes, the drop is refused.
+   */
+  const belowPlaylists = (e: React.DragEvent): boolean => {
+    const last = playlistListRef.current?.lastElementChild
+    return !!last && e.clientY > last.getBoundingClientRect().bottom
+  }
+  const playlistEndProps = {
+    onDragOver: (e: React.DragEvent) => {
+      if (e.target !== e.currentTarget || !plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return
+      setPlDrop(null)
+      if (belowPlaylists(e)) e.preventDefault()
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (e.target === e.currentTarget && belowPlaylists(e)) playlistMoveDrop(e, null)
+    }
   }
 
   const playlistDropProps = (p: Playlist) => ({
@@ -1077,6 +1115,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             style={{ flex: `${shownSplit} 1 0px` }}
             data-library-region="top"
             onContextMenu={onBlank(topMenu)}
+            {...playlistEndProps}
           >
             <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
               <span className="label">Folders</span>
@@ -1153,19 +1192,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             {playlistRows.length === 0 ? (
               <p className={s.subtleNote}>No playlists yet</p>
             ) : (
-              <div
-                className={s.rowList}
-                data-playlist-list
-                // Below the last row: the end of the list.
-                onDragOver={(e) => {
-                  if (e.target !== e.currentTarget || !plDrag || !e.dataTransfer.types.includes(PL_DRAG)) return
-                  e.preventDefault()
-                  setPlDrop(null)
-                }}
-                onDrop={(e) => {
-                  if (e.target === e.currentTarget) playlistMoveDrop(e, null)
-                }}
-              >
+              <div ref={playlistListRef} className={s.rowList} data-playlist-list {...playlistEndProps}>
                 {playlistRows.map((row) => {
                   if (row.kind === 'folder') {
                     const f = row.folder

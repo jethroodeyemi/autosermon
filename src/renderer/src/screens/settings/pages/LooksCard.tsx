@@ -15,6 +15,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import type { Look, LookScreen, Output, OutputLayers } from '@shared/types'
 import { lookScreenOf } from '@shared/looks'
+import { coerceOutputLayers } from '@shared/props'
 import { makeId } from '@shared/defaults'
 import { isStageOutput } from '@shared/stage'
 import { useStore } from '@/store'
@@ -33,6 +34,17 @@ const cell: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', bo
 const rowHead: React.CSSProperties = { ...cell, textAlign: 'left', fontWeight: 500, whiteSpace: 'nowrap' }
 
 type Naming = { mode: 'new' | 'duplicate' | 'rename'; look: Look | null } | null
+
+/*
+ * The screen as the look has it, or as it is now when the look was made
+ * before it. A look saved before the video input layer has no switch for it,
+ * which the screens read as on; it is read the same way here, or the box
+ * showed off for a layer on the wall and the first click changed nothing.
+ */
+const screenIn = (look: Look | null, o: Output): LookScreen => {
+  const screen = look?.screens[o.id]
+  return screen ? { ...screen, layers: coerceOutputLayers(screen.layers) } : lookScreenOf(o)
+}
 
 export const LooksCard: React.FC = () => {
   const settings = useSettings()
@@ -57,8 +69,7 @@ export const LooksCard: React.FC = () => {
   const fail = (what: string) => (err: unknown): void =>
     push('error', `Could not ${what}. ${err instanceof Error ? err.message : ''}`.trim())
 
-  /** The screen as the look has it, or as it is now when the look was made before it. */
-  const screenOf = (o: Output): LookScreen => look?.screens[o.id] ?? lookScreenOf(o)
+  const screenOf = (o: Output): LookScreen => screenIn(look, o)
 
   /*
    * One checkbox at a time, on the result of the one before it: two changes
@@ -81,7 +92,7 @@ export const LooksCard: React.FC = () => {
     pending.current++
     const run = queue.current.then(async () => {
       const base = chained.current ?? fallback
-      const screen = base.screens[o.id] ?? lookScreenOf(o)
+      const screen = screenIn(base, o)
       const applied = typeof patch === 'function' ? patch(screen) : patch
       const next: Look = { ...base, screens: { ...base.screens, [o.id]: { ...screen, ...applied } } }
       const saved = await window.autosermon['program:saveLook'](next)

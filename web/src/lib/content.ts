@@ -140,7 +140,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
     body: 'A list of timed items: songs, prayer, sermon, offering, communion and more. Press Auto and AutoSermon moves through it on the printed times and on what it hears.',
     points: [
       'A singing item is held while the room keeps singing',
-      'Songs followed line by line from the service playlist, or the one an item names',
+      'Songs followed line by line from the playlist each item names',
       'Sermon slides turn as they are preached',
       'A countdown, for a length of time or to a set time, on the screens you choose',
       'Import a run sheet and song sheets from PDF, Word, text or CSV',
@@ -375,7 +375,8 @@ export const RELEASES: Release[] = [
       { kind: 'CHANGE', text: 'On the Bible screen, the arrow keys step through the verses. While a verse is on the screens, the next or previous one goes live without Enter.' },
       { kind: 'CHANGE', text: 'An item opened from search is shown in its folder or playlist, scrolled into view.' },
       { kind: 'CHANGE', text: 'Deleting a folder deletes the folders and items in it too, after asking. Settings → Recovery restores the folder with everything it held. Folders are listed A–Z.' },
-      { kind: 'CHANGE', text: 'The session editor’s Songs, Presentation, Service item and Slide lists are searchable and grouped by folder. Service playlist is gone: an item sings from the playlist you choose.' },
+      { kind: 'CHANGE', text: 'The session editor’s Songs, Presentation, Service item and Slide lists are searchable and grouped by folder.' },
+      { kind: 'CHANGE', text: 'Service playlist is gone from the Songs list, and songs are followed only from a playlist the order of service names. An order of service that names none no longer sings from the library’s first playlist: edit its singing item in Timer and choose one under Songs. An item with None follows the playlist another item names.' },
       { kind: 'FIX', text: 'On a Mac, the Dock and menu bar no longer hide while AutoSermon is open.' },
       { kind: 'FIX', text: 'The Service assets and Presentations folders can be deleted.' },
       { kind: 'FIX', text: 'On the Bible screen, the arrow keys no longer move the presentation’s slides.' }

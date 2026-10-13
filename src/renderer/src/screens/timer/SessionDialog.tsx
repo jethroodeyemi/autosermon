@@ -410,7 +410,10 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               options={songLists}
               onChange={(playlistId) => patch({ playlistId })}
             />
-            <span className={css.formHint}>Only songs in this list are followed</span>
+            {/* With None the director sings from the list another session names (servicePlaylist). */}
+            <span className={css.formHint}>
+              {draft.playlistId ? 'Only songs in this list are followed' : 'Follows the playlist the rest of the service uses'}
+            </span>
           </label>
 
           {/*

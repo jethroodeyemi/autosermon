@@ -298,7 +298,7 @@ export const RUNNING: DocGroup = {
             'Enter sends the selected verse in the chapter browser live, when Go live on Enter key is on.',
             'Enter on a Timer row starts that item. Alt+↑ and Alt+↓ (⌥↑ and ⌥↓ on Mac) move it.',
             'Ctrl+Enter (⌘Enter on Mac) saves the session dialog.',
-            '→, ←, PageDown and PageUp always step through the slides, even with Next slide or Previous slide turned off.',
+            '→, ←, PageDown and PageUp always step through the slides, or the verses on the Bible screen, even with Next slide or Previous slide turned off.',
             'Shortcuts do not fire while you are typing in a field, except Slide search and Settings.'
           ]
         },
@@ -343,7 +343,7 @@ export const RUNNING: DocGroup = {
             'Choose the action from the list beside it.'
           ],
           list: [
-            'Actions: Next slide, Previous slide, Clear output, Clear slide layer, Clear media layer, Clear props, Clear messages, Blackout on / off, Start timer, Pause timer, Reset timer, Stage go next, Start / stop transcription.',
+            'Actions: Next slide, Previous slide, Clear output, Clear slide layer, Clear media layer, Clear props, Clear messages, Clear video input, Clear audio, Blackout on / off, Start timer, Pause timer, Reset timer, Stage go next, Start / stop transcription.',
             'Press a mapping’s button to teach it a different control. Remove deletes it.'
           ]
         },
@@ -460,7 +460,7 @@ export const RUNNING: DocGroup = {
             'Songs are only followed while Auto is running. Check the header.',
             'An amber Auto button means Auto live is off. Turn it on in the Auto menu.',
             'The item’s type must be Songs. Check the tag on its Timer row and change the Type if it is wrong.',
-            'The song must be in the playlist named under the item’s Songs. With none named, it must be in a playlist another item of the service names under Songs.',
+            'The song must be in the playlist named under the item’s Songs. With none named, it must be in the first playlist, in library order, that another item of the service names under Songs, or, if no item names one, the playlist holding an item a Trigger puts up. To be sure, name the playlist on this item too.',
             'The song must be a song item with its lyrics on slides.',
             'If the Auto menu shows Held on, choose Resume order of service to go back to the printed times.'
           ]

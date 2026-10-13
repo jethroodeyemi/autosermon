@@ -155,7 +155,7 @@ export const GETTING_STARTED: DocGroup = {
           h: '3. Put a verse on the screen',
           steps: [
             'Open Bible in the header.',
-            'Click Output off in the header. It changes to Output on and the output screen opens.',
+            'If the header reads Output off, click it. It changes to Output on and the output screen opens. With a second monitor connected, the output is already on as AutoSermon opens.',
             'In the Live transcription panel at the bottom left, press Start (Shift+T).',
             'Say a reference out loud, such as “John 3:16”.',
             'The verse appears in the Detected panel on the left. Click it to send it to the screen. The Program panel shows what the congregation sees.',
@@ -164,7 +164,7 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: '4. Follow a song',
-          p: 'Auto in the header runs the order of service loaded in Timer, and follows its songs. A new install has an order of service, Sunday morning, and a playlist, Sample Service, with Amazing Grace and a Sample Sermon.',
+          p: 'Auto in the header runs the order of service loaded in Timer, and follows its songs. A new install has an order of service, Sunday morning, and a playlist, Sample Service, with Amazing Grace and a Sample Sermon. Sunday morning’s Worship & Praise item sings from Sample Service.',
           steps: [
             'Click Auto in the header and choose Start — Sunday morning. This starts transcription and turns on Auto live.',
             'Click Auto again. It now shows the item the service is on; choose Worship & Praise.',

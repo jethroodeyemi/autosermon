@@ -136,7 +136,7 @@ export class UndoLog {
       try {
         const current = await read(change.kind, change.id)
         change.name = nameOf(change.kind, current, change.before)
-        // A made record is removed whatever it holds, and a deleted one has nothing to compare.
+        // A made record is removed (a folder only while empty, a picture only while unused), and a deleted one has nothing to compare.
         if (change.deleted || change.before === null) delete change.after
         else change.after = fingerprint(shaped(change, current))
       } catch {
@@ -296,6 +296,25 @@ const mediaInUse = (ctx: ServiceContext, id: Id): boolean => {
   return assetsOnScreen(ctx.services.program?.state()).has(id)
 }
 
+/**
+ * Whether a folder the assistant made holds anything now: an item or a
+ * folder, or for a playlist folder a playlist or a folder. Deleting one sends
+ * what it holds to Recovery, and a folder's items out of every playlist.
+ *
+ * Changes are undone newest first, so whatever the same request put in it is
+ * out again by now; anything still there was put there by someone else, or
+ * its own undo was skipped. Its direct contents are enough to ask about:
+ * anything deeper is in a folder in it.
+ */
+const folderHolds = async (ctx: ServiceContext, kind: 'folder' | 'playlistFolder', id: Id): Promise<boolean> => {
+  if (kind === 'folder') {
+    const { folders = [], items = [] } = await ctx.invoke('library:parts', ['folders', 'items'], null)
+    return folders.some((f) => f.parentId === id) || items.some((i) => i.folderId === id)
+  }
+  const { playlistFolders = [], playlists = [] } = await ctx.invoke('library:parts', ['playlistFolders', 'playlists'], null)
+  return playlistFolders.some((f) => f.parentId === id) || playlists.some((p) => p.folderId === id)
+}
+
 /** Puts one record back. 'kept' when it was left alone on purpose. */
 const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'done' | 'kept'> => {
   const { kind, id, before, deleted } = change
@@ -330,12 +349,17 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
         const held = (await ctx.services.library?.snapshot())?.deleted.some((d) => d.id === id)
         if (held) await ctx.invoke('library:restoreItem', id)
         else if (before) await ctx.invoke('library:saveFolder', before as Folder)
-      } else if (before === null) await ctx.invoke('library:deleteFolder', id)
-      else await ctx.invoke('library:saveFolder', before as Folder)
+      } else if (before === null) {
+        // Made by the assistant: it goes only while empty, never with what someone has filed in it since.
+        if (await folderHolds(ctx, 'folder', id)) return 'kept'
+        await ctx.invoke('library:deleteFolder', id)
+      } else await ctx.invoke('library:saveFolder', before as Folder)
       return 'done'
     case 'playlistFolder':
-      if (before === null) await ctx.invoke('library:deletePlaylistFolder', id)
-      else await ctx.invoke('library:savePlaylistFolder', before as PlaylistFolder)
+      if (before === null) {
+        if (await folderHolds(ctx, 'playlistFolder', id)) return 'kept'
+        await ctx.invoke('library:deletePlaylistFolder', id)
+      } else await ctx.invoke('library:savePlaylistFolder', before as PlaylistFolder)
       return 'done'
     case 'prop':
       if (before === null) await ctx.invoke('props:delete', id)
@@ -414,7 +438,7 @@ export interface UndoReport {
   restored: string[]
   /** Left as someone has changed it since the action. */
   changed: string[]
-  /** Kept because a slide, a theme or a screen uses it. */
+  /** Kept because a slide, a theme or a screen uses it, or (a folder) something is in it. */
   inUse: string[]
   /** Could not be put back. */
   failed: string[]

@@ -234,6 +234,11 @@ test('playlist folders: made from +, a playlist dragged into one, and the order 
   const october = (await snapshot()).playlistFolders.find((f) => f.name === `${P} October`) as PlaylistFolder
   const folderRowEl = page.locator(`[data-playlist-folder-row="${october.id}"]`)
   await expect(folderRowEl).toBeVisible()
+  // A short window (the Mac runner's) shows three playlists: room for them all, so no drag has to scroll.
+  const divider = page.locator('[data-library-split]:visible')
+  for (let i = 0; i < 4; i++) await divider.press('Shift+ArrowDown')
+  for (const id of [a.id, b.id]) await expect(page.locator(`[data-playlist-row="${id}"]`)).toBeInViewport()
+  await expect(folderRowEl).toBeInViewport()
 
   // Into the folder: its middle.
   const box = (await folderRowEl.boundingBox())!
@@ -271,6 +276,8 @@ test('playlist folders: made from +, a playlist dragged into one, and the order 
   await confirm.getByRole('button', { name: 'Delete' }).click()
   await expect.poll(async () => (await snapshot()).playlists.some((p) => p.id === a.id)).toBe(false)
   expect((await snapshot()).deleted.some((d) => d.id === a.id && d.kind === 'playlist')).toBe(true)
+  // The divider back where it starts, for what follows.
+  await divider.press('Home')
 })
 
 /* ------------------------------------------------------------ the session */

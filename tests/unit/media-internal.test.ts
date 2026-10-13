@@ -170,6 +170,20 @@ describe('what is using a picture', () => {
     expect(use.assetsOnScreen(null).size).toBe(0)
   })
 
+  it('counts the audio layer: the track playing and the ones queued after it', () => {
+    // Undoing an import the operator has since played from the Audio tab must not take the track away.
+    const state = {
+      content: null,
+      media: null,
+      props: [],
+      messages: [],
+      audio: { assetId: 'offertory', queue: ['offertory', 'postlude'], startedAt: 0, volume: 1, repeat: false }
+    } as unknown as ProgramState
+    expect([...use.assetsOnScreen(state)].sort()).toEqual(['offertory', 'postlude'])
+    // A state from before the audio layer reads as nothing playing.
+    expect(use.assetsOnScreen({ content: null, media: null, props: [], messages: [] } as unknown as ProgramState).size).toBe(0)
+  })
+
   it('offers only internal pictures nothing uses, and only those named', () => {
     const list = [
       asset('used', 'deck — slide 1.png', { internal: true }),

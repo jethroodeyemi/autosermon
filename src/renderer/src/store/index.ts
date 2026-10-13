@@ -2100,13 +2100,25 @@ export const useStore = create<Store>()(
       }
       const anchor = delta > 0 ? up.verses[up.verses.length - 1]! : up.verses[0]!
       const translation = up.translation || anchor.translation || get().translation
-      const at = (chapter: number, verse: number): Promise<Verse[]> =>
-        api()['bible:verses'](translation, { book: anchor.book, bookIndex: anchor.bookIndex, chapter, verse }).catch(() => [])
-      let next = anchor.verse + delta >= 1 ? await at(anchor.chapter, anchor.verse + delta) : []
-      if (next.length === 0 && delta > 0) next = await at(anchor.chapter + 1, 1)
-      if (next.length === 0 && delta < 0 && anchor.chapter > 1) {
-        const before = await api()['bible:chapter'](translation, anchor.book, anchor.chapter - 1).catch(() => [] as Verse[])
-        next = before.slice(-1)
+      /*
+       * The Bible store clamps a chapter past the book's last to the last, so
+       * the chapter after Matthew 28 came back as Matthew 28, and → on 28:20
+       * put 28:1 up. A chapter that comes back as another is the end of the
+       * book, and the verse up stays. The neighbour is looked for in the whole
+       * chapter, so a verse the translation leaves out is stepped over.
+       */
+      const chapter = async (n: number): Promise<Verse[]> => {
+        if (n < 1) return []
+        const verses = await api()['bible:chapter'](translation, anchor.book, n).catch(() => [] as Verse[])
+        return verses.filter((v) => v.chapter === n)
+      }
+      const here = await chapter(anchor.chapter)
+      let next =
+        delta > 0
+          ? here.filter((v) => v.verse > anchor.verse).slice(0, 1)
+          : here.filter((v) => v.verse < anchor.verse).slice(-1)
+      if (next.length === 0) {
+        next = delta > 0 ? (await chapter(anchor.chapter + 1)).slice(0, 1) : (await chapter(anchor.chapter - 1)).slice(-1)
       }
       if (next.length === 0) return
       await get().goLive({ type: 'scripture', verses: next, ref: next[0]!.ref, translation: next[0]!.translation || translation }, null)

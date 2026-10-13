@@ -42,7 +42,7 @@ import type {
   SaveDialogResult
 } from '@shared/ipc'
 import type { LibraryCollection } from '@shared/types'
-import { SCHEDULE_VERSION } from '@shared/types'
+import { SCHEDULE_VERSION, segmentSings } from '@shared/types'
 import type {
   AutoSermonDocKind,
   Background,
@@ -299,7 +299,17 @@ interface TrashEntry {
 
 interface TrashedFolder {
   folders: Folder[]
-  items: Array<{ item: ServiceItem; playlistIds: Id[] }>
+  items: Array<{ item: ServiceItem; places: ItemPlace[] }>
+}
+
+/**
+ * Where a deleted folder's item stood in a playlist, so a restore puts it
+ * back there and not at the end. No index (an entry written before there was
+ * one) goes back at the end.
+ */
+interface ItemPlace {
+  playlistId: Id
+  index?: number
 }
 
 /* ------------------------------------------------------------- tiny utils */
@@ -522,6 +532,18 @@ const linkSampleSermon = (schedule: Schedule, items: ServiceItem[]): Schedule =>
     )
   }
 }
+
+/**
+ * Points the sample schedule's singing at the sample playlist. Auto follows
+ * songs only from a list the order of service names, so a first run would
+ * otherwise sing Amazing Grace with nothing going up.
+ */
+const linkSamplePlaylist = (schedule: Schedule, playlist: Playlist): Schedule => ({
+  ...schedule,
+  sessions: schedule.sessions.map((session) =>
+    segmentSings(session.kind) && !session.playlistId ? { ...session, playlistId: playlist.id } : session
+  )
+})
 
 const seedPlaylist = (items: ServiceItem[]): Playlist => {
   const at = nowStamp()
@@ -1298,10 +1320,11 @@ class LibraryStore {
         this.markDirty('folders')
       }
       const seeded = seedItems(this.folders)
+      const playlist = seedPlaylist(seeded)
       this.items = seeded
-      this.playlists = [seedPlaylist(seeded)]
+      this.playlists = [playlist]
       // Only a sample schedule seeded alongside: never repoint a church's own.
-      if (seedSchedule) this.schedules = this.schedules.map((schedule) => linkSampleSermon(schedule, seeded))
+      if (seedSchedule) this.schedules = this.schedules.map((schedule) => linkSamplePlaylist(linkSampleSermon(schedule, seeded), playlist))
       this.markDirty('items')
       this.markDirty('playlists')
       log.info('library: first run — seeded the sample service')
@@ -1567,10 +1590,13 @@ class LibraryStore {
     this.whole = true
   }
 
-  /** Everything that holds a media id, the items waiting in Recovery included. */
+  /** Everything that holds a media id, the items waiting in Recovery included, a deleted folder's too. */
   assetHolders(): AssetHolders {
     return {
-      items: [...this.items, ...this.trash.flatMap((entry) => (entry.item ? [entry.item] : []))],
+      items: [
+        ...this.items,
+        ...this.trash.flatMap((entry) => [...(entry.item ? [entry.item] : []), ...(entry.folder?.items.map(({ item }) => item) ?? [])])
+      ],
       themes: this.themes,
       layouts: this.layouts,
       props: this.props,
@@ -1850,10 +1876,19 @@ const coerceTrashEntry = (value: unknown): TrashEntry | null => {
         if (!isRecord(entry)) return null
         const item = coerceItem(entry.item)
         if (!item) return null
-        const playlistIds = Array.isArray(entry.playlistIds) ? entry.playlistIds.filter((id): id is string => typeof id === 'string') : []
-        return { item, playlistIds }
+        // Each playlist with the index the item had there; an entry written before that names only the playlists.
+        const places: ItemPlace[] = Array.isArray(entry.places)
+          ? entry.places.flatMap((place: unknown) =>
+              isRecord(place) && typeof place.playlistId === 'string'
+                ? [{ playlistId: place.playlistId, ...(Number.isInteger(place.index) && (place.index as number) >= 0 ? { index: place.index as number } : {}) }]
+                : []
+            )
+          : Array.isArray(entry.playlistIds)
+            ? entry.playlistIds.filter((id): id is string => typeof id === 'string').map((playlistId) => ({ playlistId }))
+            : []
+        return { item, places }
       })
-      .filter((x): x is { item: ServiceItem; playlistIds: Id[] } => x !== null)
+      .filter((x): x is { item: ServiceItem; places: ItemPlace[] } => x !== null)
     if (!folders[0]) return null
     return {
       id: folders[0].id,
@@ -2380,7 +2415,8 @@ const mod: ServiceModule = {
       }
       upsert(library.items, entry.item)
       for (const playlistId of entry.playlistIds) {
-        const playlist = library.getPlaylist(playlistId)
+        // As for a folder's items: a playlist waiting in Recovery takes it back there.
+        const playlist = library.getPlaylist(playlistId) ?? library.trash.find((e) => e.playlist?.id === playlistId)?.playlist
         if (!playlist || playlist.itemIds.includes(entry.id)) continue
         playlist.itemIds.push(entry.id)
         playlist.updatedAt = nowStamp()
@@ -2569,7 +2605,7 @@ const mod: ServiceModule = {
     /**
      * Puts a folder from Recovery back whole: its folders under their own ids
      * (at the top level when the folder above has gone since), its items, and
-     * each item in the playlists it was in.
+     * each item in the playlists it was in, where it stood.
      */
     function restoreFolder(trashed: TrashedFolder): void {
       const ids = new Set(trashed.folders.map((f) => f.id))
@@ -2577,14 +2613,19 @@ const mod: ServiceModule = {
         const parentId = folder.parentId && (ids.has(folder.parentId) || library.folders.some((f) => f.id === folder.parentId)) ? folder.parentId : null
         upsert(library.folders, { ...folder, parentId })
       }
-      for (const { item, playlistIds } of trashed.items) {
+      const back: Array<{ itemId: Id; playlistId: Id; index: number }> = []
+      for (const { item, places } of trashed.items) {
         upsert(library.items, item)
-        for (const playlistId of playlistIds) {
-          const playlist = library.getPlaylist(playlistId)
-          if (!playlist || playlist.itemIds.includes(item.id)) continue
-          playlist.itemIds.push(item.id)
-          playlist.updatedAt = nowStamp()
-        }
+        for (const { playlistId, index } of places) back.push({ itemId: item.id, playlistId, index: index ?? Number.MAX_SAFE_INTEGER })
+      }
+      // Lowest index first: the items before each one are back by then, so each lands where it was.
+      back.sort((a, b) => a.index - b.index)
+      for (const { itemId, playlistId, index } of back) {
+        // A playlist deleted since waits in Recovery: the item goes back into it there, and comes back with it.
+        const playlist = library.getPlaylist(playlistId) ?? library.trash.find((e) => e.playlist?.id === playlistId)?.playlist
+        if (!playlist || playlist.itemIds.includes(itemId)) continue
+        playlist.itemIds.splice(Math.min(index, playlist.itemIds.length), 0, itemId)
+        playlist.updatedAt = nowStamp()
       }
       if (trashed.items.length) library.markItemsDirty(trashed.items.map(({ item }) => item.id))
       library.markDirty('folders', 'playlists', 'trash')
@@ -2604,14 +2645,20 @@ const mod: ServiceModule = {
       const playlist = entry.playlist
       const headings = new Set((playlist.separators ?? []).map((sep) => sep.id))
       const itemIds: Id[] = []
-      for (const itemId of playlist.itemIds) {
+      for (const [index, itemId] of playlist.itemIds.entries()) {
         if (headings.has(itemId) || library.getItem(itemId)) {
           itemIds.push(itemId)
           continue
         }
         // An item deleted since: it rejoins this playlist if it is restored too.
         const trashed = library.trash.find((other) => other.item && other.id === itemId)
-        if (trashed && !trashed.playlistIds.includes(playlist.id)) trashed.playlistIds.push(playlist.id)
+        if (trashed) {
+          if (!trashed.playlistIds.includes(playlist.id)) trashed.playlistIds.push(playlist.id)
+          continue
+        }
+        // One that went with its folder rejoins where it stood when the folder is restored.
+        const held = library.trash.flatMap((other) => other.folder?.items ?? []).find(({ item }) => item.id === itemId)
+        if (held && !held.places.some((place) => place.playlistId === playlist.id)) held.places.push({ playlistId: playlist.id, index })
       }
       upsert(library.playlists, { ...playlist, itemIds, updatedAt: nowStamp() })
       library.markDirty('playlists', 'trash')
@@ -2664,16 +2711,18 @@ const mod: ServiceModule = {
       }
       const folders = [root, ...library.folders.filter((f) => f.id !== id && inside.has(f.id))]
       const held = library.items.filter((item) => item.folderId && inside.has(item.folderId))
-      const items = held.map((item) => {
-        const playlistIds: Id[] = []
-        for (const playlist of library.playlists) {
-          if (!playlist.itemIds.includes(item.id)) continue
-          playlistIds.push(playlist.id)
-          playlist.itemIds = playlist.itemIds.filter((entry) => entry !== item.id)
-          playlist.updatedAt = nowStamp()
-        }
-        return { item, playlistIds }
-      })
+      const heldIds = new Set(held.map((item) => item.id))
+      // Each item's index in each playlist, read before any of them leaves it, so a restore puts the service back in its order.
+      const places = new Map<Id, ItemPlace[]>()
+      for (const playlist of library.playlists) {
+        if (!playlist.itemIds.some((entry) => heldIds.has(entry))) continue
+        playlist.itemIds.forEach((entry, index) => {
+          if (heldIds.has(entry)) places.set(entry, [...(places.get(entry) ?? []), { playlistId: playlist.id, index }])
+        })
+        playlist.itemIds = playlist.itemIds.filter((entry) => !heldIds.has(entry))
+        playlist.updatedAt = nowStamp()
+      }
+      const items = held.map((item) => ({ item, places: places.get(item.id) ?? [] }))
       library.folders = library.folders.filter((f) => !inside.has(f.id))
       library.items = library.items.filter((item) => !(item.folderId && inside.has(item.folderId)))
       library.markDirty('folders')
