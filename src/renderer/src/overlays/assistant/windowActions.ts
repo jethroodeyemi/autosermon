@@ -346,7 +346,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         return done('Changed the slide view')
       case 'show_rail_tab': {
         const tab = str(a.tab)
-        if (tab !== 'props' && tab !== 'messages' && tab !== 'stage' && tab !== 'timer') return fail(`There is no tab "${tab}".`)
+        if (tab !== 'props' && tab !== 'messages' && tab !== 'stage' && tab !== 'timer' && tab !== 'audio') return fail(`There is no tab "${tab}".`)
         // The column is on the Presentation and Bible screens.
         if (st.screen !== 'service' && st.screen !== 'verses') st.setScreen('service')
         st.setRailTab(tab)

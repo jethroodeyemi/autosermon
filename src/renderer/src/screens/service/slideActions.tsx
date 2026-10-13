@@ -286,7 +286,9 @@ export function useSlideActionMenu(): {
               { label: 'All', onSelect: to({ kind: 'clear', target: 'all' }) },
               { label: 'Media', onSelect: to({ kind: 'clear', target: 'media' }) },
               { label: 'Props', onSelect: to({ kind: 'clear', target: 'props' }) },
-              { label: 'Messages', onSelect: to({ kind: 'clear', target: 'messages' }) }
+              { label: 'Messages', onSelect: to({ kind: 'clear', target: 'messages' }) },
+              { label: 'Video input', onSelect: to({ kind: 'clear', target: 'videoInput' }) },
+              { label: 'Audio', onSelect: to({ kind: 'clear', target: 'audio' }) }
             ]
           },
           { label: 'Media…', onSelect: () => pickMedia(item, targets) },

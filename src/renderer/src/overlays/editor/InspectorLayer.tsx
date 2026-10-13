@@ -14,6 +14,7 @@ import { NumberInput } from './NumberInput'
 import type { AlignEdge } from './layer-order'
 import { keyLabel } from '@/lib/chord'
 import { normaliseAngle } from './rotate'
+import { useStore } from '@/store'
 
 export interface InspectorLayerProps {
   layer: Layer | null
@@ -32,6 +33,8 @@ export interface InspectorLayerProps {
     coalesce?: string
   ) => void
   onPickMedia: (kind: 'image' | 'video') => void
+  /** A Video input layer's input and fit. */
+  onVideoInput?: (patch: { inputId?: string | null; fit?: 'contain' | 'cover' | 'fill' }) => void
   onDuplicate: () => void
   onDelete: () => void
   /**
@@ -61,8 +64,10 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   boxNames,
   onShowWhen,
   onDuplicate,
-  onDelete
+  onDelete,
+  onVideoInput
 }) => {
+  const videoInputs = useStore((st) => st.settings?.inputs?.video) ?? []
   if (!layer) {
     return (
       <div className={s.emptyPanel}>
@@ -80,6 +85,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   const radius =
     layer.kind === 'image' ||
     layer.kind === 'video' ||
+    layer.kind === 'videoInput' ||
     (layer.kind === 'shape' && (layer.shape === 'rectangle' || layer.shape === 'rounded'))
       ? layer.radius
       : null
@@ -307,6 +313,39 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               </label>
             </>
           )}
+        </div>
+      )}
+
+      {layer.kind === 'videoInput' && (
+        <div className={s.section}>
+          <div className={s.secLabel}>Video input</div>
+          {videoInputs.length === 0 ? (
+            <p className={s.note}>No video inputs yet. Add one in Settings → Inputs</p>
+          ) : (
+            <Select
+              value={layer.inputId ?? ''}
+              aria-label="Video input"
+              onChange={(e) => onVideoInput?.({ inputId: e.target.value || null })}
+              options={[
+                ...(layer.inputId && !videoInputs.some((v) => v.id === layer.inputId) ? [{ value: layer.inputId, label: 'Not available' }] : []),
+                ...(!layer.inputId ? [{ value: '', label: 'Choose an input' }] : []),
+                ...videoInputs.map((v) => ({ value: v.id, label: v.name }))
+              ]}
+            />
+          )}
+          <label className={s.fieldLabel}>
+            Fit
+            <Select
+              value={layer.fit}
+              aria-label="Fit"
+              onChange={(e) => onVideoInput?.({ fit: e.target.value as 'contain' | 'cover' | 'fill' })}
+              options={[
+                { value: 'cover', label: 'Scale to Fill' },
+                { value: 'contain', label: 'Scale to Fit' },
+                { value: 'fill', label: 'Stretch to Fill' }
+              ]}
+            />
+          </label>
         </div>
       )}
 

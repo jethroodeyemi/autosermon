@@ -10,6 +10,7 @@ import { claimOf, outranked, type ShowRank } from './screen-rank'
 import type { ServiceContext, ServiceModule } from '../context'
 import type {
   Background,
+  MediaAsset,
   DisplayInfo,
   Message,
   MessageTheme,
@@ -105,6 +106,8 @@ const state: ProgramState = {
   media: null,
   props: [],
   messages: [],
+  videoInput: null,
+  audio: null,
   live: false,
   outputs: [],
   displayId: null,
@@ -716,6 +719,9 @@ const publish = (): void => {
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
   state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
+  // The video inputs, for every screen to open the one it shows; one removed from Settings comes down.
+  state.videoInputs = ctx.settings().inputs?.video ?? []
+  if (state.videoInput && !state.videoInputs.some((i) => i.id === state.videoInput!.inputId)) state.videoInput = null
   // When this media went up: the same background sent again keeps its time (see ProgramState.mediaAt).
   const media = mediaKey(state.media)
   if (media !== lastMediaKey) {
@@ -1273,6 +1279,8 @@ const actionTargets = (): ActionTargets => ({
   clearMedia,
   clearProps,
   clearMessages,
+  clearVideoInput,
+  clearAudio,
   showMedia,
   showProp,
   hideProp,
@@ -1337,6 +1345,8 @@ const clearAll = (): void => {
   state.media = null
   state.props = []
   state.messages = []
+  state.videoInput = null
+  state.audio = null
   settleDismissals()
   publish()
 }
@@ -1609,6 +1619,112 @@ const clearMedia = (): void => {
   publish()
 }
 
+/* ------------------------------------------------------- video input */
+
+/** A video input on the layer beneath the media; the same one again keeps its time. */
+const showVideoInput = (inputId: unknown): void => {
+  const input = typeof inputId === 'string' ? (ctx?.settings().inputs?.video ?? []).find((i) => i.id === inputId) : undefined
+  if (!input) throw new Error('That video input is not in Settings → Inputs.')
+  if (state.videoInput?.inputId !== input.id) state.videoInput = { inputId: input.id, at: Date.now() }
+  publish()
+}
+
+const clearVideoInput = (): void => {
+  if (!state.videoInput) return
+  state.videoInput = null
+  publish()
+}
+
+/* ------------------------------------------------------------ audio */
+
+const audioAsset = (id: unknown): MediaAsset | undefined => {
+  const asset = typeof id === 'string' ? ctx?.services.media?.get(id) : undefined
+  return asset?.kind === 'audio' ? asset : undefined
+}
+
+/** Plays a track on the audio layer, from the start; `queue` is the order Next and Previous follow. */
+const playAudio = (assetId: unknown, queue?: unknown): void => {
+  const asset = audioAsset(assetId)
+  if (!asset) throw new Error('That is not an audio file in the media library.')
+  const order = (Array.isArray(queue) ? queue : []).filter((id): id is string => typeof id === 'string' && !!audioAsset(id))
+  state.audio = {
+    assetId: asset.id,
+    queue: order.includes(asset.id) ? order : [asset.id],
+    startedAt: Date.now(),
+    volume: state.audio?.volume ?? 1,
+    repeat: state.audio?.repeat ?? false
+  }
+  publish()
+}
+
+/**
+ * The Audio tab's controls on the track that is up: play, pause, seek,
+ * volume, repeat, and Next and Previous through its queue. `ended` is the
+ * player saying the track ran out: the next one plays, or it stops at the end
+ * of the queue unless Repeat is on.
+ */
+const audioTransport = (raw: unknown): void => {
+  const audio = state.audio
+  if (!audio || !raw || typeof raw !== 'object') return
+  const cmd = raw as { action?: unknown; seconds?: unknown; level?: unknown; on?: unknown }
+  const now = Date.now()
+  const at = audio.pausedAt ?? Math.max(0, (now - audio.startedAt) / 1000)
+  const step = (by: 1 | -1, wrap: boolean): void => {
+    // A track deleted since the queue was made is passed over.
+    const queue = audio.queue.filter((id) => id === audio.assetId || audioAsset(id))
+    const i = queue.indexOf(audio.assetId)
+    let next = i + by
+    if (next < 0 || next >= queue.length) {
+      if (!wrap) {
+        // Off the end: it stops. Off the start: this track again.
+        state.audio = by > 0 ? null : { ...audio, queue, startedAt: now, pausedAt: undefined }
+        return
+      }
+      next = (next + queue.length) % queue.length
+    }
+    state.audio = { ...audio, queue, assetId: queue[next]!, startedAt: now, pausedAt: undefined }
+  }
+  switch (cmd.action) {
+    case 'play':
+      if (audio.pausedAt !== undefined) state.audio = { ...audio, startedAt: now - audio.pausedAt * 1000, pausedAt: undefined }
+      break
+    case 'pause':
+      if (audio.pausedAt === undefined) state.audio = { ...audio, pausedAt: at }
+      break
+    case 'seek': {
+      const seconds = Math.max(0, Number(cmd.seconds) || 0)
+      state.audio = audio.pausedAt !== undefined ? { ...audio, pausedAt: seconds } : { ...audio, startedAt: now - seconds * 1000 }
+      break
+    }
+    case 'volume':
+      state.audio = { ...audio, volume: Math.max(0, Math.min(1, Number(cmd.level) || 0)) }
+      break
+    case 'repeat':
+      state.audio = { ...audio, repeat: cmd.on === true }
+      break
+    case 'next':
+      step(1, true)
+      break
+    case 'previous':
+      // Into the track, Previous starts it again; at its start, it is the one before.
+      if (at > 3) state.audio = { ...audio, startedAt: now, pausedAt: undefined }
+      else step(-1, true)
+      break
+    case 'ended':
+      step(1, audio.repeat)
+      break
+    default:
+      return
+  }
+  publish()
+}
+
+const clearAudio = (): void => {
+  if (!state.audio) return
+  state.audio = null
+  publish()
+}
+
 /**
  * Takes the slide down and leaves the media layer up.
  *
@@ -1848,6 +1964,26 @@ const mod: ServiceModule = {
 
     context.handle('program:clearMedia', async () => {
       clearMedia()
+    })
+
+    context.handle('program:showVideoInput', async (inputId: unknown) => {
+      showVideoInput(inputId)
+    })
+
+    context.handle('program:clearVideoInput', async () => {
+      clearVideoInput()
+    })
+
+    context.handle('program:playAudio', async (assetId: unknown, queue?: unknown) => {
+      playAudio(assetId, queue)
+    })
+
+    context.handle('program:audioTransport', async (command: unknown) => {
+      audioTransport(command)
+    })
+
+    context.handle('program:clearAudio', async () => {
+      clearAudio()
     })
 
     context.handle('program:mediaTransport', async (command: unknown) => {

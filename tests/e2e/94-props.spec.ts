@@ -262,12 +262,14 @@ test('Clear takes every layer down; the Props button takes only the props', asyn
   await goTo(h.page, 'service')
   const strip = h.page.locator('[role="toolbar"][aria-label="Clear"]').first()
   // Top to bottom, as the layers stack; lit where something is up.
-  await expect(strip.locator('button[data-layer]')).toHaveCount(4)
+  await expect(strip.locator('button[data-layer]')).toHaveCount(6)
   expect(await strip.locator('button[data-layer]').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-layer')))).toEqual([
+    'audio',
     'messages',
     'props',
     'slide',
-    'media'
+    'media',
+    'videoInput'
   ])
   await expect(strip.locator('button[data-layer="props"]')).toHaveAttribute('data-up', 'true')
   await expect(strip.locator('button[data-layer="messages"]')).toHaveAttribute('aria-disabled', 'true')
@@ -329,6 +331,7 @@ test('each screen paints only the layers it is given', async () => {
   expect(await winA.locator('[data-program-media]').count()).toBe(1)
   // Only that layer: the patch named one, and the others kept what they were.
   expect((await program()).outputs.find((o) => o.id === B.id)?.layers).toEqual({
+    videoInput: true,
     media: false,
     slides: true,
     props: true,

@@ -20,7 +20,7 @@ export const MAX_SLIDE_ACTIONS = 24
 /** The longest stage message kept, as the program service keeps it. */
 const STAGE_TEXT_MAX = 500
 
-const CLEAR_TARGETS = ['all', 'slide', 'media', 'props', 'messages'] as const
+const CLEAR_TARGETS = ['all', 'slide', 'media', 'props', 'messages', 'videoInput', 'audio'] as const
 const TIMER_OPS = ['start', 'pause', 'reset', 'next'] as const
 
 type ClearTarget = Extract<SlideAction, { kind: 'clear' }>['target']
@@ -153,7 +153,9 @@ const CLEAR_LABEL: Record<ClearTarget, string> = {
   slide: 'Clear slide',
   media: 'Clear media',
   props: 'Clear props',
-  messages: 'Clear messages'
+  messages: 'Clear messages',
+  videoInput: 'Clear video input',
+  audio: 'Clear audio'
 }
 
 const quoted = (name: string | undefined): string => (name ? `“${name}”` : '(missing)')

@@ -27,6 +27,7 @@ import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
 import { WhatsNewModal } from '@/overlays/WhatsNewModal'
 import { useHotkeys } from '@/hooks/useHotkeys'
+import { ProgramSound } from '@/components/ProgramSound'
 import { useMidi } from '@/hooks/useMidi'
 import { useMainEvents } from '@/hooks/useMainEvents'
 import { CaptureProvider } from '@/screens/recorder/CaptureProvider'
@@ -337,7 +338,10 @@ export const App: React.FC = () => (
       attach to. Started from another screen it used to write an empty file.
     */}
     <CaptureProvider>
-      <AppInner />
+      {/* The audio layer and a video input's sound play here, above the pages, on whichever is showing. */}
+      <ProgramSound>
+        <AppInner />
+      </ProgramSound>
     </CaptureProvider>
   </ToastProvider>
 )

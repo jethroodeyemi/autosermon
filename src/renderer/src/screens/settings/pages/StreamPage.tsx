@@ -7,7 +7,7 @@
  * process to keep encrypted and never read back: the page knows only that
  * one is stored.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import type { StreamAppEvent, StreamSettings, StreamSourceKey, SwitchRule } from '@shared/types'
 import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, sourceName } from '@shared/stream'
 import { isStageOutput } from '@shared/stage'
@@ -15,7 +15,8 @@ import { makeId } from '@shared/defaults'
 import { useStore } from '@/store'
 import { useAiProvider } from '@/hooks/useAiProvider'
 import { Button, Card, Input, Select, Toggle, useMenu, useToast } from '@/components/ui'
-import { listDevices, type DeviceChoice } from '@/stream/devices'
+import type { DeviceChoice } from '@/stream/devices'
+import { deviceOptions, useDevices } from '@/hooks/useDevices'
 import {
   ActionRow,
   NoteRow,
@@ -35,45 +36,6 @@ import {
 const TABS = ['Stream', 'Switcher', 'Automatic switching']
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-/** The cameras and sound inputs plugged in, by name; asks once for access when the names are hidden. */
-function useDevices(): { cameras: DeviceChoice[]; sound: DeviceChoice[]; refresh: () => void } {
-  const [cameras, setCameras] = useState<DeviceChoice[]>([])
-  const [sound, setSound] = useState<DeviceChoice[]>([])
-  const refresh = useCallback(() => {
-    void (async () => {
-      try {
-        let cams = await listDevices('videoinput')
-        let mics = await listDevices('audioinput')
-        if (!cams.length && !mics.length) {
-          // The system names devices only once the app has been allowed to use them.
-          const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).catch(() => null)
-          probe?.getTracks().forEach((t) => t.stop())
-          cams = await listDevices('videoinput')
-          mics = await listDevices('audioinput')
-        }
-        setCameras(cams)
-        setSound(mics)
-      } catch {
-        setCameras([])
-        setSound([])
-      }
-    })()
-  }, [])
-  useEffect(() => {
-    refresh()
-    navigator.mediaDevices.addEventListener('devicechange', refresh)
-    return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
-  }, [refresh])
-  return { cameras, sound, refresh }
-}
-
-/** A device choice that keeps the one saved, even while it is unplugged. */
-const deviceOptions = (list: DeviceChoice[], current: string, none: string): Array<{ value: string; label: string }> => [
-  { value: '', label: none },
-  ...list.map((d) => ({ value: d.label, label: d.label })),
-  ...(current && !list.some((d) => d.label === current) ? [{ value: current, label: `${current} (not plugged in)` }] : [])
-]
 
 /* ------------------------------------------------------------- Stream */
 

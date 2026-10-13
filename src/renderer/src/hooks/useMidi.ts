@@ -66,6 +66,12 @@ const run = (action: MidiAction): void => {
     case 'clearMessagesLayer':
       void s.clearMessages()
       return
+    case 'clearVideoInputLayer':
+      void s.clearVideoInput()
+      return
+    case 'clearAudioLayer':
+      void s.clearAudio()
+      return
     case 'blackout':
       void window.autosermon['program:blackout'](!s.program.blackout)
       return

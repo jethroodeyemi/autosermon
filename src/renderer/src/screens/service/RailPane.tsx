@@ -2,8 +2,8 @@
  * The pane between the program preview and the live transcript.
  *
  * ProPresenter keeps props, messages, timers and the rest as tabs of one
- * panel at the bottom right; this is that panel. Props, Messages, Stage and
- * Timer, built so another tab is one more entry in TABS. Which one is open is
+ * panel at the bottom right; this is that panel. Props, Messages, Stage,
+ * Timer and Audio, built so another tab is one more entry in TABS. Which one is open is
  * the store's (railTab), so the assistant can open one too.
  */
 import React from 'react'
@@ -15,12 +15,14 @@ import { PropsTab } from './PropsTab'
 import { MessagesTab } from './MessagesTab'
 import { StageTab } from './StageTab'
 import { TimerTab } from './TimerTab'
+import { AudioTab } from './AudioTab'
 
 const TABS: Array<{ id: RailTab; label: string }> = [
   { id: 'props', label: 'Props' },
   { id: 'messages', label: 'Messages' },
   { id: 'stage', label: 'Stage' },
-  { id: 'timer', label: 'Timer' }
+  { id: 'timer', label: 'Timer' },
+  { id: 'audio', label: 'Audio' }
 ]
 
 export const RailPane: React.FC = () => {
@@ -45,7 +47,7 @@ export const RailPane: React.FC = () => {
           ))}
         </div>
       </div>
-      {tab === 'messages' ? <MessagesTab /> : tab === 'stage' ? <StageTab /> : tab === 'timer' ? <TimerTab /> : <PropsTab />}
+      {tab === 'messages' ? <MessagesTab /> : tab === 'stage' ? <StageTab /> : tab === 'timer' ? <TimerTab /> : tab === 'audio' ? <AudioTab /> : <PropsTab />}
     </section>
   )
 }

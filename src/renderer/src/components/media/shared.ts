@@ -16,6 +16,8 @@ export type MediaKind = 'image' | 'video'
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp']
 // What Chromium plays; the importer refuses AVI, MKV and the rest (main/services/media.ts).
 export const VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v']
+// The Audio tab's files (main/services/media.ts AUDIO_EXTENSIONS).
+export const AUDIO_EXT = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'flac']
 
 /**
  * Drag payload for media inside the app. See SlideGrid for the convention.

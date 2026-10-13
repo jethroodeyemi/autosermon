@@ -196,6 +196,7 @@ describe('coerceOutputLayers', () => {
   })
   it('only an explicit false switches a layer off', () => {
     expect(coerceOutputLayers({ props: false, media: 0, slides: 'no', messages: false })).toEqual({
+      videoInput: true,
       media: true,
       slides: true,
       props: false,

@@ -1189,6 +1189,8 @@ test.describe('the shortcut sheet', () => {
     clearMediaLayer: ['Slides', 'Clear media layer'],
     clearPropsLayer: ['Slides', 'Clear props'],
     clearMessagesLayer: ['Slides', 'Clear messages'],
+    clearVideoInputLayer: ['Slides', 'Clear video input'],
+    clearAudioLayer: ['Slides', 'Clear audio'],
     blackout: ['Slides', 'Blackout'],
     quickImport: ['Slides', 'Quick import'],
     toggleStageTimer: ['Timer', 'Start / pause stage timer'],

@@ -44,6 +44,7 @@ import { TemplatesPage } from './pages/TemplatesPage'
 import { IntegrationsPage } from './pages/IntegrationsPage'
 import { RecorderPage } from './pages/RecorderPage'
 import { StreamPage } from './pages/StreamPage'
+import { InputsPage } from './pages/InputsPage'
 import { NetworkPage } from './pages/NetworkPage'
 import { FeaturesPage } from './pages/FeaturesPage'
 import { MidiPage } from './pages/MidiPage'
@@ -89,6 +90,8 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
     label: 'Outputs',
     tabs: ['Screens', 'Web display', 'Timer']
   },
+  // The cameras, capture cards and sound inputs the screens can take live.
+  { id: 'inputs', label: 'Inputs', tabs: ['Video', 'Audio'] },
   { id: 'themes', label: 'Themes', tabs: ['Slides', 'Props', 'Messages', 'Stage'] },
   { id: 'songs', label: 'Songs & lyrics' },
   { id: 'recovery', label: 'Recovery' },
@@ -627,6 +630,8 @@ const SettingsRoute: React.FC<{ page: string }> = ({ page }) => {
       return <AiProvidersPage />
     case 'display':
       return <DisplayPage />
+    case 'inputs':
+      return <InputsPage />
     case 'themes':
       return <ThemesPage />
     case 'songs':

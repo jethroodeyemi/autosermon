@@ -26,7 +26,9 @@ import type {
   ServiceItem,
   StageLayout,
   TextTemplate,
-  Theme
+  Theme,
+  AudioInput,
+  VideoInput
 } from '@shared/types'
 import type { LibraryParts } from '@shared/ipc'
 import { ActionError, type ActionEnv } from './types'
@@ -39,6 +41,30 @@ interface Named {
 const clone = <T>(value: T): T => structuredClone(value)
 
 const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ')
+
+/* ---------------------------------------------- Settings → Inputs */
+
+const INPUTS_HINT = 'read scope "inputs" lists them; add_input adds one.'
+const inputsIn = (env: ActionEnv): { video: VideoInput[]; audio: AudioInput[] } => env.ctx.settings().inputs ?? { video: [], audio: [] }
+
+export const videoInput = (env: ActionEnv, ref: unknown): VideoInput => pick(inputsIn(env).video, ref, 'video input', INPUTS_HINT)
+export const audioInput = (env: ActionEnv, ref: unknown): AudioInput => pick(inputsIn(env).audio, ref, 'audio input', INPUTS_HINT)
+
+/** A video or an audio input by id or name; a name both kinds have is not guessed between. */
+export const anyInput = (env: ActionEnv, ref: unknown): { kind: 'video'; input: VideoInput } | { kind: 'audio'; input: AudioInput } => {
+  const { video, audio } = inputsIn(env)
+  const key = typeof ref === 'string' ? ref.trim() : ''
+  const v = video.find((x) => x.id === key)
+  if (v) return { kind: 'video', input: clone(v) }
+  const a = audio.find((x) => x.id === key)
+  if (a) return { kind: 'audio', input: clone(a) }
+  const inVideo = video.filter((x) => norm(x.name) === norm(key))
+  const inAudio = audio.filter((x) => norm(x.name) === norm(key))
+  if (inVideo.length + inAudio.length > 1) throw new ActionError(`More than one input is called "${key}". Give the id (${INPUTS_HINT})`)
+  if (inVideo[0]) return { kind: 'video', input: clone(inVideo[0]) }
+  if (inAudio[0]) return { kind: 'audio', input: clone(inAudio[0]) }
+  return { kind: 'video', input: videoInput(env, ref) }
+}
 
 /** One record by id, else by a name no other record has. */
 export function pick<T extends Named>(list: readonly T[], ref: unknown, what: string, how = ''): T {

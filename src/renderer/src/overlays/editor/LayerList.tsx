@@ -18,7 +18,8 @@ export const LAYER_GLYPH: Record<LayerKind, string> = {
   icon: '✦',
   shape: '▢',
   image: '▣',
-  video: '▶'
+  video: '▶',
+  videoInput: '◉'
 }
 
 export interface LayerListProps {

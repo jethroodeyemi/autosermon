@@ -29,7 +29,7 @@ test.afterAll(async () => {
 
 test('the Timer tab sits beside Props, Messages and Stage, and is remembered', async () => {
   const tabs = h.page.getByRole('tablist', { name: 'Rail' }).getByRole('tab')
-  await expect(tabs).toHaveText(['Props', 'Messages', 'Stage', 'Timer'])
+  await expect(tabs).toHaveText(['Props', 'Messages', 'Stage', 'Timer', 'Audio'])
   await tabs.filter({ hasText: 'Timer' }).click()
   await expect(card()).toBeVisible()
   expect(await storeState<string>(h.page, 'railTab')).toBe('timer')

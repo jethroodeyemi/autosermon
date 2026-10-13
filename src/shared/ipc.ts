@@ -706,6 +706,13 @@ export interface ApiSchema {
     opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean; actions?: boolean }
   ) => Promise<void>
   'program:clear': () => Promise<void>
+  /** Puts a video input (Settings → Inputs) on the video input layer, beneath the media. */
+  'program:showVideoInput': (inputId: Id) => Promise<void>
+  'program:clearVideoInput': () => Promise<void>
+  /** Plays an audio file on the audio layer; `queue` is what plays after it, in order (it among them). */
+  'program:playAudio': (assetId: Id, queue?: Id[]) => Promise<void>
+  'program:audioTransport': (command: import('./types').AudioTransport) => Promise<void>
+  'program:clearAudio': () => Promise<void>
   /**
    * The scripture on screen, in another installed version, keeping when it
    * went up and when it comes down. False when nothing changed.
@@ -1013,7 +1020,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
-  'program:show', 'program:clear', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:mediaTransport', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:show', 'program:clear', 'program:showVideoInput', 'program:clearVideoInput', 'program:playAudio', 'program:audioTransport', 'program:clearAudio', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:mediaTransport', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:stageMessage', 'program:stageLayout',
   'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',

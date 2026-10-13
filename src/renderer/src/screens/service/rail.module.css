@@ -502,3 +502,55 @@
   margin: 0;
   accent-color: var(--fg);
 }
+
+/* ------------------------------------------------------------- audio */
+
+.trackGlyph {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.live .trackGlyph {
+  color: var(--danger);
+}
+
+.dropOver {
+  outline: 2px dashed var(--border-hover);
+  outline-offset: -4px;
+}
+
+.transport {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+.transportNow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.transportSeek {
+  width: 100%;
+  min-width: 0;
+}
+.transportButtons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.transportVolume {
+  flex: 1;
+  min-width: 40px;
+  margin-left: 6px;
+}

@@ -28,7 +28,7 @@ const nest = (path: string, value: unknown): Record<string, unknown> =>
     .reverse()
     .reduce<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>
 
-const SETTINGS_PAGES = ['account', 'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'network', 'features', 'midi', 'hotkeys', 'version'] as const
+const SETTINGS_PAGES = ['account', 'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'inputs', 'network', 'features', 'midi', 'hotkeys', 'version'] as const
 
 /** A refusal that sends the operator to type a secret where it belongs. */
 const secretRefusal = (page: string, what: string): ActionError =>
@@ -132,7 +132,7 @@ const askWhereItGoes = async (env: ActionEnv, action: string, a: Record<string, 
   )
 }
 
-const MIDI_ACTIONS: MidiAction[] = ['nextSlide', 'prevSlide', 'clearOutput', 'clearSlideLayer', 'clearMediaLayer', 'clearPropsLayer', 'clearMessagesLayer', 'blackout', 'timerStart', 'timerPause', 'timerReset', 'stageGoNext', 'toggleTranscription']
+const MIDI_ACTIONS: MidiAction[] = ['nextSlide', 'prevSlide', 'clearOutput', 'clearSlideLayer', 'clearMediaLayer', 'clearPropsLayer', 'clearMessagesLayer', 'clearVideoInputLayer', 'clearAudioLayer', 'blackout', 'timerStart', 'timerPause', 'timerReset', 'stageGoNext', 'toggleTranscription']
 
 const SCREENS = ['service', 'verses', 'timer', 'recorder', 'stream', 'settings'] as const
 
@@ -1069,11 +1069,11 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'show_rail_tab',
     domain: 'ui',
-    summary: 'Show Props, Messages, Stage or Timer in the right column of the Presentation and Bible screens.',
+    summary: 'Show Props, Messages, Stage, Timer or Audio in the right column of the Presentation and Bible screens.',
     risk: 'read',
     runs: 'renderer',
     store: ['setRailTab', 'setScreen'],
-    args: object({ tab: oneOf(['props', 'messages', 'stage', 'timer'], 'Which tab.') })
+    args: object({ tab: oneOf(['props', 'messages', 'stage', 'timer', 'audio'], 'Which tab.') })
   },
   {
     name: 'set_bible_tab',

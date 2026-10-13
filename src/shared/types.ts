@@ -15,7 +15,7 @@ export type Id = string
 
 export type SlideKind = 'text' | 'timer' | 'image' | 'video' | 'scripture' | 'blank'
 
-export type LayerKind = 'text' | 'timer' | 'html' | 'icon' | 'shape' | 'image' | 'video'
+export type LayerKind = 'text' | 'timer' | 'html' | 'icon' | 'shape' | 'image' | 'video' | 'videoInput'
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify'
 export type VerticalAlign = 'top' | 'middle' | 'bottom'
@@ -220,7 +220,20 @@ export interface MediaLayer extends LayerBase {
   radius: number
 }
 
-export type Layer = TextLayer | TimerLayer | HtmlLayer | IconLayer | ShapeLayer | MediaLayer
+/**
+ * A camera or capture card shown live in a box on a slide, theme, prop or
+ * message theme: the preacher in a corner of the lyrics, a lower third over
+ * the camera (12 Oct). The input is one of Settings → Inputs.
+ */
+export interface VideoInputLayer extends LayerBase {
+  kind: 'videoInput'
+  /** The video input it shows; null until one is picked. */
+  inputId: Id | null
+  fit: 'contain' | 'cover' | 'fill'
+  radius: number
+}
+
+export type Layer = TextLayer | TimerLayer | HtmlLayer | IconLayer | ShapeLayer | MediaLayer | VideoInputLayer
 
 export interface SlideCanvas {
   width: number
@@ -267,7 +280,7 @@ export interface Slide {
  * not when the same content is merely repainted or mirrored from another desk.
  */
 export type SlideAction =
-  | { id: Id; kind: 'clear'; target: 'all' | 'slide' | 'media' | 'props' | 'messages' }
+  | { id: Id; kind: 'clear'; target: 'all' | 'slide' | 'media' | 'props' | 'messages' | 'videoInput' | 'audio' }
   /** Puts a library picture or video on the media layer. */
   | { id: Id; kind: 'media'; assetId: Id }
   | { id: Id; kind: 'prop'; propId: Id; show: boolean }
@@ -1369,10 +1382,34 @@ export interface StageLayout {
 
 /** The program layers, bottom to top. Slides covers scripture and AI notes as well. */
 export interface OutputLayers {
+  /** The video input layer, beneath the media; absent is shown. */
+  videoInput?: boolean
   media: boolean
   slides: boolean
   props: boolean
   messages: boolean
+}
+
+/** What the Audio tab's controls ask of the track on the audio layer. */
+export type AudioTransport =
+  | { action: 'play' | 'pause' | 'next' | 'previous' | 'ended' }
+  | { action: 'seek'; seconds: number }
+  | { action: 'volume'; level: number }
+  | { action: 'repeat'; on: boolean }
+
+/** The audio layer: a track from the Audio tab playing on this computer, and what plays after it. */
+export interface ProgramAudio {
+  assetId: Id
+  /** The tracks in play order, this one among them: Next and Previous move through them. */
+  queue: Id[]
+  /** Wall-clock time it would have started had it never paused; with `pausedAt` it is held there. */
+  startedAt: number
+  /** Seconds in where it stands paused; absent while it plays. */
+  pausedAt?: number
+  /** 0..1. */
+  volume: number
+  /** At the end of the queue, round again. */
+  repeat: boolean
 }
 
 /** What the audience is currently seeing. */
@@ -1418,6 +1455,19 @@ export interface ProgramState {
    * "after N seconds", which is the operator's choice made in advance.
    */
   messages: ProgramMessage[]
+  /**
+   * The video input layer, beneath the media: a camera or capture card shown
+   * live (Settings → Inputs), as ProPresenter's Video Input layer. Clear and
+   * Clear video input take it down; nothing automatic does.
+   */
+  videoInput: { inputId: Id; at: number } | null
+  /**
+   * The audio layer, above the messages: music from the Audio tab, played on
+   * this computer rather than on the screens. Clear and Clear audio stop it.
+   */
+  audio: ProgramAudio | null
+  /** The video inputs (Settings → Inputs), mirrored so every screen can open the one it shows. */
+  videoInputs?: VideoInput[]
   /** How long a prop or a message takes to fade in or out, in ms; mirrored from settings. */
   propsFadeMs?: number
   /** Wall-clock time the slide layer's content went up, for scrolling text on a slide. */
@@ -1672,6 +1722,8 @@ export type MidiAction =
   | 'clearMediaLayer'
   | 'clearPropsLayer'
   | 'clearMessagesLayer'
+  | 'clearVideoInputLayer'
+  | 'clearAudioLayer'
   | 'blackout'
   | 'timerStart'
   | 'timerPause'
@@ -1935,6 +1987,33 @@ export interface RequestSettings {
 export type StreamSourceKey = string
 
 /** A camera plugged into this computer, for the computer's own switcher. */
+export type VideoInputResolution = 'auto' | '720' | '1080' | '2160'
+
+/**
+ * A camera or capture card the screens can show live: on the Video input
+ * layer, beneath the media, or in a slide's Video input layer.
+ */
+export interface VideoInput {
+  id: Id
+  name: string
+  /** The system's name for the device. Device ids differ from one window to the next; names do not. */
+  device: string
+  /** The size asked of the device; 'auto' takes what it gives. */
+  resolution: VideoInputResolution
+  frameRate: 30 | 60
+  /** The audio input its sound comes from, played through this computer while it is up; none when null. */
+  audioInputId: Id | null
+  /** Shown flipped, as a mirror. */
+  mirror: boolean
+}
+
+/** A sound input: a capture card's sound, or a line from the desk. */
+export interface AudioInput {
+  id: Id
+  name: string
+  device: string
+}
+
 export interface StreamCamera {
   id: Id
   name: string
@@ -2408,6 +2487,8 @@ export interface Settings {
     audioOnlyEnabled: boolean
   }
   stream: StreamSettings
+  /** The cameras, capture cards and sound inputs the screens can take live (Settings → Inputs). */
+  inputs: { video: VideoInput[]; audio: AudioInput[] }
   network: {
     port: number
     autoStart: boolean

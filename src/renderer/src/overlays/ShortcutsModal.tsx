@@ -65,6 +65,8 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { name: 'clearMediaLayer', label: 'Clear media layer', desc: 'Leaves the slide up' },
       { name: 'clearPropsLayer', label: 'Clear props' },
       { name: 'clearMessagesLayer', label: 'Clear messages' },
+      { name: 'clearVideoInputLayer', label: 'Clear video input' },
+      { name: 'clearAudioLayer', label: 'Clear audio' },
       { name: 'blackout', label: 'Blackout', desc: 'Hides the output without clearing it' },
       { name: 'quickImport', label: 'Quick import' },
       {

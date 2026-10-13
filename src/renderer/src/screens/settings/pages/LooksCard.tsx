@@ -25,7 +25,8 @@ const ROWS: Array<[keyof OutputLayers, string]> = [
   ['messages', 'Messages'],
   ['props', 'Props'],
   ['slides', 'Slides'],
-  ['media', 'Media']
+  ['media', 'Media'],
+  ['videoInput', 'Video input']
 ]
 
 const cell: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', borderTop: '1px solid var(--border)' }

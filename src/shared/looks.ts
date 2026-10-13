@@ -49,6 +49,7 @@ const sameScreen = (a: LookScreen, b: LookScreen): boolean =>
   a.notesLayoutId === b.notesLayoutId &&
   a.layers.media === b.layers.media &&
   a.layers.slides === b.layers.slides &&
+  (a.layers.videoInput !== false) === (b.layers.videoInput !== false) &&
   a.layers.props === b.layers.props &&
   a.layers.messages === b.layers.messages
 

@@ -14,10 +14,12 @@ import type { Folder, Id, MediaAsset, MediaFit } from '@shared/types'
 /* -------------------------------------------------------------- places */
 
 /** What the grid shows: every file, one shelf, or the stock search. */
-export type BinPlace = { kind: 'all' } | { kind: 'shelf'; id: Id } | { kind: 'stock' }
+export type BinPlace = { kind: 'all' } | { kind: 'shelf'; id: Id } | { kind: 'stock' } | { kind: 'inputs' }
 
 export const ALL_MEDIA: BinPlace = { kind: 'all' }
 export const STOCK: BinPlace = { kind: 'stock' }
+/** The cameras and capture cards of Settings → Inputs, live. */
+export const INPUTS: BinPlace = { kind: 'inputs' }
 export const shelfPlace = (id: Id): BinPlace => ({ kind: 'shelf', id })
 
 export const samePlace = (a: BinPlace, b: BinPlace): boolean =>
@@ -29,6 +31,7 @@ export const placeKey = (place: BinPlace): string => (place.kind === 'shelf' ? `
 /** The header's path to where the grid is: `Shelves ▸ Backgrounds`. */
 export const crumbsFor = (place: BinPlace, folders: readonly Folder[]): string[] => {
   if (place.kind === 'stock') return ['Stock']
+  if (place.kind === 'inputs') return ['Video inputs']
   if (place.kind === 'shelf') {
     const folder = folders.find((f) => f.id === place.id)
     if (folder) return ['Shelves', folder.name]

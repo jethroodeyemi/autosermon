@@ -30,6 +30,7 @@ import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
 import { slideTextCss } from './textCss'
 import { ScrollingText } from './ScrollingText'
 import { MediaFrame } from './MediaFrame'
+import { LiveInput } from './LiveInput'
 
 /** A message's words, going into one text box of its theme. */
 export interface MessageFill {
@@ -798,6 +799,10 @@ const LayerView: React.FC<{
           {layer.glyph}
         </div>
       )
+
+    case 'videoInput':
+      // A camera or capture card, live on the screens, previews and in the editor; a placeholder in a thumbnail.
+      return <LiveInput inputId={layer.inputId} fit={layer.fit} radius={layer.radius * scale} />
 
     case 'shape': {
       if (isPolygonShape(layer.shape)) {

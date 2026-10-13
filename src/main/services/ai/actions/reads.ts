@@ -70,7 +70,8 @@ export const MAIN_SCOPES: Record<string, string> = {
   outputs: 'The screens: role, look, slide theme (As designed when it has none), stage layout, colour, layers, monitor.',
   looks: 'Saved looks: each audience screen’s layers and themes (a slide theme of As designed is none: slides as they were made), and which one is live.',
   displays: 'Monitors connected.',
-  program: 'What is on the screens now: slide or verse, media, props, messages, blackout, stage message.',
+  program: 'What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message.',
+  inputs: 'Video inputs (cameras and capture cards the screens show live) and audio inputs, from Settings → Inputs; read scope "devices" lists what is plugged in.',
   timer: 'The timer and the schedule loaded in it.',
   schedules: 'Schedules (orders of service).',
   schedule: 'One schedule (id) with its sessions.',
@@ -89,7 +90,7 @@ export const MAIN_SCOPES: Record<string, string> = {
   stream: 'The live stream: whether it is on, the switcher (this computer or an ATEM) with its sources, program and preview, automatic switching with its rules and what it sees, and the ATEM’s panel.',
   media: 'Media files (query, kind, folderId for a shelf, offset, limit).',
   media_shelves: 'Media shelves.',
-  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, stream, network, features, midi, hotkeys, account, ui).',
+  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, stream, inputs, network, features, midi, hotkeys, account, ui).',
   account: 'Sign-in, plan and usage, and the plans there are.',
   ai: 'AI providers: which are connected and the one in use.',
   server: 'The local server: running, its links.',
@@ -398,8 +399,20 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
                 : {})
             }
           : null,
+        videoInput: s.videoInput ? { inputId: s.videoInput.inputId, name: ctx.settings().inputs?.video.find((v) => v.id === s.videoInput?.inputId)?.name ?? null } : null,
         props: s.props.map((x) => ({ id: x.id, name: x.name })),
         messages: s.messages.map((m) => ({ id: m.id, name: m.name, text: m.text })),
+        audio: s.audio
+          ? {
+              assetId: s.audio.assetId,
+              name: ctx.services.media?.get(s.audio.assetId)?.name ?? null,
+              seconds: Math.round((s.audio.pausedAt ?? (Date.now() - s.audio.startedAt) / 1000) * 10) / 10,
+              paused: s.audio.pausedAt !== undefined,
+              volume: s.audio.volume,
+              repeat: s.audio.repeat,
+              queue: s.audio.queue
+            }
+          : null,
         stageMessage: s.stageMessage?.text ?? null,
         next: contentBrief(s.next ?? null, itemName)
       }
@@ -498,6 +511,14 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       const shelves = new Map((await R.mediaShelves(env)).map((f) => [f.id, f.name]))
       const paged = page(list, p, 40)
       return { ...paged, entries: paged.entries.map((m) => ({ assetId: m.id, name: m.name, kind: m.kind, ...(m.width ? { width: m.width, height: m.height } : {}), ...(m.duration ? { duration: Math.round(m.duration) } : {}), shelf: m.folderId ? shelves.get(m.folderId) ?? null : null, ...(m.fit ? { fit: m.fit } : {}) })) }
+    }
+    case 'inputs': {
+      const { video, audio } = ctx.settings().inputs ?? { video: [], audio: [] }
+      const sound = (id: string | null): string | null => (id ? audio.find((a) => a.id === id)?.name ?? null : null)
+      return {
+        video: video.map((v) => ({ id: v.id, name: v.name, device: v.device, resolution: v.resolution, frameRate: v.frameRate, sound: sound(v.audioInputId), mirror: v.mirror })),
+        audio: audio.map((a) => ({ id: a.id, name: a.name, device: a.device }))
+      }
     }
     case 'media_shelves':
       return (await R.mediaShelves(env)).map((f) => ({ id: f.id, name: f.name, parentId: f.parentId }))

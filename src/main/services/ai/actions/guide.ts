@@ -24,7 +24,8 @@ export const LAYER_GUIDE =
   'image / video: {assetId (from an attachment or read "media"), fit? (contain = scale to fit, cover = fill, fill = stretch, blur, custom), crop?, radius?, and for video loop?, autoplay?, muted? (false plays its sound on the audience screens)}; ' +
   'shape: {shape (rectangle|rounded|circle|ellipse|triangle|star|arrow), fill (CSS), stroke? ({width, color} or null), radius?}; ' +
   'timer: {format (ms|hms), showSessionName?, hideWhenInactive?, onEnd (zero|hide), onOverrun (color|blink), style?} — shows the app’s timer; ' +
-  'icon: {glyph (one character or emoji), color}; html: {html, css}. ' +
+  'icon: {glyph (one character or emoji), color}; html: {html, css}; ' +
+  'videoInput: {inputId (a camera or capture card from read "inputs", shown live), fit? (contain|cover|fill), radius?}. ' +
   'A ticker is usually a shape layer as the bar with a text layer over it with scroll: true. Layers are listed back to front. ' +
   'A text box’s name is what a slide theme styles it by: name the words Text, a heading Title, then Subtitle or Reference.'
 
@@ -43,7 +44,7 @@ export const SLIDE_GUIDE =
   'A picture or video on a slide is an image or video layer; background takes one only when the operator says background.'
 
 export const SLIDE_ACTION_GUIDE =
-  'Slide actions run when the slide goes live: {kind:"clear", target: all|slide|media|props|messages}; {kind:"media", assetId}; {kind:"prop", propId, show}; ' +
+  'Slide actions run when the slide goes live: {kind:"clear", target: all|slide|media|props|messages|videoInput|audio}; {kind:"media", assetId}; {kind:"prop", propId, show}; ' +
   '{kind:"message", messageId, show}; {kind:"timer", op: start|pause|reset|next, sessionId? (start: that session of the loaded schedule)}; ' +
   '{kind:"stage-layout", layoutId, outputId? (null: every stage screen)}; {kind:"stage-message", text (null takes it down)}.'
 

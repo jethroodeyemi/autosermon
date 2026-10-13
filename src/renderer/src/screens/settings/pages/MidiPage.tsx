@@ -62,6 +62,8 @@ const ACTIONS: Array<{ value: MidiAction; label: string }> = [
   { value: 'clearMediaLayer', label: 'Clear media layer' },
   { value: 'clearPropsLayer', label: 'Clear props' },
   { value: 'clearMessagesLayer', label: 'Clear messages' },
+  { value: 'clearVideoInputLayer', label: 'Clear video input' },
+  { value: 'clearAudioLayer', label: 'Clear audio' },
   { value: 'blackout', label: 'Blackout on / off' },
   { value: 'timerStart', label: 'Start timer' },
   { value: 'timerPause', label: 'Pause timer' },

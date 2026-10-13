@@ -82,7 +82,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   /** The key an entry actually answers to, so the menu cannot go stale. */
   const hotkey = useCallback(
     (
-      name: 'clearOutput' | 'clearSlideLayer' | 'clearMediaLayer' | 'clearPropsLayer' | 'clearMessagesLayer'
+      name: 'clearOutput' | 'clearSlideLayer' | 'clearMediaLayer' | 'clearPropsLayer' | 'clearMessagesLayer' | 'clearVideoInputLayer' | 'clearAudioLayer'
     ): string | undefined => {
       const bound = hotkeys?.[name]
       if (!bound?.enabled || !bound.key) return undefined
@@ -96,6 +96,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const clearMedia = useStore((st) => st.clearMedia)
   const clearProps = useStore((st) => st.clearProps)
   const clearMessages = useStore((st) => st.clearMessages)
+  const clearVideoInput = useStore((st) => st.clearVideoInput)
+  const clearAudio = useStore((st) => st.clearAudio)
   const setDisplay = useStore((st) => st.setDisplay)
   const setAudience = useStore((st) => st.setAudience)
   const setOverlay = useStore((st) => st.setOverlay)
@@ -295,17 +297,19 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
    * have something on them without opening anything (ProPresenter's column).
    */
   const layers: Array<{
-    key: 'messages' | 'props' | 'slide' | 'media'
+    key: 'audio' | 'messages' | 'props' | 'slide' | 'media' | 'videoInput'
     name: string
-    key2: 'clearMessagesLayer' | 'clearPropsLayer' | 'clearSlideLayer' | 'clearMediaLayer'
+    key2: 'clearAudioLayer' | 'clearMessagesLayer' | 'clearPropsLayer' | 'clearSlideLayer' | 'clearMediaLayer' | 'clearVideoInputLayer'
     up: boolean
     clear: () => Promise<void> | void
     icon: React.ReactNode
   }> = [
+    { key: 'audio', name: 'audio', key2: 'clearAudioLayer', up: Boolean(program.audio), clear: clearAudio, icon: <AudioIcon /> },
     { key: 'messages', name: 'messages', key2: 'clearMessagesLayer', up: Boolean(program.messages?.length), clear: clearMessages, icon: <MessageIcon /> },
     { key: 'props', name: 'props', key2: 'clearPropsLayer', up: Boolean(program.props?.length), clear: clearProps, icon: <PropsIcon /> },
     { key: 'slide', name: 'slide', key2: 'clearSlideLayer', up: Boolean(program.content), clear: clearSlide, icon: <SlideIcon /> },
-    { key: 'media', name: 'media', key2: 'clearMediaLayer', up: Boolean(program.media), clear: clearMedia, icon: <MediaIcon /> }
+    { key: 'media', name: 'media', key2: 'clearMediaLayer', up: Boolean(program.media), clear: clearMedia, icon: <MediaIcon /> },
+    { key: 'videoInput', name: 'video input', key2: 'clearVideoInputLayer', up: Boolean(program.videoInput), clear: clearVideoInput, icon: <VideoInputIcon /> }
   ]
   const titled = (what: string, key: string | undefined): string => (key ? `${what} (${key})` : what)
 
@@ -517,4 +521,6 @@ const MessageIcon = (): React.JSX.Element => glyph(<path d="M21 15a2 2 0 0 1-2 2
 const PropsIcon = (): React.JSX.Element => glyph(<><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 13l9 5 9-5" /></>)
 const SlideIcon = (): React.JSX.Element => glyph(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 10h10M7 14h6" /></>)
 const MediaIcon = (): React.JSX.Element => glyph(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="M21 16l-5-5-9 9" /></>)
+const AudioIcon = (): React.JSX.Element => glyph(<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>)
+const VideoInputIcon = (): React.JSX.Element => glyph(<><rect x="2" y="6" width="14" height="12" rx="2" /><path d="M16 10l6-3v10l-6-3z" /></>)
 

@@ -11,6 +11,7 @@
  */
 import { expect, test } from '@playwright/test'
 import { goTo, invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { silentWav } from './audio-fixture'
 import type { ProgramState, RecorderStatus, Schedule, ServiceItem, Settings, TimerState } from '../../src/shared/types'
 
 let h: Harness
@@ -43,6 +44,7 @@ const keysFor = (chord: string): string =>
 
 let deck: ServiceItem
 let backdropId = ''
+let trackId = ''
 
 interface Case {
   name: keyof Settings['hotkeys']
@@ -121,6 +123,27 @@ const CASES: Case[] = [
       await invoke(h.page, 'program:showMessage', 'msg-announcement')
     },
     read: async () => ((await program()).messages ?? []).length === 0
+  },
+  /*
+   * The video input beneath the media and the audio layer above the
+   * messages (12 Oct). The input needs no camera to go up: a screen that
+   * cannot open it shows black.
+   */
+  {
+    name: 'clearVideoInputLayer',
+    alternative: 'Shift+Alt+L',
+    setup: async () => {
+      await invoke(h.page, 'program:showVideoInput', 'hotkeys-input')
+    },
+    read: async () => (await program()).videoInput === null
+  },
+  {
+    name: 'clearAudioLayer',
+    alternative: 'Shift+Alt+Z',
+    setup: async () => {
+      await invoke(h.page, 'program:playAudio', trackId)
+    },
+    read: async () => (await program()).audio === null
   },
   {
     name: 'blackout',
@@ -243,6 +266,12 @@ test.beforeAll(async () => {
   writeFileSync(file, Buffer.concat([PNG, Buffer.from('80')]))
   const [asset] = await invoke<Array<{ id: string }>>(h.page, 'media:import', [file])
   backdropId = asset.id
+  const track = join(dir, 'hotkeys-track.wav')
+  writeFileSync(track, silentWav(30))
+  trackId = (await invoke<Array<{ id: string }>>(h.page, 'media:import', [track]))[0].id
+  await invoke(h.page, 'settings:patch', {
+    inputs: { video: [{ id: 'hotkeys-input', name: 'Hotkeys camera', device: 'No such camera', resolution: 'auto', frameRate: 30, audioInputId: null, mirror: false }], audio: [] }
+  })
   const slide = (text: string): unknown => ({
     id: `slide-${text}-${Date.now()}`,
     kind: 'text',

@@ -109,7 +109,7 @@ const OUTPUT_FIELDS = {
   background: opt(nullable(str('The screen’s own colour behind everything; null is black. "Green" for a livestream means its keying green, #00b140, not CSS green.'))),
   showTimer: opt(bool('Show the timer on this screen.')),
   blackout: opt(bool('Cut this screen alone to black.')),
-  layers: opt(anyObject('{media, slides, props, messages}: which program layers this screen paints (true/false each).')),
+  layers: opt(anyObject('{videoInput, media, slides, props, messages}: which program layers this screen paints (true/false each).')),
   displayId: opt(nullable(int('Monitor id from read scope "displays"; null picks one automatically.'))),
   windowed: opt(bool('A placeholder window rather than a monitor.'))
 }
@@ -141,9 +141,9 @@ const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, curr
   if (a.stageLayoutId !== undefined) patch.stageLayoutId = a.stageLayoutId ? (await R.stageLayout(env, a.stageLayoutId)).id : null
   if (a.background !== undefined) patch.background = typeof a.background === 'string' && a.background.trim() ? a.background.trim() : null
   if (a.layers !== undefined) {
-    if (!isRecord(a.layers)) throw new ActionError('layers must be {media, slides, props, messages} with true or false.')
-    const bad = Object.keys(a.layers).filter((k) => !['media', 'slides', 'props', 'messages'].includes(k))
-    if (bad.length) throw new ActionError(`layers has ${bad.join(', ')}; the layers are media, slides, props, messages.`)
+    if (!isRecord(a.layers)) throw new ActionError('layers must be {videoInput, media, slides, props, messages} with true or false.')
+    const bad = Object.keys(a.layers).filter((k) => !['videoInput', 'media', 'slides', 'props', 'messages'].includes(k))
+    if (bad.length) throw new ActionError(`layers has ${bad.join(', ')}; the layers are videoInput, media, slides, props, messages.`)
     patch.layers = a.layers as unknown as Output['layers']
   }
   if (a.displayId !== undefined) {
@@ -320,17 +320,27 @@ export const outputActions: ActionSpec[] = [
   {
     name: 'clear',
     domain: 'output',
-    summary: 'Clear the screens: everything, or one layer (slide, media, props, messages).',
+    summary: 'Clear the screens: everything, or one layer (slide, media, props, messages, video input, audio).',
     risk: 'live',
     runs: 'main',
-    ipc: ['program:clear', 'program:clearSlide', 'program:clearMedia', 'program:clearProps', 'program:clearMessages'],
-    store: ['clearLive', 'clearSlide', 'clearMedia', 'clearProps', 'clearMessages'],
-    args: object({ layer: opt(oneOf(['all', 'slide', 'media', 'props', 'messages'], 'What to clear; all when left out.')) }),
+    ipc: ['program:clear', 'program:clearSlide', 'program:clearMedia', 'program:clearProps', 'program:clearMessages', 'program:clearVideoInput', 'program:clearAudio'],
+    store: ['clearLive', 'clearSlide', 'clearMedia', 'clearProps', 'clearMessages', 'clearVideoInput', 'clearAudio'],
+    args: object({ layer: opt(oneOf(['all', 'slide', 'media', 'props', 'messages', 'video_input', 'audio'], 'What to clear; all when left out.')) }),
     async run(a, env) {
       const layer = (a.layer as string | undefined) ?? 'all'
-      const key = ({ all: 'program:clear', slide: 'program:clearSlide', media: 'program:clearMedia', props: 'program:clearProps', messages: 'program:clearMessages' } as const)[layer as 'all']
+      const key = (
+        {
+          all: 'program:clear',
+          slide: 'program:clearSlide',
+          media: 'program:clearMedia',
+          props: 'program:clearProps',
+          messages: 'program:clearMessages',
+          video_input: 'program:clearVideoInput',
+          audio: 'program:clearAudio'
+        } as const
+      )[layer as 'all']
       await env.ctx.invoke(key)
-      return { summary: layer === 'all' ? 'Cleared the screens' : `Cleared the ${layer} layer` }
+      return { summary: layer === 'all' ? 'Cleared the screens' : `Cleared the ${layer.replace('_', ' ')} layer` }
     }
   },
   {
@@ -502,7 +512,7 @@ export const outputActions: ActionSpec[] = [
       lookId: id('Saved look, by id or name'),
       name: opt(str('New name')),
       outputId: opt(id('Audience screen to change in this look')),
-      layers: opt(anyObject('{media, slides, props, messages}: true/false each, for that screen.')),
+      layers: opt(anyObject('{videoInput, media, slides, props, messages}: true/false each, for that screen.')),
       themeId: opt(nullable(id('Slide theme for that screen in this look; null is As designed (no slide theme: slides appear as they were made, the Slide theme menu’s first choice)'))),
       scriptureLayoutId: opt(nullable(id('Scripture look for that screen; null uses the default'))),
       notesLayoutId: opt(nullable(id('AI notes look for that screen; null uses the default')))

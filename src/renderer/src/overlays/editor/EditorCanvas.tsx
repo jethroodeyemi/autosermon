@@ -14,6 +14,8 @@ import { CANVAS } from '@shared/defaults'
 import { ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
 import { SlideView } from '@/components/slide/SlideView'
 import { SilentMedia } from '@/components/slide/MediaFrame'
+import { VideoInputs } from '@/components/slide/LiveInput'
+import { useStore } from '@/store'
 import s from './editor.module.css'
 import { angleAbout, centreOf, hitsTurned, resizeTurned, snapAngle, turnedBounds, type Point } from './rotate'
 
@@ -186,6 +188,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   onZoomPercent,
   onAddSlide
 }) => {
+  // The canvas shows a slide's video inputs live, as the screens will.
+  const inputList = useStore((st) => st.settings?.inputs?.video)
+  const liveInputs = useMemo(() => ({ inputs: inputList ?? [], live: true, showMissing: true }), [inputList])
   const scrollRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<Drag | null>(null)
@@ -694,6 +699,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {/* A preview, as the desk's are: a clip with sound is heard from the audience screens alone. */}
                 {previewSlide && (
                   <SilentMedia.Provider value>
+                  <VideoInputs.Provider value={liveInputs}>
                   <SlideView transparency
                     // A layer the screens hide by its Visibility still has to be seen here to be edited.
                     allLayers
@@ -720,6 +726,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     editingLayerId={editingLayerId}
                     onEditText={onEditText}
                   />
+                  </VideoInputs.Provider>
                   </SilentMedia.Provider>
                 )}
               </div>

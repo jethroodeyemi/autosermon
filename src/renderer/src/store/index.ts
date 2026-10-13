@@ -285,8 +285,8 @@ const pendingDraft = (draft: TimerDraft, timer: TimerState): TimerDraft | null =
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
 
 /** The tabs of the right column's pane (screens/service/RailPane). */
-export type RailTab = 'props' | 'messages' | 'stage' | 'timer'
-export const RAIL_TABS: readonly RailTab[] = ['props', 'messages', 'stage', 'timer']
+export type RailTab = 'props' | 'messages' | 'stage' | 'timer' | 'audio'
+export const RAIL_TABS: readonly RailTab[] = ['props', 'messages', 'stage', 'timer', 'audio']
 const RAIL_TAB_KEY = 'autosermon.rail.tab'
 /** The tab this computer last had open, or Props. */
 const savedRailTab = (): RailTab => {
@@ -705,6 +705,10 @@ export interface AppActions {
   clearSlide: () => Promise<void>
   clearProps: () => Promise<void>
   clearMessages: () => Promise<void>
+  /** The camera or capture card beneath the media. */
+  clearVideoInput: () => Promise<void>
+  /** The track from the Audio tab. */
+  clearAudio: () => Promise<void>
   setAudience: (live: boolean) => Promise<void>
   /** The slide the congregation is on, from the program rather than this window. */
   liveSlideAt: () => { itemId: Id | null; index: number }
@@ -787,6 +791,8 @@ const emptyProgram: ProgramState = {
   media: null,
   props: [],
   messages: [],
+  videoInput: null,
+  audio: null,
   live: false,
   outputs: [],
   displayId: null,
@@ -2016,6 +2022,14 @@ export const useStore = create<Store>()(
 
     async clearMessages() {
       await api()['program:clearMessages']()
+    },
+
+    async clearVideoInput() {
+      await api()['program:clearVideoInput']()
+    },
+
+    async clearAudio() {
+      await api()['program:clearAudio']()
     },
 
     async setAudience(live) {

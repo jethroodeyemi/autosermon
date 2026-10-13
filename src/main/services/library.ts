@@ -823,6 +823,11 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
     )
   }
 
+  if (layer.kind === 'videoInput') {
+    // A live camera has no still to export: its box, as a video's plate.
+    return `<div class="ly" style="${box}background:#000;border-radius:${Math.max(0, num(layer.radius, 0))}px"></div>`
+  }
+
   const src = mediaUrl(layer.assetId, layer.url, assets)
   const radius = Math.max(0, num(layer.radius, 0))
   if (!src) {

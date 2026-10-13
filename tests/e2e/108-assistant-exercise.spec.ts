@@ -29,6 +29,7 @@ import { startFakeModel, type ChatRequest, type FakeModel, type ScriptedReply } 
 import { signedInProfile, startCloudGateway, type CloudGateway } from './cloud-gateway'
 import { drive, type Drive } from './assistant-drive'
 import { solidPng } from './pptx-fixture'
+import { silentWav } from './audio-fixture'
 import type {
   BibleTranslation,
   DirectorState,
@@ -433,6 +434,58 @@ test.describe('what the screens show', () => {
     }, note)
     await d.exercise('show_ai_note', { noteId: note.id }, { explicit: true })
     expect((await program()).content).toMatchObject({ type: 'note', note: { id: note.id } })
+  })
+
+  test('add_input, update_input, show_video_input, play_audio, audio_controls, remove_input', async () => {
+    const cam = await h.page.evaluate(async () => {
+      await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
+      const all = await navigator.mediaDevices.enumerateDevices()
+      return { video: all.find((x) => x.kind === 'videoinput')!.label, audio: all.find((x) => x.kind === 'audioinput')!.label }
+    })
+    await d.exercise('add_input', { kind: 'audio', device: cam.audio, name: 'Ex desk sound' })
+    const made = await d.exercise('add_input', { kind: 'video', device: cam.video, name: 'Ex pulpit camera', resolution: '720p', sound: 'Ex desk sound' })
+    await d.exercise('update_input', { input: 'Ex pulpit camera', frameRate: '60', mirror: true })
+    const inputs = (await settings()).inputs
+    expect(inputs.video).toEqual([
+      { id: made.result.inputId, name: 'Ex pulpit camera', device: cam.video, resolution: '720', frameRate: 60, audioInputId: inputs.audio[0].id, mirror: true }
+    ])
+
+    // Live on the screens, beneath the media: the camera itself, playing.
+    await d.exercise('show_video_input', { input: 'Ex pulpit camera' }, { explicit: true })
+    expect((await program()).videoInput?.inputId).toBe(made.result.inputId)
+    const screen = h.app.windows().find((w) => w.url().includes('projection.html'))!
+    await expect.poll(() => screen.evaluate(() => (document.querySelector('[data-program-video-input] video') as HTMLVideoElement | null)?.readyState ?? 0), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+
+    // A track on the audio layer, played in the operator's window only.
+    const tone = join(files, 'Ex hymn.wav')
+    writeFileSync(tone, silentWav(6))
+    const [added] = await invoke<MediaAsset[]>(h.page, 'media:import', [tone])
+    await d.exercise('play_audio', { assetId: added.id }, { explicit: true })
+    expect((await program()).audio).toMatchObject({ assetId: added.id, queue: [added.id] })
+    await expect(h.page.locator(`audio[data-audio-layer="${added.id}"]`)).toHaveCount(1)
+    expect(await screen.locator('audio[data-audio-layer]').count()).toBe(0)
+
+    await d.exercise('audio_controls', { action: 'pause' }, { explicit: true })
+    expect(typeof (await program()).audio?.pausedAt).toBe('number')
+    await d.exercise('audio_controls', { action: 'seek', seconds: 2 }, { explicit: true })
+    expect((await program()).audio?.pausedAt).toBe(2)
+    await d.exercise('audio_controls', { action: 'volume', level: 0.4 }, { explicit: true })
+    await d.exercise('audio_controls', { action: 'repeat', on: true }, { explicit: true })
+    expect((await program()).audio).toMatchObject({ volume: 0.4, repeat: true })
+    await d.exercise('audio_controls', { action: 'play' }, { explicit: true })
+    expect((await program()).audio?.pausedAt).toBeUndefined()
+
+    await d.exercise('clear', { layer: 'audio' }, { explicit: true })
+    expect((await program()).audio).toBeNull()
+    await d.exercise('clear', { layer: 'video_input' }, { explicit: true })
+    expect((await program()).videoInput).toBeNull()
+
+    // The sound input goes, and the camera that took its sound from it goes without.
+    await d.exercise('remove_input', { input: 'Ex desk sound' })
+    expect((await settings()).inputs).toMatchObject({ audio: [], video: [{ name: 'Ex pulpit camera', audioInputId: null }] })
+    await d.exercise('remove_input', { input: 'Ex pulpit camera' })
+    expect((await settings()).inputs.video).toEqual([])
+    await invoke(h.page, 'media:delete', added.id)
   })
 
   test('blackout, clear, remove_output, and the output off again', async () => {

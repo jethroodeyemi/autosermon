@@ -185,6 +185,7 @@ export const SETTINGS_BY_ACTION: Record<string, string> = {
   'stream.cameras': 'add_stream_camera / update_stream_camera / remove_stream_camera',
   'stream.auto.rules': 'add_switch_rule / update_switch_rule / move_switch_rule / remove_switch_rule',
   'stream.auto.mode': 'set_auto_switching',
+  inputs: 'add_input / update_input / remove_input',
   'midi.bindings': 'add_midi_binding / remove_midi_binding',
   hotkeys: 'set_hotkey',
   'ui.defaultThemeId': 'set_default_theme',

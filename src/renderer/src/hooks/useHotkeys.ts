@@ -119,6 +119,12 @@ export function useHotkeys(): void {
       } else if (matches('clearMessagesLayer')) {
         e.preventDefault()
         void s.clearMessages()
+      } else if (matches('clearVideoInputLayer')) {
+        e.preventDefault()
+        void s.clearVideoInput()
+      } else if (matches('clearAudioLayer')) {
+        e.preventDefault()
+        void s.clearAudio()
       } else if (matches('blackout')) {
         e.preventDefault()
         void window.autosermon['program:blackout'](!s.program.blackout)

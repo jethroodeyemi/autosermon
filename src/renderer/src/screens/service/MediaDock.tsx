@@ -65,6 +65,7 @@ import {
   BIN_PREFS_KEY,
   OVERSCAN_ROWS,
   STOCK,
+  INPUTS,
   TILE_MAX,
   TILE_MIN,
   WINDOW_FROM,
@@ -102,6 +103,7 @@ import {
   type TileHandlers
 } from './MediaBinTile'
 import { StockShelf } from './StockShelf'
+import { InputsShelf } from './InputsShelf'
 import s from './mediaBin.module.css'
 
 export interface MediaDockProps {
@@ -224,6 +226,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const placeId = placeKey(place)
   const shelf = place.kind === 'shelf' ? place.id : null
   const stockOpen = place.kind === 'stock'
+  const inputsOpen = place.kind === 'inputs'
   const go = useCallback((to: BinPlace) => setHistory((h) => visit(h, to)), [])
 
   // A shelf deleted — here, in the media window or by a sync — leaves the history; if it was open, All media opens.
@@ -1160,12 +1163,27 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
             </span>
             <span className={s.sideName}>Stock</span>
           </button>
+          <button
+            type="button"
+            className={cx(s.shelf, s.shelfStock, inputsOpen && s.shelfOn)}
+            aria-current={inputsOpen || undefined}
+            title="Cameras and capture cards, live"
+            data-shelf-inputs=""
+            onClick={() => go(INPUTS)}
+          >
+            <span className={s.sideIcon} aria-hidden>
+              ◉
+            </span>
+            <span className={s.sideName}>Video inputs</span>
+          </button>
         </div>
       )}
 
       <div className={s.binMain}>
         {stockOpen ? (
           <StockShelf nav={nav} filter={filterText} />
+        ) : inputsOpen ? (
+          <InputsShelf nav={nav} filter={filterText} />
         ) : (
           <>
             <div className={s.binHead}>{nav}</div>

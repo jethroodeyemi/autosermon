@@ -7,16 +7,21 @@
  * the states a church meets on a Sunday (a pedal swapped for another, a laptop
  * that never asked for MIDI) can be stood up and looked at.
  *
- * The 13 actions are each pressed on the pedal and read off the live output,
+ * The 15 actions are each pressed on the pedal and read off the live output,
  * the timer or the transcription, the way an operator would see them.
  */
 import { expect, test } from '@playwright/test'
 import { makeId, textSlide } from '../../src/shared/defaults'
 import type { MidiAction, MidiBinding, ProgramState, ServiceItem, Settings, TimerState } from '../../src/shared/types'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { goTo, invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { silentWav } from './audio-fixture'
 
 let h: Harness
 let asr: FakeAsr
+let trackId = ''
 
 test.describe.configure({ mode: 'serial', timeout: 3 * 60_000 })
 
@@ -246,6 +251,13 @@ test.beforeAll(async () => {
   await invoke(h.page, 'settings:patch', { transcription: { mode: 'remote', remoteUrl: asr.url } })
   await invoke(h.page, 'library:saveItem', deck)
   await installFakeMidi()
+  // A camera to put up and a track to play, for the two clears that have them (12 Oct).
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-midi-'))
+  writeFileSync(join(dir, 'midi-track.wav'), silentWav(30))
+  trackId = (await invoke<Array<{ id: string }>>(h.page, 'media:import', [join(dir, 'midi-track.wav')]))[0].id
+  await invoke(h.page, 'settings:patch', {
+    inputs: { video: [{ id: 'midi-input', name: 'MIDI camera', device: 'No such camera', resolution: 'auto', frameRate: 30, audioInputId: null, mirror: false }], audio: [] }
+  })
 })
 
 test.afterAll(async () => {
@@ -545,7 +557,7 @@ test.describe('Add mapping and Learn', () => {
 /* ------------------------------------------------------------ actions */
 
 test.describe('the Action select', () => {
-  test('offers the 13 actions and each one is saved on its row', async () => {
+  test('offers the 15 actions and each one is saved on its row', async () => {
     const row = binding(70, 'nextSlide', { channel: 3 })
     await bind(row)
     await openPage()
@@ -559,6 +571,8 @@ test.describe('the Action select', () => {
       'Clear media layer',
       'Clear props',
       'Clear messages',
+      'Clear video input',
+      'Clear audio',
       'Blackout on / off',
       'Start timer',
       'Pause timer',
@@ -574,6 +588,8 @@ test.describe('the Action select', () => {
       'clearMediaLayer',
       'clearPropsLayer',
       'clearMessagesLayer',
+      'clearVideoInputLayer',
+      'clearAudioLayer',
       'blackout',
       'timerStart',
       'timerPause',
@@ -663,7 +679,7 @@ test.describe('the test note', () => {
   })
 })
 
-/* ------------------------------------------------ the 13 actions, live */
+/* ------------------------------------------------ the 15 actions, live */
 
 interface Case {
   action: MidiAction
@@ -716,6 +732,24 @@ const CASES: Case[] = [
   { action: 'clearMediaLayer', setup: layered, read: layers, before: 'message media:1 props:1 messages:1', after: 'message media:0 props:1 messages:1' },
   { action: 'clearPropsLayer', setup: layered, read: layers, before: 'message media:1 props:1 messages:1', after: 'message media:1 props:0 messages:1' },
   { action: 'clearMessagesLayer', setup: layered, read: layers, before: 'message media:1 props:1 messages:1', after: 'message media:1 props:1 messages:0' },
+  {
+    action: 'clearVideoInputLayer',
+    setup: async () => {
+      await invoke(h.page, 'program:showVideoInput', 'midi-input')
+    },
+    read: async () => String(Boolean((await program()).videoInput)),
+    before: 'true',
+    after: 'false'
+  },
+  {
+    action: 'clearAudioLayer',
+    setup: async () => {
+      await invoke(h.page, 'program:playAudio', trackId)
+    },
+    read: async () => String(Boolean((await program()).audio)),
+    before: 'true',
+    after: 'false'
+  },
   {
     action: 'blackout',
     setup: async () => {

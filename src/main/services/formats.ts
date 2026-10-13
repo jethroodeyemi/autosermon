@@ -173,7 +173,7 @@ const FITS = MEDIA_FITS
  * the operator had turned the fill off on.
  */
 const BG_TYPES = ['none', 'solid', 'gradient', 'image', 'video'] as const
-const LAYER_KINDS = ['text', 'timer', 'html', 'icon', 'shape', 'image', 'video'] as const
+const LAYER_KINDS = ['text', 'timer', 'html', 'icon', 'shape', 'image', 'video', 'videoInput'] as const
 const SLIDE_KINDS = ['text', 'timer', 'image', 'video', 'scripture', 'blank'] as const
 const SHAPES = ['rectangle', 'rounded', 'circle', 'ellipse', 'triangle', 'star', 'arrow'] as const
 const TRANSITIONS = ['none', 'fade', 'slide', 'zoom'] as const
@@ -297,6 +297,14 @@ export const coerceLayer = (v: unknown): Layer | null => {
       return { ...base, kind: 'html', html: str(v.html), css: str(v.css) }
     case 'icon':
       return { ...base, kind: 'icon', glyph: str(v.glyph, '★'), color: str(v.color, '#ffffff') }
+    case 'videoInput':
+      return {
+        ...base,
+        kind: 'videoInput',
+        inputId: nullableStr(v.inputId),
+        fit: oneOf(v.fit, ['contain', 'cover', 'fill'] as const, 'cover'),
+        radius: num(v.radius, 0)
+      }
     case 'shape':
       return {
         ...base,

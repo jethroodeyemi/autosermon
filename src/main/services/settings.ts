@@ -16,6 +16,7 @@ import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
 import { defaultSettings } from '../../shared/defaults'
 import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
+import { coerceInputs } from '../../shared/inputs'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
 import type { AppPaths, ServiceContext, ServiceModule } from '../context'
@@ -683,6 +684,8 @@ function sanitize(next: Settings, previous?: Settings): Settings {
 
   // Cameras and switching rules are lists the checks above do not look inside.
   out.stream = coerceStreamSettings(out.stream)
+  // So are the video and audio inputs.
+  out.inputs = coerceInputs(out.inputs)
 
   // Song groups are a list too: a colour that is not one, or a key switched on with nothing to press.
   const songs = out.songs

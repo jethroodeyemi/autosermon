@@ -26,6 +26,7 @@ import type {
   TextStyle
 } from '@shared/types'
 import { coerceBackground, coerceLayer, coerceSlide, coerceTextStyle } from '../../formats'
+import * as R from './resolve'
 import { ActionError, type ActionEnv } from './types'
 
 const W = CANVAS.width
@@ -279,7 +280,7 @@ export const assetFor = (env: ActionEnv, ref: unknown, path: string): MediaAsset
 
 /* --------------------------------------------------------------- layers */
 
-const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html'] as const
+const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html', 'videoInput'] as const
 
 const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'showWhen', 'id']
 const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
@@ -289,7 +290,8 @@ const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
   shape: ['shape', 'fill', 'stroke', 'radius'],
   timer: ['format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'style'],
   icon: ['glyph', 'color'],
-  html: ['html', 'css']
+  html: ['html', 'css'],
+  videoInput: ['inputId', 'fit', 'radius']
 }
 
 const centred = (w: number, h: number): Rect => ({ x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h })
@@ -318,6 +320,8 @@ const starter = (kind: (typeof LAYER_KINDS)[number]): Record<string, unknown> =>
       return { ...base, name: 'Icon', rect: centred(300, 300), glyph: '★', color: '#ffffff' }
     case 'html':
       return { ...base, name: 'HTML', rect: centred(1200, 400), html: '', css: '' }
+    case 'videoInput':
+      return { ...base, name: 'Video input', rect: centred(960, 540), inputId: null, fit: 'cover', radius: 0 }
     default:
       return {
         ...base,
@@ -373,9 +377,12 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     if (spec[key] !== undefined) next[key] = spec[key]
   }
   if (spec.fit !== undefined) {
-    if (!(MEDIA_FITS as readonly unknown[]).includes(spec.fit)) throw new ActionError(`${path}.fit must be one of ${MEDIA_FITS.join(', ')}.`)
+    const fits: readonly unknown[] = kind === 'videoInput' ? ['contain', 'cover', 'fill'] : MEDIA_FITS
+    if (!fits.includes(spec.fit)) throw new ActionError(`${path}.fit must be one of ${fits.join(', ')}.`)
     next.fit = spec.fit
   }
+  // The camera or capture card it shows live (Settings → Inputs); null leaves it to be chosen.
+  if (kind === 'videoInput' && spec.inputId !== undefined) next.inputId = spec.inputId === null ? null : R.videoInput(env, spec.inputId).id
   // How it comes on as its slide appears; none (or null) takes it away.
   if (spec.entrance !== undefined) {
     if (spec.entrance === null || spec.entrance === 'none') delete next.entrance
@@ -551,7 +558,7 @@ export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action')
   const action = coerceSlideAction({ ...raw, id: makeId() })
   if (!action) {
     throw new ActionError(
-      `${path} is not a slide action. Kinds: clear {target: all|slide|media|props|messages}; media {assetId}; prop {propId, show}; ` +
+      `${path} is not a slide action. Kinds: clear {target: all|slide|media|props|messages|videoInput|audio}; media {assetId}; prop {propId, show}; ` +
         'message {messageId, show}; timer {op: start|pause|reset|next, sessionId? (start only)}; stage-layout {layoutId, outputId? (null: every stage screen)}; stage-message {text, or null to take it down}; look {lookId: a saved look, every audience screen switches to it}.'
     )
   }

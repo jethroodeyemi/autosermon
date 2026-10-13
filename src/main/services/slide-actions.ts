@@ -22,6 +22,8 @@ export interface ActionTargets {
   clearMedia: () => void
   clearProps: () => void
   clearMessages: () => void
+  clearVideoInput: () => void
+  clearAudio: () => void
   showMedia: (media: Background) => void
   showProp: (prop: Prop) => void
   hideProp: (id: Id) => void
@@ -70,6 +72,8 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
       else if (action.target === 'slide') t.clearSlide()
       else if (action.target === 'media') t.clearMedia()
       else if (action.target === 'props') t.clearProps()
+      else if (action.target === 'videoInput') t.clearVideoInput()
+      else if (action.target === 'audio') t.clearAudio()
       else t.clearMessages()
       return true
 

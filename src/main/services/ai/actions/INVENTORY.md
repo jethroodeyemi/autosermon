@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (262)
+## Actions (268)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -129,9 +129,12 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `show_scripture` | live | main | Put a Bible passage on the screens, in an installed translation. | `bible:parseRef`, `bible:verses`, `program:show` |
 | `show_media` | live | main | Put a picture or video on the media layer, under whatever slide is up. | `program:showMedia` |
 | `media_controls` | live | main | Play, pause, restart, seek or skip the video on the media layer, or set its loop, sound and volume, on every screen. | `program:mediaTransport` |
+| `show_video_input` | live | main | Put a video input (a camera or capture card, live) on the video input layer, beneath the media, on every screen. | `program:showVideoInput` |
+| `play_audio` | live | main | Play an audio file from the media library on the audio layer (the Audio tab), from the start, out of this computer. | `program:playAudio` |
+| `audio_controls` | live | main | Play, pause, skip to the next or previous track, seek, set the volume or Repeat of the audio layer. | `program:audioTransport` |
 | `show_ai_note` | live | renderer | Put an AI note from the notes panel on the screens. | store.goLive |
 | `show_detection` | live | renderer | Put a verse the transcript raised (Detected panel) on the screens. | store.goLive |
-| `clear` | live | main | Clear the screens: everything, or one layer (slide, media, props, messages). | `program:clear`, `program:clearSlide`, `program:clearMedia`, `program:clearProps`, `program:clearMessages`, store.clearLive, store.clearSlide, store.clearMedia, store.clearProps, store.clearMessages |
+| `clear` | live | main | Clear the screens: everything, or one layer (slide, media, props, messages, video input, audio). | `program:clear`, `program:clearSlide`, `program:clearMedia`, `program:clearProps`, `program:clearMessages`, `program:clearVideoInput`, `program:clearAudio`, store.clearLive, store.clearSlide, store.clearMedia, store.clearProps, store.clearMessages, store.clearVideoInput, store.clearAudio |
 | `blackout` | live | main | Cut every screen to black (on), or bring them back (off). | `program:blackout` |
 | `set_output_live` | live | main | Turn the output on (open the screens) or off — the header’s Output button. | `program:setLive`, store.setAudience |
 | `retranslate_live` | live | main | Show the verse on the screens in another installed translation. | `program:retranslate` |
@@ -284,6 +287,9 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `set_setting` | change | main | Change one setting by its key (read scope "settings" shows them with their meaning). | `settings:patch` |
+| `add_input` | change | main | Add a video input (a camera or capture card the screens can show live) or an audio input (a sound input a video input can take its sound from), in Settings → Inputs. | `settings:patch` |
+| `update_input` | change | main | Change a video or audio input: its name, device, and for video its resolution, frame rate, sound and mirror. | `settings:patch` |
+| `remove_input` | change | main | Remove a video or audio input from Settings → Inputs; slides that show a removed video input show nothing there. | `settings:patch` |
 | `remove_ai_key` | destructive | main | Forget a stored AI provider key (a new one is typed in Settings › AI providers). | `settings:clearSecret` |
 | `test_ai_provider` | read | main | Check that an AI provider answers with the key stored for it. | `ai:testProvider` |
 | `reset_settings` | destructive | main | Put every setting back to its default (the library is untouched). | `settings:reset` |
@@ -369,7 +375,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
 | `close_windows` | read | renderer | Close every open window and editor, except an editor with unsaved edits. | store.closeOverlays |
 | `set_view` | change | renderer | Show slides as a grid or a list, and how big the thumbnails are. | store.setView, store.setThumbWidth |
-| `show_rail_tab` | read | renderer | Show Props, Messages, Stage or Timer in the right column of the Presentation and Bible screens. | store.setRailTab, store.setScreen |
+| `show_rail_tab` | read | renderer | Show Props, Messages, Stage, Timer or Audio in the right column of the Presentation and Bible screens. | store.setRailTab, store.setScreen |
 | `set_bible_tab` | read | renderer | Switch the Bible screen between its chapter browser and the chat search. | store.setVerseTab, store.setScreen |
 
 ### assistant — The assistant itself
@@ -382,7 +388,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (60)
+## Read scopes (61)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -410,7 +416,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `outputs` | main | The screens: role, look, theme, stage layout, colour, layers, monitor. |
 | `looks` | main | Saved looks: each audience screen’s layers and themes, and which one is live. |
 | `displays` | main | Monitors connected. |
-| `program` | main | What is on the screens now: slide or verse, media, props, messages, blackout, stage message. |
+| `program` | main | What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message. |
+| `inputs` | main | Video inputs (cameras and capture cards the screens show live) and audio inputs, from Settings → Inputs; read scope "devices" lists what is plugged in. |
 | `timer` | main | The timer and the schedule loaded in it. |
 | `schedules` | main | Schedules (orders of service). |
 | `schedule` | main | One schedule (id) with its sessions. |
@@ -429,7 +436,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stream` | main | The live stream: whether it is on, the switcher (this computer or an ATEM) with its sources, program and preview, automatic switching with its rules and what it sees, and the ATEM’s panel. |
 | `media` | main | Media files (query, kind, folderId for a shelf, offset, limit). |
 | `media_shelves` | main | Media shelves. |
-| `settings` | main | Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, network, features, midi, hotkeys, account, ui). |
+| `settings` | main | Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, stream, inputs, network, features, midi, hotkeys, account, ui). |
 | `account` | main | Sign-in, plan and usage, and the plans there are. |
 | `ai` | main | AI providers: which are connected and the one in use. |
 | `server` | main | The local server: running, its links. |
@@ -448,7 +455,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (240)
+## IPC keys (245)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -488,7 +495,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `window:close` | — | Closing the window quits AutoSermon; quit_app asks first. |
 | `window:isMaximized` | — | Window chrome state, for the title bar’s button. |
 | `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
-| `settings:get` | read `settings` |  |
+| `settings:get` | read `settings`, `inputs` |  |
 | `settings:patch` | `set_default_theme`, `set_default_layout`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `set_setting`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
 | `settings:reset` | `reset_settings` |  |
 | `settings:setSecret` | — | Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant. |
@@ -616,6 +623,11 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:hideMessage` | `hide_message` |  |
 | `program:toggleMessage` | `toggle_message` |  |
 | `program:clearMessages` | `clear` |  |
+| `program:showVideoInput` | `show_video_input` |  |
+| `program:clearVideoInput` | `clear` |  |
+| `program:playAudio` | `play_audio` |  |
+| `program:audioTransport` | `audio_controls` |  |
+| `program:clearAudio` | `clear` |  |
 | `program:outputs` | read `outputs` |  |
 | `program:addOutput` | `add_output` |  |
 | `program:removeOutput` | `remove_output` |  |
@@ -703,7 +715,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (98)
+## Store actions (100)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -777,6 +789,8 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `clearSlide` | `clear` | |
 | `clearProps` | `clear` | |
 | `clearMessages` | `clear` | |
+| `clearVideoInput` | `clear` | |
+| `clearAudio` | `clear` | |
 | `setAudience` | `set_output_live` | |
 | `liveSlideAt` | — | Where the screens are, for Next and Back; read scope program says it. |
 | `nextSlide` | `next_slide` | |

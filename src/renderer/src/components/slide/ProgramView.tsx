@@ -24,6 +24,7 @@ import { coerceOutputLayers } from '@shared/props'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle } from './SlideView'
 import { MediaFrame, SilentMedia } from './MediaFrame'
+import { LiveInput, VideoInputs } from './LiveInput'
 import { OverlayStack } from './OverlayStack'
 import { useSlideHandover } from './useSlideHandover'
 import { fitFontSize, regionFontBase } from '@/lib/fit'
@@ -261,9 +262,14 @@ const usePredecoded = (
 
 export const ProgramView: React.FC<ProgramViewProps> = (props) => {
   const silent = useContext(SilentMedia) || Boolean(props.preview)
+  // The video inputs this program can show, opened live here; a preview says when one is not connected.
+  const inputs = props.state.videoInputs
+  const videoInputs = useMemo(() => ({ inputs: inputs ?? [], live: true, showMissing: Boolean(props.preview) }), [inputs, props.preview])
   return (
     <SilentMedia.Provider value={silent}>
-      <ProgramPicture {...props} />
+      <VideoInputs.Provider value={videoInputs}>
+        <ProgramPicture {...props} />
+      </VideoInputs.Provider>
     </SilentMedia.Provider>
   )
 }
@@ -359,6 +365,17 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * Its own key is the asset alone, so changing the fit or the dim restyles
    * the video instead of reloading it.
    */
+  /** The video input layer, beneath the media: a camera or capture card, live. */
+  const videoInputLayer = (): React.ReactNode => {
+    const up = state.videoInput
+    if (!up || state.blackout || output?.blackout || layers.videoInput === false) return null
+    return (
+      <div key={up.inputId} data-program-video-input="" style={{ position: 'absolute', inset: 0 }}>
+        <LiveInput inputId={up.inputId} fit="cover" />
+      </div>
+    )
+  }
+
   const mediaLayer = (): React.ReactNode => {
     const media = state.media
     // The same guard body() uses: a blackout has to cut this too, or the
@@ -586,6 +603,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         ...style
       }}
     >
+      {videoInputLayer()}
+
       {mediaLayer()}
 
       {backdrop()}

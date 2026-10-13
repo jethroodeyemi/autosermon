@@ -152,6 +152,8 @@ describe('reading actions', () => {
     }
     const say = (a: unknown): string => describeSlideAction(coerceSlideAction(a)!, names)
     expect(say({ kind: 'clear', target: 'media' })).toBe('Clear media')
+    expect(say({ kind: 'clear', target: 'videoInput' })).toBe('Clear video input')
+    expect(say({ kind: 'clear', target: 'audio' })).toBe('Clear audio')
     expect(say({ kind: 'prop', propId: 'p', show: true })).toBe('Show prop “Welcome”')
     expect(say({ kind: 'prop', propId: 'gone', show: false })).toBe('Hide prop (missing)')
     expect(say({ kind: 'message', messageId: 'm', show: true })).toBe('Show message “Nursery”')
@@ -284,6 +286,8 @@ const recorder = (): { t: ActionTargets; calls: string[]; logs: string[] } => {
     clearMedia: () => calls.push('clearMedia'),
     clearProps: () => calls.push('clearProps'),
     clearMessages: () => calls.push('clearMessages'),
+    clearVideoInput: () => calls.push('clearVideoInput'),
+    clearAudio: () => calls.push('clearAudio'),
     showMedia: (m) => calls.push(`showMedia:${m.assetId}:${m.type}:${m.value}`),
     showProp: (p) => calls.push(`showProp:${p.id}`),
     hideProp: (id) => calls.push(`hideProp:${id}`),
@@ -346,6 +350,8 @@ describe('running actions', () => {
       { kind: 'message', messageId: 'msg-1', show: false },
       { kind: 'clear', target: 'messages' },
       { kind: 'clear', target: 'media' },
+      { kind: 'clear', target: 'videoInput' },
+      { kind: 'clear', target: 'audio' },
       { kind: 'stage-message', text: 'Wrap up' },
       { kind: 'stage-message', text: null },
       { kind: 'stage-layout', outputId: null, layoutId: 'stage-1' }
@@ -360,6 +366,8 @@ describe('running actions', () => {
       'hideMessage:msg-1',
       'clearMessages',
       'clearMedia',
+      'clearVideoInput',
+      'clearAudio',
       'stageMessage:Wrap up',
       'stageMessage:null',
       'stageLayout:null:stage-1'

@@ -3,6 +3,7 @@
  * had a catalog, and what the model is shown of them — a compact index for
  * the system prompt, an overview by domain, and `describe` for one action.
  */
+import { inputActions } from './domains/inputs'
 import { libraryActions } from './domains/library'
 import { lookActions } from './domains/looks'
 import { outputActions } from './domains/output'
@@ -23,6 +24,7 @@ export const ACTIONS: ActionSpec[] = [
   ...lookActions,
   ...overlayActions,
   ...outputActions,
+  ...inputActions,
   ...timerActions,
   ...sourceActions,
   ...streamActions,

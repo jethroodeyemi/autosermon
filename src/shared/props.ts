@@ -33,7 +33,7 @@ const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.m
 /* --------------------------------------------------------------- layers */
 
 /** Every layer on: what a screen paints until the operator says otherwise. */
-export const ALL_LAYERS: OutputLayers = { media: true, slides: true, props: true, messages: true }
+export const ALL_LAYERS: OutputLayers = { videoInput: true, media: true, slides: true, props: true, messages: true }
 
 /**
  * A screen's layers, from whatever was stored.
@@ -45,6 +45,7 @@ export const ALL_LAYERS: OutputLayers = { media: true, slides: true, props: true
 export const coerceOutputLayers = (v: unknown): OutputLayers => {
   const o = isRecord(v) ? v : {}
   return {
+    videoInput: o.videoInput !== false,
     media: o.media !== false,
     slides: o.slides !== false,
     props: o.props !== false,

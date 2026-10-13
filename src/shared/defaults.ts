@@ -956,6 +956,9 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
   clearPropsLayer: { key: 'Shift+P', enabled: true },
   // E for mEssages: M is already the media layer's.
   clearMessagesLayer: { key: 'Shift+E', enabled: true },
+  // V for the video input beneath the media, U for aUdio: A is Auto live's.
+  clearVideoInputLayer: { key: 'Shift+V', enabled: true },
+  clearAudioLayer: { key: 'Shift+U', enabled: true },
   stageGoNext: { key: 'Shift+N', enabled: true },
   toggleStageTimer: { key: 'Shift+S', enabled: true },
   quickTimer: { key: 'Shift+Space', enabled: true },
@@ -1106,6 +1109,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     looks: [],
     liveLookId: null
   },
+  inputs: { video: [], audio: [] },
   songs: {
     hotkeysEnabled: true,
     onlyWhenLyricDeck: true,

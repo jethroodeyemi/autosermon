@@ -22,7 +22,7 @@ import {
   withoutScreen
 } from '../../src/shared/looks'
 
-const ALL = { media: true, slides: true, props: true, messages: true }
+const ALL = { videoInput: true, media: true, slides: true, props: true, messages: true }
 
 const output = (id: string, over: Partial<Output> = {}): Output => ({
   id,

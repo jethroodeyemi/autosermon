@@ -21,6 +21,7 @@ import type {
   IconLayer,
   Layer,
   MediaLayer,
+  VideoInputLayer,
   MessageTheme,
   Prop,
   Rect,
@@ -457,6 +458,21 @@ const makeMedia = (kind: 'image' | 'video', assetId: string | null, url: string 
   loop: true,
   autoplay: true,
   muted: true,
+  radius: 0
+})
+
+/** A live camera or capture card in a box (Settings → Inputs): the first input, or none yet. */
+const makeVideoInput = (inputId: string | null): VideoInputLayer => ({
+  id: newId(),
+  kind: 'videoInput',
+  name: 'Video input',
+  rect: centred(960, 540),
+  rotation: 0,
+  opacity: 1,
+  visible: true,
+  locked: false,
+  inputId,
+  fit: 'cover',
   radius: 0
 })
 
@@ -2099,10 +2115,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     ]
   }
 
+  // A new Video input layer shows the first input there is (Settings → Inputs).
+  const firstInput = useStore.getState().settings?.inputs?.video[0]?.id ?? null
+
   const canvasMenuItems = (): MenuItemSpec[] => [
     { label: 'Add text box', right: 'T', onSelect: () => insertLayer(newTextBox()) },
     { label: 'Add timer', onSelect: () => insertLayer(makeTimer()) },
     { label: 'Add HTML layer', onSelect: () => insertLayer(makeHtml()) },
+    { label: 'Add video input', onSelect: () => insertLayer(makeVideoInput(firstInput)) },
     { sep: true },
     { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(), onSelect: () => pasteLayers() },
     {
@@ -2161,7 +2181,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     { glyph: '▶', title: 'Video', onClick: () => pickMedia('video', 'layer') },
     { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
     { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
-    { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) }
+    { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) },
+    { glyph: '◉', title: 'Video input', onClick: () => insertLayer(makeVideoInput(firstInput)) }
   ]
 
   const iconMatches = ICONS.filter(([, name]) => name.includes(iconQuery.trim().toLowerCase()))
@@ -2304,7 +2325,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             primaryLayer &&
             updateLayer(
               primaryLayer.id,
-              (l) => (l.kind === 'shape' || l.kind === 'image' || l.kind === 'video' ? ({ ...l, radius } as Layer) : l),
+              (l) => (l.kind === 'shape' || l.kind === 'image' || l.kind === 'video' || l.kind === 'videoInput' ? ({ ...l, radius } as Layer) : l),
               coalesce
             )
           }
@@ -2317,6 +2338,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             )
           }
           onPickMedia={(kind) => pickMedia(kind, 'layerFile')}
+          onVideoInput={(patch) =>
+            primaryLayer && updateLayer(primaryLayer.id, (l) => (l.kind === 'videoInput' ? { ...l, ...patch } : l))
+          }
           onDuplicate={duplicateSelection}
           onDelete={deleteSelection}
         />
