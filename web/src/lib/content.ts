@@ -281,7 +281,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.6'
+export const APP_VERSION = '1.0.7'
 
 export interface Download {
   os: string
@@ -361,6 +361,26 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.7',
+    date: 'October 12, 2026',
+    title: 'Video inputs, an Audio tab, playlist folders and screens you can identify',
+    items: [
+      { kind: 'NEW', text: 'Video inputs: show a camera or capture card live on the screens, beneath the media, from Video inputs in the media dock. Set them up, with their sound, in Settings → Inputs. A Video input layer puts one inside a slide or a theme.' },
+      { kind: 'NEW', text: 'The Audio tab, beside Props, Messages, Stage and Timer, plays the media library’s audio files out of this computer, with Previous, Next, Repeat and volume. Clear audio is Shift+U.' },
+      { kind: 'NEW', text: 'Playlist folders: keep playlists in folders, and drag playlists and folders into the order you want.' },
+      { kind: 'NEW', text: 'Identify, in Settings → Outputs, shows each monitor its number, colour and screen name for a few seconds, beside a map of the monitors as the computer arranges them.' },
+      { kind: 'NEW', text: 'In search, Ctrl+Enter (⌘Enter on a Mac) or Add to playlist adds the highlighted result to the open playlist.' },
+      { kind: 'CHANGE', text: 'The output comes on as AutoSermon opens when a screen that is switched on is on another monitor or is a placeholder. Turn off Output on at launch, in Settings → Outputs, to keep it off.' },
+      { kind: 'CHANGE', text: 'On the Bible screen, the arrow keys step through the verses. While a verse is on the screens, the next or previous one goes live without Enter.' },
+      { kind: 'CHANGE', text: 'An item opened from search is shown in its folder or playlist, scrolled into view.' },
+      { kind: 'CHANGE', text: 'Deleting a folder deletes the folders and items in it too, after asking. Settings → Recovery restores the folder with everything it held. Folders are listed A–Z.' },
+      { kind: 'CHANGE', text: 'The session editor’s Songs, Presentation, Service item and Slide lists are searchable and grouped by folder. Service playlist is gone: an item sings from the playlist you choose.' },
+      { kind: 'FIX', text: 'On a Mac, the Dock and menu bar no longer hide while AutoSermon is open.' },
+      { kind: 'FIX', text: 'The Service assets and Presentations folders can be deleted.' },
+      { kind: 'FIX', text: 'On the Bible screen, the arrow keys no longer move the presentation’s slides.' }
+    ]
+  },
   {
     v: '1.0.6',
     date: 'October 8, 2026',

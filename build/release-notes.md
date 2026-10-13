@@ -1,10 +1,11 @@
-## Auto live during a service, timers that wait for Reset, PowerPoint on a Mac
-- PowerPoint on a Mac: with PowerPoint installed, each slide comes in as a picture of the slide. The first import asks to let AutoSermon control PowerPoint.
-- Auto live can be turned off while Auto runs the service, in the Detected panel or the Auto menu. Nothing then goes up by itself, and the Auto button turns amber.
-- A chapter heard without its verse comes up at its first verse, marked Held back for you to send.
-- Each detected verse shows its version.
-- A new countdown type, length or target time takes effect when you press Reset. Countdown to time can be typed by hand again.
-- Stage screens: Current slide and Next slide pictures can use any audience screen's theme and look, chosen under Screen.
-- The Presentation screen stays as you left it when you switch to another screen and back.
-- Loading a verse in the chapter browser puts it at the top of the list.
-- Slide changes no longer flicker while pictures load.
+## Video inputs, an Audio tab, playlist folders and screens you can identify
+- Video inputs: show a camera or capture card live on the screens, beneath the media, from Video inputs in the media dock. Set them up in Settings → Inputs. A Video input layer puts one inside a slide or a theme.
+- The Audio tab plays audio files out of this computer, with Previous, Next, Repeat and volume. Clear audio is Shift+U.
+- Playlists can be kept in folders and dragged into any order.
+- Identify, in Settings → Outputs, shows each monitor its number and screen name, beside a map of the monitors.
+- In search, Ctrl+Enter or Add to playlist adds the result to the open playlist. An item opened from search is shown in the library.
+- The output comes on as AutoSermon opens when a screen is on another monitor. Turn off Output on at launch to keep it off.
+- On the Bible screen, the arrow keys step through the verses. While a verse is up, the next one goes live without Enter.
+- Deleting a folder, built-in ones included, deletes what it holds; Settings → Recovery brings it all back. Folders are listed A–Z.
+- The session editor's lists are searchable and grouped by folder, and Service playlist is gone.
+- On a Mac, the Dock and menu bar no longer hide while AutoSermon is open.
