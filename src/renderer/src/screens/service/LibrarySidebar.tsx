@@ -1183,8 +1183,10 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                         onDragOver={(e) => void playlistMoveOver(e, node)}
                         onDrop={(e) => void playlistMoveDrop(e, node)}
                       >
+                        {/* Draggable itself: on a Mac a drag begun on a button never reaches the draggable row around it. */}
                         <button
                           type="button"
+                          draggable
                           className={s.folderName}
                           aria-expanded={row.open}
                           title={row.open ? `Close ${f.name}` : `Open ${f.name}`}
@@ -1224,6 +1226,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                     >
                       <button
                         type="button"
+                        draggable
                         className={s.folderName}
                         aria-pressed={on}
                         onClick={() => choosePlaylist(p)}
