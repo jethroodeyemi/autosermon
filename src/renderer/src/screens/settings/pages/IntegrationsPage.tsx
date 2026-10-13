@@ -233,6 +233,7 @@ const ImportTab: React.FC = () => {
    */
   useEffect(() => {
     void (async () => {
+      const opened = asked.current
       const remembered = window.localStorage.getItem(WORKSPACE_KEY)
       if (remembered) {
         await rescan(remembered)
@@ -240,6 +241,8 @@ const ImportTab: React.FC = () => {
       }
       try {
         const info = await window.autosermon['app:info']()
+        // A folder picked while this asked where Documents is: that one stands, and there is nothing to guess.
+        if (asked.current !== opened) return
         const guess = workspaceGuess(info.paths.documents ?? '')
         if (guess) await rescan(guess, true)
       } catch {
