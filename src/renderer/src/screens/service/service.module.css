@@ -327,6 +327,13 @@
   background: var(--selected);
   color: var(--fg);
 }
+/* Picked with Shift or Ctrl (⌘): one of several the next menu or drag takes. */
+.libRow.libRowPicked,
+.libRow.libRowPicked:hover {
+  background: var(--selected);
+  border-color: var(--border-hover);
+  color: var(--fg);
+}
 
 .subtleNote {
   margin: 0;

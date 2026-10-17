@@ -149,6 +149,7 @@ export const ServiceScreen: React.FC = () => {
   const updateItem = useStore((st) => st.updateItem)
   const savePlaylist = useStore((st) => st.savePlaylist)
   const deleteItem = useStore((st) => st.deleteItem)
+  const deleteItems = useStore((st) => st.deleteItems)
   const addSlides = useStore((st) => st.addSlides)
   const addNewSlides = useStore((st) => st.addNewSlides)
   const updateSlide = useStore((st) => st.updateSlide)
@@ -267,7 +268,8 @@ export const ServiceScreen: React.FC = () => {
 
   /* --------------------------------------------------------- dialogs */
   const [renameTarget, setRenameTarget] = useState<ServiceItem | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null)
+  /** The items a Delete from library is asking about: one, or several picked in the library. */
+  const [deleteTarget, setDeleteTarget] = useState<ServiceItem[] | null>(null)
 
   /*
    * Anything that creates library content asks first.
@@ -292,16 +294,18 @@ export const ServiceScreen: React.FC = () => {
    * pointed at the entry that does what they meant.
    */
   const deleteMessage = useMemo(() => {
-    if (!deleteTarget) return ''
-    const slides = deleteTarget.slides.length
-    const using = playlists.filter((p) => p.itemIds.includes(deleteTarget.id))
+    if (!deleteTarget?.length) return ''
+    const ids = new Set(deleteTarget.map((t) => t.id))
+    const slides = deleteTarget.reduce((n, t) => n + t.slides.length, 0)
+    const using = playlists.filter((p) => p.itemIds.some((id) => ids.has(id)))
     const also =
       using.length > 0
         ? ` Also removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
             .map((p) => p.name)
             .join(', ')}.`
         : ''
-    return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'}?${also}`
+    const what = deleteTarget.length === 1 ? `“${deleteTarget[0].name}” and its` : `${deleteTarget.length} items and their`
+    return `Delete ${what} ${slides} slide${slides === 1 ? '' : 's'}?${also}`
   }, [deleteTarget, playlists])
   const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
   /** The slide whose name is being changed, by position in the item. */
@@ -640,10 +644,59 @@ export const ServiceScreen: React.FC = () => {
         ? []
         : [
             { sep: true },
-            { label: 'Delete from library', danger: true, onSelect: () => setDeleteTarget(target) }
+            { label: 'Delete from library', danger: true, onSelect: () => setDeleteTarget([target]) }
           ]),
     ],
     [downloadImages, exportItem, openEditor, push, themeItems, updateItem]
+  )
+
+  /**
+   * The same menu for several items picked in the library: their type and
+   * theme set together, exported as one file each, or deleted together.
+   */
+  const itemsMenuFor = useCallback(
+    (targets: ServiceItem[], opts?: { canDelete?: boolean }): MenuItemSpec[] => {
+      const shared = (pick: (t: ServiceItem) => string | null): string | null =>
+        targets.every((t) => pick(t) === pick(targets[0]!)) ? pick(targets[0]!) : null
+      const kind = shared((t) => t.kind)
+      return [
+        {
+          label: 'Type',
+          items: ITEM_TYPES.map((t) => ({
+            label: t.label,
+            checked: kind === t.kind,
+            onSelect: () => {
+              const changing = targets.filter((x) => x.kind !== t.kind)
+              void Promise.all(changing.map((x) => updateItem(x.id, (it) => ({ ...it, kind: t.kind })))).then(() =>
+                push('success', `${targets.length} items are now ${t.label.toLowerCase()}s.`)
+              )
+            }
+          }))
+        },
+        {
+          label: 'Theme',
+          items: themeRows(shared((t) => t.themeId ?? null), (theme) => {
+            void Promise.all(targets.map((x) => applyTheme(x.id, theme.id))).then(() =>
+              push('success', `Applied “${theme.name}” to ${targets.length} items.`)
+            )
+          })
+        },
+        {
+          label: 'Export…',
+          onSelect: () =>
+            void window.autosermon['doc:export']('item', targets.map((t) => t.id)).catch((err: unknown) =>
+              push('error', `Could not export them. ${err instanceof Error ? err.message : ''}`.trim())
+            )
+        },
+        ...(opts?.canDelete === false
+          ? []
+          : [
+              { sep: true },
+              { label: `Delete ${targets.length} items from library`, danger: true, onSelect: () => setDeleteTarget(targets) }
+            ])
+      ]
+    },
+    [applyTheme, push, themeRows, updateItem]
   )
 
   /**
@@ -1072,6 +1125,10 @@ export const ServiceScreen: React.FC = () => {
   const selectAt = useStableCallback(onSelect)
   const addMedia = useStableCallback(addMediaSlides)
   const menuForItem = useStableCallback(itemMenuFor)
+  const menuForItems = useStableCallback(itemsMenuFor)
+  const askDeleteItems = useStableCallback((targets: ServiceItem[]) => {
+    if (targets.length) setDeleteTarget(targets)
+  })
   const contentItems = useStableCallback(addContentItems)
 
   /*
@@ -1080,8 +1137,16 @@ export const ServiceScreen: React.FC = () => {
    * re-render with the deck.
    */
   const sidebar = useMemo(
-    () => <LibrarySidebar onAddContent={addContentAt} itemMenuFor={menuForItem} addContentItems={contentItems} />,
-    [addContentAt, menuForItem, contentItems]
+    () => (
+      <LibrarySidebar
+        onAddContent={addContentAt}
+        itemMenuFor={menuForItem}
+        itemsMenuFor={menuForItems}
+        askDelete={askDeleteItems}
+        addContentItems={contentItems}
+      />
+    ),
+    [addContentAt, menuForItem, menuForItems, askDeleteItems, contentItems]
   )
 
   const stage = (
@@ -1309,7 +1374,8 @@ export const ServiceScreen: React.FC = () => {
         confirmLabel="Delete"
         message={deleteMessage}
         onConfirm={() => {
-          if (deleteTarget) void deleteItem(deleteTarget.id)
+          if (deleteTarget?.length === 1) void deleteItem(deleteTarget[0].id)
+          else if (deleteTarget?.length) void deleteItems(deleteTarget.map((t) => t.id))
         }}
         onClose={() => setDeleteTarget(null)}
       />

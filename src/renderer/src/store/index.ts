@@ -631,6 +631,8 @@ export interface AppActions {
   /** Resolves to the item as the library stored it, or undefined when there was no such item. */
   updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<ServiceItem | undefined>
   deleteItem: (id: Id) => Promise<void>
+  /** Several at once, with one reload of the library at the end rather than one each. */
+  deleteItems: (ids: Id[]) => Promise<void>
   duplicateItem: (id: Id) => Promise<void>
   /**
    * Makes an item in the default theme (unless `themeId` is given, null
@@ -1626,6 +1628,24 @@ export const useStore = create<Store>()(
         }
       })
       void get().refreshLibrary()
+    },
+
+    async deleteItems(ids) {
+      const gone = new Set<Id>()
+      try {
+        // One after another: each is its own entry in Recovery, and the library writes them in turn.
+        for (const id of ids) {
+          await api()['library:deleteItem'](id)
+          gone.add(id)
+        }
+      } finally {
+        set((st) => {
+          const items = st.items.filter((i) => !gone.has(i.id))
+          const playlists = st.playlists.map((p) => (p.itemIds.some((x) => gone.has(x)) ? { ...p, itemIds: p.itemIds.filter((x) => !gone.has(x)) } : p))
+          return { items, playlists, activeItemId: st.activeItemId && gone.has(st.activeItemId) ? items[0]?.id ?? null : st.activeItemId }
+        })
+        void get().refreshLibrary()
+      }
     },
 
     async duplicateItem(id) {

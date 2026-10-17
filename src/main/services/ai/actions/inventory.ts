@@ -141,6 +141,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   saveItem: by('update_item', 'update_slide'),
   updateItem: by('update_item', 'update_slide', 'add_slides', 'delete_slides'),
   deleteItem: by('delete_item'),
+  deleteItems: by('delete_item'),
   duplicateItem: by('duplicate_item'),
   createItem: by('create_item'),
   addSlides: by('add_slides', 'add_media_slides', 'duplicate_slide'),

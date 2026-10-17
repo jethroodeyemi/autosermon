@@ -18,7 +18,8 @@ import { SCHEDULE_VERSION } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
-import { folderTree } from '@/lib/folders'
+import { folderTree, indentedName } from '@/lib/folders'
+import { isMac } from '@/lib/chord'
 import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
 import {
   SPLIT_DEFAULT,
@@ -111,11 +112,15 @@ export interface LibrarySidebarProps {
   onAddContent: (e: React.MouseEvent) => void
   /** The design's service-item context menu, built once by the screen. */
   itemMenuFor: (item: ServiceItem, opts?: { canDelete?: boolean }) => MenuItemSpec[]
+  /** The same for several items picked at once: their type, theme, export and delete. */
+  itemsMenuFor: (items: ServiceItem[], opts?: { canDelete?: boolean }) => MenuItemSpec[]
+  /** Asks before deleting these items from the library, as the menu's Delete does. */
+  askDelete: (items: ServiceItem[]) => void
   /** The same entries the "+ Add content" button shows, for blank-space menus. */
   addContentItems: () => MenuItemSpec[]
 }
 
-const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor, addContentItems }) => {
+const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor, itemsMenuFor, askDelete, addContentItems }) => {
   const leftTab = useStore((st) => st.leftTab)
   const setLeftTab = useStore((st) => st.setLeftTab)
   const libraryView = useStore((st) => st.libraryView)
@@ -134,6 +139,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   // The song on the screens, marked apart from the one open: Auto moves the first without the second when the operator is elsewhere.
   const liveItemId = useStore((st) => (st.program.content?.type === 'slide' ? st.program.content.itemId : null))
   const setActiveItem = useStore((st) => st.setActiveItem)
+  const updateItem = useStore((st) => st.updateItem)
   const createPlaylist = useStore((st) => st.createPlaylist)
   const savePlaylist = useStore((st) => st.savePlaylist)
   const deletePlaylist = useStore((st) => st.deletePlaylist)
@@ -159,8 +165,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   }, [menuRequest])
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [dragItem, setDragItem] = useState<Id | null>(null)
+  /** Everything a drag is carrying: the picked rows when the row picked up is one of them, else that row. */
+  const dragGroup = useRef<Id[]>([])
   const [dropRow, setDropRow] = useState<{ id: Id; after: boolean } | null>(null)
   const [libDragActive, setLibDragActive] = useState(false)
+  /** The library rows a drag from a folder is carrying. */
+  const [libDragGroup, setLibDragGroup] = useState<Id[]>([])
+  /** The library folder a dragged item is held over, to be moved into. */
+  const [dropFolder, setDropFolder] = useState<Id | null>(null)
   /** The playlist a library item is being held over, to be dropped into. */
   const [dropPlaylist, setDropPlaylist] = useState<Id | null>(null)
   /** A playlist or folder being moved in the Playlists list, and where it would land. */
@@ -254,6 +266,77 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
    * folder (revealItem). Nearest, so a click on a row that shows moves nothing.
    */
   const shownKey = shown.kind === 'folder' ? shown.folder.id : shown.kind === 'playlist' ? shown.playlist.id : ''
+
+  /*
+   * Several rows picked at once, as the slide grid and ProPresenter's library
+   * do: Shift-click for a range, Ctrl-click (⌘ on a Mac) to add or take one
+   * out. Neither opens anything; a plain click opens the row and picks just
+   * it. A right-click or a drag on a picked row takes all of them.
+   */
+  const [picked, setPicked] = useState<Set<Id>>(() => new Set())
+  const anchor = useRef<Id | null>(null)
+  useEffect(() => {
+    setPicked((cur) => (cur.size ? new Set() : cur))
+    anchor.current = null
+  }, [shownKey])
+  /** The rows of the list below, in order: what a range runs over. */
+  const listIds = useMemo(
+    () => (shown.kind === 'playlist' ? rows.flatMap((r) => (r.kind === 'item' ? [r.item.id] : [])) : folderItems.map((i) => i.id)),
+    [shown.kind, rows, folderItems]
+  )
+  /** The picked items in list order; a row that is not picked stands alone. */
+  const groupFor = (id: Id): Id[] => (picked.has(id) && picked.size > 1 ? listIds.filter((x) => picked.has(x)) : [id])
+  const itemsOf = (ids: Id[]): ServiceItem[] => ids.flatMap((id) => items.find((i) => i.id === id) ?? [])
+
+  const pickRow = (id: Id, e: React.MouseEvent): void => {
+    const toggle = isMac ? e.metaKey : e.ctrlKey
+    if (e.shiftKey) {
+      const from = listIds.indexOf(anchor.current ?? activeItemId ?? id)
+      const to = listIds.indexOf(id)
+      const range = from < 0 || to < 0 ? [id] : listIds.slice(Math.min(from, to), Math.max(from, to) + 1)
+      setPicked((cur) => new Set(toggle ? [...cur, ...range] : range))
+      return
+    }
+    if (toggle) {
+      setPicked((cur) => {
+        // The open row is part of what is picked until something else is.
+        const next = new Set(cur.size ? cur : activeItemId && listIds.includes(activeItemId) ? [activeItemId] : [])
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        return next
+      })
+      anchor.current = id
+      return
+    }
+    setPicked((cur) => (cur.size ? new Set() : cur))
+    anchor.current = id
+    setActiveItem(id)
+  }
+
+  /** Keys on the list: Ctrl+A picks every row, Esc lets them go, Delete takes them out. */
+  const onListKey = (e: React.KeyboardEvent): void => {
+    const mod = isMac ? e.metaKey : e.ctrlKey
+    if (mod && e.key.toLowerCase() === 'a') {
+      e.preventDefault()
+      e.stopPropagation()
+      setPicked(new Set(listIds))
+      return
+    }
+    if (e.key === 'Escape' && picked.size) {
+      e.preventDefault()
+      e.stopPropagation()
+      setPicked(new Set())
+      return
+    }
+    if (e.key === 'Delete' || (mod && e.key === 'Backspace')) {
+      const ids = picked.size ? listIds.filter((x) => picked.has(x)) : activeItemId && listIds.includes(activeItemId) ? [activeItemId] : []
+      if (!ids.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (shown.kind === 'playlist') removeManyFromPlaylist(ids)
+      else askDelete(itemsOf(ids))
+    }
+  }
   useEffect(() => {
     if (!activeItemId) return
     const frame = requestAnimationFrame(() => {
@@ -296,6 +379,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     [persistOrder, playlist]
   )
 
+  /** Several rows out of the running order at once; the items stay in the library. */
+  const removeManyFromPlaylist = (ids: Id[]): void => {
+    if (!playlist) return
+    const gone = new Set(ids)
+    persistOrder(playlist.itemIds.filter((x) => !gone.has(x)))
+    setPicked(new Set())
+  }
+
   /**
    * Files an item into a named playlist, which may not be the open one.
    *
@@ -330,6 +421,51 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     },
     [activePlaylistId, push, savePlaylist, setActiveItem]
   )
+
+  /** Several items into a playlist at once, in the order they are listed; any already in it stay where they are. */
+  const addItemsTo = (target: Playlist, ids: Id[]): void => {
+    const fresh = ids.filter((id) => !target.itemIds.includes(id))
+    if (fresh.length === 0) {
+      push('info', `Already in “${target.name}”.`)
+      return
+    }
+    void savePlaylist({ ...target, itemIds: [...target.itemIds, ...fresh], updatedAt: Date.now() })
+      .then(() => push('success', fresh.length === 1 ? `Added to “${target.name}”.` : `Added ${fresh.length} items to “${target.name}”.`))
+      .catch((err: unknown) => push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim()))
+  }
+
+  /** Files items in another library folder. */
+  const moveItemsTo = (folder: Folder, ids: Id[]): void => {
+    const moving = ids.filter((id) => items.find((i) => i.id === id)?.folderId !== folder.id)
+    if (moving.length === 0) return
+    void Promise.all(moving.map((id) => updateItem(id, (it) => ({ ...it, folderId: folder.id }))))
+      .then(() => push('success', moving.length === 1 ? `Moved to “${folder.name}”.` : `Moved ${moving.length} items to “${folder.name}”.`))
+      .catch((err: unknown) => push('error', `Could not move them. ${err instanceof Error ? err.message : ''}`.trim()))
+    setPicked(new Set())
+  }
+
+  /** "Add to playlist" and "Move to folder" for one row or several. */
+  const addToPlaylistMenu = (ids: Id[]): MenuItemSpec => ({
+    label: 'Add to playlist',
+    items: playlists.length
+      ? playlists.map((p) => {
+          const all = ids.every((id) => p.itemIds.includes(id))
+          return { label: p.name, checked: all, disabled: all, onSelect: () => (ids.length === 1 ? addItemTo(p, ids[0]) : addItemsTo(p, ids)) }
+        })
+      : [{ label: 'No playlists yet', disabled: true }]
+  })
+  const moveToFolderMenu = (ids: Id[]): MenuItemSpec => {
+    const homes = new Set(ids.map((id) => items.find((i) => i.id === id)?.folderId ?? null))
+    return {
+      label: 'Move to folder',
+      items: folders.length
+        ? folderTree(folders).map((row) => {
+            const here = homes.size === 1 && homes.has(row.folder.id)
+            return { label: indentedName(row), checked: here, disabled: here, onSelect: () => moveItemsTo(row.folder, ids) }
+          })
+        : [{ label: 'No folders yet', disabled: true }]
+    }
+  }
 
   const loadIntoSchedule = useCallback(
     async (p: Playlist): Promise<void> => {
@@ -647,6 +783,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const onItemDragStart = (id: Id) => (e: React.DragEvent) => {
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData(ITEM_DRAG, id)
+    dragGroup.current = groupFor(id)
     setDragItem(id)
   }
 
@@ -676,30 +813,32 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     e.stopPropagation()
     const target = dropRow?.id === id ? dropRow : { id, after: false }
     const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
+    const moving = dragItem && dragGroup.current.includes(dragItem) ? dragGroup.current : from ? [from] : []
     endItemDrag()
-    if (!playlist || !from) return
-    const baseIds = playlist.itemIds
-    const anchor = baseIds.indexOf(id)
-    const insertAt = anchor < 0 ? baseIds.length : anchor + (target.after ? 1 : 0)
-    const without = baseIds.filter((x) => x !== from)
-    const shift = baseIds.indexOf(from) < insertAt ? 1 : 0
-    without.splice(Math.max(0, insertAt - shift), 0, from)
+    // Dropped on one of the rows it carries: nowhere new to go.
+    if (!playlist || moving.length === 0 || moving.includes(id)) return
+    const without = playlist.itemIds.filter((x) => !moving.includes(x))
+    const at = without.indexOf(id)
+    without.splice(at < 0 ? without.length : at + (target.after ? 1 : 0), 0, ...moving)
     persistOrder(without)
   }
 
   const onListDrop = (e: React.DragEvent): void => {
     e.preventDefault()
     const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
+    const moving = dragItem && dragGroup.current.includes(dragItem) ? dragGroup.current : from ? [from] : []
     endItemDrag()
-    if (!from || !playlist) return
-    const without = playlist.itemIds.filter((x) => x !== from)
-    without.push(from)
+    if (moving.length === 0 || !playlist) return
+    const without = playlist.itemIds.filter((x) => !moving.includes(x))
+    without.push(...moving)
     persistOrder(without)
   }
 
   const endLibDrag = (): void => {
     setLibDragActive(false)
+    setLibDragGroup([])
     setDropPlaylist(null)
+    setDropFolder(null)
   }
 
   /** A library item held over a playlist row goes into that playlist, at the end. */
@@ -805,12 +944,13 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       if (playlistMoveDrop(e, { kind: 'playlist', id: p.id })) return
       e.preventDefault()
       e.stopPropagation()
-      const id = e.dataTransfer.getData(LIB_DRAG)
+      const ids = e.dataTransfer.getData(LIB_DRAG).split('\n').filter(Boolean)
       endLibDrag()
-      if (!id) return
+      if (ids.length === 0) return
+      if (ids.length > 1) return addItemsTo(p, ids)
       // Not moved to the end: the operator put it where it is.
-      if (p.itemIds.includes(id)) push('info', `Already in “${p.name}”.`)
-      else addItemTo(p, id)
+      if (p.itemIds.includes(ids[0])) push('info', `Already in “${p.name}”.`)
+      else addItemTo(p, ids[0])
     }
   })
 
@@ -981,21 +1121,38 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
               s.libRow,
               it.id === activeItemId && s.navRowOn,
               it.id === liveItemId && s.libRowLive,
-              dragItem === it.id && s.dragging,
+              picked.has(it.id) && s.libRowPicked,
+              (dragItem === it.id || (dragItem !== null && dragGroup.current.includes(it.id))) && s.dragging,
               dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
             )}
             title={it.name}
             data-lib-item={it.id}
+            data-picked={picked.has(it.id) || undefined}
+            aria-selected={picked.has(it.id) || it.id === activeItemId}
             draggable
             onDragStart={onItemDragStart(it.id)}
             onDragOver={onRowDragOver(it.id)}
             onDrop={onRowDrop(it.id)}
             onDragEnd={endItemDrag}
-            onClick={() => setActiveItem(it.id)}
-            onContextMenu={(e) =>
+            onClick={(e) => pickRow(it.id, e)}
+            onContextMenu={(e) => {
+              const group = groupFor(it.id)
+              if (!picked.has(it.id)) setPicked((cur) => (cur.size ? new Set() : cur))
+              if (group.length > 1) {
+                openAt(e, [
+                  { label: `Remove ${group.length} from playlist`, onSelect: () => removeManyFromPlaylist(group) },
+                  { sep: true },
+                  addToPlaylistMenu(group),
+                  moveToFolderMenu(group),
+                  { sep: true },
+                  ...itemsMenuFor(itemsOf(group), { canDelete: false })
+                ])
+                return
+              }
               openAt(e, [
                 // Removes the reference; the item stays in the library.
                 { label: 'Remove from playlist', onSelect: () => removeFromPlaylist(it.id) },
+                moveToFolderMenu([it.id]),
                 { sep: true },
                 /*
                  * No "Delete from library" here. In a running order the
@@ -1006,7 +1163,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                  */
                 ...itemMenuFor(it, { canDelete: false })
               ])
-            }
+            }}
           >
             <span className={s.rowName}>{it.name}</span>
             <span className={s.rowCount}>{it.slides.length}</span>
@@ -1020,34 +1177,38 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       <button
         key={it.id}
         type="button"
-        className={cx(s.libRow, it.id === activeItemId && s.navRowOn, it.id === liveItemId && s.libRowLive)}
+        className={cx(
+          s.libRow,
+          it.id === activeItemId && s.navRowOn,
+          it.id === liveItemId && s.libRowLive,
+          picked.has(it.id) && s.libRowPicked,
+          libDragGroup.includes(it.id) && s.dragging
+        )}
         title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
         data-lib-item={it.id}
+        data-picked={picked.has(it.id) || undefined}
+        aria-selected={picked.has(it.id) || it.id === activeItemId}
         draggable
         onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = 'copy'
-          e.dataTransfer.setData(LIB_DRAG, it.id)
+          const group = groupFor(it.id)
+          // Moved into a folder or copied into a playlist: the picked rows go together.
+          e.dataTransfer.effectAllowed = 'copyMove'
+          e.dataTransfer.setData(LIB_DRAG, group.join('\n'))
+          setLibDragGroup(group)
           setLibDragActive(true)
         }}
         onDragEnd={endLibDrag}
-        onClick={() => setActiveItem(it.id)}
-        onContextMenu={(e) =>
-          openAt(e, [
-            {
-              label: 'Add to playlist',
-              items: playlists.length
-                ? playlists.map((p) => ({
-                    label: p.name,
-                    checked: p.itemIds.includes(it.id),
-                    disabled: p.itemIds.includes(it.id),
-                    onSelect: () => addItemTo(p, it.id)
-                  }))
-                : [{ label: 'No playlists yet', disabled: true }]
-            },
-            { sep: true },
-            ...itemMenuFor(it)
-          ])
-        }
+        onClick={(e) => pickRow(it.id, e)}
+        onContextMenu={(e) => {
+          const group = groupFor(it.id)
+          if (!picked.has(it.id)) setPicked((cur) => (cur.size ? new Set() : cur))
+          openAt(
+            e,
+            group.length > 1
+              ? [addToPlaylistMenu(group), moveToFolderMenu(group), { sep: true }, ...itemsMenuFor(itemsOf(group))]
+              : [addToPlaylistMenu([it.id]), moveToFolderMenu([it.id]), { sep: true }, ...itemMenuFor(it)]
+          )
+        }}
       >
         <span className={s.rowName}>{it.name}</span>
         <span className={s.rowCount}>{itemCount(it.id)}</span>
@@ -1140,11 +1301,31 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                   return (
                     <div
                       key={f.id}
-                      className={cx(s.folderRow, on && s.folderRowOn)}
+                      className={cx(s.folderRow, on && s.folderRowOn, dropFolder === f.id && s.folderRowDrop)}
                       data-folder-depth={depth}
                       data-listed={on || undefined}
+                      data-library-folder={f.id}
                       style={{ marginLeft: depth * 16 }}
                       onContextMenu={(e) => openAt(e, folderMenu(f))}
+                      // Library items dropped here are filed in this folder.
+                      onDragOver={(e) => {
+                        if (!libDragActive) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        if (dropFolder !== f.id) setDropFolder(f.id)
+                      }}
+                      onDragLeave={(e) => {
+                        if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return
+                        setDropFolder((cur) => (cur === f.id ? null : cur))
+                      }}
+                      onDrop={(e) => {
+                        if (!libDragActive) return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const ids = e.dataTransfer.getData(LIB_DRAG).split('\n').filter(Boolean)
+                        endLibDrag()
+                        if (ids.length) moveItemsTo(f, ids)
+                      }}
                     >
                       <button
                         type="button"
@@ -1330,6 +1511,10 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             ) : shown.kind === 'playlist' ? (
               <div
                 className={cx(s.rowList, s.paneScroll)}
+                role="listbox"
+                aria-label="Running order"
+                aria-multiselectable
+                onKeyDown={onListKey}
                 onDragOver={(e) => {
                   if (dragItem) e.preventDefault()
                 }}
@@ -1339,7 +1524,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                 {renderPlaylistRows()}
               </div>
             ) : (
-              <div className={cx(s.rowList, s.paneScroll)} onContextMenu={onBlank(bottomMenu)}>
+              <div
+                className={cx(s.rowList, s.paneScroll)}
+                role="listbox"
+                aria-label="Folder items"
+                aria-multiselectable
+                onKeyDown={onListKey}
+                onContextMenu={onBlank(bottomMenu)}
+              >
                 {renderLibraryRows()}
               </div>
             )}

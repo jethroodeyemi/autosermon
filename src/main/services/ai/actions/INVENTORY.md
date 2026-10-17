@@ -715,7 +715,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (100)
+## Store actions (101)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -746,6 +746,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `saveItem` | `update_item`, `update_slide` | |
 | `updateItem` | `update_item`, `update_slide`, `add_slides`, `delete_slides` | |
 | `deleteItem` | `delete_item` | |
+| `deleteItems` | `delete_item` | |
 | `duplicateItem` | `duplicate_item` | |
 | `createItem` | `create_item` | |
 | `addSlides` | `add_slides`, `add_media_slides`, `duplicate_slide` | |
