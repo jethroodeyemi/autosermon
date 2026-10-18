@@ -7,9 +7,15 @@
  * before anyone trusts it, and re-identifies documents on import so the same
  * file can be imported twice without clobbering existing work.
  */
-import { readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { open, readFile, rename, stat, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
-import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
+import { crc32, createDeflateRaw, createInflateRaw, inflateRaw } from 'node:zlib'
+import { strFromU8 } from 'fflate'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
 import { coerceScroll } from '@shared/props'
 import { coerceDismiss } from '@shared/messages'
@@ -19,6 +25,7 @@ import { isLayerEntrance } from '@shared/entrance'
 import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
+import { PROPRESENTER_ORIGIN } from './media-use'
 import type {
   AutoLiveKind,
   AutoSermonDocKind,
@@ -64,8 +71,12 @@ import type {
 /** Bumped whenever the container or a payload gains a breaking change. */
 export const FORMAT_VERSION = 1
 
-/** Refuse anything larger; a document this big is a mistake or an attack. */
-const MAX_DOC_BYTES = 1_200_000_000
+/**
+ * The manifest and the payload are each parsed as one string, and V8 stops a
+ * string a little past this: a part this big is a mistake or an attack. The
+ * media in a document has no limit; it is never held whole.
+ */
+const MAX_PART_BYTES = 500_000_000
 
 export const DOC_EXTENSIONS: Record<AutoSermonDocKind, string> = {
   service: 'assvc',
@@ -943,13 +954,22 @@ export type DocumentBody =
   | { kind: 'bible'; bible: BibleDocument }
   | { kind: 'backup'; backup: BackupPayload }
 
+/**
+ * A media file in a document, read from it only when asked: a backup's
+ * videos are taken in one at a time, never all held at once.
+ */
 export interface DocumentAsset {
   id: Id
   file: string
   mime: string
-  bytes: Uint8Array
+  /** Bytes once unpacked. */
+  size: number
   /** The asset's own flag; undefined for a document written before it existed. */
   internal?: boolean
+  /** Its bytes, whole: for a file small enough to hold. */
+  read: () => Promise<Uint8Array>
+  /** Writes it to `dest` a piece at a time, however large, and gives the SHA-256 of its bytes in hex. */
+  unpack: (dest: string) => Promise<string>
 }
 
 export interface ReadDocumentResult {
@@ -1055,6 +1075,530 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
   }
 }
 
+/* ----------------------------------------------------------- zip archives */
+
+/*
+ * A document is read and written a file at a time, never whole. A backup can
+ * hold hours of 4K video: reading one into memory to unzip it, as every build
+ * up to 1.0.7 did, refused any past 1.2 GB, and a video of 2 GB or more was
+ * left out of it without a word. Compressing runs on Node's thread pool, not
+ * the main thread. An archive or a file in it past 4 GB takes the Zip64
+ * records every unzipper reads; a smaller one is the plain zip 1.0.7 wrote,
+ * and 1.0.7 opens it.
+ */
+
+const ZIP_LOCAL = 0x04034b50
+const ZIP_CENTRAL = 0x02014b50
+const ZIP_END = 0x06054b50
+const ZIP64_END = 0x06064b50
+const ZIP64_LOCATOR = 0x07064b50
+/** The Zip64 extra field: sizes and offsets too large for the plain fields. */
+const ZIP64_EXTRA = 0x0001
+/** The largest size or offset a plain field holds; in a field, it says the value is in the Zip64 one. */
+const ZIP32_MAX = 0xffffffff
+/** The most entries a plain end record counts. */
+const ZIP16_MAX = 0xffff
+/** Bit 11 of an entry's flags: its name is UTF-8. */
+const ZIP_UTF8 = 0x800
+/** How much of a file is read at a time while it goes into or out of an archive. */
+const ZIP_CHUNK = 1 << 20
+/** A directory past this is not one AutoSermon wrote: under a hundred bytes an entry. */
+const MAX_DIRECTORY_BYTES = 64 * 1024 * 1024
+/** The most a Buffer holds; a file past this is only ever unpacked to disk. */
+const MAX_HELD_BYTES = 2 ** 31 - 1
+
+const inflateRawAsync = promisify(inflateRaw)
+
+/** Thrown for an archive, or a file in it, that cannot be read. */
+class ZipError extends Error {}
+
+/** A file a document was to hold that could not be read; the document is written without it. */
+class UnreadableFile extends Error {}
+
+interface ZipEntry {
+  name: string
+  /** 0 stored, 8 deflated; nothing else is read. */
+  method: number
+  crc: number
+  /** Bytes as they are in the archive. */
+  packed: number
+  /** Bytes once unpacked. */
+  size: number
+  /** Where its local header starts. */
+  header: number
+  encrypted: boolean
+}
+
+/** Exactly `length` bytes from `at`, however many reads the disk takes. */
+const readAt = async (handle: FileHandle, at: number, length: number): Promise<Buffer> => {
+  const out = Buffer.alloc(length)
+  let got = 0
+  while (got < length) {
+    const { bytesRead } = await handle.read(out, got, length - got, at + got)
+    if (bytesRead <= 0) throw new ZipError('The archive ends early.')
+    got += bytesRead
+  }
+  return out
+}
+
+/** Every byte of `data` at `at`, however many writes the disk takes. */
+const writeAt = async (handle: FileHandle, at: number, data: Uint8Array): Promise<void> => {
+  let done = 0
+  while (done < data.length) {
+    const { bytesWritten } = await handle.write(data, done, data.length - done, at + done)
+    if (bytesWritten <= 0) throw new Error('The disk took no more bytes.')
+    done += bytesWritten
+  }
+}
+
+/** A 64-bit size or offset; nothing on a disk is past 2^53. */
+const readU64 = (buf: Buffer, at: number): number => {
+  const value = buf.readBigUInt64LE(at)
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new ZipError('A size in the archive is out of range.')
+  return Number(value)
+}
+
+/** The extra field `id` among an entry's extra fields, or null. */
+const extraField = (extra: Buffer, id: number): Buffer | null => {
+  for (let at = 0; at + 4 <= extra.length; ) {
+    const length = extra.readUInt16LE(at + 2)
+    if (extra.readUInt16LE(at) === id) return extra.subarray(at + 4, Math.min(extra.length, at + 4 + length))
+    at += 4 + length
+  }
+  return null
+}
+
+/** The entries an archive's central directory lists, by name; a later one of the same name wins, as it did in fflate. */
+const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map<string, ZipEntry>> => {
+  // The end record is the last 22 bytes, unless a comment of up to 64 KB follows it.
+  const tailLength = Math.min(fileSize, 22 + ZIP16_MAX)
+  if (tailLength < 22) throw new ZipError('Too short to be an archive.')
+  const tailAt = fileSize - tailLength
+  const tail = await readAt(handle, tailAt, tailLength)
+  let end = -1
+  for (let at = tail.length - 22; at >= 0; at -= 1) {
+    if (tail.readUInt32LE(at) === ZIP_END && at + 22 + tail.readUInt16LE(at + 20) <= tail.length) {
+      end = at
+      break
+    }
+  }
+  if (end < 0) throw new ZipError('The archive has no end record.')
+  let count = tail.readUInt16LE(end + 10)
+  let directorySize = tail.readUInt32LE(end + 12)
+  let directoryAt = tail.readUInt32LE(end + 16)
+  if (count === ZIP16_MAX || directorySize === ZIP32_MAX || directoryAt === ZIP32_MAX) {
+    // Zip64: a locator just before the end record says where the larger end record is.
+    const locatorAt = tailAt + end - 20
+    const locator = locatorAt >= 0 ? await readAt(handle, locatorAt, 20) : null
+    if (locator && locator.readUInt32LE(0) === ZIP64_LOCATOR) {
+      const record = await readAt(handle, readU64(locator, 8), 56)
+      if (record.readUInt32LE(0) !== ZIP64_END) throw new ZipError('The Zip64 end record is missing.')
+      count = readU64(record, 32)
+      directorySize = readU64(record, 40)
+      directoryAt = readU64(record, 48)
+    }
+  }
+  if (directorySize > MAX_DIRECTORY_BYTES || directoryAt + directorySize > fileSize) {
+    throw new ZipError('The archive directory is out of range.')
+  }
+  const directory = await readAt(handle, directoryAt, directorySize)
+  const entries = new Map<string, ZipEntry>()
+  let at = 0
+  for (let i = 0; i < count; i += 1) {
+    if (at + 46 > directory.length || directory.readUInt32LE(at) !== ZIP_CENTRAL) {
+      throw new ZipError('The archive directory is damaged.')
+    }
+    const flags = directory.readUInt16LE(at + 8)
+    let packed = directory.readUInt32LE(at + 20)
+    let size = directory.readUInt32LE(at + 24)
+    const nameLength = directory.readUInt16LE(at + 28)
+    const extraLength = directory.readUInt16LE(at + 30)
+    const commentLength = directory.readUInt16LE(at + 32)
+    let header = directory.readUInt32LE(at + 42)
+    const nameAt = at + 46
+    const extraAt = nameAt + nameLength
+    const next = extraAt + extraLength + commentLength
+    if (next > directory.length) throw new ZipError('The archive directory is damaged.')
+    const nameBytes = directory.subarray(nameAt, extraAt)
+    // Without the UTF-8 flag each byte is one character, which is how fflate read them.
+    const name = flags & ZIP_UTF8 ? nameBytes.toString('utf8') : nameBytes.toString('latin1')
+    // Each value too large for its field is in the Zip64 field instead, in this order.
+    if (size === ZIP32_MAX || packed === ZIP32_MAX || header === ZIP32_MAX) {
+      const wide = extraField(directory.subarray(extraAt, extraAt + extraLength), ZIP64_EXTRA)
+      if (!wide) throw new ZipError('A Zip64 size is missing.')
+      let k = 0
+      const take = (): number => {
+        if (k + 8 > wide.length) throw new ZipError('A Zip64 size is missing.')
+        k += 8
+        return readU64(wide, k - 8)
+      }
+      if (size === ZIP32_MAX) size = take()
+      if (packed === ZIP32_MAX) packed = take()
+      if (header === ZIP32_MAX) header = take()
+    }
+    entries.set(name, {
+      name,
+      method: directory.readUInt16LE(at + 10),
+      crc: directory.readUInt32LE(at + 16),
+      packed,
+      size,
+      header,
+      encrypted: (flags & 1) !== 0
+    })
+    at = next
+  }
+  return entries
+}
+
+/** Where an entry's bytes start, past its local header. */
+const entryStart = async (handle: FileHandle, entry: ZipEntry): Promise<number> => {
+  if (entry.encrypted || (entry.method !== 0 && entry.method !== 8)) {
+    throw new ZipError(`${entry.name} is packed in a way AutoSermon does not read.`)
+  }
+  const local = await readAt(handle, entry.header, 30)
+  if (local.readUInt32LE(0) !== ZIP_LOCAL) throw new ZipError(`The header of ${entry.name} is missing.`)
+  return entry.header + 30 + local.readUInt16LE(26) + local.readUInt16LE(28)
+}
+
+/** One entry whole, its checksum checked; never more than `limit` bytes. */
+const readZipEntry = async (handle: FileHandle, entry: ZipEntry, limit: number): Promise<Buffer> => {
+  if (entry.size > limit || entry.packed > limit) throw new ZipError(`${entry.name} is too large to hold.`)
+  const raw = await readAt(handle, await entryStart(handle, entry), entry.packed)
+  // The size the directory gives caps the inflating: a few bytes that unpack to gigabytes stop there.
+  const data = entry.method === 0 ? raw : await inflateRawAsync(raw, { maxOutputLength: Math.max(1, entry.size) })
+  if (data.length !== entry.size || crc32(data) !== entry.crc) throw new ZipError(`${entry.name} is damaged.`)
+  return data
+}
+
+/** An entry of the archive at `file`, whole. */
+const readZipFile = async (file: string, entry: ZipEntry): Promise<Buffer> => {
+  const handle = await open(file, 'r')
+  try {
+    return await readZipEntry(handle, entry, MAX_HELD_BYTES)
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Writes an entry of the archive at `file` to `dest` a piece at a time, checked, and gives the SHA-256 of its bytes. */
+const unpackZipFile = async (file: string, entry: ZipEntry, dest: string): Promise<string> => {
+  const handle = await open(file, 'r')
+  let start: number
+  try {
+    start = await entryStart(handle, entry)
+  } finally {
+    await handle.close()
+  }
+  const hash = createHash('sha256')
+  let crc = 0
+  let size = 0
+  if (entry.packed === 0) {
+    await writeFile(dest, Buffer.alloc(0))
+  } else {
+    const tap = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        size += chunk.length
+        if (size > entry.size) {
+          done(new ZipError(`${entry.name} is damaged.`))
+          return
+        }
+        crc = crc32(chunk, crc)
+        hash.update(chunk)
+        done(null, chunk)
+      }
+    })
+    const input = createReadStream(file, { start, end: start + entry.packed - 1, highWaterMark: ZIP_CHUNK })
+    if (entry.method === 8) await pipeline(input, createInflateRaw(), tap, createWriteStream(dest))
+    else await pipeline(input, tap, createWriteStream(dest))
+  }
+  if (size !== entry.size || crc !== entry.crc) throw new ZipError(`${entry.name} is damaged.`)
+  return hash.digest('hex')
+}
+
+interface ZipRecord {
+  name: Buffer
+  utf8: boolean
+  method: number
+  crc: number
+  packed: number
+  size: number
+  header: number
+  /** Its local header has the Zip64 field: a file that may pass 4 GB. */
+  wide: boolean
+}
+
+/** A date as the two 16-bit halves a zip header keeps it in, to the even second. */
+const dosStamp = (at: Date): { time: number; date: number } => ({
+  time: ((at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1)) & 0xffff,
+  date: (((Math.max(1980, at.getFullYear()) - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate()) & 0xffff
+})
+
+/**
+ * Writes an archive through a file handle a piece at a time. Each entry's
+ * header is written first and given its sizes and checksum once the entry
+ * is in, so nothing has to be held to be measured first.
+ */
+export class ZipWriter {
+  private at = 0
+  private readonly records: ZipRecord[] = []
+  private readonly stamp = dosStamp(new Date())
+
+  /** `zip64At`: a size, offset or count from here on takes the Zip64 records. Only a test lowers it. */
+  constructor(
+    private readonly handle: FileHandle,
+    private readonly zip64At = ZIP32_MAX
+  ) {}
+
+  /** Bytes in the archive so far. */
+  get bytes(): number {
+    return this.at
+  }
+
+  private async put(data: Uint8Array): Promise<void> {
+    await writeAt(this.handle, this.at, data)
+    this.at += data.length
+  }
+
+  /** Writes an entry's local header, its sizes still to come. */
+  private async begin(name: string, method: number, wide: boolean): Promise<ZipRecord> {
+    const encoded = Buffer.from(name, 'utf8')
+    const record: ZipRecord = {
+      name: encoded,
+      utf8: encoded.length !== name.length,
+      method,
+      crc: 0,
+      packed: 0,
+      size: 0,
+      header: this.at,
+      wide
+    }
+    const head = Buffer.alloc(30 + encoded.length + (wide ? 20 : 0))
+    head.writeUInt32LE(ZIP_LOCAL, 0)
+    head.writeUInt16LE(wide ? 45 : 20, 4)
+    head.writeUInt16LE(record.utf8 ? ZIP_UTF8 : 0, 6)
+    head.writeUInt16LE(method, 8)
+    head.writeUInt16LE(this.stamp.time, 10)
+    head.writeUInt16LE(this.stamp.date, 12)
+    head.writeUInt16LE(encoded.length, 26)
+    head.writeUInt16LE(wide ? 20 : 0, 28)
+    encoded.copy(head, 30)
+    if (wide) {
+      head.writeUInt16LE(ZIP64_EXTRA, 30 + encoded.length)
+      head.writeUInt16LE(16, 32 + encoded.length)
+    }
+    await this.put(head)
+    return record
+  }
+
+  /** Gives the entry's header its checksum and sizes, and lists it for the directory. */
+  private async end(record: ZipRecord): Promise<void> {
+    if (!record.wide && (record.size >= ZIP32_MAX || record.packed >= ZIP32_MAX)) {
+      throw new Error(`${record.name.toString('utf8')} is too large for the archive.`)
+    }
+    const fields = Buffer.alloc(12)
+    fields.writeUInt32LE(record.crc, 0)
+    fields.writeUInt32LE(record.wide ? ZIP32_MAX : record.packed, 4)
+    fields.writeUInt32LE(record.wide ? ZIP32_MAX : record.size, 8)
+    await writeAt(this.handle, record.header + 14, fields)
+    if (record.wide) {
+      const sizes = Buffer.alloc(16)
+      sizes.writeBigUInt64LE(BigInt(record.size), 0)
+      sizes.writeBigUInt64LE(BigInt(record.packed), 8)
+      await writeAt(this.handle, record.header + 34 + record.name.length, sizes)
+    }
+    this.records.push(record)
+  }
+
+  /** Adds bytes as they are. */
+  async addBytes(name: string, data: Uint8Array): Promise<void> {
+    const record = await this.begin(name, 0, data.length >= this.zip64At)
+    record.crc = crc32(data)
+    record.size = data.length
+    record.packed = data.length
+    await this.put(data)
+    await this.end(record)
+  }
+
+  /**
+   * Adds `size` bytes of a file on disk as they are (media is compressed
+   * already), a piece at a time. A file that cannot be read whole throws
+   * UnreadableFile and leaves nothing of itself: what follows overwrites it.
+   */
+  async addFile(name: string, path: string, size: number): Promise<void> {
+    const record = await this.begin(name, 0, size >= this.zip64At)
+    if (size > 0) {
+      const input = createReadStream(path, { start: 0, end: size - 1, highWaterMark: ZIP_CHUNK })
+      const pieces = input[Symbol.asyncIterator]() as AsyncIterator<Buffer>
+      try {
+        for (;;) {
+          let next: IteratorResult<Buffer>
+          try {
+            next = await pieces.next()
+          } catch (err) {
+            this.at = record.header
+            throw new UnreadableFile((err as Error).message)
+          }
+          if (next.done) break
+          record.crc = crc32(next.value, record.crc)
+          record.size += next.value.length
+          await this.put(next.value)
+        }
+      } finally {
+        input.destroy()
+      }
+    }
+    if (record.size !== size) {
+      this.at = record.header
+      throw new UnreadableFile('The file changed while it was read.')
+    }
+    record.packed = record.size
+    await this.end(record)
+  }
+
+  /** Adds pieces deflated on the thread pool, as they come. */
+  async addDeflated(name: string, pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>): Promise<void> {
+    const record = await this.begin(name, 8, 0 >= this.zip64At)
+    const measure = async function* (source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+      for await (const piece of source) {
+        record.crc = crc32(piece, record.crc)
+        record.size += piece.length
+        yield piece
+      }
+    }
+    const write = async (packed: AsyncIterable<Buffer>): Promise<void> => {
+      for await (const piece of packed) {
+        record.packed += piece.length
+        await this.put(piece)
+      }
+    }
+    await pipeline(pieces, measure, createDeflateRaw({ level: 6, chunkSize: 64 * 1024 }), write)
+    await this.end(record)
+  }
+
+  /** Writes the directory and the end records, and cuts off anything after them. */
+  async finish(): Promise<void> {
+    const directoryAt = this.at
+    const parts: Buffer[] = []
+    for (const record of this.records) {
+      const size = record.size >= this.zip64At
+      const packed = record.packed >= this.zip64At
+      const header = record.header >= this.zip64At
+      const wideLength = (size ? 8 : 0) + (packed ? 8 : 0) + (header ? 8 : 0)
+      const extraLength = wideLength > 0 ? 4 + wideLength : 0
+      const entry = Buffer.alloc(46 + record.name.length + extraLength)
+      const version = wideLength > 0 || record.wide ? 45 : 20
+      entry.writeUInt32LE(ZIP_CENTRAL, 0)
+      entry.writeUInt16LE(version, 4)
+      entry.writeUInt16LE(version, 6)
+      entry.writeUInt16LE(record.utf8 ? ZIP_UTF8 : 0, 8)
+      entry.writeUInt16LE(record.method, 10)
+      entry.writeUInt16LE(this.stamp.time, 12)
+      entry.writeUInt16LE(this.stamp.date, 14)
+      entry.writeUInt32LE(record.crc, 16)
+      entry.writeUInt32LE(packed ? ZIP32_MAX : record.packed, 20)
+      entry.writeUInt32LE(size ? ZIP32_MAX : record.size, 24)
+      entry.writeUInt16LE(record.name.length, 28)
+      entry.writeUInt16LE(extraLength, 30)
+      entry.writeUInt32LE(header ? ZIP32_MAX : record.header, 42)
+      record.name.copy(entry, 46)
+      if (wideLength > 0) {
+        let at = 46 + record.name.length
+        entry.writeUInt16LE(ZIP64_EXTRA, at)
+        entry.writeUInt16LE(wideLength, at + 2)
+        at += 4
+        for (const [wide, value] of [[size, record.size], [packed, record.packed], [header, record.header]] as const) {
+          if (!wide) continue
+          entry.writeBigUInt64LE(BigInt(value), at)
+          at += 8
+        }
+      }
+      parts.push(entry)
+    }
+    await this.put(Buffer.concat(parts))
+    const directorySize = this.at - directoryAt
+    const count = this.records.length
+    const many = count >= Math.min(ZIP16_MAX, this.zip64At)
+    const far = directoryAt >= this.zip64At
+    const long = directorySize >= this.zip64At
+    if (many || far || long) {
+      const record = Buffer.alloc(56 + 20)
+      record.writeUInt32LE(ZIP64_END, 0)
+      record.writeBigUInt64LE(44n, 4)
+      record.writeUInt16LE(45, 12)
+      record.writeUInt16LE(45, 14)
+      record.writeBigUInt64LE(BigInt(count), 24)
+      record.writeBigUInt64LE(BigInt(count), 32)
+      record.writeBigUInt64LE(BigInt(directorySize), 40)
+      record.writeBigUInt64LE(BigInt(directoryAt), 48)
+      record.writeUInt32LE(ZIP64_LOCATOR, 56)
+      record.writeBigUInt64LE(BigInt(this.at), 64)
+      record.writeUInt32LE(1, 72)
+      await this.put(record)
+    }
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(ZIP_END, 0)
+    end.writeUInt16LE(many ? ZIP16_MAX : count, 8)
+    end.writeUInt16LE(many ? ZIP16_MAX : count, 10)
+    end.writeUInt32LE(long ? ZIP32_MAX : directorySize, 12)
+    end.writeUInt32LE(far ? ZIP32_MAX : directoryAt, 16)
+    await this.put(end)
+    // A file that could not be read was written over; anything of it past the end goes.
+    await this.handle.truncate(this.at)
+  }
+}
+
+/**
+ * `value` as JSON text in pieces, each array at its top level an element at
+ * a time, so a backup's 30 MB of items is never one string.
+ *
+ * The arrays are copied when this is called, not as they are reached: they
+ * are the library's own, and an item deleted or duplicated between two
+ * pieces shifted the rest, dropping one from the file or writing one twice.
+ */
+function jsonPieces(value: unknown): Generator<string> {
+  if (!isRecord(value) || typeof value.toJSON === 'function') {
+    const whole = JSON.stringify(value) ?? 'null'
+    return (function* () {
+      yield whole
+    })()
+  }
+  const entries = Object.entries(value).map(([key, entry]) => [key, Array.isArray(entry) ? entry.slice() : entry] as const)
+  return (function* () {
+    yield '{'
+    let first = true
+    for (const [key, entry] of entries) {
+      // What JSON.stringify leaves out of an object.
+      if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') continue
+      const head = `${first ? '' : ','}${JSON.stringify(key)}:`
+      first = false
+      if (!Array.isArray(entry)) {
+        yield `${head}${JSON.stringify(entry)}`
+        continue
+      }
+      yield `${head}[`
+      for (let i = 0; i < entry.length; i += 1) yield `${i > 0 ? ',' : ''}${JSON.stringify(entry[i]) ?? 'null'}`
+      yield ']'
+    }
+    yield '}'
+  })()
+}
+
+/** JSON in UTF-8 about a megabyte at a time, letting the main thread go between; its arrays as they are now. */
+function jsonBytes(value: unknown): AsyncGenerator<Buffer> {
+  const pieces = jsonPieces(value)
+  return (async function* () {
+    let text = ''
+    for (const piece of pieces) {
+      text += piece
+      if (text.length < WRITE_SLICE_CHARS) continue
+      yield Buffer.from(text, 'utf8')
+      text = ''
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    if (text) yield Buffer.from(text, 'utf8')
+  })()
+}
+
 /* ------------------------------------------------------------- read/write */
 
 /** Said of any document whose parts are missing or unreadable. */
@@ -1115,88 +1659,303 @@ const validateManifest = (raw: unknown): DocumentManifest => {
  * is safe to show the operator.
  */
 export const readDocument = async (file: string): Promise<ReadDocumentResult> => {
-  let bytes: Uint8Array
+  let handle: FileHandle
+  let fileSize: number
   try {
     const info = await stat(file)
     if (!info.isFile()) throw new DocumentError('That path is not a file.')
-    if (info.size > MAX_DOC_BYTES) {
-      throw new DocumentError('That document is too large to open.')
-    }
-    bytes = await readFile(file)
+    fileSize = info.size
+    handle = await open(file, 'r')
   } catch (err) {
     if (err instanceof DocumentError) throw err
     throw new DocumentError(`Could not read ${basename(file)}: ${(err as Error).message}`)
   }
 
-  let entries: Record<string, Uint8Array>
+  let entries: Map<string, ZipEntry>
+  let manifest: DocumentManifest
+  let body: DocumentBody
   try {
-    entries = unzipSync(bytes)
-  } catch {
-    throw new DocumentError(
-      `${basename(file)} is not a readable AutoSermon document.`
-    )
+    try {
+      entries = await readZipEntries(handle, fileSize)
+    } catch {
+      throw new DocumentError(`${basename(file)} is not a readable AutoSermon document.`)
+    }
+
+    const manifestEntry = entries.get('manifest.json')
+    if (!manifestEntry) throw new DocumentError('This is not an AutoSermon document.')
+    manifest = validateManifest(decodeJson(await readPart(handle, manifestEntry)))
+
+    const payloadEntry = entries.get('payload.json')
+    if (!payloadEntry) throw new DocumentError(DAMAGED)
+    body = parsePayload(manifest.kind, decodeJson(await readPart(handle, payloadEntry)))
+  } finally {
+    await handle.close().catch(() => undefined)
   }
 
-  const manifestBytes = entries['manifest.json']
-  if (!manifestBytes) throw new DocumentError('This is not an AutoSermon document.')
-  const manifest = validateManifest(decodeJson(manifestBytes))
-
-  const payloadBytes = entries['payload.json']
-  if (!payloadBytes) throw new DocumentError(DAMAGED)
-  const body = parsePayload(manifest.kind, decodeJson(payloadBytes))
+  // Each file is read from the document only when it is taken in.
+  const lazy = (entry: ZipEntry): Pick<DocumentAsset, 'size' | 'read' | 'unpack'> => ({
+    size: entry.size,
+    read: () => readZipFile(file, entry),
+    unpack: (dest) => unpackZipFile(file, entry, dest)
+  })
 
   // Only ever trust the manifest for asset names, and only names — never paths.
   const assets: DocumentAsset[] = []
   const seen = new Set<string>()
   for (const entry of manifest.assets) {
-    const data = entries[`assets/${entry.file}`]
+    const data = entries.get(`assets/${entry.file}`)
     if (!data || seen.has(entry.id)) continue
     seen.add(entry.id)
     assets.push({
       id: entry.id,
       file: entry.file,
       mime: entry.mime,
-      bytes: data,
+      ...lazy(data),
       ...(typeof entry.internal === 'boolean' ? { internal: entry.internal } : {})
     })
   }
   if (assets.length === 0) {
-    for (const [name, data] of Object.entries(entries)) {
+    for (const [name, data] of entries) {
       if (!name.startsWith('assets/') || name.endsWith('/')) continue
       const short = basename(name)
       if (!short || short.startsWith('.')) continue
       const id = short.replace(/\.[^.]+$/, '')
       if (!id || seen.has(id)) continue
       seen.add(id)
-      assets.push({ id, file: short, mime: 'application/octet-stream', bytes: data })
+      assets.push({ id, file: short, mime: 'application/octet-stream', ...lazy(data) })
     }
   }
 
   return { manifest, body, assets }
 }
 
-/** Resolves a media library id to the bytes bundled into `assets/`. */
+/** The manifest or the payload, whole. */
+const readPart = async (handle: FileHandle, entry: ZipEntry): Promise<Uint8Array> => {
+  if (entry.size > MAX_PART_BYTES) throw new DocumentError('That document is too large to open.')
+  try {
+    return await readZipEntry(handle, entry, MAX_PART_BYTES)
+  } catch {
+    throw new DocumentError(DAMAGED)
+  }
+}
+
+/** Resolves a media library id to the file bundled into `assets/`; null for an id it does not know. */
 export interface AssetBundleSource {
-  read: (id: Id) => Promise<{ file: string; mime: string; bytes: Uint8Array; internal?: boolean } | null>
+  /** Where the file is on disk: it goes in a piece at a time, however large. */
+  locate?: (id: Id) => { file: string; mime: string; path: string; name?: string; internal?: boolean } | null
+  /** Its bytes, for a source that has no file on disk. */
+  read?: (id: Id) => Promise<{ file: string; mime: string; bytes: Uint8Array; internal?: boolean } | null>
 }
 
 export interface WriteDocumentResult {
   path: string
   assets: number
   bytes: number
+  /** Names of the files the source knows that could not be read, so are not in the document. */
+  missing: string[]
 }
 
-const writeFileAtomic = async (file: string, data: Uint8Array): Promise<void> => {
-  const tmp = `${file}.tmp`
-  await writeFile(tmp, data)
-  await rename(tmp, file)
+/** How often, and how long apart, a rename over a file Windows has open is tried again. */
+const RENAME_TRIES = 5
+const RENAME_BACKOFF_MS = 60
+
+/**
+ * Rename, trying again while Windows refuses.
+ *
+ * An antivirus scanner or the search indexer can briefly hold a file that
+ * was just written, and a rename over it fails with EPERM or EBUSY until it
+ * lets go; failing the save there would report a full disk that is not full.
+ */
+const renameOver = async (from: string, to: string): Promise<void> => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(from, to)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (attempt >= RENAME_TRIES || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err
+      await new Promise((resolve) => setTimeout(resolve, RENAME_BACKOFF_MS * attempt))
+    }
+  }
 }
 
 /** Write JSON through a temp file so a crash mid-write cannot corrupt it. */
 export const writeJsonAtomic = async (file: string, value: unknown): Promise<void> => {
   const tmp = `${file}.tmp`
   await writeFile(tmp, JSON.stringify(value), 'utf8')
-  await rename(tmp, file)
+  await renameOver(tmp, file)
+}
+
+/** About how much JSON is built between writes, so a big collection never holds the main thread for long. */
+const WRITE_SLICE_CHARS = 1 << 20
+
+/** Every byte of `text`, however many writes the disk takes. */
+const writeAll = async (handle: FileHandle, text: string): Promise<void> => {
+  const bytes = Buffer.from(text, 'utf8')
+  let at = 0
+  while (at < bytes.length) {
+    const { bytesWritten } = await handle.write(bytes, at, bytes.length - at)
+    if (bytesWritten <= 0) throw new Error('The disk took no more bytes.')
+    at += bytesWritten
+  }
+}
+
+/**
+ * Write `{ ...head, records: [...] }` atomically, a slice at a time.
+ *
+ * The same file writeJsonAtomic writes, read back the same way, but the JSON
+ * is built about a megabyte at a time with a write between, so a 30 MB items
+ * file never holds the main thread (a click, a slide going live) for the
+ * 150 ms one JSON.stringify of it takes. It reaches the disk before it takes
+ * the old file's place, so a power cut leaves one or the other whole.
+ */
+export const writeRecordsAtomic = async (file: string, head: Record<string, unknown>, records: readonly unknown[]): Promise<void> => {
+  const tmp = `${file}.tmp`
+  const handle = await open(tmp, 'w')
+  try {
+    const top = JSON.stringify(head)
+    let chunk = `${top.slice(0, -1)}${top.length > 2 ? ',' : ''}"records":[`
+    for (let i = 0; i < records.length; i += 1) {
+      chunk += `${i > 0 ? ',' : ''}${JSON.stringify(records[i]) ?? 'null'}`
+      if (chunk.length < WRITE_SLICE_CHARS) continue
+      await writeAll(handle, chunk)
+      chunk = ''
+    }
+    await writeAll(handle, `${chunk}]}`)
+    await handle.datasync()
+  } finally {
+    await handle.close()
+  }
+  await renameOver(tmp, file)
+}
+
+/* ------------------------------------------------------------ journals */
+
+/**
+ * A write-ahead journal beside a JSON file: one header line naming the
+ * `savedAt` of the file it follows, then one JSON line per save.
+ *
+ * A save appends a line of what changed rather than rewriting the file, and
+ * the file is rewritten whole now and then (compacted), taking the journal
+ * in. The header ties the lines to the one version of the file they follow:
+ * after a rewrite by anything else (an older AutoSermon knows nothing of the
+ * journal) they no longer apply, and are not replayed over it.
+ */
+export const JOURNAL_FORMAT = 1
+
+export interface JournalRead {
+  /** The `savedAt` of the file the lines follow; null when the header could not be read. */
+  base: number | null
+  /** Each line after the header that read whole, in order. */
+  entries: Record<string, unknown>[]
+  bytes: number
+  /** False when a line was cut off or damaged: the next save must not follow it on the same file. */
+  whole: boolean
+}
+
+/** Read a journal; null when there is none. */
+export const readJournal = async (file: string): Promise<JournalRead | null> => {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    return { base: null, entries: [], bytes: 0, whole: false }
+  }
+  const lines = text.split('\n')
+  // A save cut off mid-line leaves no newline after it, and is dropped.
+  let whole = true
+  if (lines.pop()) whole = false
+  const parse = (line: string): Record<string, unknown> | null => {
+    try {
+      const value = JSON.parse(line) as unknown
+      return isRecord(value) ? value : null
+    } catch {
+      return null
+    }
+  }
+  const header = lines.length > 0 ? parse(lines[0]) : null
+  const base = header && header.journal === JOURNAL_FORMAT && typeof header.base === 'number' ? header.base : null
+  const entries: Record<string, unknown>[] = []
+  // A damaged line is skipped, not the ones after it: each line is whole in itself.
+  for (const line of lines.slice(1)) {
+    if (!line) continue
+    const entry = parse(line)
+    if (entry) entries.push(entry)
+    else whole = false
+  }
+  return { base, entries, bytes: Buffer.byteLength(text, 'utf8'), whole }
+}
+
+/**
+ * Appends lines to a journal, each on the disk before the save is done.
+ *
+ * The file is kept open between saves: opening and closing it each time had
+ * a virus scanner read it again on every close.
+ */
+export class JournalWriter {
+  private handle: FileHandle | null = null
+  /** The base of the journal open for appending, or null when the next line starts a new one. */
+  private base: number | null = null
+  /** Bytes in the journal on disk, as far as this writer knows. */
+  bytes = 0
+  /** Lines after the header: saves the file it follows does not have yet. */
+  entries = 0
+
+  constructor(private readonly file: string) {}
+
+  /** Carry on a journal read whole at launch, rather than starting another over it. */
+  adopt(base: number, read: JournalRead): void {
+    this.base = base
+    this.bytes = read.bytes
+    this.entries = read.entries.length
+  }
+
+  /** Append one line following the file saved at `base`, starting the journal over if it followed another. */
+  async append(base: number, entry: unknown): Promise<void> {
+    let text = `${JSON.stringify(entry)}\n`
+    if (this.base !== base) {
+      await this.close()
+      // 'w': whatever was there followed another version of the file, and has been taken in or set aside.
+      this.handle = await open(this.file, 'w')
+      this.base = base
+      this.bytes = 0
+      this.entries = 0
+      text = `${JSON.stringify({ journal: JOURNAL_FORMAT, base })}\n${text}`
+    } else if (!this.handle) {
+      this.handle = await open(this.file, 'a')
+    }
+    try {
+      await writeAll(this.handle, text)
+      await this.handle.datasync()
+    } catch (err) {
+      // Part of a line may be on the disk: never write after it.
+      this.base = null
+      await this.close()
+      throw err
+    }
+    this.bytes += Buffer.byteLength(text, 'utf8')
+    this.entries += 1
+  }
+
+  async close(): Promise<void> {
+    const handle = this.handle
+    this.handle = null
+    if (handle) await handle.close().catch(() => undefined)
+  }
+
+  /** The file has taken the journal in: remove it, so nothing replays it. */
+  async clear(): Promise<void> {
+    await this.close()
+    this.base = null
+    this.bytes = 0
+    this.entries = 0
+    try {
+      await unlink(this.file)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+  }
 }
 
 export type ReadJsonResult =
@@ -1222,6 +1981,11 @@ export const readJsonFile = async (file: string): Promise<ReadJsonResult> => {
 /**
  * Write a document. Referenced media is pulled through `source` and stored
  * uncompressed (it is already compressed) next to the JSON payload.
+ *
+ * It is written a file at a time beside the target and takes its place once
+ * it is on the disk, so a crash part-way leaves the file that was there.
+ * A file the source knows but cannot read is left out and named in
+ * `missing`, never dropped without a word.
  */
 export const writeDocument = async (
   file: string,
@@ -1240,38 +2004,55 @@ export const writeDocument = async (
     assets: []
   }
   if (meta.author) manifest.author = meta.author
+  const missing: string[] = []
 
-  const files: Zippable = {}
-  if (source) {
-    for (const id of new Set(assetIds)) {
-      if (!id) continue
-      const found = await source.read(id)
-      if (!found) continue
-      const name = basename(found.file.replace(/\\/g, '/')) || `${id}.bin`
-      files[`assets/${name}`] = [found.bytes, { level: 0 }]
-      // Written either way, so a reader can tell "ordinary media" from "a document too old to say".
-      manifest.assets.push({
-        id,
-        file: name,
-        mime: found.mime,
-        size: found.bytes.byteLength,
-        internal: found.internal === true
-      })
-    }
-  }
-
-  files['manifest.json'] = [strToU8(JSON.stringify(manifest, null, 2)), { level: 6 }]
-  files['payload.json'] = [strToU8(JSON.stringify(payload)), { level: 6 }]
-
-  let zipped: Uint8Array
+  const tmp = `${file}.tmp`
+  const handle = await open(tmp, 'w')
+  let bytes: number
   try {
-    zipped = zipSync(files, { level: 6 })
+    const zip = new ZipWriter(handle)
+    for (const id of source ? new Set(assetIds) : []) {
+      if (!id || !source) continue
+      // Written either way, so a reader can tell "ordinary media" from "a document too old to say".
+      const listed = (found: { file: string; mime: string; internal?: boolean }, size: number): void => {
+        manifest.assets.push({ id, file: nameOf(found.file, id), mime: found.mime, size, internal: found.internal === true })
+      }
+      const located = source.locate?.(id)
+      if (located) {
+        const info = await stat(located.path).catch(() => null)
+        try {
+          if (!info?.isFile()) throw new UnreadableFile('The file is not there.')
+          await zip.addFile(`assets/${nameOf(located.file, id)}`, located.path, info.size)
+          listed(located, info.size)
+        } catch (err) {
+          // A disk that will not take the document fails it; a file that cannot be read is named.
+          if (!(err instanceof UnreadableFile)) throw err
+          missing.push(located.name || located.file)
+        }
+        continue
+      }
+      const found = (await source.read?.(id)) ?? null
+      if (!found) continue
+      await zip.addBytes(`assets/${nameOf(found.file, id)}`, found.bytes)
+      listed(found, found.bytes.byteLength)
+    }
+    await zip.addDeflated('manifest.json', [Buffer.from(JSON.stringify(manifest, null, 2), 'utf8')])
+    await zip.addDeflated('payload.json', jsonBytes(payload))
+    await zip.finish()
+    await handle.datasync()
+    bytes = zip.bytes
   } catch (err) {
-    throw new DocumentError(`Could not build the document: ${(err as Error).message}`)
+    await handle.close().catch(() => undefined)
+    await unlink(tmp).catch(() => undefined)
+    throw err
   }
-  await writeFileAtomic(file, zipped)
-  return { path: file, assets: manifest.assets.length, bytes: zipped.byteLength }
+  await handle.close()
+  await renameOver(tmp, file)
+  return { path: file, assets: manifest.assets.length, bytes, missing }
 }
+
+/** The name a media file has in `assets/`: its own, never a path. */
+const nameOf = (file: string, id: Id): string => basename(file.replace(/\\/g, '/')) || `${id}.bin`
 
 /* -------------------------------------------------------------- re-idding */
 
@@ -1320,6 +2101,22 @@ export interface ImportContext {
   isBuiltIn: (id: Id) => boolean
   /** The destination media library already holds this asset id. */
   hasAsset: (id: Id) => boolean
+  /**
+   * The destination has a folder, or an item, of this id: a reference to one
+   * that did not come with the file keeps pointing at it. Left out for the
+   * app's own documents, whose folders and items travel with them or not at all.
+   */
+  hasFolder?: (id: Id) => boolean
+  hasItem?: (id: Id) => boolean
+  /** The same, for a timer session a slide links to. */
+  hasSession?: (id: Id) => boolean
+  /**
+   * The destination has an item synced from this ProPresenter presentation
+   * (the key of an origin tag). An item coming in keeps its tag only when it
+   * has not: the sync then takes it over rather than making another copy.
+   * Left out, every origin tag goes.
+   */
+  hasOrigin?: (key: string) => boolean
 }
 
 const remapBackgroundAsset = (bg: Background, ctx: ImportContext): void => {
@@ -1343,7 +2140,7 @@ const remapSlideRefs = (slide: Slide, ctx: ImportContext): void => {
     }
   }
   if (slide.timerSessionId) {
-    slide.timerSessionId = ctx.remap.lookup(slide.timerSessionId)
+    slide.timerSessionId = ctx.remap.resolve(slide.timerSessionId, ctx.hasSession)
   }
   /*
    * A media action follows its picture to whatever id it has here, and goes
@@ -1365,11 +2162,39 @@ const remapSlideRefs = (slide: Slide, ctx: ImportContext): void => {
   }
 }
 
+/**
+ * A copy of a synced ProPresenter item is the church's own, not the sync's:
+ * with the origin tag kept, the next sync took the copy for the presentation,
+ * put it back as ProPresenter has it, and left the original behind for good.
+ */
+export const withoutOrigin = (tags: string[]): string[] => tags.filter((tag) => !tag.startsWith(PROPRESENTER_ORIGIN))
+
+/** The presentation an origin tag names: what is before the revision after its last colon. */
+const originKey = (tag: string): string => {
+  const rest = tag.slice(PROPRESENTER_ORIGIN.length)
+  const at = rest.lastIndexOf(':')
+  return at > 0 ? rest.slice(0, at) : rest
+}
+
+/** The presentations these items were synced from, for `ImportContext.hasOrigin`. */
+export const originKeys = (items: readonly ServiceItem[]): Set<string> => {
+  const keys = new Set<string>()
+  for (const item of items) {
+    for (const tag of item.tags) if (tag.startsWith(PROPRESENTER_ORIGIN)) keys.add(originKey(tag))
+  }
+  return keys
+}
+
 /** Assign fresh ids to items, slides and layers, then fix every reference. */
 export const reidItems = (items: ServiceItem[], ctx: ImportContext): ServiceItem[] => {
   const clones = items.map((item) => structuredClone(item))
+  const { hasOrigin } = ctx
   for (const item of clones) {
     item.id = ctx.remap.assign(item.id)
+    // A song this library already syncs is a copy here; one it has not, as on a new computer, stays the sync's.
+    item.tags = hasOrigin
+      ? item.tags.filter((tag) => !tag.startsWith(PROPRESENTER_ORIGIN) || !hasOrigin(originKey(tag)))
+      : withoutOrigin(item.tags)
     for (const slide of item.slides) {
       slide.id = ctx.remap.assign(slide.id)
       for (const layer of slide.layers) layer.id = ctx.remap.assign(layer.id)
@@ -1386,7 +2211,7 @@ export const relinkItems = (items: ServiceItem[], ctx: ImportContext): void => {
         .map((id) => ctx.remap.lookup(id))
         .filter((id): id is Id => id !== null)
     }
-    item.folderId = ctx.remap.lookup(item.folderId)
+    item.folderId = ctx.remap.resolve(item.folderId, ctx.hasFolder)
     for (const slide of item.slides) remapSlideRefs(slide, ctx)
   }
 }
@@ -1437,7 +2262,7 @@ export const reidSchedule = (schedule: Schedule, ctx: ImportContext): Schedule =
   next.id = ctx.remap.assign(next.id)
   for (const session of next.sessions) {
     session.id = ctx.remap.assign(session.id)
-    session.triggerItemId = ctx.remap.lookup(session.triggerItemId)
+    session.triggerItemId = ctx.remap.resolve(session.triggerItemId, ctx.hasItem)
     if (!session.triggerItemId) session.triggerSlideIndex = null
     session.triggered = false
   }

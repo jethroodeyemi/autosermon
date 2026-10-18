@@ -1,6 +1,7 @@
 /**
- * Posters for the media bin's videos, and thumbnails for the pictures that had
- * none: what a tile is drawn from instead of the file itself.
+ * Posters for the media bin's videos, and thumbnails for its pictures (all but
+ * the small ones, made at import): what a tile is drawn from instead of the
+ * file itself.
  *
  * Every video tile used to be a `<video preload="metadata">`, which is a
  * decoder each, and a picture with no thumbnail loaded its full-size original
@@ -57,16 +58,34 @@ export function posterTime(duration: number): number {
 /** The title the hidden page sets when it is done; everything after it is the answer. */
 export const GRAB_TITLE = 'autosermon-frame:'
 
-export type GrabAnswer = { ready: true; duration?: number } | { ready: false; reason: 'error' | 'timeout' }
+/** Where on the page the picture was drawn, in the page's pixels. */
+export interface GrabArea {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
-/** What the page said: ready (with a video's length, when it had one), or why not. */
+export type GrabAnswer = { ready: true; duration?: number; area?: GrabArea } | { ready: false; reason: 'error' | 'timeout' }
+
+/**
+ * What the page said: ready (with a video's length, when it had one, and
+ * where a picture was drawn, when the page knew), or why not.
+ */
 export const readGrabTitle = (title: string): GrabAnswer => {
   if (!title.startsWith(GRAB_TITLE)) return { ready: false, reason: 'timeout' }
   const said = title.slice(GRAB_TITLE.length)
   if (said === 'error') return { ready: false, reason: 'error' }
   if (!said.startsWith('ready')) return { ready: false, reason: 'timeout' }
-  const length = Number(said.slice('ready:'.length))
-  return Number.isFinite(length) && length > 0 ? { ready: true, duration: length } : { ready: true }
+  const [length, where = ''] = said.slice('ready:'.length).split(';')
+  const out: GrabAnswer = { ready: true }
+  const seconds = Number(length)
+  if (length && Number.isFinite(seconds) && seconds > 0) out.duration = seconds
+  const [x, y, width, height] = where.split(',').map(Number)
+  if ([x, y, width, height].every(Number.isFinite) && x >= 0 && y >= 0 && width > 0 && height > 0) {
+    out.area = { x, y, width, height }
+  }
+  return out
 }
 
 /** A URL as a script literal that cannot close the script it is in. */
@@ -77,6 +96,16 @@ const PAGE_STYLE =
   '#m{width:100%;height:100%;object-fit:contain;display:block;background:#000}</style>'
 
 /**
+ * The pages' rule for where a frame of w by h landed, fitted inside the
+ * element's W by H: ";x,y,w,h" in the page's pixels, or nothing when a size
+ * is not known.
+ */
+const PAGE_AREA =
+  'function area(W,H,w,h){if(!(W>0&&H>0&&w>0&&h>0))return "";' +
+  'var s=Math.min(W/w,H/h),dw=Math.max(1,Math.min(W,Math.round(w*s))),dh=Math.max(1,Math.min(H,Math.round(h*s)));' +
+  'return ";"+Math.floor((W-dw)/2)+","+Math.floor((H-dh)/2)+","+dw+","+dh}'
+
+/**
  * The page that draws one frame of a video and says when it has.
  *
  * A video whose file carries no length (a browser's own recordings) reports
@@ -84,7 +113,9 @@ const PAGE_STYLE =
  * — its length arrives as it gets there — and back to its poster frame after.
  * A seek still under way when another is asked for answers only once, for
  * the last. Two animation frames after the seek is when the frame is on the
- * page, not merely decoded.
+ * page, not merely decoded. It says where the frame landed, as the picture
+ * page does, so a portrait or very wide clip's poster is cut to the clip
+ * rather than kept with bars the clip does not have.
  */
 export const posterPage = (src: string): string =>
   '<!doctype html><meta charset="utf-8">' +
@@ -93,8 +124,10 @@ export const posterPage = (src: string): string =>
   `var posterTime=${posterTime.toString()};` +
   'var v=document.getElementById("m"),phase=0,told=false;' +
   `function tell(s){if(told)return;told=true;document.title=${scriptString(GRAB_TITLE)}+s}` +
+  PAGE_AREA +
   'function known(){return isFinite(v.duration)&&v.duration>0}' +
-  'function painted(){requestAnimationFrame(function(){requestAnimationFrame(function(){tell("ready:"+(known()?v.duration:""))})})}' +
+  'function painted(){requestAnimationFrame(function(){requestAnimationFrame(function(){' +
+  'tell("ready:"+(known()?v.duration:"")+area(v.clientWidth,v.clientHeight,v.videoWidth,v.videoHeight))})})}' +
   'function toFrame(){if(phase===2)return;phase=2;var t=posterTime(v.duration);' +
   'if(Math.abs(v.currentTime-t)>0.01){v.currentTime=t}else{painted()}}' +
   'v.addEventListener("error",function(){tell("error")});' +
@@ -105,14 +138,24 @@ export const posterPage = (src: string): string =>
   `v.src=${scriptString(src)};` +
   '})();</script>'
 
-/** The page that draws a picture, for one too big or too unusual to have been thumbnailed at import. */
+/**
+ * The page that draws a picture's thumbnail: every picture but a small one,
+ * which is quicker decoded where it is imported.
+ *
+ * It says where in the window the picture landed, so the frame is cut to it
+ * rather than kept with bars: the window is shaped from the size in the
+ * file's header, and a phone photo's header gives it before it is turned
+ * upright, which this page does as the screens do.
+ */
 export const picturePage = (src: string): string =>
   '<!doctype html><meta charset="utf-8">' +
   PAGE_STYLE +
   '<img id="m" alt=""><script>(function(){' +
   'var p=document.getElementById("m"),told=false;' +
   `function tell(s){if(told)return;told=true;document.title=${scriptString(GRAB_TITLE)}+s}` +
-  'function painted(){requestAnimationFrame(function(){requestAnimationFrame(function(){tell("ready:")})})}' +
+  PAGE_AREA +
+  'function painted(){requestAnimationFrame(function(){requestAnimationFrame(function(){' +
+  'tell("ready:"+area(p.clientWidth,p.clientHeight,p.naturalWidth,p.naturalHeight))})})}' +
   'p.addEventListener("error",function(){tell("error")});' +
   'p.addEventListener("load",function(){(p.decode?p.decode():Promise.resolve()).then(painted,function(){tell("error")})});' +
   `p.src=${scriptString(src)};` +
@@ -288,6 +331,11 @@ export class PreviewJobs<R> {
     if (this.stopped || this.tried(id) || this.waiting.size >= this.soonLimit) return false
     void this.run(id)
     return true
+  }
+
+  /** May be made once more: a picture that lost its thumbnail when a deck took it, and is back in the dock. */
+  again(id: Id): void {
+    this.done.delete(id)
   }
 
   /** Resolves when `id` is not being made: before its file is deleted, say. */

@@ -232,6 +232,24 @@ describe('the hidden page', () => {
     expect(page.title()).toBe(`${GRAB_TITLE}ready:`)
   })
 
+  it('says where in the window a clip’s frame landed, so a portrait poster has no bars', () => {
+    // A phone's upright clip in the square window a poster is drawn in.
+    const video: Record<string, unknown> = {
+      duration: 20,
+      currentTime: 0,
+      seeking: false,
+      clientWidth: 320,
+      clientHeight: 320,
+      videoWidth: 1080,
+      videoHeight: 1920
+    }
+    const page = runPage(posterPage('asset://media/upright.mp4'), video)
+    page.fire('loadeddata')
+    page.fire('seeked')
+    expect(page.title()).toBe(`${GRAB_TITLE}ready:20;70,0,180,320`)
+    expect(readGrabTitle(page.title())).toEqual({ ready: true, duration: 20, area: { x: 70, y: 0, width: 180, height: 320 } })
+  })
+
   it('says when a file will not play, once', () => {
     const video: Record<string, unknown> = { duration: Number.NaN, currentTime: 0, seeking: false }
     const page = runPage(posterPage('asset://media/broken.mp4'), video)
@@ -256,7 +274,19 @@ describe('the hidden page', () => {
     expect(other.title()).toBe(`${GRAB_TITLE}error`)
   })
 
+  it('says where in the window a picture landed, turned upright as the screens turn it', async () => {
+    // A phone photo whose header says 4032 by 3024, which the browser shows 3024 wide by 4032 tall.
+    const photo: Record<string, unknown> = { decode: () => Promise.resolve(), clientWidth: 320, clientHeight: 240, naturalWidth: 3024, naturalHeight: 4032 }
+    const page = runPage(picturePage('asset://media/photo.jpg'), photo)
+    page.fire('load')
+    await tick()
+    expect(page.title()).toBe(`${GRAB_TITLE}ready:;70,0,180,240`)
+    expect(readGrabTitle(page.title())).toEqual({ ready: true, area: { x: 70, y: 0, width: 180, height: 240 } })
+  })
+
   it('is read back as ready with a length, ready without one, or why not', () => {
+    expect(readGrabTitle(`${GRAB_TITLE}ready:;0,0,320,213`)).toEqual({ ready: true, area: { x: 0, y: 0, width: 320, height: 213 } })
+    expect(readGrabTitle(`${GRAB_TITLE}ready:;0,0,0,213`)).toEqual({ ready: true })
     expect(readGrabTitle(`${GRAB_TITLE}ready:12.5`)).toEqual({ ready: true, duration: 12.5 })
     expect(readGrabTitle(`${GRAB_TITLE}ready:`)).toEqual({ ready: true })
     expect(readGrabTitle(`${GRAB_TITLE}ready:Infinity`)).toEqual({ ready: true })
@@ -476,8 +506,11 @@ describe('the media store’s previews', () => {
 
     const [made] = await call<MediaPreview[]>('media:previews', [clip.id])
     expect(made).toMatchObject({ id: clip.id, duration: 12.5 })
-    if (systemPoster) expect(made.thumb).toBe(`data:image/jpeg;base64,${Buffer.from('poster').toString('base64')}`)
-    else expect(made.thumb).toBeUndefined()
+    if (systemPoster) {
+      // Kept as a file beside the media, which every window shows from its address.
+      expect(made.thumb).toBe(`asset://media/thumbs/${clip.id}.jpg`)
+      expect(readFileSync(join(dir, 'media', 'thumbs', `${clip.id}.jpg`), 'utf8')).toBe('poster')
+    } else expect(made.thumb).toBeUndefined()
 
     await mediaStore()!.flush()
     const index = JSON.parse(readFileSync(join(dir, 'media', 'media.json'), 'utf8')) as { assets: MediaAsset[] }

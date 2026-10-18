@@ -22,7 +22,7 @@
  *    the one-time migrations, the sweep, and the flag travelling through a
  *    document.
  */
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -510,7 +510,9 @@ describe('the media store', () => {
     // Under the name the person gave it, not the importer's.
     expect(picked.name).toBe('picked-from-disk.png')
     expect(typeof picked.order).toBe('number')
-    expect(picked.thumb).toMatch(/^data:image\/jpeg;base64,/)
+    // A thumbnail now, as a file beside the media rather than inside the index.
+    expect(picked.thumb).toBe(`asset://media/thumbs/${pic.id}.jpg`)
+    expect(readFileSync(join(h.dir, 'thumbs', `${pic.id}.jpg`), 'utf8')).toBe('thumb')
     expect((await call<MediaAsset[]>('media:list')).map((a) => a.id)).toEqual([pic.id])
   })
 
@@ -744,6 +746,90 @@ describe('the media store', () => {
     expect(store().list().map((x) => x.id)).toEqual([c.id])
     await call('media:delete', c.id)
     expect(store().list()).toEqual([])
+  })
+
+  it('keeps what is on the screens or playing out of a delete, and deletes the rest', async () => {
+    await register()
+    const up = await store().importBuffer('Up.png', bytesFor('up'))
+    const free = await store().importBuffer('Free.png', bytesFor('free'))
+    const playing = await store().importBuffer('Hymn.mp3', bytesFor('hymn'))
+    const queued = await store().importBuffer('Anthem.mp3', bytesFor('anthem'))
+    h.program.state = {
+      content: null,
+      media: { type: 'image', assetId: up.id },
+      props: [],
+      messages: [],
+      audio: { assetId: playing.id, queue: [playing.id, queued.id], startedAt: 0, volume: 1 }
+    } as unknown as ProgramState
+
+    await expect(call('media:delete', up.id)).rejects.toThrow('Up.png is on the screens. Clear it, then delete it.')
+    await expect(call('media:delete', [playing.id])).rejects.toThrow('Hymn.mp3 is playing. Stop it, then delete it.')
+    // Paused, it is still on the audio layer, and says so.
+    h.program.state = { ...h.program.state!, audio: { ...h.program.state!.audio!, pausedAt: 12 } }
+    await expect(call('media:delete', playing.id)).rejects.toThrow('Hymn.mp3 is paused on the audio layer. Stop it, then delete it.')
+    expect(store().list()).toHaveLength(4)
+    // A selection: the rest go, a track only queued among them; what is up stays, on disk too.
+    await expect(call('media:delete', [up.id, free.id, playing.id, queued.id])).rejects.toThrow(
+      '2 of them are on the screens or playing; the rest were deleted. Clear those, then delete them.'
+    )
+    expect(store().list().map((x) => x.id).sort()).toEqual([up.id, playing.id].sort())
+    expect(existsSync(join(h.dir, up.file))).toBe(true)
+    expect(existsSync(join(h.dir, free.file))).toBe(false)
+    // Several, and none went: the message says so on its own, the dock shows it as it is.
+    await expect(call('media:delete', [up.id, playing.id])).rejects.toThrow(
+      'Could not delete those files. They are on the screens or playing. Clear them, then delete them.'
+    )
+    // One kept among several is counted in the singular.
+    const spare = await store().importBuffer('Spare.png', bytesFor('spare'))
+    await expect(call('media:delete', [up.id, spare.id])).rejects.toThrow(
+      'One of them is on the screens or playing; the rest were deleted. Clear it, then delete it.'
+    )
+    expect(store().has(spare.id)).toBe(false)
+
+    // Cleared, they go.
+    h.program.state = null
+    await call('media:delete', [up.id, playing.id])
+    expect(store().list()).toEqual([])
+  })
+
+  it('hands the screens a video’s playback copy only when it is on disk, and forgets it with the video', async () => {
+    const [on, off] = ['a'.repeat(32), 'b'.repeat(32)]
+    const clip = (id: string): MediaAsset =>
+      ({
+        id,
+        name: `${id}.mp4`,
+        kind: 'video',
+        file: `${id}.mp4`,
+        mime: 'video/mp4',
+        size: 1,
+        tags: [],
+        createdAt: 1,
+        playback: { file: `playback/${id}-1080.mp4`, target: 1080, width: 3840, height: 2160 }
+      }) as MediaAsset
+    mkdirSync(join(h.dir, 'playback'))
+    writeFileSync(join(h.dir, 'playback', `${on}-1080.mp4`), 'copy')
+    writeIndex(3, [clip(on), clip(off)], [])
+    await register()
+
+    const urls = await call<Record<string, string>>('media:urls')
+    expect(urls[on]).toBe(`asset://media/playback/${on}-1080.mp4`)
+    // Named by the index, but not there: the original plays.
+    expect(urls[off]).toBe(`asset://media/${off}.mp4`)
+
+    await call('media:delete', on)
+    expect(existsSync(join(h.dir, 'playback', `${on}-1080.mp4`))).toBe(false)
+    expect(await call<Record<string, string>>('media:urls')).toEqual({ [off]: `asset://media/${off}.mp4` })
+  })
+
+  it('says once that files were added, for an importer’s announcement to name the media', async () => {
+    await register()
+    expect(store().takeGained()).toBe(false)
+    await store().importBuffer('deck — slide 1.png', bytesFor('gained'), undefined, { internal: true })
+    expect(store().takeGained()).toBe(true)
+    expect(store().takeGained()).toBe(false)
+    // The same bytes again add nothing.
+    await store().importBuffer('deck — slide 1.png', bytesFor('gained'), undefined, { internal: true })
+    expect(store().takeGained()).toBe(false)
   })
 })
 

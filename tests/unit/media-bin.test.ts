@@ -12,18 +12,22 @@ import {
   BIN_PAD,
   BIN_PREFS_KEY,
   DEFAULT_BIN_PREFS,
+  OVERSCAN_ROWS,
   ROW_GAP,
   ROW_H,
   STOCK,
   TILE_MAX,
   TILE_MIN,
+  WINDOW_STEP,
   applyPreviews,
   binLayout,
   binPrefsToPanel,
   clampTile,
   crumbsFor,
+  droppedFiles,
   filterByName,
   filterMedia,
+  folderDropWarning,
   forgetShelves,
   formatDuration,
   goBack,
@@ -33,11 +37,14 @@ import {
   placeKey,
   readBinPrefs,
   rectOf,
+  rowAt,
   samePlace,
   shelfPlace,
   startHistory,
   visit,
-  wantsPreview
+  wantsPreview,
+  windowItems,
+  windowRow
 } from '../../src/renderer/src/lib/mediaBin'
 
 const asset = (id: string, name: string, extra: Partial<MediaAsset> = {}): MediaAsset => ({
@@ -151,6 +158,30 @@ describe('where the tiles go', () => {
     expect(itemsBetween(l, -100, 0)).toEqual({ start: 0, end: 0 })
     expect(itemsBetween(l, -100, BIN_PAD + 2)).toEqual({ start: 0, end: 4 })
     expect(itemsBetween(l, 0, pitch * 99).end).toBe(100)
+  })
+
+  it('puts a long shelf into the page a few rows at a time, always covering the rows on screen', () => {
+    const l = binLayout('grid', 600, 112, 400) // 4 to a row, 100 rows
+    const rowsOnScreen = 3
+    expect(rowAt(l, 0)).toBe(0)
+    expect(rowAt(l, BIN_PAD + l.pitchY * 7 + 1)).toBe(7)
+    // The same start for every row of a step, so a scroll within it changes nothing on the page.
+    const starts = new Set([6, 7, 8, 9].map(windowRow))
+    expect(starts.size).toBe(1)
+    expect(windowRow(10)).toBe(windowRow(6) + WINDOW_STEP)
+    expect(windowRow(0)).toBe(0)
+    expect(windowRow(1)).toBe(0)
+    for (let top = 0; top < l.rows; top += 1) {
+      const { from, to } = windowItems(l, windowRow(top), rowsOnScreen)
+      const firstShown = top * l.cols
+      const lastShown = Math.min(l.count, (top + rowsOnScreen) * l.cols)
+      // Every file on screen is in the page, with rows to spare either side where there are any.
+      expect(from).toBeLessThanOrEqual(Math.max(0, firstShown - OVERSCAN_ROWS * l.cols))
+      expect(to).toBeGreaterThanOrEqual(Math.min(l.count, lastShown + OVERSCAN_ROWS * l.cols))
+      expect(to - from).toBeLessThanOrEqual((WINDOW_STEP + rowsOnScreen + OVERSCAN_ROWS * 2) * l.cols)
+    }
+    // Never past the end.
+    expect(windowItems(l, windowRow(99), rowsOnScreen).to).toBe(400)
   })
 
   it('selects every tile a dragged box touches, and none it does not', () => {
@@ -276,5 +307,48 @@ describe('posters arriving from the main process', () => {
     expect(next[2]).toBe(media[2])
     expect(applyPreviews(media, [])).toBe(media)
     expect(applyPreviews(media, [{ id: 'w' }])).toBe(media)
+  })
+})
+
+describe('files dropped from the desktop', () => {
+  const file = (name: string): File => ({ name }) as File
+  const item = (name: string, isDirectory: boolean) => ({
+    kind: 'file',
+    webkitGetAsEntry: () => ({ isDirectory, name })
+  })
+  const pathFor = (f: File): string => (f.name === 'unreadable' ? '' : `C:/drop/${f.name}`)
+
+  it('imports the files and names the folders, which the importer would pass over', () => {
+    const got = droppedFiles(
+      {
+        files: [file('a.png'), file('Backgrounds'), file('b.mp4')],
+        items: [item('a.png', false), item('Backgrounds', true), item('b.mp4', false)]
+      },
+      pathFor
+    )
+    expect(got).toEqual({ paths: ['C:/drop/a.png', 'C:/drop/b.mp4'], folders: ['Backgrounds'] })
+  })
+
+  it('keeps every file when the drop says nothing of folders', () => {
+    expect(droppedFiles({ files: [file('a.png'), file('unreadable')] }, pathFor)).toEqual({
+      paths: ['C:/drop/a.png'],
+      folders: []
+    })
+  })
+
+  it('leaves out items that are not files when matching items to files', () => {
+    const got = droppedFiles(
+      {
+        files: [file('Shelf'), file('c.jpg')],
+        items: [{ kind: 'string' }, item('Shelf', true), item('c.jpg', false)]
+      },
+      pathFor
+    )
+    expect(got).toEqual({ paths: ['C:/drop/c.jpg'], folders: ['Shelf'] })
+  })
+
+  it('says what to do with a folder', () => {
+    expect(folderDropWarning(['Backgrounds'])).toBe('Backgrounds is a folder. Add the files inside it.')
+    expect(folderDropWarning(['One', 'Two'])).toBe('2 folders were skipped. Add the files inside them.')
   })
 })

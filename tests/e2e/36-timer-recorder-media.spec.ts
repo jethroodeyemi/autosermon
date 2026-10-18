@@ -1189,9 +1189,11 @@ test.describe('media library', () => {
   test('images get a thumbnail and playable media does not', async () => {
     const assets = await invoke<MediaAsset[]>(h.page, 'media:list')
     const decodable = assets.find((a) => a.name === '36-shot.png')
+    // A small file of its own beside the media, which the index names by address.
     expect(decodable!.thumb, 'the picker shows this without loading the full file').toMatch(
-      /^data:image\/jpeg;base64,/
+      /^asset:\/\/media\/thumbs\/[\w-]+\.jpg$/
     )
+    expect(existsSync(join(paths.media, 'thumbs', `${decodable!.id}.jpg`)), 'the thumbnail file is on disk').toBe(true)
 
     for (const expected of SUPPORTED.filter((f) => f.kind !== 'image')) {
       const asset = assets.find((a) => a.name === expected.file)
@@ -1292,9 +1294,10 @@ test.describe('media library', () => {
     await expect(toast(/no longer in the library/i)).toBeVisible()
   })
 
-  test('a media file deleted while its slide is live degrades to a broken image', async () => {
+  test('a media file on the screens is not deleted until it is cleared', async () => {
     const [asset] = await importFiles([fixture('36-live.png', png(16, 9, 0x33))])
     const url = await invoke<string>(h.page, 'media:url', asset.id)
+    const onDisk = join(paths.media, asset.file)
 
     const item = await invoke<ServiceItem>(h.page, 'library:saveItem', {
       id: 's36-live-item',
@@ -1336,13 +1339,23 @@ test.describe('media library', () => {
       })
       expect(await loadable(), 'the live background should render before the delete').toBe(true)
 
+      // Deleting it would take it off the screens mid-service: refused, saying what to do.
+      let message = ''
+      await invoke(h.page, 'media:delete', asset.id).catch((err: Error) => {
+        message = err.message
+      })
+      expect(message).toMatch(/on the screens/i)
+      expect(await loadable(), 'the picture should still show').toBe(true)
+      expect(existsSync(onDisk), 'the file should still be on disk').toBe(true)
+      expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === asset.id)).toBe(true)
+      expect((await programState()).content?.type).toBe('slide')
+
+      // Cleared, it goes, and the protocol answers instead of hanging.
+      await invoke(h.page, 'program:clear')
       await invoke(h.page, 'media:delete', asset.id)
       mine.delete(asset.id)
-
-      // The audience display loses the picture — but the app keeps running, the
-      // slide stays on air, and the protocol answers instead of hanging.
       expect(await loadable()).toBe(false)
-      expect((await programState()).content?.type).toBe('slide')
+      expect(existsSync(onDisk), 'the file should be gone, not just unlisted').toBe(false)
       expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === asset.id)).toBe(false)
     } finally {
       await invoke(h.page, 'program:clear').catch(() => undefined)

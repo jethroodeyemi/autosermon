@@ -4,15 +4,18 @@
  * One JSON file per collection lives under `paths.library`. Everything is held
  * in memory for the life of the process and written back atomically on a short
  * debounce, so a Sunday-morning crash mid-write can never leave a church with a
- * half-written `items.json`. Deletes are soft: an item goes to `trash.json`
- * with a stamp and is purged once `settings.recovery.retentionDays` has passed.
+ * half-written `items.json`; item saves are journaled beside it, and it is
+ * written whole now and then (LibraryStore.writeItems). Deletes are soft: an
+ * item goes to `trash.json` with a stamp and is purged once
+ * `settings.recovery.retentionDays` has passed.
  *
  * This module also owns the document surface (`doc:*`): export, import, slide
  * image rendering and whole-library backup/restore. The container format and
  * every foreign parser live in `formats.ts` / `importers.ts`; nothing here
  * re-implements them.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { app, dialog } from 'electron'
@@ -59,6 +62,7 @@ import type {
   Prop,
   Schedule,
   ServiceItem,
+  Settings,
   Slide,
   StageLayout,
   TextStyle,
@@ -104,7 +108,11 @@ import {
   extOf,
   isRecord,
   kindForFile,
+  JournalWriter,
+  type JournalRead,
+  originKeys,
   readDocument,
+  readJournal,
   readJsonFile,
   reidFolders,
   reidItems,
@@ -114,17 +122,19 @@ import {
   reidTemplate,
   reidThemes,
   relinkItems,
+  withoutOrigin,
   writeDocument,
-  writeJsonAtomic
+  writeRecordsAtomic
 } from './formats'
-import { importForeignFile, slidesFromText } from './importers'
+import { importForeignFile, slidesFromText, type ForeignImport } from './importers'
 import { runTemplateScript } from './template-sandbox'
 import { buildSlides, scriptureSourceFrom, slidesFromTemplate, toDrafts, type SlideDraft } from './text-templates'
 import { themedItem } from '@shared/theming'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
 import { buildService, type SourceDocument } from './docs/service-build'
-import { OffscreenRenderer, mediaStore } from './media'
+import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, OffscreenRenderer, VIDEO_EXTENSIONS, mediaStore, type MediaStore } from './media'
+import { GRAB_TITLE } from './media-previews'
 import { itemAssets, powerPointOnly, type AssetHolders } from './media-use'
 import { retireBuiltIns, settleSamples } from './retired-builtins'
 import { appVersion } from '../version'
@@ -133,6 +143,14 @@ import { appVersion } from '../version'
 
 /** Collapse a burst of edits into one write; the editor autosaves per keystroke. */
 const WRITE_DEBOUNCE_MS = 200
+/** Saves of items since items.json was last written whole, beside it (formats.ts readJournal). */
+const ITEMS_JOURNAL = 'items.journal'
+/** Past this the next save writes items.json whole and starts the journal again: a launch replays all of it. */
+const JOURNAL_LIMIT_BYTES = 8_000_000
+/** A save of more items than this (an import) writes items.json whole rather than journal them. */
+const JOURNAL_MAX_ITEMS = 200
+/** Quiet this long after a journaled save, items.json is written whole and the journal goes. */
+const JOURNAL_IDLE_MS = 120_000
 /** Slide canvas the PNG exporter renders at. */
 /*
  * Slide images are exported at the canvas size, and Pro doubles it.
@@ -145,8 +163,10 @@ const WRITE_DEBOUNCE_MS = 200
 const EXPORT_WIDTH = 1920
 const EXPORT_HEIGHT = 1080
 const EXPORT_SCALE_HD = 2
-/** Data-URL pages get unwieldy past this; bigger backgrounds fall back to black. */
-const MAX_EMBED_BYTES = 8_000_000
+/** How long a slide's pictures may take to load and decode before the image is taken without the rest. */
+const SLIDE_PICTURES_WAIT_MS = 10_000
+/** How long one slide image may take in all; past it the slide is drawn again without its pictures. */
+const SLIDE_RENDER_TIMEOUT_MS = 15_000
 /** `doc:readTextFile` is for lyrics and notes, not for opening a database. */
 const MAX_TEXT_BYTES = 24_000_000
 /** Cap on `library:search` results — the palette shows far fewer than this. */
@@ -363,6 +383,39 @@ const recordsOf = (value: unknown): unknown[] => {
   return []
 }
 
+/**
+ * Items as items.json holds them with its journal's saves made over them, in
+ * order: each line's `put` items replace theirs by id (a new one goes on the
+ * end), and its `order`, when the order changed, is the library's ids in
+ * order, an item missing from it deleted.
+ */
+export const replayItems = (records: ServiceItem[], entries: Record<string, unknown>[]): ServiceItem[] => {
+  const byId = new Map(records.map((item) => [item.id, item]))
+  let order = records.map((item) => item.id)
+  for (const entry of entries) {
+    if (Array.isArray(entry.put)) {
+      for (const raw of entry.put) {
+        const item = coerceItem(raw)
+        if (!item) continue
+        if (!byId.has(item.id)) order.push(item.id)
+        byId.set(item.id, item)
+      }
+    }
+    if (Array.isArray(entry.order)) order = entry.order.filter((id): id is Id => typeof id === 'string')
+  }
+  const out: ServiceItem[] = []
+  const seen = new Set<Id>()
+  for (const id of order) {
+    const item = byId.get(id)
+    if (!item || seen.has(id)) continue
+    seen.add(id)
+    out.push(item)
+  }
+  return out
+}
+
+const sameIds = (a: readonly Id[], b: readonly Id[]): boolean => a.length === b.length && a.every((id, i) => id === b[i])
+
 const upsert = <T extends { id: Id }>(list: T[], record: T): T => {
   const at = list.findIndex((entry) => entry.id === record.id)
   if (at >= 0) list[at] = record
@@ -441,6 +494,12 @@ const seedFolders = (): Folder[] =>
 /** The folder a kind belongs in, by name, for seeding and for migration. */
 export const folderNameForKind = (kind: ItemKind): string =>
   DEFAULT_FOLDERS.find((f) => f.kinds.includes(kind))?.name ?? 'Presentations'
+
+/** The kinds an import can be asked to make its items: the two an operator moves an item between. */
+const IMPORT_KINDS: ItemKind[] = ['song', 'presentation']
+
+/** The colour an imported item of a kind starts with, as the importers give it. */
+const kindColor = (kind: ItemKind): string => (kind === 'song' ? '#e0407a' : '#8b9cf5')
 
 /**
  * The four items a brand-new library opens with.
@@ -876,7 +935,7 @@ const backgroundCss = (background: Background, assets: AssetUrls): string => {
     // Scale + Blur and Custom Fit are drawn inside the box instead; see backgroundInner.
     if (src && !layeredFit(background.fit)) {
       return (
-        `background-image:url('${src}');background-size:${backgroundSizeOf(background.fit)};` +
+        `background-image:url('${cssUrl(src)}');background-size:${backgroundSizeOf(background.fit)};` +
         'background-position:center;background-repeat:no-repeat;background-color:#000'
       )
     }
@@ -893,12 +952,9 @@ const backgroundInner = (background: Background, assets: AssetUrls): string => {
   return src ? layeredPictureHtml(src, background.fit, background.crop, EXPORT_WIDTH, EXPORT_HEIGHT) : ''
 }
 
-/**
- * Shrink-to-fit, binary searched. Runs on load so the capture a beat later sees
- * the settled layout — the same 13-step search the projection window uses.
- */
-const AUTOFIT_SCRIPT = [
-  '(function(){',
+/** Shrink-to-fit, binary searched: the same 13-step search the projection window uses. */
+const AUTOFIT_FUNCTION = [
+  'function fit(){',
   'var ns=document.querySelectorAll(".fitme");',
   'for(var i=0;i<ns.length;i++){',
   'var n=ns[i],p=n.parentNode;if(!p)continue;',
@@ -909,8 +965,28 @@ const AUTOFIT_SCRIPT = [
   'if(n.scrollHeight<=maxH+1&&n.scrollWidth<=maxW+1){best=mid;lo=mid}else{hi=mid}}',
   'n.style.fontSize=Math.max(8,Math.floor(best))+"px";}',
   'document.documentElement.setAttribute("data-fitted","1");',
-  '})();'
+  '}'
 ].join('')
+
+/**
+ * Says the slide is drawn, in the title the hidden window waits for
+ * (OffscreenRenderer.grab): once its pictures are loaded and decoded, or have
+ * failed, and its fonts are in, its text is fitted, and two frames on, when
+ * all of it is on the page. A fixed pause before the capture took a large
+ * picture before it had been drawn. A picture that never answers is waited
+ * for only so long; the slide is taken without it.
+ */
+const slideReadyScript = (pictures: string[]): string =>
+  '(function(){' +
+  AUTOFIT_FUNCTION +
+  `var told=false;function tell(){if(told)return;told=true;document.title=${JSON.stringify(`${GRAB_TITLE}ready:`)}}` +
+  'function drawn(){try{fit()}catch(e){}requestAnimationFrame(function(){requestAnimationFrame(tell)})}' +
+  'function load(u){return new Promise(function(done){var i=new Image();' +
+  'i.onload=function(){(i.decode?i.decode():Promise.resolve()).then(done,done)};i.onerror=done;i.src=u})}' +
+  `var pictures=${JSON.stringify(pictures).replace(/</g, '\\u003c')};` +
+  `Promise.race([Promise.all(pictures.map(load)),new Promise(function(done){setTimeout(done,${SLIDE_PICTURES_WAIT_MS})})])` +
+  '.then(function(){return document.fonts?document.fonts.ready:null}).then(drawn,drawn);' +
+  '})();'
 
 /**
  * The slide as one page. `scale` draws it larger (the Pro export): the stage keeps its 1920 by 1080 layout, so text
@@ -919,6 +995,15 @@ const AUTOFIT_SCRIPT = [
 const slideDocument = (slide: Slide, assets: AssetUrls, scale = 1): string => {
   const dim = Math.min(1, Math.max(0, num(slide.background.dim, 0)))
   const layers = slide.layers.map((layer) => layerHtml(layer, assets)).join('')
+  // Every picture the page draws, its pictures from the web included, to be waited for.
+  const pictures = new Set<string>()
+  const backgroundSrc = slide.background.type === 'image' && slide.background.assetId ? assets.get(slide.background.assetId) : undefined
+  if (backgroundSrc) pictures.add(backgroundSrc)
+  for (const layer of slide.layers) {
+    if (!layer.visible || layer.kind !== 'image') continue
+    const src = mediaUrl(layer.assetId, layer.url, assets)
+    if (src) pictures.add(src)
+  }
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>slide</title><style>' +
     '*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}' +
@@ -934,12 +1019,19 @@ const slideDocument = (slide: Slide, assets: AssetUrls, scale = 1): string => {
     `<div class="bg" style="${backgroundCss(slide.background, assets)}">${backgroundInner(slide.background, assets)}</div>` +
     (dim > 0 ? `<div class="dim" style="opacity:${dim}"></div>` : '') +
     layers +
-    `</div><script>${AUTOFIT_SCRIPT}</script></body></html>`
+    `</div><script>${slideReadyScript([...pictures])}</script></body></html>`
   )
 }
 
-/** Resolve every image a slide references into a base64 data URI. */
-const resolveSlideAssets = async (slide: Slide): Promise<AssetUrls> => {
+/**
+ * Where the page reads each picture a slide shows: the file itself, at the
+ * asset:// address every window of the app reads media from, as the hidden
+ * window's poster pages do. Pictures were put in the page as data: URLs, and
+ * a page loaded as a URL longer than 2 MB is refused: every photo of more
+ * than about 1.5 MB came out black. The file, not the screens' display copy:
+ * that is sized for the screens, and a Pro export draws at twice the canvas.
+ */
+const slideAssetUrls = (slide: Slide): AssetUrls => {
   const urls: AssetUrls = new Map()
   const store = mediaStore()
   if (!store) return urls
@@ -949,16 +1041,9 @@ const resolveSlideAssets = async (slide: Slide): Promise<AssetUrls> => {
   for (const layer of slide.layers) {
     if (layer.kind === 'image' && layer.assetId) wanted.add(layer.assetId)
   }
-
   for (const id of wanted) {
-    try {
-      const found = await store.bytes(id)
-      if (!found || found.bytes.byteLength > MAX_EMBED_BYTES) continue
-      const base64 = Buffer.from(found.bytes).toString('base64')
-      urls.set(id, `data:${found.mime};base64,${base64}`)
-    } catch (err) {
-      log.warn(`library: could not embed media ${id} in the slide render`, err)
-    }
+    const asset = store.get(id)
+    if (asset?.file) urls.set(id, `asset://media/${encodeURIComponent(asset.file)}`)
   }
   return urls
 }
@@ -1015,13 +1100,38 @@ class LibraryStore {
   private changedItems: Set<Id> | null = new Set()
   private timer: NodeJS.Timeout | null = null
   private chain: Promise<void> = Promise.resolve()
+  /** A write is waiting on the chain and will take whatever is dirty when it starts. */
+  private queued = false
   private index: SearchEntry[] | null = null
   private disposed = false
 
-  constructor(private readonly ctx: ServiceContext) {}
+  /*
+   * Items are saved by journal. A save appends the items it changed (and the
+   * order, when that changed) to items.journal rather than rewriting all of
+   * items.json, which on a 3,000-song library is 30 MB and 150 ms of the main
+   * thread per one-word edit. items.json is written whole now and then:
+   * when the journal grows, when a save cannot name what changed, after a
+   * quiet spell, and on quit, so a clean exit leaves the file 1.0.7 reads.
+   */
+  private readonly journal: JournalWriter
+  /** The `savedAt` of items.json on disk, which the journal follows; null when there is none to follow. */
+  private itemsSavedAt: number | null = null
+  /** Item ids in order as items.json and its journal have them; null when not known, so the next save writes the file whole. */
+  private savedOrder: Id[] | null = null
+  /** A journal read at launch that cannot be followed (a cut-off line): the file is written whole before it is left. */
+  private journalLeft = false
+  private compactTimer: NodeJS.Timeout | null = null
+
+  constructor(private readonly ctx: ServiceContext) {
+    this.journal = new JournalWriter(this.journalFile())
+  }
 
   private file(name: CollectionName): string {
     return join(this.ctx.paths.library, COLLECTION_FILES[name])
+  }
+
+  private journalFile(): string {
+    return join(this.ctx.paths.library, ITEMS_JOURNAL)
   }
 
   /* ------------------------------------------------------------ loading */
@@ -1034,14 +1144,14 @@ class LibraryStore {
   private async loadCollection<T>(
     name: CollectionName,
     coerce: (value: unknown) => T | null
-  ): Promise<{ records: T[]; missing: boolean; version: number }> {
+  ): Promise<{ records: T[]; missing: boolean; version: number; savedAt: number | null; absorbed: number | null }> {
     const file = this.file(name)
     const read = await readJsonFile(file)
     if (read.ok && isRecord(read.value) && Array.isArray(read.value.removed)) {
       this.removed[name] = new Set(read.value.removed.filter((id): id is string => typeof id === 'string'))
     }
     if (!read.ok) {
-      if (read.missing) return { records: [], missing: true, version: 0 }
+      if (read.missing) return { records: [], missing: true, version: 0, savedAt: null, absorbed: null }
       // Never silently discard a church's work: park the bad file, start this
       // collection from the built-ins, and say where the original went.
       log.error(`library: ${COLLECTION_FILES[name]} is unreadable (${read.error})`)
@@ -1055,21 +1165,68 @@ class LibraryStore {
         log.error('library: could not park the damaged file', err)
         this.ctx.toast('error', `Your ${COLLECTION_LABELS[name]} could not be read.`)
       }
-      return { records: [], missing: true, version: 0 }
+      return { records: [], missing: true, version: 0, savedAt: null, absorbed: null }
     }
     const records: T[] = []
     for (const raw of recordsOf(read.value)) {
       const record = coerce(raw)
       if (record) records.push(record)
     }
-    const version = isRecord(read.value) && typeof read.value.version === 'number' ? read.value.version : 0
-    return { records, missing: false, version }
+    const head = isRecord(read.value) ? read.value : {}
+    const stamp = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+    const version = typeof head.version === 'number' ? head.version : 0
+    return { records, missing: false, version, savedAt: stamp(head.savedAt), absorbed: stamp(head.absorbed) }
+  }
+
+  /**
+   * The items with the saves journaled since items.json was written whole.
+   *
+   * Only a journal that follows this very file is replayed: one following a
+   * file since written whole has been taken in already, and one following
+   * another (an older AutoSermon rewrote items.json, knowing nothing of the
+   * journal) would undo what that one did. That one is kept aside, not lost.
+   */
+  private async replayJournal(
+    items: { records: ServiceItem[]; missing: boolean; savedAt: number | null; absorbed: number | null },
+    read: JournalRead | null
+  ): Promise<ServiceItem[]> {
+    this.itemsSavedAt = items.missing ? null : items.savedAt
+    this.savedOrder = this.itemsSavedAt === null ? null : items.records.map((item) => item.id)
+    if (!read) return items.records
+    if (read.base !== null && read.base === this.itemsSavedAt) {
+      const records = replayItems(items.records, read.entries)
+      if (read.entries.length > 0) log.info(`library: replayed ${read.entries.length} save(s) from ${ITEMS_JOURNAL}`)
+      if (read.whole) {
+        this.journal.adopt(read.base, read)
+        this.savedOrder = records.map((item) => item.id)
+      } else {
+        // Never written after a cut-off line: the next save, or quitting, writes items.json whole first.
+        log.warn(`library: ${ITEMS_JOURNAL} ends in a save that was cut off; the rest was replayed`)
+        this.journalLeft = true
+        this.savedOrder = null
+      }
+      return records
+    }
+    if (read.base !== null && read.base === items.absorbed) {
+      // Taken in by the last whole write, which stopped before it could remove it.
+      await this.journal.clear().catch((err) => log.warn(`library: could not remove the ${ITEMS_JOURNAL} taken in`, err))
+      return items.records
+    }
+    const file = this.journalFile()
+    const parked = `${file}.stale-${Date.now()}`
+    try {
+      await rename(file, parked)
+      log.warn(`library: ${ITEMS_JOURNAL} follows another items.json and was not replayed; kept as ${basename(parked)}`)
+    } catch (err) {
+      log.error(`library: could not set the unreplayed ${ITEMS_JOURNAL} aside`, err)
+    }
+    return items.records
   }
 
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders] =
+    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, journal] =
       await Promise.all([
         this.loadCollection('items', coerceItem),
         this.loadCollection('playlists', coercePlaylist),
@@ -1083,11 +1240,13 @@ class LibraryStore {
         this.loadCollection('messageThemes', coerceMessageTheme),
         this.loadCollection('stageLayouts', coerceStageLayout),
         this.loadCollection('trash', coerceTrashEntry),
-        this.loadCollection('playlistFolders', coercePlaylistFolder)
+        this.loadCollection('playlistFolders', coercePlaylistFolder),
+        readJournal(this.journalFile())
       ])
     this.playlistFolders = playlistFolders.records
 
-    this.items = items.records
+    // Before anything below marks items to save: a save must know what the files on disk hold.
+    this.items = await this.replayJournal(items, journal)
     // No items file: a first run, or a library folder gone missing. Either way nothing to vouch for pictures.
     if (items.missing) this.whole = false
     this.playlists = playlists.records
@@ -1428,49 +1587,151 @@ class LibraryStore {
     }
   }
 
-  /** Write every dirty collection atomically, then tell the other windows. */
+  /**
+   * Write every dirty collection atomically, then tell the other windows.
+   *
+   * One write at a time, and at most one waiting: a write that has not
+   * started yet takes whatever is dirty when it does, so a burst of saves
+   * behind a slow disk is one more write, not one each.
+   */
   flush(): Promise<void> {
+    if (this.dirty.size === 0 || this.queued) return this.chain
+    this.queued = true
+    this.chain = this.chain
+      .then(() => this.write())
+      .catch((err) => {
+        log.error('library: write chain failed', err)
+      })
+    return this.chain
+  }
+
+  /** The next write tells no window: a restore says the whole library changed itself, once, when it is done. */
+  private hushed = false
+
+  /** Writes what is dirty without announcing it, for a change that announces itself. */
+  flushQuietly(): Promise<void> {
     if (this.dirty.size === 0) return this.chain
+    this.hushed = true
+    return this.flush()
+  }
+
+  private async write(): Promise<void> {
+    this.queued = false
+    if (this.dirty.size === 0) return
+    const hushed = this.hushed
+    this.hushed = false
     const pending = [...this.dirty]
     this.dirty.clear()
     const itemIds = pending.includes('items') && this.changedItems ? [...this.changedItems] : null
     this.changedItems = new Set()
 
-    this.chain = this.chain
-      .then(async () => {
-        let wrote = 0
-        for (const name of pending) {
-          try {
-            const removed = this.removed[name]
-            await writeJsonAtomic(this.file(name), {
-              version: versionOf(name),
-              savedAt: nowStamp(),
-              records: this.snapshotOf(name),
-              ...(removed?.size ? { removed: [...removed] } : {})
-            })
-            wrote += 1
-          } catch (err) {
-            log.error(`library: could not write ${COLLECTION_FILES[name]}`, err)
-            this.ctx.toast('error', `Could not save your ${COLLECTION_LABELS[name]}. Check disk space.`)
-            // Keep it dirty so the next mutation retries the write.
-            this.dirty.add(name)
-            if (name === 'items') this.changedItems = null
-          }
+    let wrote = 0
+    for (const name of pending) {
+      try {
+        if (name === 'items') {
+          await this.writeItems(itemIds)
+        } else {
+          const removed = this.removed[name]
+          // A copy: the list may change while the file is written a slice at a time.
+          await writeRecordsAtomic(
+            this.file(name),
+            { version: versionOf(name), savedAt: nowStamp(), ...(removed?.size ? { removed: [...removed] } : {}) },
+            [...this.snapshotOf(name)]
+          )
         }
-        /*
-         * Named, so each window fetches what changed rather than the whole
-         * library. What is in memory changed whether or not its write landed,
-         * so every pending collection is named.
-         */
-        if (wrote > 0) {
-          this.ctx.emit({ type: 'library:changed', collections: pending, itemIds: pending.includes('items') ? itemIds : undefined })
-        }
+        wrote += 1
+      } catch (err) {
+        log.error(`library: could not write ${COLLECTION_FILES[name]}`, err)
+        this.ctx.toast('error', `Could not save your ${COLLECTION_LABELS[name]}. Check disk space.`)
+        // Keep it dirty so the next mutation retries the write, the items whole.
+        this.dirty.add(name)
+        if (name === 'items') this.changedItems = null
+      }
+    }
+    /*
+     * Named, so each window fetches what changed rather than the whole
+     * library. What is in memory changed whether or not its write landed,
+     * so every pending collection is named.
+     */
+    if (wrote > 0 && !hushed) {
+      // Pictures an import or a sync took in come with the items that show them, so the windows read both at once.
+      const gained: LibraryCollection[] = this.ctx.services.media?.takeGained?.() ? ['media'] : []
+      this.ctx.emit({
+        type: 'library:changed',
+        collections: [...pending, ...gained],
+        itemIds: pending.includes('items') ? itemIds : undefined
       })
-      .catch((err) => {
-        log.error('library: write chain failed', err)
-      })
+    }
+  }
 
-    return this.chain
+  /**
+   * Saves the items named, or all of them when `ids` is null.
+   *
+   * Named ones are appended to the journal: the items themselves, and the
+   * order of every id when it changed (an item added, deleted or moved), each
+   * line on the disk before the save is done. Anything else writes
+   * items.json whole.
+   */
+  private async writeItems(ids: Id[] | null): Promise<void> {
+    const base = this.itemsSavedAt
+    const want = ids ? new Set(ids) : null
+    const put = want ? this.items.filter((item) => want.has(item.id)) : []
+    if (!want || base === null || !this.savedOrder || put.length > JOURNAL_MAX_ITEMS || this.journal.bytes > JOURNAL_LIMIT_BYTES) {
+      await this.compactItems()
+      return
+    }
+    const order = this.items.map((item) => item.id)
+    const reordered = !sameIds(order, this.savedOrder)
+    if (put.length === 0 && !reordered) return
+    await this.journal.append(base, { at: nowStamp(), put, ...(reordered ? { order } : {}) })
+    if (reordered) this.savedOrder = order
+    this.scheduleCompact()
+  }
+
+  /**
+   * Writes items.json whole, taking the journal in.
+   *
+   * From the items as they are when it starts, a slice at a time
+   * (writeRecordsAtomic); what is saved meanwhile is journaled after it. The
+   * journal goes only once the file that took it in is on the disk, and that
+   * file names it (`absorbed`), so a crash between the two never has it
+   * replayed a second time.
+   */
+  private async compactItems(): Promise<void> {
+    const records = this.items.slice()
+    const savedAt = Math.max(nowStamp(), (this.itemsSavedAt ?? 0) + 1)
+    const removed = this.removed.items
+    await writeRecordsAtomic(
+      this.file('items'),
+      {
+        version: versionOf('items'),
+        savedAt,
+        ...(this.itemsSavedAt !== null ? { absorbed: this.itemsSavedAt } : {}),
+        ...(removed?.size ? { removed: [...removed] } : {})
+      },
+      records
+    )
+    this.itemsSavedAt = savedAt
+    this.savedOrder = records.map((item) => item.id)
+    this.journalLeft = false
+    try {
+      await this.journal.clear()
+    } catch (err) {
+      log.warn(`library: could not remove the ${ITEMS_JOURNAL} taken in`, err)
+    }
+  }
+
+  /** After a quiet spell, items.json takes the journal in: a launch then reads one file, and so does an older AutoSermon. */
+  private scheduleCompact(): void {
+    if (this.compactTimer) clearTimeout(this.compactTimer)
+    this.compactTimer = setTimeout(() => {
+      this.compactTimer = null
+      if (this.disposed) return
+      this.chain = this.chain
+        .then(() => (this.journal.entries > 0 ? this.compactItems() : undefined))
+        .catch((err) => log.error(`library: could not take ${ITEMS_JOURNAL} into items.json`, err))
+    }, JOURNAL_IDLE_MS)
+    this.compactTimer.unref?.()
   }
 
   async close(): Promise<void> {
@@ -1478,8 +1739,21 @@ class LibraryStore {
       clearTimeout(this.timer)
       this.timer = null
     }
+    if (this.compactTimer) {
+      clearTimeout(this.compactTimer)
+      this.compactTimer = null
+    }
     await this.flush()
     await this.chain
+    // Taken in on the way out, so a clean exit leaves items.json whole.
+    if (this.journal.entries > 0 || this.journalLeft) {
+      try {
+        await this.compactItems()
+      } catch (err) {
+        log.error(`library: could not take ${ITEMS_JOURNAL} into items.json; it is replayed at the next launch`, err)
+      }
+    }
+    await this.journal.close()
     this.disposed = true
   }
 
@@ -1635,6 +1909,8 @@ class LibraryStore {
 
   /** Recovery's list. */
   private deletedList(): LibrarySnapshot['deleted'] {
+    // Read with every named change of the items: one look-up per id, not a walk of the library each.
+    const held = this.trash.some((entry) => entry.playlist) ? new Set(this.items.map((item) => item.id)) : null
     return this.trash.map((entry) => ({
       id: entry.id,
       kind: entry.kind,
@@ -1643,7 +1919,7 @@ class LibraryStore {
       slides: entry.slides,
       // What a deleted playlist or schedule held, for the recovery list.
       ...(entry.playlist
-        ? { count: entry.playlist.itemIds.filter((id) => this.getItem(id)).length }
+        ? { count: entry.playlist.itemIds.filter((id) => held?.has(id)).length }
         : entry.schedule
           ? { count: entry.schedule.sessions.length }
           : entry.folder
@@ -1688,10 +1964,13 @@ class LibraryStore {
     return out
   }
 
-  /** What an audience window paints with. */
-  looks(): LibraryLooks {
+  /** What an audience window paints with; item names for all items, none, or the ones listed. */
+  looks(names: boolean | readonly Id[] = true): LibraryLooks {
     const itemNames: Record<Id, string> = {}
-    for (const item of this.items) itemNames[item.id] = item.name
+    const wanted = Array.isArray(names) ? new Set(names) : null
+    if (names !== false) {
+      for (const item of this.items) if (!wanted || wanted.has(item.id)) itemNames[item.id] = item.name
+    }
     return { layouts: [...this.layouts], themes: [...this.themes], stageLayouts: [...this.stageLayouts], itemNames }
   }
 
@@ -2055,18 +2334,38 @@ const emptyCreated = (): ImportResult['created'] => ({
   schedules: []
 })
 
+/** Media goes into a document from its file, a piece at a time: a backup of hours of 4K video is never held in memory. */
 const bundleSource = (): AssetBundleSource => ({
-  read: async (id) => {
+  locate: (id) => {
     const store = mediaStore()
-    if (!store) return null
-    try {
-      return await store.bytes(id)
-    } catch (err) {
-      log.warn(`library: could not read media ${id} while writing a document`, err)
-      return null
+    const asset = store?.get(id)
+    if (!store || !asset) return null
+    return {
+      file: asset.file,
+      mime: asset.mime,
+      path: store.absPath(asset),
+      name: asset.name,
+      ...(asset.internal ? { internal: true } : {})
     }
   }
 })
+
+/** Past this much media an export or a restore says it has started: it takes some seconds. */
+const LONG_COPY_BYTES = 500_000_000
+
+/** "12 KB", "48.3 MB", "18.2 GB". */
+const sizeText = (bytes: number): string =>
+  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`
+
+/** "a.mp4, b.mp4 and 3 more": the files a toast names, a few of them. */
+const someNames = (names: readonly string[]): string =>
+  names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+
+/** Said when an export had to leave media out: a file the library lists that is gone from the disk or cannot be opened. */
+const leftOutText = (names: readonly string[]): string =>
+  `${names.length === 1 ? 'A media file' : `${names.length} media files`} could not be read and ${
+    names.length === 1 ? 'was' : 'were'
+  } left out: ${someNames(names)}. Add ${names.length === 1 ? 'it' : 'them'} to Media again, then export again.`
 
 interface AbsorbedAssets {
   /** Document id → library id. */
@@ -2077,6 +2376,47 @@ interface AbsorbedAssets {
    * which items use them, once those items are in (`markPowerPointOnly`).
    */
   unflagged: Set<Id>
+  /** Document ids of the files the library did not have before this import. */
+  added: Set<Id>
+  /** The files in the document that could not be taken in. */
+  failed: DocumentAsset[]
+}
+
+/** A file in a document past this is unpacked to disk and moved into the media folder, never held whole. */
+const UNPACK_IN_MEMORY_BYTES = 64 * 1024 * 1024
+/** The files the media folder takes from disk (importPaths); any other goes in from memory, as every one once did. */
+const TAKEN_FROM_DISK = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS])
+/** In the library folder: files on their way out of a document into the media folder, a folder each. */
+const UNPACK_DIR = '.unpacking'
+
+/**
+ * One file from a document into the media library.
+ *
+ * A file's id is the SHA-256 of its bytes, so one whose id and size are here
+ * already is the one here: it is handed back unread, as importBuffer would
+ * after reading it, and restoring a backup on the computer it came from
+ * copies none of its videos again. A small file goes in from memory; a large
+ * one is unpacked to `scratch`, hashed on the way, and moved into the media
+ * folder, so it is read once and never held whole.
+ */
+const takeAsset = async (store: MediaStore, asset: DocumentAsset, scratch: string): Promise<MediaAsset> => {
+  const internal = asset.internal === true
+  const here = store.get(asset.id)
+  if (here && here.size === asset.size) return here
+  if (asset.size <= UNPACK_IN_MEMORY_BYTES || !TAKEN_FROM_DISK.has(extOf(asset.file))) {
+    return store.importBuffer(asset.file, await asset.read(), asset.mime, { internal })
+  }
+  const folder = join(scratch, randomUUID())
+  await mkdir(folder, { recursive: true })
+  try {
+    const path = join(folder, basename(asset.file))
+    const hash = await asset.unpack(path)
+    const [imported] = await store.importPaths([path], { internal, hashes: new Map([[path, hash]]), move: true })
+    if (!imported) throw new Error('The media library did not take it.')
+    return imported
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => undefined)
+  }
 }
 
 /**
@@ -2084,20 +2424,28 @@ interface AbsorbedAssets {
  *
  * Each file keeps its internal flag, so restoring a backup or importing a
  * PowerPoint item does not put the deck's slide pictures into the dock.
+ * Files are taken one at a time, so a backup's videos are never all in
+ * memory at once; `scratch` is where a large one is unpacked on its way.
  */
-const absorbAssets = async (assets: DocumentAsset[]): Promise<AbsorbedAssets> => {
+const absorbAssets = async (assets: DocumentAsset[], scratch: string): Promise<AbsorbedAssets> => {
   const map = new Map<Id, Id>()
   const unflagged = new Set<Id>()
+  const added = new Set<Id>()
+  const failed: DocumentAsset[] = []
   const store = mediaStore()
-  if (!store || assets.length === 0) return { map, unflagged }
+  if (!store || assets.length === 0) return { map, unflagged, added, failed }
   const had = new Set(store.list().map((a) => a.id))
   for (const asset of assets) {
     try {
-      const imported = await store.importBuffer(asset.file, asset.bytes, asset.mime, { internal: asset.internal === true })
+      const imported = await takeAsset(store, asset, scratch)
       map.set(asset.id, imported.id)
-      if (asset.internal === undefined && !had.has(imported.id)) unflagged.add(imported.id)
+      if (!had.has(imported.id)) {
+        added.add(asset.id)
+        if (asset.internal === undefined) unflagged.add(imported.id)
+      }
       had.add(imported.id)
     } catch (err) {
+      failed.push(asset)
       log.warn(`library: bundled media "${asset.file}" could not be imported`, err)
     }
   }
@@ -2106,7 +2454,7 @@ const absorbAssets = async (assets: DocumentAsset[]): Promise<AbsorbedAssets> =>
   } catch (err) {
     log.warn('library: media index flush after import failed', err)
   }
-  return { map, unflagged }
+  return { map, unflagged, added, failed }
 }
 
 /** Marks the unflagged files only the given PowerPoint items use as internal. */
@@ -2276,6 +2624,8 @@ const mod: ServiceModule = {
       log.error('library: failed to open the library', err)
       ctx.toast('error', `Your library could not be opened: ${errorText(err)}`)
     }
+    // What a restore or an import was unpacking when the app last closed.
+    void rm(join(ctx.paths.library, UNPACK_DIR), { recursive: true, force: true }).catch(() => undefined)
 
     /*
      * Recovery keeps deleted items for the period in Settings → Recovery. It
@@ -2357,13 +2707,52 @@ const mod: ServiceModule = {
       return library.getItem(saved.id) ?? saved
     }
 
+    /**
+     * saveItem for several items at once: Move to folder, Type or a theme for
+     * a selection. Each saveItem looks its item up and files the whole library
+     * again, so a change to every song of a large library, sent one call an
+     * item, was quadratic here. This is one pass, one filing and one write,
+     * announced once with every id. Nothing is saved when one cannot be.
+     * Resolves with the items as stored, in the order given.
+     */
+    function saveItems(raws: ServiceItem[]): ServiceItem[] {
+      const incoming: ServiceItem[] = []
+      for (const raw of raws) {
+        const item = coerceItem(raw)
+        if (!item) throw new Error('Those items could not be saved.')
+        incoming.push(item)
+      }
+      if (incoming.length === 0) return []
+      const stamp = nowStamp()
+      const at = new Map(library.items.map((item, i) => [item.id, i]))
+      for (const item of incoming) {
+        const i = at.get(item.id)
+        const existing = i === undefined ? undefined : library.items[i]
+        const saved: ServiceItem = { ...item, createdAt: existing?.createdAt ?? item.createdAt, updatedAt: stamp }
+        if (i === undefined) {
+          at.set(saved.id, library.items.length)
+          library.items.push(saved)
+        } else {
+          library.items[i] = saved
+        }
+      }
+      library.markItemsDirty(incoming.map((item) => item.id))
+      library.settleFolders()
+      // Filing changes a record in place, so the places found above still hold.
+      return incoming.map((item) => library.items[at.get(item.id)!]!)
+    }
+
     ctx.handle('library:snapshot', async () => library.snapshot())
     ctx.handle('library:parts', async (collections: LibraryCollection[], itemIds?: Id[] | null) =>
       library.parts(Array.isArray(collections) ? collections : [], Array.isArray(itemIds) ? itemIds : null)
     )
-    ctx.handle('library:looks', async () => library.looks())
+    ctx.handle('library:looks', async (opts?: { names?: unknown }) => {
+      const names = opts?.names
+      return library.looks(names === false ? false : Array.isArray(names) ? names.filter((id): id is Id => typeof id === 'string') : true)
+    })
 
     ctx.handle('library:saveItem', async (item) => saveItem(item))
+    ctx.handle('library:saveItems', async (items) => saveItems(Array.isArray(items) ? items : []))
 
     ctx.handle('library:deleteItem', async (id) => {
       const item = library.getItem(id)
@@ -2423,6 +2812,8 @@ const mod: ServiceModule = {
       }
       library.markItemsDirty([entry.id])
       library.markDirty('playlists', 'trash')
+      // Its folder may have been deleted since: it is filed by kind rather than left in no folder.
+      library.settleFolders()
       ctx.toast('success', `"${entry.name}" is back in your library.`)
     })
 
@@ -2461,6 +2852,8 @@ const mod: ServiceModule = {
       const slideIds = new Map<Id, Id>()
       copy.id = makeId()
       copy.name = `${source.name} copy`
+      // The original stays the one the ProPresenter sync keeps up to date.
+      copy.tags = withoutOrigin(copy.tags)
       copy.createdAt = nowStamp()
       copy.updatedAt = copy.createdAt
       for (const slide of copy.slides) {
@@ -2478,7 +2871,8 @@ const mod: ServiceModule = {
       const at = library.items.findIndex((item) => item.id === id)
       if (at >= 0) library.items.splice(at + 1, 0, copy)
       else library.items.push(copy)
-      library.markDirty('items')
+      // Named: a window takes the copy and the order, not every item again.
+      library.markItemsDirty([copy.id])
       return copy
     })
 
@@ -2759,6 +3153,8 @@ const mod: ServiceModule = {
       upsert(library.themes, saved)
       library.unremove('themes', saved.id)
       library.markDirty('themes')
+      // The browser display paints from memory: it takes the edit now, not after the write.
+      ctx.services.server?.refreshDisplay?.()
       return saved
     })
 
@@ -2768,15 +3164,16 @@ const mod: ServiceModule = {
       removeById(library.themes, id)
       // A built-in the church deletes stays deleted (load adds missing ones back).
       if (theme.system) library.markRemoved('themes', id)
-      let touchedItems = false
+      const touched: Id[] = []
       for (const item of library.items) {
         if (item.themeId !== id) continue
         item.themeId = null
         item.updatedAt = nowStamp()
-        touchedItems = true
+        touched.push(item.id)
       }
       library.markDirty('themes')
-      if (touchedItems) library.markDirty('items')
+      if (touched.length) library.markItemsDirty(touched)
+      ctx.services.server?.refreshDisplay?.()
       // Nor may new items keep starting in a theme that is gone.
       if (ctx.settings().ui.defaultThemeId === id) {
         try {
@@ -2853,6 +3250,7 @@ const mod: ServiceModule = {
       upsert(library.layouts, incoming)
       library.unremove('layouts', incoming.id)
       library.markDirty('layouts')
+      ctx.services.server?.refreshDisplay?.()
       return incoming
     })
 
@@ -2881,6 +3279,7 @@ const mod: ServiceModule = {
           log.warn('library: could not repoint the display layout setting', err)
         }
       }
+      ctx.services.server?.refreshDisplay?.()
     })
 
     /* ------------------------------------------------------------ props */
@@ -3026,6 +3425,75 @@ const mod: ServiceModule = {
 
     /* ------------------------------------------------------------ export */
 
+    /** One item's file: the item, the theme it wears, and the media both use. */
+    const itemDocument = (item: ServiceItem): { payload: unknown; assetIds: Id[] } => {
+      const assetIds = new Set<Id>()
+      const theme = item.themeId ? library.getTheme(item.themeId) : undefined
+      const themes = theme ? [theme] : []
+      collectItemAssets([item], assetIds)
+      collectThemeAssets(themes, assetIds)
+      return { payload: { item, themes }, assetIds: [...assetIds] }
+    }
+
+    /**
+     * Several items picked in the library, one file each, into a folder asked
+     * for once. A file already there is never written over: the new one takes
+     * a number, as two items of the same name do.
+     */
+    const exportItems = async (items: ServiceItem[]): Promise<SaveDialogResult> => {
+      const extension = DOC_EXTENSIONS.item
+      let folder: string
+      if (isE2E()) {
+        // A fixed folder, emptied first, so a spec reads back exactly what this export wrote.
+        folder = join(e2eDir(), 'items')
+        await rm(folder, { recursive: true, force: true })
+        await mkdir(folder, { recursive: true })
+      } else {
+        const [chosen] = await openDialogFor(ctx, {
+          title: `Export ${items.length} items`,
+          buttonLabel: 'Export here',
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (!chosen) return { canceled: true, path: null }
+        folder = chosen
+      }
+
+      // Lower case: Windows and macOS see "Grace.asitem" and "grace.asitem" as one file.
+      const taken = new Set((await readdir(folder).catch(() => [] as string[])).map((entry) => entry.toLowerCase()))
+      let written = 0
+      const failed: Array<{ name: string; err: unknown }> = []
+      const missing = new Set<string>()
+      for (const item of items) {
+        const stem = safeFileName(item.name, 'Item')
+        let fileName = `${stem}.${extension}`
+        for (let n = 2; taken.has(fileName.toLowerCase()); n += 1) fileName = `${stem} ${n}.${extension}`
+        taken.add(fileName.toLowerCase())
+        const { payload, assetIds } = itemDocument(item)
+        try {
+          const done = await writeDocument(join(folder, fileName), 'item', payload, assetIds, bundleSource(), { version: appVersion() })
+          for (const name of done.missing) missing.add(name)
+          written += 1
+        } catch (err) {
+          log.error(`library: export of "${item.name}" failed`, err)
+          failed.push({ name: item.name, err })
+        }
+      }
+
+      if (failed.length > 0) {
+        const [first] = failed
+        const more = failed.length > 1 ? ` and ${failed.length - 1} more` : ''
+        ctx.toast('error', `Could not export "${first.name}"${more}: ${errorText(first.err)}`)
+      }
+      if (missing.size > 0) {
+        log.warn(`library: media left out of the export, could not be read: ${[...missing].join(', ')}`)
+        ctx.toast('warn', leftOutText([...missing]))
+      }
+      if (written === 0) return { canceled: true, path: null }
+      ctx.toast('success', `Exported ${written} item${written === 1 ? '' : 's'} to ${folder}`)
+      log.info(`library: exported ${written} items to ${folder}`)
+      return { canceled: false, path: folder }
+    }
+
     const exportDocument = async (kind: AutoSermonDocKind, ids: Id[]): Promise<SaveDialogResult> => {
       const extension = DOC_EXTENSIONS[kind]
       const assetIds = new Set<Id>()
@@ -3074,20 +3542,17 @@ const mod: ServiceModule = {
           break
         }
         case 'item': {
-          const item = ids.map((id) => library.getItem(id)).find((entry): entry is ServiceItem => Boolean(entry))
+          const items = [...new Set(ids)].map((id) => library.getItem(id)).filter((entry): entry is ServiceItem => Boolean(entry))
+          const item = items[0]
           if (!item) {
             ctx.toast('warn', 'Select an item to export first.')
             return { canceled: true, path: null }
           }
-          if (ids.length > 1) {
-            ctx.toast('info', 'Only one item can be exported at a time. Export a service to include several.')
-          }
-          const theme = item.themeId ? library.getTheme(item.themeId) : undefined
-          const themes = theme ? [theme] : []
-          collectItemAssets([item], assetIds)
-          collectThemeAssets(themes, assetIds)
+          if (items.length > 1) return exportItems(items)
+          const document = itemDocument(item)
+          for (const id of document.assetIds) assetIds.add(id)
           name = item.name
-          payload = { item, themes }
+          payload = document.payload
           break
         }
         case 'theme': {
@@ -3167,17 +3632,23 @@ const mod: ServiceModule = {
       )
       if (!target) return { canceled: true, path: null }
 
+      // Gigabytes of video take a while to copy: say it has started.
+      const mediaBytes = [...assetIds].reduce((sum, id) => sum + (mediaStore()?.get(id)?.size ?? 0), 0)
+      if (mediaBytes >= LONG_COPY_BYTES) ctx.toast('info', `Exporting ${basename(target)} · ${sizeText(mediaBytes)} of media…`)
+
       try {
         const written = await writeDocument(target, kind, payload, [...assetIds], bundleSource(), {
           version: appVersion()
         })
-        const mb = written.bytes / 1_000_000
         ctx.toast(
           'success',
-          `Exported ${basename(target)}${written.assets > 0 ? ` with ${written.assets} media file${written.assets === 1 ? '' : 's'}` : ''} · ${
-            mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(written.bytes / 1000))} KB`
-          }.`
+          `Exported ${basename(target)}${written.assets > 0 ? ` with ${written.assets} media file${written.assets === 1 ? '' : 's'}` : ''} · ${sizeText(written.bytes)}.`
         )
+        // A backup without a video it should hold is found out on the day it is needed; say so now.
+        if (written.missing.length > 0) {
+          log.warn(`library: media left out of ${target}, could not be read: ${written.missing.join(', ')}`)
+          ctx.toast('warn', leftOutText(written.missing))
+        }
         log.info(`library: exported ${kind} to ${target}`)
         return { canceled: false, path: target }
       } catch (err) {
@@ -3197,20 +3668,25 @@ const mod: ServiceModule = {
 
     /* ------------------------------------------------------------ import */
 
-    /** Merge one validated AutoSermon document into the library, re-idding it. */
+    /** Where a document's large files are unpacked on their way into the media folder. */
+    const unpackDir = join(ctx.paths.library, UNPACK_DIR)
+
+    /** Merge one validated AutoSermon document into the library, re-idding it; gives how many of its media files could not be taken in. */
     const absorbDocument = async (
       document: ReadDocumentResult,
       created: ImportResult['created']
-    ): Promise<void> => {
+    ): Promise<number> => {
       const remap = createRemap()
-      const absorbed = await absorbAssets(document.assets)
+      const absorbed = await absorbAssets(document.assets, unpackDir)
       for (const [oldId, newId] of absorbed.map) remap.keep(oldId, newId)
       const addedItems: ServiceItem[] = []
 
+      const origins = originKeys(library.items)
       const importCtx: ImportContext = {
         remap,
         isBuiltIn: (id) => library.knowsId(id),
-        hasAsset: (id) => mediaStore()?.has(id) ?? false
+        hasAsset: (id) => mediaStore()?.has(id) ?? false,
+        hasOrigin: (key) => origins.has(key)
       }
 
       const addThemes = (themes: Theme[]): void => {
@@ -3221,14 +3697,16 @@ const mod: ServiceModule = {
         if (themes.length > 0) library.markDirty('themes')
       }
 
-      const addItems = (items: ServiceItem[]): ServiceItem[] => {
+      const addItems = (items: ServiceItem[], schedules: readonly Schedule[] = []): ServiceItem[] => {
         const cloned = reidItems(items, importCtx)
+        // The sessions that came with them get their new ids first, so a slide's timer link follows its session.
+        for (const schedule of schedules) for (const session of schedule.sessions) remap.assign(session.id)
         relinkItems(cloned, importCtx)
         for (const item of cloned) {
           upsert(library.items, item)
           created.items.push(item.id)
         }
-        if (cloned.length > 0) library.markDirty('items')
+        if (cloned.length > 0) library.markItemsDirty(cloned.map((item) => item.id))
         addedItems.push(...cloned)
         return cloned
       }
@@ -3237,7 +3715,7 @@ const mod: ServiceModule = {
       switch (body.kind) {
         case 'service': {
           addThemes(body.service.themes)
-          addItems(body.service.items)
+          addItems(body.service.items, body.service.schedule ? [body.service.schedule] : [])
           const playlist = reidPlaylist(body.service.playlist, importCtx)
           upsert(library.playlists, playlist)
           created.playlists.push(playlist.id)
@@ -3309,7 +3787,7 @@ const mod: ServiceModule = {
             library.markDirty('layouts')
           }
 
-          addItems(body.backup.items)
+          addItems(body.backup.items, body.backup.schedules)
 
           for (const raw of body.backup.playlists) {
             const playlist = reidPlaylist(raw, importCtx)
@@ -3329,9 +3807,60 @@ const mod: ServiceModule = {
           throw new DocumentError('Install Bible translations from the Bible tab.')
       }
       await markPowerPointOnly(absorbed.unflagged, addedItems, library.assetHolders())
+      return absorbed.failed.length
     }
 
-    const importFiles = async (paths: string[]): Promise<ImportResult> => {
+    /**
+     * A file that carries the ids of the library it came from gets new ones,
+     * as the app's own documents do. Taken in as they were, a second import
+     * of the same JSON file wrote over the first, edits and all. A folder, a
+     * trigger item or a timer session it names that this library has is
+     * still pointed at, and its pictures keep their ids, which are the files'
+     * own: adding the same files later brings them back, as it always did.
+     */
+    const freshIds = (foreign: ForeignImport): ForeignImport => {
+      if (!foreign.keepsIds) return foreign
+      const origins = originKeys(library.items)
+      const importCtx: ImportContext = {
+        remap: createRemap(),
+        isBuiltIn: (id) => library.knowsId(id),
+        hasAsset: () => true,
+        hasFolder: (id) => library.folders.some((folder) => folder.id === id),
+        hasItem: (id) => Boolean(library.getItem(id)),
+        hasSession: (id) => library.schedules.some((schedule) => schedule.sessions.some((session) => session.id === id)),
+        hasOrigin: (key) => origins.has(key)
+      }
+      const items = reidItems(foreign.items, importCtx)
+      // After the items, so a session triggered by one follows it; before the links, so a slide's timer follows its session.
+      const schedules = foreign.schedules.map((schedule) => reidSchedule(schedule, importCtx))
+      relinkItems(items, importCtx)
+      return { ...foreign, items, schedules, keepsIds: false }
+    }
+
+    /**
+     * Files the items an import made where the operator said: in that folder,
+     * and as that kind, a song taking the song colour where it had the
+     * presentation one. The window used to do this after the import, saving
+     * every item a second time. A folder this library has not got is passed
+     * over, and the items are filed by kind as before.
+     */
+    const fileInto = (ids: Id[], into: { folderId?: unknown; kind?: unknown }): void => {
+      const folderId = typeof into.folderId === 'string' && library.folders.some((f) => f.id === into.folderId) ? into.folderId : null
+      const kind = IMPORT_KINDS.find((k) => k === into.kind) ?? null
+      if (!folderId && !kind) return
+      const want = new Set(ids)
+      for (const item of library.items) {
+        if (!want.has(item.id)) continue
+        if (folderId) item.folderId = folderId
+        if (kind && item.kind !== kind) {
+          if (item.color === kindColor(item.kind)) item.color = kindColor(kind)
+          item.kind = kind
+        }
+      }
+      library.markItemsDirty(ids)
+    }
+
+    const importFiles = async (paths: string[], into?: { folderId?: unknown; kind?: unknown }): Promise<ImportResult> => {
       const created = emptyCreated()
       const problems: string[] = []
       let lastKind: AutoSermonDocKind | undefined
@@ -3341,12 +3870,15 @@ const mod: ServiceModule = {
         try {
           if (docKind) {
             const document = await readDocument(file)
-            await absorbDocument(document, created)
+            const failed = await absorbDocument(document, created)
+            if (failed > 0) {
+              problems.push(`${basename(file)}: ${failed} media file${failed === 1 ? '' : 's'} in it could not be imported.`)
+            }
             lastKind = document.manifest.kind
           } else if (FOREIGN_EXTENSIONS.includes(extOf(file))) {
             // PowerPoint takes some seconds to open a deck and draw it; say it has started.
             if (PRESENTATION_EXTENSIONS.includes(extOf(file))) ctx.toast('info', `Importing ${basename(file)}…`)
-            const foreign = await importForeignFile(file, defaultTheme())
+            const foreign = freshIds(await importForeignFile(file, defaultTheme()))
             // Into the folder the file names, made if the library has none of that name.
             let folderId: Id | null = null
             if (foreign.folder) {
@@ -3367,7 +3899,7 @@ const mod: ServiceModule = {
               upsert(library.schedules, schedule)
               created.schedules.push(schedule.id)
             }
-            if (foreign.items.length > 0) library.markDirty('items')
+            if (foreign.items.length > 0) library.markItemsDirty(foreign.items.map((item) => item.id))
             if (foreign.schedules.length > 0) library.markDirty('schedules')
             problems.push(...foreign.warnings)
             if (foreign.items.length === 0 && foreign.schedules.length === 0 && foreign.warnings.length === 0) {
@@ -3382,6 +3914,9 @@ const mod: ServiceModule = {
           problems.push(`${basename(file)}: ${message}`)
         }
       }
+      if (into && created.items.length > 0) fileInto(created.items, into)
+      // An item from another library names a folder this one has not got: it is filed by kind, as at a launch.
+      if (created.items.length > 0) library.settleFolders()
 
       const total =
         created.items.length +
@@ -3495,11 +4030,11 @@ const mod: ServiceModule = {
         upsert(library.schedules, schedule)
         created.schedules.push(schedule.id)
       }
-      if (built.items.length) library.markDirty('items')
+      if (built.items.length) library.markItemsDirty(created.items)
       if (built.playlists.length) library.markDirty('playlists')
       if (built.schedules.length) library.markDirty('schedules')
+      // The write announces what it made, by name; a second, bare change sent every window the whole library.
       await library.flush()
-      ctx.emit({ type: 'library:changed' })
 
       const warnings = [...problems, ...built.warnings]
       const ok = created.items.length + created.playlists.length + created.schedules.length > 0
@@ -3515,7 +4050,7 @@ const mod: ServiceModule = {
       return { ok, created, warnings }
     })
 
-    ctx.handle('doc:import', async (paths) => {
+    ctx.handle('doc:import', async (paths, into) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
       if (chosen.length === 0) {
         chosen = isE2E()
@@ -3527,7 +4062,7 @@ const mod: ServiceModule = {
             })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
-      return importFiles(chosen)
+      return importFiles(chosen, into && typeof into === 'object' ? into : undefined)
     })
 
     /* ----------------------------------------------------------- restore */
@@ -3580,7 +4115,9 @@ const mod: ServiceModule = {
         log.warn('library: could not write the pre-restore snapshot', err)
       }
 
-      const absorbed = await absorbAssets(document.assets)
+      const coming = document.assets.reduce((sum, asset) => sum + (mediaStore()?.get(asset.id)?.size === asset.size ? 0 : asset.size), 0)
+      if (coming >= LONG_COPY_BYTES) ctx.toast('info', `Restoring ${basename(file)} · ${sizeText(coming)} of media…`)
+      const absorbed = await absorbAssets(document.assets, unpackDir)
       const assetMap = absorbed.map
       for (const item of backup.items) retargetSlides(item.slides, assetMap)
       for (const theme of backup.themes) retargetTheme(theme, assetMap)
@@ -3669,6 +4206,29 @@ const mod: ServiceModule = {
         const store = mediaStore()
         if (store) for (const folder of shelves) store.saveFolder(folder)
       }
+      /*
+       * A file new to this computer came in named after its hash and on no
+       * shelf: it takes the name, shelf and look the backup gave it. One the
+       * library had already keeps what it has here. Before the PowerPoint
+       * pass below, which takes a deck's pictures off their shelves again.
+       */
+      const listed = new Map(backup.media.map((asset) => [asset.id, asset]))
+      const media = mediaStore()
+      for (const id of media ? absorbed.added : []) {
+        const was = listed.get(id)
+        const now = assetMap.get(id)
+        if (!media || !was || !now) continue
+        const shelf = was.folderId && media.folders().some((folder) => folder.id === was.folderId) ? was.folderId : null
+        media.update(now, {
+          name: was.name,
+          ...(was.internal ? {} : { folderId: shelf }),
+          ...(typeof was.order === 'number' ? { order: was.order } : {}),
+          tags: was.tags,
+          ...(was.credit !== undefined ? { credit: was.credit } : {}),
+          ...(was.fit !== undefined ? { fit: was.fit } : {}),
+          ...(was.crop !== undefined ? { crop: was.crop } : {})
+        })
+      }
       // Every collection is the backup's now, whatever could not be read before.
       library.markWhole()
       // A backup from before the internal flag: its decks' pictures stay out of the dock all the same.
@@ -3688,7 +4248,8 @@ const mod: ServiceModule = {
         'playlistFolders',
         'trash'
       )
-      await library.flush()
+      // Announced once below, as the whole library: named here too, every window fetched all of it twice.
+      await library.flushQuietly()
 
       created.items = library.items.map((entry) => entry.id)
       created.playlists = library.playlists.map((entry) => entry.id)
@@ -3698,14 +4259,15 @@ const mod: ServiceModule = {
 
       // The backup's settings, with its defaults moved off what was retired; without any, this computer's defaults moved.
       const moved = retired.settings
-      const settings = backup.settings
+      const own = backup.settings ? withoutMachine(backup.settings) : null
+      const settings = own
         ? moved
           ? {
-              ...backup.settings,
-              ui: { ...backup.settings.ui, ...moved.ui },
-              display: { ...backup.settings.display, ...moved.display }
+              ...own,
+              ui: { ...own.ui, ...moved.ui },
+              display: { ...own.display, ...moved.display }
             }
-          : backup.settings
+          : own
         : moved
       if (settings) {
         try {
@@ -3715,8 +4277,19 @@ const mod: ServiceModule = {
         }
       }
 
+      // Every collection is the backup's, the media with them: each window reads the whole library again.
+      // That covers the files it took in, so the next save need not name the media again.
+      ctx.services.media?.takeGained?.()
       ctx.emit({ type: 'library:changed' })
       ctx.toast('success', `Restored ${created.items.length} item${created.items.length === 1 ? '' : 's'} from ${basename(file)}.`)
+      if (absorbed.failed.length > 0) {
+        const names = absorbed.failed.map((asset) => listed.get(asset.id)?.name || asset.file)
+        log.warn(`library: media in ${file} could not be restored: ${names.join(', ')}`)
+        ctx.toast(
+          'warn',
+          `${names.length === 1 ? 'A media file' : `${names.length} media files`} could not be restored: ${someNames(names)}. Check disk space, or restore another backup.`
+        )
+      }
       log.info(`library: restored from ${file}`)
       return { ok: true, kind: 'backup' as AutoSermonDocKind, created }
     })
@@ -3758,22 +4331,23 @@ const mod: ServiceModule = {
 
       const renderer = new OffscreenRenderer()
       let written = 0
+      /** Slides that had to be drawn without their pictures. */
+      let bare = 0
       try {
         for (let index = 0; index < ordered.length; index += 1) {
           const slide = ordered[index]
-          const assets = await resolveSlideAssets(slide)
-          let png: Buffer
-          try {
-            png = await renderer.capture(slideDocument(slide, assets, scale), width, height)
-          } catch (err) {
-            // A huge embedded background can defeat the data: URL. Losing the
-            // artwork beats losing the slide, so retry with the text only.
-            log.warn(`library: slide ${index + 1} render retried without media`, err)
-            png = await renderer.capture(slideDocument(slide, new Map(), scale), width, height)
+          // From a page file, the pictures by address: nothing large goes into a URL.
+          let drawn = await renderer.grab(slideDocument(slide, slideAssetUrls(slide), scale), width, height, SLIDE_RENDER_TIMEOUT_MS)
+          if (!drawn.ok) {
+            // Losing the artwork beats losing the slide, so it is drawn again with the text only.
+            log.warn(`library: slide ${index + 1} drawn again without its media (${drawn.reason})`)
+            drawn = await renderer.grab(slideDocument(slide, new Map(), scale), width, height, SLIDE_RENDER_TIMEOUT_MS)
+            if (!drawn.ok) throw new Error(`Slide ${index + 1} could not be drawn.`)
+            bare += 1
           }
           const label = safeFileName(slide.title ?? firstLine(slideText(slide), 40), 'Slide')
           const file = join(folder, `${pad2(index + 1)} ${label}.png`)
-          await writeFile(file, png)
+          await writeFile(file, drawn.image.toPNG())
           written += 1
         }
       } catch (err) {
@@ -3786,7 +4360,13 @@ const mod: ServiceModule = {
 
       // The one toast for an export (the desk's callers add none), and it says where they went.
       ctx.toast('success', `Exported ${written} slide image${written === 1 ? '' : 's'} to ${folder}`)
-      log.info(`library: wrote ${written} slide images to ${folder}`)
+      if (bare > 0) {
+        ctx.toast(
+          'warn',
+          `${bare === 1 ? 'One slide was' : `${bare} slides were`} exported without ${bare === 1 ? 'its' : 'their'} pictures. Try exporting again.`
+        )
+      }
+      log.info(`library: wrote ${written} slide images to ${folder}${bare > 0 ? `, ${bare} without their media` : ''}`)
       return { canceled: false, path: folder }
     })
 
@@ -3924,6 +4504,18 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     stageLayouts: library.stageLayouts,
     playlistFolders: library.playlistFolders
   }
+}
+
+/**
+ * A backup's settings without the computer it was made on. The account block
+ * is a machine's own (its device id and name, its check-in), as a settings
+ * import already keeps it. A restore that took it over put two computers in
+ * one seat against the device cap, and each dropped the other's program
+ * updates on the network as its own echoes.
+ */
+const withoutMachine = (settings: Settings): Omit<Settings, 'account'> => {
+  const { account: _machine, ...rest } = settings
+  return rest
 }
 
 export default mod

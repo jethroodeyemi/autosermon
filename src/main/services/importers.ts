@@ -39,6 +39,12 @@ export interface ForeignImport {
    * library's name, as the workspace sync files it.
    */
   folder?: string
+  /**
+   * The items and schedules carry the ids the file gave them, of the library
+   * it came from (a JSON file of the app's own shapes): they are given new
+   * ones on the way in, as the app's own documents are.
+   */
+  keepsIds?: boolean
 }
 
 const empty = (): ForeignImport => ({ items: [], schedules: [], warnings: [] })
@@ -752,6 +758,9 @@ const parseJsonImport = (text: string, name: string, theme: Theme | null = null)
 
   if (result.items.length === 0 && result.schedules.length === 0) {
     result.warnings.push(`${name}: no items or schedule rows were recognised in this JSON file.`)
+  } else {
+    // An item, a slide or a session read whole keeps the id it was written with.
+    result.keepsIds = true
   }
   return result
 }

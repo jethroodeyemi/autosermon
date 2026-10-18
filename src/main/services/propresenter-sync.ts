@@ -595,7 +595,14 @@ export const syncWorkspace = async (
   const byOrigin = new Map<string, ServiceItem>()
   for (const item of snapshot.items) {
     const origin = originOf(item)
-    if (origin) byOrigin.set(origin.key, item)
+    if (!origin) continue
+    /*
+     * A copy made before duplicates dropped the tag carries the same origin:
+     * the oldest is the one the sync made. The copy, spliced in after it,
+     * used to win, and was put back as ProPresenter has it.
+     */
+    const had = byOrigin.get(origin.key)
+    if (!had || item.createdAt < had.createdAt) byOrigin.set(origin.key, item)
   }
 
   const folderIds = new Map<string, Id>()

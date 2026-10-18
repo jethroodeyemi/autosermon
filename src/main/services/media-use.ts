@@ -124,6 +124,13 @@ export const assetsOnScreen = (state: Pick<ProgramState, 'content' | 'media' | '
 }
 
 /**
+ * What a person may not delete now: what the screens show and the track
+ * playing. Not the tracks queued after it, which Next skips when they go.
+ */
+export const assetsShowing = (state: Pick<ProgramState, 'content' | 'media' | 'props' | 'messages' | 'audio'> | null | undefined): Set<Id> =>
+  assetsOnScreen(state && { ...state, audio: state.audio && { ...state.audio, queue: [] } })
+
+/**
  * The internal assets nothing uses any more, which may be deleted.
  *
  * Only ever internal ones: a file a person put in the library is theirs to

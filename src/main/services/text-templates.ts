@@ -17,6 +17,7 @@
  * runner (template-sandbox.ts), because that code is untrusted — templates are
  * shared as files — and must run where it cannot reach the app.
  */
+import { Worker } from 'node:worker_threads'
 import { makeId, textSlide } from '@shared/defaults'
 import type { Slide, TextLayer, TextTemplate, Verse, VerseRef } from '@shared/types'
 import type { ServiceContext } from '../context'
@@ -144,6 +145,103 @@ export const compilePattern = (pattern: string): RegExp | null => {
   }
 }
 
+/** Where a pattern matched one line, as [index, length]; null where it did not. */
+export type LineMatch = [number, number] | null
+
+/** How long a template's pattern may take over the whole text. */
+export const PATTERN_TIMEOUT_MS = 1000
+/** The matcher's thread is ended after this long unused. */
+const MATCHER_IDLE_MS = 30_000
+
+/**
+ * The thread a pattern runs in. A pattern is the template's to choose, and
+ * one such as ^(\w+\s?)+:$ takes seconds on one line of a song and minutes
+ * on a longer one; run here, on the main thread, that stopped every window
+ * and every screen. In a thread of its own it can be ended when it overruns.
+ */
+const MATCHER_SOURCE = `
+const { parentPort } = require('node:worker_threads');
+parentPort.on('message', ({ source, flags, lines }) => {
+  try {
+    const pattern = new RegExp(source, flags);
+    const matches = lines.map((line) => {
+      if (!line) return null;
+      const match = pattern.exec(line);
+      return match ? [match.index, match[0].length] : null;
+    });
+    parentPort.postMessage({ ok: true, matches });
+  } catch (err) {
+    parentPort.postMessage({ ok: false, error: String((err && err.message) || err) });
+  }
+});
+`
+
+let matcher: Worker | null = null
+let matcherIdle: NodeJS.Timeout | null = null
+/** One pattern at a time: a pattern that overruns ends the thread, and must not take another's run with it. */
+let matching: Promise<unknown> = Promise.resolve()
+
+const endMatcher = (): void => {
+  if (matcherIdle) clearTimeout(matcherIdle)
+  matcherIdle = null
+  const worker = matcher
+  matcher = null
+  void worker?.terminate().catch(() => undefined)
+}
+
+const runMatch = (pattern: RegExp, lines: string[]): Promise<LineMatch[]> =>
+  new Promise((resolve, reject) => {
+    if (matcherIdle) clearTimeout(matcherIdle)
+    matcherIdle = null
+    let worker: Worker
+    try {
+      worker = matcher ??= new Worker(MATCHER_SOURCE, { eval: true })
+      // Never what keeps a quitting app, or a test run, alive.
+      worker.unref()
+    } catch {
+      reject(new Error('The pattern could not be run.'))
+      return
+    }
+    const finish = (): void => {
+      clearTimeout(timer)
+      worker.off('message', onMessage)
+      worker.off('error', onError)
+      worker.off('exit', onExit)
+    }
+    const onMessage = (data: { ok?: boolean; matches?: LineMatch[]; error?: string }): void => {
+      finish()
+      matcherIdle = setTimeout(endMatcher, MATCHER_IDLE_MS)
+      matcherIdle.unref?.()
+      if (data?.ok && Array.isArray(data.matches)) resolve(data.matches)
+      else reject(new Error(data?.error ? `The pattern failed: ${data.error}` : 'The pattern failed.'))
+    }
+    const onError = (): void => {
+      finish()
+      if (matcher === worker) matcher = null
+      reject(new Error('The pattern could not be run.'))
+    }
+    const onExit = onError
+    const timer = setTimeout(() => {
+      finish()
+      if (matcher === worker) endMatcher()
+      reject(new Error('The pattern ran longer than 1 second and was stopped.'))
+    }, PATTERN_TIMEOUT_MS)
+    worker.on('message', onMessage)
+    worker.on('error', onError)
+    worker.on('exit', onExit)
+    worker.postMessage({ source: pattern.source, flags: pattern.flags, lines })
+  })
+
+/**
+ * Where the pattern matches each line, worked out off the main thread and
+ * given up after PATTERN_TIMEOUT_MS. Rejects with a message for the operator.
+ */
+export const matchLines = (pattern: RegExp, lines: string[]): Promise<LineMatch[]> => {
+  const run = matching.then(() => runMatch(pattern, lines))
+  matching = run.catch(() => undefined)
+  return run
+}
+
 /**
  * A new slide starts at every line the pattern matches.
  *
@@ -153,11 +251,11 @@ export const compilePattern = (pattern: string): RegExp | null => {
  * with more words on it keeps them, as the first line of its slide. Within a
  * section, blank lines still separate slides, so a verse two slides long is
  * the same verse on both.
+ *
+ * `matches` is where the pattern matched each line of the text, trimmed
+ * (matchLines); this stays a plain function of the two.
  */
-const splitRegex = (text: string, template: TextTemplate): SlideDraft[] => {
-  const pattern = compilePattern(template.regex)
-  if (!pattern) return paragraphDrafts(text)
-
+export const splitRegex = (text: string, matches: LineMatch[]): SlideDraft[] => {
   const drafts: SlideDraft[] = []
   let lines: string[] = []
   let group: string | undefined
@@ -174,19 +272,20 @@ const splitRegex = (text: string, template: TextTemplate): SlideDraft[] => {
     lines = []
   }
 
-  for (const raw of normalise(text).split('\n')) {
+  for (const [at, raw] of normalise(text).split('\n').entries()) {
     const line = raw.trim()
-    const match = line ? pattern.exec(line) : null
+    const match = line ? matches[at] : null
     if (!match) {
       lines.push(raw)
       continue
     }
     flush()
     marks += 1
-    const rest = (line.slice(0, match.index) + line.slice(match.index + match[0].length)).replace(/^[\s:.\-–—]+$/, '').trim()
+    const [index, length] = match
+    const rest = (line.slice(0, index) + line.slice(index + length)).replace(/^[\s:.\-–—]+$/, '').trim()
     if (rest) {
       // Words beside the match are words for the screen.
-      group = songGroup(match[0]) ?? undefined
+      group = songGroup(line.slice(index, index + length)) ?? undefined
       title = undefined
       lines.push(raw)
     } else {
@@ -246,8 +345,21 @@ export const templateDrafts = async (
   const source = normalise(text ?? '')
   if (!source.trim()) return { drafts: [] }
   switch (template.processing) {
-    case 'regex':
-      return { drafts: splitRegex(source, template) }
+    case 'regex': {
+      const pattern = compilePattern(template.regex)
+      if (!pattern) return { drafts: paragraphDrafts(source) }
+      try {
+        const matches = await matchLines(pattern, source.split('\n').map((line) => line.trim()))
+        return { drafts: splitRegex(source, matches) }
+      } catch (err) {
+        // As for a script that fails: the church still gets slides, and is told why they are plain.
+        const reason = errorText(err).replace(/\.?$/, '.')
+        return {
+          drafts: paragraphDrafts(source),
+          warning: `${template.name}: ${reason} Split by paragraph instead.`
+        }
+      }
+    }
     case 'javascript': {
       try {
         const drafts = toDrafts(await runScript(template.javascript, source))

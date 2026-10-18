@@ -179,6 +179,37 @@ describe('processing modes', () => {
     ])
   })
 
+  it('stops a Regex template whose pattern runs away, and splits by paragraph instead', async () => {
+    // A natural pattern for label lines, and one that backtracks for minutes on a line of a song.
+    const runaway = base({ name: 'Labels', processing: 'regex', regex: '^(\\w+\\s?)+:$' })
+    const song = 'Amazing grace how sweet the sound that saved a wretch like me\n\nI once was lost but now am found'
+    const started = Date.now()
+    const out = await templateDrafts(song, runaway, noScript)
+    expect(Date.now() - started).toBeLessThan(1500)
+    expect(out.drafts.map((d) => d.text)).toEqual([
+      'Amazing grace how sweet the sound that saved a wretch like me',
+      'I once was lost but now am found'
+    ])
+    expect(out.warning).toBe('Labels: The pattern ran longer than 1 second and was stopped. Split by paragraph instead.')
+
+    // The next template is matched as before: the stopped thread took nothing else with it.
+    const after = await templateDrafts('Verse 1\nline one\n\nChorus\nsing it', base({ processing: 'regex', regex: '^(Verse|Chorus)\\s*\\d*$' }), noScript)
+    expect(after.warning).toBeUndefined()
+    expect(after.drafts).toEqual([
+      { text: 'line one', group: 'Verse 1' },
+      { text: 'sing it', group: 'Chorus' }
+    ])
+  })
+
+  it('matches several Regex templates asked for at once, each by its own pattern', async () => {
+    const [verses, points] = await Promise.all([
+      templateDrafts('Verse 1\nline one', base({ processing: 'regex', regex: '^Verse \\d+$' }), noScript),
+      templateDrafts('Point 1:\nmake it', base({ processing: 'regex', regex: '^Point \\d+:$' }), noScript)
+    ])
+    expect(verses.drafts).toEqual([{ text: 'line one', group: 'Verse 1' }])
+    expect(points.drafts).toEqual([{ text: 'make it', title: 'Point 1' }])
+  })
+
   it('falls back to paragraphs, and says why, when a script fails or returns nothing', async () => {
     const failing = await templateDrafts('one\n\ntwo', base({ processing: 'javascript', javascript: 'boom' }), async () => {
       throw new Error('boom is not defined')

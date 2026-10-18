@@ -46,9 +46,47 @@ const records = (file) => {
   const json = JSON.parse(readFileSync(join(profile, file), 'utf8'))
   return json.records ?? json
 }
+/*
+ * Saves made since the app last wrote items.json whole are lines in
+ * items.journal, after a header naming the items.json they follow. As the
+ * app does, they are replayed only over that very file, and a last line cut
+ * off mid-save is left out.
+ */
+const itemRecords = () => {
+  const json = JSON.parse(readFileSync(join(profile, 'items.json'), 'utf8'))
+  const list = json.records ?? json
+  let text
+  try {
+    text = readFileSync(join(profile, 'items.journal'), 'utf8')
+  } catch {
+    return list
+  }
+  const parse = (line) => {
+    try {
+      return JSON.parse(line)
+    } catch {
+      return null
+    }
+  }
+  const lines = text.split('\n')
+  lines.pop()
+  const head = parse(lines[0] ?? '')
+  if (head?.journal !== 1 || typeof head.base !== 'number' || head.base !== json.savedAt) return list
+  const byId = new Map(list.map((item) => [item.id, item]))
+  let order = list.map((item) => item.id)
+  for (const entry of lines.slice(1).map(parse)) {
+    for (const item of Array.isArray(entry?.put) ? entry.put : []) {
+      if (!byId.has(item.id)) order.push(item.id)
+      byId.set(item.id, item)
+    }
+    if (Array.isArray(entry?.order)) order = entry.order
+  }
+  return order.map((id) => byId.get(id)).filter(Boolean)
+}
+
 const schedules = records('schedules.json')
 const playlists = records('playlists.json')
-const items = new Map(records('items.json').map((item) => [item.id, item]))
+const items = new Map(itemRecords().map((item) => [item.id, item]))
 
 const schedule = schedules.find((s) => s.name.toLowerCase().includes(scheduleName.toLowerCase()))
 if (!schedule) throw new Error(`no schedule named like "${scheduleName}"`)

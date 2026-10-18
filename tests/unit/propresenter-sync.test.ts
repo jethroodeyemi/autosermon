@@ -453,6 +453,36 @@ describe('syncWorkspace', () => {
     expect(originOf(updated)).toEqual({ key: origin.key, rev: originOf(updated)!.rev })
   })
 
+  it('keeps the original synced when a copy of it still carries its origin', async () => {
+    const fake = fakeLibrary()
+    await run(fake)
+    const original = itemNamed(fake, 'Blessed Assurance')
+    // A copy as Duplicate made one before it dropped the tag: right after the original, then moved and renamed.
+    const copy: ServiceItem = {
+      ...structuredClone(original),
+      id: 'the-copy',
+      name: 'Blessed Assurance acoustic',
+      folderId: 'christmas',
+      createdAt: original.createdAt + 1000,
+      updatedAt: original.createdAt + 1000
+    }
+    fake.items.splice(fake.items.indexOf(original) + 1, 0, copy)
+    fake.saved.length = 0
+
+    const again = await run(fake)
+
+    expect(again.itemsUpdated).toBe(0)
+    expect(again.itemsCreated).toBe(0)
+    expect(fake.saved).toEqual([])
+    const kept = fake.items.find((item) => item.id === 'the-copy')!
+    expect(kept.name).toBe('Blessed Assurance acoustic')
+    expect(kept.folderId).toBe('christmas')
+    // The service playlist names the original, not the copy.
+    const sunday = fake.playlists.find((playlist) => playlist.name === 'Sunday First')!
+    expect(sunday.itemIds).toContain(original.id)
+    expect(sunday.itemIds).not.toContain('the-copy')
+  })
+
   it('puts an item back in its library folder when it has wandered', async () => {
     const fake = fakeLibrary()
     await run(fake)

@@ -6,15 +6,21 @@
  * bytes. Image dimensions are read straight out of the file header — no native
  * decoders — and thumbnails are rasterised in a hidden Chromium window, which
  * is also what the slide-image exporter uses. A video's poster frame and
- * length are made in another such window, once; see media-previews.ts.
+ * length are made in another such window, once; see media-previews.ts. Both
+ * are kept as small files in the media folder's thumbs, which the index
+ * names by address. Large videos and huge pictures get lighter copies for
+ * the screens; see media-playback.ts.
  */
-import { createHash } from 'node:crypto'
-import { createReadStream, existsSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { constants as osConstants, setPriority, tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
-import { BrowserWindow, dialog, nativeImage, shell } from 'electron'
-import type { NativeImage } from 'electron'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { pathToFileURL } from 'node:url'
+import { BrowserWindow, dialog, nativeImage, net, session, shell } from 'electron'
+import type { NativeImage, Session } from 'electron'
 import type { Folder, Id, MediaAsset } from '@shared/types'
 import type { MediaPreview } from '@shared/ipc'
 import type { ServiceContext, ServiceModule } from '../context'
@@ -24,9 +30,26 @@ import { coerceCrop, isMediaFit } from '@shared/media-fit'
 import { log } from '../log'
 import { explorerPath } from '../paths'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
-import { PLAYBACK_DIR, PlaybackCopies, playbackTarget } from './media-playback'
+import {
+  DISPLAY_DIR,
+  DISPLAY_EXTS,
+  DISPLAY_NONE,
+  DisplayCopies,
+  PLAYBACK_DIR,
+  PlaybackCopies,
+  displayBox,
+  displayCopyScript,
+  displayCopyType,
+  displayNames,
+  displayStem,
+  playbackTarget,
+  readDisplayAnswer,
+  type DisplayAnswer,
+  type DisplayBox
+} from './media-playback'
 import {
   GRAB_TITLE,
+  type GrabArea,
   PreviewJobs,
   needsPreview,
   picturePage,
@@ -38,6 +61,7 @@ import {
 import {
   assetsInUse,
   assetsOnScreen,
+  assetsShowing,
   powerPointPictures,
   proPresenterPictures,
   unusedInternal,
@@ -119,6 +143,16 @@ const unplayable = (name: string): 'video' | 'image' | null => {
   if (UNPLAYABLE_VIDEO.includes(ext)) return 'video'
   if (UNPLAYABLE_IMAGE.includes(ext)) return 'image'
   return null
+}
+
+/**
+ * Why a file did not come in, without the paths a system error names
+ * ("ENOSPC: no space left on device, copyfile 'C:\…'" is "no space left on
+ * device"), so a full disk gives every file the same reason.
+ */
+export const importFailure = (err: unknown): string => {
+  const message = err instanceof Error ? err.message : String(err)
+  return /^E[A-Z]+: ([^,]+)/.exec(message)?.[1] ?? message
 }
 
 /**
@@ -239,6 +273,23 @@ export const probeImageSize = (buf: Uint8Array): Dimensions | null => {
 
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * A frame cut to where a page drew its picture. `area` is in the page's
+ * pixels and the frame may be at the screen's scale, so it is scaled by
+ * the frame's width over the window's.
+ */
+const cropTo = (image: NativeImage, area: GrabArea, pageWidth: number): NativeImage => {
+  const size = image.getSize()
+  const scale = pageWidth > 0 ? size.width / pageWidth : 1
+  const x = Math.min(size.width - 1, Math.max(0, Math.round(area.x * scale)))
+  const y = Math.min(size.height - 1, Math.max(0, Math.round(area.y * scale)))
+  const width = Math.max(1, Math.min(size.width - x, Math.round(area.width * scale)))
+  const height = Math.max(1, Math.min(size.height - y, Math.round(area.height * scale)))
+  // Bars thinner than a pixel or two are not worth a copy of the frame.
+  if (size.width - width <= 2 && size.height - height <= 2) return image
+  return image.crop({ x, y, width, height })
+}
+
 /** One frame of a file, drawn in the hidden window: the frame and a video's length, or why there is none. */
 export type FrameGrab =
   | { ok: true; image: NativeImage; duration?: number }
@@ -293,24 +344,6 @@ export class OffscreenRenderer {
     return win
   }
 
-  /** Render an HTML document and return PNG bytes of the finished frame. */
-  async capture(html: string, width: number, height: number, settleMs = 220): Promise<Buffer> {
-    const win = this.ensure(width, height)
-    this.lastPaint = null
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
-    await delay(settleMs)
-    const shot = await win.webContents.capturePage()
-    if (!shot.isEmpty()) return shot.toPNG()
-    // Read through a method: the paint handler reassigns the field across the
-    // awaits above, which control-flow analysis cannot see — it still believes
-    // the field holds the null we assigned before loading.
-    const painted = this.takePaint()
-    if (painted && !painted.isEmpty()) return painted.toPNG()
-    // One more beat: the compositor had not produced a frame yet.
-    await delay(250)
-    return (await win.webContents.capturePage()).toPNG()
-  }
-
   /**
    * Loads a page that draws one frame of a file and says so in its title
    * (media-previews.ts), and captures that frame.
@@ -353,7 +386,7 @@ export class OffscreenRenderer {
         shot = await wc.capturePage()
       }
       if (shot.isEmpty()) return { ok: false, reason: 'timeout' }
-      return { ok: true, image: shot, duration: said.duration }
+      return { ok: true, image: said.area ? cropTo(shot, said.area, width) : shot, duration: said.duration }
     } finally {
       clearTimeout(timer)
       wc.removeListener('page-title-updated', onTitle)
@@ -381,30 +414,233 @@ export class OffscreenRenderer {
   }
 }
 
-const escapeHtml = (s: string): string =>
-  s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+/** The session the copier's window has to itself, kept in memory only. */
+const COPIER_PARTITION = 'autosermon-display-copies'
+/** Its page, at the media folder's own address; served by its session, never a file. */
+const COPIER_PAGE = 'asset://media/.display-copier.html'
+const COPIER_HTML = '<!doctype html><meta charset="utf-8"><title>Display copies</title>'
+/** How long one picture may take to be copied before the window is closed on it. */
+const COPY_TIMEOUT_MS = 60_000
 
-/** Thumbnails are only worth a Chromium round-trip for formats nativeImage cannot decode. */
+/**
+ * The hidden window that draws pictures' display copies (media-playback.ts).
+ *
+ * A copy is drawn on a canvas and read back, and Chromium lets a page read a
+ * canvas only when what was drawn on it came from the page's own origin. The
+ * app's pages are files, and asset:// is another origin; so this window has
+ * a session of its own, in which asset:// serves its page and the one
+ * picture being copied, and nothing else. The screens' asset:// is not this
+ * one, and is untouched.
+ */
+export class PictureCopier {
+  private win: BrowserWindow | null = null
+  private ses: Session | null = null
+  /** The file in the media folder the page may read now; null between copies. */
+  private allowed: string | null = null
+  /**
+   * Ends the copy being drawn when its window goes. A script running in a
+   * window that is destroyed is not always answered, so without this a
+   * deleted picture or a crashed window would hold the queue for a minute.
+   */
+  private abort: (() => void) | null = null
+
+  constructor(private readonly dir: string) {}
+
+  private session(): Session {
+    if (this.ses) return this.ses
+    const ses = session.fromPartition(COPIER_PARTITION)
+    // The session outlives a copier: one made before this would answer for this one, from its own folder.
+    if (ses.protocol.isProtocolHandled('asset')) ses.protocol.unhandle('asset')
+    ses.protocol.handle('asset', (request) => this.serve(request.url))
+    ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    this.ses = ses
+    return ses
+  }
+
+  private serve(url: string): Response | Promise<Response> {
+    if (url === COPIER_PAGE) return new Response(COPIER_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    let name = ''
+    try {
+      const parsed = new URL(url)
+      if (parsed.hostname === 'media') name = decodeURIComponent(parsed.pathname.slice(1))
+    } catch {
+      name = ''
+    }
+    if (!this.allowed || name !== this.allowed) return new Response('Forbidden', { status: 403 })
+    const file = join(this.dir, basename(name))
+    // Streamed from the disk; read whole should that be refused, as a picture is read once.
+    return net.fetch(pathToFileURL(file).href).catch(async () => {
+      const type = MIME_BY_EXT[cleanExt(name)] ?? 'application/octet-stream'
+      return new Response(await readFile(file), { headers: { 'content-type': type } })
+    })
+  }
+
+  private ensure(): BrowserWindow {
+    if (this.win && !this.win.isDestroyed()) return this.win
+    const win = new BrowserWindow({
+      width: 64,
+      height: 64,
+      show: false,
+      frame: false,
+      webPreferences: {
+        session: this.session(),
+        offscreen: true,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        spellcheck: false,
+        backgroundThrottling: false
+      }
+    })
+    win.webContents.setAudioMuted(true)
+    // Nothing on it is ever looked at.
+    win.webContents.setFrameRate(1)
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    // Gone (a picture too large for its memory, say): the next copy gets a window of its own.
+    win.webContents.on('render-process-gone', () => {
+      if (this.win === win) this.dispose()
+    })
+    this.win = win
+    return win
+  }
+
+  /** Below the screens, the desk and the transcription, which all want the processor more. */
+  private lowerPriority(win: BrowserWindow): void {
+    try {
+      const pid = win.webContents.getOSProcessId()
+      if (pid > 0) setPriority(pid, osConstants.priority.PRIORITY_BELOW_NORMAL)
+    } catch {
+      /* drawn at normal priority */
+    }
+  }
+
+  /** Draws one picture's copy: `file` is the original's name in the media folder. Throws when the window could not run at all. */
+  async copy(file: string, box: DisplayBox, type: string): Promise<DisplayAnswer> {
+    const win = this.ensure()
+    const wc = win.webContents
+    const name = basename(file)
+    this.allowed = name
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), COPY_TIMEOUT_MS)
+    })
+    let gone: () => void = () => undefined
+    const closed = new Promise<'gone'>((resolve) => {
+      gone = () => resolve('gone')
+    })
+    this.abort = gone
+    wc.once('destroyed', gone)
+    const drawn = async (): Promise<unknown> => {
+      await win.loadURL(COPIER_PAGE)
+      this.lowerPriority(win)
+      return wc.executeJavaScript(displayCopyScript(`asset://media/${encodeURIComponent(name)}`, box, type))
+    }
+    try {
+      const said: unknown = await Promise.race([drawn(), late, closed])
+      if (said === 'gone') throw new Error('the window closed')
+      if (said === 'late') {
+        // Closed on it, which stops the decoding: a picture too large to copy in a minute is shown as it is.
+        this.dispose()
+        return { made: false, none: false, reason: 'timeout', lasting: false }
+      }
+      return readDisplayAnswer(said)
+    } finally {
+      clearTimeout(timer)
+      this.allowed = null
+      if (this.abort === gone) this.abort = null
+      if (!wc.isDestroyed()) wc.removeListener('destroyed', gone)
+    }
+  }
+
+  dispose(): void {
+    this.abort?.()
+    this.abort = null
+    if (this.win && !this.win.isDestroyed()) this.win.destroy()
+    this.win = null
+  }
+}
+
 const THUMB_WIDTH = 320
 const THUMB_HEIGHT = 180
+/**
+ * A PNG or JPEG up to this many pixels has its thumbnail made as it is
+ * imported, here: a few milliseconds. Anything bigger is drawn in the hidden
+ * preview window, in a process of its own, because decoding a phone photo
+ * here takes a few hundred and every click waits behind it.
+ */
+const INLINE_THUMB_PIXELS = 1_000_000
+const INLINE_THUMB_BYTES = 2_000_000
+/** The most a picture the preview window could not draw is decoded here instead, as every picture once was. */
 const THUMB_MAX_BYTES = 12_000_000
 
 /** How long the hidden window may take over one file's frame before it is given up on. */
 const PREVIEW_TIMEOUT_MS = 10_000
 /** The preview window is closed after this long with nothing to draw, to give its memory back. */
 const PREVIEW_IDLE_MS = 20_000
+/** Pictures' copies are handed to the screens this long after the first is made, a batch at a time. */
+const DISPLAY_RELEASE_MS = 4_000
+/** The copier's window failing this many times running cannot copy at all: no more are tried this session. */
+const COPIER_GIVE_UP = 3
 /** The videos the operating system's own thumbnailer reads reliably, should the hidden window fail. */
 const SHELL_THUMB_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/x-m4v'])
 
-/** A frame as a thumbnail: no wider than a thumbnail, as a small JPEG data URL. */
-const jpegThumb = (image: NativeImage): string | undefined => {
+/**
+ * How tall the preview window is for a picture's thumbnail or a video's
+ * poster: its shape at a thumbnail's width, as its header gives it, within
+ * reason; square when that is not known. The frame is cut to where the picture landed, so
+ * a shape that is off costs only resolution.
+ */
+export const pictureWindowHeight = (asset: Pick<MediaAsset, 'width' | 'height'>): number => {
+  const { width = 0, height = 0 } = asset
+  if (!(width > 0 && height > 0)) return THUMB_WIDTH
+  return Math.min(THUMB_WIDTH * 2, Math.max(THUMB_HEIGHT / 2, Math.round((THUMB_WIDTH * height) / width)))
+}
+
+/** A frame as a thumbnail: no wider than a thumbnail, as small JPEG bytes. */
+const jpegThumb = (image: NativeImage): Buffer | undefined => {
   if (image.isEmpty()) return undefined
   const small = image.getSize().width > THUMB_WIDTH ? image.resize({ width: THUMB_WIDTH, quality: 'good' }) : image
-  return `data:image/jpeg;base64,${small.toJPEG(72).toString('base64')}`
+  return small.toJPEG(72)
+}
+
+/* ------------------------------------------------------- thumbnail files */
+
+/*
+ * Tiles' pictures, one small file each, in the media folder so asset://
+ * serves them to every window. They used to be data URLs inside media.json:
+ * about 50 MB for a few thousand files, written whole after every import and
+ * sent whole to every window on every change to the dock. The index keeps
+ * only the address, which 1.0.7 and earlier also show as they are.
+ */
+export const THUMB_DIR = 'thumbs'
+const THUMB_URL = `asset://media/${THUMB_DIR}/`
+
+/** A thumbnail's file name: the asset's id, which is a content hash, or a hash of an id that would not make a safe name. */
+const thumbName = (id: Id, ext = 'jpg'): string =>
+  `${/^[\w-]{1,64}$/.test(id) ? id : createHash('sha256').update(id).digest('hex').slice(0, 32)}.${ext}`
+
+/** The file in the thumbnail folder an address names; null for an inline picture or any other address. */
+export const thumbFile = (thumb: string | undefined): string | null => {
+  if (!thumb?.startsWith(THUMB_URL)) return null
+  let name: string
+  try {
+    name = decodeURIComponent(thumb.slice(THUMB_URL.length))
+  } catch {
+    return null
+  }
+  return /^[\w-]+\.(jpg|png|webp|gif|bmp)$/.test(name) ? name : null
+}
+
+const INLINE_THUMB = /^data:image\/(jpeg|png|webp|gif|bmp);base64,/
+
+/** An inline thumbnail's bytes, as 1.0.7 and earlier kept them; null for anything else. */
+const inlineThumb = (thumb: string | undefined): { mime: string; ext: string; bytes: Buffer } | null => {
+  const found = thumb ? INLINE_THUMB.exec(thumb) : null
+  if (!thumb || !found) return null
+  const bytes = Buffer.from(thumb.slice(found[0].length), 'base64')
+  if (bytes.length === 0) return null
+  return { mime: `image/${found[1]}`, ext: found[1] === 'jpeg' ? 'jpg' : found[1], bytes }
 }
 
 /* ------------------------------------------------------------ the store */
@@ -421,6 +657,11 @@ const jpegThumb = (image: NativeImage): string | undefined => {
 const POWERPOINT_INTERNAL = 2
 const PROPRESENTER_INTERNAL = 3
 const INDEX_VERSION = PROPRESENTER_INTERNAL
+
+/** The index is written this long after the last change, */
+const SAVE_QUIET_MS = 200
+/** and no later than this after the first one not yet written. */
+const SAVE_MAX_WAIT_MS = 1_000
 
 interface MediaIndexFile {
   version: number
@@ -445,6 +686,26 @@ export interface ImportOptions {
    * presentation happens to contain stays in the dock.
    */
   internal?: boolean
+  /**
+   * SHA-256 of a file's bytes in hex, by its path, taken as the file was
+   * written (a phone's upload): the file is not read again to hash it.
+   */
+  hashes?: ReadonlyMap<string, string>
+  /**
+   * Take each new file by renaming it into place rather than copying it,
+   * for a file already staged in the media folder. A file already in the
+   * library, or one refused, is left where it is for the caller.
+   */
+  move?: boolean
+}
+
+/** How importFile takes a file in: see ImportOptions, for one file. */
+export interface FileImport {
+  internal?: boolean
+  /** SHA-256 of the file in hex, taken as it was written: it is not read again to hash it. */
+  hash?: string
+  /** Renamed into place rather than copied; left where it is when it is here already. */
+  move?: boolean
 }
 
 export interface MediaStore {
@@ -462,54 +723,147 @@ export interface MediaStore {
   has: (id: Id) => boolean
   absPath: (asset: MediaAsset) => string
   url: (id: Id) => string
-  /** The playback copy the screens play instead of a video (relative to the media folder), or null. */
+  /** The address of the file itself, never a lighter copy: for exports that want every pixel; '' for an id not here. */
+  originalUrl: (id: Id) => string
+  /**
+   * The lighter copy the screens show instead of a file (relative to the
+   * media folder), or null: a large video's playback copy, a huge picture's
+   * display copy.
+   */
   playbackFile: (asset: MediaAsset) => string | null
   bytes: (id: Id) => Promise<MediaBytes | null>
+  /**
+   * A tile's picture as bytes, for code that sends it where an asset://
+   * address cannot go; made first when the file has none yet, and null when
+   * none can be made.
+   */
+  thumbBytes: (id: Id) => Promise<{ mime: string; bytes: Buffer } | null>
   /** `internal`: files for an item's slides; see ImportOptions. Without it, a person's pick. */
   importPaths: (paths: string[], options?: ImportOptions) => Promise<MediaAsset[]>
   importBuffer: (name: string, bytes: Uint8Array, mime?: string, options?: ImportOptions) => Promise<MediaAsset>
+  /** importBuffer for a file on disk, of any size and kind; see FileImport. */
+  importFile: (path: string, name: string, mime?: string, options?: FileImport) => Promise<MediaAsset>
   /** Marks assets internal and takes them off their shelves. */
   markInternal: (ids: Iterable<Id>) => number
   remove: (id: Id) => Promise<void>
   flush: () => Promise<void>
+  /** Whether files were added since this was last asked: see the media service's takeGained. */
+  takeGained: () => boolean
+  /** A video's length, from the library or its file's header; see the media service's lengthOf. */
+  lengthOf: (id: Id) => Promise<number | null>
 }
+
+/** How much of a file is read at a time while it is hashed or copied in. */
+const READ_CHUNK = 1 << 20
 
 const hashStream = (file: string): Promise<string> =>
   new Promise((resolve, reject) => {
     const hash = createHash('sha256')
-    const stream = createReadStream(file)
+    const stream = createReadStream(file, { highWaterMark: READ_CHUNK })
     stream.on('error', reject)
     stream.on('data', (chunk) => hash.update(chunk))
     stream.on('end', () => resolve(hash.digest('hex')))
   })
 
-const hashBytes = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+/**
+ * Copies a file to `dest`, hashing it on the way: one read of it, where
+ * hashing it first and copying it after read a 2 GB video twice.
+ */
+const copyHashing = async (src: string, dest: string): Promise<string> => {
+  const hash = createHash('sha256')
+  const tap = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      hash.update(chunk)
+      done(null, chunk)
+    }
+  })
+  await pipeline(createReadStream(src, { highWaterMark: READ_CHUNK }), tap, createWriteStream(dest))
+  return hash.digest('hex')
+}
+
+/** How much of a buffer is hashed before the main process is let go: a few milliseconds' worth. */
+const HASH_SLICE = 4 << 20
+
+/**
+ * A buffer's hash, a slice at a time. A video inside a service file or a
+ * backup can be hundreds of megabytes, which hashed at once held every
+ * click for a second or two.
+ */
+const hashBytes = async (bytes: Uint8Array): Promise<string> => {
+  const hash = createHash('sha256')
+  for (let at = 0; at < bytes.byteLength; at += HASH_SLICE) {
+    if (at > 0) await new Promise<void>((resolve) => setImmediate(resolve))
+    hash.update(bytes.subarray(at, at + HASH_SLICE))
+  }
+  return hash.digest('hex')
+}
+
+/** A caller's SHA-256 of a file, in lower-case hex, or null when what it gave is not one. */
+const trustedHash = (given: unknown): string | null =>
+  typeof given === 'string' && /^[0-9a-f]{64}$/i.test(given) ? given.toLowerCase() : null
+
+/** A file on its way into the media folder, under a name of its own, so two imports of one file never write the same one. */
+const IMPORT_TEMP = /^\.import-[\w-]+\.tmp$/
+/** The one 1.0.7 and earlier wrote beside the file's own name; this build writes none, so any found was left by a closed app. */
+const OLD_IMPORT_TEMP = /^[0-9a-f]{32}\.[a-z0-9]{1,5}\.tmp$/
 
 class MediaStoreImpl implements MediaStore {
   private assets = new Map<Id, MediaAsset>()
   private folderList: Folder[] = []
   private timer: NodeJS.Timeout | null = null
-  private writing: Promise<void> = Promise.resolve()
-  private renderer = new OffscreenRenderer()
+  /** When the first change the index on disk does not have yet was made; null when it has them all. */
+  private dirtySince: number | null = null
   /**
-   * The thumbnail window is a whole hidden Chromium page, made for the first
-   * picture nativeImage cannot read and kept for the rest of the session. It
-   * closes once nothing has asked it for a while, as the preview window does.
+   * The write on its way to disk, and the one waiting behind it: never more.
+   * The one waiting takes the store as it is when it starts, so it covers
+   * every change made meanwhile, however many asked to be written.
    */
-  private thumbIdle: NodeJS.Timeout | null = null
-  private thumbsDrawing = 0
+  private writing: Promise<void> | null = null
+  private queued: Promise<void> | null = null
+  /** The thumbnail folder's files as load found them, for settleThumbs; null when it could not be read. */
+  private thumbsOnDisk: Set<string> | null = null
+  /** Thumbnail files tidied and older inline ones moved out, after load; see settleThumbs. */
+  private settling: Promise<void> = Promise.resolve()
   /**
-   * Posters and lengths, made one at a time; see media-previews.ts. Their
-   * window is a second one, so a thumbnail made at import never navigates
-   * away from a video halfway through being drawn.
+   * Posters, lengths and pictures' thumbnails, made one at a time in one
+   * hidden window; see media-previews.ts. One at a time is what keeps two
+   * imports at once from each capturing the other's page.
    */
   private previews = new PreviewJobs<MediaPreview>((id) => this.makePreview(id))
   private previewRenderer: OffscreenRenderer | null = null
   private previewIdle: NodeJS.Timeout | null = null
   /** The file being drawn right now, whose deletion waits for it. */
   private previewing: Id | null = null
+  /** Files being added by an import still under way, so a second import of the same bytes waits for it. */
+  private adding = new Map<Id, Promise<MediaAsset>>()
+  /** The import halves being written now, which tidying after load leaves alone. */
+  private staging = new Set<string>()
   /** Lighter copies of videos too large for the screens; see media-playback.ts. Started after load. */
   private copies: PlaybackCopies | null = null
+  /**
+   * The playback folder's files (as `playback/<name>`), as load found them
+   * and as made and deleted since: every window asks for every video's
+   * address after each library change, and the disk is not asked each time.
+   */
+  private playbackOnDisk = new Set<string>()
+  /** Files added since takeGained last asked, which a library announcement then names. */
+  private gained = false
+  /** And of pictures much larger than the screens need; started with the videos'. */
+  private pictureCopies: DisplayCopies | null = null
+  private copier: PictureCopier | null = null
+  private copierIdle: NodeJS.Timeout | null = null
+  /** Copies the window could not even try, one after another: after a few it cannot copy at all, and stops for the session. */
+  private copierFailures = 0
+  /** The display folder's files, copies and notes alike, as load found them and as made since. */
+  private displayOnDisk = new Set<string>()
+  /**
+   * Copies made this session that the screens are not handed yet, by file
+   * name. Each waits until its picture is not up, so a screen never swaps a
+   * picture it is showing for its copy: a background swapped for another
+   * file draws nothing until that one has loaded.
+   */
+  private displayHeld = new Map<string, Id>()
+  private releaseTimer: NodeJS.Timeout | null = null
   private closed = false
   /** The version the index was read at; below INDEX_VERSION means it still needs migrating. */
   loadedVersion = INDEX_VERSION
@@ -524,8 +878,15 @@ class MediaStoreImpl implements MediaStore {
     return join(this.dir, 'media.json')
   }
 
+  private get thumbDir(): string {
+    return join(this.dir, THUMB_DIR)
+  }
+
   async load(): Promise<void> {
     await mkdir(this.dir, { recursive: true })
+    // Before the index, which may be missing: copies whose pictures are gone are then still found, and tidied.
+    this.displayOnDisk = await this.listDisplay()
+    this.playbackOnDisk = await this.listPlayback()
     const read = await readJsonFile(this.indexFile)
     if (!read.ok) {
       if (!read.missing) {
@@ -542,6 +903,153 @@ class MediaStoreImpl implements MediaStore {
     }
     const folderRows = isRecord(raw) && Array.isArray(raw.folders) ? raw.folders : []
     this.folderList = folderRows.map(coerceFolder).filter((f): f is Folder => f !== null)
+    /*
+     * A thumbnail whose file has gone (a media folder copied without its
+     * thumbnails, say) is forgotten, so its tile makes the picture again
+     * rather than showing a broken one.
+     */
+    this.thumbsOnDisk = await this.listThumbs()
+    if (this.thumbsOnDisk) {
+      for (const [id, asset] of this.assets) {
+        const name = thumbFile(asset.thumb)
+        if (!name || this.thumbsOnDisk.has(name)) continue
+        const next = { ...asset }
+        delete next.thumb
+        this.assets.set(id, next)
+      }
+    }
+  }
+
+  private async listThumbs(): Promise<Set<string> | null> {
+    try {
+      return new Set(await readdir(this.thumbDir))
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? new Set() : null
+    }
+  }
+
+  /**
+   * After load, in the background: thumbnail files nothing names any more
+   * go (a picture made internal keeps its file until here), and the inline
+   * thumbnails an index of 1.0.7 or earlier carried become files, once. Each is
+   * written before the index names it, so a crash part-way leaves the rest
+   * inline, to be moved on the next launch. Halves of imports an app closed
+   * part-way left in the media folder go too.
+   */
+  settleThumbs(): void {
+    this.settling = this.tidyThumbs()
+      .then(() => this.tidyImports())
+      .then(() => this.moveInlineThumbs())
+      .catch((err: unknown) => log.warn('media: could not tidy the thumbnails', err))
+  }
+
+  /** Resolves once settleThumbs has stopped, which it does soon after the store closes. */
+  thumbsSettled(): Promise<void> {
+    return this.settling
+  }
+
+  private async tidyThumbs(): Promise<void> {
+    const found = this.thumbsOnDisk
+    this.thumbsOnDisk = null
+    if (!found) return
+    const named = (name: string): boolean => {
+      const id = name.slice(0, name.lastIndexOf('.'))
+      const owner = this.assets.get(id)
+      // An inline one is about to be written here.
+      if (owner) return thumbFile(owner.thumb) === name || INLINE_THUMB.test(owner.thumb ?? '')
+      // A name made from an id that was not a safe one: looked for the long way.
+      for (const asset of this.assets.values()) if (thumbFile(asset.thumb) === name) return true
+      return false
+    }
+    for (const name of found) {
+      if (this.closed) return
+      // Asked again for each, just before it goes: an import may have named one since.
+      if (!named(name)) await rm(join(this.thumbDir, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  /** Staged files no import is writing now: what a crash or a closed app left. */
+  private async tidyImports(): Promise<void> {
+    let names: string[]
+    try {
+      names = await readdir(this.dir)
+    } catch {
+      return
+    }
+    for (const name of names) {
+      if (this.closed) return
+      const stray = (IMPORT_TEMP.test(name) && !this.staging.has(name)) || OLD_IMPORT_TEMP.test(name)
+      if (stray) await rm(join(this.dir, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  private async moveInlineThumbs(): Promise<void> {
+    let moved = 0
+    for (const id of [...this.assets.keys()]) {
+      if (this.closed) break
+      const asset = this.assets.get(id)
+      const inline = inlineThumb(asset?.thumb)
+      if (!asset || !inline) continue
+      const url = await this.saveThumb(id, inline.bytes, inline.ext)
+      // The folder cannot be written: the rest stay inline, as they were.
+      if (!thumbFile(url)) break
+      // Onto the file as it is now: made internal or deleted meanwhile, it keeps what it has.
+      const now = this.assets.get(id)
+      if (!now || now.thumb !== asset.thumb) continue
+      this.assets.set(id, { ...now, thumb: url })
+      moved += 1
+    }
+    if (moved === 0) return
+    log.info(`media: ${moved} thumbnail(s) moved out of the index into ${THUMB_DIR}`)
+    await this.flush()
+    // The windows still hold the inline pictures; they read the addresses instead, a fiftieth of the size.
+    if (!this.closed) this.ctx.emit({ type: 'library:changed', collections: ['media'] })
+  }
+
+  /**
+   * Keeps a tile's picture as a file beside the media and gives the address
+   * every window shows it from. Inline, as before, when the folder cannot be
+   * written: a full disk costs the index its size, not the tile its picture.
+   */
+  private async saveThumb(id: Id, bytes: Buffer, ext = 'jpg'): Promise<string> {
+    const name = thumbName(id, ext)
+    const file = join(this.thumbDir, name)
+    try {
+      try {
+        await writeFile(file, bytes)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        await mkdir(this.thumbDir, { recursive: true })
+        await writeFile(file, bytes)
+      }
+      return `${THUMB_URL}${encodeURIComponent(name)}`
+    } catch (err) {
+      log.warn(`media: could not write the thumbnail ${name}`, err)
+      return `data:${MIME_BY_EXT[ext] ?? 'image/jpeg'};base64,${bytes.toString('base64')}`
+    }
+  }
+
+  /** Deletes a file's thumbnail: the one it names, and one a picture made internal left behind. */
+  private async removeThumb(asset: MediaAsset): Promise<void> {
+    for (const name of new Set([thumbFile(asset.thumb), thumbName(asset.id)])) {
+      if (name) await rm(join(this.thumbDir, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  async thumbBytes(id: Id): Promise<{ mime: string; bytes: Buffer } | null> {
+    const asset = this.assets.get(id)
+    // Made first when it has none yet: a picture just imported waits on the preview window for its thumbnail.
+    if (asset && needsPreview(asset)) await this.preview(id)
+    const thumb = this.assets.get(id)?.thumb
+    const inline = inlineThumb(thumb)
+    if (inline) return { mime: inline.mime, bytes: inline.bytes }
+    const name = thumbFile(thumb)
+    if (!name) return null
+    try {
+      return { mime: MIME_BY_EXT[cleanExt(name)] ?? 'image/jpeg', bytes: await readFile(join(this.thumbDir, name)) }
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -685,27 +1193,47 @@ class MediaStoreImpl implements MediaStore {
   }
 
   /**
-   * Where the screens load a file from: a video's playback copy when there is
-   * one for the size Settings asks for, else the file itself.
+   * Where the screens load a file from: a video's playback copy, or a huge
+   * picture's display copy, when there is one for the size Settings asks
+   * for, else the file itself.
    */
   url(id: Id): string {
     const asset = this.assets.get(id)
     if (!asset) return ''
     const copy = this.playbackFile(asset)
-    return copy ? `asset://media/${PLAYBACK_DIR}/${encodeURIComponent(copy.slice(PLAYBACK_DIR.length + 1))}` : `asset://media/${encodeURIComponent(asset.file)}`
+    if (!copy) return this.originalUrl(id)
+    const slash = copy.indexOf('/')
+    return `asset://media/${copy.slice(0, slash)}/${encodeURIComponent(copy.slice(slash + 1))}`
   }
 
-  /** The playback copy the screens play instead of this file (relative to the media folder), or null. */
+  originalUrl(id: Id): string {
+    const asset = this.assets.get(id)
+    return asset ? `asset://media/${encodeURIComponent(asset.file)}` : ''
+  }
+
+  /** Every asset's address, internal ones included, in no order: what media:urls answers every window with. */
+  urls(): Record<Id, string> {
+    const out: Record<Id, string> = {}
+    for (const id of this.assets.keys()) out[id] = this.url(id)
+    return out
+  }
+
+  /**
+   * The lighter copy the screens show instead of this file (relative to the
+   * media folder), or null: a video's playback copy, a picture's display copy.
+   */
   playbackFile(asset: MediaAsset): string | null {
+    if (asset.kind === 'image') return this.displayFile(asset)
     const p = asset.playback
     if (!p?.file || asset.kind !== 'video') return null
     const target = playbackTarget(this.ctx.settings().display?.videoPlayback)
     if (target === null || p.target !== target) return null
-    return existsSync(join(this.dir, p.file)) ? p.file : null
+    return this.playbackOnDisk.has(p.file) ? p.file : null
   }
 
-  /** Starts making playback copies: every video in the library now, and each one added later. */
+  /** Starts making playback copies: every video and picture in the library now, and each one added later. */
   startCopies(): void {
+    this.startPictureCopies()
     if (this.copies || this.closed || !this.ctx.paths.models) return
     this.copies = new PlaybackCopies({
       modelsDir: this.ctx.paths.models,
@@ -713,9 +1241,12 @@ class MediaStoreImpl implements MediaStore {
       size: () => this.ctx.settings().display?.videoPlayback ?? 'auto',
       assets: () => this.list(),
       absPath: (asset) => this.absPath(asset),
+      onDisk: (file) => this.playbackOnDisk.has(file),
       record: async (id, playback) => {
         const asset = this.assets.get(id)
         if (!asset) return
+        // Renamed into place just before: it is on disk from here.
+        if (playback.file) this.playbackOnDisk.add(playback.file)
         this.assets.set(id, { ...asset, playback })
         await this.flush()
         // Copies of this file at another size go: one copy per video on disk.
@@ -726,9 +1257,10 @@ class MediaStoreImpl implements MediaStore {
     void this.tidyCopies().finally(() => this.copies?.scan())
   }
 
-  /** Looks again for videos that need a copy: after an import, or Settings asking for another size. */
+  /** Looks again for videos and pictures that need a copy: after an import, or Settings asking for another size. */
   rescanCopies(): void {
     this.copies?.scan()
+    this.pictureCopies?.scan()
   }
 
   /** A video's copies, all of them or all but `keep`. */
@@ -741,7 +1273,10 @@ class MediaStoreImpl implements MediaStore {
       return
     }
     for (const name of names) {
-      if (name.startsWith(`${id}-`) && `${PLAYBACK_DIR}/${name}` !== keep) await rm(join(dir, name), { force: true }).catch(() => undefined)
+      const file = `${PLAYBACK_DIR}/${name}`
+      if (!name.startsWith(`${id}-`) || file === keep) continue
+      this.playbackOnDisk.delete(file)
+      await rm(join(dir, name), { force: true }).catch(() => undefined)
     }
   }
 
@@ -755,9 +1290,207 @@ class MediaStoreImpl implements MediaStore {
       return
     }
     for (const name of names) {
+      const file = `${PLAYBACK_DIR}/${name}`
       const owner = this.assets.get(name.split('-')[0] ?? '')
-      if (!owner || owner.playback?.file !== `${PLAYBACK_DIR}/${name}`) await rm(join(dir, name), { force: true }).catch(() => undefined)
+      if (owner && owner.playback?.file === file) continue
+      this.playbackOnDisk.delete(file)
+      await rm(join(dir, name), { force: true }).catch(() => undefined)
     }
+  }
+
+  private async listPlayback(): Promise<Set<string>> {
+    try {
+      return new Set((await readdir(join(this.dir, PLAYBACK_DIR))).map((name) => `${PLAYBACK_DIR}/${name}`))
+    } catch {
+      return new Set()
+    }
+  }
+
+  /* ------------------------------------------------ pictures' display copies */
+
+  private async listDisplay(): Promise<Set<string>> {
+    try {
+      return new Set(await readdir(join(this.dir, DISPLAY_DIR)))
+    } catch {
+      return new Set()
+    }
+  }
+
+  /** A picture's display copy for the size Settings asks for (relative to the media folder), or null: see media-playback.ts. */
+  private displayFile(asset: MediaAsset): string | null {
+    if (this.displayOnDisk.size === 0) return null
+    const box = displayBox(this.ctx.settings().display?.videoPlayback)
+    if (!box) return null
+    const stem = displayStem(asset.id, box.height)
+    for (const ext of DISPLAY_EXTS) {
+      const name = `${stem}.${ext}`
+      if (this.displayOnDisk.has(name) && !this.displayHeld.has(name)) return `${DISPLAY_DIR}/${name}`
+    }
+    return null
+  }
+
+  /** Whether a picture's copy for a box of this height, or the note that it needs none, is on disk. */
+  private hasDisplay(asset: MediaAsset, box: number): boolean {
+    const stem = displayStem(asset.id, box)
+    return this.displayOnDisk.has(`${stem}.${DISPLAY_NONE}`) || DISPLAY_EXTS.some((ext) => this.displayOnDisk.has(`${stem}.${ext}`))
+  }
+
+  private startPictureCopies(): void {
+    if (this.pictureCopies || this.closed) return
+    this.pictureCopies = new DisplayCopies({
+      size: () => this.ctx.settings().display?.videoPlayback ?? 'auto',
+      assets: () => [...this.assets.values()],
+      get: (id) => this.assets.get(id),
+      has: (asset, box) => this.hasDisplay(asset, box),
+      make: (asset, box) => this.makeDisplayCopy(asset, box)
+    })
+    void this.tidyDisplay().finally(() => this.pictureCopies?.scan())
+  }
+
+  /** Copies and notes whose picture is gone, and halves of copies a closed app left behind. */
+  private async tidyDisplay(): Promise<void> {
+    if (this.displayOnDisk.size === 0) return
+    const named = new Set<string>()
+    for (const asset of this.assets.values()) {
+      if (asset.kind === 'image') for (const name of displayNames(asset.id)) named.add(name)
+    }
+    for (const name of [...this.displayOnDisk]) {
+      if (this.closed) return
+      if (named.has(name)) continue
+      this.displayOnDisk.delete(name)
+      await rm(join(this.dir, DISPLAY_DIR, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  /** Deletes a picture's copies and notes, at every size. */
+  private async removeDisplay(id: Id): Promise<void> {
+    for (const name of displayNames(id)) {
+      this.displayHeld.delete(name)
+      if (!this.displayOnDisk.delete(name)) continue
+      await rm(join(this.dir, DISPLAY_DIR, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  /**
+   * Draws one picture's copy in the copier's window and keeps it, or the note
+   * that it needs none. Throws when it could not be made this time, which
+   * leaves it alone until the app starts again.
+   */
+  private async makeDisplayCopy(asset: MediaAsset, box: DisplayBox): Promise<void> {
+    if (this.closed) throw new Error('the media library is closing')
+    const stem = displayStem(asset.id, box.height)
+    const head = await this.readHead(this.absPath(asset), 256 * 1024)
+    if (!head) throw new Error('the file could not be read')
+    const type = displayCopyType(head)
+    // One that moves, or whose file does not say what it is: shown as it is, and not looked at again.
+    if (!type) return this.writeDisplay(asset.id, `${stem}.${DISPLAY_NONE}`, Buffer.alloc(0))
+    this.holdCopier()
+    let said: DisplayAnswer
+    try {
+      this.copier ??= new PictureCopier(this.dir)
+      said = await this.copier.copy(asset.file, box, type)
+      this.copierFailures = 0
+    } catch (err) {
+      // Given up on because the file was deleted (see remove) or the app is closing: not the window failing.
+      if (!this.assets.has(asset.id) || this.closed) throw err
+      this.copierFailures += 1
+      if (this.copierFailures >= COPIER_GIVE_UP) {
+        log.warn('media: pictures cannot be copied for the screens on this computer; they show as they are')
+        this.pictureCopies?.stop()
+      }
+      throw err
+    } finally {
+      this.releaseCopier()
+    }
+    if (!said.made) {
+      // A picture the window cannot draw cannot be shown by the screens either: nothing to copy, ever.
+      if (said.none || said.lasting) return this.writeDisplay(asset.id, `${stem}.${DISPLAY_NONE}`, Buffer.alloc(0))
+      throw new Error(said.reason)
+    }
+    const name = `${stem}.${said.ext}`
+    await this.writeDisplay(asset.id, name, said.bytes, true)
+    if (!this.displayHeld.has(name)) return
+    log.info(`media: display copy of ${asset.name}, ${said.width}x${said.height} for ${asset.width ?? '?'}x${asset.height ?? '?'}`)
+    this.releaseDisplaySoon()
+  }
+
+  /**
+   * Writes a copy or a note into the display folder by way of a partial
+   * file, so a crash part-way never leaves half a copy under its name. A
+   * copy is held (see displayHeld) until releaseDisplaySoon hands it out.
+   */
+  private async writeDisplay(id: Id, name: string, bytes: Buffer, hold = false): Promise<void> {
+    const dir = join(this.dir, DISPLAY_DIR)
+    const part = join(dir, `${name}.part`)
+    try {
+      await mkdir(dir, { recursive: true })
+      await writeFile(part, bytes)
+      // Deleted while it was made: the copy is not its any more.
+      if (!this.assets.has(id)) return
+      await rename(part, join(dir, name))
+      if (hold) this.displayHeld.set(name, id)
+      this.displayOnDisk.add(name)
+    } finally {
+      await rm(part, { force: true }).catch(() => undefined)
+    }
+  }
+
+  /**
+   * The pictures the audience may be looking at now: what is up, and while
+   * anything is, every theme's and layout's, which paint behind it.
+   */
+  private onScreens(): Set<Id> {
+    const state = this.ctx.services.program?.state()
+    const out = assetsOnScreen(state)
+    const up = !!state && (state.content != null || state.media != null || (state.props?.length ?? 0) > 0 || (state.messages?.length ?? 0) > 0)
+    const holders = up ? this.ctx.services.library?.assetHolders() : undefined
+    if (holders) {
+      const looks = assetsInUse({ items: [], props: [], themes: holders.themes, layouts: holders.layouts, messageThemes: holders.messageThemes })
+      for (const id of looks) out.add(id)
+    }
+    return out
+  }
+
+  /**
+   * In a moment, hands the screens the copies made since whose pictures are
+   * not up, and tells the windows; the rest are looked at again a while
+   * after, until theirs come down. One announcement for the copies of a
+   * whole import, and every few seconds while a library is being copied.
+   */
+  private releaseDisplaySoon(): void {
+    if (this.releaseTimer || this.closed) return
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = null
+      if (this.closed || this.displayHeld.size === 0) return
+      const up = this.onScreens()
+      let freed = 0
+      for (const [name, id] of this.displayHeld) {
+        if (up.has(id)) continue
+        this.displayHeld.delete(name)
+        freed += 1
+      }
+      if (freed > 0) this.ctx.emit({ type: 'library:changed', collections: ['media'] })
+      if (this.displayHeld.size > 0) this.releaseDisplaySoon()
+    }, DISPLAY_RELEASE_MS)
+    this.releaseTimer.unref?.()
+  }
+
+  private holdCopier(): void {
+    if (this.copierIdle) clearTimeout(this.copierIdle)
+    this.copierIdle = null
+  }
+
+  /** Closes the copier's window once nothing has been asked of it for a while, as the preview window does. */
+  private releaseCopier(): void {
+    this.holdCopier()
+    if (this.closed) return
+    this.copierIdle = setTimeout(() => {
+      this.copierIdle = null
+      if (this.pictureCopies?.busy()) return
+      // The window only: the copier is kept, as its session answers for it.
+      this.copier?.dispose()
+    }, PREVIEW_IDLE_MS)
+    this.copierIdle.unref?.()
   }
 
   async bytes(id: Id): Promise<MediaBytes | null> {
@@ -771,15 +1504,52 @@ class MediaStoreImpl implements MediaStore {
     }
   }
 
+  /**
+   * Writes the index a moment after the last change, and at least once a
+   * second while changes keep coming, so an import of a whole media bin is
+   * saved as it goes rather than once per file.
+   */
   private schedule(): void {
-    if (this.timer) return
+    const now = Date.now()
+    this.dirtySince ??= now
+    if (this.timer) clearTimeout(this.timer)
+    const wait = Math.max(0, Math.min(SAVE_QUIET_MS, this.dirtySince + SAVE_MAX_WAIT_MS - now))
     this.timer = setTimeout(() => {
       this.timer = null
-      void this.persist()
-    }, 200)
+      // A write started since has these changes already.
+      if (this.dirtySince !== null) void this.persist()
+    }, wait)
   }
 
+  /**
+   * One write at a time, and at most one waiting behind it. Each used to be
+   * chained after the last, and a write slower than the timer (a large index
+   * on a slow disk) grew the chain for as long as an import ran.
+   */
   private persist(): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    if (this.queued) return this.queued
+    if (this.writing) {
+      const behind = this.writing.then(() => {
+        this.queued = null
+        return this.persist()
+      })
+      this.queued = behind
+      return behind
+    }
+    const write = this.writeIndex().finally(() => {
+      if (this.writing === write) this.writing = null
+    })
+    this.writing = write
+    return write
+  }
+
+  /** The store as it is now, to disk; never throws. */
+  private async writeIndex(): Promise<void> {
+    this.dirtySince = null
     /*
      * Still at the version it was read at until the migration has run: an
      * import landing before it (none can, but a write is a write) must not
@@ -787,20 +1557,15 @@ class MediaStoreImpl implements MediaStore {
      */
     const version = Math.min(this.loadedVersion, INDEX_VERSION)
     const payload: MediaIndexFile = { version, assets: this.list(), folders: this.folderList }
-    this.writing = this.writing
-      .then(() => writeJsonAtomic(this.indexFile, payload))
-      .catch((err: unknown) => {
-        log.error('media: could not save the index', err)
-        this.ctx.toast('error', 'Could not save the media library. Check disk space.')
-      })
-    return this.writing
+    try {
+      await writeJsonAtomic(this.indexFile, payload)
+    } catch (err) {
+      log.error('media: could not save the index', err)
+      this.ctx.toast('error', 'Could not save the media library. Check disk space.')
+    }
   }
 
   async flush(): Promise<void> {
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
     await this.persist()
   }
 
@@ -818,47 +1583,29 @@ class MediaStoreImpl implements MediaStore {
     }
   }
 
-  /** JPEG/PNG go through nativeImage; anything else gets a Chromium render. */
-  private async makeThumb(file: string, mime: string, size: number): Promise<string | undefined> {
-    if (size > THUMB_MAX_BYTES) return undefined
+  /**
+   * JPEG bytes of a PNG or JPEG's thumbnail, decoded here on the main
+   * process, which waits for it. Only for a small picture (see
+   * INLINE_THUMB_PIXELS) and one the preview window could not draw in time.
+   */
+  private async decodeThumb(file: string, mime: string, size: number): Promise<Buffer | undefined> {
+    if (size > THUMB_MAX_BYTES || (mime !== 'image/png' && mime !== 'image/jpeg')) return undefined
     try {
-      const data = await readFile(file)
-      if (mime === 'image/png' || mime === 'image/jpeg') {
-        const img = nativeImage.createFromBuffer(data)
-        if (!img.isEmpty()) {
-          const small = img.resize({ width: THUMB_WIDTH, quality: 'good' })
-          return `data:image/jpeg;base64,${small.toJPEG(72).toString('base64')}`
-        }
-      }
-      const src = `data:${mime};base64,${data.toString('base64')}`
-      const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#0b0f1a;overflow:hidden}img{width:100%;height:100%;object-fit:contain;display:block}</style><img src="${escapeHtml(src)}">`
-      if (this.thumbIdle) clearTimeout(this.thumbIdle)
-      this.thumbIdle = null
-      this.thumbsDrawing += 1
-      let png: Buffer
-      try {
-        png = await this.renderer.capture(html, THUMB_WIDTH, THUMB_HEIGHT, 180)
-      } finally {
-        this.thumbsDrawing -= 1
-        this.releaseThumbWindow()
-      }
-      const img = nativeImage.createFromBuffer(png)
+      const img = nativeImage.createFromBuffer(await readFile(file))
       if (img.isEmpty()) return undefined
-      return `data:image/jpeg;base64,${img.toJPEG(72).toString('base64')}`
+      return img.resize({ width: THUMB_WIDTH, quality: 'good' }).toJPEG(72)
     } catch {
       return undefined
     }
   }
 
-  /** Closes the thumbnail window once nothing has been asked of it for a while. */
-  private releaseThumbWindow(): void {
-    if (this.thumbIdle) clearTimeout(this.thumbIdle)
-    this.thumbIdle = setTimeout(() => {
-      this.thumbIdle = null
-      if (this.thumbsDrawing > 0) return
-      this.renderer.dispose()
-    }, PREVIEW_IDLE_MS)
-    this.thumbIdle.unref?.()
+  /** A thumbnail made here as the picture comes in, or nothing: the preview window makes the rest after. */
+  private async quickThumb(asset: MediaAsset): Promise<string | undefined> {
+    const { width = 0, height = 0 } = asset
+    if (asset.kind !== 'image' || asset.size > INLINE_THUMB_BYTES) return undefined
+    if (!(width > 0 && height > 0 && width * height <= INLINE_THUMB_PIXELS)) return undefined
+    const jpeg = await this.decodeThumb(this.absPath(asset), asset.mime, asset.size)
+    return jpeg ? this.saveThumb(asset.id, jpeg) : undefined
   }
 
   /** One below everything already placed, so an import sorts to the front. */
@@ -903,20 +1650,23 @@ class MediaStoreImpl implements MediaStore {
         asset.height = dims.height
       }
       /*
-       * No thumbnail for an internal picture: nothing lists it, and forty
-       * slide pictures a deck would put forty data URLs in the index that
-       * every window reads. One is made if it is ever brought into the dock.
+       * No thumbnail for an internal picture: nothing lists it, and a sync
+       * bringing in thousands of slide pictures would make a thumbnail for
+       * each. One is made if it is ever brought into the dock.
        */
       if (!internal) {
-        const thumb = await this.makeThumb(abs, mime, size)
+        const thumb = await this.quickThumb(asset)
         if (thumb) asset.thumb = thumb
       }
     }
     this.assets.set(id, asset)
+    this.gained = true
     this.schedule()
-    // A video's poster, or a picture too big to have been thumbnailed: made after, not waited for.
+    // A video's poster, or a picture's thumbnail but a small one's: made after, not waited for.
     if (!internal) this.previewSoon(asset)
     if (kind === 'video') this.copies?.scan()
+    // A slide's picture too: the screens show those most of all.
+    if (kind === 'image') this.pictureCopies?.soon(id)
     return asset
   }
 
@@ -933,13 +1683,39 @@ class MediaStoreImpl implements MediaStore {
     const next: MediaAsset = { ...asset, name: name || asset.name, order: this.nextOrder(), folderId: null }
     delete next.internal
     if (next.kind === 'image' && !next.thumb) {
-      const thumb = await this.makeThumb(this.absPath(next), next.mime, next.size)
+      const thumb = await this.quickThumb(next)
       if (thumb) next.thumb = thumb
+      // Drawn already this session, before a deck took it and its thumbnail went: drawn again.
+      else this.previews.again(next.id)
     }
     this.assets.set(next.id, next)
+    this.gained = true
     this.schedule()
     this.previewSoon(next)
     return next
+  }
+
+  /**
+   * Whether files were added (or joined the dock) since this was last asked.
+   * An importer's items name their new slide pictures' collection by it, so
+   * the windows read those pictures' addresses with the items.
+   */
+  takeGained(): boolean {
+    const was = this.gained
+    this.gained = false
+    return was
+  }
+
+  /**
+   * A video's length in seconds: the library's, else its file header's (MP4
+   * and QuickTime), for a clip whose preview has not been made yet. Null when
+   * neither says.
+   */
+  async lengthOf(id: Id): Promise<number | null> {
+    const asset = this.assets.get(id)
+    if (!asset || asset.kind !== 'video') return null
+    if (typeof asset.duration === 'number' && asset.duration > 0) return asset.duration
+    return videoFileDuration(this.absPath(asset), asset.mime)
   }
 
   /* ---------------------------------------------------------- previews */
@@ -971,7 +1747,7 @@ class MediaStoreImpl implements MediaStore {
    * that draws the frame. A file the window could not open gets no picture:
    * if Chromium cannot draw it, neither can the screens. One that the window
    * merely failed to draw in time gets the system's own thumbnail, for the
-   * formats every system can read.
+   * formats every system can read, or a PNG or JPEG decoded here.
    */
   private async makePreview(id: Id): Promise<MediaPreview | null> {
     const asset = this.assets.get(id)
@@ -986,16 +1762,21 @@ class MediaStoreImpl implements MediaStore {
       if (isVideo && !(typeof asset.duration === 'number' && asset.duration > 0)) {
         duration = (await videoFileDuration(abs, asset.mime)) ?? undefined
       }
-      let thumb: string | undefined
+      let jpeg: Buffer | undefined
       if (!asset.thumb || (isVideo && duration === undefined && !asset.duration)) {
         const grabbed = await this.grabFrame(asset)
         if (grabbed.ok) {
-          if (!asset.thumb) thumb = jpegThumb(grabbed.image)
+          if (!asset.thumb) jpeg = jpegThumb(grabbed.image)
           if (duration === undefined && !asset.duration) duration = grabbed.duration
         } else if (!asset.thumb && isVideo && grabbed.reason === 'timeout' && SHELL_THUMB_TYPES.has(asset.mime)) {
-          thumb = await this.shellThumb(abs)
+          jpeg = await this.shellThumb(abs)
+        } else if (!asset.thumb && !isVideo && grabbed.reason === 'timeout') {
+          // The window would not open or draw: decoded here, as every picture once was, rather than none.
+          jpeg = await this.decodeThumb(abs, asset.mime, asset.size)
         }
       }
+      // Written while the file's deletion waits for this (see remove), which then deletes it too.
+      const thumb = jpeg && this.assets.has(id) ? await this.saveThumb(id, jpeg) : undefined
 
       // Onto the file as it is now: it may have been renamed, filed or deleted meanwhile.
       const current = this.assets.get(id)
@@ -1020,10 +1801,17 @@ class MediaStoreImpl implements MediaStore {
   private async grabFrame(asset: MediaAsset): Promise<FrameGrab> {
     if (this.closed) return { ok: false, reason: 'timeout' }
     const src = this.url(asset.id)
-    const page = asset.kind === 'video' ? posterPage(src) : picturePage(src)
+    const video = asset.kind === 'video'
+    const page = video ? posterPage(src) : picturePage(src)
+    /*
+     * A video's shape is known only once a playback copy has looked at it, so
+     * mostly the window is square: the frame is cut to where the clip landed,
+     * and a portrait clip's poster is then as sharp as a landscape one's.
+     */
+    const height = pictureWindowHeight(video ? { width: asset.playback?.width, height: asset.playback?.height } : asset)
     try {
       this.previewRenderer ??= new OffscreenRenderer()
-      return await this.previewRenderer.grab(page, THUMB_WIDTH, THUMB_HEIGHT, PREVIEW_TIMEOUT_MS)
+      return await this.previewRenderer.grab(page, THUMB_WIDTH, height, PREVIEW_TIMEOUT_MS)
     } catch (err) {
       log.warn(`media: the preview window could not draw ${asset.name}`, err)
       return { ok: false, reason: 'timeout' }
@@ -1031,7 +1819,7 @@ class MediaStoreImpl implements MediaStore {
   }
 
   /** Windows' and macOS's own thumbnail of a file; nothing on Linux, which has none to ask. */
-  private async shellThumb(abs: string): Promise<string | undefined> {
+  private async shellThumb(abs: string): Promise<Buffer | undefined> {
     if (process.platform !== 'win32' && process.platform !== 'darwin') return undefined
     try {
       return jpegThumb(await nativeImage.createThumbnailFromPath(abs, { width: THUMB_WIDTH, height: THUMB_HEIGHT }))
@@ -1065,6 +1853,7 @@ class MediaStoreImpl implements MediaStore {
       if (!asset || asset.internal) continue
       const next: MediaAsset = { ...asset, internal: true, folderId: null }
       delete next.order
+      // Its file goes at the next launch (tidyThumbs): deleted now, a person importing it again at once could lose the new one.
       delete next.thumb
       this.assets.set(id, next)
       marked += 1
@@ -1131,7 +1920,9 @@ class MediaStoreImpl implements MediaStore {
     const out: MediaAsset[] = []
     const skipped: string[] = []
     const cannotPlay: Array<{ name: string; kind: 'video' | 'image' }> = []
+    const failed: Array<{ name: string; reason: string }> = []
     for (const src of paths) {
+      let staged: string | null = null
       try {
         const info = await stat(src)
         if (!info.isFile()) continue
@@ -1140,30 +1931,57 @@ class MediaStoreImpl implements MediaStore {
           cannotPlay.push({ name: basename(src), kind: refused })
           continue
         }
-        if (!isSupportedMedia(src, mimeFor(src))) {
+        const mime = mimeFor(src)
+        if (!isSupportedMedia(src, mime)) {
           skipped.push(basename(src))
           continue
         }
-        const hash = await hashStream(src)
-        const id = hash.slice(0, 32)
-        const existing = this.assets.get(id)
-        if (existing) {
-          // For slides, the file as it is. Otherwise a person picked it, so it is theirs to browse even if a deck brought it in first.
-          out.push(internal ? existing : await this.promote(existing, basename(src)))
-          continue
+        let hash = trustedHash(options.hashes?.get(src))
+        /*
+         * Only a file the size of one here already can be one here already.
+         * Any other is copied in and hashed on the way, in one read of it.
+         * One that may be here is hashed first, as every file once was, so
+         * adding a large video a second time reads it and writes nothing;
+         * so is one to be moved, which is then not copied at all.
+         */
+        if (!hash && !options.move && !this.sizeHeld(info.size)) {
+          staged = this.stage()
+          hash = await copyHashing(src, staged)
         }
-        const ext = cleanExt(src) || EXT_BY_MIME[mimeFor(src)] || 'bin'
-        const fileName = `${id}.${ext}`
-        const dest = join(this.dir, fileName)
-        const tmp = `${dest}.tmp`
-        await copyFile(src, tmp)
-        await rename(tmp, dest)
-        out.push(await this.record(id, fileName, basename(src), mimeFor(src), info.size, internal))
+        hash ??= await hashStream(src)
+        const id = hash.slice(0, 32)
+        const fileName = `${id}.${cleanExt(src) || EXT_BY_MIME[mime] || 'bin'}`
+        const copied = staged
+        const { asset, added } = await this.addOnce(id, async () => {
+          const dest = join(this.dir, fileName)
+          if (copied) await rename(copied, dest)
+          else if (!(options.move && (await rename(src, dest).then(() => true, () => false)))) {
+            await this.writeIn(fileName, (tmp) => copyFile(src, tmp))
+          }
+          return this.record(id, fileName, basename(src), mime, info.size, internal)
+        })
+        // For slides, the file as it is. Otherwise a person picked it, so it is theirs to browse even if a deck brought it in first.
+        out.push(added || internal ? asset : await this.promote(asset, basename(src)))
       } catch (err) {
-        this.ctx.toast('error', `Could not import ${basename(src)}: ${(err as Error).message}`)
+        log.warn(`media: could not import ${src}`, err)
+        failed.push({ name: basename(src), reason: importFailure(err) })
+      } finally {
+        if (staged) await this.unstage(staged)
       }
     }
 
+    // Once for the lot: a full disk fails every file, and a toast each buried the screen.
+    if (failed.length === 1) {
+      this.ctx.toast('error', `Could not import ${failed[0].name}: ${failed[0].reason}`)
+    } else if (failed.length > 1) {
+      const oneReason = failed.every((f) => f.reason === failed[0].reason)
+      this.ctx.toast(
+        'error',
+        oneReason
+          ? `Could not import ${failed.length} files: ${failed[0].reason}`
+          : `Could not import ${failed.length} files. Check the disk has space and the files can be opened.`
+      )
+    }
     // Say what was left behind. A silent drop looks like the import worked.
     if (skipped.length === 1) {
       this.ctx.toast('warn', `${skipped[0]} is not an image, video or audio file.`)
@@ -1197,17 +2015,109 @@ class MediaStoreImpl implements MediaStore {
    * and never pushes a deck's picture into it.
    */
   async importBuffer(name: string, bytes: Uint8Array, mime?: string, options: ImportOptions = {}): Promise<MediaAsset> {
-    const id = hashBytes(bytes).slice(0, 32)
-    const existing = this.assets.get(id)
-    if (existing) return existing
+    const id = (await hashBytes(bytes)).slice(0, 32)
     const resolvedMime = mimeFor(name, mime)
     const ext = cleanExt(name) || EXT_BY_MIME[resolvedMime] || 'bin'
     const fileName = `${id}.${ext}`
-    const dest = join(this.dir, fileName)
-    const tmp = `${dest}.tmp`
-    await writeFile(tmp, bytes)
-    await rename(tmp, dest)
-    return this.record(id, fileName, basename(name) || fileName, resolvedMime, bytes.byteLength, options.internal === true)
+    const { asset } = await this.addOnce(id, async () => {
+      await this.writeIn(fileName, (tmp) => writeFile(tmp, bytes))
+      return this.record(id, fileName, basename(name) || fileName, resolvedMime, bytes.byteLength, options.internal === true)
+    })
+    return asset
+  }
+
+  /**
+   * importBuffer for a file on disk, such as one a document unpacked: kept
+   * whatever its kind, and never read whole into memory, so a file of any
+   * size comes in. A file already here is handed back as it is, as
+   * importBuffer does. Without a hash or `move`, it is copied in and hashed
+   * on the way, in one read of it.
+   */
+  async importFile(path: string, name: string, mime?: string, options: FileImport = {}): Promise<MediaAsset> {
+    const info = await stat(path)
+    if (!info.isFile()) throw new Error(`${basename(name) || basename(path)} is not a file`)
+    const resolvedMime = mimeFor(name, mime)
+    const ext = cleanExt(name) || EXT_BY_MIME[resolvedMime] || 'bin'
+    let staged: string | null = null
+    try {
+      let hash = trustedHash(options.hash)
+      if (!hash && !options.move && !this.sizeHeld(info.size)) {
+        staged = this.stage()
+        hash = await copyHashing(path, staged)
+      }
+      hash ??= await hashStream(path)
+      const id = hash.slice(0, 32)
+      const fileName = `${id}.${ext}`
+      const copied = staged
+      const { asset } = await this.addOnce(id, async () => {
+        const dest = join(this.dir, fileName)
+        if (copied) await rename(copied, dest)
+        else if (!(options.move && (await rename(path, dest).then(() => true, () => false)))) {
+          await this.writeIn(fileName, (tmp) => copyFile(path, tmp))
+        }
+        return this.record(id, fileName, basename(name) || fileName, resolvedMime, info.size, options.internal === true)
+      })
+      return asset
+    } finally {
+      if (staged) await this.unstage(staged)
+    }
+  }
+
+  /** Whether a file of exactly this many bytes is here already: the only kind that can be one here already. */
+  private sizeHeld(size: number): boolean {
+    for (const asset of this.assets.values()) if (asset.size === size) return true
+    return false
+  }
+
+  /**
+   * Adds the file `id` names with `add`, once: the asset here already, or
+   * the one another import of the same bytes is adding (waited for), is
+   * handed back instead. Two drops of one file at once used to copy it
+   * over itself, each through the same temporary file.
+   */
+  private async addOnce(id: Id, add: () => Promise<MediaAsset>): Promise<{ asset: MediaAsset; added: boolean }> {
+    for (;;) {
+      const here = this.assets.get(id)
+      if (here) return { asset: here, added: false }
+      const coming = this.adding.get(id)
+      if (!coming) break
+      await coming.catch(() => undefined)
+    }
+    // Nothing awaited since the check above, so no other import can be adding it now.
+    const adding = add()
+    this.adding.set(id, adding)
+    try {
+      return { asset: await adding, added: true }
+    } finally {
+      if (this.adding.get(id) === adding) this.adding.delete(id)
+    }
+  }
+
+  /** A path in the media folder for a file on its way in, which tidying after load leaves alone until unstage. */
+  private stage(): string {
+    const name = `.import-${randomUUID()}.tmp`
+    this.staging.add(name)
+    return join(this.dir, name)
+  }
+
+  /** Deletes what is left of a staged file: nothing, once it has been renamed into place. */
+  private async unstage(tmp: string): Promise<void> {
+    await rm(tmp, { force: true }).catch(() => undefined)
+    this.staging.delete(basename(tmp))
+  }
+
+  /**
+   * Writes a file into the media folder by way of a staged one, so a crash
+   * part-way never leaves half a file under a name the index trusts.
+   */
+  private async writeIn(fileName: string, write: (tmp: string) => Promise<unknown>): Promise<void> {
+    const tmp = this.stage()
+    try {
+      await write(tmp)
+      await rename(tmp, join(this.dir, fileName))
+    } finally {
+      await this.unstage(tmp)
+    }
   }
 
   async remove(id: Id, opts: { quiet?: boolean } = {}): Promise<void> {
@@ -1217,6 +2127,11 @@ class MediaStoreImpl implements MediaStore {
     this.schedule()
     // A poster being drawn holds the file open; Windows would refuse to delete it.
     if (this.previewing === id) await this.previews.settled(id)
+    // And so does a picture's copy being drawn, which is given up on.
+    if (this.pictureCopies?.making() === id) this.copier?.dispose()
+    await this.pictureCopies?.forget(id)
+    // And ffmpeg making a video's playback copy, which is stopped.
+    if (asset.kind === 'video') await this.copies?.cancel(id)
     try {
       await unlink(this.absPath(asset))
     } catch (err) {
@@ -1225,19 +2140,24 @@ class MediaStoreImpl implements MediaStore {
         this.ctx.toast('warn', `Removed ${asset.name} from the library, but the file is still on disk.`)
       }
     }
+    await this.removeThumb(asset)
     if (asset.kind === 'video') await this.removeCopies(id)
+    if (asset.kind === 'image') await this.removeDisplay(id)
   }
 
   disposeRenderer(): void {
     this.closed = true
     this.copies?.stop()
+    this.pictureCopies?.stop()
     this.previews.stop()
     this.holdPreviewWindow()
     this.previewRenderer?.dispose()
     this.previewRenderer = null
-    if (this.thumbIdle) clearTimeout(this.thumbIdle)
-    this.thumbIdle = null
-    this.renderer.dispose()
+    this.holdCopier()
+    this.copier?.dispose()
+    this.copier = null
+    if (this.releaseTimer) clearTimeout(this.releaseTimer)
+    this.releaseTimer = null
   }
 }
 
@@ -1346,6 +2266,8 @@ const mod: ServiceModule = {
     } catch (err) {
       log.error('media: the sweep on load failed', err)
     }
+    // After the migrations and the sweep, which decide which pictures keep a thumbnail.
+    store.settleThumbs()
 
     // What a person browses. Every other reader wants all of it: see media:urls.
     ctx.handle('media:list', async () => store.browsable())
@@ -1358,15 +2280,13 @@ const mod: ServiceModule = {
      * media:url per asset; the list is now only what the dock shows, and a
      * deck's slide pictures are exactly what the output needs.
      */
-    ctx.handle('media:urls', async () => {
-      const out: Record<Id, string> = {}
-      for (const asset of store.list()) out[asset.id] = store.url(asset.id)
-      return out
-    })
+    ctx.handle('media:urls', async () => store.urls())
 
     ctx.handle('media:import', async (paths?: string[]) => {
       let chosen = paths ?? []
-      if (chosen.length === 0) {
+      // A caller that passes its own files says what came in, and where it put them.
+      const picked = chosen.length === 0
+      if (picked) {
         const win = ctx.mainWindow()
         const res = win
           ? await dialog.showOpenDialog(win, {
@@ -1385,18 +2305,48 @@ const mod: ServiceModule = {
       const imported = await store.importPaths(chosen)
       if (imported.length > 0) {
         await store.flush()
+        // Announced here: the library's next save need not name the media again.
+        store.takeGained()
         ctx.emit({ type: 'library:changed', collections: ['media'] })
-        ctx.toast('success', `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}.`)
+        if (picked) ctx.toast('success', `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}.`)
       }
       return imported
     })
 
-    // One id, or a selection from the dock: written and announced once either way.
+    /*
+     * One id, or a selection from the dock: written and announced once either
+     * way. What is on the screens or playing stays: deleting it would take it
+     * off the screens mid-service. The rest go, and the throw says which
+     * stayed and what to do.
+     */
     ctx.handle('media:delete', async (id: Id | Id[]) => {
       const ids = (Array.isArray(id) ? id : [id]).filter((x): x is Id => typeof x === 'string' && x !== '')
-      for (const one of ids) await store.remove(one)
-      await store.flush()
-      ctx.emit({ type: 'library:changed', collections: ['media'] })
+      const state = ctx.services.program?.state()
+      const showing = assetsShowing(state)
+      const kept = ids.filter((one) => showing.has(one) && store.has(one))
+      const doomed = ids.filter((one) => !showing.has(one))
+      for (const one of doomed) await store.remove(one)
+      if (doomed.length > 0) {
+        await store.flush()
+        ctx.emit({ type: 'library:changed', collections: ['media'] })
+      }
+      if (kept.length === 0) return
+      const one = ids.length === 1 ? store.get(kept[0]!) : undefined
+      // A paused track is still loaded on the audio layer, and is kept as a playing one is.
+      if (one && state?.audio?.assetId === one.id && state.audio.pausedAt !== undefined) {
+        throw new Error(`${one.name} is paused on the audio layer. Stop it, then delete it.`)
+      }
+      if (one?.kind === 'audio') throw new Error(`${one.name} is playing. Stop it, then delete it.`)
+      if (one) throw new Error(`${one.name} is on the screens. Clear it, then delete it.`)
+      // For several, the message stands alone: only it can say whether any went.
+      if (doomed.length === 0) {
+        throw new Error('Could not delete those files. They are on the screens or playing. Clear them, then delete them.')
+      }
+      throw new Error(
+        kept.length === 1
+          ? 'One of them is on the screens or playing; the rest were deleted. Clear it, then delete it.'
+          : `${kept.length} of them are on the screens or playing; the rest were deleted. Clear those, then delete them.`
+      )
     })
 
     ctx.handle('media:url', async (id: Id) => {
@@ -1469,12 +2419,15 @@ const mod: ServiceModule = {
      */
     ctx.services.media = {
       get: (id) => store.get(id),
+      thumbBytes: (id) => store.thumbBytes(id),
       importPaths: (paths, options) => store.importPaths(paths, options),
       saveFolder: (folder) => store.saveFolder(folder),
       update: (id, patch) => store.update(id, patch),
       flush: () => store.flush(),
       markInternal: (ids) => store.markInternal(ids),
-      sweepInternal
+      sweepInternal,
+      takeGained: () => store.takeGained(),
+      lengthOf: (id) => store.lengthOf(id)
     }
 
     /*
@@ -1514,6 +2467,7 @@ const mod: ServiceModule = {
     current = null
     if (!store) return
     store.disposeRenderer()
+    await store.thumbsSettled()
     await store.flush()
   }
 }

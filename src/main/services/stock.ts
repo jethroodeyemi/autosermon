@@ -18,6 +18,7 @@
  * footage rather than worship loops — see the note the dock shows.
  */
 import { Buffer } from 'node:buffer'
+import { randomUUID } from 'node:crypto'
 import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -204,6 +205,21 @@ const extensionOf = (url: string, fallback: string): string => {
   return /^[a-z0-9]{2,5}$/.test(ext) ? ext : fallback
 }
 
+/**
+ * Where a download waits for the importer: a name made here, never the
+ * Commons title. Commons allows ? * and " in titles, which Windows refuses in
+ * a file name, and a long title passes the 255-character limit. The importer
+ * stores the file under its hash, and the title is set on the asset after.
+ * Unique per call: the shelf or the assistant can save several results in
+ * the same millisecond, and each must keep its own bytes.
+ */
+export const stagingPath = (name: string, now = Date.now()): string => {
+  // Not extensionOf: a title is not a URL, and its ? is part of the name.
+  const dot = name.lastIndexOf('.')
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+  return join(tmpdir(), `autosermon-stock-${now}-${randomUUID()}.${/^[a-z0-9]{2,5}$/.test(ext) ? ext : 'jpg'}`)
+}
+
 async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ url: string; name: string }> {
   const base = result.id.replace(/^File:/, '')
   if (result.kind !== 'video') {
@@ -311,7 +327,7 @@ const mod: ServiceModule = {
          * is hashed, deduped and thumbnailed exactly like a file the operator
          * picked themselves — and behaves like one from the moment it lands.
          */
-        const staging = join(tmpdir(), `autosermon-stock-${Date.now()}-${name}`)
+        const staging = stagingPath(name)
         let asset
         try {
           await writeFile(staging, bytes)
@@ -334,7 +350,10 @@ const mod: ServiceModule = {
           .map((p) => p.trim())
           .filter(Boolean)
           .join(' · ')
-        media.update(asset.id, { name: result.title || asset.name, credit, folderId })
+        // The staging file's name means nothing to anyone, so an untitled
+        // result is named from its Commons file name instead.
+        const fallback = name.replace(/\.[a-z0-9]{2,5}$/i, '') || asset.name
+        media.update(asset.id, { name: result.title || fallback, credit, folderId })
         await media.flush()
         context.emit({ type: 'library:changed', collections: ['media'] })
         return { ok: true as const, id: asset.id }
