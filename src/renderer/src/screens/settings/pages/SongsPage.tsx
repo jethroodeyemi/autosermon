@@ -13,7 +13,7 @@ import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, Input, useToast } from '@/components/ui'
 import { isMac } from '@/lib/chord'
 import { useKeyCapture } from '@/lib/keyCapture'
-import { NoteRow, PageBusy, PageHead, Stack, SwitchRow, useSettings } from '../SettingsScreen'
+import { NoteRow, PageBusy, PageHead, Stack, SwitchRow, useHeldSetting, useSettings } from '../SettingsScreen'
 import { labelOf } from './HotkeysPage'
 import c from '../settings.module.css'
 
@@ -65,6 +65,34 @@ const HexField: React.FC<{ group: Group; onCommit: (hex: string) => void }> = ({
         setDraft(null)
       }}
     />
+  )
+}
+
+/**
+ * A group's colour: the swatch and its hex box. A colour dragged in the
+ * picker is saved once it rests (useHeldSetting), and the box follows it.
+ */
+const GroupColor: React.FC<{ group: Group; onSave: (color: string) => Promise<unknown> }> = ({ group, onSave }) => {
+  const held = useHeldSetting(group.color, onSave)
+  return (
+    <>
+      <input
+        type="color"
+        className={c.colorDot}
+        value={held.shown}
+        title={`Pick a colour for ${group.name}`}
+        aria-label={`${group.name} colour`}
+        onChange={(e) => held.change(e.target.value)}
+        onBlur={held.flush}
+      />
+      <HexField
+        group={{ ...group, color: held.shown }}
+        onCommit={(color) => {
+          held.change(color)
+          held.flush()
+        }}
+      />
+    </>
   )
 }
 
@@ -150,15 +178,10 @@ export const SongsPage: React.FC = () => {
                 <span className={c.swatch} style={{ background: g.color }} />
                 {g.name}
               </span>
-              <input
-                type="color"
-                className={c.colorDot}
-                value={g.color}
-                title={`Pick a colour for ${g.name}`}
-                aria-label={`${g.name} colour`}
-                onChange={(e) => write(groups.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))}
+              <GroupColor
+                group={g}
+                onSave={(color) => patchSettings({ songs: { groups: groups.map((x, j) => (j === i ? { ...x, color } : x)) } })}
               />
-              <HexField group={g} onCommit={(color) => write(groups.map((x, j) => (j === i ? { ...x, color } : x)))} />
               <span
                 className={`${c.keyCap} ${arming === i ? c.keyCapArmed : ''} ${g.key === OFF ? c.keyCapOff : ''}`}
               >

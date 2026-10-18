@@ -176,7 +176,8 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     try {
       const res = await window.autosermon['doc:import']()
       if (res.ok) {
-        await refreshLibrary()
+        // What an import can add, and only the items it made: main's own event brings anything else it touched.
+        await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts', 'trash'], res.created.items)
         push('success', `Imported ${res.created.themes.length} theme${res.created.themes.length === 1 ? '' : 's'}.`)
       } else if (res.error && res.error !== 'Cancelled') {
         // Closing the file picker is not a failure.

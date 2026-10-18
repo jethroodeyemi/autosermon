@@ -8,8 +8,8 @@
 import React, { useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, PromptDialog, useToast } from '@/components/ui'
-import { newId } from '@/lib/id'
 import { checkPeer } from '@shared/sync-peers'
+import { newApiToken } from './apiToken'
 import {
   ActionRow,
   InfoRow,
@@ -35,6 +35,9 @@ import c from '../settings.module.css'
  * not serve. Both roads led nowhere in a shipped build.
  */
 const DOC_URL = 'https://autosermon.app/docs?p=integrations#http-api'
+
+/** A PIN as the settings keep it: its digits, up to 8. */
+const pinOf = (typed: string): string => typed.replace(/\D/g, '').slice(0, 8)
 
 /** The phone page for messages, beside the remote on the same server. */
 const messagesUrl = (remoteUrl: string): string => remoteUrl.replace(/\/remote\/?$/, '') + '/messages'
@@ -97,10 +100,11 @@ export const NetworkPage: React.FC = () => {
   const setRunning = async (run: boolean): Promise<void> => {
     setBusy(true)
     try {
-      if (run) await window.autosermon['server:start']()
-      else await window.autosermon['server:stop']()
+      const now = run ? await window.autosermon['server:start']() : await window.autosermon['server:stop']()
       await refreshServer()
       setPortDirty(false)
+      // A start that failed has already said why, and the reason stays under the status.
+      if (run && !now.running) return
       push('success', run ? 'Local server started.' : 'Local server stopped.')
     } catch (err) {
       push('error', `Could not ${run ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
@@ -113,9 +117,10 @@ export const NetworkPage: React.FC = () => {
     setBusy(true)
     try {
       await window.autosermon['server:stop']()
-      await window.autosermon['server:start']()
+      const now = await window.autosermon['server:start']()
       await refreshServer()
       setPortDirty(false)
+      if (!now.running) return
       push('success', 'Local server restarted.')
     } catch (err) {
       push('error', `Restart failed. ${err instanceof Error ? err.message : String(err)}`)
@@ -158,9 +163,9 @@ export const NetworkPage: React.FC = () => {
           />
           <StatusRow
             label="Server status"
-            desc={server.running ? server.url ?? `Port ${server.port}` : undefined}
-            status={server.running ? 'Running' : 'Stopped'}
-            tone={server.running ? 'ok' : 'idle'}
+            desc={server.running ? server.url ?? `Port ${server.port}` : server.startError}
+            status={server.running ? 'Running' : server.startError ? 'Could not start' : 'Stopped'}
+            tone={server.running ? 'ok' : server.startError ? 'bad' : 'idle'}
             busy={busy}
             button={server.running ? 'Stop server' : 'Start server'}
             onClick={() => void setRunning(!server.running)}
@@ -207,14 +212,9 @@ export const NetworkPage: React.FC = () => {
             value={net.remote.pin}
             placeholder="Not set"
             width={140}
-            onCommit={(raw) => {
-              const pin = raw.replace(/\D/g, '').slice(0, 8)
-              if (pin.length > 0 && pin.length < 4) {
-                push('error', 'The PIN needs 4 to 8 digits.')
-                return
-              }
-              void patchSettings({ network: { remote: { pin } } })
-            }}
+            // Only its digits are kept; one too short to use, or letters alone, is said here and not saved.
+            validate={(raw) => (raw.trim() && pinOf(raw).length < 4 ? 'Use 4 to 8 digits' : null)}
+            onCommit={(raw) => patchSettings({ network: { remote: { pin: pinOf(raw) } } })}
           />
           {!net.remote.pin ? (
             <NoteRow tone="warn">Locked until a PIN is set</NoteRow>
@@ -259,7 +259,8 @@ export const NetworkPage: React.FC = () => {
             placeholder="None"
             disabled={!net.remoteMedia.enabled}
             width={140}
-            onCommit={(pin) => void patchSettings({ network: { remoteMedia: { pin: pin.replace(/\D/g, '').slice(0, 8) } } })}
+            validate={(raw) => (raw.trim() && !pinOf(raw) ? 'Use digits only' : null)}
+            onCommit={(raw) => patchSettings({ network: { remoteMedia: { pin: pinOf(raw) } } })}
           />
           {net.remoteMedia.enabled && server.mediaUrl ? (
             <InfoRow
@@ -456,9 +457,10 @@ export const NetworkPage: React.FC = () => {
           net.api.token ? 'Apps using the old token will stop working.' : 'Create a token for the HTTP API?'
         }
         onConfirm={() => {
-          const token = `${newId()}${newId()}`
-          void patchSettings({ network: { api: { token } } })
-          push('success', 'API token generated.')
+          void patchSettings({ network: { api: { token: newApiToken() } } }).then(
+            () => push('success', 'API token generated.'),
+            () => push('error', 'The token could not be saved. Try again.')
+          )
         }}
         onClose={() => setRegenOpen(false)}
       />

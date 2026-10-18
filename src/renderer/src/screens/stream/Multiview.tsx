@@ -9,14 +9,17 @@
  *
  * Click a source to put it on Preview; double-click to cut it to air.
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Output, StreamSettings, StreamSourceKey, StreamState } from '@shared/types'
 import { isStageOutput } from '@shared/stage'
 import { multiviewTiles } from '@shared/atem-multiview'
+import { useShallow } from 'zustand/react/shallow'
 import { ProgramView } from '@/components/slide/ProgramView'
+import { SilentMedia } from '@/components/slide/MediaFrame'
 import { useAssetResolver } from '@/lib/assets'
 import { useStore } from '@/store'
 import { cx } from '@/components/ui'
+import { feedKey } from '@/stream/feeds'
 import type { FeedState } from './useFeeds'
 import css from './stream.module.css'
 
@@ -51,12 +54,18 @@ const FeedView: React.FC<{ feed: FeedState | undefined }> = ({ feed }) => {
   return <Video stream={feed.stream} />
 }
 
-/** What the program paints with, from the store, for the slides and the overlay. */
+/**
+ * What the program paints with, from the store, for the slides and the
+ * overlay: the timer by the fields a slide shows, so a picture is drawn again
+ * when the clock it shows changes, not whenever the timer's state is sent.
+ */
 const useProgramLooks = (): Omit<React.ComponentProps<typeof ProgramView>, 'width' | 'output'> => {
   const program = useStore((s) => s.program)
   const layouts = useStore((s) => s.layouts)
   const themes = useStore((s) => s.themes)
-  const timer = useStore((s) => s.timer)
+  const timer = useStore(
+    useShallow((s) => ({ remaining: s.timer.remaining, running: s.timer.running, name: s.timer.currentSessionName, hidden: s.timer.hidden }))
+  )
   const resolveAsset = useAssetResolver()
   return {
     state: program,
@@ -64,42 +73,57 @@ const useProgramLooks = (): Omit<React.ComponentProps<typeof ProgramView>, 'widt
     themes,
     timerSeconds: timer.remaining,
     timerActive: timer.running,
-    timerLabel: timer.currentSessionName ?? undefined,
+    timerLabel: timer.name ?? undefined,
     timerHidden: timer.hidden,
     resolveAsset
   }
 }
 
-/** One source's picture: a camera, or the slides as the main screen shows them. */
-const SourcePicture: React.FC<{
+/**
+ * One source's picture: a camera, or the slides as the main screen shows them.
+ *
+ * Silent: a clip with sound plays it from the audience's screens alone, not
+ * again from each picture of it here (MediaFrame's SilentMedia), and it keeps
+ * its transitions, which a preview would cut. Drawn again only when what it
+ * shows changes, not with each change to the stream's state.
+ */
+const SourcePicture = React.memo(function SourcePicture({
+  source,
+  settings,
+  feeds,
+  width,
+  overlay
+}: {
   source: StreamSourceKey
   settings: StreamSettings
   feeds: Map<string, FeedState>
   width: number
   overlay?: Output | null
-}> = ({ source, settings, feeds, width, overlay }) => {
+}) {
   const looks = useProgramLooks()
   const outputs = looks.state.outputs
   const slides =
     outputs.find((o) => !isStageOutput(o) && o.enabled && o.id !== settings.overlayOutputId) ?? outputs.find((o) => !isStageOutput(o)) ?? null
   const camera = settings.cameras.find((c) => `cam:${c.id}` === source)
+  // The same object while the overlay screen is unchanged: made anew each time, it drew the overlay again with every tick of the timer.
+  const clearOverlay = useMemo(() => (overlay ? { ...overlay, background: 'transparent' } : null), [overlay])
   return (
-    <>
+    <SilentMedia.Provider value>
       {source === 'slides' ? (
         width > 0 && <ProgramView {...looks} width={width} output={slides} />
       ) : camera ? (
-        <FeedView feed={feeds.get(camera.device)} />
+        <FeedView feed={feeds.get(feedKey(camera.device, camera.deviceIndex ?? 0))} />
       ) : (
         <div className={css.tileState}>No signal</div>
       )}
-      {overlay && width > 0 && (
+      {clearOverlay && width > 0 && (
         <div className={css.overlayLayer}>
-          <ProgramView {...looks} width={width} output={{ ...overlay, background: 'transparent' }} />
+          <ProgramView {...looks} width={width} output={clearOverlay} />
         </div>
       )}
-    </>
+    </SilentMedia.Provider>
   )
-}
+})
 
 const SignalBadges: React.FC<{ signal: StreamState['auto']['signals'][string] | undefined }> = ({ signal }) =>
   signal ? (

@@ -11,7 +11,8 @@ import type { AtemCommand, StreamSettings, StreamSourceKey } from '@shared/types
 import { useStore } from '@/store'
 import { Button, ConfirmDialog, Dot, Spinner, cx, useToast } from '@/components/ui'
 import { hms } from '@/lib/format'
-import { useFeeds } from './useFeeds'
+import { feedKey } from '@/stream/feeds'
+import { useFeeds, type FeedDevice } from './useFeeds'
 import { AppMultiview, AtemMultiview } from './Multiview'
 import { SwitcherPanel, type SwitcherActions } from './SwitcherPanel'
 import { AtemSections, AutoSection } from './Inspector'
@@ -31,13 +32,13 @@ const useTicking = (on: boolean): number => {
 
 export const StreamScreen: React.FC = () => {
   const stream = useStore((s) => s.stream)
-  const settings = useStore((s) => s.settings)
+  // The stream's settings alone: a change anywhere else in the settings does not draw the page again.
+  const s: StreamSettings | undefined = useStore((st) => st.settings?.stream)
   const patchSettings = useStore((s) => s.patchSettings)
   const setSettingsPage = useStore((s) => s.setSettingsPage)
   const { push } = useToast()
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [busy, setBusy] = useState(false)
-  const s: StreamSettings | undefined = settings?.stream
 
   // The stream window runs while this page is open: its cameras, and what automatic switching sees.
   useEffect(() => {
@@ -45,12 +46,12 @@ export const StreamScreen: React.FC = () => {
     return () => void window.autosermon['stream:watch'](false)
   }, [])
 
-  const labels = useMemo(() => {
+  const devices = useMemo((): FeedDevice[] => {
     if (!s) return []
-    if (s.switcher === 'app') return s.cameras.map((c) => c.device)
-    return s.atem.multiviewDevice ? [s.atem.multiviewDevice] : []
+    if (s.switcher === 'app') return s.cameras.map((c) => ({ label: c.device, index: c.deviceIndex ?? 0 }))
+    return s.atem.multiviewDevice ? [{ label: s.atem.multiviewDevice, index: s.atem.multiviewDeviceIndex ?? 0 }] : []
   }, [s])
-  const feeds = useFeeds(labels)
+  const feeds = useFeeds(devices)
 
   const status = stream?.status ?? 'idle'
   const live = status === 'live' || status === 'reconnecting'
@@ -172,7 +173,7 @@ export const StreamScreen: React.FC = () => {
           {isAtem ? (
             <AtemMultiview
               state={stream}
-              feed={s.atem.multiviewDevice ? feeds.get(s.atem.multiviewDevice) : undefined}
+              feed={s.atem.multiviewDevice ? feeds.get(feedKey(s.atem.multiviewDevice, s.atem.multiviewDeviceIndex ?? 0)) : undefined}
               hasDevice={!!s.atem.multiviewDevice}
               onPreview={act.preview}
               onProgram={act.program}

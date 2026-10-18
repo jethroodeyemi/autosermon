@@ -711,7 +711,14 @@ export function useMediaCapture(options: UseMediaCaptureOptions): MediaCapture {
   }, [kind])
 
   const key = `${videoDeviceId ?? ''}|${audioDeviceId ?? ''}`
+  const recordingNow = entries[kind].recorder !== null
 
+  /*
+   * A device picked while the last one is still opening opens at once: the
+   * newer open makes the older one give up its stream (the gen check), so the
+   * preview and the next take follow the picker. A take keeps its device; one
+   * picked meanwhile opens when it ends.
+   */
   useEffect(() => {
     const e = entries[kind]
     if (!active) {
@@ -720,9 +727,8 @@ export function useMediaCapture(options: UseMediaCaptureOptions): MediaCapture {
     }
     if (e.recorder) return
     if (e.status === 'live' && e.key === key) return
-    if (e.status === 'starting') return
     void openCapture(kind, { key, videoDeviceId, audioDeviceId })
-  }, [kind, active, key, videoDeviceId, audioDeviceId])
+  }, [kind, active, key, videoDeviceId, audioDeviceId, recordingNow])
 
   // Release the device when the screen goes away — but never a live take.
   useEffect(

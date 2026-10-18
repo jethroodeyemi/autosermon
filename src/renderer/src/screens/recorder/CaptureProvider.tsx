@@ -38,13 +38,17 @@ export const CaptureProvider: React.FC<React.PropsWithChildren> = ({ children })
   const notice = useCallback<CaptureNotice>((level, message) => push(level, message), [push])
 
   const cfg = settings?.recorder
+  // The Recorder screen is showing, not "switched off" in Settings → Features.
+  const onRecorder = screen === 'recorder' && settings?.features?.recorder !== false
   /*
    * The camera opens for the Recorder screen's preview, and for any take
    * wherever it was started from. It is not held open the rest of the time:
    * that would light the recording lamp on the webcam for the whole service.
+   * The microphone follows the same rule, or the system would show it in use
+   * all service long; a take started elsewhere opens it as it starts.
    */
-  const wantVideo = (screen === 'recorder' && cameraOn) || recorder.video.state !== 'idle'
-  const wantAudio = (cfg?.audioOnlyEnabled ?? false) || recorder.audio.state !== 'idle'
+  const wantVideo = (onRecorder && cameraOn) || recorder.video.state !== 'idle'
+  const wantAudio = (onRecorder && (cfg?.audioOnlyEnabled ?? false)) || recorder.audio.state !== 'idle'
 
   const video = useMediaCapture({
     kind: 'video',

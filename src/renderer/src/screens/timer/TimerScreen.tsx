@@ -461,7 +461,8 @@ export const TimerScreen: React.FC = () => {
         push('error', result.error ?? 'That file could not be read as a schedule.')
         return
       }
-      await refreshLibrary()
+      // What an import can add, and only the items it made: main's own event brings anything else it touched.
+      await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts', 'trash'], result.created.items)
       const madeId = result.created.schedules[0]
       const made = useStore.getState().schedules.find((sch) => sch.id === madeId)
       if (made) {
@@ -641,7 +642,7 @@ export const TimerScreen: React.FC = () => {
         // And this screen, which kept showing it until something else was loaded.
         useStore.setState({ schedule: null })
       }
-      await refreshLibrary()
+      await refreshLibrary(['schedules', 'trash'])
       push('success', `Deleted “${sch.name}”.`)
     } catch (err) {
       push('error', `Could not delete that schedule. ${errText(err)}`)

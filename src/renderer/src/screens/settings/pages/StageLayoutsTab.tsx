@@ -17,25 +17,57 @@ import c from '../settings.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
-  const stageLayouts = useStore((st) => st.stageLayouts)
+/*
+ * One layout's picture, with its own subscriptions: a running timer redraws
+ * the pictures each second, not the page around them. It is a picture of a
+ * screen nobody watches move, so the slide's video shows as its poster rather
+ * than playing once for every card.
+ */
+const StagePreview = React.memo(function StagePreview({ layout }: { layout: StageLayout }) {
   const program = useStore((st) => st.program)
   const themes = useStore((st) => st.themes)
   const layouts = useStore((st) => st.layouts)
-  const timer = useStore((st) => st.timer)
+  const stageLayouts = useStore((st) => st.stageLayouts)
   const items = useStore((st) => st.items)
+  const timerSeconds = useStore((st) => st.timer.remaining)
+  const timerActive = useStore((st) => st.timer.running)
+  const timerLabel = useStore((st) => st.timer.currentSessionName ?? undefined)
+  const timerHidden = useStore((st) => st.timer.hidden)
+  const resolveAsset = useAssetResolver()
+  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
+  return (
+    <StageViewAuto
+      layout={layout}
+      state={program}
+      themes={themes}
+      layouts={layouts}
+      timerSeconds={timerSeconds}
+      timerActive={timerActive}
+      timerLabel={timerLabel}
+      resolveAsset={resolveAsset}
+      itemName={itemName}
+      preview
+      placeholders
+      still
+      stageLayouts={stageLayouts}
+      timerHidden={timerHidden}
+    />
+  )
+})
+
+export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
+  const stageLayouts = useStore((st) => st.stageLayouts)
+  const outputs = useStore((st) => st.program.outputs)
   const saveStageLayout = useStore((st) => st.saveStageLayout)
   const deleteStageLayout = useStore((st) => st.deleteStageLayout)
   const duplicateStageLayout = useStore((st) => st.duplicateStageLayout)
   const openStageEditor = useStore((st) => st.openStageEditor)
-  const resolveAsset = useAssetResolver()
   const { push } = useToast()
   const { menu, openAt } = useMenu()
   const [renaming, setRenaming] = useState<StageLayout | null>(null)
   const [deleting, setDeleting] = useState<StageLayout | null>(null)
 
-  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
-  const screens = program.outputs.filter((o) => isStageOutput(o))
+  const screens = outputs.filter((o) => isStageOutput(o))
   const usedBy = (l: StageLayout): string[] =>
     screens.filter((o) => stageLayoutFor(stageLayouts, o)?.id === l.id).map((o) => o.name)
 
@@ -60,7 +92,7 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
   /** Stage screens on it go back to the first layout before it goes. */
   const remove = async (l: StageLayout): Promise<void> => {
     try {
-      for (const o of program.outputs.filter((x) => x.stageLayoutId === l.id)) {
+      for (const o of outputs.filter((x) => x.stageLayoutId === l.id)) {
         await window.autosermon['program:updateOutput'](o.id, { stageLayoutId: null })
       }
       await deleteStageLayout(l.id)
@@ -103,21 +135,7 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
                   onContextMenu={(e) => openAt(e, menuFor(l))}
                 >
                   <div style={{ position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', background: '#000' }}>
-                    <StageViewAuto
-                      layout={l}
-                      state={program}
-                      themes={themes}
-                      layouts={layouts}
-                      timerSeconds={timer.remaining}
-                      timerActive={timer.running}
-                      timerLabel={timer.currentSessionName ?? undefined}
-                      resolveAsset={resolveAsset}
-                      itemName={itemName}
-                      preview
-                      placeholders
-                      stageLayouts={stageLayouts}
-                      timerHidden={timer.hidden}
-                    />
+                    <StagePreview layout={l} />
                     <div className={c.themeOverlay}>
                       <button
                         type="button"

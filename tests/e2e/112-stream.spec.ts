@@ -122,6 +122,33 @@ test('cameras are added in Settings › Stream, and the Stream tab shows them', 
   await expect.poll(async () => (await stream()).engine.devices[cam]).toBe('ok')
 })
 
+test('a camera that drops out comes back by itself, and the other camera stays as it is', async () => {
+  const win = h.app.windows().find((w) => w.url().includes('stream.html'))
+  expect(win, 'the stream window is not open').toBeTruthy()
+  // Each camera's picture in the stream window, by its stream, while it is live.
+  const live = (): Promise<Array<string | null>> =>
+    win!.evaluate(() =>
+      Array.from(document.querySelectorAll('video')).map((v) => {
+        const media = v.srcObject as MediaStream | null
+        return media && media.getVideoTracks()[0]?.readyState === 'live' ? media.id : null
+      })
+    )
+  await expect.poll(async () => (await live()).filter(Boolean).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+  const before = await live()
+
+  // The first camera stops, as one does when it is unplugged or its capture card resets.
+  await win!.evaluate(() => {
+    const media = document.querySelector('video')!.srcObject as MediaStream
+    media.getVideoTracks()[0].dispatchEvent(new Event('ended'))
+  })
+
+  await expect.poll(async () => (await live())[0], { timeout: 15_000, message: 'the camera was not opened again' }).toEqual(expect.any(String))
+  const after = await live()
+  expect(after[0]).not.toBe(before[0])
+  expect(after[1], 'the other camera was opened again too').toBe(before[1])
+  await expect.poll(async () => (await stream()).engine.devices[cam]).toBe('ok')
+})
+
 test('the multiview and the buses switch the cameras: Preview, Cut, Auto, and the overlay', async () => {
   const pulpit = `cam:${(await settings()).stream.cameras[0].id}`
   await bus('program', pulpit).click()

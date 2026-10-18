@@ -11,7 +11,7 @@
  * `store.patchSettings` patch, so a change made here is on disk before the row
  * finishes animating.
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiProviderId, Settings } from '@shared/types'
 import { useStore } from '@/store'
 import { PanelGroup, Pane, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
@@ -173,6 +173,64 @@ export const PageBusy: React.FC = () => (
 
 /* ------------------------------------------------------------ row kit */
 
+/**
+ * Runs a field's commit when its page goes away or the window closes: a value
+ * typed and never left is saved as leaving the field would have saved it.
+ */
+const useCommitOnLeave = (commit: () => void): void => {
+  const latest = useRef(commit)
+  latest.current = commit
+  useEffect(() => {
+    const run = (): void => latest.current()
+    window.addEventListener('beforeunload', run)
+    return () => {
+      window.removeEventListener('beforeunload', run)
+      run()
+    }
+  }, [])
+}
+
+/** How long a slider or a colour rests before it is saved. */
+const HOLD_MS = 200
+
+/**
+ * A setting that changes many times a second — a slider dragged, a colour
+ * picked — shown as it moves and saved once it rests: after a moment still,
+ * when it is let go, and at once when the page changes or the window closes.
+ *
+ * Saving each step sent dozens of whole-settings writes a second to every
+ * window, and a slider bound to the saved value jumped back between them.
+ * What is shown stays the moved value until the save has answered, and then
+ * is the saved value, which is what was kept if the save changed it.
+ */
+export function useHeldSetting<T>(value: T, save: (next: T) => Promise<unknown>): { shown: T; change: (next: T) => void; flush: () => void } {
+  const [draft, setDraft] = useState<{ value: T } | null>(null)
+  const pending = useRef<{ value: T; timer: number } | null>(null)
+  const latest = useRef(save)
+  latest.current = save
+  const flush = useCallback(() => {
+    const due = pending.current
+    if (!due) return
+    pending.current = null
+    window.clearTimeout(due.timer)
+    const settle = (): void => {
+      // A newer change since stands until its own save answers.
+      if (!pending.current) setDraft(null)
+    }
+    latest.current(due.value).then(settle, settle)
+  }, [])
+  const change = useCallback(
+    (next: T) => {
+      setDraft({ value: next })
+      if (pending.current) window.clearTimeout(pending.current.timer)
+      pending.current = { value: next, timer: window.setTimeout(flush, HOLD_MS) }
+    },
+    [flush]
+  )
+  useCommitOnLeave(flush)
+  return { shown: draft ? draft.value : value, change, flush }
+}
+
 /** Visual half of the toggle; the enclosing Row is the real button. */
 export const Switch: React.FC<{ on: boolean }> = ({ on }) => (
   <span className={cx(c.switch, on && c.switchOn)} aria-hidden>
@@ -244,12 +302,21 @@ export const SegRow = <T extends string,>({
   </Row>
 )
 
-/** Text field row. Commits on blur and Enter so a half-typed value never lands. */
+/**
+ * Text field row. Commits on blur and Enter so a half-typed value never lands,
+ * and when the page goes away with a value typed and not yet left.
+ *
+ * `validate` says what is wrong with a value, under the label in place of the
+ * description; a value with something wrong is not saved. When `onCommit`
+ * answers with the save, the field then shows what the settings kept, which
+ * is not what was typed when they tidied it or refused it. Either way the
+ * field never shows a value the settings do not hold.
+ */
 export const TextRow: React.FC<{
   label: React.ReactNode
   desc?: React.ReactNode
   value: string
-  onCommit: (value: string) => void
+  onCommit: (value: string) => void | Promise<unknown>
   placeholder?: string
   mono?: boolean
   width?: number
@@ -259,18 +326,42 @@ export const TextRow: React.FC<{
   right?: React.ReactNode
   /** Called as the text changes, for a button beside the field that acts on what is typed. */
   onDraft?: (value: string) => void
-}> = ({ label, desc, value, onCommit, placeholder, mono = true, width = 260, type = 'text', disabled, title, right, onDraft }) => {
+  validate?: (value: string) => string | null
+}> = ({ label, desc, value, onCommit, placeholder, mono = true, width = 260, type = 'text', disabled, title, right, onDraft, validate }) => {
   const [draft, setDraft] = useState(value)
+  const [problem, setProblem] = useState<string | null>(null)
+  // What was last sent, so leaving the page does not send it again before it is back.
+  const sent = useRef<string | null>(null)
+  const stored = useRef(value)
+  stored.current = value
   useEffect(() => {
     setDraft(value)
+    setProblem(null)
+    sent.current = null
     onDraft?.(value)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value])
   const commit = (): void => {
-    if (draft !== value) onCommit(draft)
+    if (draft === value || draft === sent.current) return
+    const wrong = validate?.(draft) ?? null
+    setProblem(wrong)
+    if (wrong) return
+    const typed = draft
+    sent.current = typed
+    const saved = onCommit(typed)
+    if (!saved) return
+    // Saved and still the same value: the settings did not take what was typed, so what they hold is shown.
+    const settle = (): void => {
+      if (sent.current !== typed) return
+      sent.current = null
+      setDraft((d) => (d === typed ? stored.current : d))
+      onDraft?.(stored.current)
+    }
+    saved.then(settle, settle)
   }
+  useCommitOnLeave(commit)
   return (
-    <Row label={label} desc={desc}>
+    <Row label={label} desc={problem ? <span style={{ color: 'var(--danger)' }}>{problem}</span> : desc}>
       <span className={c.controls}>
         <Input
           mono={mono}
@@ -278,9 +369,13 @@ export const TextRow: React.FC<{
           value={draft}
           disabled={disabled}
           placeholder={placeholder}
+          aria-invalid={problem ? true : undefined}
           title={title ?? (typeof label === 'string' ? label : undefined)}
           onChange={(e) => {
             setDraft(e.target.value)
+            sent.current = null
+            // A problem said goes once the value is right.
+            if (problem && !validate?.(e.target.value)) setProblem(null)
             onDraft?.(e.target.value)
           }}
           onBlur={commit}
@@ -289,6 +384,7 @@ export const TextRow: React.FC<{
               e.currentTarget.blur()
             } else if (e.key === 'Escape') {
               setDraft(value)
+              setProblem(null)
               onDraft?.(value)
             }
           }}
@@ -312,7 +408,11 @@ export const NumberRow: React.FC<{
   right?: React.ReactNode
 }> = ({ label, desc, value, onCommit, min = 0, max = Number.MAX_SAFE_INTEGER, width = 120, disabled, right }) => {
   const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
+  const sent = useRef<number | null>(null)
+  useEffect(() => {
+    setDraft(String(value))
+    sent.current = null
+  }, [value])
   const commit = (): void => {
     const n = Number(draft)
     if (!Number.isFinite(n)) {
@@ -321,8 +421,11 @@ export const NumberRow: React.FC<{
     }
     const clamped = Math.min(max, Math.max(min, Math.round(n)))
     setDraft(String(clamped))
-    if (clamped !== value) onCommit(clamped)
+    if (clamped === value || clamped === sent.current) return
+    sent.current = clamped
+    onCommit(clamped)
   }
+  useCommitOnLeave(commit)
   return (
     <Row label={label} desc={desc}>
       <span className={c.controls}>
@@ -332,7 +435,10 @@ export const NumberRow: React.FC<{
           value={draft}
           disabled={disabled}
           title={typeof label === 'string' ? `${label} (${min}–${max})` : undefined}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            sent.current = null
+          }}
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') e.currentTarget.blur()
@@ -346,30 +452,36 @@ export const NumberRow: React.FC<{
   )
 }
 
+/** A slider, saved once it rests or is let go (useHeldSetting); `onChange` answers when the value is saved. */
 export const RangeRow: React.FC<{
   label: React.ReactNode
   desc?: React.ReactNode
   value: number
-  onChange: (value: number) => void
+  onChange: (value: number) => Promise<unknown>
   min?: number
   max?: number
   step?: number
   unit?: string
   disabled?: boolean
-}> = ({ label, desc, value, onChange, min = 0, max = 100, step = 1, unit = '', disabled }) => (
-  <Row label={label} desc={desc} className={disabled ? c.disabledBlock : undefined}>
-    <RangeField
-      value={value}
-      min={min}
-      max={max}
-      step={step}
-      unit={unit}
-      onChange={onChange}
-      disabled={disabled}
-      title={typeof label === 'string' ? label : undefined}
-    />
-  </Row>
-)
+}> = ({ label, desc, value, onChange, min = 0, max = 100, step = 1, unit = '', disabled }) => {
+  const held = useHeldSetting(value, onChange)
+  return (
+    <Row label={label} desc={desc} className={disabled ? c.disabledBlock : undefined}>
+      <span style={{ display: 'contents' }} onPointerUp={held.flush} onKeyUp={held.flush} onBlur={held.flush}>
+        <RangeField
+          value={held.shown}
+          min={min}
+          max={max}
+          step={step}
+          unit={unit}
+          onChange={held.change}
+          disabled={disabled}
+          title={typeof label === 'string' ? label : undefined}
+        />
+      </span>
+    </Row>
+  )
+}
 
 export const InfoRow: React.FC<{ label: React.ReactNode; value: React.ReactNode; right?: React.ReactNode }> = ({
   label,
@@ -412,23 +524,23 @@ const HEX_COLOR = /^#[0-9a-f]{6}$/i
 /**
  * A colour row. The hex box keeps what is typed and saves only a whole colour
  * (`#rrggbb`), so a half-typed `#12` is never stored and painted as invalid
- * CSS; leaving the box with anything else puts the saved colour back.
+ * CSS; leaving the box with anything else puts the saved colour back. A colour
+ * dragged in the picker is saved once it rests (useHeldSetting), not at every
+ * step; `onChange` answers when it is saved.
  */
-export const ColorRow: React.FC<{ label: React.ReactNode; value: string; onChange: (hex: string) => void }> = ({
+export const ColorRow: React.FC<{ label: React.ReactNode; value: string; onChange: (hex: string) => Promise<unknown> }> = ({
   label,
   value,
   onChange
 }) => {
-  const [draft, setDraft] = useState(value)
-  useEffect(() => setDraft(value), [value])
+  const held = useHeldSetting(value, onChange)
   return (
     <Row label={label}>
-      <span onBlur={() => setDraft(value)}>
+      <span onBlur={held.flush}>
         <ColorField
-          value={draft}
+          value={held.shown}
           onChange={(hex) => {
-            setDraft(hex)
-            if (HEX_COLOR.test(hex)) onChange(hex.toLowerCase())
+            if (HEX_COLOR.test(hex)) held.change(hex.toLowerCase())
           }}
           title={typeof label === 'string' ? label : 'Color'}
         />

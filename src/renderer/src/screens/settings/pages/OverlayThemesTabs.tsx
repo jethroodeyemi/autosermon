@@ -5,7 +5,7 @@
  * the looks messages are shown in. Both open in the same editor the slides
  * do, and both are kept with the library.
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useState } from 'react'
 import type { MessageTheme, Prop, Slide } from '@shared/types'
 import { messageTextLayerId } from '@shared/messages'
 import { useStore } from '@/store'
@@ -62,34 +62,26 @@ const DesignCard: React.FC<{
   )
 }
 
-/** The fade both layers use, written once the slider has stopped. */
+/** The fade both layers use, written once the slider has stopped (RangeRow holds it until then). */
 const TransitionCard: React.FC = () => {
   const fadeMs = useStore((st) => st.settings?.props?.fadeMs ?? 600)
   const patchSettings = useStore((st) => st.patchSettings)
   const { push } = useToast()
-  const [draft, setDraft] = useState<number | null>(null)
-  const pending = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(pending.current), [])
   return (
     <Card>
       <RangeRow
         label="Transition"
         desc="How long props and messages take to fade"
-        value={(draft ?? fadeMs) / 1000}
+        value={fadeMs / 1000}
         min={0}
         max={3}
         step={0.1}
         unit="s"
-        onChange={(seconds) => {
-          const ms = Math.round(seconds * 1000)
-          setDraft(ms)
-          window.clearTimeout(pending.current)
-          pending.current = window.setTimeout(() => {
-            void patchSettings({ props: { fadeMs: ms } })
-              .catch((err: unknown) => push('error', `Could not change the transition. ${errorText(err)}`))
-              .finally(() => setDraft(null))
-          }, 250)
-        }}
+        onChange={(seconds) =>
+          patchSettings({ props: { fadeMs: Math.round(seconds * 1000) } }).catch((err: unknown) =>
+            push('error', `Could not change the transition. ${errorText(err)}`)
+          )
+        }
       />
     </Card>
   )

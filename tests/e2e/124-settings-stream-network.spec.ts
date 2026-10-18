@@ -50,11 +50,12 @@ test.beforeEach(async () => {
     fps: 30,
     videoKbps: SUGGESTED_KBPS['1080p'][30],
     audioDevice: '',
+    audioDeviceIndex: 0,
     switcher: 'app',
     sender: 'app',
     cameras: [],
     overlayOutputId: null,
-    atem: { address: '', multiviewDevice: '', programDevice: '' },
+    atem: { address: '', multiviewDevice: '', multiviewDeviceIndex: 0, programDevice: '', programDeviceIndex: 0 },
     auto: { mode: 'off', vision: 'offline', lead: null, media: null, minShotSeconds: 4, manualHoldSeconds: 30, transition: 'auto', rules: [] }
   })
   await invoke(h.page, 'stream:clearKey').catch(() => undefined)
@@ -75,6 +76,25 @@ test.describe('Stream → Stream', () => {
     await tab('YouTube').click()
     await expect.poll(() => stream('service')).toBe('youtube')
     await expect(textRow(h.page, 'Server')).toHaveCount(0)
+  })
+
+  test('Server: an address that is not RTMP is refused where it was typed, saying what to type, not shown as if kept', async () => {
+    await patchStream({ service: 'custom' })
+    await openPage(h, 'stream', 'Stream')
+    const server = textRow(h.page, 'Server')
+    const row = server.locator('xpath=ancestor::div[1]')
+
+    for (const wrong of ['live.restream.io/live', 'srt://live.example.com:9000']) {
+      await enter(server, wrong)
+      await expect(row).toContainText('Use an rtmp:// or rtmps:// address')
+      await expect(server).toHaveAttribute('aria-invalid', 'true')
+      expect(await stream('serverUrl')).toBe('')
+    }
+    // Put right, the message goes and the address is kept.
+    await server.fill('rtmp://live.example.com/app')
+    await expect(row).not.toContainText('Use an rtmp:// or rtmps:// address')
+    await server.press('Enter')
+    await expect.poll(() => stream('serverUrl')).toBe('rtmp://live.example.com/app')
   })
 
   test('Stream key: Save is off until a key is typed; Enter saves it, and Remove forgets it', async () => {
@@ -215,6 +235,64 @@ test.describe('Stream → Switcher', () => {
     await expect.poll(async () => (await stream<Array<{ device: string }>>('cameras'))[0].device).toBe(cam)
   })
 
+  test('Cameras: two identical cameras are offered apart, each camera keeps which of them it is, and so do Sound and the ATEM', async () => {
+    // Two of the same camera, and of the same microphone, share a name: the page is shown a second of each.
+    await h.page.evaluate(() => {
+      const md = navigator.mediaDevices as MediaDevices & { __real?: MediaDevices['enumerateDevices'] }
+      const real = (md.__real ??= md.enumerateDevices.bind(md))
+      md.enumerateDevices = async () => {
+        const all = await real()
+        const twin = (kind: MediaDeviceKind): MediaDeviceInfo[] => {
+          const d = all.find((x) => x.kind === kind && x.label && !/default|communications/i.test(x.deviceId))
+          return d ? [{ deviceId: `twin-${kind}`, groupId: 'twin', kind, label: d.label, toJSON: () => ({}) } as MediaDeviceInfo] : []
+        }
+        return [...all, ...twin('videoinput'), ...twin('audioinput')]
+      }
+      md.dispatchEvent(new Event('devicechange'))
+    })
+    try {
+      await openPage(h, 'stream', 'Switcher')
+      await button(h.page, 'Add camera').click()
+      await expect.poll(async () => (await stream<unknown[]>('cameras')).length).toBe(1)
+      await button(h.page, 'Add camera').click()
+      await expect
+        .poll(async () => (await stream<Array<{ device: string; deviceIndex?: number }>>('cameras')).map((c) => [c.device, c.deviceIndex ?? 0]))
+        .toEqual([
+          [cam, 0],
+          [cam, 1]
+        ])
+      // Both are in use now.
+      await expect(button(h.page, 'Add camera')).toBeDisabled()
+
+      const second = h.page.getByLabel('Camera 2 device')
+      await expect(second.locator('option:checked')).toHaveText(`${cam} (2)`)
+      await second.selectOption({ label: cam })
+      await expect.poll(async () => (await stream<Array<{ deviceIndex?: number }>>('cameras'))[1].deviceIndex ?? 0).toBe(0)
+      await second.selectOption({ label: `${cam} (2)` })
+      await expect.poll(async () => (await stream<Array<{ deviceIndex?: number }>>('cameras'))[1].deviceIndex ?? 0).toBe(1)
+
+      await patchStream({ switcher: 'atem', sender: 'app' })
+      await selectRow(h.page, 'Multiview').selectOption({ label: `${cam} (2)` })
+      await expect.poll(async () => (await stream<{ multiviewDeviceIndex?: number }>('atem')).multiviewDeviceIndex ?? 0).toBe(1)
+      await selectRow(h.page, 'Program').selectOption({ label: `${cam} (2)` })
+      await expect.poll(async () => (await stream<{ programDeviceIndex?: number }>('atem')).programDeviceIndex ?? 0).toBe(1)
+      await selectRow(h.page, 'Program').selectOption({ label: cam })
+      await expect.poll(async () => (await stream<{ programDeviceIndex?: number }>('atem')).programDeviceIndex ?? 0).toBe(0)
+
+      await openPage(h, 'stream', 'Stream')
+      await selectRow(h.page, 'Input').selectOption({ label: `${mic} (2)` })
+      await expect.poll(async () => [await stream('audioDevice'), (await stream<number | undefined>('audioDeviceIndex')) ?? 0]).toEqual([mic, 1])
+      await selectRow(h.page, 'Input').selectOption({ label: 'None' })
+      await expect.poll(async () => [await stream('audioDevice'), (await stream<number | undefined>('audioDeviceIndex')) ?? 0]).toEqual(['', 0])
+    } finally {
+      await h.page.evaluate(() => {
+        const md = navigator.mediaDevices as MediaDevices & { __real?: MediaDevices['enumerateDevices'] }
+        if (md.__real) md.enumerateDevices = md.__real
+        md.dispatchEvent(new Event('devicechange'))
+      })
+    }
+  })
+
   test('Overlay → Screen stores the screen chosen, and None clears it', async () => {
     const outputs = await invoke<Array<{ id: string; name: string }>>(h.page, 'program:outputs')
     expect(outputs.length).toBeGreaterThan(0)
@@ -241,6 +319,22 @@ test.describe('Stream → Switcher', () => {
     await button(h.page, 'Disconnect').click()
     await expect.poll(async () => (await streamState()).atem.status).toBe('off')
     await expect(h.page.getByText('Not connected')).toBeVisible()
+  })
+
+  test('ATEM: an address corrected and Connect clicked straight from the field keeps the corrected one', async () => {
+    await patchStream({ switcher: 'atem', sender: 'atem', atem: { address: '192.168.10.24' } })
+    await openPage(h, 'stream', 'Switcher')
+
+    // Typed, not entered: the click itself takes the field's focus, which saves it.
+    await textRow(h.page, 'Address').fill('192.168.10.240')
+    await button(h.page, 'Connect').click()
+    await expect.poll(async () => (await streamState()).atem.status).toBe('connected')
+    await h.page.waitForTimeout(300)
+    expect((await stream<{ address: string }>('atem')).address, 'Connect put the old address back').toBe('192.168.10.240')
+    await expect(textRow(h.page, 'Address')).toHaveValue('192.168.10.240')
+
+    await button(h.page, 'Disconnect').click()
+    await expect.poll(async () => (await streamState()).atem.status).toBe('off')
   })
 
   test('ATEM: Multiview and Program take a capture device, and Sent by switches between the ATEM and this computer', async () => {

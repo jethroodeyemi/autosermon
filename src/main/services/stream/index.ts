@@ -235,8 +235,12 @@ const logChoice = (source: StreamSourceKey, reason: string, taken: boolean): voi
   state.auto.log = [{ at: Date.now(), source, reason, taken }, ...state.auto.log].slice(0, LOG_MAX)
 }
 
-/** What the app did since the last look, as an event a rule can cut on. */
-const appEvents = (): void => {
+/**
+ * What the app did since the last look, as an event a rule can cut on.
+ * `note` false only takes in what is up now: what changed while switching was
+ * not looking is not something that has just happened.
+ */
+const appEvents = (note = true): void => {
   const program = ctx?.services.program?.state()
   if (!program) return
   const now = Date.now()
@@ -259,11 +263,29 @@ const appEvents = (): void => {
     else if (!c) event = 'clear'
     lastMedia = media
   }
-  if (event) memory = noteEvent(memory, event, now)
+  if (event && note) memory = noteEvent(memory, event, now)
 }
 
+/** What a look can change that the page shows: told to the windows only when it does. */
+const autoShown = (): string => {
+  const a = state.auto
+  return JSON.stringify([a.mode, a.suggestion, a.held, a.log[0]?.at ?? null, a.log.length, state.program, state.preview])
+}
+
+/**
+ * Automatic switching looks again. Most looks change nothing, and the
+ * state goes to every window, the stream window painting the stream among
+ * them: it is sent only when something the page shows has changed. A cut
+ * it makes is sent where it is made.
+ */
 const tick = (): void => {
   if (!ctx) return
+  const shown = autoShown()
+  look()
+  if (autoShown() !== shown) publish()
+}
+
+const look = (): void => {
   const s = settings()
   const auto = s.auto
   state.auto.mode = auto.mode
@@ -276,7 +298,6 @@ const tick = (): void => {
     offered = null
     state.auto.suggestion = null
     state.auto.held = null
-    publish()
     return
   }
   const want = wanted(rules, memory, now, nameOf)
@@ -287,7 +308,6 @@ const tick = (): void => {
       offered = null
       state.auto.suggestion = null
     }
-    publish()
     return
   }
   if (auto.mode === 'assist') {
@@ -297,7 +317,6 @@ const tick = (): void => {
       logChoice(choice.source, choice.reason, false)
       if (state.preview !== choice.source) void toPreview(choice.source).catch((err) => log.warn(`stream: preview failed: ${String(err)}`))
     }
-    publish()
     return
   }
   offered = null
@@ -306,12 +325,20 @@ const tick = (): void => {
   void toProgram(choice.source, auto.transition === 'cut' ? 'cut' : 'transition', { ruleId: choice.ruleId, manual: false }).catch((err) =>
     log.warn(`stream: automatic switch failed: ${String(err)}`)
   )
-  publish()
 }
 
+/**
+ * Automatic switching runs while it is on and there is something to switch
+ * between: not on a computer with no cameras added, nor with an ATEM that is
+ * not connected.
+ */
 const syncTicking = (): void => {
-  const on = !!ctx && ctx.settings().features.stream && settings().auto.mode !== 'off'
-  if (on && !tickTimer) tickTimer = setInterval(tick, TICK_MS)
+  const on = !!ctx && ctx.settings().features.stream && settings().auto.mode !== 'off' && state.sources.some((x) => x.key !== 'slides')
+  if (on && !tickTimer) {
+    // A song begun before the first camera was added, or while the ATEM was away, does not cut to a camera now.
+    appEvents(false)
+    tickTimer = setInterval(tick, TICK_MS)
+  }
   if (!on && tickTimer) {
     clearInterval(tickTimer)
     tickTimer = null
@@ -323,11 +350,20 @@ const syncTicking = (): void => {
 
 /* --------------------------------------------------------------- vision */
 
+/** The signals as the page shows them: people, and movement in whole percent. */
+const signalsShown = (signals: Record<string, SourceSignal>): string =>
+  JSON.stringify(Object.entries(signals).map(([key, sig]) => [key, sig.people, Math.round(sig.motion * 100)]))
+
+/**
+ * What the stream window sees, twice a second while it looks. Switching takes
+ * every reading; the windows are told only when what they show has changed.
+ */
 const takeSignals = (signals: Record<string, SourceSignal>): void => {
   const s = settings()
+  const shown = signalsShown(state.auto.signals)
   state.auto.signals = signals
   memory = observe(resolveRules(s.auto, state.sources.map((x) => x.key)), memory, signals, Date.now())
-  publish()
+  if (signalsShown(signals) !== shown) publish()
 }
 
 const lookOnline = async (frame: { image: string; tiles: Array<{ source: string; label: string }> }): Promise<void> => {
@@ -345,6 +381,8 @@ const lookOnline = async (frame: { image: string; tiles: Array<{ source: string;
     const signals = parseVision(text, frame.tiles)
     state.auto.vision = { state: 'running', error: null }
     takeSignals(signals)
+    // Seconds apart, and the vision's state may have changed with it.
+    publish()
   } catch (err) {
     state.auto.vision = { state: 'failed', error: err instanceof Error ? err.message : String(err) }
     publish()
@@ -371,9 +409,9 @@ const kickRecording = (): void => {
   const win = getStreamWindow()
   const run = state.run
   if (!win || !run || !state.engine.ready || state.engine.recording === run.generation) return
-  const audio = settings().audioDevice
+  const { audioDevice: audio, audioDeviceIndex: audioIndex = 0 } = settings()
   win.webContents
-    .executeJavaScript(`window.__streamRecord && window.__streamRecord(${JSON.stringify({ ...run, audio })})`, true)
+    .executeJavaScript(`window.__streamRecord && window.__streamRecord(${JSON.stringify({ ...run, audio, audioIndex })})`, true)
     .catch((err) => log.warn(`stream: could not start recording: ${String(err)}`))
 }
 
@@ -391,7 +429,8 @@ const watched = new WeakSet<object>()
 
 const syncEngine = (): void => {
   const s = settings()
-  const { width, height } = RESOLUTIONS[s.resolution]
+  // On air, the window stays the size the stream started at: the recording of it would change size mid-stream.
+  const { width, height } = state.run ?? RESOLUTIONS[s.resolution]
   if (needEngine()) {
     if (!getStreamWindow()) state.engine = { ready: false, devices: {}, error: null, h264: true, recording: null }
     const win = openStreamWindow(width, height)
@@ -616,14 +655,22 @@ const onAtemView = (view: AtemView): void => {
     }
   }
   mirrorAtemStreaming(view)
+  // Its inputs are the sources: automatic switching has something to switch once they arrive.
+  syncTicking()
   if (was !== view.status) syncEngine()
   publish()
 }
 
 /* --------------------------------------------------------------- module */
 
+/** The settings the stream was last set up from: any other change to the settings leaves it as it is. */
+let settingsSeen = ''
+
 const onSettings = (next: Settings): void => {
   const s = next.stream
+  const seen = JSON.stringify([next.features.stream, s])
+  if (seen === settingsSeen) return
+  settingsSeen = seen
   state.auto.mode = s.auto.mode
   syncBuses(s)
   syncTicking()
@@ -654,6 +701,7 @@ const mod: ServiceModule = {
     }
     atem = new AtemController(createAtem, onAtemView, (m) => log.info(m))
     state.ffmpeg = findEncoder(context.paths.models) ? { state: 'ready', percent: 100, error: null } : { state: 'missing', percent: 0, error: null }
+    settingsSeen = ''
     onSettings(context.settings())
     context.onSettingsChanged(onSettings)
 

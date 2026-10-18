@@ -9,14 +9,14 @@
  */
 import React, { useMemo, useState } from 'react'
 import type { StreamAppEvent, StreamSettings, StreamSourceKey, SwitchRule } from '@shared/types'
-import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, sourceName } from '@shared/stream'
+import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, coerceServerUrl, sourceName } from '@shared/stream'
 import { isStageOutput } from '@shared/stage'
 import { makeId } from '@shared/defaults'
 import { useStore } from '@/store'
 import { useAiProvider } from '@/hooks/useAiProvider'
 import { Button, Card, Input, Select, Toggle, useMenu, useToast } from '@/components/ui'
 import type { DeviceChoice } from '@/stream/devices'
-import { deviceOptions, useDevices } from '@/hooks/useDevices'
+import { inputDeviceOf, inputDeviceOptions, inputDeviceValue, useDevices } from '@/hooks/useDevices'
 import {
   ActionRow,
   NoteRow,
@@ -36,6 +36,36 @@ import {
 const TABS = ['Stream', 'Switcher', 'Automatic switching']
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/**
+ * A device setting: none, or one plugged in, two identical ones offered apart
+ * as "Name" and "Name (2)" (Settings → Inputs does the same). The index is
+ * always sent, the first as 0, so choosing it replaces a later one saved.
+ */
+const DeviceRow: React.FC<{
+  label: string
+  desc?: string
+  list: DeviceChoice[]
+  device: string
+  index: number | undefined
+  none: string
+  onChange: (device: string, index: number) => void
+}> = ({ label, desc, list, device, index, none, onChange }) => {
+  const current = { device, deviceIndex: index }
+  const options = inputDeviceOptions(list, current)
+  return (
+    <SelectRow
+      label={label}
+      desc={desc}
+      value={device ? inputDeviceValue(current) : ''}
+      options={[{ value: '', label: none }, ...options]}
+      onChange={(value) => {
+        const chosen = options.find((o) => o.value === value)
+        onChange(chosen?.device ?? '', chosen?.deviceIndex ?? 0)
+      }}
+    />
+  )
+}
 
 /* ------------------------------------------------------------- Stream */
 
@@ -85,6 +115,8 @@ const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings
   const ffmpeg = stream?.ffmpeg
   const suggested = SUGGESTED_KBPS[s.resolution][s.fps]
   const atemSends = s.switcher === 'atem' && s.sender === 'atem'
+  // A stream on air keeps the size, rate and sound it started with: a change waits for the next one.
+  const next = stream?.run ? 'Applies to the next stream' : undefined
   return (
     <>
       <Card title="Destination">
@@ -98,7 +130,15 @@ const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings
           onChange={(service) => patch({ service })}
         />
         {s.service === 'custom' && (
-          <TextRow label="Server" value={s.serverUrl} placeholder="rtmps://live.example.com/app" width={300} onCommit={(serverUrl) => patch({ serverUrl })} />
+          <TextRow
+            label="Server"
+            value={s.serverUrl}
+            placeholder="rtmps://live.example.com/app"
+            width={300}
+            // The settings keep only an RTMP or RTMPS address: anything else is said here, not dropped without a word.
+            validate={(url) => (!url.trim() || coerceServerUrl(url) ? null : 'Use an rtmp:// or rtmps:// address')}
+            onCommit={(serverUrl) => patch({ serverUrl: serverUrl.trim() })}
+          />
         )}
         <KeyRow hasKey={s.hasKey} youtube={s.service === 'youtube'} />
       </Card>
@@ -109,7 +149,7 @@ const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings
       )}
       {!atemSends && (
       <>
-      <Card title="Quality">
+      <Card title="Quality" desc={next}>
         <SegRow
           label="Resolution"
           value={s.resolution}
@@ -137,8 +177,15 @@ const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings
           onCommit={(videoKbps) => patch({ videoKbps })}
         />
       </Card>
-      <Card title="Sound">
-        <SelectRow label="Input" value={s.audioDevice} options={deviceOptions(sound, s.audioDevice, 'None')} onChange={(audioDevice) => patch({ audioDevice })} />
+      <Card title="Sound" desc={next}>
+        <DeviceRow
+          label="Input"
+          list={sound}
+          device={s.audioDevice}
+          index={s.audioDeviceIndex}
+          none="None"
+          onChange={(audioDevice, audioDeviceIndex) => patch({ audioDevice, audioDeviceIndex })}
+        />
       </Card>
       <Card title="Encoder">
         <StatusRow
@@ -169,7 +216,8 @@ const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings
 const CamerasCard: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void; cameras: DeviceChoice[] }> = ({ s, patch, cameras }) => {
   const setCamera = (id: string, change: Partial<StreamSettings['cameras'][number]>): void =>
     patch({ cameras: s.cameras.map((c) => (c.id === id ? { ...c, ...change } : c)) })
-  const free = cameras.find((d) => !s.cameras.some((c) => c.device === d.label))
+  // The first plugged in that no camera has yet: of two identical ones, the second goes to the next camera.
+  const free = inputDeviceOptions(cameras, { device: '' }).find((o) => !s.cameras.some((c) => inputDeviceValue(c) === o.value))
   return (
     <Card
       title="Cameras"
@@ -178,33 +226,39 @@ const CamerasCard: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettin
           size="sm"
           disabled={!free || s.cameras.length >= MAX_CAMERAS}
           title={!free ? 'Every camera plugged in is added' : undefined}
-          onClick={() => free && patch({ cameras: [...s.cameras, { id: makeId(), name: `Camera ${s.cameras.length + 1}`, device: free.label }] })}
+          onClick={() => free && patch({ cameras: [...s.cameras, { id: makeId(), name: `Camera ${s.cameras.length + 1}`, ...inputDeviceOf(free) }] })}
         >
           Add camera
         </Button>
       }
     >
       {s.cameras.length === 0 && <NoteRow>No cameras yet</NoteRow>}
-      {s.cameras.map((c) => (
-        <div key={c.id} data-camera={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 14px', borderTop: '1px solid var(--border)' }}>
-          <Input
-            defaultValue={c.name}
-            aria-label="Camera name"
-            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== c.name && setCamera(c.id, { name: e.target.value.trim() })}
-            style={{ width: 160, height: 26 }}
-          />
-          <Select
-            value={c.device}
-            aria-label={`${c.name} device`}
-            options={deviceOptions(cameras, c.device, 'Choose…').filter((o) => o.value !== '')}
-            onChange={(e) => setCamera(c.id, { device: e.target.value })}
-            style={{ flex: 1, maxWidth: 320 }}
-          />
-          <Button size="sm" onClick={() => patch({ cameras: s.cameras.filter((x) => x.id !== c.id) })}>
-            Remove
-          </Button>
-        </div>
-      ))}
+      {s.cameras.map((c) => {
+        const options = inputDeviceOptions(cameras, c)
+        return (
+          <div key={c.id} data-camera={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 14px', borderTop: '1px solid var(--border)' }}>
+            <Input
+              defaultValue={c.name}
+              aria-label="Camera name"
+              onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== c.name && setCamera(c.id, { name: e.target.value.trim() })}
+              style={{ width: 160, height: 26 }}
+            />
+            <Select
+              value={inputDeviceValue(c)}
+              aria-label={`${c.name} device`}
+              options={options}
+              onChange={(e) => {
+                const chosen = options.find((o) => o.value === e.target.value)
+                if (chosen) setCamera(c.id, inputDeviceOf(chosen))
+              }}
+              style={{ flex: 1, maxWidth: 320 }}
+            />
+            <Button size="sm" onClick={() => patch({ cameras: s.cameras.filter((x) => x.id !== c.id) })}>
+              Remove
+            </Button>
+          </div>
+        )
+      })}
     </Card>
   )
 }
@@ -258,18 +312,22 @@ const SwitcherTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettin
               }
               tone={atem?.status === 'connected' ? 'ok' : atem?.status === 'off' ? 'idle' : 'warn'}
               button={atem?.status === 'off' ? 'Connect' : 'Disconnect'}
+              // No address is sent: an edited one was saved as the field lost focus, ahead of this
+              // click, while this render may still hold the old one and would put it back.
               onClick={() =>
-                void (atem?.status === 'off' ? window.autosermon['atem:connect'](s.atem.address) : window.autosermon['atem:disconnect']()).catch((e) =>
+                void (atem?.status === 'off' ? window.autosermon['atem:connect']() : window.autosermon['atem:disconnect']()).catch((e) =>
                   push('error', errText(e))
                 )
               }
             />
-            <SelectRow
+            <DeviceRow
               label="Multiview"
               desc="Capture device carrying the ATEM’s multiview"
-              value={s.atem.multiviewDevice}
-              options={deviceOptions(cameras, s.atem.multiviewDevice, 'None')}
-              onChange={(multiviewDevice) => patch({ atem: { ...s.atem, multiviewDevice } })}
+              list={cameras}
+              device={s.atem.multiviewDevice}
+              index={s.atem.multiviewDeviceIndex}
+              none="None"
+              onChange={(multiviewDevice, multiviewDeviceIndex) => patch({ atem: { ...s.atem, multiviewDevice, multiviewDeviceIndex } })}
             />
           </Card>
           <Card title="Sending">
@@ -284,12 +342,14 @@ const SwitcherTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettin
               onChange={(sender) => patch({ sender })}
             />
             {s.sender === 'app' && (
-              <SelectRow
+              <DeviceRow
                 label="Program"
                 desc="Capture device carrying the ATEM’s program"
-                value={s.atem.programDevice}
-                options={deviceOptions(cameras, s.atem.programDevice, 'Choose…')}
-                onChange={(programDevice) => patch({ atem: { ...s.atem, programDevice } })}
+                list={cameras}
+                device={s.atem.programDevice}
+                index={s.atem.programDeviceIndex}
+                none="Choose…"
+                onChange={(programDevice, programDeviceIndex) => patch({ atem: { ...s.atem, programDevice, programDeviceIndex } })}
               />
             )}
           </Card>

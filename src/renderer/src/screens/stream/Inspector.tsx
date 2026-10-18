@@ -3,13 +3,43 @@
  * would put on air and why, and what it sees on each source — and, with an
  * ATEM, the rest of its panel: recording, macros and the audio mixer.
  */
-import React from 'react'
+import React, { useState } from 'react'
 import type { AtemCommand, StreamSettings, StreamState } from '@shared/types'
 import { Button, Segmented, cx } from '@/components/ui'
 import { hms } from '@/lib/format'
 import css from './stream.module.css'
 
 const time = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+/**
+ * A channel's level. Each step is sent as it is dragged, and the fader stays
+ * under the hand meanwhile: bound to the level the switcher last reported, it
+ * jumped back between its answers. Let go, it follows the switcher again, as
+ * the fader bar does.
+ */
+const LevelFader: React.FC<{ name: string; gainDb: number; onMove: (gainDb: number) => void }> = ({ name, gainDb, onMove }) => {
+  const [held, setHeld] = useState<number | null>(null)
+  const release = (): void => setHeld(null)
+  return (
+    <input
+      type="range"
+      min={-60}
+      max={10}
+      step={0.5}
+      value={held ?? Math.max(-60, gainDb)}
+      aria-label={`${name} level`}
+      onChange={(e) => {
+        const db = Number(e.target.value)
+        setHeld(db)
+        onMove(db)
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onKeyUp={release}
+      onBlur={release}
+    />
+  )
+}
 
 export const AutoSection: React.FC<{
   state: StreamState
@@ -166,15 +196,7 @@ export const AtemSections: React.FC<{ state: StreamState; act: (cmd: AtemCommand
                   { value: 'off', label: 'Off' }
                 ]}
               />
-              <input
-                type="range"
-                min={-60}
-                max={10}
-                step={0.5}
-                value={Math.max(-60, c.gainDb)}
-                aria-label={`${c.name} level`}
-                onChange={(e) => act({ kind: 'audio', input: c.input, gainDb: Number(e.target.value) })}
-              />
+              <LevelFader name={c.name} gainDb={c.gainDb} onMove={(gainDb) => act({ kind: 'audio', input: c.input, gainDb })} />
               </div>
             </div>
           ))}

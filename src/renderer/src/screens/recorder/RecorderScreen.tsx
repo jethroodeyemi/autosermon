@@ -20,6 +20,7 @@ import {
   type MediaDeviceOption
 } from './useMediaCapture'
 import { useCaptures } from './CaptureProvider'
+import { diskShown, type DiskSpace } from './disk'
 import css from './recorder.module.css'
 
 const METER_BARS = 18
@@ -175,7 +176,7 @@ export const RecorderScreen: React.FC = () => {
   const videoBitrate = rec?.videoBitrate ?? 6_000_000
 
   const [helpFor, setHelpFor] = useState<null | { kind: 'camera' | 'microphone'; error: CaptureError | null }>(null)
-  const [disk, setDisk] = useState<{ free: number; total: number } | null>(null)
+  const [disk, setDisk] = useState<DiskSpace | null>(null)
 
   const { cameras, microphones, error: deviceError, refresh } = useMediaDevices()
 
@@ -200,22 +201,35 @@ export const RecorderScreen: React.FC = () => {
 
   /* ----------------------------------------------------------- disk */
 
+  /*
+   * Asked of the recorder, which measures the folder set in Settings →
+   * Recorder, and asked again when that folder changes (another disk) and when
+   * a take ends. Only the latest answer is kept.
+   */
+  const diskAsk = useRef(0)
   const refreshDisk = useCallback(async (): Promise<void> => {
+    const n = ++diskAsk.current
     try {
-      setDisk(await api['system:disk']())
+      const status = await api['recorder:status']()
+      // Why a take ended is given once, to whoever asks first: said here rather than lost.
+      if (status.notice) push('warn', status.notice)
+      if (n === diskAsk.current) setDisk({ free: status.diskFree, total: status.diskTotal })
     } catch {
-      setDisk(null)
+      if (n === diskAsk.current) setDisk(null)
     }
-  }, [api])
+  }, [api, push])
 
+  const outputFolder = rec?.outputFolder
+  const takeRunning = recorder.video.state !== 'idle' || recorder.audio.state !== 'idle'
   useEffect(() => {
     void refreshDisk()
     const id = window.setInterval(() => void refreshDisk(), 30_000)
     return () => window.clearInterval(id)
-  }, [refreshDisk])
+  }, [refreshDisk, outputFolder, takeRunning])
 
-  const total = recorder.diskTotal > 0 ? recorder.diskTotal : disk?.total ?? 0
-  const free = recorder.diskTotal > 0 ? recorder.diskFree : disk?.free ?? 0
+  const shown = diskShown(recorder, disk)
+  const total = shown?.total ?? 0
+  const free = shown?.free ?? 0
   const usedPct = total > 0 ? Math.min(100, Math.max(0, ((total - free) / total) * 100)) : 0
   const freeRatio = total > 0 ? free / total : 1
   const diskText = total > 0 ? `${bytes(free)} free of ${bytes(total)}` : 'Storage unavailable'

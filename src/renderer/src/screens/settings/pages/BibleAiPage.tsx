@@ -98,7 +98,7 @@ const DetectionTab: React.FC = () => {
           value={p.threshold}
           unit="%"
           disabled={!p.enabled}
-          onChange={(threshold) => void patchSettings({ bible: { paraphrase: { threshold } } })}
+          onChange={(threshold) => patchSettings({ bible: { paraphrase: { threshold } } })}
         />
         <SwitchRow
           label="Strict matching"
@@ -203,7 +203,7 @@ const SearchTab: React.FC = () => {
           desc="Hide results below this score; word matches use 55 at most"
           value={b.threshold}
           unit="%"
-          onChange={(threshold) => void patchSettings({ bible: { threshold } })}
+          onChange={(threshold) => patchSettings({ bible: { threshold } })}
         />
         <SwitchRow
           label="AI ranking"
@@ -443,12 +443,12 @@ const GeneralTab: React.FC = () => {
         <ColorRow
           label="Direct reference color"
           value={g.directColor}
-          onChange={(directColor) => void patchSettings({ bible: { general: { directColor } } })}
+          onChange={(directColor) => patchSettings({ bible: { general: { directColor } } })}
         />
         <ColorRow
           label="Paraphrase reference color"
           value={g.paraphraseColor}
-          onChange={(paraphraseColor) => void patchSettings({ bible: { general: { paraphraseColor } } })}
+          onChange={(paraphraseColor) => patchSettings({ bible: { general: { paraphraseColor } } })}
         />
       </Card>
     </Stack>

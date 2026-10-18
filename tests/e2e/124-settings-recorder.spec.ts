@@ -211,6 +211,9 @@ test.describe('Devices', () => {
     await selectRow(h.page, 'Microphone').selectOption({ label: 'Fake Audio Input 1' })
 
     await expect.poll(() => setting<string>(h, 'recorder.audioId')).toBe(id)
+    // The microphone is open only on the Recorder screen (or for a take), like the camera.
+    expect((await asked()).some((a) => !a.includes('"video"') && a.includes(`"deviceId":{"exact":"${id}"}`)), 'opened away from the Recorder screen').toBe(false)
+    await goTo(h.page, 'recorder')
     await expect.poll(async () => (await asked()).some((a) => !a.includes('"video"') && a.includes(`"deviceId":{"exact":"${id}"}`))).toBe(true)
   })
 })
@@ -259,9 +262,10 @@ test.describe('Recording', () => {
     await flip(h.page, 'Audio-only recording')
 
     await expect.poll(() => setting<boolean>(h, 'recorder.audioOnlyEnabled')).toBe(true)
-    await expect.poll(async () => (await asked()).some((a) => !a.includes('"video"'))).toBe(true)
     await invoke(h.page, 'recorder:start', 'both', { video: 'video/webm', audio: 'audio/webm' })
     await expect.poll(async () => (await status()).audio.state).toBe('recording')
+    // The microphone opens for the take (away from the Recorder screen it is not held open).
+    await expect.poll(async () => (await asked()).some((a) => !a.includes('"video"'))).toBe(true)
     await invoke(h.page, 'recorder:stop', 'both')
 
     await flip(h.page, 'Audio-only recording')

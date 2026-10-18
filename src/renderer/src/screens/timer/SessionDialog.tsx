@@ -5,7 +5,7 @@
  * a slide index that is pushed to the audience display the moment the session
  * starts, which is how the design wires the schedule to the program output.
  */
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import type { AutoLiveKind, Folder, Playlist, PlaylistFolder, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
 import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, inheritedAutoLive, offeredKind, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
@@ -13,7 +13,7 @@ import { playlistTree } from '@shared/playlist-tree'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Textarea, cx } from '@/components/ui'
 import { SearchSelect, type SearchOption } from '@/components/ui/SearchSelect'
-import { byName, folderTree } from '@/lib/folders'
+import { folderTree } from '@/lib/folders'
 import { minutes, timeRange } from '@/lib/format'
 import css from './timer.module.css'
 
@@ -114,19 +114,32 @@ const folderPath = <T extends { id: string; name: string; parentId: string | nul
   return names.join(' / ')
 }
 
+/**
+ * Names A to Z as byName orders them, with one collator made once: byName
+ * makes one at every comparison, which on a library of thousands of songs
+ * took a quarter of a second each time the list was built.
+ */
+const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
+
 /** Items under their library folder, the folders as the library lists them and A to Z in each. */
 export const itemOptions = (items: readonly ServiceItem[], folders: readonly Folder[], sub?: (item: ServiceItem) => string): SearchOption[] => {
-  const order = folderTree([...folders]).map((row) => row.folder.id)
-  const rank = (id: string | null | undefined): number => {
-    const i = id ? order.indexOf(id) : -1
-    return i < 0 ? order.length : i
+  const order = new Map<string, number>()
+  for (const row of folderTree([...folders])) if (!order.has(row.folder.id)) order.set(row.folder.id, order.size)
+  const rank = (id: string | null | undefined): number => (id ? order.get(id) : undefined) ?? order.size
+  // Each folder's path worked out once, not once for every item in it.
+  const paths = new Map<string, string>()
+  const pathOf = (id: string | null | undefined): string => {
+    if (!id) return ''
+    let path = paths.get(id)
+    if (path === undefined) paths.set(id, (path = folderPath(id, folders)))
+    return path
   }
   return [...items]
-    .sort((a, b) => rank(a.folderId) - rank(b.folderId) || byName(a.name, b.name))
+    .sort((a, b) => rank(a.folderId) - rank(b.folderId) || compareNames(a.name, b.name))
     .map((item) => ({
       value: item.id,
       label: item.name,
-      group: folderPath(item.folderId, folders) || 'Other',
+      group: pathOf(item.folderId) || 'Other',
       ...(sub ? { sub: sub(item) } : {})
     }))
 }
@@ -150,7 +163,15 @@ export const playlistOptions = (playlists: readonly Playlist[], folders: readonl
 
 const KIND_LABELS: Record<string, string> = { song: 'Song', presentation: 'Presentation', scripture: 'Scripture', media: 'Media', assets: 'Assets' }
 
-export const SessionDialog: React.FC<SessionDialogProps> = ({
+/**
+ * Made only while it is open. The Timer screen holds it closed the rest of the
+ * time, and its pickers list the whole library, sorted under its folders: on
+ * thousands of songs that was paid on every visit to the screen and on every
+ * change to the library while there. It opens on the session it is given.
+ */
+export const SessionDialog: React.FC<SessionDialogProps> = (props) => (props.open ? <SessionForm {...props} /> : null)
+
+const SessionForm: React.FC<SessionDialogProps> = ({
   open,
   session,
   items,
@@ -161,13 +182,13 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
 }) => {
   const [draft, setDraft] = useState<Draft>(() => toDraft(session))
   const [touched, setTouched] = useState(false)
-
-  useEffect(() => {
-    if (open) {
-      setDraft(toDraft(session))
-      setTouched(false)
-    }
-  }, [open, session])
+  // Another session given while open starts again from it.
+  const [seeded, setSeeded] = useState(session)
+  if (seeded !== session) {
+    setSeeded(session)
+    setDraft(toDraft(session))
+    setTouched(false)
+  }
 
   const patch = (p: Partial<Draft>): void => setDraft((d) => ({ ...d, ...p }))
 

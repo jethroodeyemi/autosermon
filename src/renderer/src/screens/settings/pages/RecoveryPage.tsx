@@ -51,8 +51,13 @@ export const RecoveryPage: React.FC = () => {
     setBusy(true)
     try {
       await window.autosermon['library:restoreItem'](entry.id)
-      await refreshLibrary()
-      push('success', `“${entry.name}” restored.`)
+      /*
+       * Only what a restore can bring back. A folder's items are not this
+       * window's yet, and the refresh reads everything by itself for them.
+       * The library says it is back, or that it was already gone, so no
+       * second toast here.
+       */
+      await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'trash'], [entry.id])
     } catch (err) {
       push('error', `Could not restore it. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -64,7 +69,7 @@ export const RecoveryPage: React.FC = () => {
     setBusy(true)
     try {
       await window.autosermon['library:purgeDeleted'](id)
-      await refreshLibrary()
+      await refreshLibrary(['trash'])
       push('info', id ? 'Item deleted permanently.' : 'Recovery emptied.')
     } catch (err) {
       push('error', `Could not delete it. ${err instanceof Error ? err.message : String(err)}`)

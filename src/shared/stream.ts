@@ -158,12 +158,20 @@ export const coerceAutoSwitch = (raw: unknown): AutoSwitchSettings => {
   }
 }
 
+/**
+ * Which of the devices with a name a setting means, past the first: two
+ * identical cameras share a name. The first is kept as no index, as for the
+ * video inputs, so a file from before indexes reads as it always meant.
+ */
+const laterIndex = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 64 ? v : undefined)
+
 const coerceCamera = (raw: unknown): StreamCamera | null => {
   if (!isRecord(raw)) return null
   const id = str(raw.id, 100)
   const device = str(raw.device, 300)
   if (!/^[\w-]{1,100}$/.test(id) || !device) return null
-  return { id, name: str(raw.name, 60) || device, device }
+  const index = laterIndex(raw.deviceIndex)
+  return { id, name: str(raw.name, 60) || device, device, ...(index ? { deviceIndex: index } : {}) }
 }
 
 /** Stream settings read from anywhere, every field forced back into shape. */
@@ -179,6 +187,13 @@ export const coerceStreamSettings = (raw: unknown): StreamSettings => {
   const atem = isRecord(raw.atem) ? raw.atem : {}
   const resolution = oneOf(raw.resolution, ['720p', '1080p'] as const, d.resolution)
   const fps = oneOf(raw.fps, [30, 60] as const, d.fps)
+  const audioDevice = str(raw.audioDevice, 300)
+  const multiviewDevice = str(atem.multiviewDevice, 300)
+  const programDevice = str(atem.programDevice, 300)
+  // An index names one of a device's name, so it goes with the name.
+  const audioIndex = audioDevice ? laterIndex(raw.audioDeviceIndex) : undefined
+  const multiviewIndex = multiviewDevice ? laterIndex(atem.multiviewDeviceIndex) : undefined
+  const programIndex = programDevice ? laterIndex(atem.programDeviceIndex) : undefined
   return {
     switcher: oneOf(raw.switcher, ['app', 'atem'] as const, d.switcher),
     sender: oneOf(raw.sender, ['app', 'atem'] as const, d.sender),
@@ -188,14 +203,21 @@ export const coerceStreamSettings = (raw: unknown): StreamSettings => {
     resolution,
     fps,
     videoKbps: Math.round(num(raw.videoKbps, VIDEO_KBPS.min, VIDEO_KBPS.max, SUGGESTED_KBPS[resolution][fps])),
-    audioDevice: str(raw.audioDevice, 300),
+    audioDevice,
+    ...(audioIndex ? { audioDeviceIndex: audioIndex } : {}),
     cameras,
     overlayOutputId: str(raw.overlayOutputId, 200) || null,
     transition: {
       style: oneOf(transition.style, ['cut', 'mix'] as const, d.transition.style),
       durationMs: Math.round(num(transition.durationMs, 100, 5000, d.transition.durationMs))
     },
-    atem: { address: str(atem.address, 253), multiviewDevice: str(atem.multiviewDevice, 300), programDevice: str(atem.programDevice, 300) },
+    atem: {
+      address: str(atem.address, 253),
+      multiviewDevice,
+      ...(multiviewIndex ? { multiviewDeviceIndex: multiviewIndex } : {}),
+      programDevice,
+      ...(programIndex ? { programDeviceIndex: programIndex } : {})
+    },
     auto: coerceAutoSwitch(raw.auto)
   }
 }

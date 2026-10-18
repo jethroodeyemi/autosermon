@@ -95,12 +95,13 @@ const ScreensTab: React.FC = () => {
       {/*
         Larger videos play from a lighter copy (main/services/media-playback.ts):
         a 4K file on two screens stalls the graphics card. 720p is for a
-        computer that struggles with 1080p.
+        computer that struggles with 1080p. Huge pictures show from a lighter
+        copy too, and Original turns both off.
       */}
       <Card title="Video">
         <SelectRow
           label="Playback size"
-          desc="Larger videos play from a copy at this size"
+          desc="Large videos and pictures show from a lighter copy"
           value={settings.display.videoPlayback ?? 'auto'}
           options={[
             { value: 'auto', label: '1080p' },

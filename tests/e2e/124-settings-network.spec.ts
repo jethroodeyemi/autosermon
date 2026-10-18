@@ -6,7 +6,7 @@
  * listening or not, the setting main holds, what the clipboard or the shell was
  * handed, which sync peers are kept. The shared helpers are in settings-kit.ts.
  *
- * Ports 20150-20153 are this spec's.
+ * Ports 20150-20154 are this spec's.
  */
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
@@ -48,6 +48,7 @@ const PORT = 20150
 const RESTART_PORT = 20151
 const AUTO_PORT = 20152
 const PEER_PORT = 20153
+const BUSY_PORT = 20154
 
 let h: Harness
 
@@ -120,6 +121,31 @@ test.describe('Network → Local server', () => {
     await expect(toast(h.page, 'Local server stopped.')).toBeVisible()
     expect((await state()).running).toBe(false)
     await expect.poll(() => answers(PORT)).toBe(false)
+  })
+
+  test('Start server on a port another program holds says why under the status, and never that it started', async () => {
+    const holder = createServer((_, res) => res.end('another program'))
+    await new Promise<void>((resolve) => holder.listen(BUSY_PORT, '0.0.0.0', resolve))
+    try {
+      await patchNetwork({ port: BUSY_PORT })
+      const row = rowOf(card(h.page, 'Local server'), 'Server status')
+
+      await button(row, 'Start server').click()
+
+      await expect(row).toContainText('Could not start')
+      await expect(row).toContainText(`Port ${BUSY_PORT} is already in use`)
+      await expect(toast(h.page, `Port ${BUSY_PORT} is already in use`)).toBeVisible()
+      await expect(toast(h.page, 'Local server started.')).toHaveCount(0)
+      expect((await state()).running).toBe(false)
+    } finally {
+      await new Promise<void>((resolve) => holder.close(() => resolve()))
+    }
+
+    // Once the port is free, Start server works and the reason goes.
+    const row = rowOf(card(h.page, 'Local server'), 'Server status')
+    await button(row, 'Start server').click()
+    await expect(row).toContainText('Running')
+    await expect(row).not.toContainText('already in use')
   })
 
   test('Server port: a new port waits for Restart server, which moves the running server to it', async () => {
@@ -199,13 +225,26 @@ test.describe('Network → Local server', () => {
 test.describe('Network → Remote control', () => {
   test('PIN: with none set the page says it is locked, and a PIN too short to use is refused', async () => {
     const remote = card(h.page, 'Remote control')
+    const pin = remote.locator('input[title="PIN"]')
     await expect(remote).toContainText('Locked until a PIN is set')
 
-    await enter(remote.locator('input[title="PIN"]'), '12')
-
-    await expect(toast(h.page, 'The PIN needs 4 to 8 digits.')).toBeVisible()
+    // Refused where it was typed, and the field says why rather than showing a PIN that is not kept.
+    await enter(pin, '12')
+    await expect(rowOf(remote, 'PIN')).toContainText('Use 4 to 8 digits')
+    await expect(pin).toHaveAttribute('aria-invalid', 'true')
     expect(await setting(h, 'network.remote.pin')).toBe('')
     await expect(remote).toContainText('Locked until a PIN is set')
+    // Letters alone are no PIN either: they do not clear one that is set.
+    await enter(pin, 'abcd')
+    await expect(rowOf(remote, 'PIN')).toContainText('Use 4 to 8 digits')
+    expect(await setting(h, 'network.remote.pin')).toBe('')
+    // Put right, the message goes.
+    await pin.fill('1234')
+    await expect(rowOf(remote, 'PIN')).not.toContainText('Use 4 to 8 digits')
+    await pin.press('Enter')
+    await expect.poll(() => setting<string>(h, 'network.remote.pin')).toBe('1234')
+    await enter(pin, '')
+    await expect.poll(() => setting<string>(h, 'network.remote.pin')).toBe('')
   })
 
   test('PIN: only digits are kept, up to 8, and clearing it locks the remote again', async () => {
@@ -500,6 +539,8 @@ test.describe('Network → HTTP API', () => {
 
     await expect.poll(() => setting<string>(h, 'network.api.token')).not.toBe('')
     const token = await setting<string>(h, 'network.api.token')
+    // 32 random bytes as hex, not two ids.
+    expect(token).toMatch(/^[0-9a-f]{64}$/)
     await expect(toast(h.page, 'API token generated.')).toBeVisible()
     await expect(rowOf(api(), 'Token')).toContainText(`${token.slice(0, 8)}…`)
     await expect(api()).not.toContainText('Generate a token to authorise requests')

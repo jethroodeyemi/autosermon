@@ -17,6 +17,8 @@ export interface RecordRun {
   videoKbps: number
   /** The sound input's system name, or '' for silence. */
   audio: string
+  /** Which of the inputs with that name, from 0. */
+  audioIndex?: number
 }
 
 const H264 = 'video/webm;codecs=h264,opus'
@@ -45,7 +47,7 @@ export class StreamRecorder {
       let audioTracks: MediaStreamTrack[] = []
       if (run.audio) {
         try {
-          this.sound = await openSound(run.audio)
+          this.sound = await openSound(run.audio, run.audioIndex ?? 0)
           audioTracks = this.sound.getAudioTracks()
         } catch (err) {
           onError(err instanceof Error ? err.message : String(err))

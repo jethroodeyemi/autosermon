@@ -4,7 +4,7 @@
  * The list plus its header actions; editing hands off to TemplateEditor, which
  * replaces the whole page exactly as the design does.
  */
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import type { MenuItemSpec } from '@/components/ui'
 import type { TextTemplate } from '@shared/types'
 import { useStore } from '@/store'
@@ -47,12 +47,24 @@ export const TemplatesPage: React.FC = () => {
   const { push } = useToast()
   const { menu, openAt } = useMenu()
 
-  const [editingId, setEditingId] = useState<string | null>(null)
+  const templateEditId = useStore((s) => s.templateEditId)
+  const [editingId, setEditingId] = useState<string | null>(templateEditId)
+  // A template asked for while another is open waits on that editor's discard question.
+  const [pendingId, setPendingId] = useState<string | null>(null)
   const [checked, setChecked] = useState<string[]>([])
   const [deleting, setDeleting] = useState<TextTemplate | null>(null)
   const [busy, setBusy] = useState(false)
 
   const editing = templates.find((t) => t.id === editingId) ?? null
+
+  // A template picked in the command palette opens in its editor, here or on the way in.
+  useEffect(() => {
+    if (templateEditId === null) return
+    if (editing && editing.id !== templateEditId) setPendingId(templateEditId)
+    else setEditingId(templateEditId)
+    useStore.setState({ templateEditId: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateEditId])
 
   const create = async (): Promise<void> => {
     const tpl = blankTemplate()
@@ -86,7 +98,8 @@ export const TemplatesPage: React.FC = () => {
       if (picked.canceled || picked.paths.length === 0) return
       const res = await window.autosermon['doc:import'](picked.paths)
       if (res.ok) {
-        await refreshLibrary()
+        // What an import can add, and only the items it made: main's own event brings anything else it touched.
+        await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts', 'trash'], res.created.items)
         push('success', `Imported ${res.created.templates.length} template${res.created.templates.length === 1 ? '' : 's'}.`)
       } else if (res.error && res.error !== 'Cancelled') {
         push('error', res.error)
@@ -99,7 +112,20 @@ export const TemplatesPage: React.FC = () => {
   }
 
   if (editing) {
-    return <TemplateEditor template={editing} onClose={() => setEditingId(null)} />
+    return (
+      <TemplateEditor
+        template={editing}
+        onClose={() => {
+          setEditingId(null)
+          setPendingId(null)
+        }}
+        switchTo={pendingId}
+        onSwitch={(go) => {
+          if (go && pendingId) setEditingId(pendingId)
+          setPendingId(null)
+        }}
+      />
+    )
   }
 
   const rowMenu = (t: TextTemplate): MenuItemSpec[] => [

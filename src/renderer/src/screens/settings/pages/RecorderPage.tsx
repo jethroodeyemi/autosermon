@@ -71,12 +71,16 @@ export const RecorderPage: React.FC = () => {
   useEffect(() => {
     let current = true
     window.autosermon['recorder:status']()
-      .then((s) => current && setDisk({ free: s.diskFree, total: s.diskTotal }))
+      .then((s) => {
+        // Why a take ended is given once, to whoever asks first: said here rather than lost.
+        if (s.notice) push('warn', s.notice)
+        if (current) setDisk({ free: s.diskFree, total: s.diskTotal })
+      })
       .catch(() => current && setDisk(null))
     return () => {
       current = false
     }
-  }, [folderNow])
+  }, [folderNow, push])
 
   const grant = async (): Promise<void> => {
     try {

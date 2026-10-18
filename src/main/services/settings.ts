@@ -93,6 +93,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isMissing = (err: unknown): boolean =>
   (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
 
+/** The same settings, branch for branch. A merge shares the branches it did not touch, so most compare by identity. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]))
+  if (!isRecord(a) || !isRecord(b)) return false
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => key in b && sameValue(a[key], b[key]))
+}
+
 /** Merge `patch` into `base`. Objects recurse; arrays and scalars replace. */
 function deepMerge<T>(base: T, patch: unknown): T {
   if (!isRecord(patch)) return base
@@ -108,9 +118,12 @@ function deepMerge<T>(base: T, patch: unknown): T {
   return out as T
 }
 
+/** A file's text exactly as it is written, so a launch can tell whether writing it again would change anything. */
+const jsonText = (data: unknown): string => `${JSON.stringify(data, null, 2)}\n`
+
 async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
   const tmp = `${file}.tmp`
-  const text = `${JSON.stringify(data, null, 2)}\n`
+  const text = jsonText(data)
   try {
     await writeFile(tmp, text, 'utf8')
     await rename(tmp, file)
@@ -370,7 +383,8 @@ const secretsApi: SecretsApi = {
     const encrypted = alignEncryptionMode()
     secrets.providers[provider] = encode(trimmed, encrypted)
     await persistSecrets()
-    await applyPatch({ ai: { providers: { [provider]: { hasKey: true } } } })
+    // Announced even when it replaces a key, which leaves hasKey as it was.
+    await applyPatch({ ai: { providers: { [provider]: { hasKey: true } } } }, true)
     log.info(`settings: stored an API key for "${provider}"`)
   },
   async clear(provider) {
@@ -380,7 +394,7 @@ const secretsApi: SecretsApi = {
     }
     delete secrets.providers[provider]
     await persistSecrets()
-    await applyPatch({ ai: { providers: { [provider]: { hasKey: false } } } })
+    await applyPatch({ ai: { providers: { [provider]: { hasKey: false } } } }, true)
     log.info(`settings: cleared the API key for "${provider}"`)
   },
   list() {
@@ -398,16 +412,17 @@ const secretsApi: SecretsApi = {
     const encrypted = alignEncryptionMode()
     secrets.providers[name] = encode(trimmed, encrypted)
     await persistSecrets()
-    await applyPatch({})
+    await applyPatch({}, true)
     log.info(`settings: stored the secret "${name}"`)
   },
   async clearNamed(name) {
-    if (name in secrets.providers) {
+    const had = name in secrets.providers
+    if (had) {
       delete secrets.providers[name]
       await persistSecrets()
       log.info(`settings: cleared the secret "${name}"`)
     }
-    await applyPatch({})
+    await applyPatch({}, had)
   }
 }
 
@@ -696,29 +711,42 @@ function sanitize(next: Settings, previous?: Settings): Settings {
   return out as unknown as Settings
 }
 
-async function applyPatch(patch: unknown): Promise<Settings> {
+/**
+ * A patch that changes nothing, such as a field committed as it was or a
+ * phone sending what is already set, is neither written nor announced: every
+ * window, phone and service would otherwise redo its work for it. `always`
+ * announces it anyway, for a secret changed behind a `hasKey` that reads the same.
+ */
+async function applyPatch(patch: unknown, always = false): Promise<Settings> {
   const next = sanitize(deepMerge(current, patch), current)
   next.version = SETTINGS_VERSION
-  current = syncHasKey(next)
+  const synced = syncHasKey(next)
+  if (!always && sameValue(synced, current)) return current
+  current = synced
   scheduleSave()
   notify()
   return current
 }
 
+/**
+ * The account block names this machine, not the file.
+ *
+ * An imported settings file used to be able to carry a device id and take it
+ * over, which is how one computer could occupy another's seat against the
+ * device cap. Its name and its check-in choice are this machine's too: a file
+ * from another computer must not rename this one, or turn a check-in its
+ * operator switched off back on. The file's id is only used when there is
+ * nothing to keep, as on a first run.
+ */
+function keepMachine(next: Settings): Settings {
+  const own = current.account
+  return { ...next, account: { ...own, deviceId: own.deviceId || next.account.deviceId } }
+}
+
 async function replaceAll(next: unknown): Promise<Settings> {
-  const deviceId = current.account.deviceId
   const merged = sanitize(deepMerge(defaultSettings(), next))
   merged.version = SETTINGS_VERSION
-  /*
-   * The device id names this machine, not the file.
-   *
-   * An imported settings file used to be able to carry one and take it over,
-   * which is how one computer could occupy another's seat against the device
-   * cap. This machine keeps its own; the file's is only used when there is
-   * nothing to keep, as on a first run.
-   */
-  merged.account.deviceId = deviceId || merged.account.deviceId
-  current = syncHasKey(merged)
+  current = syncHasKey(keepMachine(merged))
   scheduleSave()
   notify()
   return current
@@ -736,8 +764,10 @@ export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
   secrets = await loadSecrets(secretsPath)
 
   let stored: Record<string, unknown> | null = null
+  let storedText: string | null = null
   try {
-    const parsed: unknown = JSON.parse(await readFile(appPaths.settingsFile, 'utf8'))
+    storedText = await readFile(appPaths.settingsFile, 'utf8')
+    const parsed: unknown = JSON.parse(storedText)
     if (isRecord(parsed)) stored = parsed
     else log.warn('settings: settings.json is not an object, using defaults')
   } catch (err) {
@@ -772,18 +802,20 @@ export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
     current = { ...current, ui: { ...current.ui, onboardingDone: true, tourDone: true } }
   }
 
-  // Write immediately so a first run leaves a complete file behind.
-  await saveNow()
+  /*
+   * Write immediately so a first run leaves a complete file behind, as does a
+   * launch that migrated, tidied or rescued what it read. A file that reads
+   * back exactly as it would be written is left alone: rewriting it on every
+   * launch cost the start a disk write for nothing.
+   */
+  if (storedText === null || storedText !== jsonText(current)) await saveNow()
 
   store = {
     get: () => current,
     patch: applyPatch,
     replace: replaceAll,
     reset: async () => {
-      const deviceId = current.account.deviceId
-      const fresh = defaultSettings()
-      fresh.account.deviceId = deviceId
-      current = syncHasKey(fresh)
+      current = syncHasKey(keepMachine(defaultSettings()))
       scheduleSave()
       notify()
       log.info('settings: reset to defaults')

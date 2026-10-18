@@ -96,7 +96,13 @@ const ICON_CATS = ['All', 'Files', 'Worship', 'Text', 'Symbols']
 const SAMPLE_TEXT =
   'Welcome to Grace Church.\n\nOur Christmas Eve service is on 24 December at 6pm in the main hall. Bring a friend and arrive early for coffee.\n\nWe will read John 3:16 together before the message.'
 
-export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => void }> = ({ template, onClose }) => {
+export const TemplateEditor: React.FC<{
+  template: TextTemplate
+  onClose: () => void
+  /** Another template asked for while this one is open; onSwitch answers whether to go to it. */
+  switchTo?: string | null
+  onSwitch?: (go: boolean) => void
+}> = ({ template, onClose, switchTo = null, onSwitch }) => {
   const saveTemplate = useStore((s) => s.saveTemplate)
   const providers = useStore((s) => s.aiProviders)
   const settings = useStore((s) => s.settings)
@@ -201,6 +207,14 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
     if (dirty) setDiscardOpen(true)
     else onClose()
   }
+
+  // A template picked in the palette goes the way Back does: at once, or after the discard question.
+  useEffect(() => {
+    if (!switchTo) return
+    if (dirty) setDiscardOpen(true)
+    else onSwitch?.(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [switchTo])
 
   return (
     <div>
@@ -597,8 +611,11 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
         danger
         confirmLabel="Discard"
         message="Your unsaved changes will be lost."
-        onConfirm={onClose}
-        onClose={() => setDiscardOpen(false)}
+        onConfirm={() => (switchTo ? onSwitch?.(true) : onClose())}
+        onClose={() => {
+          setDiscardOpen(false)
+          if (switchTo) onSwitch?.(false)
+        }}
       />
     </div>
   )
