@@ -197,6 +197,12 @@ export interface Services {
     /** One asset by id, internal ones included; undefined when it is not in the library. */
     get: (id: import('../shared/types').Id) => import('../shared/types').MediaAsset | undefined
     /**
+     * An asset's thumbnail as bytes, for sending it somewhere an asset:// address
+     * cannot be read (an AI model, a remote client); null when it has none.
+     * `asset.thumb` itself is an address to show it from, not the picture.
+     */
+    thumbBytes: (id: import('../shared/types').Id) => Promise<{ mime: string; bytes: Buffer } | null>
+    /**
      * The same importer the file picker uses: hashing, dedupe and thumbnails.
      * `internal` keeps what it adds out of every media list, for the pictures
      * an item's slides show; see media.ts's ImportOptions.
@@ -216,6 +222,17 @@ export interface Services {
     markInternal: (ids: Iterable<import('../shared/types').Id>) => number
     /** Deletes the internal pictures among `candidates` that nothing uses any more; says how many went. */
     sweepInternal: (candidates: Iterable<import('../shared/types').Id>) => Promise<number>
+    /**
+     * Whether files were added since this was last asked (or the media service
+     * announced them itself): a library announcement then names 'media' too,
+     * so the windows read an import's new slide pictures with its items.
+     */
+    takeGained?: () => boolean
+    /**
+     * A video's length in seconds: the library's, else read from its file's
+     * header, for a clip whose preview has not been made; null when neither says.
+     */
+    lengthOf?: (id: import('../shared/types').Id) => Promise<number | null>
   }
   program?: {
     /**
@@ -319,6 +336,11 @@ export interface Services {
   transcription?: {
     status: () => import('../shared/types').TranscriptionStatus
     currentSession: () => import('../shared/types').TranscriptSession | null
+    /**
+     * The requests heard from the room in the session open now, newest first,
+     * as the renderer's rail lists them: for a window loaded again mid-service.
+     */
+    requests?: () => import('../shared/types').HeardRequest[]
     /** A stored session by id, the current one included; null when there is none. */
     session?: (id: string) => Promise<import('../shared/types').TranscriptSession | null>
     /**
@@ -369,6 +391,12 @@ export interface Services {
     status: () => import('../shared/ipc').ServerStatus
     /** Push a payload to every connected web-display / remote client. */
     broadcast: (channel: string, payload: unknown) => void
+    /**
+     * Sends the browser display how it paints now, for a change it cannot see
+     * coming: a theme or a look edited in the library. Nothing goes when
+     * nothing changed for it.
+     */
+    refreshDisplay?: () => void
   }
 }
 

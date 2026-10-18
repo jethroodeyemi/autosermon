@@ -146,6 +146,17 @@ export const onAssetsChanged = (fn: Listener): (() => void) => {
   return () => listeners.delete(fn)
 }
 
+/**
+ * Whether a library change can have changed the URL map: the media changed,
+ * or the change does not say what changed, or items came in bulk without
+ * their ids (an import, a restore), which can bring the pictures their slides
+ * are drawn from. A song saved, a playlist edited or a schedule written
+ * cannot; fetching the whole map again for each, in every window, made the
+ * main process check every video's playback copy on disk every time.
+ */
+export const changeTouchesAssets = (collections?: readonly string[], itemIds?: readonly string[] | null): boolean =>
+  !collections || collections.includes('media') || (collections.includes('items') && !itemIds)
+
 /*
  * One subscription to library changes for the whole window, however many
  * components resolve media: a slide grid has one resolver per card.
@@ -156,7 +167,10 @@ const bridgeLibraryEvents = (): void => {
   bridged = true
   // Media import and delete both announce themselves as a library change.
   window.autosermon.on((e) => {
-    if (e.type === 'library:changed') assetsChanged()
+    if (e.type !== 'library:changed') return
+    if (changeTouchesAssets(e.collections, e.itemIds)) assetsChanged()
+    // A slide just saved may name a picture that missed before: it is asked for again when next drawn.
+    else asked.clear()
   })
 }
 

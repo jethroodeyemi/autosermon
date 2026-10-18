@@ -1136,7 +1136,12 @@ export interface MediaAsset {
   height?: number
   /** Seconds, video only: read with its poster, once (main/services/media-previews.ts). */
   duration?: number
-  /** A small JPEG data URL: a picture's thumbnail, or a video's poster frame. */
+  /**
+   * Where a picture's thumbnail, or a video's poster frame, is shown from: an
+   * <img src> for any window, an asset:// address of a small JPEG (a data URL
+   * in an index of 1.0.7 or earlier). Main-process code wanting the bytes asks
+   * ctx.services.media.thumbBytes.
+   */
   thumb?: string
   tags: string[]
   createdAt: number
@@ -1540,7 +1545,18 @@ export interface ProgramState {
    * service; null when nothing follows, and for a note or a message.
    */
   next?: Extract<ProgramContent, { type: 'slide' | 'scripture' }> | null
+  /**
+   * For each layer a clip can be on, the one audience screen whose videos
+   * there make their sound (shared/props.ts soundOutputsOf); null when no
+   * open screen paints it. Every screen plays the clip, a beat apart from the
+   * others, through the same speakers.
+   */
+  soundOutputs?: SoundOutputs
 }
+
+/** The layers of a screen whose clips can make a sound, each heard from one screen (ProgramState.soundOutputs). */
+export type SoundLayer = 'media' | 'slides' | 'props' | 'messages'
+export type SoundOutputs = Record<SoundLayer, Id | null>
 
 /* ------------------------------------------------- autonomous direction */
 
@@ -1584,6 +1600,12 @@ export interface DirectorState {
    * resolved, and this decides what a congregation reads.
    */
   autoLiveKinds: AutoLiveKind[] | null
+  /**
+   * The Auto live switch as the director holds it. A window loaded again
+   * part-way through a service (after a crash) takes it from here rather than
+   * starting with it off. Absent from a director that does not report it.
+   */
+  autoLive?: boolean
   /**
    * The operator moved the service by hand and it is staying there: neither the
    * clock nor what is heard moves it until they move it again or hand it back.
@@ -1772,6 +1794,25 @@ export interface AiMessage {
   toolCalls?: AiToolCall[]
   toolCallId?: string
   name?: string
+  /**
+   * How much of `content`, from its start, is the same on every request of a
+   * conversation. A provider that caches prompts by their opening (Anthropic)
+   * keeps that much; the others read the content as it is.
+   */
+  stablePrefix?: number
+  /** An assistant reply as the provider sent it; see AiCompletionResponse.verbatim. */
+  verbatim?: AiVerbatim
+}
+
+/**
+ * A reply exactly as the provider sent it, for a provider that wants it back
+ * unchanged while the conversation carries on: Anthropic's, whose thinking a
+ * model that thinks needs again on the next round of a tool call. Unread by
+ * anything else.
+ */
+export interface AiVerbatim {
+  provider: AiProviderId
+  content: unknown[]
 }
 
 export interface AiToolCall {
@@ -1898,6 +1939,8 @@ export interface AiCompletionResponse {
   provider: AiProviderId
   /** AutoSermon Cloud only: credits this request cost, and the window's total after it. */
   credits?: { charged: number; used: number }
+  /** The reply as sent, when the provider wants it back that way (Anthropic's thinking). */
+  verbatim?: AiVerbatim
 }
 
 /* ------------------------------------------------------------- settings */
@@ -2023,6 +2066,8 @@ export interface StreamCamera {
   name: string
   /** The system's name for it. Device ids differ from one window to the next; names do not. */
   device: string
+  /** Which of the devices with that name, from 0, for two identical cameras; absent is the first. */
+  deviceIndex?: number
 }
 
 /** What the app does that a rule can cut on. */
@@ -2094,6 +2139,8 @@ export interface StreamSettings {
   videoKbps: number
   /** The sound sent with the stream: an input's system name, or '' for none. */
   audioDevice: string
+  /** Which of the inputs with that name, from 0; absent is the first. */
+  audioDeviceIndex?: number
   cameras: StreamCamera[]
   /** The screen whose layers (lyrics, scripture, props) go over the cameras; null for none. */
   overlayOutputId: Id | null
@@ -2104,8 +2151,12 @@ export interface StreamSettings {
     address: string
     /** The capture device showing the ATEM's multiview: its USB webcam, or a capture card. */
     multiviewDevice: string
+    /** Which of the devices with that name, from 0; absent is the first. */
+    multiviewDeviceIndex?: number
     /** The capture device carrying the ATEM's program, for streaming it from this computer. */
     programDevice: string
+    /** Which of the devices with that name, from 0; absent is the first. */
+    programDeviceIndex?: number
   }
   auto: AutoSwitchSettings
 }

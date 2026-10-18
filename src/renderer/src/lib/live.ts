@@ -12,7 +12,7 @@
  * got there and however it left: a click here, Auto live, a hotkey, the LAN
  * API, or another window entirely.
  */
-import type { ProgramContent, ProgramState } from '@shared/types'
+import type { ProgramContent, ProgramState, Slide } from '@shared/types'
 
 /** The content the audience can see, or null when they can see nothing. */
 export const onScreen = (program: ProgramState): ProgramContent | null =>
@@ -25,11 +25,30 @@ export const verseIsLive = (program: ProgramState, ref: string): boolean => {
   return content.ref === ref || content.verses.some((v) => v.ref === ref)
 }
 
-/** The slide of `itemId` that is showing, or null when none of it is. */
-export const liveSlideIndex = (program: ProgramState, itemId: string | null): number | null => {
+/**
+ * Where a slide up on the program is among the item's `slides`. With an
+ * arrangement, the remote, a spoken "next slide" and a request from the room
+ * send its place in the arrangement, which is not its place in the slides; so
+ * the slide is found by its id. Without `slides`, the program's index as sent.
+ */
+export const slideIndexIn = (
+  content: Extract<ProgramContent, { type: 'slide' }>,
+  slides?: readonly Pick<Slide, 'id'>[]
+): number | null => {
+  if (!slides || slides[content.slideIndex]?.id === content.slide.id) return content.slideIndex
+  const at = slides.findIndex((s) => s.id === content.slide.id)
+  return at >= 0 ? at : null
+}
+
+/** The slide of `itemId` that is showing, or null when none of it is. Pass the item's slides to find it by id. */
+export const liveSlideIndex = (
+  program: ProgramState,
+  itemId: string | null,
+  slides?: readonly Pick<Slide, 'id'>[]
+): number | null => {
   const content = onScreen(program)
   if (content?.type !== 'slide' || !itemId || content.itemId !== itemId) return null
-  return content.slideIndex
+  return slideIndexIn(content, slides)
 }
 
 /**
@@ -39,8 +58,12 @@ export const liveSlideIndex = (program: ProgramState, itemId: string | null): nu
  * grid showed no mark at all, and on 27 Sep an operator projecting a slide
  * could not find it in the grid. This is the one the output would show.
  */
-export const programSlideIndex = (program: ProgramState, itemId: string | null): number | null => {
+export const programSlideIndex = (
+  program: ProgramState,
+  itemId: string | null,
+  slides?: readonly Pick<Slide, 'id'>[]
+): number | null => {
   const content = program.content
   if (content?.type !== 'slide' || !itemId || content.itemId !== itemId) return null
-  return content.slideIndex
+  return slideIndexIn(content, slides)
 }

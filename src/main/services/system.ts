@@ -6,7 +6,8 @@
  * `navigator.requestMIDIAccess()`. These two handlers stay honest about that
  * rather than pretending to enumerate ports from here.
  */
-import { mkdir, statfs } from 'node:fs/promises'
+import { statfs } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { net, shell, systemPreferences } from 'electron'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { DeviceInfo, PermissionState } from '../../shared/ipc'
@@ -69,22 +70,26 @@ const permissions = (): PermissionState => ({
   network: networkStatus()
 })
 
+/**
+ * Free and total space on the disk holding `path`. A folder not made yet is
+ * measured by the nearest one above it that is, the disk it will be made on;
+ * nothing is created to read it.
+ */
 const diskSpace = async (path: string): Promise<{ free: number; total: number }> => {
-  try {
-    await mkdir(path, { recursive: true })
-  } catch {
-    // Fall through: statfs on a missing path simply fails below.
-  }
-  try {
-    const stats = await statfs(path)
-    return {
-      free: Number(stats.bavail) * Number(stats.bsize),
-      total: Number(stats.blocks) * Number(stats.bsize)
+  for (let probe = path; ; ) {
+    try {
+      const stats = await statfs(probe)
+      return {
+        free: Number(stats.bavail) * Number(stats.bsize),
+        total: Number(stats.blocks) * Number(stats.bsize)
+      }
+    } catch {
+      // Not there yet, or statfs is not implemented on this filesystem: the
+      // folder above; at the top, "unknown" rather than a failed call.
+      const above = dirname(probe)
+      if (above === probe) return { free: 0, total: 0 }
+      probe = above
     }
-  } catch {
-    // statfs is Node 18+ and not implemented on every filesystem; report
-    // "unknown" instead of failing the call.
-    return { free: 0, total: 0 }
   }
 }
 
@@ -124,7 +129,10 @@ const mod: ServiceModule = {
       return permissions()
     })
 
-    context.handle('system:disk', async () => diskSpace(context.paths.recordings))
+    // The disk the recordings go to, as the Recorder screen reads it: the folder chosen in Settings → Recorder, else the app's own.
+    context.handle('system:disk', async () =>
+      diskSpace(context.settings().recorder.outputFolder.trim() || context.paths.recordings)
+    )
 
     // The renderer enumerates MIDI ports with the Web MIDI API; main has none.
 

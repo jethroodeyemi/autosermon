@@ -99,8 +99,17 @@ const Freeze: React.FC<{ frozen: boolean; children: React.ReactNode }> = ({ froz
   return <>{children}</>
 }
 
+/*
+ * The one element Presentation is drawn from, made once. A new one on every
+ * switch of page drew the whole screen again as it came back, though nothing
+ * in it had changed; the same one lets what did not change stay as it is.
+ */
+const SERVICE_SCREEN = <ServiceScreen />
+
 const ScreenBody: React.FC = () => {
   const screen = useStore((s) => s.screen)
+  // The songs follow the window's first frame (store boot); Presentation waits for them.
+  const libraryIn = useStore((s) => s.ready)
   /*
    * Presentation is kept, once opened, while another page shows.
    *
@@ -111,7 +120,7 @@ const ScreenBody: React.FC = () => {
    */
   const presentation = screen === 'service' || !OTHER_SCREENS.has(screen)
   const kept = useRef(false)
-  if (presentation) kept.current = true
+  if (presentation && libraryIn) kept.current = true
   const slidesOff = useStore((s) => s.settings?.features?.slides === false)
   // Whether the screen showing is switched off, as a yes or no: the features
   // object is new with every settings change, and this re-renders the screen.
@@ -149,11 +158,10 @@ const ScreenBody: React.FC = () => {
       {!presentation && other}
       {kept.current && !slidesOff && (
         <Suspense fallback={null}>
-          <Freeze frozen={!presentation}>
-            <ServiceScreen />
-          </Freeze>
+          <Freeze frozen={!presentation}>{SERVICE_SCREEN}</Freeze>
         </Suspense>
       )}
+      {presentation && !libraryIn && !slidesOff && <Boot />}
       {presentation && slidesOff && <Disabled name="Presentation" />}
     </>
   )
@@ -189,7 +197,7 @@ const Disabled: React.FC<{ name: string }> = ({ name }) => {
 }
 
 const Boot: React.FC = () => (
-  <div style={{ height: '100%', display: 'grid', placeItems: 'center', gap: 12 }}>
+  <div style={{ height: '100%', flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', gap: 12 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--fg-subtle)', fontSize: 13 }}>
       <Spinner />
       Loading your library…
@@ -210,6 +218,8 @@ const Framed: React.FC<React.PropsWithChildren> = ({ children }) => (
 )
 
 const AppInner: React.FC = () => {
+  // The shell is drawn without waiting for the songs; Presentation waits for them on its own (ScreenBody).
+  const shellReady = useStore((s) => s.shellReady)
   const ready = useStore((s) => s.ready)
   const bootError = useStore((s) => s.bootError)
   const boot = useStore((s) => s.boot)
@@ -250,7 +260,7 @@ const AppInner: React.FC = () => {
     if (onboardingDone === false) setOverlay({ onboardingOpen: true })
   }, [onboardingDone]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!ready) {
+  if (!shellReady) {
     return (
       <Framed>
         <Boot />

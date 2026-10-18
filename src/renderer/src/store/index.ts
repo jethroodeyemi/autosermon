@@ -5,7 +5,7 @@
  * selectors; all mutation goes through the actions here so IPC round-trips and
  * optimistic UI stay in one place.
  */
-import { create } from 'zustand'
+import { create, type StoreApi } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
@@ -61,15 +61,21 @@ import type {
 } from '@shared/types'
 import type {
   DeepPartial,
+  LibraryParts,
   ProPresenterSelection,
   ProPresenterSyncResult,
-  ServerStatus
+  ServerStatus,
+  WindowResume
 } from '@shared/ipc'
 import { passageOf } from '@shared/passage'
 import { newId } from '@/lib/id'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
-import { leftTabFrom, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
+import { leftTabFrom, shownList, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
+import { entryAt, firstItemOf, itemLookup, stepEntry } from '@/lib/runningOrder'
+import { shareItem, shareItems, shareList, shareRecord } from '@/lib/share'
+import { slideIndexIn } from '@/lib/live'
 import { runAssistantCall } from '@/overlays/assistant/windowActions'
+import { primePosters } from '@/components/slide/posters'
 
 const api = (): Window['autosermon'] => window.autosermon
 
@@ -178,12 +184,404 @@ export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt): b
 let liveSlideItemId: Id | null = null
 
 /**
- * Library changes heard so far. Boot reads the whole library while the window
- * already listens for changes, and its answer can be older than one that
- * arrived meanwhile (a file opened from outside at launch is imported just
- * then): boot compares this before and after, and reads again if it moved.
+ * Library changes heard before the library first arrived.
+ *
+ * Boot reads the library while the window already listens for changes, and
+ * its answer can be older than one that arrived meanwhile (a file opened from
+ * outside at launch is imported just then). Reading each change as it came
+ * would fetch items before there were any to keep, which is the whole library
+ * again; so they are gathered here and read once, after boot's own answer.
  */
-let libraryChangesHeard = 0
+const heardEarly = { all: false, collections: new Set<LibraryCollection>(), itemIds: new Set<Id>(), anyItem: false }
+
+const hearEarly = (collections?: LibraryCollection[], itemIds?: Id[] | null): void => {
+  if (!collections) {
+    heardEarly.all = true
+    return
+  }
+  for (const c of collections) heardEarly.collections.add(c)
+  if (!collections.includes('items')) return
+  if (itemIds) for (const id of itemIds) heardEarly.itemIds.add(id)
+  else heardEarly.anyItem = true
+}
+
+/** Reads, once, whatever was heard before the library arrived, and forgets it. */
+const readHeardEarly = (refresh: (collections?: LibraryCollection[], itemIds?: Id[] | null) => Promise<void>): void => {
+  const { all, collections, itemIds, anyItem } = heardEarly
+  heardEarly.all = false
+  heardEarly.collections = new Set()
+  heardEarly.itemIds = new Set()
+  heardEarly.anyItem = false
+  if (all) void refresh()
+  else if (collections.size > 0) void refresh([...collections], anyItem ? null : [...itemIds])
+}
+
+/** What refreshLibrary is passed to make the media read itself, rather than join one (sharedMediaRead). */
+const MEDIA_READ: LibraryCollection[] = ['media']
+
+/** The media read on its way to main, and the one waiting behind it that later asks share. */
+let mediaReading: Promise<void> | null = null
+let mediaQueued: Promise<void> | null = null
+
+/*
+ * Every media change announces ['media'], and Fit or a move on a selection is
+ * one change per file: a hundred files read the whole media list a hundred
+ * times. A read asked for while one is on its way waits for it, and everything
+ * asked meanwhile shares that one. It is sent after each of them asked, so a
+ * caller that awaits it after its own change sees that change; one already on
+ * its way is never shared, since it may have left before the change was made.
+ */
+const sharedMediaRead = (read: () => Promise<void>): Promise<void> => {
+  if (mediaQueued) return mediaQueued
+  const ahead = mediaReading
+  mediaQueued = (async () => {
+    // At least a microtask: asks made in the same task share this read too.
+    await (ahead ? ahead.catch(() => undefined) : Promise.resolve())
+    // Only one waits at a time, so the one waiting is this; asks from now on wait behind it.
+    mediaReading = mediaQueued
+    mediaQueued = null
+    try {
+      await read()
+    } finally {
+      mediaReading = null
+    }
+  })()
+  return mediaQueued
+}
+
+/** The library's lists other than the items, as the store and main's replies both name them. */
+const LIBRARY_LISTS = [
+  'playlists',
+  'folders',
+  'themes',
+  'templates',
+  'schedules',
+  'layouts',
+  'media',
+  'mediaFolders',
+  'props',
+  'messages',
+  'messageThemes',
+  'stageLayouts',
+  'playlistFolders',
+  'deleted'
+] as const
+
+/**
+ * What main sent of the lists other than the items, as the changes to make:
+ * only a list that changed, and in it every record that did not kept as the
+ * object already held, so what is drawn from it is not drawn again.
+ */
+const adoptedLists = (st: AppState, got: Partial<Pick<AppState, (typeof LIBRARY_LISTS)[number]>>): Partial<AppState> => {
+  const next: Partial<AppState> = {}
+  const into = next as Record<string, unknown>
+  for (const key of LIBRARY_LISTS) {
+    const incoming = got[key] as Array<{ id: Id }> | undefined
+    if (!incoming) continue
+    const kept = shareList(st[key] as Array<{ id: Id }>, incoming)
+    if (kept !== st[key]) into[key] = kept
+  }
+  /*
+   * The loaded schedule follows its library copy: the timer writes an
+   * adjustment or a fired trigger back there, from whichever screen started
+   * the session, and the Timer screen has to show it — and must not save its
+   * older copy over it on the next edit.
+   */
+  const loaded = st.schedule
+  if (got.schedules && loaded) {
+    const copy = shareRecord(loaded, (next.schedules ?? st.schedules).find((x) => x.id === loaded.id) ?? loaded)
+    if (copy !== loaded) next.schedule = copy
+  }
+  return next
+}
+
+/** One frame painted, or a tenth of a second where frames are not being drawn (a minimised window). */
+const afterPaint = (): Promise<void> =>
+  new Promise((resolve) => {
+    const done = (): void => resolve()
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(done, 0))
+    setTimeout(done, 100)
+  })
+
+/**
+ * The library the window is drawn with at start: everything but the items
+ * and the media, which are most of its weight and follow (`readItems`).
+ * 'items' with no ids brings only their order.
+ */
+const SHELL_PARTS: LibraryCollection[] = [
+  'items',
+  'playlists',
+  'folders',
+  'themes',
+  'templates',
+  'schedules',
+  'layouts',
+  'props',
+  'messages',
+  'messageThemes',
+  'stageLayouts',
+  'playlistFolders',
+  'trash'
+]
+
+/** Items asked for in one request at start. */
+const ITEMS_PER_READ = 250
+
+/**
+ * Every item, in the library's order, read in pieces. The whole library in
+ * one answer — about 28 MB for 3,000 songs — was one long task here, and a
+ * click made meanwhile waited for it; each piece is a task of its own.
+ */
+const readItems = async (order: readonly Id[]): Promise<ServiceItem[]> => {
+  const reads: Array<Promise<LibraryParts>> = []
+  for (let i = 0; i < order.length; i += ITEMS_PER_READ) {
+    reads.push(api()['library:parts'](['items'], order.slice(i, i + ITEMS_PER_READ)))
+  }
+  const byId = new Map<Id, ServiceItem>()
+  for (const part of await Promise.all(reads)) for (const item of part.changedItems ?? []) byId.set(item.id, item)
+  // One deleted meanwhile is left out; one added meanwhile comes with its own change, read once these are in.
+  return order.flatMap((id) => byId.get(id) ?? [])
+}
+
+/** While the boot reads the items and the media: settles once it has them, or has given up on them. */
+let itemsComing: Promise<unknown> | null = null
+
+/**
+ * The boot under way. React's strict mode runs the window's first effect
+ * twice in development, and the second boot read the library again and was
+ * answered by main as a window started again, Auto live and all. A call made
+ * while one runs shares it.
+ */
+let booting: Promise<void> | null = null
+
+/**
+ * The browse position goes into settings a moment after it stops moving.
+ *
+ * Each chapter opened was a settings write, and every write goes to every
+ * window and every phone; following a reading verse by verse into the next
+ * chapters wrote on the live path, just after each verse went up.
+ */
+const LAST_CHAPTER_SAVE_MS = 1500
+let lastChapterTimer: ReturnType<typeof setTimeout> | null = null
+/** The reference waiting to be written, or null when nothing is. */
+let lastChapterPending: string | null = null
+/** The last one this window wrote, to tell its own change from one made elsewhere. */
+let lastChapterWritten: string | null = null
+
+const dropLastChapter = (): void => {
+  if (lastChapterTimer) clearTimeout(lastChapterTimer)
+  lastChapterTimer = null
+  lastChapterPending = null
+}
+
+/** Writes the browse position now, if one is waiting: when it settles, and as the window goes. */
+const saveLastChapter = (): void => {
+  const ref = lastChapterPending
+  dropLastChapter()
+  const st = useStore.getState()
+  if (ref === null || ref === st.settings?.bible.lastChapter) return
+  lastChapterWritten = ref
+  void st.patchSettings({ bible: { lastChapter: ref } }).catch(() => undefined)
+}
+
+/**
+ * A position written from elsewhere while one waits here — the assistant, a
+ * restored backup — is the newer of the two, and the one waiting is let go.
+ */
+const heardLastChapter = (ref: string, before: string | undefined): void => {
+  if (lastChapterPending !== null && ref !== before && ref !== lastChapterWritten) dropLastChapter()
+}
+
+const keepLastChapter = (ref: string): void => {
+  lastChapterPending = ref
+  if (lastChapterTimer) clearTimeout(lastChapterTimer)
+  lastChapterTimer = setTimeout(saveLastChapter, LAST_CHAPTER_SAVE_MS)
+  // Closing the window, or the app, still writes one not yet written. The same listener added again is not added twice.
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', saveLastChapter)
+  }
+}
+
+/** Chapters asked for so far: one that comes back after a later one was asked for is not shown. */
+let chapterLoads = 0
+/** A chapter asked for and not yet shown, as it was asked for; null when the one shown is the last asked for. */
+let chapterWanted: { ref: string; opts?: { keepVerse?: number } } | null = null
+
+/**
+ * The open chapter read again in the translation now chosen, the selection
+ * on the verse it was on. It went back to the verse last looked up, or to
+ * verse 1, and the next arrow press put that verse's neighbour up.
+ *
+ * A chapter still on its way — the live verse followed into another, as a
+ * preacher names the version he reads it in — is the one read again, or
+ * the browser went back to the chapter it was leaving.
+ */
+const chapterInTranslation = (st: Store): Promise<void> => {
+  // With the verse it was asked to keep: following the live verse puts the cursor on its number.
+  if (chapterWanted !== null) return st.loadChapter(chapterWanted.ref, chapterWanted.opts)
+  const kept = st.chapterVerses[st.currentVerseIndex]?.verse
+  return st.loadChapter(st.bibleRef, kept === undefined ? undefined : { keepVerse: kept })
+}
+
+/**
+ * The Auto live switch, kept in this window's session storage too, which a
+ * page loaded again in the same window still has. A window brought back after
+ * a crash reads it where the director does not report the switch itself.
+ */
+const AUTO_LIVE_KEY = 'autosermon.autoLive'
+
+const keepAutoLive = (on: boolean): void => {
+  try {
+    sessionStorage.setItem(AUTO_LIVE_KEY, on ? '1' : '0')
+  } catch {
+    /* no storage here: the director's own copy, or the service, decides */
+  }
+}
+
+const keptAutoLive = (): boolean | null => {
+  try {
+    const kept = sessionStorage.getItem(AUTO_LIVE_KEY)
+    return kept === '1' ? true : kept === '0' ? false : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Auto live for an operator window started again mid-run: as the director
+ * holds it, else as this window had it, else off. A Mac window closed and
+ * opened again from the Dock has no copy of its own, and guessing on from a
+ * running service put songs and verses up against an operator who had
+ * switched it off.
+ */
+export const resumedAutoLive = (director: DirectorState | null, kept: boolean | null = keptAutoLive()): boolean => {
+  if (typeof director?.autoLive === 'boolean') return director.autoLive
+  return kept ?? false
+}
+
+/**
+ * The service so far, as main holds it, for a window started part-way
+ * through: the transcript, the cards and notes it raised, the requests heard.
+ * What reached the window while it waited for them is laid over the top; a
+ * fresh start, with nothing heard yet, changes nothing.
+ */
+export const resumedService = (resume: WindowResume | null, st: AppState): Partial<AppState> => {
+  const session = resume?.session ?? null
+  const requests = resume?.requests ?? []
+  const next: Partial<AppState> = {}
+  if (session) {
+    const transcript = session.lines.slice()
+    const at = new Map(transcript.map((line, i) => [line.id, i]))
+    for (const line of st.transcript) {
+      const i = at.get(line.id)
+      if (i === undefined) transcript.push(line)
+      else transcript[i] = line
+    }
+    // Folded in as they were heard, so repeats make the same cards they made live.
+    let detections: Detection[] = []
+    for (const d of session.detections) detections = withDetection(detections, d)
+    for (let i = st.detections.length - 1; i >= 0; i--) detections = withDetection(detections, st.detections[i]!)
+    const noted = new Set(st.aiNotes.map((n) => n.id))
+    const notes = session.notes.filter((n) => !noted.has(n.id)).reverse()
+    next.transcript = transcript
+    next.detections = detections
+    next.aiNotes = [...st.aiNotes, ...notes].slice(0, 300)
+  }
+  if (requests.length > 0) {
+    const heard = new Set(st.requests.map((r) => r.id))
+    next.requests = [...st.requests, ...requests.filter((r) => !heard.has(r.id))].slice(0, 60)
+  }
+  return next
+}
+
+/**
+ * A detection folded into the panel's cards: a repeat of a recent reference
+ * refreshes the card it repeats rather than adding another. See the
+ * `transcription:detection` case below for why.
+ */
+const withDetection = (detections: Detection[], detection: Detection): Detection[] => {
+  const was = detections.findIndex((d) => d.ref === detection.ref && detection.at - d.at < REPEAT_DETECTION_MS)
+  if (was < 0) return [detection, ...detections].slice(0, 500)
+  const before = detections[was]!
+  const direct = before.kind === 'direct' ? before : detection
+  const merged: Detection = {
+    ...detection,
+    id: before.id,
+    kind: before.kind === 'direct' ? before.kind : detection.kind,
+    verses: direct.verses.length ? direct.verses : detection.verses,
+    starred: before.starred,
+    read: before.read,
+    confidence: Math.max(before.confidence, detection.confidence)
+  }
+  return [merged, ...detections.filter((_, i) => i !== was)]
+}
+
+/**
+ * The open item's selected slide, while the item has been opened and nothing
+ * is up on the slide layer: Next puts that slide up, not the one after it. A
+ * song just opened went up from its second slide, its first verse skipped.
+ */
+const cuedSlide = (st: AppState): { itemId: Id; index: number } | null => {
+  if (!st.cued || !st.activeItemId || st.program.content?.type === 'slide') return null
+  const item = st.items.find((i) => i.id === st.activeItemId)
+  return item?.slides[st.selectedSlideIndex] ? { itemId: item.id, index: st.selectedSlideIndex } : null
+}
+
+/**
+ * The item after or before `itemId` in the open playlist, and where it is,
+ * past headings and items with nothing to show; null at either end. Next and
+ * Previous stayed on a heading, doing nothing. An item the playlist does not
+ * hold has no neighbours, as in ProPresenter: one opened from a folder rolled
+ * onto the first song of the running order.
+ */
+const besideInPlaylist = (st: AppState, itemId: Id, dir: 1 | -1): { item: ServiceItem; at: number } | null => {
+  const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
+  if (!playlist) return null
+  const at = entryAt(playlist, itemId, itemId === st.activeItemId ? st.activeEntry : null)
+  return at < 0 ? null : stepEntry(playlist, itemLookup(st.items), at, dir)
+}
+
+/**
+ * What opens when the open item is deleted: the next entry of the list it is
+ * shown in, else the one before, else nothing. The first item of the whole
+ * library had nothing to do with the playlist or folder being worked in, and
+ * the list did not show it.
+ */
+const openAfterDelete = (st: AppState, gone: ReadonlySet<Id>): Id | null => {
+  const open = st.activeItemId
+  if (!open) return null
+  const playlist = st.playlists.find((p) => p.id === st.activePlaylistId) ?? null
+  const shown = shownList(st.libraryView, playlist, st.folders)
+  const lookup = itemLookup(st.items)
+  const list =
+    shown.kind === 'playlist'
+      ? shown.playlist.itemIds.filter((id) => lookup(id) !== undefined)
+      : shown.kind === 'folder'
+        ? st.items.filter((i) => i.folderId === shown.folder.id).map((i) => i.id)
+        : []
+  const at = list.indexOf(open)
+  if (at < 0) return null
+  for (let i = at + 1; i < list.length; i++) if (!gone.has(list[i]!)) return list[i]!
+  for (let i = at - 1; i >= 0; i--) if (!gone.has(list[i]!)) return list[i]!
+  return null
+}
+
+/**
+ * The library with `gone` deleted, as main has just done: out of the items and
+ * the playlists that held them. A playlist that held none is kept as it was.
+ * `before` is the store as it was when the delete was asked for, so the item
+ * opened in place of a deleted one is still found by where that one was.
+ */
+const withoutItems = (st: AppState, gone: ReadonlySet<Id>, before: AppState): Partial<AppState> => {
+  const items = st.items.filter((i) => !gone.has(i.id))
+  const playlists = st.playlists.map((p) =>
+    p.itemIds.some((x) => gone.has(x)) ? { ...p, itemIds: p.itemIds.filter((x) => !gone.has(x)) } : p
+  )
+  if (!st.activeItemId || !gone.has(st.activeItemId)) return { items, playlists }
+  const after = st.activeItemId === before.activeItemId ? openAfterDelete(before, gone) : null
+  const open = after && items.some((i) => i.id === after) ? after : null
+  return { items, playlists, activeItemId: open, activeEntry: null, cued: true, selectedSlideIndex: 0 }
+}
 
 /**
  * The open item follows a song the app puts up, when the operator was on the one before.
@@ -198,9 +596,16 @@ const followLiveItem = (st: AppState, program: ProgramState): Partial<AppState> 
   if (content?.type !== 'slide') return {}
   const before = liveSlideItemId
   liveSlideItemId = content.itemId
-  if (content.itemId === before || content.itemId === st.activeItemId) return {}
+  if (content.itemId === st.activeItemId) {
+    // One of its slides went up, from here or from elsewhere: Next steps on from it now.
+    const was = st.program.content
+    const wentUp = was?.type !== 'slide' || was.itemId !== content.itemId || was.slideIndex !== content.slideIndex
+    return st.cued && wentUp ? { cued: false } : {}
+  }
+  if (content.itemId === before) return {}
   if (st.activeItemId !== null && st.activeItemId !== before) return {}
-  return { activeItemId: content.itemId, selectedSlideIndex: content.slideIndex }
+  const slides = st.items.find((i) => i.id === content.itemId)?.slides
+  return { activeItemId: content.itemId, selectedSlideIndex: slideIndexIn(content, slides) ?? content.slideIndex, activeEntry: null, cued: false }
 }
 
 /** What the current item itself says goes up on its own, or null where it says nothing. */
@@ -325,13 +730,17 @@ const shareSettings = (prev: Settings | null, next: Settings): Settings => {
   if (!prev) return next
   const out = { ...next } as Record<string, unknown>
   const before = prev as unknown as Record<string, unknown>
+  let same = Object.keys(before).length === Object.keys(out).length
   for (const key of Object.keys(out)) {
     const a = before[key]
     const b = out[key]
-    if (a === b || typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) continue
-    if (JSON.stringify(a) === JSON.stringify(b)) out[key] = a
+    if (a !== b && typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b)) {
+      out[key] = a
+    }
+    if (out[key] !== a) same = false
   }
-  return out as unknown as Settings
+  // Nothing changed at all — a write of what was there, or the answer to one already heard — is the object held.
+  return same ? prev : (out as unknown as Settings)
 }
 
 const withPendingPanels = (incoming: Settings): Settings => {
@@ -354,6 +763,18 @@ export interface ChatEntry {
   error?: string
   loading?: boolean
 }
+
+/** Searches the Chat tab keeps: the most it shows. */
+const CHAT_HISTORY_KEPT = 100
+
+/**
+ * The search history with `entry` added: the newest hundred, or only it with
+ * Update history off. A long service mirrored every card into it and it grew
+ * without end, and with the setting off it went on keeping every search from
+ * a card or the palette where only the last is shown.
+ */
+const keptHistory = (st: AppState, entry: ChatEntry): ChatEntry[] =>
+  st.updateHistory ? [...st.chatEntries, entry].slice(-CHAT_HISTORY_KEPT) : [entry]
 
 export interface AssistantMessage {
   id: Id
@@ -384,6 +805,13 @@ export interface ProPresenterRun {
 
 export interface AppState {
   /* ---------------------------------------------------------- boot */
+  /**
+   * The window can be drawn: settings, the screens and the small parts of the
+   * library are in. The items and the media follow (`ready`); the Bible
+   * screen, the header and the menus do not wait for them.
+   */
+  shellReady: boolean
+  /** Everything is in, the items and the media included. */
   ready: boolean
   bootError: string | null
 
@@ -420,8 +848,21 @@ export interface AppState {
   programWatching: string
   settingsPage: string
   settingsTab: string | null
+  /** A text import template to open in its editor on Settings → Templates; the page takes it and clears it. */
+  templateEditId: Id | null
   activePlaylistId: Id | null
   activeItemId: Id | null
+  /**
+   * Where the open item sits in the open playlist's running order, when the
+   * row it was opened from is known. A running order can hold an item twice,
+   * and Next steps on from the copy the operator is on, not the first.
+   */
+  activeEntry: number | null
+  /**
+   * The open item was opened and none of its slides has gone up since: Next
+   * puts its selected slide up rather than the one after (`cuedSlide`).
+   */
+  cued: boolean
   selectedSlideIndex: number
   view: 'grid' | 'list'
   thumbWidth: number
@@ -605,7 +1046,10 @@ export interface AppActions {
   setRailTab: (tab: RailTab) => void
   setProgramWatching: (id: string) => void
   setSettingsPage: (page: string, tab?: string | null) => void
-  setActiveItem: (id: Id | null) => void
+  /** Opens Settings → Templates with that text import template in its editor. */
+  openTemplateEditor: (id: Id) => void
+  /** `entry` is the row's place in the open playlist's running order, for an item it holds more than once. */
+  setActiveItem: (id: Id | null, entry?: number | null) => void
   /** Opens an item on the Presentation screen with its row in view in the library: its folder, unless the open playlist holds it. */
   revealItem: (id: Id, slideIndex?: number) => void
   setActivePlaylist: (id: Id | null) => void
@@ -630,6 +1074,12 @@ export interface AppActions {
   saveItem: (item: ServiceItem) => Promise<void>
   /** Resolves to the item as the library stored it, or undefined when there was no such item. */
   updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<ServiceItem | undefined>
+  /**
+   * updateItem for several items: one store update and one save for all of
+   * them. An item `mutate` hands back as it was given is left alone, not
+   * written. Resolves to the items as the library stored them.
+   */
+  updateItems: (ids: readonly Id[], mutate: (item: ServiceItem) => ServiceItem) => Promise<ServiceItem[]>
   deleteItem: (id: Id) => Promise<void>
   /** Several at once, with one reload of the library at the end rather than one each. */
   deleteItems: (ids: Id[]) => Promise<void>
@@ -698,7 +1148,8 @@ export interface AppActions {
     key?: string | null,
     opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean }
   ) => Promise<void>
-  goLiveSlide: (itemId: Id, index: number) => Promise<void>
+  /** `entry` is the item's place in the open playlist's running order, where it is known. */
+  goLiveSlide: (itemId: Id, index: number, entry?: number | null) => Promise<void>
   clearLive: () => Promise<void>
   /** Puts a background on the media layer, under whatever slide is up. */
   showMedia: (media: Background | null) => Promise<void>
@@ -743,7 +1194,12 @@ export interface AppActions {
    * not a switch to flip for every search after.
    */
   runSearch: (query: string, force?: 'offline' | 'online') => Promise<void>
-  loadChapter: (ref: string) => Promise<void>
+  /**
+   * Opens a chapter in the browser. `keepVerse` puts the selection on that
+   * verse number instead of the one the reference names: the same chapter
+   * read again in another translation stays where the operator was.
+   */
+  loadChapter: (ref: string, opts?: { keepVerse?: number }) => Promise<void>
   setBibleRef: (r: string) => void
   setCurrentVerse: (i: number) => void
   setBibleSearchLocal: (local: boolean) => void
@@ -765,7 +1221,7 @@ export interface AppActions {
     | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen' | 'unsavedWork'>>) => void
-  /** Closes every overlay; `keepUnsaved` leaves the slide editor open while it holds edits not yet saved. */
+  /** Closes every overlay; `keepUnsaved` leaves the slide editor or theme editor open while it holds edits not yet saved. */
   closeOverlays: (keepUnsaved?: boolean) => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
@@ -872,9 +1328,124 @@ const emptyServer: ServerStatus = {
   sync: { mode: 'off', peers: [] }
 }
 
+/*
+ * In two steps. The window is drawn once the settings, the screens and
+ * the small parts of the library are in (shellReady); the items and the
+ * media, most of the library by weight, follow in pieces (ready). The
+ * header and the Bible screen the app opens on waited for every song
+ * before, which on a library of 3,000 was seconds of a spinner.
+ */
+const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>['getState']): Promise<void> => {
+  // What the window held before anything was read, to tell a status heard meanwhile from none.
+  const statusBefore = get().transcription
+  let order: Id[] = []
+  try {
+    const [settings, shell, displays, program, timer, server, account, director, status, resume] = await Promise.all([
+      api()['settings:get'](),
+      api()['library:parts'](SHELL_PARTS, []),
+      api()['program:displays'](),
+      api()['program:state'](),
+      api()['timer:state'](),
+      api()['server:status'](),
+      api()['account:state'](),
+      // The running service, for a window started again part-way through it. None of these stops a start.
+      api()['director:state']().catch(() => null),
+      api()['transcribe:status']().catch(() => null),
+      api()['app:resume']().catch(() => null)
+    ])
+    order = shell.itemOrder ?? []
+    // What arrived while these were on their way is newer than them.
+    const heard = get()
+    const directorNow = heard.director ?? director
+    const schedules = shell.schedules ?? []
+    set({
+      settings,
+      playlists: shell.playlists ?? [],
+      folders: shell.folders ?? [],
+      themes: shell.themes ?? [],
+      templates: shell.templates ?? [],
+      schedules,
+      layouts: shell.layouts ?? [],
+      props: shell.props ?? [],
+      messages: shell.messages ?? [],
+      messageThemes: shell.messageThemes ?? [],
+      stageLayouts: shell.stageLayouts ?? [],
+      playlistFolders: shell.playlistFolders ?? [],
+      deleted: shell.deleted ?? [],
+      displays,
+      program,
+      timer,
+      server,
+      account,
+      schedule: schedules[0] ?? null,
+      activePlaylistId: shell.playlists?.[0]?.id ?? null,
+      translation: settings.bible.defaultTranslation,
+      thumbWidth: settings.ui.thumbWidth,
+      view: settings.ui.view,
+      bibleSearchLocal: settings.bible.searchMode === 'offline',
+      updateHistory: settings.bible.updateHistory,
+      bibleRef: settings.bible.lastChapter || 'Genesis 1',
+      transcription:
+        heard.transcription !== statusBefore
+          ? heard.transcription
+          : status ?? { state: 'idle', mode: settings.transcription.mode, elapsed: 0, level: 0 },
+      director: directorNow,
+      /*
+       * A fresh window starts with Auto live off. One started again — a
+       * crashed window brought back, Reload — takes up the switch the
+       * running service has: off, the director went on following the
+       * sermon with nothing reaching the screens, and nothing said why.
+       */
+      autoLive: resume?.again ? resumedAutoLive(directorNow) : heard.autoLive,
+      ...resumedService(resume, heard),
+      shellReady: true
+    })
+    keepAutoLive(get().autoLive)
+    // The director holds songs by the switch as this window shows it, a window started again included.
+    void api()['director:autoLive'](get().autoLive).catch(() => undefined)
+    void api()['stream:state']()
+      .then((stream) => set({ stream }))
+      .catch(() => undefined)
+    void get().refreshProviders()
+    void adoptLegacyTimerOptions()
+  } catch (err) {
+    set({ bootError: err instanceof Error ? err.message : String(err), shellReady: true, ready: true })
+    return
+  }
+
+  // The chapter the Bible screen opens on is asked for ahead of the songs, and the window drawn before they come.
+  const chapter = get().loadChapter(get().bibleRef)
+  const coming = afterPaint().then(() => Promise.all([api()['library:parts'](['media']), readItems(order)]))
+  itemsComing = coming.catch(() => undefined)
+  try {
+    const [media, items] = await coming
+    const st = get()
+    // The first song of the running order, past any heading above it, unless one was opened meanwhile.
+    const first = firstItemOf(st.playlists.find((p) => p.id === st.activePlaylistId), itemLookup(items))
+    set({
+      items,
+      media: media.media ?? [],
+      mediaFolders: media.mediaFolders ?? [],
+      ...(st.activeItemId === null
+        ? { activeItemId: first?.id ?? items[0]?.id ?? null, activeEntry: first?.at ?? null, cued: true, selectedSlideIndex: 0 }
+        : {}),
+      ready: true
+    })
+  } catch (err) {
+    set({ bootError: err instanceof Error ? err.message : String(err), ready: true })
+    return
+  } finally {
+    itemsComing = null
+  }
+  // A change heard while the library was on its way may be newer than it.
+  readHeardEarly(get().refreshLibrary)
+  await chapter
+}
+
 export const useStore = create<Store>()(
   subscribeWithSelector((set, get) => ({
     /* ------------------------------------------------------- state */
+    shellReady: false,
     ready: false,
     bootError: null,
     settings: null,
@@ -904,8 +1475,11 @@ export const useStore = create<Store>()(
     programWatching: 'all',
     settingsPage: 'account',
     settingsTab: null,
+    templateEditId: null,
     activePlaylistId: null,
     activeItemId: null,
+    activeEntry: null,
+    cued: false,
     selectedSlideIndex: 0,
     view: 'grid',
     thumbWidth: 200,
@@ -997,67 +1571,10 @@ export const useStore = create<Store>()(
 
     /* ------------------------------------------------------ actions */
 
-    async boot() {
-      const heardBefore = libraryChangesHeard
-      try {
-        const [settings, snapshot, displays, program, timer, server, account] = await Promise.all([
-          api()['settings:get'](),
-          api()['library:snapshot'](),
-          api()['program:displays'](),
-          api()['program:state'](),
-          api()['timer:state'](),
-          api()['server:status'](),
-          api()['account:state']()
-        ])
-        const firstPlaylist = snapshot.playlists[0] ?? null
-        const firstItemId = firstPlaylist?.itemIds[0] ?? snapshot.items[0]?.id ?? null
-        set({
-          settings,
-          items: snapshot.items,
-          playlists: snapshot.playlists,
-          folders: snapshot.folders,
-          themes: snapshot.themes,
-          templates: snapshot.templates,
-          schedules: snapshot.schedules,
-          layouts: snapshot.layouts,
-          media: snapshot.media,
-          mediaFolders: snapshot.mediaFolders ?? [],
-          props: snapshot.props ?? [],
-          messages: snapshot.messages ?? [],
-          messageThemes: snapshot.messageThemes ?? [],
-          stageLayouts: snapshot.stageLayouts ?? [],
-          playlistFolders: snapshot.playlistFolders ?? [],
-          deleted: snapshot.deleted,
-          displays,
-          program,
-          timer,
-          server,
-          account,
-          schedule: snapshot.schedules[0] ?? null,
-          activePlaylistId: firstPlaylist?.id ?? null,
-          activeItemId: firstItemId,
-          translation: settings.bible.defaultTranslation,
-          thumbWidth: settings.ui.thumbWidth,
-          view: settings.ui.view,
-          bibleSearchLocal: settings.bible.searchMode === 'offline',
-          updateHistory: settings.bible.updateHistory,
-          bibleRef: settings.bible.lastChapter || 'Genesis 1',
-          transcription: { state: 'idle', mode: settings.transcription.mode, elapsed: 0, level: 0 },
-          ready: true
-        })
-        // A change heard while the snapshot was on its way may be newer than it.
-        if (libraryChangesHeard !== heardBefore) void get().refreshLibrary()
-        // The director holds songs by the switch as this window shows it, a reloaded window included.
-        void api()['director:autoLive'](get().autoLive).catch(() => undefined)
-        await get().loadChapter(get().bibleRef)
-        void api()['stream:state']()
-          .then((stream) => set({ stream }))
-          .catch(() => undefined)
-        void get().refreshProviders()
-        void adoptLegacyTimerOptions()
-      } catch (err) {
-        set({ bootError: err instanceof Error ? err.message : String(err), ready: true })
-      }
+    /** Reads everything the window is drawn from (`bootWindow`), one boot at a time. */
+    boot() {
+      if (!booting) booting = bootWindow(set, get).finally(() => (booting = null))
+      return booting
     },
 
     handleEvent(e) {
@@ -1067,7 +1584,14 @@ export const useStore = create<Store>()(
           break
         case 'transcription:line':
           set((st) => {
-            const idx = st.transcript.findIndex((l) => l.id === e.line.id)
+            // Looked for from the end: the line refined is almost always the last, and a sermon is thousands.
+            let idx = -1
+            for (let i = st.transcript.length - 1; i >= 0; i--) {
+              if (st.transcript[i]!.id === e.line.id) {
+                idx = i
+                break
+              }
+            }
             if (idx >= 0) {
               const next = st.transcript.slice()
               next[idx] = e.line
@@ -1092,43 +1616,23 @@ export const useStore = create<Store>()(
            * so nothing downstream treats it as new, and keeping whether the
            * operator had starred or seen it.
            */
-          set((st) => {
-            /*
-             * Anywhere in the recent window, not only at the top.
-             *
-             * Matching the newest card alone looked sufficient and was not:
-             * tier 2 runs asynchronously over a rolling window of lines, so
-             * something else lands between two readings of the same verse
-             * often enough. Then there were two Habakkuk 2:4 with one card
-             * between them, which is the same redundancy a row apart.
-             */
-            const was = st.detections.findIndex(
-              (d) => d.ref === e.detection.ref && e.detection.at - d.at < REPEAT_DETECTION_MS
-            )
-            if (was < 0) return { detections: [e.detection, ...st.detections].slice(0, 500) }
-            /*
-             * On the reference alone, not on which tier found it.
-             *
-             * One sentence can raise the same verse twice — "again in Habakkuk
-             * 2:4, the just shall live by his faith" is a reference tier 1
-             * parses and, in the same breath, wording tier 2 recognises. So a
-             * repeat keeps whichever reading is the stronger claim: a
-             * reference the preacher said outranks a resemblance the app
-             * noticed.
-             */
-            const before = st.detections[was]
-            const direct = before.kind === 'direct' ? before : e.detection
-            const merged: Detection = {
-              ...e.detection,
-              id: before.id,
-              kind: before.kind === 'direct' ? before.kind : e.detection.kind,
-              verses: direct.verses.length ? direct.verses : e.detection.verses,
-              starred: before.starred,
-              read: before.read,
-              confidence: Math.max(before.confidence, e.detection.confidence)
-            }
-            return { detections: [merged, ...st.detections.filter((_, i) => i !== was)] }
-          })
+          /*
+           * Anywhere in the recent window, not only at the top.
+           *
+           * Matching the newest card alone looked sufficient and was not:
+           * tier 2 runs asynchronously over a rolling window of lines, so
+           * something else lands between two readings of the same verse
+           * often enough. Then there were two Habakkuk 2:4 with one card
+           * between them, which is the same redundancy a row apart.
+           *
+           * And on the reference alone, not on which tier found it. One
+           * sentence can raise the same verse twice — "again in Habakkuk 2:4,
+           * the just shall live by his faith" is a reference tier 1 parses
+           * and, in the same breath, wording tier 2 recognises. So a repeat
+           * keeps whichever reading is the stronger claim: a reference the
+           * preacher said outranks a resemblance the app noticed.
+           */
+          set((st) => ({ detections: withDetection(st.detections, e.detection) }))
           /*
            * A new card is mirrored into the Chat tab's search history, on every
            * screen. This used to run in the Detected panel, so it only worked
@@ -1364,12 +1868,14 @@ export const useStore = create<Store>()(
         case 'displays:changed':
           set({ displays: e.displays })
           break
-        case 'settings:changed':
+        case 'settings:changed': {
           // A few settings are mirrored into the store so hot paths do not
           // reach through `settings` on every render. They have to be
           // re-derived here, or a change made anywhere but their own setter
           // (the Settings screen, an import, another window) leaves the UI
           // showing the old value.
+          const retranslated = get().settings !== null && e.settings.bible.defaultTranslation !== get().translation
+          heardLastChapter(e.settings.bible.lastChapter, get().settings?.bible.lastChapter)
           set({
             settings: shareSettings(get().settings, withPendingPanels(e.settings)),
             thumbWidth: e.settings.ui.thumbWidth,
@@ -1381,7 +1887,16 @@ export const useStore = create<Store>()(
             bibleSearchLocal: e.settings.bible.searchMode === 'offline',
             updateHistory: e.settings.bible.updateHistory
           })
+          /*
+           * The chapter browser follows it into the new translation. The
+           * header said the new one while the rows, and a click or an arrow
+           * press on them, stayed in the old: a version named from the pulpit
+           * put the next verse up in the one it had just left. The selector's
+           * own change set the translation first, so it is not read twice.
+           */
+          if (retranslated) void chapterInTranslation(get())
           break
+        }
         case 'ai:reach':
           set({ aiReach: e.reach })
           break
@@ -1392,8 +1907,8 @@ export const useStore = create<Store>()(
           }
           break
         case 'library:changed':
-          libraryChangesHeard += 1
-          void get().refreshLibrary(e.collections, e.itemIds)
+          if (!get().ready) hearEarly(e.collections, e.itemIds)
+          else void get().refreshLibrary(e.collections, e.itemIds)
           break
         case 'server:status':
           void get().refreshServer()
@@ -1447,7 +1962,13 @@ export const useStore = create<Store>()(
 
     async patchSettings(patch) {
       const settings = await api()['settings:patch'](patch)
-      set({ settings: shareSettings(get().settings, settings) })
+      /*
+       * Main announces the change before it answers, so it is usually in
+       * already; adopting the same settings again drew everything that reads
+       * them a second time.
+       */
+      const shared = shareSettings(get().settings, withPendingPanels(settings))
+      if (shared !== get().settings) set({ settings: shared })
     },
 
     savePanelSizes(groupId, sizes) {
@@ -1473,7 +1994,8 @@ export const useStore = create<Store>()(
     setVerseTab: (verseTab) => set({ verseTab }),
     setProgramWatching: (programWatching) => set({ programWatching }),
     setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
-    setActiveItem: (activeItemId) => set({ activeItemId, selectedSlideIndex: 0 }),
+    openTemplateEditor: (templateEditId) => set({ settingsPage: 'templates', settingsTab: null, screen: 'settings', templateEditId }),
+    setActiveItem: (activeItemId, entry = null) => set({ activeItemId, activeEntry: entry, cued: true, selectedSlideIndex: 0 }),
     /*
      * An item found by search was opened with its slides, and its row was
      * nowhere in the library: the list showed the open playlist or another
@@ -1483,23 +2005,35 @@ export const useStore = create<Store>()(
     revealItem: (id, slideIndex = 0) => {
       const st = get()
       const item = st.items.find((i) => i.id === id)
-      if (!item) return
+      if (!item) {
+        // Found by search while the songs were still on their way: opened once they are in.
+        const coming = itemsComing
+        if (coming) void coming.then(() => get().items.some((i) => i.id === id) && get().revealItem(id, slideIndex))
+        return
+      }
       const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
       const listed = st.libraryView.kind === 'playlist' ? !!playlist?.itemIds.includes(id) : st.libraryView.kind === 'folder' && st.libraryView.id === item.folderId
       set({
         screen: 'service',
         searchOpen: false,
         activeItemId: id,
+        activeEntry: null,
+        cued: true,
         selectedSlideIndex: Math.max(0, Math.min(item.slides.length - 1, slideIndex)),
         ...leftTabFrom('library'),
         ...(!listed && item.folderId ? { libraryView: { kind: 'folder', id: item.folderId } as const } : {})
       })
     },
     setActivePlaylist: (activePlaylistId) => {
-      const pl = get().playlists.find((p) => p.id === activePlaylistId)
+      const st = get()
+      const pl = st.playlists.find((p) => p.id === activePlaylistId)
+      // A heading at the top is nothing to open: the first song under it is.
+      const first = firstItemOf(pl, itemLookup(st.items))
       set({
         activePlaylistId,
-        activeItemId: pl?.itemIds[0] ?? null,
+        activeItemId: first?.id ?? null,
+        activeEntry: first?.at ?? null,
+        cued: true,
         selectedSlideIndex: 0,
         // Opening a playlist lists its running order in the Library tab.
         ...(pl ? { libraryView: { kind: 'playlist' } as const } : {})
@@ -1524,24 +2058,36 @@ export const useStore = create<Store>()(
     /* ------------------------------------------------------ library */
 
     async refreshLibrary(collections, itemIds) {
+      /*
+       * While the boot is reading the items, a refresh of them waits for it:
+       * none is held yet to keep, and it would read every song a second time.
+       */
+      if (itemsComing && (!collections || collections.includes('items'))) await itemsComing
       if (collections) {
         if (collections.length === 0) return
+        // The media alone, as every media change asks for it: one read for a burst of them.
+        if (collections !== MEDIA_READ && collections.length === 1 && collections[0] === 'media') {
+          return sharedMediaRead(() => get().refreshLibrary(MEDIA_READ))
+        }
         const got = await api()['library:parts'](collections, itemIds ?? null)
         const st = get()
-        const next: Partial<AppState> = {}
-        if (got.items) next.items = got.items
-        else if (got.itemOrder && got.changedItems) {
+        const next = adoptedLists(st, got)
+        if (got.items) {
+          const items = shareItems(st.items, got.items)
+          if (items !== st.items) next.items = items
+        } else if (got.itemOrder && got.changedItems) {
           /*
            * The library's order, with the items that changed replaced and the
            * rest kept as the objects already held — so the item open on the
            * deck, and everything drawn from it, stays as it is when another
-           * song is saved.
+           * song is saved. A changed item keeps the slides that did not change.
            */
           const changed = new Map(got.changedItems.map((item) => [item.id, item]))
           const held = new Map(st.items.map((item) => [item.id, item]))
           const items: ServiceItem[] = []
           for (const id of got.itemOrder) {
-            const item = changed.get(id) ?? held.get(id)
+            const theirs = changed.get(id)
+            const item = theirs ? shareItem(held.get(id), theirs) : held.get(id)
             // Out of step with the main process: fetch everything rather than guess.
             if (!item) return get().refreshLibrary()
             items.push(item)
@@ -1549,63 +2095,37 @@ export const useStore = create<Store>()(
           const same = items.length === st.items.length && items.every((item, i) => item === st.items[i])
           if (!same) next.items = items
         }
-        if (got.playlists) next.playlists = got.playlists
-        if (got.folders) next.folders = got.folders
-        if (got.themes) next.themes = got.themes
-        if (got.templates) next.templates = got.templates
-        if (got.layouts) next.layouts = got.layouts
-        if (got.media) next.media = got.media
-        if (got.mediaFolders) next.mediaFolders = got.mediaFolders
-        if (got.props) next.props = got.props
-        if (got.messages) next.messages = got.messages
-        if (got.messageThemes) next.messageThemes = got.messageThemes
-        if (got.stageLayouts) next.stageLayouts = got.stageLayouts
-        if (got.playlistFolders) next.playlistFolders = got.playlistFolders
-        if (got.deleted) next.deleted = got.deleted
-        if (got.schedules) {
-          next.schedules = got.schedules
-          // The loaded schedule follows its library copy, as on a full refresh below.
-          const loaded = st.schedule
-          next.schedule = loaded ? (got.schedules.find((x) => x.id === loaded.id) ?? loaded) : null
-        }
-        set(next)
+        if (Object.keys(next).length > 0) set(next)
         return
       }
       const snapshot = await api()['library:snapshot']()
-      const loaded = get().schedule
-      set({
-        items: snapshot.items,
-        playlists: snapshot.playlists,
-        folders: snapshot.folders,
-        themes: snapshot.themes,
-        templates: snapshot.templates,
-        schedules: snapshot.schedules,
-        layouts: snapshot.layouts,
-        media: snapshot.media,
+      const st = get()
+      const next = adoptedLists(st, {
+        ...snapshot,
         mediaFolders: snapshot.mediaFolders ?? [],
         props: snapshot.props ?? [],
         messages: snapshot.messages ?? [],
         messageThemes: snapshot.messageThemes ?? [],
         stageLayouts: snapshot.stageLayouts ?? [],
-        playlistFolders: snapshot.playlistFolders ?? [],
-        deleted: snapshot.deleted,
-        /*
-         * The loaded schedule follows its library copy: the timer writes an
-         * adjustment or a fired trigger back there, from whichever screen
-         * started the session, and the Timer screen has to show it — and
-         * must not save its older copy over it on the next edit.
-         */
-        schedule: loaded ? (snapshot.schedules.find((x) => x.id === loaded.id) ?? loaded) : null
+        playlistFolders: snapshot.playlistFolders ?? []
       })
+      const items = shareItems(st.items, snapshot.items)
+      if (items !== st.items) next.items = items
+      if (Object.keys(next).length > 0) set(next)
     },
 
     async saveItem(item) {
       const saved = await api()['library:saveItem'](item)
-      set((st) => ({
-        items: st.items.some((i) => i.id === saved.id)
-          ? st.items.map((i) => (i.id === saved.id ? saved : i))
-          : [...st.items, saved]
-      }))
+      set((st) => {
+        const at = st.items.findIndex((i) => i.id === saved.id)
+        if (at < 0) return { items: [...st.items, saved] }
+        // Main's copy, with what did not change kept as held: only the cards that changed draw again.
+        const kept = shareItem(st.items[at], saved)
+        if (kept === st.items[at]) return {}
+        const items = st.items.slice()
+        items[at] = kept
+        return { items }
+      })
     },
 
     async updateItem(id, mutate) {
@@ -1616,46 +2136,58 @@ export const useStore = create<Store>()(
       return api()['library:saveItem'](next)
     },
 
+    async updateItems(ids, mutate) {
+      const byId = new Map(get().items.map((i) => [i.id, i]))
+      const stamp = Date.now()
+      const next = new Map<Id, ServiceItem>()
+      for (const id of new Set(ids)) {
+        const item = byId.get(id)
+        if (!item) continue
+        const changed = mutate(item)
+        if (changed !== item) next.set(id, { ...changed, updatedAt: stamp })
+      }
+      if (next.size === 0) return []
+      set((st) => ({ items: st.items.map((i) => next.get(i.id) ?? i) }))
+      return api()['library:saveItems']([...next.values()])
+    },
+
+    /*
+     * Shown gone at once. Main announces what the delete changed — the items,
+     * the playlists that held it, Recovery — a moment later, and that brings
+     * the rest; reading the whole library again here sent every song across
+     * a second time and drew every row and card again.
+     */
     async deleteItem(id) {
+      const before = get()
       await api()['library:deleteItem'](id)
-      set((st) => {
-        const items = st.items.filter((i) => i.id !== id)
-        const playlists = st.playlists.map((p) => ({ ...p, itemIds: p.itemIds.filter((x) => x !== id) }))
-        return {
-          items,
-          playlists,
-          activeItemId: st.activeItemId === id ? items[0]?.id ?? null : st.activeItemId
-        }
-      })
-      void get().refreshLibrary()
+      set((st) => withoutItems(st, new Set([id]), before))
     },
 
     async deleteItems(ids) {
-      const gone = new Set<Id>()
-      try {
-        // One after another: each is its own entry in Recovery, and the library writes them in turn.
-        for (const id of ids) {
-          await api()['library:deleteItem'](id)
-          gone.add(id)
-        }
-      } finally {
-        set((st) => {
-          const items = st.items.filter((i) => !gone.has(i.id))
-          const playlists = st.playlists.map((p) => (p.itemIds.some((x) => gone.has(x)) ? { ...p, itemIds: p.itemIds.filter((x) => !gone.has(x)) } : p))
-          return { items, playlists, activeItemId: st.activeItemId && gone.has(st.activeItemId) ? items[0]?.id ?? null : st.activeItemId }
-        })
-        void get().refreshLibrary()
-      }
+      /*
+       * Sent together rather than each after the last came back: main takes
+       * them in the order sent, each its own entry in Recovery as before, and
+       * hundreds picked at once are one wait rather than one per row.
+       */
+      const before = get()
+      const sent = await Promise.allSettled(ids.map((id) => api()['library:deleteItem'](id)))
+      const gone = new Set(ids.filter((_, i) => sent[i]!.status === 'fulfilled'))
+      if (gone.size > 0) set((st) => withoutItems(st, gone, before))
+      const failed = sent.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (failed) throw failed.reason
     },
 
     async duplicateItem(id) {
       const copy = await api()['library:duplicateItem'](id)
-      set((st) => ({ items: [...st.items, copy] }))
-      const pid = get().activePlaylistId
+      // Main's announcement of the copy may have brought it in already.
+      set((st) => (st.items.some((i) => i.id === copy.id) ? {} : { items: [...st.items, copy] }))
+      const st = get()
+      const pid = st.activePlaylistId
       if (pid) {
-        const pl = get().playlists.find((p) => p.id === pid)
+        const pl = st.playlists.find((p) => p.id === pid)
         if (pl) {
-          const at = pl.itemIds.indexOf(id)
+          // After the copy the operator is on, for an item the running order holds twice.
+          const at = entryAt(pl, id, id === st.activeItemId ? st.activeEntry : null)
           const itemIds = pl.itemIds.slice()
           itemIds.splice(at < 0 ? itemIds.length : at + 1, 0, copy.id)
           await get().savePlaylist({ ...pl, itemIds })
@@ -1816,7 +2348,8 @@ export const useStore = create<Store>()(
 
     async deletePlaylistFolder(id) {
       await api()['library:deletePlaylistFolder'](id)
-      await get().refreshLibrary()
+      // What it held went with it: the folders, their playlists, and Recovery's list.
+      await get().refreshLibrary(['playlistFolders', 'playlists', 'trash'])
     },
 
     /*
@@ -2013,12 +2546,20 @@ export const useStore = create<Store>()(
       set({ liveKey: key ?? null })
     },
 
-    async goLiveSlide(itemId, index) {
+    async goLiveSlide(itemId, index, entry) {
+      // Asked for while the songs were still on their way (search, the assistant): put up once they are in.
+      if (itemsComing && !get().items.some((i) => i.id === itemId)) await itemsComing
       const item = get().items.find((i) => i.id === itemId)
       const slide = item?.slides[index]
       if (!item || !slide) return
       await get().goLive({ type: 'slide', itemId, slideIndex: index, slide }, `${itemId}:${index}`)
-      set({ activeItemId: itemId, selectedSlideIndex: index })
+      set((st) => ({
+        activeItemId: itemId,
+        // The row stays the one it was for the open item; another item's is known only when given.
+        activeEntry: entry !== undefined ? entry : st.activeItemId === itemId ? st.activeEntry : null,
+        cued: false,
+        selectedSlideIndex: index
+      }))
     },
 
     async clearLive() {
@@ -2070,9 +2611,13 @@ export const useStore = create<Store>()(
      * a slide they had already left. The live program content is the truth.
      */
     liveSlideAt() {
-      const { program, liveKey, activeItemId, selectedSlideIndex } = get()
+      const { program, liveKey, activeItemId, selectedSlideIndex, items } = get()
       const content = program.content
-      if (content?.type === 'slide') return { itemId: content.itemId, index: content.slideIndex }
+      if (content?.type === 'slide') {
+        // By the slide's id: a step from the remote or the voice is a place in the song's arrangement.
+        const slides = items.find((i) => i.id === content.itemId)?.slides
+        return { itemId: content.itemId, index: slideIndexIn(content, slides) ?? content.slideIndex }
+      }
       if (liveKey) {
         const [itemId, index] = liveKey.split(':')
         return { itemId, index: Number(index) }
@@ -2081,27 +2626,29 @@ export const useStore = create<Store>()(
     },
 
     async nextSlide() {
-      const { itemId, index: cur } = get().liveSlideAt()
-      const item = get().items.find((i) => i.id === itemId)
+      const st = get()
+      // An item just opened, with nothing up: its selected slide is the first to show.
+      const cued = cuedSlide(st)
+      if (cued) return get().goLiveSlide(cued.itemId, cued.index)
+      const { itemId, index: cur } = st.liveSlideAt()
+      const item = st.items.find((i) => i.id === itemId)
       if (!item) return
       if (cur + 1 < item.slides.length) return get().goLiveSlide(item.id, cur + 1)
       // Roll onto the next item in the playlist.
-      const pl = get().playlists.find((p) => p.id === get().activePlaylistId)
-      if (!pl) return
-      const next = pl.itemIds[pl.itemIds.indexOf(item.id) + 1]
-      if (next) await get().goLiveSlide(next, 0)
+      const next = besideInPlaylist(st, item.id, 1)
+      if (next) await get().goLiveSlide(next.item.id, 0, next.at)
     },
 
     async prevSlide() {
-      const { itemId, index: cur } = get().liveSlideAt()
-      const item = get().items.find((i) => i.id === itemId)
+      const st = get()
+      // Nothing of the item just opened has been up, so there is nothing to go back to.
+      if (cuedSlide(st)) return
+      const { itemId, index: cur } = st.liveSlideAt()
+      const item = st.items.find((i) => i.id === itemId)
       if (!item) return
       if (cur - 1 >= 0) return get().goLiveSlide(item.id, cur - 1)
-      const pl = get().playlists.find((p) => p.id === get().activePlaylistId)
-      if (!pl) return
-      const prev = pl.itemIds[pl.itemIds.indexOf(item.id) - 1]
-      const prevItem = get().items.find((i) => i.id === prev)
-      if (prevItem) await get().goLiveSlide(prevItem.id, Math.max(0, prevItem.slides.length - 1))
+      const prev = besideInPlaylist(st, item.id, -1)
+      if (prev) await get().goLiveSlide(prev.item.id, prev.item.slides.length - 1, prev.at)
     },
 
     /*
@@ -2191,6 +2738,7 @@ export const useStore = create<Store>()(
      */
     setAutoLive: (autoLive) => {
       set({ autoLive })
+      keepAutoLive(autoLive)
       void api()['director:autoLive'](autoLive).catch(() => undefined)
     },
     starDetection: (id) =>
@@ -2205,14 +2753,14 @@ export const useStore = create<Store>()(
     async setTranslation(t) {
       set({ translation: t })
       await get().patchSettings({ bible: { defaultTranslation: t } })
-      await get().loadChapter(get().bibleRef)
+      await chapterInTranslation(get())
     },
 
     async runSearch(query, force) {
       const q = query.trim()
       if (!q) return
       const id = newId()
-      set((st) => ({ chatEntries: [...st.chatEntries, { id, query: q, results: [], at: Date.now(), loading: true }] }))
+      set((st) => ({ chatEntries: keptHistory(st, { id, query: q, results: [], at: Date.now(), loading: true }) }))
       try {
         const local = force ? force === 'offline' : get().bibleSearchLocal
         const results = await api()['bible:search']({
@@ -2234,26 +2782,37 @@ export const useStore = create<Store>()(
       }
     },
 
-    async loadChapter(ref) {
+    async loadChapter(ref, opts) {
+      const load = ++chapterLoads
+      chapterWanted = { ref, opts }
       try {
         const refs = await api()['bible:parseRef'](ref)
         const parsed = refs[0]
         if (!parsed) return
         const verses = await api()['bible:chapter'](get().translation, parsed.book, parsed.chapter)
-        set({
-          chapterVerses: verses,
-          bibleRef: ref,
-          currentVerseIndex: parsed.verse ? Math.max(0, parsed.verse - 1) : 0
-        })
+        // A later chapter was asked for while this one was read: that one is shown.
+        if (load !== chapterLoads) return
+        /*
+         * The verse kept, else the one the reference names, found by its
+         * number rather than its place: a translation that leaves verses out
+         * put the cursor past the one asked for. Where it leaves out that one
+         * too, the next.
+         */
+        const wanted = opts?.keepVerse ?? parsed.verse
+        const at = wanted ? verses.findIndex((v) => v.verse >= wanted) : 0
+        const currentVerseIndex = at >= 0 ? at : Math.max(0, verses.length - 1)
+        set({ chapterVerses: verses, bibleRef: ref, currentVerseIndex })
         /*
          * Where the operator got to is worth keeping. The browser reopens
          * here next launch rather than on a chapter chosen at build time.
+         * Written once it settles (keepLastChapter), not for every chapter
+         * passed on the way.
          */
-        if (ref !== get().settings?.bible.lastChapter) {
-          void get().patchSettings({ bible: { lastChapter: ref } })
-        }
+        if (ref !== get().settings?.bible.lastChapter || lastChapterPending !== null) keepLastChapter(ref)
       } catch {
         /* leave the previous chapter in place on a bad reference */
+      } finally {
+        if (load === chapterLoads) chapterWanted = null
       }
     },
 
@@ -2283,7 +2842,7 @@ export const useStore = create<Store>()(
         const last = st.chatEntries[st.chatEntries.length - 1]
         if (last && last.query === query && !last.loading) return st
         const results = verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
-        return { chatEntries: [...st.chatEntries, { id: newId(), query, results, at: Date.now() }] }
+        return { chatEntries: keptHistory(st, { id: newId(), query, results, at: Date.now() }) }
       })
     },
 
@@ -2310,7 +2869,7 @@ export const useStore = create<Store>()(
     closeOverlays: (keepUnsaved) =>
       set((st) => ({
         searchOpen: false,
-        layoutOpen: false,
+        layoutOpen: keepUnsaved === true && st.layoutOpen && st.unsavedWork.includes('layout-editor'),
         mediaModal: null,
         translationsModal: false,
         quickImportOpen: false,
@@ -2322,9 +2881,10 @@ export const useStore = create<Store>()(
         shortcutsOpen: false,
         updateOpen: false,
         /*
-         * With `keepUnsaved` the slide editor holding edits not yet saved stays:
-         * Escape on the palette above it, or the assistant closing windows, took
-         * its drafts with it. It leaves by its own question ("Discard unsaved changes?").
+         * With `keepUnsaved` the slide editor or theme editor holding edits not
+         * yet saved stays: Escape on the palette above it, or the assistant
+         * closing windows, took its drafts with it. It leaves by its own
+         * question ("Discard unsaved changes?").
          */
         ...(keepUnsaved === true && st.editorOpen && st.unsavedWork.includes('slide-editor')
           ? {}
@@ -2367,6 +2927,8 @@ export const useStore = create<Store>()(
             const pl = st.playlists.find((p) => p.id === st.activePlaylistId)
             return pl ? { id: pl.id, name: pl.name } : null
           })(),
+          // Which copy of the open item, in a running order holding it twice; for the actions, not the model.
+          openEntry: st.activeEntry,
           translation: st.translation,
           timerSchedule: st.schedule ? { id: st.schedule.id, name: st.schedule.name } : null,
           ...assistantWindowFacts(st),
@@ -2487,6 +3049,32 @@ export const useStore = create<Store>()(
     }
   }))
 )
+
+declare global {
+  interface Window {
+    /**
+     * The phone remote's and the API's Next and Previous at the end of an
+     * item (main's server, rollOnDesk): on into the item beside it in the open
+     * playlist, as Next and Previous here do. False when there is none.
+     */
+    __remoteRoll?: (itemId: Id, delta: 1 | -1) => Promise<unknown>
+  }
+}
+
+// The thumbnails the media list already has are what still slides draw from, with no request for them.
+useStore.subscribe((st) => st.media, (media) => primePosters(media))
+
+/** What `window.__remoteRoll` does: whether anything went up. */
+export const remoteRoll = async (itemId: Id, delta: 1 | -1): Promise<boolean> => {
+  if (itemsComing) await itemsComing
+  const st = useStore.getState()
+  const next = besideInPlaylist(st, itemId, delta)
+  if (!next) return false
+  await st.goLiveSlide(next.item.id, delta > 0 ? 0 : next.item.slides.length - 1, next.at)
+  return true
+}
+
+if (typeof window !== 'undefined') window.__remoteRoll = remoteRoll
 
 /** Set by Stop: the window runs no more of the assistant's calls and asks it nothing more. */
 let assistantStopped = false

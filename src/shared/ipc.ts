@@ -64,6 +64,19 @@ export interface SaveDialogResult {
   path: string | null
 }
 
+/** See `app:resume`. */
+export interface WindowResume {
+  /**
+   * The operator window has started before in this run of the app. Its
+   * switches are then the main process's to give back, not a fresh window's.
+   */
+  again: boolean
+  /** The transcript being heard, with the cards and notes it raised; null when none is open. */
+  session: TranscriptSession | null
+  /** The requests heard from the room in it, newest first. */
+  requests: import('./types').HeardRequest[]
+}
+
 export interface ImportResult {
   ok: boolean
   kind?: AutoSermonDocKind
@@ -74,6 +87,8 @@ export interface ImportResult {
 
 export interface ServerStatus {
   running: boolean
+  /** While stopped: why the last start failed, as the operator was told; absent otherwise. */
+  startError?: string
   port: number
   url: string | null
   displayUrl: string | null
@@ -359,6 +374,11 @@ export interface ApiSchema {
   'editor:dropDraft': (key: string) => Promise<void>
   /** The drafts kept, newest first. */
   'editor:drafts': () => Promise<EditorDraftRecord[]>
+  /**
+   * What the operator window takes up when its page loads: the service as the
+   * main process holds it, for a window loaded again after a crash or Reload.
+   */
+  'app:resume': () => Promise<WindowResume>
   'app:relaunch': () => Promise<void>
   'app:openExternal': (url: string) => Promise<void>
   'app:showItemInFolder': (path: string) => Promise<void>
@@ -437,9 +457,15 @@ export interface ApiSchema {
   'library:snapshot': () => Promise<LibrarySnapshot>
   /** The named collections; for items, only `itemIds` and the order when they are given. */
   'library:parts': (collections: LibraryCollection[], itemIds?: Id[] | null) => Promise<LibraryParts>
-  /** Layouts, themes, stage layouts and item names: what an output window needs. */
-  'library:looks': () => Promise<LibraryLooks>
+  /**
+   * Layouts, themes, stage layouts and item names: what an output window needs.
+   * `names` false sends no item names (an audience window shows none); a list
+   * sends only those items' names. Left out, every item's name comes.
+   */
+  'library:looks': (opts?: { names?: boolean | Id[] }) => Promise<LibraryLooks>
   'library:saveItem': (item: ServiceItem) => Promise<ServiceItem>
+  /** Several items in one save and one announcement; resolves with them as stored, in the order sent. */
+  'library:saveItems': (items: ServiceItem[]) => Promise<ServiceItem[]>
   'library:deleteItem': (id: Id) => Promise<void>
   'library:restoreItem': (id: Id) => Promise<void>
   'library:purgeDeleted': (id?: Id) => Promise<void>
@@ -499,7 +525,13 @@ export interface ApiSchema {
     paths?: string[],
     options?: { linesPerSlide?: number }
   ) => Promise<{ ok: boolean; created: ImportResult['created']; warnings: string[] }>
-  'doc:import': (paths?: string[]) => Promise<ImportResult>
+  /**
+   * `into` files the items the import makes: in that folder, and as that kind
+   * when it is a song or a presentation (a song taking the song colour where
+   * it had the presentation one; other kinds are ignored). Left out, or a
+   * field of it, main files them by kind as before.
+   */
+  'doc:import': (paths?: string[], into?: { folderId?: Id; kind?: import('./types').ItemKind }) => Promise<ImportResult>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
   /**
    * `draft` is a template as the editor has it, unsaved, used in place of the
@@ -983,7 +1015,7 @@ export const IPC_EVENT = 'autosermon:event'
 
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
-  'app:info', 'app:quit', 'app:setUnsaved', 'editor:keepDraft', 'editor:dropDraft', 'editor:drafts', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
+  'app:info', 'app:quit', 'app:setUnsaved', 'editor:keepDraft', 'editor:dropDraft', 'editor:drafts', 'app:resume', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',
@@ -994,7 +1026,7 @@ export const API_KEYS: ApiKey[] = [
   'settings:get', 'settings:patch', 'settings:reset', 'settings:setSecret', 'settings:clearSecret',
   'settings:export', 'settings:import',
   'service:import',
-  'library:snapshot', 'library:parts', 'library:looks', 'library:saveItem', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
+  'library:snapshot', 'library:parts', 'library:looks', 'library:saveItem', 'library:saveItems', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
   'library:duplicateItem', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
   'library:deleteFolder', 'library:savePlaylistFolder', 'library:deletePlaylistFolder', 'library:arrangePlaylists', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',

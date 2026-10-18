@@ -7,7 +7,7 @@
  * once was never asked for again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { assetsChanged, reloadAssets, resetAssetCache, resolveAsset, onAssetsChanged } from '../../src/renderer/src/lib/assets'
+import { assetsChanged, changeTouchesAssets, reloadAssets, resetAssetCache, resolveAsset, onAssetsChanged } from '../../src/renderer/src/lib/assets'
 
 let urls: Record<string, string>
 let urlsCalls: number
@@ -82,5 +82,19 @@ describe('the media URL cache', () => {
     expect(resolveAsset('x')).toBeUndefined()
     await flush()
     expect(resolveAsset('x')).toBe('asset://media/x.jpg')
+  })
+})
+
+describe('which library changes fetch the URL map again', () => {
+  it('only a media change, a change that names nothing, or items in bulk', () => {
+    expect(changeTouchesAssets(['media'])).toBe(true)
+    expect(changeTouchesAssets(undefined)).toBe(true)
+    // An import or a restore: items without their ids, which can bring their slides' pictures.
+    expect(changeTouchesAssets(['items', 'folders'], null)).toBe(true)
+    // A song saved, a playlist edited, a schedule written, a translation installed.
+    expect(changeTouchesAssets(['items', 'playlists', 'trash'], ['a'])).toBe(false)
+    expect(changeTouchesAssets(['playlists'])).toBe(false)
+    expect(changeTouchesAssets(['schedules'])).toBe(false)
+    expect(changeTouchesAssets([])).toBe(false)
   })
 })

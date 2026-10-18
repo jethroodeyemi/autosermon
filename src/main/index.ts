@@ -2,12 +2,15 @@
  * AutoSermon main-process entry point.
  *
  * Boot order matters: paths, then logging, then settings (every service reads
- * `ctx.settings()` during `register`), then the service modules in dependency
- * order, then the IPC router, the window and the menu. Nothing is registered
- * lazily — by the time the renderer's first invoke lands, every key is live.
+ * `ctx.settings()` during `register`), then the window, then the service
+ * modules in dependency order, then the IPC router and the menu. The window
+ * opens before the services so its page loads while they do; whatever it asks
+ * for before they are all in waits for them (holdInvokes), so no request ever
+ * meets a key that is not live yet.
  */
-import { app, dialog } from 'electron'
+import { app, dialog, ipcMain } from 'electron'
 import { optimizer } from '@electron-toolkit/utils'
+import { IPC_INVOKE, type ApiKey } from '../shared/ipc'
 import type { ServiceContext, ServiceModule } from './context'
 import { createContext, installRouter, invokeHandler, missingKeys, scopeContext } from './ipc'
 import { flushLog, flushLogSync, initLog, log } from './log'
@@ -48,6 +51,12 @@ import { appVersion } from './version'
 const APP_USER_MODEL_ID = 'com.autosermon.app'
 /** A hung service must never keep the app on screen after a quit request. */
 const DISPOSE_TIMEOUT_MS = 4000
+/**
+ * How long one service's ready() holds back the next. A slow one — a network
+ * probe, a locked keychain — kept the phone remote and the web display from
+ * starting until it was done; past this it finishes on its own.
+ */
+const READY_HOLD_MS = 500
 
 /** Registration order is dependency order: later modules may use earlier ones. */
 const MODULES: ServiceModule[] = [
@@ -77,6 +86,32 @@ const MODULES: ServiceModule[] = [
 let ctx: ServiceContext | null = null
 let shuttingDown = false
 let shutdownComplete = false
+
+/** Settles once every service has registered, or failed to. */
+let servicesRegistered: () => void = () => undefined
+const servicesIn = new Promise<void>((resolve) => {
+  servicesRegistered = resolve
+})
+/** Registration has begun: a quit from now on waits for it, so nothing is disposed half-made. */
+let registering = false
+
+/**
+ * Answers the window's requests that come before the services are all in,
+ * once they are, as the router answers them. A Mac can open the window from
+ * `activate` before start() has got that far, so this is in place from the
+ * first moment; the router takes over once registration ends.
+ */
+function holdInvokes(): void {
+  ipcMain.handle(IPC_INVOKE, async (_event, key: ApiKey, ...args: unknown[]): Promise<unknown> => {
+    await servicesIn
+    try {
+      return await invokeHandler(key, ...args)
+    } catch (err) {
+      log.error(`ipc: "${String(key)}" failed`, err)
+      throw err instanceof Error ? err : new Error(String(err))
+    }
+  })
+}
 
 function describe(err: unknown): string {
   return err instanceof Error ? (err.stack ?? err.message) : String(err)
@@ -110,6 +145,8 @@ let pendingOpenPath: string | null = null
 async function openDocument(path: string): Promise<void> {
   const kind = kindForFile(path)
   if (!kind) return
+  // Named while the services were still registering: the importer may not be in yet.
+  await servicesIn
   try {
     if (kind === 'backup') await invokeHandler('doc:restore', path)
     else await invokeHandler('doc:import', [path])
@@ -157,6 +194,15 @@ async function start(): Promise<void> {
   })
   initWindows({ paths, emit: (event) => context.emit(event) })
 
+  /*
+   * The window first. It used to open only once every service had loaded —
+   * the library, the media index, the Bibles, the keychain — and the page's
+   * own start (its process, its scripts, its fonts) could not begin until
+   * then. What it asks for meanwhile waits for the services (holdInvokes).
+   */
+  createMainWindow(context.settings().ui.theme)
+
+  registering = true
   for (const service of MODULES) {
     try {
       await service.register(scopeContext(context, service.name))
@@ -166,24 +212,37 @@ async function start(): Promise<void> {
     }
   }
 
+  // The router in place of the hold, with nothing in between; the requests held are answered after.
+  ipcMain.removeHandler(IPC_INVOKE)
   installRouter()
+  servicesRegistered()
+  log.info('services registered')
+  // Closed while they registered: the app is on its way out, and nothing more is started.
+  if (shuttingDown) return
 
   const missing = missingKeys()
   if (missing.length > 0) {
     log.warn(`ipc: ${missing.length} API key(s) have no handler — ${missing.join(', ')}`)
   }
 
-  createMainWindow(context.settings().ui.theme)
   buildMenu(context)
 
+  /*
+   * In order, each started once the one before is done or has had
+   * READY_HOLD_MS: a later one may read what an earlier one set up (the
+   * director reads the schedule the timer loaded), and none of them is held
+   * up for long by one waiting on the network.
+   */
+  const readying: Array<Promise<void>> = []
   for (const service of MODULES) {
     if (!service.ready) continue
-    try {
-      await service.ready()
-    } catch (err) {
+    const ready = (async () => service.ready?.())().catch((err: unknown) => {
       log.error(`service "${service.name}" ready() failed: ${describe(err)}`)
-    }
+    })
+    readying.push(ready)
+    await Promise.race([ready, new Promise<void>((resolve) => setTimeout(resolve, READY_HOLD_MS))])
   }
+  await Promise.all(readying)
 
   log.info(`startup complete — ${MODULES.length} services, ${missing.length} unimplemented key(s)`)
 
@@ -220,7 +279,9 @@ function onBeforeQuit(event: Electron.Event): void {
   event.preventDefault()
   if (shuttingDown) return
   shuttingDown = true
-  void shutdown()
+  // The window can be closed while the services are still registering: they are let finish first.
+  void (registering ? servicesIn : Promise.resolve())
+    .then(shutdown)
     .catch((err) => log.error(`shutdown failed: ${describe(err)}`))
     .finally(() => {
       shutdownComplete = true
@@ -263,6 +324,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   installCrashHandlers()
+  holdInvokes()
 
   app.on('second-instance', (_event, argv) => {
     const win = getMainWindow()

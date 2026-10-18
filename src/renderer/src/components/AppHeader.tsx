@@ -3,6 +3,7 @@
  * output on/off control, upgrade and the account menu.
  */
 import React from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { AutoService } from '@/components/AutoService'
 import { UpdateButton } from '@/components/UpdateButton'
 import { ThemesButton } from '@/components/ThemesButton'
@@ -10,7 +11,8 @@ import { LogoMark } from '@/components/LogoMark'
 import { useStore, type Screen } from '@/store'
 import { Button, Kbd, SearchIcon, useMenu, useToast } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
-import { isMac, keyLabel } from '@/lib/chord'
+import { isMac } from '@/lib/chord'
+import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'verses', label: 'Bible', tip: 'Scripture search and detected verses' },
@@ -18,21 +20,49 @@ const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'timer', label: 'Timer', tip: 'Countdown and schedule' },
   { id: 'recorder', label: 'Recorder', tip: 'Video and audio recording' },
   { id: 'stream', label: 'Stream', tip: 'Live stream and switcher' },
-  { id: 'assistant', label: 'Assistant', tip: 'AI assistant (Shift+A)' }
+  { id: 'assistant', label: 'Assistant', tip: 'AI assistant' }
 ]
 
+/*
+ * The header's own controls read the store for themselves and take nothing
+ * from it, so the header drawing again is no reason for them to.
+ */
+const Auto = React.memo(AutoService)
+const Update = React.memo(UpdateButton)
+const Themes = React.memo(ThemesButton)
+
+/** A tip with its shortcut after it, where the shortcut is on. */
+const withKey = (tip: string, key: string | null): string => (key ? `${tip} (${key})` : tip)
+
+/*
+ * What the header draws from, and no more. It took the whole program, the
+ * settings and the account, so every slide click, every settings write and
+ * every credit counted drew the header and everything in it again.
+ */
 export const AppHeader: React.FC = () => {
   const screen = useStore((s) => s.screen)
   const setScreen = useStore((s) => s.setScreen)
   const assistantOpen = useStore((s) => s.assistantOpen)
   const setOverlay = useStore((s) => s.setOverlay)
   const setSettingsPage = useStore((s) => s.setSettingsPage)
-  const program = useStore((s) => s.program)
+  const live = useStore((s) => s.program.live)
+  const blackout = useStore((s) => s.program.blackout)
+  // Screens cut by a blackout of their own, by name; the program's own blackout cuts every lit one.
+  const cutScreens = useStore(useShallow((s) => s.program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)))
   const setAudience = useStore((s) => s.setAudience)
-  const settings = useStore((s) => s.settings)
+  // Kept as the same object while no feature is switched (shareSettings).
+  const features = useStore((s) => s.settings?.features)
+  const theme = useStore((s) => s.settings?.ui.theme)
   const patchSettings = useStore((s) => s.patchSettings)
-  const account = useStore((s) => s.account)
-  const plan = effectivePlan(account)
+  const email = useStore((s) => s.account.email)
+  const signedIn = useStore((s) => s.account.signedIn)
+  // The plan's id and name rather than the plan: a tier from the live table
+  // arrives as a new object with every account change, every credit included.
+  const planId = useStore((s) => effectivePlan(s.account).id)
+  const planName = useStore((s) => effectivePlan(s.account).name)
+  const searchKey = useHotkeyLabel('slideSearch')
+  const settingsKey = useHotkeyLabel('openSettings')
+  const assistantKey = useHotkeyLabel('openAssistant')
   const { menu, openUnder } = useMenu()
   const { push } = useToast()
 
@@ -46,7 +76,6 @@ export const AppHeader: React.FC = () => {
     }
   }
 
-  const features = settings?.features
   const nav = NAV.filter((n) => {
     if (n.id === 'service') return features?.slides !== false
     if (n.id === 'verses') return features?.bible !== false
@@ -56,12 +85,11 @@ export const AppHeader: React.FC = () => {
     return true
   })
 
-  const live = program.live
   // Screens cut by a blackout: every lit one for the program's own, else those cut alone.
-  const blackedOut = program.blackout
-    ? ['all']
-    : program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)
+  const blackedOut = blackout ? ['all'] : cutScreens
   const endBlackout = async (): Promise<void> => {
+    // The program as it is at the click, which the header does not otherwise follow.
+    const program = useStore.getState().program
     try {
       if (program.blackout) await window.autosermon['program:blackout'](false)
     } catch (err) {
@@ -78,7 +106,7 @@ export const AppHeader: React.FC = () => {
     const failed = results.filter((r) => r.status === 'rejected').length
     if (failed > 0) push('error', `Could not end the blackout on ${failed} screen${failed === 1 ? '' : 's'}.`)
   }
-  const accountLabel = account.email?.[0]?.toUpperCase() ?? '?'
+  const accountLabel = email?.[0]?.toUpperCase() ?? '?'
 
   return (
     <header
@@ -125,7 +153,7 @@ export const AppHeader: React.FC = () => {
             <button
               key={n.id}
               type="button"
-              title={n.tip}
+              title={n.id === 'assistant' ? withKey(n.tip, assistantKey) : n.tip}
               onClick={() => (n.id === 'assistant' ? setOverlay({ assistantOpen: !assistantOpen }) : setScreen(n.id as Screen))}
               style={{
                 position: 'relative',
@@ -164,19 +192,19 @@ export const AppHeader: React.FC = () => {
         Next to the nav, because handing the service over is the one thing an
         operator does that is about the whole service rather than a screen.
       */}
-      <AutoService />
+      <Auto />
 
       <div className="spacer" />
 
-      <UpdateButton />
+      <Update />
 
-      <ThemesButton />
+      <Themes />
 
       <button
         type="button"
         className="no-drag"
         data-tour="search"
-        title={`Search library (${keyLabel('Mod+K')})`}
+        title={withKey('Search library', searchKey)}
         onClick={() => setOverlay({ searchOpen: true })}
         style={{
           height: 32,
@@ -197,7 +225,7 @@ export const AppHeader: React.FC = () => {
         <span className="truncate" style={{ flex: 1, textAlign: 'left' }}>
           Search songs, verses, slides…
         </span>
-        <Kbd>{keyLabel('Mod+K')}</Kbd>
+        {searchKey && <Kbd>{searchKey}</Kbd>}
       </button>
 
       {/*
@@ -227,7 +255,7 @@ export const AppHeader: React.FC = () => {
             cursor: 'pointer'
           }}
         >
-          {program.blackout ? 'Blacked out' : `${blackedOut.join(', ')} blacked out`}
+          {blackout ? 'Blacked out' : `${blackedOut.join(', ')} blacked out`}
         </button>
       )}
 
@@ -259,7 +287,7 @@ export const AppHeader: React.FC = () => {
         {live ? 'Output on' : 'Output off'}
       </button>
 
-      {plan.id === 'free' && (
+      {planId === 'free' && (
         <Button
           className="no-drag"
           data-tour="upgrade"
@@ -278,12 +306,12 @@ export const AppHeader: React.FC = () => {
         title="Account & settings"
         onClick={(e) =>
           openUnder(e, [
-            { label: account.email ?? 'Not signed in', header: true, plain: true },
-            { label: `${plan.name} plan`, header: true },
-            account.signedIn
+            { label: email ?? 'Not signed in', header: true, plain: true },
+            { label: `${planName} plan`, header: true },
+            signedIn
               ? { label: 'Sign out', onSelect: () => void signOut() }
               : { label: 'Sign in', onSelect: () => setSettingsPage('account') },
-            { label: 'Settings', right: keyLabel('Mod+,'), onSelect: () => setSettingsPage('account') },
+            { label: 'Settings', right: settingsKey ?? undefined, onSelect: () => setSettingsPage('account') },
             { label: 'Permissions', onSelect: () => setSettingsPage('permissions') },
             { sep: true },
             { label: 'Keyboard shortcuts', right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },
@@ -292,9 +320,9 @@ export const AppHeader: React.FC = () => {
             { label: 'Report issue', onSelect: () => void window.autosermon['app:openExternal']('https://autosermon.app/contact') },
             { sep: true },
             {
-              label: settings?.ui.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
+              label: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
               onSelect: () =>
-                void patchSettings({ ui: { theme: settings?.ui.theme === 'dark' ? 'light' : 'dark' } }).catch(
+                void patchSettings({ ui: { theme: theme === 'dark' ? 'light' : 'dark' } }).catch(
                   (err) => push('error', err instanceof Error ? err.message : 'Could not change the theme.')
                 )
             }

@@ -27,9 +27,10 @@ const containsRun = (outer: string[], inner: string[]): boolean => {
 }
 
 /** How well a song's name fits the title that was heard; 0 is not at all. */
-export const titleScore = (title: string, name: string): number => {
-  const heard = words(title)
-  const named = words(name)
+export const titleScore = (title: string, name: string): number => wordsScore(words(title), words(name))
+
+/** titleScore over names already split into words. */
+const wordsScore = (heard: string[], named: string[]): number => {
   if (heard.length === 0 || named.length === 0) return 0
   if (heard.join(' ') === named.join(' ')) return 3
   // "way maker" heard, "Way Maker (Live)" in the library, or the reverse —
@@ -43,12 +44,27 @@ export const titleScore = (title: string, name: string): number => {
   return jaccard >= 0.6 ? jaccard : 0
 }
 
+/**
+ * The library's songs with their names split into words, once for each
+ * library the store holds: every offer split every name of thousands again.
+ */
+const songWords = new WeakMap<readonly ServiceItem[], Array<{ item: ServiceItem; named: string[] }>>()
+
+const songsOf = (items: readonly ServiceItem[]): Array<{ item: ServiceItem; named: string[] }> => {
+  let songs = songWords.get(items)
+  if (!songs) {
+    songs = items.flatMap((item) => (item.kind === 'song' ? [{ item, named: words(item.name) }] : []))
+    songWords.set(items, songs)
+  }
+  return songs
+}
+
 /** The best-fitting song, or null when nothing in the library fits. */
 export const songForRequest = (title: string, items: readonly ServiceItem[]): ServiceItem | null => {
+  const heard = words(title)
   let best: { item: ServiceItem; score: number } | null = null
-  for (const item of items) {
-    if (item.kind !== 'song') continue
-    const score = titleScore(title, item.name)
+  for (const { item, named } of songsOf(items)) {
+    const score = wordsScore(heard, named)
     if (score <= 0) continue
     if (!best || score > best.score || (score === best.score && item.name.length < best.item.name.length)) {
       best = { item, score }

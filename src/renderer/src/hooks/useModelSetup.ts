@@ -8,11 +8,13 @@
  * all, if it has already failed — so whatever shows it asks main once.
  */
 import { useCallback, useEffect } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { ModelSetup } from '@shared/types'
 import { useStore } from '@/store'
 
 export function useModelSetup(): { setup: ModelSetup | undefined; retry: () => void } {
-  const setup = useStore((s) => s.transcription.setup)
+  // Field by field: every status a second brings a new setup object, most of them saying the same.
+  const setup = useStore(useShallow((s) => s.transcription.setup))
 
   useEffect(() => {
     let live = true

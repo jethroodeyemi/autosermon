@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
-import { inModalDialog, isTypingTarget } from '@/lib/typing'
+import { dialogOpen, inModalDialog, isTypingTarget } from '@/lib/typing'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /**
@@ -62,9 +62,10 @@ export function useHotkeys(): void {
       /*
        * The keys that move the deck are not for a control inside a dialog: Space
        * on its focused button presses the button, and the arrows are the
-       * dialog's, not the live slide's.
+       * dialog's, not the live slide's. That holds while one is open even when
+       * the key landed outside it, as when its field has just lost the focus.
        */
-      const inDialog = inModalDialog(e.target)
+      const inDialog = inModalDialog(e.target) || dialogOpen()
 
       /*
        * "?" opens the shortcut sheet, as the account menu has always said it

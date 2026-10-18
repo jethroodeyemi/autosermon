@@ -15,8 +15,14 @@ export interface FolderRow {
   depth: number
 }
 
-/** A to Z as a person reads it: 2 before 10, and a capital no different from its small letter. */
-export const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+/**
+ * A to Z as a person reads it: 2 before 10, and a capital no different from
+ * its small letter. One collator for every comparison: localeCompare made a
+ * new one each time, and sorting a library of thousands of songs makes tens
+ * of thousands of comparisons.
+ */
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+export const byName = (a: string, b: string): number => collator.compare(a, b)
 
 /** Folders depth first, each after its parent, A to Z. A parent that is gone counts as the top level. */
 export const folderTree = (folders: Folder[]): FolderRow[] => {

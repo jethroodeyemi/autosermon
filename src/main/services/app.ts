@@ -74,6 +74,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** What the operator reads when the updater fails; the updater's own error goes to the log. */
 const CHECK_FAILED = 'Could not check for updates. Check the internet connection.'
 const DOWNLOAD_FAILED = 'Could not download the update. Check the internet connection.'
+const NO_UPDATE = 'No update to install. Check for updates first.'
 
 /* ---------------------------------------------------------------- updates */
 
@@ -371,6 +372,21 @@ const mod: ServiceModule = {
     })
     ctx.handle('editor:drafts', async () => (await readDrafts()).slice().sort((a, b) => b.at - a.at))
 
+    /*
+     * The service as this process holds it, for the operator window as it
+     * starts. A window brought back after a crash started as a fresh one: Auto
+     * live off with the director still running, and the sermon so far gone
+     * from its transcript and its cards. Only the window's first start in a
+     * run is a fresh one; a later one (a crash, Reload, a Mac window opened
+     * again from the Dock) takes up what is here.
+     */
+    let windowStarts = 0
+    ctx.handle('app:resume', async () => ({
+      again: windowStarts++ > 0,
+      session: ctx.services.transcription?.currentSession() ?? null,
+      requests: ctx.services.transcription?.requests?.() ?? []
+    }))
+
     ctx.handle('app:relaunch', async () => {
       log.info('app: relaunch requested by the renderer')
       setImmediate(() => {
@@ -472,6 +488,11 @@ const mod: ServiceModule = {
       const instance = await requireUpdater(ctx)
       if (!instance) return
       if (await openDownload()) return
+      // Nothing found to install (the assistant, or a button left from before a check): downloading would only fail.
+      if (status.state !== 'ready' && !release.version) {
+        ctx.toast('info', NO_UPDATE)
+        return
+      }
       if (status.state !== 'ready') {
         try {
           setStatus({ state: 'downloading', ...release, percent: status.percent ?? 0 })

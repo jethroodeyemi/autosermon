@@ -193,8 +193,10 @@ export async function launch(
   // As early as there is a window, so the boot is counted too.
   const coverage = await startRendererCoverage(app, page)
   await page.waitForLoadState('domcontentloaded')
-  // The shell renders a boot spinner until the library snapshot resolves.
+  // The shell renders a boot spinner until the settings and the small parts of the library are in.
   await page.waitForSelector('header', { timeout: 30_000 })
+  // The songs and the media follow the header; a spec starts with them in.
+  await libraryReady(page)
   await keepDrawing(app, page)
 
   return {
@@ -335,6 +337,18 @@ async function startRendererCoverage(
     return close()
   }
   return { save }
+}
+
+/**
+ * Waits for the store's `ready`: the songs and the media in, which follow the
+ * header. After a reload too, or Presentation is still its loading spinner.
+ */
+export async function libraryReady(page: Page, timeout = 30_000): Promise<void> {
+  await page.waitForFunction(() => (window as unknown as { __STORE__?: { getState: () => { ready: boolean } } }).__STORE__?.getState().ready === true, undefined, {
+    timeout,
+    // On a timer, not on frames: a window that has not drawn yet is still polled.
+    polling: 100
+  })
 }
 
 /** Calls an IPC handler exactly as the renderer would. */
