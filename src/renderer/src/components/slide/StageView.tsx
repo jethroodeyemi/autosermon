@@ -16,7 +16,7 @@
  * when its words or its box change.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { DisplayLayout, Output, ProgramState, StageLayout, StageObject, TextStyle, Theme } from '@shared/types'
+import type { DisplayLayout, Output, ProgramState, Slide, StageLayout, StageObject, TextStyle, Theme } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { formatClock } from '@shared/messages'
 import {
@@ -33,12 +33,12 @@ import {
   stageLayoutFor,
   type StageFacts
 } from '@shared/stage'
-import { fitFontSize } from '@/lib/fit'
+import { faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 import { applyThemeToSlide } from '@/lib/theme'
 import { SilentMedia } from './MediaFrame'
 import { ProgramView } from './ProgramView'
-import { SlideView } from './SlideView'
+import { SlideView, type SlideViewProps } from './SlideView'
 import { textStyleToCss } from './textCss'
 
 export interface StageViewProps {
@@ -71,6 +71,11 @@ export interface StageViewProps {
   timerHidden?: boolean
   /** How many Output objects deep this is; set by the Output object that paints it. */
   depth?: number
+  /**
+   * Nothing in it plays: its pictures draw videos from their poster frame
+   * (ProgramView's `still`). For a picture of a stage screen that is switched off.
+   */
+  still?: boolean
   className?: string
   style?: React.CSSProperties
 }
@@ -134,18 +139,7 @@ const StageText: React.FC<{
     return () => ro.disconnect()
   }, [])
 
-  useLayoutEffect(() => {
-    const el = outer.current
-    const text = inner.current
-    if (!el || !text) return
-    if (!auto && style.autofit === 'off') {
-      text.style.fontSize = `${authored}px`
-      text.style.top = '0px'
-      return
-    }
-    // No size set: as large as the box allows. A size set: that, or smaller to fit.
-    fitFontSize(el, text, auto ? Math.max(1, box.h) : authored, { grow: auto || style.autofit === 'both' })
-  }, [
+  const fitInputs = [
     fitKey,
     auto,
     authored,
@@ -160,7 +154,28 @@ const StageText: React.FC<{
     mono,
     box.w,
     box.h
-  ])
+  ]
+  // A face that has arrived since: measured in the fallback, the words were too wide or too narrow.
+  const faces = (): number => (!auto && style.autofit === 'off' ? 0 : faceLoadsFor(style.fontFamily))
+  // What the last fit was made for: shown again from a kept, hidden screen, the words are still fitted (sameFitInputs).
+  const lastFit = useRef<unknown[] | null>(null)
+  useLayoutEffect(() => {
+    const el = outer.current
+    const text = inner.current
+    if (!el || !text) return
+    // Counted here as well as while drawing: shown again without being drawn, a face that came meanwhile still counts.
+    const inputs = [...fitInputs, faces()]
+    if (sameFitInputs(lastFit.current, inputs)) return
+    lastFit.current = inputs
+    if (!auto && style.autofit === 'off') {
+      text.style.fontSize = `${authored}px`
+      text.style.top = '0px'
+      return
+    }
+    // No size set: as large as the box allows. A size set: that, or smaller to fit.
+    fitFontSize(el, text, auto ? Math.max(1, box.h) : authored, { grow: auto || style.autofit === 'both' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...fitInputs, faces()])
 
   // Tracking is in ems of the type, not of the box: the box's own font size
   // is never set (the fitted size is written straight to `inner.style`), so
@@ -356,6 +371,36 @@ const PicturePlaceholder: React.FC<{ label: string; width: number }> = ({ label,
   </div>
 )
 
+type NextSlideProps = Omit<SlideViewProps, 'slide' | 'still'> & { slide: Slide; theme: Theme | null }
+
+/** What only the countdown reads: a slide without one draws the same picture whatever they are. */
+const CLOCK_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive', 'timerHidden'])
+
+/**
+ * The same next slide: every prop the same, the clock's left out while
+ * neither the slide nor its theme has a timer on it. A stage screen redraws
+ * every second for its own timer, and the next slide, themed afresh, was
+ * drawn again with it.
+ */
+const sameNextSlide = (was: NextSlideProps, now: NextSlideProps): boolean => {
+  const keys = new Set([...Object.keys(was), ...Object.keys(now)])
+  let timer: boolean | null = null
+  for (const key of keys) {
+    if (Object.is(was[key as keyof NextSlideProps], now[key as keyof NextSlideProps])) continue
+    if (!CLOCK_PROPS.has(key)) return false
+    timer ??=
+      now.slide.layers.some((l) => l.kind === 'timer') || Boolean(now.theme?.layers?.some((l) => l.kind === 'timer'))
+    if (timer) return false
+  }
+  return true
+}
+
+/** The next slide as the screen it is from paints it, drawn still as a thumbnail is. */
+const NextSlide = React.memo(function NextSlide({ slide, theme, ...rest }: NextSlideProps) {
+  const themed = useMemo(() => applyThemeToSlide(slide, theme), [slide, theme])
+  return <SlideView {...rest} slide={themed} still />
+}, sameNextSlide)
+
 /**
  * Another output, live and as it shows, letterboxed in its box: an audience
  * screen through ProgramView with its own theme, layers, blackout and corner
@@ -379,7 +424,8 @@ const OutputBox = React.memo(function OutputBox({
   resolveAsset,
   itemName,
   preview,
-  placeholders
+  placeholders,
+  still
 }: {
   obj: StageObject
   w: number
@@ -398,6 +444,7 @@ const OutputBox = React.memo(function OutputBox({
   itemName?: (id: string) => string | undefined
   preview?: boolean
   placeholders?: boolean
+  still: boolean
 }) {
   const view = outputObjectView(obj.outputId, state.outputs, { host, depth })
   if (view.show === 'unset') {
@@ -408,6 +455,8 @@ const OutputBox = React.memo(function OutputBox({
   const frame = pictureFrame(w, h)
   const fw = Number(frame.width)
   const output = view.output
+  // A screen that is switched off is drawn as it would be, from posters: nobody watches it move.
+  const quiet = still || !output.enabled
   // A screen shown inside a screen inside this one, or this one itself: named, not painted.
   if (view.show === 'self' || view.show === 'nested') {
     return (
@@ -431,6 +480,7 @@ const OutputBox = React.memo(function OutputBox({
           timerHidden={timerHidden}
           resolveAsset={resolveAsset}
           preview={preview}
+          still={quiet}
         />
       ) : (
         <StageView
@@ -449,6 +499,7 @@ const OutputBox = React.memo(function OutputBox({
           preview={preview}
           stageLayouts={stageLayouts}
           depth={depth + 1}
+          still={quiet}
         />
       )}
       {obj.caption !== false && (
@@ -501,6 +552,7 @@ const StageScreen: React.FC<StageViewProps> = ({
   stageLayouts = [],
   timerHidden = false,
   depth = 0,
+  still = false,
   className,
   style
 }) => {
@@ -574,8 +626,11 @@ const StageScreen: React.FC<StageViewProps> = ({
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}
+              // The audience's picture: a countdown hidden from the display is hidden here too.
+              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
               preview={preview}
+              still={still}
             />
           </div>
         )
@@ -584,6 +639,7 @@ const StageScreen: React.FC<StageViewProps> = ({
         if (!next) return placeholders ? <PicturePlaceholder label={STAGE_OBJECT_LABELS[obj.kind]} width={w} /> : null
         const frame = pictureFrame(w, h)
         const picture = pictureFor(obj)
+        // Still, as a thumbnail is: its video playing was a second decoder in the stage screen for a clip not up yet.
         return (
           <div style={frame} data-stage-picture="next" data-stage-picture-of={picture.output?.id ?? ''}>
             {next.type === 'scripture' && nextState ? (
@@ -596,12 +652,15 @@ const StageScreen: React.FC<StageViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerActive={timerActive}
                 timerLabel={timerLabel}
+                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
                 preview
+                still
               />
             ) : next.type === 'slide' ? (
-              <SlideView
-                slide={applyThemeToSlide(next.slide, picture.theme)}
+              <NextSlide
+                slide={next.slide}
+                theme={picture.theme}
                 width={Number(frame.width)}
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
@@ -669,6 +728,7 @@ const StageScreen: React.FC<StageViewProps> = ({
             itemName={itemName}
             preview={preview}
             placeholders={placeholders}
+            still={still}
           />
         )
       default:

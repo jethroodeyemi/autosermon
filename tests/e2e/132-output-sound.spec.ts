@@ -1,17 +1,18 @@
 /**
- * A clip put up with its sound on is heard once: from the audience's screen.
+ * A clip put up with its sound on is heard once: from one audience screen.
  *
  * Every place that draws the program draws the clip, and a clip that is not
- * muted made its sound wherever it was drawn: the preview on the desk, and the
- * pictures inside a stage screen, each a beat apart from the real one.
+ * muted made its sound wherever it was drawn: the preview on the desk, the
+ * pictures inside a stage screen, and every audience screen (the livestream's
+ * and the room's from Set up screens), each a beat apart from the others.
  */
 import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, type Harness } from './helpers'
 import { recordClip } from './media-clip'
-import type { MediaAsset, Output } from '../../src/shared/types'
+import type { MediaAsset, Output, ProgramState } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -53,6 +54,29 @@ interface Clips {
   playing: number
 }
 
+/** The audience windows open now, by output id. */
+const audienceWindows = async (): Promise<Map<string, Page>> => {
+  const outputs = await invoke<Output[]>(h.page, 'program:outputs')
+  const wins = new Map<string, Page>()
+  for (const o of outputs) {
+    if (o.role === 'stage' || !o.enabled) continue
+    const needle = `output=${encodeURIComponent(o.id)}`
+    const win = h.app.windows().find((w) => w.url().includes('projection.html') && w.url().includes(needle))
+    if (win) wins.set(o.id, win)
+  }
+  return wins
+}
+
+/** The audience screens playing a clip with its sound, by output id. */
+const sounding = async (): Promise<string[]> => {
+  const out: string[] = []
+  for (const [id, win] of await audienceWindows()) {
+    const c = await clips(win).catch(() => ({ count: 0, unmuted: 0, playing: 0 }))
+    if (c.unmuted > 0) out.push(id)
+  }
+  return out
+}
+
 /** The clips a page draws: how many, how many are not muted, and how many are running. */
 const clips = (page: Page): Promise<Clips> =>
   page.evaluate(() => {
@@ -81,8 +105,12 @@ test('a clip with its sound on is silent in the previews and the stage screen, a
 
   await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: false })
 
-  // The audience's screen plays it, with its sound.
-  await expect.poll(() => clips(room), { timeout: 20_000 }).toMatchObject({ count: 1, unmuted: 1, playing: 1 })
+  // The audience's screens play it, and one of them, the one the program names, with its sound.
+  await expect.poll(() => clips(room), { timeout: 20_000 }).toMatchObject({ count: 1, playing: 1 })
+  const named = (await invoke<ProgramState>(h.page, 'program:state')).soundOutputs?.media
+  expect(named, 'the program names no screen to sound').toBeTruthy()
+  await expect.poll(sounding, { timeout: 20_000, message: 'not exactly one audience screen sounds' }).toEqual([named])
+  expect((await audienceWindows()).size, 'the rig has one audience screen open, not several').toBeGreaterThan(1)
 
   // The desk's previews show it and say nothing.
   await expect
@@ -97,4 +125,93 @@ test('a clip with its sound on is silent in the previews and the stage screen, a
   // Putting it up muted changes nothing on the audience screen but the sound.
   await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: true })
   await expect.poll(() => clips(room), { timeout: 20_000 }).toMatchObject({ count: 1, unmuted: 0 })
+  await expect.poll(sounding, { timeout: 20_000 }).toEqual([])
+})
+
+test('the sound moves to another screen when its screen is cut or switched off, and the clip plays on', async () => {
+  test.setTimeout(120_000)
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-e2e-132-move-')), 'loud.webm')
+  writeFileSync(file, await recordClip(h.page))
+  const [clip] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: false })
+  const first = (await invoke<ProgramState>(h.page, 'program:state')).soundOutputs!.media!
+  await expect.poll(sounding, { timeout: 20_000 }).toEqual([first])
+  // Every screen's video marked, so the one given the sound is known to carry on rather than start again.
+  for (const win of (await audienceWindows()).values()) {
+    await win.evaluate(() => {
+      const v = document.querySelector('[data-program-media] video') as (HTMLVideoElement & { __132?: boolean }) | null
+      if (v) v.__132 = true
+    })
+  }
+
+  // That screen cut on its own: the others still show the clip, so one of them sounds instead.
+  await invoke(h.page, 'program:updateOutput', first, { blackout: true })
+  await expect.poll(sounding, { timeout: 20_000 }).toHaveLength(1)
+  expect(await sounding()).not.toContain(first)
+  await invoke(h.page, 'program:updateOutput', first, { blackout: false })
+  await expect.poll(sounding, { timeout: 20_000 }).toEqual([first])
+
+  // Switched off: its window closes, and the sound goes to one still open.
+  await invoke(h.page, 'program:updateOutput', first, { enabled: false })
+  await expect.poll(sounding, { timeout: 20_000 }).toHaveLength(1)
+  const next = (await invoke<ProgramState>(h.page, 'program:state')).soundOutputs?.media
+  expect(next).not.toBe(first)
+  expect(await sounding()).toEqual([next])
+  const given = (await audienceWindows()).get(next!)!
+  const same = await given.evaluate(() => {
+    const v = document.querySelector('[data-program-media] video') as (HTMLVideoElement & { __132?: boolean }) | null
+    return { marked: v?.__132 === true, playing: Boolean(v && !v.paused) }
+  })
+  expect(same, 'the screen given the sound started its video again').toEqual({ marked: true, playing: true })
+  await invoke(h.page, 'program:updateOutput', first, { enabled: true })
+  await invoke(h.page, 'program:clearMedia')
+})
+
+test('a clip on the media layer is heard from a screen that paints the media', async () => {
+  test.setTimeout(120_000)
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-e2e-132-layer-')), 'loud.webm')
+  writeFileSync(file, await recordClip(h.page))
+  const [clip] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: false })
+  const first = (await invoke<ProgramState>(h.page, 'program:state')).soundOutputs!.media!
+  await expect.poll(sounding, { timeout: 20_000 }).toEqual([first])
+  const was = (await invoke<Output[]>(h.page, 'program:outputs')).find((o) => o.id === first)!
+
+  // Media off on the screen that sounds, though it still paints the most layers: the clip is heard from one that draws it.
+  await invoke(h.page, 'program:updateOutput', first, { layers: { ...was.layers, media: false } })
+  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).soundOutputs?.media, { timeout: 20_000 }).not.toBe(first)
+  const media = (await invoke<ProgramState>(h.page, 'program:state')).soundOutputs?.media
+  expect(media, 'no screen that paints the media sounds').toBeTruthy()
+  await expect.poll(sounding, { timeout: 20_000, message: 'not exactly one audience screen sounds' }).toEqual([media])
+
+  await invoke(h.page, 'program:updateOutput', first, { layers: was.layers })
+  await invoke(h.page, 'program:clearMedia')
+})
+
+test('the Stream page draws the clip in its tiles and monitors without its sound', async () => {
+  test.setTimeout(120_000)
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-e2e-132-stream-')), 'loud.webm')
+  writeFileSync(file, await recordClip(h.page))
+  const [clip] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  expect(clip?.kind, 'the recorded clip did not import as a video').toBe('video')
+
+  // This computer as the switcher: the slides are a source, drawn in their tile, and on a monitor while on Preview or Program.
+  await invoke(h.page, 'settings:patch', { stream: { switcher: 'app', sender: 'app', cameras: [], overlayOutputId: null, auto: { mode: 'off' } } })
+  await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: false })
+  await goTo(h.page, 'stream')
+
+  const drawn = (): Promise<Clips> =>
+    h.page.evaluate(() => {
+      const all = Array.from(document.querySelectorAll<HTMLVideoElement>('[data-source] video, [data-monitor] video'))
+      return {
+        count: all.length,
+        unmuted: all.filter((v) => !v.muted).length,
+        playing: all.filter((v) => !v.paused && v.readyState >= 2).length
+      }
+    })
+  await expect.poll(async () => (await drawn()).count, { timeout: 20_000, message: 'the Stream page draws no picture of the clip' }).toBeGreaterThan(0)
+  expect((await drawn()).unmuted, 'a picture on the Stream page plays the clip\'s sound').toBe(0)
+
+  await invoke(h.page, 'program:clearMedia')
+  await goTo(h.page, 'service')
 })

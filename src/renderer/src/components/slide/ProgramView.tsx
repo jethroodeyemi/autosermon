@@ -10,22 +10,28 @@ import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Background,
   DisplayLayout,
+  Id,
   LayoutRegion,
   Output,
   ProgramContent,
   ProgramState,
   Slide,
+  SoundLayer,
   Theme,
   Transition,
   Verse
 } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { coerceOutputLayers } from '@shared/props'
+import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
+import { messageParts } from '@shared/messages'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle } from './SlideView'
-import { MediaFrame, SilentMedia } from './MediaFrame'
+import { MediaFrame, SilentMedia, whenSeen } from './MediaFrame'
 import { LiveInput, VideoInputs } from './LiveInput'
 import { OverlayStack } from './OverlayStack'
+import type { MediaUp } from './handover'
+import { stillBackground, stillVideo, useStills, type Stills } from './posters'
+import { useMediaHandover } from './useMediaHandover'
 import { useSlideHandover } from './useSlideHandover'
 import { fitFontSize, regionFontBase } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
@@ -58,12 +64,33 @@ export interface ProgramViewProps {
   resolveAsset?: (id: string) => string | undefined
   /** Preview mode softens the black and skips the fade, so the operator sees changes instantly. */
   preview?: boolean
+  /**
+   * Nothing in it plays or opens a camera: videos are drawn from their poster
+   * frame (SlideView's `still`). For a picture of a screen that is switched
+   * off, or of what comes next, where a decoder each is wasted.
+   */
+  still?: boolean
+  /**
+   * The screen whose window this is, in an audience window: each layer's
+   * clips make their sound only on the screen the program names for it
+   * (ProgramState.soundOutputs). Absent, every clip sounds unless SilentMedia
+   * says otherwise.
+   */
+  soundAs?: Id | null
   className?: string
   style?: React.CSSProperties
 }
 
-const trackingOf = (r: LayoutRegion): React.CSSProperties['letterSpacing'] =>
+const trackingOf =(r: LayoutRegion): React.CSSProperties['letterSpacing'] =>
   r.style.letterSpacing ? `${r.style.letterSpacing}em` : undefined
+
+/** Where a region holds its text top to bottom, as FitText's grid aligns it (the layout editor's RegionBox does the same). */
+const anchorOf = (r: LayoutRegion): 'start' | 'center' | 'end' =>
+  r.style.verticalAlign === 'top' ? 'start' : r.style.verticalAlign === 'bottom' ? 'end' : 'center'
+
+const decorationOf = (r: LayoutRegion): string | undefined =>
+  [r.style.underline ? 'underline' : null, r.style.strikethrough ? 'line-through' : null].filter(Boolean).join(' ') ||
+  undefined
 
 const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
   position: 'absolute',
@@ -84,6 +111,9 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
   // Tracking is set on FitText's inner element instead, where the fitted
   // font size actually lands — not here, where ems would be of whatever
   // font size this box inherits.
+  // Older layouts may not carry these two; absent is none, as the editor reads it.
+  textTransform: r.style.textTransform && r.style.textTransform !== 'none' ? r.style.textTransform : undefined,
+  textDecoration: decorationOf(r),
   padding: `${r.style.padding * scale}px`,
   background: r.style.boxBackground ?? undefined,
   borderRadius: r.style.boxBackground && r.style.boxRadius ? r.style.boxRadius * scale : undefined,
@@ -113,14 +143,19 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
  *
  * The search only ever applies a size it has watched fit, so a bad estimate
  * costs sharpness rather than a line of scripture.
+ *
+ * `align` is the region's vertical align. This box fills the region, so the
+ * region's own alignment cannot move the text; it has to be this grid's, which
+ * is also where fitFontSize reads the anchor it puts the ink against.
  */
 const FitText: React.FC<{
   children: React.ReactNode
   base: number
+  align?: 'start' | 'center' | 'end'
   /** In ems of the fitted size, so it is set on this inner element, not the box around it. */
   letterSpacing?: React.CSSProperties['letterSpacing']
   deps: unknown[]
-}> = ({ children, base, letterSpacing, deps }) => {
+}> = ({ children, base, align = 'center', letterSpacing, deps }) => {
   const outer = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(base)
 
@@ -162,13 +197,20 @@ const FitText: React.FC<{
       ro.disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, ...deps])
+  }, [base, align, ...deps])
 
   return (
     <div
       ref={outer}
       data-fit="pending"
-      style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', overflow: 'hidden' }}
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'grid',
+        alignItems: align,
+        justifyItems: 'center',
+        overflow: 'hidden'
+      }}
     >
       <div style={{ fontSize: size, letterSpacing, width: '100%' }}>{children}</div>
     </div>
@@ -216,7 +258,6 @@ const transitionCss = (t: Transition): string | undefined => {
   return `${name} ${t.duration}ms ease`
 }
 
-/** A preview, or a picture inside a stage screen, shows a clip and leaves its sound to the audience's screens. */
 /** The pictures a slide paints: its background's and its picture layers'. */
 const pictureUrls = (slide: Slide, resolveAsset?: (id: string) => string | undefined): string[] => {
   const urls: string[] = []
@@ -260,11 +301,58 @@ const usePredecoded = (
   }, [next, theme, resolveAsset, skip])
 }
 
-export const ProgramView: React.FC<ProgramViewProps> = (props) => {
+/** A slide with a timer layer on it. */
+const timerOn = (slide: Slide | null | undefined): boolean => Boolean(slide?.layers.some((l) => l.kind === 'timer'))
+
+/**
+ * Whether the program as this screen paints it shows the timer: its own
+ * corner countdown, or a timer on the slide, the screen's theme, a prop or a
+ * message.
+ */
+const showsTimer = ({ state, output, themes }: ProgramViewProps): boolean => {
+  if (output ? output.showTimer : state.showTimer) return true
+  if (state.content?.type === 'slide' && timerOn(state.content.slide)) return true
+  const theme = output?.themeId ? themes?.find((t) => t.id === output.themeId) : undefined
+  if (theme?.layers?.some((l) => l.kind === 'timer')) return true
+  if (state.props?.some((p) => timerOn(p.slide))) return true
+  return Boolean(
+    state.messages?.some(
+      (m) => timerOn(m.slide) || messageParts(m.text).some((part) => part.kind === 'live' && part.token === 'timer')
+    )
+  )
+}
+
+const TIMER_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive', 'timerHidden'])
+
+/**
+ * The same picture: every prop the same, the timer's left out while nothing
+ * on this screen shows it. A countdown re-renders the desk every second, and
+ * with it every picture of a screen, most of which show no timer.
+ */
+const samePicture = (was: ProgramViewProps, now: ProgramViewProps): boolean => {
+  const keys = new Set([...Object.keys(was), ...Object.keys(now)])
+  let timer: boolean | null = null
+  for (const key of keys) {
+    const a = was[key as keyof ProgramViewProps]
+    const b = now[key as keyof ProgramViewProps]
+    if (Object.is(a, b)) continue
+    if (!TIMER_PROPS.has(key)) return false
+    timer ??= showsTimer(now)
+    if (timer) return false
+  }
+  return true
+}
+
+const ProgramScreen: React.FC<ProgramViewProps> = (props) => {
+  // A preview, or a picture inside a stage screen, shows a clip and leaves its sound to the audience's screens.
   const silent = useContext(SilentMedia) || Boolean(props.preview)
-  // The video inputs this program can show, opened live here; a preview says when one is not connected.
+  // The video inputs this program can show, opened live here (a still names them); a preview says when one is not connected.
   const inputs = props.state.videoInputs
-  const videoInputs = useMemo(() => ({ inputs: inputs ?? [], live: true, showMissing: Boolean(props.preview) }), [inputs, props.preview])
+  const live = !props.still
+  const videoInputs = useMemo(
+    () => ({ inputs: inputs ?? [], live, showMissing: Boolean(props.preview) }),
+    [inputs, live, props.preview]
+  )
   return (
     <SilentMedia.Provider value={silent}>
       <VideoInputs.Provider value={videoInputs}>
@@ -273,6 +361,8 @@ export const ProgramView: React.FC<ProgramViewProps> = (props) => {
     </SilentMedia.Provider>
   )
 }
+
+export const ProgramView = React.memo(ProgramScreen, samePicture)
 
 const ProgramPicture: React.FC<ProgramViewProps> = ({
   state,
@@ -286,11 +376,26 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   timerHidden = false,
   resolveAsset,
   preview,
+  still = false,
+  soundAs,
   className,
   style
 }) => {
   const height = width * (CANVAS.height / CANVAS.width)
   const scale = width / CANVAS.width
+  const quiet = useContext(SilentMedia)
+  /*
+   * In an audience window, the screen each layer's clips are heard from. A
+   * state that does not say is given the same answer in every window; one
+   * that names none for a layer (no open screen paints it) leaves it silent.
+   */
+  const outputs = state.outputs
+  const named = state.soundOutputs
+  const sounds = useMemo(
+    () => (soundAs === undefined ? null : (named ?? soundOutputsOf(outputs, () => true))),
+    [soundAs, named, outputs]
+  )
+  const stills = useStills(still)
   const content = state.content
   /*
    * The layers this screen paints (Settings › Outputs › Layers). The operator's
@@ -307,19 +412,23 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * picture, so they still bring the whole slide in.
    */
   const slideTheme = output?.themeId ? (themes?.find((t) => t.id === output.themeId) ?? null) : null
-  usePredecoded(state.next, slideTheme, resolveAsset, Boolean(preview))
+  usePredecoded(state.next, slideTheme, resolveAsset, Boolean(preview) || still)
   const liveSlide = useMemo(
     () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : null),
     [content, slideTheme]
   )
   const kind = state.transition?.kind ?? 'fade'
   const handover = content?.type === 'slide' && (preview || kind === 'fade' || kind === 'none')
+  // A blackout hides the slide rather than taking it down, so lifting it brings back what was there, as it was.
   const hand = useSlideHandover(
-    handover && layers.slides && !state.blackout && !output?.blackout ? liveSlide : null,
+    handover && layers.slides ? liveSlide : null,
     contentKey,
     !preview && kind === 'fade',
-    state.transition?.duration ?? 0
+    state.transition?.duration ?? 0,
+    state.contentAt
   )
+  // The media layer as one background gives way to the next, with no black between them (handover.ts).
+  const media = useMediaHandover(layers.media ? state.media : null, state.mediaAt, state.mediaPausedAt)
   /*
    * Verse to verse, and note to note: the theme's boxes stay and only the
    * words fade, so a box with a fill no longer dips with every verse. Its
@@ -354,6 +463,17 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     return layouts.find((l) => l.target === target) ?? layouts[0]
   }
 
+  /*
+   * A blackout cuts every screen; an output can also cut itself. What is up
+   * is hidden rather than taken down, the way props and messages are, and
+   * its sound is off: taken down, a camera was closed and opened again on
+   * the lift, black while it warmed up, and a slide's videos started over.
+   */
+  const blacked = state.blackout || Boolean(output?.blackout)
+  const hidden: React.CSSProperties | undefined = blacked ? { visibility: 'hidden' } : undefined
+  /** A layer's clips make no sound here: blacked out, or heard from another screen. */
+  const silentOn = (layer: SoundLayer): boolean => quiet || blacked || (sounds !== null && sounds[layer] !== soundAs)
+
   /**
    * The media layer, beneath every slide.
    *
@@ -363,65 +483,47 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * the background in front of the congregation on every advance.
    *
    * Its own key is the asset alone, so changing the fit or the dim restyles
-   * the video instead of reloading it.
+   * the video instead of reloading it. Another one sent waits unseen above it
+   * until it is decoded, and only then does this one go.
    */
+  const mediaLayer = (): React.ReactNode => {
+    const { up, going, waiting } = media
+    if (!up) return null
+    return [
+      going ? (
+        <MediaBox key={going.key} up={going} going resolveAsset={resolveAsset} hidden={blacked} stills={stills} width={width} />
+      ) : null,
+      <MediaBox
+        key={up.key}
+        up={up}
+        waiting={waiting}
+        onReady={media.ready}
+        resolveAsset={resolveAsset}
+        hidden={blacked}
+        stills={stills}
+        width={width}
+      />
+    ]
+  }
+
   /** The video input layer, beneath the media: a camera or capture card, live. */
   const videoInputLayer = (): React.ReactNode => {
     const up = state.videoInput
-    if (!up || state.blackout || output?.blackout || layers.videoInput === false) return null
+    if (!up || layers.videoInput === false) return null
     return (
-      <div key={up.inputId} data-program-video-input="" style={{ position: 'absolute', inset: 0 }}>
+      <div key={up.inputId} data-program-video-input="" style={{ position: 'absolute', inset: 0, ...hidden }}>
         <LiveInput inputId={up.inputId} fit="cover" />
       </div>
     )
   }
 
-  const mediaLayer = (): React.ReactNode => {
-    const media = state.media
-    // The same guard body() uses: a blackout has to cut this too, or the
-    // most visible thing on the screen is the one thing blackout misses.
-    if (!media || media.type === 'none' || state.blackout || output?.blackout || !layers.media) return null
-
-    // A video, or a picture in Scale + Blur or Custom Fit; any other picture is the div's own CSS background.
-    const framed = backgroundMedia(media, resolveAsset)
-    return (
-      <div
-        key={media.assetId ?? media.value}
-        data-program-media=""
-        style={{ position: 'absolute', inset: 0, ...bgStyle(media, resolveAsset) }}
-      >
-        {framed && (
-          <MediaFrame
-            kind={framed.kind}
-            src={framed.url}
-            fit={media.fit}
-            crop={media.crop}
-            autoPlay={media.autoplay !== false}
-            loop={media.loop !== false}
-            muted={media.muted !== false}
-            style={{ position: 'absolute', inset: 0 }}
-            tag="media"
-            startedAt={state.mediaAt}
-            pausedAt={state.mediaPausedAt}
-            volume={media.volume}
-          />
-        )}
-        {typeof media.dim === 'number' && media.dim > 0 && (
-          <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${media.dim})` }} />
-        )}
-      </div>
-    )
-  }
-
   const body = (): React.ReactNode => {
-    // The program's blackout cuts every screen; an output can also cut itself.
     // Slides covers everything on the slide layer: scripture and notes too.
-    if (state.blackout || output?.blackout || !content || !layers.slides) return null
+    if (!content || !layers.slides) return null
 
     if (content.type === 'slide') {
       // An output's theme restyles the slide on the way to this screen only.
       const slide = liveSlide ?? content.slide
-      const out = handover ? hand.outgoing : null
       return (
         <SlideView
           slide={slide}
@@ -433,26 +535,9 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           timerActive={timerActive}
           timerHidden={timerHidden}
           resolveAsset={resolveAsset}
-          layerKey={handover ? (l) => hand.keys.get(l.id) ?? l.id : undefined}
-          layerAnimation={handover && hand.fadeIn.size > 0 ? (l) => (hand.fadeIn.has(l.id) ? fadeIn : undefined) : undefined}
-          backgroundAnimation={handover && hand.background ? fadeIn : undefined}
-          underlay={
-            out && out.layers.size > 0 ? (
-              // The last slide's layers that do not carry on, going beneath this one's.
-              <SlideView
-                slide={{ ...out.slide, background: { type: 'none', value: '' }, layers: out.slide.layers.filter((l) => out.layers.has(l.id)) }}
-                width={width}
-                clock={state.contentAt}
-                timerSeconds={timerSeconds}
-                timerLabel={timerLabel}
-                timerActive={timerActive}
-                timerHidden={timerHidden}
-                resolveAsset={resolveAsset}
-                layerAnimation={() => fadeOut}
-                style={{ position: 'absolute', left: 0, top: 0 }}
-              />
-            ) : undefined
-          }
+          still={still}
+          // What carries on, and the last slide going beneath this one (handover.ts).
+          handover={handover ? { state: hand, fadeIn, fadeOut } : undefined}
         />
       )
     }
@@ -474,12 +559,13 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             <div style={regionStyle(scripture, scale)}>
               <FitText
                 base={regionFontBase(scripture, height, scale)}
+                align={anchorOf(scripture)}
                 letterSpacing={trackingOf(scripture)}
                 deps={[contentKey, width, layout]}
               >
-                <span key={contentKey} style={wordsFade}>
+                <Words key={contentKey} fade={wordsFade}>
                   <ScriptureBody verses={content.verses} layout={layout} attribution={attribution} />
-                </span>
+                </Words>
               </FitText>
             </div>
           )}
@@ -487,13 +573,14 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             <div style={regionStyle(reference, scale)}>
               <FitText
                 base={regionFontBase(reference, height, scale)}
+                align={anchorOf(reference)}
                 letterSpacing={trackingOf(reference)}
                 deps={[contentKey, width, layout]}
               >
-                <span key={contentKey} style={wordsFade}>
+                <Words key={contentKey} fade={wordsFade}>
                   {content.ref}
                   {layout.showTranslationName || licensed ? ` (${content.translation})` : ''}
-                </span>
+                </Words>
               </FitText>
             </div>
           )}
@@ -510,17 +597,18 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           <div style={regionStyle(region, scale)}>
             <FitText
               base={regionFontBase(region, height, scale)}
+              align={anchorOf(region)}
               letterSpacing={trackingOf(region)}
               deps={[contentKey, width, layout]}
             >
-              <span key={contentKey} style={wordsFade}>
+              <Words key={contentKey} fade={wordsFade}>
                 {layout.showNoteType && (
                   <span style={{ opacity: 0.6, marginRight: '.5em', textTransform: 'uppercase', fontSize: '.6em' }}>
                     {content.note.type}
                   </span>
                 )}
                 {content.note.text}
-              </span>
+              </Words>
             </FitText>
           </div>
         </>
@@ -547,8 +635,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       </div>
     )
   }
-
-  const blacked = state.blackout || Boolean(output?.blackout)
 
   /*
    * The output theme painting what is up, when it is a verse or an AI note.
@@ -579,12 +665,23 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * nothing — so a theme looked right in the editor and wrong on the wall.
    */
   const backdrop = (): React.ReactNode => {
-    if (blacked || !painted || !layers.slides) return null
+    if (!painted || !layers.slides) return null
     const bg = painted.background
     if (bg.type === 'none' || bg.value === 'transparent') return null
-    const url = (bg.type === 'image' || bg.type === 'video') && bg.assetId ? resolveAsset?.(bg.assetId) : undefined
+    // A still's picture from its thumbnail, its video from its poster (posters.ts).
+    const drawn = stills ? stillBackground(bg, resolveAsset, stills, width) : bg
+    const media = drawn.type === 'image' || drawn.type === 'video'
+    const url = media && drawn.assetId ? resolveAsset?.(drawn.assetId) : media && drawn !== bg ? drawn.value || undefined : undefined
     return (
-      <ThemeBackdrop key={`${painted.id}:${bg.type}:${bg.assetId ?? bg.value}`} bg={bg} url={url} animation={animation} />
+      <ThemeBackdrop
+        key={`${painted.id}:${bg.type}:${bg.assetId ?? bg.value}`}
+        bg={drawn}
+        url={url}
+        still={still}
+        poster={stills && drawn.type === 'video' ? stillVideo(drawn.assetId, stills.poster) : undefined}
+        animation={animation}
+        hidden={blacked}
+      />
     )
   }
 
@@ -603,36 +700,25 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         ...style
       }}
     >
-      {videoInputLayer()}
+      {/* Silent while blacked out, as it was when a blackout took it down; and each layer heard from one screen. */}
+      <SilentMedia.Provider value={quiet || blacked}>{videoInputLayer()}</SilentMedia.Provider>
 
-      {mediaLayer()}
+      <SilentMedia.Provider value={silentOn('media')}>{mediaLayer()}</SilentMedia.Provider>
 
-      {backdrop()}
+      <SilentMedia.Provider value={silentOn('slides')}>
+        {backdrop()}
 
-      {/* The last slide's background, whole beneath the next one's until that has faded in over it. */}
-      {handover && hand.outgoing?.background && (
-        <SlideView
-          slide={{ ...hand.outgoing.slide, layers: [] }}
-          width={width}
-          resolveAsset={resolveAsset}
-          style={{ position: 'absolute', left: 0, top: 0, animation: hand.outgoing.backgroundFades ? fadeOut : undefined }}
-        />
-      )}
-
-      <div
-        key={preview ? undefined : lane}
-        data-program-content=""
-        // While one slide gives way to the next (handover.ts): the last one is still fading out.
-        data-changing={handover && (hand.outgoing || hand.fadeIn.size > 0 || hand.background) ? '' : undefined}
-        style={{
-          position: 'absolute',
-          inset: 0,
+        <Lane
+          key={preview ? undefined : lane}
           // A cleared screen has nothing to bring in.
-          animation: handover || !content ? undefined : animation
-        }}
-      >
-        {body()}
-      </div>
+          entrance={handover || !content ? undefined : animation}
+          // While one slide gives way to the next (handover.ts): the last one is still going, or the new background is awaited.
+          changing={handover && (hand.outgoing !== null || hand.fadeIn.size > 0 || hand.background || hand.waiting)}
+          hidden={blacked}
+        >
+          {body()}
+        </Lane>
+      </SilentMedia.Provider>
 
       {/*
         Props, then messages, over the slide and under the timer. Siblings of
@@ -640,49 +726,55 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         rather than removed in a blackout, so a ticker picks up where it is.
       */}
       {layers.props && (
-        <OverlayStack
-          kind="prop"
-          entries={state.props ?? []}
-          fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
-          instant={preview}
-          hidden={blacked}
-          render={(prop) => (
-            <SlideView
-              slide={prop.slide}
-              width={width}
-              entrances={!preview}
-              clock={prop.at}
-              timerSeconds={timerSeconds}
-              timerLabel={timerLabel}
-              timerActive={timerActive}
-              timerHidden={timerHidden}
-              resolveAsset={resolveAsset}
-            />
-          )}
-        />
+        <SilentMedia.Provider value={silentOn('props')}>
+          <OverlayStack
+            kind="prop"
+            entries={state.props ?? []}
+            fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
+            instant={preview}
+            hidden={blacked}
+            render={(prop) => (
+              <SlideView
+                slide={prop.slide}
+                width={width}
+                entrances={!preview}
+                clock={prop.at}
+                timerSeconds={timerSeconds}
+                timerLabel={timerLabel}
+                timerActive={timerActive}
+                timerHidden={timerHidden}
+                resolveAsset={resolveAsset}
+                still={still}
+              />
+            )}
+          />
+        </SilentMedia.Provider>
       )}
       {layers.messages && (
-        <OverlayStack
-          kind="message"
-          entries={state.messages ?? []}
-          fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
-          instant={preview}
-          hidden={blacked}
-          render={(message) => (
-            <SlideView
-              slide={message.slide}
-              width={width}
-              entrances={!preview}
-              clock={message.at}
-              message={{ layerId: message.textLayerId, text: message.text, values: message.values }}
-              timerSeconds={timerSeconds}
-              timerLabel={timerLabel}
-              timerActive={timerActive}
-              timerHidden={timerHidden}
-              resolveAsset={resolveAsset}
-            />
-          )}
-        />
+        <SilentMedia.Provider value={silentOn('messages')}>
+          <OverlayStack
+            kind="message"
+            entries={state.messages ?? []}
+            fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
+            instant={preview}
+            hidden={blacked}
+            render={(message) => (
+              <SlideView
+                slide={message.slide}
+                width={width}
+                entrances={!preview}
+                clock={message.at}
+                message={{ layerId: message.textLayerId, text: message.text, values: message.values }}
+                timerSeconds={timerSeconds}
+                timerLabel={timerLabel}
+                timerActive={timerActive}
+                timerHidden={timerHidden}
+                resolveAsset={resolveAsset}
+                still={still}
+              />
+            )}
+          />
+        </SilentMedia.Provider>
       )}
 
       {/*
@@ -758,6 +850,82 @@ const DEFAULT_TIMER_PX = 150
 const DEFAULT_PROPS_FADE_MS = 600
 
 /**
+ * One background on the media layer, in a box of its own: the one up, or the
+ * last one, `going`, whole beneath it until the new one can be seen. While it
+ * is `waiting` it is held unseen, and `onReady` is told once its picture or
+ * its video's first frame is decoded; a video's box was black until then.
+ */
+const MediaBox: React.FC<{
+  up: MediaUp
+  going?: boolean
+  waiting?: boolean
+  onReady?: (key: string) => void
+  resolveAsset?: (id: string) => string | undefined
+  /** Blacked out: kept, unseen, so a video in it plays on. */
+  hidden: boolean
+  /** A still screen's media, from posters; `width` is the screen's, to judge a thumbnail by. */
+  stills?: Stills
+  width: number
+}> = ({ up, going = false, waiting = false, onReady, resolveAsset, hidden, stills, width }) => {
+  const box = useRef<HTMLDivElement>(null)
+  const { key } = up
+  // What is drawn: on a still screen its thumbnail or poster in place of the file.
+  const media = stills ? stillBackground(up.media, resolveAsset, stills, width) : up.media
+  const poster = stills && media.type === 'video' ? stillVideo(media.assetId, stills.poster) : undefined
+  // A video, or a picture in Scale + Blur or Custom Fit; any other picture is the div's own CSS background.
+  const framed = backgroundMedia(media, resolveAsset)
+  const picture = media.type === 'image' ? (media.assetId ? resolveAsset?.(media.assetId) : media.value) || undefined : undefined
+  const holds = media.autoplay === false
+  const kind = media.type === 'video' || media.type === 'image' ? media.type : null
+
+  useEffect(() => {
+    const el = box.current
+    if (!waiting || !onReady || !el) return
+    return whenSeen(el, kind, picture, holds, () => onReady(key))
+  }, [waiting, onReady, key, kind, framed?.kind, framed?.url, picture, holds, poster])
+
+  return (
+    <div
+      ref={box}
+      // The one going is no longer the media layer: whatever reads the layer finds the one up.
+      data-program-media={going ? undefined : ''}
+      data-program-media-going={going ? '' : undefined}
+      data-waiting={waiting ? '' : undefined}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        ...bgStyle(media, resolveAsset),
+        opacity: waiting ? 0 : undefined,
+        // A blackout has to hide this too, or the most visible thing on the screen is the one thing it misses.
+        visibility: hidden ? 'hidden' : undefined
+      }}
+    >
+      {framed && poster !== false && (
+        <MediaFrame
+          kind={framed.kind}
+          src={framed.url}
+          fit={media.fit}
+          crop={media.crop}
+          autoPlay={media.autoplay !== false}
+          loop={media.loop !== false}
+          muted={media.muted !== false}
+          still={Boolean(stills)}
+          poster={poster}
+          style={{ position: 'absolute', inset: 0 }}
+          tag="media"
+          startedAt={up.at}
+          pausedAt={up.pausedAt}
+          volume={media.volume}
+        />
+      )}
+      {typeof media.dim === 'number' && media.dim > 0 && (
+        <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${media.dim})` }} />
+      )}
+    </div>
+  )
+}
+
+/**
  * An output theme's background: colour, gradient, image or video, fitted and
  * dimmed the way the theme editor previews it.
  *
@@ -766,11 +934,16 @@ const DEFAULT_PROPS_FADE_MS = 600
  * letting a later change re-apply the fade would restart it on a background
  * that is already up, flashing it from black mid-service.
  */
-const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animation: string | undefined }> = ({
-  bg,
-  url,
-  animation
-}) => {
+const ThemeBackdrop: React.FC<{
+  bg: Background
+  url: string | undefined
+  /** A still screen's: its video drawn from `poster` (false while that is asked for). */
+  still: boolean
+  poster: string | false | undefined
+  animation: string | undefined
+  /** Blacked out: kept, unseen, so a video in it plays on. */
+  hidden: boolean
+}> = ({ bg, url, still, poster, animation, hidden }) => {
   const [entrance] = useState(animation)
   const dim = typeof bg.dim === 'number' && bg.dim > 0 ? Math.min(1, bg.dim) : 0
   // A picture in Scale + Blur or Custom Fit is an element, like a video; otherwise it is this div's background.
@@ -796,8 +969,11 @@ const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animati
         ? { background: '#000' }
         : { background: bg.value || '#000' }
   return (
-    <div data-program-backdrop={bg.type} style={{ position: 'absolute', inset: 0, ...fill, animation: entrance }}>
-      {framed && url && (
+    <div
+      data-program-backdrop={bg.type}
+      style={{ position: 'absolute', inset: 0, ...fill, animation: entrance, visibility: hidden ? 'hidden' : undefined }}
+    >
+      {framed && url && poster !== false && (
         <MediaFrame
           kind={framed}
           src={url}
@@ -806,6 +982,8 @@ const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animati
           autoPlay={bg.autoplay !== false}
           loop={bg.loop !== false}
           muted={bg.muted !== false}
+          still={still}
+          poster={poster}
           style={{ position: 'absolute', inset: 0 }}
           tag="theme"
         />
@@ -813,6 +991,40 @@ const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animati
       {dim > 0 && <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${dim})` }} />}
     </div>
   )
+}
+
+/**
+ * The box what is up is painted in, one per lane (all slides, all verses, all
+ * notes, or each other thing). Its entrance is fixed when it mounts: a fade
+ * that came with a later change in the same lane was otherwise added to a box
+ * already showing, and the whole of it came in again from nothing.
+ */
+const Lane: React.FC<{ entrance: string | undefined; changing: boolean; hidden: boolean; children: React.ReactNode }> = ({
+  entrance,
+  changing,
+  hidden,
+  children
+}) => {
+  const [animation] = useState(entrance)
+  return (
+    <div
+      data-program-content=""
+      data-changing={changing ? '' : undefined}
+      style={{ position: 'absolute', inset: 0, animation, visibility: hidden ? 'hidden' : undefined }}
+    >
+      {children}
+    </div>
+  )
+}
+
+/**
+ * The words of one verse or note, keyed by it. Its fade is fixed when it
+ * mounts: worked out again on every render, the first verse's words were given
+ * a fade by the render after (a timer tick, any publish) and came in again.
+ */
+const Words: React.FC<{ fade: React.CSSProperties | undefined; children: React.ReactNode }> = ({ fade, children }) => {
+  const [style] = useState(fade)
+  return <span style={style}>{children}</span>
 }
 
 function contentIdentity(c: ProgramContent | null): string {

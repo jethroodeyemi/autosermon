@@ -56,7 +56,6 @@ const transport = (command: AudioTransport): void => void window.autosermon['pro
 
 const AudioLayer: React.FC = () => {
   const audio = useStore((st) => st.program.audio)
-  const media = useStore((st) => st.media)
   const resolve = useAssetResolver()
   const { push } = useToast()
   const el = useRef<HTMLAudioElement>(null)
@@ -142,6 +141,8 @@ const AudioLayer: React.FC = () => {
          * every one of a queue that will not play, a second apart.
          */
         if (!audio || !src || e.currentTarget.getAttribute('src') !== src) return
+        // Read when it is needed: the media list changes with every import, and the player has no other use for it.
+        const media = useStore.getState().media
         const asset = media.find((a) => a.id === audio.assetId)
         if (failed.current.size === 0) push('error', `Could not play “${asset ? title(asset.name) : 'that track'}”; convert it to MP3 and add it again.`)
         failed.current.add(audio.assetId)

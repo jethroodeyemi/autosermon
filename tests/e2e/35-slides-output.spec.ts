@@ -121,7 +121,8 @@ async function settle(marker: string | null): Promise<void> {
     (want) => {
       const root = document.querySelector('[data-program-content]')
       if (!root) return false
-      const text = root.textContent ?? ''
+      // Nothing painted: a blackout hides what is up rather than taking it down, so it is what is seen that counts.
+      const text = (want === null ? (root as HTMLElement).innerText : root.textContent) ?? ''
       if (want === null ? text.trim() !== '' : !text.includes(want)) return false
       // FitText publishes its own state; measuring mid-fit reads a size that
       // was never painted.
@@ -843,6 +844,45 @@ test.describe('the display layout drives the output', () => {
     // And it still fits inside the smaller box it was just given.
     await settle('God so loved')
     await expectNothingClipped('scripture in a re-positioned region')
+  })
+
+  test('a region’s vertical align holds a short verse at its top or its bottom', async () => {
+    const verses: Verse[] = [
+      { ref: 'Test 1:1', bookIndex: 0, book: 'Test', chapter: 1, verse: 1, text: 'line one of verse A', translation: 'KJV' }
+    ]
+    await show({ type: 'scripture', verses, ref: 'Test 1:1', translation: 'KJV' }, 'line one of verse A')
+
+    /** Where the verse's words sit in their region: empty space above and below, as fractions of its height. */
+    const where = (): Promise<string> =>
+      out.evaluate(() => {
+        const fit = Array.from(document.querySelectorAll<HTMLElement>('[data-fit]')).find((el) =>
+          (el.textContent ?? '').includes('line one of verse A')
+        )
+        const words = fit?.firstElementChild
+        if (!fit || !words || fit.dataset.fit !== 'settled') return 'unsettled'
+        const f = fit.getBoundingClientRect()
+        const w = words.getBoundingClientRect()
+        const above = (w.top - f.top) / f.height
+        const below = (f.bottom - w.bottom) / f.height
+        if (above < 0.06 && below > 0.5) return 'top'
+        if (below < 0.06 && above > 0.5) return 'bottom'
+        if (Math.abs(above - below) < 0.06) return 'middle'
+        return `above ${above.toFixed(2)}, below ${below.toFixed(2)}`
+      })
+
+    // A tall region, as the shipped Left aligned layout's scripture is, and a one-line verse in it.
+    for (const verticalAlign of ['top', 'bottom', 'middle'] as const) {
+      await invoke(h.page, 'library:saveLayout', {
+        ...shipped,
+        regions: shipped.regions.map((r) =>
+          r.kind === 'scripture'
+            ? { ...r, rect: { x: 10, y: 10, w: 80, h: 70 }, style: { ...r.style, verticalAlign } }
+            : r
+        )
+      })
+      await expect.poll(where, { timeout: 10_000, message: `Vertical align ${verticalAlign}` }).toBe(verticalAlign)
+    }
+    await expectNothingClipped('a short verse held at its region’s edge')
   })
 
   test('hiding a region takes it off the output', async () => {

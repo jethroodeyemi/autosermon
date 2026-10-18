@@ -128,10 +128,12 @@ test('a blackout cuts the media layer too', async () => {
 
   await invoke(h.page, 'program:blackout', true)
   await h.page.waitForTimeout(400)
+  // Hidden rather than taken down, so lifting the blackout does not load it again.
   await expect(
-    h.page.locator('[data-program-media]'),
+    h.page.locator('[data-program-media]:visible'),
     'a blackout that leaves a full-screen background up is the worst failure an output can have'
   ).toHaveCount(0)
+  expect(await h.page.locator('[data-program-media]').count(), 'the media layer was taken down, not hidden').toBeGreaterThan(0)
 
   await invoke(h.page, 'program:blackout', false)
   await h.page.waitForTimeout(300)

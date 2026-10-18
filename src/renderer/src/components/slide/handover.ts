@@ -19,7 +19,7 @@
 import type { Background, Layer, Slide, TextLayer } from '@shared/types'
 
 export interface Handover {
-  /** The element each of the new slide's layers is drawn as: the one an old layer it carries on was drawn as, else its own. */
+  /** The element each of the new slide's layers is drawn as: the one an old layer it carries on was drawn as, else one of its own. */
   keys: Map<string, string>
   /** New layers that fade in. */
   fadeIn: Set<string>
@@ -56,14 +56,47 @@ const box = (layer: Layer): string | null => {
 export const sameBackground = (a: Background, b: Background): boolean => stable(a) === stable(b)
 
 /**
+ * What a background is drawn from: its picture or video, or its colour. Two
+ * backgrounds with the same one are one element on the screens, restyled in
+ * place when their fit or dim differs, so a video carries on playing.
+ */
+export const backgroundKey = (bg: Background | null | undefined): string =>
+  !bg || bg.type === 'none' || bg.value === 'transparent' ? '' : `${bg.type}|${bg.assetId ?? bg.value}`
+
+/** A background that is not seen until a file is read and decoded: a picture or a video. */
+export const needsFrame = (bg: Background): boolean =>
+  (bg.type === 'image' || bg.type === 'video') && backgroundKey(bg) !== ''
+
+/**
+ * How the new slide's layers are drawn: `fade`, the old ones going beneath
+ * them; `cut`, the old ones gone at once; `same`, the slide on screen changed
+ * where it stands (an edit, a theme, any publish while it is up).
+ */
+export type HandoverMode = 'fade' | 'cut' | 'same'
+
+/**
  * Matches the new slide's layers to the old one's.
  *
  * By id first: a theme's layers are stamped with the same id on every slide
  * that wears it. Then by look, for a slide's own layers, which have their own
  * ids on every slide: an unused old layer drawn the same, or a text box the
  * same but for its words. `oldKeys` is how the old slide's layers were drawn.
+ *
+ * A new layer that carries nothing on is a new element, under a key no old
+ * layer was drawn under, when the old one is still drawn going beneath it or
+ * it has an entrance to play: drawn as the old element, an entrance did not
+ * play again, and the copy fading out beneath it was the same element.
+ * On a cut a layer with its id on both is still that element, restyled where
+ * it stands, so a camera or a video in it is not opened again. And the same
+ * slide changed where it stands keeps every layer the element it was, one
+ * with an entrance included, or any publish while it was up played it again.
  */
-export function planHandover(from: Slide | null, to: Slide, oldKeys: ReadonlyMap<string, string> = new Map()): Handover {
+export function planHandover(
+  from: Slide | null,
+  to: Slide,
+  oldKeys: ReadonlyMap<string, string> = new Map(),
+  mode: HandoverMode = 'fade'
+): Handover {
   const keys = new Map<string, string>()
   const fadeIn = new Set<string>()
   const fadeOut = new Set<string>()
@@ -79,9 +112,10 @@ export function planHandover(from: Slide | null, to: Slide, oldKeys: ReadonlyMap
   const old = shown(from)
   const used = new Set<string>()
   const keyOf = (l: Layer): string => oldKeys.get(l.id) ?? l.id
-  // A layer with an entrance makes it on every slide, as it always has: it never carries on.
+  // A layer with an entrance makes it on every slide, as it always has: it never carries on to the next.
   const carries = (n: Layer, o: Layer): boolean =>
-    !n.entrance && (look(n) === look(o) || (box(n) !== null && box(n) === box(o)))
+    mode === 'same' ||
+    (!n.entrance && (mode === 'cut' || look(n) === look(o) || (box(n) !== null && box(n) === box(o))))
 
   const matched = new Map<string, Layer>()
   for (const n of next) {
@@ -105,6 +139,7 @@ export function planHandover(from: Slide | null, to: Slide, oldKeys: ReadonlyMap
 
   // The key each layer is drawn under, unique on the slide.
   const taken = new Set<string>()
+  const drawn = new Set(old.map(keyOf))
   for (const n of next) {
     const o = matched.get(n.id)
     if (o) {
@@ -115,8 +150,9 @@ export function planHandover(from: Slide | null, to: Slide, oldKeys: ReadonlyMap
   }
   for (const n of next) {
     if (matched.has(n.id)) continue
+    const fresh = mode === 'fade' || Boolean(n.entrance)
     let k = n.id
-    for (let i = 2; taken.has(k); i++) k = `${n.id}~${i}`
+    for (let i = 2; taken.has(k) || (fresh && drawn.has(k)); i++) k = `${n.id}~${i}`
     keys.set(n.id, k)
     taken.add(k)
     fadeIn.add(n.id)
@@ -126,10 +162,84 @@ export function planHandover(from: Slide | null, to: Slide, oldKeys: ReadonlyMap
   return { keys, fadeIn, fadeOut, background: !sameBackground(from.background, to.background) }
 }
 
+/** A slide's background as the next slide comes up: what stays whole beneath it, and whether it is waited for. */
+export interface BackdropChange {
+  /** It is not the one showing: it comes in over that one. */
+  changes: boolean
+  /** The one showing, drawn beneath it until it has come in; null when there is nothing to draw. */
+  going: Background | null
+  /** It is a picture or a video not yet seen: held unseen until it can be. */
+  waiting: boolean
+}
+
+/**
+ * The next slide's background, `next`, against what the screen shows.
+ * `showing` is the background seen now; `unseen`, one still held unseen over
+ * it, when the operator stepped on before it could be seen. That one was
+ * never seen, so it is not what stays beneath the next: it went black there,
+ * or empty, where the one showing had been.
+ */
+export function changeBackdrop(showing: Background | null, unseen: Background | null, next: Background): BackdropChange {
+  const key = backgroundKey(next)
+  // The one showing, restyled or come back to: that element, with nothing to wait for.
+  if (key === backgroundKey(showing)) return { changes: false, going: null, waiting: false }
+  const going = showing && backgroundKey(showing) !== '' ? showing : null
+  // The one still unseen, again: the same element, still waited for over the one showing.
+  if (unseen && key === backgroundKey(unseen)) return { changes: true, going, waiting: true }
+  return { changes: true, going, waiting: needsFrame(next) }
+}
+
 /** Whether a background covers what is under it: the old one can stay whole beneath it until this one has faded in. */
 export const coversScreen = (bg: Background): boolean => {
   // A colour with its own transparency lets the old one show through, so the old one fades too.
   if (bg.type === 'solid' || bg.type === 'gradient') return !/transparent|rgba|hsla|#[0-9a-f]{8}\b|#[0-9a-f]{4}\b/i.test(bg.value)
   if (bg.type === 'image' || bg.type === 'video') return bg.fit === undefined || bg.fit === 'cover' || bg.fit === 'fill' || bg.fit === 'blur'
   return false
+}
+
+/** What is up on a screen's media layer, and the clock it plays to. */
+export interface MediaUp {
+  /** What it is drawn from (backgroundKey): the same picture or video refitted is the same element. */
+  key: string
+  media: Background
+  /** When it went up, and where it stands paused (ProgramState.mediaAt, mediaPausedAt). */
+  at: number | undefined
+  pausedAt: number | undefined
+}
+
+/**
+ * A screen's media layer as one background gives way to the next.
+ *
+ * The new one was added in the same frame the old one was taken away, and a
+ * picture or video shows nothing until it is decoded: the screen cut to black
+ * under the words for a frame, or a few hundred milliseconds for a large
+ * photo or a video. So the new one is held unseen (`waiting`) and the old one
+ * stays whole beneath it (`going`), as it was, until the new one can be seen;
+ * then the old one goes.
+ */
+export interface MediaHandover {
+  up: MediaUp | null
+  going: MediaUp | null
+  waiting: boolean
+}
+
+export const NO_MEDIA: MediaHandover = { up: null, going: null, waiting: false }
+
+/** The media layer once `next` is up. A clear is at once: nothing is waited for, and nothing stays. */
+export function changeMedia(held: MediaHandover, next: MediaUp | null): MediaHandover {
+  if (!next) return NO_MEDIA
+  // The same one, restyled or moved on its clock: it changes where it stands.
+  if (held.up?.key === next.key) return { ...held, up: next }
+  // What the screen shows now: while the last change is still unseen, the one before it.
+  const showing = held.waiting ? held.going : held.up
+  // Back to what is showing: that is the element it is, with nothing to wait for.
+  if (showing?.key === next.key) return { up: next, going: null, waiting: false }
+  const waits = needsFrame(next.media)
+  return { up: next, going: waits ? showing : null, waiting: waits }
+}
+
+/** The media layer once the background named (backgroundKey) can be seen. */
+export function mediaSeen(held: MediaHandover, key: string): MediaHandover {
+  if (!held.waiting || held.up?.key !== key) return held
+  return { ...held, going: null, waiting: false }
 }

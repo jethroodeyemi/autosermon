@@ -22,15 +22,18 @@ import {
   messageParts,
   type LiveToken
 } from '@shared/messages'
-import { fitFontSize } from '@/lib/fit'
+import { faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
 import { hms, timerDisplay } from '@/lib/format'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
 import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
 import { slideTextCss } from './textCss'
 import { ScrollingText } from './ScrollingText'
-import { MediaFrame } from './MediaFrame'
+import { MediaFrame, whenSeen } from './MediaFrame'
 import { LiveInput } from './LiveInput'
+import { backgroundKey } from './handover'
+import { drawnPx, stillBackground, stillPicture, stillVideo, useStills, type Stills } from './posters'
+import type { SlideHandover } from './useSlideHandover'
 
 /** A message's words, going into one text box of its theme. */
 export interface MessageFill {
@@ -60,9 +63,11 @@ export interface SlideViewProps {
    */
   transparency?: boolean
   /**
-   * Videos hold their first frame instead of playing. For thumbnails: a grid
-   * of playing videos is a grid of decoders, and nobody reads a thumbnail by
-   * watching it move.
+   * A thumbnail: videos never play, and are drawn from their poster frame,
+   * and pictures drawn small from their thumbnail (posters.ts), the ones the
+   * media bin shows. A grid of playing videos is a grid of decoders, and
+   * nobody reads a thumbnail by watching it move. A file with no poster holds
+   * its first frame, or is drawn itself.
    */
   still?: boolean
   /**
@@ -72,9 +77,11 @@ export interface SlideViewProps {
    */
   entrances?: boolean
   /**
-   * Text is fitted only once the slide comes near the visible part of the
-   * list it scrolls in. For long thumbnail lists: a deck of three hundred
-   * slides was fitted, box by box, before the first of them could be seen.
+   * Text is fitted, and a still's pictures and videos drawn, only once the
+   * slide comes near the visible part of the list it scrolls in (the list's
+   * data-fit-root). For long thumbnail lists: a deck of three hundred slides
+   * was fitted, box by box, and read every picture, before the first of them
+   * could be seen.
    */
   deferFit?: boolean
   /**
@@ -95,16 +102,15 @@ export interface SlideViewProps {
   className?: string
   style?: React.CSSProperties
   /**
-   * The screens' slide changes (handover.ts): the element each layer is drawn
-   * as, so a layer that carries on from the last slide is the same element;
-   * the animation a layer fades in with; the background's, when it fades in
-   * over the last one; and the last slide's layers fading out, drawn between
-   * the background and this slide's layers.
+   * The screens' slide changes (handover.ts, useSlideHandover): each layer is
+   * drawn as the element it carries on as, and the last slide's layers and
+   * background, going, beneath this one's as the elements they were. Every
+   * layer and background keeps one shape of element whether it is fading or
+   * not: one rebuilt as its fade ended started its video again, opened its
+   * camera again, and showed black until the first frame. `fadeIn` and
+   * `fadeOut` are the animations they come and go with.
    */
-  layerKey?: (layer: Layer) => string
-  layerAnimation?: (layer: Layer) => string | undefined
-  backgroundAnimation?: string
-  underlay?: React.ReactNode
+  handover?: { state: SlideHandover; fadeIn: string; fadeOut: string }
   /**
    * Every layer, whatever its Visibility conditions say: the editor's canvas,
    * where a layer that would be hidden on the screens still has to be seen to
@@ -223,8 +229,9 @@ const MessageBody: React.FC<{
  * disturbing the surrounding run. Falls back to the plain string when nothing
  * matches, which is the common case.
  */
-function renderHighlighted(text: string, highlights: string[], color: string): React.ReactNode {
-  const phrases = highlights.filter((h) => h.trim().length > 1)
+function renderHighlighted(text: string, highlights: string[] | undefined, color: string): React.ReactNode {
+  // A slide sent from elsewhere (the LAN API, an older file) may carry no list at all.
+  const phrases = (highlights ?? []).filter((h) => typeof h === 'string' && h.trim().length > 1)
   if (phrases.length === 0) return text
 
   const escaped = phrases
@@ -265,6 +272,51 @@ const contentSize = (el: HTMLElement): { w: number; h: number } | null => {
     h -= px(css.paddingTop) + px(css.paddingBottom) + px(css.borderTopWidth) + px(css.borderBottomWidth)
   }
   return { w, h }
+}
+
+/**
+ * Whether a box in a long list is near the visible part of it yet, for one
+ * that waits (`wait`): within FIT_AHEAD_PX of the view, and from then on.
+ * One already in view is near before its first paint. The list marks itself
+ * with data-fit-root; without one there is nothing to wait for. Where it is
+ * is read from the thumbnail's frame (data-fit-cell) when it has one, and
+ * watched there.
+ */
+function useNearView(ref: React.RefObject<HTMLElement>, wait: boolean): boolean {
+  const [near, setNear] = useState(!wait)
+  useLayoutEffect(() => {
+    if (near) return
+    const outer = ref.current
+    if (!outer) return
+    const root = outer.closest<HTMLElement>('[data-fit-root]')
+    if (!root || typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return
+    }
+    const cell = outer.closest<HTMLElement>('[data-fit-cell]') ?? outer
+    const view = root.getBoundingClientRect()
+    const box = cell.getBoundingClientRect()
+    if (
+      box.bottom >= view.top - FIT_AHEAD_PX &&
+      box.top <= view.bottom + FIT_AHEAD_PX &&
+      box.right >= view.left - FIT_AHEAD_PX &&
+      box.left <= view.right + FIT_AHEAD_PX
+    ) {
+      setNear(true)
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        io.disconnect()
+        setNear(true)
+      },
+      { root, rootMargin: `${FIT_AHEAD_PX}px` }
+    )
+    io.observe(cell)
+    return () => io.disconnect()
+  }, [near, ref])
+  return near
 }
 
 /**
@@ -321,47 +373,8 @@ function useAutofit(
     return () => ro.disconnect()
   }, [outerRef])
 
-  /*
-   * Near the visible part of its list yet (`defer`). A thumbnail far down a
-   * long deck is fitted when it comes within FIT_AHEAD_PX of the view, not
-   * as the deck opens; one already in view is fitted before its first paint.
-   * The list marks itself with data-fit-root; without one there is nothing to
-   * wait for. Where it is is read from the thumbnail's frame (data-fit-cell)
-   * when it has one, and watched there.
-   */
-  const [near, setNear] = useState(!defer)
-  useLayoutEffect(() => {
-    if (near) return
-    const outer = outerRef.current
-    if (!outer) return
-    const root = outer.closest<HTMLElement>('[data-fit-root]')
-    if (!root || typeof IntersectionObserver === 'undefined') {
-      setNear(true)
-      return
-    }
-    const cell = outer.closest<HTMLElement>('[data-fit-cell]') ?? outer
-    const view = root.getBoundingClientRect()
-    const box = cell.getBoundingClientRect()
-    if (
-      box.bottom >= view.top - FIT_AHEAD_PX &&
-      box.top <= view.bottom + FIT_AHEAD_PX &&
-      box.right >= view.left - FIT_AHEAD_PX &&
-      box.left <= view.right + FIT_AHEAD_PX
-    ) {
-      setNear(true)
-      return
-    }
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return
-        io.disconnect()
-        setNear(true)
-      },
-      { root, rootMargin: `${FIT_AHEAD_PX}px` }
-    )
-    io.observe(cell)
-    return () => io.disconnect()
-  }, [near, outerRef])
+  // A thumbnail far down a long deck is fitted when it comes near the view, not as the deck opens.
+  const near = useNearView(outerRef, defer)
 
   /*
    * And when a font arrives. A face is fetched the first time something is
@@ -384,10 +397,22 @@ function useAutofit(
     return () => fonts.removeEventListener('loadingdone', refit)
   }, [family])
 
+  /*
+   * What the last fit was made for. React runs every layout effect again when
+   * a kept, hidden screen is shown, and the words are still fitted from
+   * before: on a deck of three hundred slides, refitting each was most of the
+   * time it took to go back to Presentation (sameFitInputs). A face that
+   * arrived while it was hidden still fits it again (faceLoadsFor), and a box
+   * resized meanwhile is fitted when its observer, set up again, reports it.
+   */
+  const lastFit = useRef<unknown[] | null>(null)
   useLayoutEffect(() => {
     const outer = outerRef.current
     const inner = innerRef.current
     if (!outer || !inner || !near) return
+    const inputs = [...deps, resizes, near, base, mode, mode === 'off' ? 0 : faceLoadsFor(family)]
+    if (sameFitInputs(lastFit.current, inputs)) return
+    lastFit.current = inputs
     if (mode === 'off') {
       inner.style.fontSize = `${base}px`
       // Painted as authored: no anchor shift left behind by an earlier fit.
@@ -465,6 +490,7 @@ const StillText: React.FC<{
   const boxRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const baseSize = layer.style.fontSize ?? Math.round(CANVAS.height * 0.075)
+  // Everything that changes how much room the words take, so a theme that only makes them bold fits them again.
   const fitted = useAutofit(boxRef, innerRef, baseSize * scale, layer.style.autofit, [
     layer.text,
     layer.rect.w,
@@ -474,6 +500,14 @@ const StillText: React.FC<{
     layer.style.padding,
     layer.style.lineHeight,
     layer.style.fontFamily,
+    layer.style.fontWeight,
+    layer.style.italic,
+    layer.style.letterSpacing,
+    layer.style.textTransform,
+    layer.style.list,
+    layer.style.verticalAlign,
+    // Justified lines run to the edge, which the fit measures (inkBounds).
+    layer.style.align,
     scale
   ], layer.style.fontFamily, deferFit)
 
@@ -583,7 +617,19 @@ const TimerLayerView: React.FC<{
     innerRef,
     baseSize,
     layer.style.autofit,
-    [displayed, layer.rect.w, layer.rect.h, baseSize, layer.style.autofit, layer.style.fontFamily, shown],
+    [
+      displayed,
+      layer.rect.w,
+      layer.rect.h,
+      baseSize,
+      layer.style.autofit,
+      layer.style.fontFamily,
+      layer.style.fontWeight,
+      layer.style.italic,
+      layer.style.letterSpacing,
+      layer.style.lineHeight,
+      shown
+    ],
     layer.style.fontFamily
   )
 
@@ -714,11 +760,15 @@ export const HtmlLayerView: React.FC<{ html: string; css: string; width: number;
 }) => {
   const host = useRef<HTMLDivElement>(null)
   const markup = useMemo(() => htmlLayerShadowMarkup({ html, css }), [html, css])
+  // Written once per change: React runs this again when a kept, hidden screen is shown, and writing it again restarted the layer.
+  const written = useRef<string | null>(null)
   useLayoutEffect(() => {
     const el = host.current
     if (!el) return
     const root = el.shadowRoot ?? el.attachShadow({ mode: 'open' })
+    if (written.current === markup) return
     root.innerHTML = markup
+    written.current = markup
   }, [markup])
   return (
     <div style={{ width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
@@ -752,8 +802,10 @@ const LayerView: React.FC<{
   clock?: number
   message?: { text: string; values: Record<string, string> }
   still?: boolean
+  /** A still's media: from posters, once near the view. */
+  stills?: Stills
   deferFit?: boolean
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, timerHidden, resolveAsset, editing, onEditText, clock, message, still, deferFit }) => {
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, timerHidden, resolveAsset, editing, onEditText, clock, message, still, stills, deferFit }) => {
   switch (layer.kind) {
     case 'text':
       return (
@@ -863,17 +915,27 @@ const LayerView: React.FC<{
           </div>
         )
       }
-      // A still (a thumbnail) holds the first frame: MediaFrame keeps the thumbnails' video rules.
+      /*
+       * A still (a thumbnail) is drawn from the poster or thumbnail when there
+       * is one, and nothing yet while that is asked for or far off in its
+       * list; MediaFrame keeps the thumbnails' video rules.
+       */
+      if (stills && !stills.near) return null
+      const px = stills ? drawnPx(layer.rect.w * scale, layer.fit, layer.crop, stills.dpr) : 0
+      const src = stills && layer.kind === 'image' ? stillPicture(layer.assetId, url, stills.poster, px) : url
+      const poster = stills && layer.kind === 'video' ? stillVideo(layer.assetId, stills.poster) : undefined
+      if (!src || poster === false) return null
       return (
         <MediaFrame
           kind={layer.kind}
-          src={url}
+          src={src}
           fit={layer.fit}
           crop={layer.crop}
           autoPlay={layer.autoplay}
           loop={layer.loop}
           muted={layer.muted}
           still={still}
+          poster={poster}
           radius={layer.radius * scale}
           tag="layer"
         />
@@ -883,6 +945,72 @@ const LayerView: React.FC<{
     default:
       return null
   }
+}
+
+/**
+ * A background on the screens, in a box of its own: the slide's, or the last
+ * slide's beneath it while it goes. Keyed by what it is drawn from
+ * (backgroundKey), so the same picture or video is the same element from
+ * slide to slide, restyled where it stands.
+ *
+ * `waiting`, it is held unseen until it can be seen, and `onReady` is told:
+ * a video once its first frame is decoded, a picture once it is. A video's
+ * box was black until then, and that black faded in over the last background.
+ */
+const Backdrop: React.FC<{
+  bg: Background
+  resolveAsset?: (id: string) => string | undefined
+  still?: boolean
+  /** A still's media: from posters, once near the view; `width` is the slide's, to judge a thumbnail by. */
+  stills?: Stills
+  width: number
+  animation?: string
+  waiting?: boolean
+  onReady?: (background: string) => void
+}> = ({ bg, resolveAsset, still, stills, width, animation, waiting = false, onReady }) => {
+  const box = useRef<HTMLDivElement>(null)
+  // What is drawn: a still's thumbnail or poster in place of the file. What it is named by stays the file.
+  const drawn = stills ? stillBackground(bg, resolveAsset, stills, width) : bg
+  const poster = stills && drawn.type === 'video' ? stillVideo(drawn.assetId, stills.poster) : undefined
+  const css = useMemo(() => bgStyle(drawn, resolveAsset), [drawn, resolveAsset])
+  const media = backgroundMedia(drawn, resolveAsset)
+  const picture = drawn.type === 'image' ? (drawn.assetId ? resolveAsset?.(drawn.assetId) : drawn.value) || undefined : undefined
+  const named = backgroundKey(bg)
+  const holds = bg.autoplay === false
+  const kind = bg.type === 'video' || bg.type === 'image' ? bg.type : null
+
+  useEffect(() => {
+    const el = box.current
+    if (!waiting || !onReady || !el) return
+    return whenSeen(el, kind, picture, holds, () => onReady(named))
+  }, [waiting, onReady, named, kind, media?.kind, media?.url, picture, holds, poster])
+
+  return (
+    <div
+      ref={box}
+      data-slide-backdrop=""
+      style={{ position: 'absolute', inset: 0, ...css, animation: waiting ? undefined : animation, opacity: waiting ? 0 : undefined }}
+    >
+      {media && poster !== false && (
+        <MediaFrame
+          kind={media.kind}
+          src={media.url}
+          fit={bg.fit}
+          crop={bg.crop}
+          autoPlay={bg.autoplay !== false}
+          loop={bg.loop !== false}
+          muted={bg.muted !== false}
+          still={still}
+          poster={poster}
+          style={{ position: 'absolute', inset: 0 }}
+          tag="background"
+        />
+      )}
+      {typeof bg.dim === 'number' && bg.dim > 0 && (
+        <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${bg.dim})` }} />
+      )}
+    </div>
+  )
 }
 
 export const SlideView: React.FC<SlideViewProps> = ({
@@ -907,27 +1035,68 @@ export const SlideView: React.FC<SlideViewProps> = ({
   message,
   className,
   style,
-  layerKey,
-  layerAnimation,
-  backgroundAnimation,
-  underlay,
+  handover,
   allLayers
 }) => {
   const scale = width / CANVAS.width
   const height = width * (CANVAS.height / CANVAS.width)
+  const live = handover?.state
+  const boxed = handover !== undefined
+  const root = useRef<HTMLDivElement>(null)
+  // A thumbnail far down a long list draws its pictures and videos once it comes near the view, as its words are fitted.
+  const near = useNearView(root, Boolean(still && deferFit))
+  const stills = useStills(Boolean(still), near)
+  // A still's background drawn from its thumbnail, when it has one (posters.ts).
+  const own = stills && !boxed ? stillBackground(slide.background, resolveAsset, stills, width) : slide.background
   const background = useMemo((): React.CSSProperties => {
-    const own = bgStyle(slide.background, resolveAsset)
-    return transparency && Object.keys(own).length === 0 ? { background: 'var(--checker)' } : own
-  }, [slide.background, resolveAsset, transparency])
+    // On the screens the background is a box of its own (Backdrop).
+    if (boxed) return {}
+    const css = bgStyle(own, resolveAsset)
+    return transparency && Object.keys(css).length === 0 ? { background: 'var(--checker)' } : css
+  }, [boxed, own, resolveAsset, transparency])
   // The box a message's words go in: the one named, else the first text box.
   const messageLayerId = message
     ? (slide.layers.find((l) => l.kind === 'text' && l.id === message.layerId) ??
         slide.layers.find((l) => l.kind === 'text'))?.id ?? null
     : null
-  const mediaBg = backgroundMedia(slide.background, resolveAsset)
-  const backdrop = (
+  /*
+   * Elsewhere (thumbnails, the editor) the background is the slide's own CSS
+   * and a picture or video as its first child. On the screens it is a keyed
+   * list of boxes: the one showing as this slide came up, whole beneath this
+   * one's until that has come in over it, then gone; each the same element
+   * throughout.
+   */
+  const mediaBg = handover ? null : backgroundMedia(own, resolveAsset)
+  const poster = stills && own.type === 'video' ? stillVideo(own.assetId, stills.poster) : undefined
+  const out = live?.outgoing ?? null
+  const backdrop = handover ? (
+    [
+      out?.backdrop && backgroundKey(out.backdrop) !== backgroundKey(slide.background) ? (
+        <Backdrop
+          key={backgroundKey(out.backdrop)}
+          bg={out.backdrop}
+          resolveAsset={resolveAsset}
+          still={still}
+          stills={stills}
+          width={width}
+          animation={!handover.state.waiting && out.backgroundFades ? handover.fadeOut : undefined}
+        />
+      ) : null,
+      <Backdrop
+        key={backgroundKey(slide.background)}
+        bg={slide.background}
+        resolveAsset={resolveAsset}
+        still={still}
+        stills={stills}
+        width={width}
+        animation={handover.state.background ? handover.fadeIn : undefined}
+        waiting={handover.state.waiting}
+        onReady={handover.state.ready}
+      />
+    ]
+  ) : (
     <>
-      {mediaBg && (
+      {mediaBg && poster !== false && (
         <MediaFrame
           kind={mediaBg.kind}
           src={mediaBg.url}
@@ -937,6 +1106,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
           loop={slide.background.loop !== false}
           muted={slide.background.muted !== false}
           still={still}
+          poster={poster}
           style={{ position: 'absolute', inset: 0 }}
           tag="background"
         />
@@ -947,107 +1117,136 @@ export const SlideView: React.FC<SlideViewProps> = ({
     </>
   )
 
+  /**
+   * One layer's box. `going` is the last slide's, fading out. On the screens
+   * it always has the inner box its entrance or its fade is on: added only
+   * while it faded, its picture, video or camera was made again each time the
+   * fade began and ended.
+   */
+  const layerBox = (
+    layer: Layer,
+    order: number,
+    key: string,
+    fade: string | undefined,
+    going: boolean,
+    at: number | undefined
+  ): React.ReactNode => {
+    // Back to front, one after another, as the editor's preview plays them.
+    const enter = !going && entrances && !still && layer.entrance ? layer.entrance : null
+    // A layer with an entrance makes that entrance; otherwise it fades in as the slide changes.
+    const animation = enter
+      ? `layerEnter-${enter} ${ENTRANCE_MS}ms ${ENTRANCE_EASING} ${order * ENTRANCE_STAGGER_MS}ms both`
+      : fade
+    const view = (
+      <LayerView
+        layer={layer}
+        scale={scale}
+        timerSeconds={timerSeconds}
+        timerLabel={timerLabel}
+        timerActive={timerActive}
+        timerHidden={timerHidden}
+        resolveAsset={resolveAsset}
+        editing={!going && editingLayerId === layer.id}
+        onEditText={onEditText}
+        clock={at}
+        message={!going && message && layer.id === messageLayerId ? message : undefined}
+        still={still}
+        stills={stills}
+        deferFit={deferFit}
+      />
+    )
+    const picks = !going && onSelectLayer
+    return (
+      <div
+        key={key}
+        data-slide-layer={layer.id}
+        onClick={
+          picks
+            ? (e) => {
+                e.stopPropagation()
+                onSelectLayer(layer.id)
+              }
+            : undefined
+        }
+        onPointerDown={!going && onLayerPointerDown ? (e) => onLayerPointerDown(layer.id, e) : undefined}
+        style={{
+          position: 'absolute',
+          left: layer.rect.x * scale,
+          top: layer.rect.y * scale,
+          width: layer.rect.w * scale,
+          height: layer.rect.h * scale,
+          opacity: layer.opacity,
+          transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
+          outline: !going && selectedLayerId === layer.id ? '1px solid #8b9cf5' : undefined,
+          cursor: picks ? (layer.locked ? 'default' : 'move') : undefined,
+          pointerEvents: picks ? 'auto' : 'none',
+          // Over the last slide's layers, which come after these in the list.
+          zIndex: handover && !going ? 1 : undefined
+        }}
+      >
+        {handover || animation ? (
+          // Inside the layer, so a fade ends at the layer's own opacity rather than replacing it.
+          <div
+            data-layer-motion=""
+            data-layer-entrance={enter ?? undefined}
+            data-layer-fade={!enter && fade ? '' : undefined}
+            style={
+              {
+                position: 'absolute',
+                inset: 0,
+                animation,
+                ...(enter ? { '--enter-rise': `${ENTRANCE_RISE * scale}px`, '--enter-zoom': String(ENTRANCE_ZOOM_FROM) } : null)
+              } as React.CSSProperties
+            }
+          >
+            {view}
+          </div>
+        ) : (
+          view
+        )}
+      </div>
+    )
+  }
+
+  const layers = (allLayers ? slide.layers : shownLayers(slide.layers)).map((layer, order) =>
+    layer.visible
+      ? layerBox(layer, order, live?.keys.get(layer.id) ?? layer.id, live?.fadeIn.has(layer.id) ? handover?.fadeIn : undefined, false, clock)
+      : null
+  )
+  /*
+   * The last slide's layers that do not carry on, fading out beneath this
+   * one's. In the same list, after them, under the keys they were drawn
+   * under: each is still the element it was, and no layer that stays moves.
+   */
+  if (handover && out && out.layers.size > 0) {
+    for (const layer of shownLayers(out.slide.layers)) {
+      if (!layer.visible || !out.layers.has(layer.id)) continue
+      layers.push(layerBox(layer, 0, out.keys.get(layer.id) ?? layer.id, handover.fadeOut, true, out.at))
+    }
+  }
+
   return (
     <div
+      ref={root}
       className={className}
       style={{
         position: 'relative',
         width,
         height,
         overflow: 'hidden',
-        // Fading in, the background is drawn in a box of its own, over the last slide's.
-        ...(backgroundAnimation ? {} : background),
+        ...background,
+        // The layers raised over the last slide's are raised within this slide alone.
+        isolation: handover ? 'isolate' : undefined,
         ...style
       }}
     >
-      {backgroundAnimation ? (
-        <div data-slide-backdrop="" style={{ position: 'absolute', inset: 0, ...background, animation: backgroundAnimation }}>
-          {backdrop}
-        </div>
-      ) : (
-        backdrop
-      )}
-      {underlay}
+      {backdrop}
 
       {showSafeArea && (
         <div style={{ position: 'absolute', inset: '6%', border: '1px dashed rgba(255,255,255,.15)', pointerEvents: 'none' }} />
       )}
 
-      {(allLayers ? slide.layers : shownLayers(slide.layers)).map((layer, order) => {
-        if (!layer.visible) return null
-        // Back to front, one after another, as the editor's preview plays them.
-        const enter = entrances && !still && layer.entrance ? layer.entrance : null
-        // A layer with an entrance makes that entrance; otherwise it fades in as the slide changes.
-        const fade = enter ? undefined : layerAnimation?.(layer)
-        const view = (
-          <LayerView
-            layer={layer}
-            scale={scale}
-            timerSeconds={timerSeconds}
-            timerLabel={timerLabel}
-            timerActive={timerActive}
-            timerHidden={timerHidden}
-            resolveAsset={resolveAsset}
-            editing={editingLayerId === layer.id}
-            onEditText={onEditText}
-            clock={clock}
-            message={message && layer.id === messageLayerId ? message : undefined}
-            still={still}
-            deferFit={deferFit}
-          />
-        )
-        return (
-          <div
-            key={layerKey?.(layer) ?? layer.id}
-            data-slide-layer={layer.id}
-            onClick={
-              onSelectLayer
-                ? (e) => {
-                    e.stopPropagation()
-                    onSelectLayer(layer.id)
-                  }
-                : undefined
-            }
-            onPointerDown={onLayerPointerDown ? (e) => onLayerPointerDown(layer.id, e) : undefined}
-            style={{
-              position: 'absolute',
-              left: layer.rect.x * scale,
-              top: layer.rect.y * scale,
-              width: layer.rect.w * scale,
-              height: layer.rect.h * scale,
-              opacity: layer.opacity,
-              transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
-              outline: selectedLayerId === layer.id ? '1px solid #8b9cf5' : undefined,
-              cursor: onSelectLayer ? (layer.locked ? 'default' : 'move') : undefined,
-              pointerEvents: onSelectLayer ? 'auto' : 'none'
-            }}
-          >
-            {enter ? (
-              <div
-                data-layer-entrance={enter}
-                style={
-                  {
-                    position: 'absolute',
-                    inset: 0,
-                    animation: `layerEnter-${enter} ${ENTRANCE_MS}ms ${ENTRANCE_EASING} ${order * ENTRANCE_STAGGER_MS}ms both`,
-                    '--enter-rise': `${ENTRANCE_RISE * scale}px`,
-                    '--enter-zoom': String(ENTRANCE_ZOOM_FROM)
-                  } as React.CSSProperties
-                }
-              >
-                {view}
-              </div>
-            ) : fade ? (
-              // Inside the layer, so the fade ends at the layer's own opacity rather than replacing it.
-              <div data-layer-fade="" style={{ position: 'absolute', inset: 0, animation: fade }}>
-                {view}
-              </div>
-            ) : (
-              view
-            )}
-          </div>
-        )
-      })}
+      {layers}
     </div>
   )
 }

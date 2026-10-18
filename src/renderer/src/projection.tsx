@@ -7,18 +7,16 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DisplayLayout, LibraryCollection, ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
+import type { DisplayLayout, ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
 import type { LibraryLooks } from '@shared/ipc'
 import { ProgramView } from './components/slide/ProgramView'
 import { StageView } from './components/slide/StageView'
+import { keepNames, keepSame, looksChanged, markNames, type NamesDue } from './components/slide/outputLooks'
 import { useAssetResolver } from './lib/assets'
 import { defaultLayouts, defaultStageLayouts } from '@shared/defaults'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { preloadSlideFonts } from './lib/fonts'
 import './theme/global.css'
-
-/** The library collections an output paints with (LibraryLooks); a change to any other is not fetched for. */
-const LOOKS = new Set<LibraryCollection>(['layouts', 'themes', 'stageLayouts', 'items'])
 
 preloadSlideFonts()
 
@@ -31,6 +29,9 @@ preloadSlideFonts()
  */
 const OUTPUT_ID = new URLSearchParams(window.location.search).get('output')
 
+/** How long a window that has just opened waits for its looks before painting with the defaults. */
+const LOOKS_WAIT_MS = 1500
+
 const Projection: React.FC = () => {
   const [program, setProgram] = useState<ProgramState | null>(null)
   const [timer, setTimer] = useState<TimerState | null>(null)
@@ -41,6 +42,13 @@ const Projection: React.FC = () => {
   // For a stage screen: its layouts, and item names for its Item object.
   const [stageLayouts, setStageLayouts] = useState<StageLayout[]>(defaultStageLayouts())
   const [itemNames, setItemNames] = useState<Map<string, string>>(() => new Map())
+  /*
+   * Whether the first looks are in. A verse put up as the window opened was
+   * drawn a few milliseconds before them, in the default look and with its
+   * fade, and kept that entrance; the window paints nothing until they arrive,
+   * or for at most LOOKS_WAIT_MS should they not.
+   */
+  const [looksIn, setLooksIn] = useState(false)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
 
   /**
@@ -63,6 +71,55 @@ const Projection: React.FC = () => {
   const resolveAsset = useAssetResolver()
   const [showExit, setShowExit] = useState(false)
   const hideAt = useRef<number>(0)
+
+  /*
+   * What this window paints with — layouts, themes, stage layouts and item
+   * names — and not the library: that is every song's slides, tens of
+   * megabytes for a large one, fetched again by every screen at each change.
+   * Whatever is the same as before is kept as it was (outputLooks.ts).
+   */
+  /*
+   * Item names are shown only by a stage screen's Item object. An audience
+   * screen asks for none, and notes the names a change may have left out of
+   * date (namesDue) for the moment it is made a stage screen; a stage screen
+   * asks for just those and merges them into the names it holds.
+   */
+  const stage = useRef(false)
+  // None read yet: the first request a stage screen makes reads them all.
+  const namesDue = useRef<NamesDue>('all')
+  /** `asked`: the names the request asked for, null for none. */
+  const adopt = useCallback((looks: LibraryLooks, asked: NamesDue | null): void => {
+    if (looks.layouts.length) setLayouts((was) => keepSame(was, looks.layouts))
+    setThemes((was) => keepSame(was, looks.themes))
+    if (looks.stageLayouts.length) setStageLayouts((was) => keepSame(was, looks.stageLayouts))
+    if (asked === 'all') setItemNames((was) => keepNames(was, looks.itemNames))
+    else if (asked?.size) {
+      const ids = [...asked]
+      setItemNames((was) => keepNames(was, looks.itemNames, ids))
+    }
+    // Read, unless a change marked more since it was asked.
+    if (asked && namesDue.current === asked) namesDue.current = new Set()
+  }, [])
+  /*
+   * Only the newest request for the looks is adopted; an older answer arriving
+   * late is dropped. The names it asked for are still due, so the newer one
+   * asked for them too.
+   */
+  const looksAsked = useRef(0)
+  const fetchLooks = useCallback((): Promise<void> => {
+    const mine = ++looksAsked.current
+    const asked = stage.current ? namesDue.current : null
+    const names = asked === 'all' ? true : asked?.size ? [...asked] : false
+    return window.autosermon['library:looks']({ names }).then((looks) => {
+      if (mine === looksAsked.current) adopt(looks, asked)
+    })
+  }, [adopt])
+  const isStage = isStageOutput(program?.outputs.find((o) => o.id === OUTPUT_ID))
+  useEffect(() => {
+    stage.current = isStage
+    const due = namesDue.current
+    if (isStage && (due === 'all' || due.size > 0)) void fetchLooks()
+  }, [isStage, fetchLooks])
 
   useEffect(() => {
     const onResize = (): void => setSize({ w: window.innerWidth, h: window.innerHeight })
@@ -108,17 +165,6 @@ const Projection: React.FC = () => {
 
   useEffect(() => {
     /*
-     * What this window paints with — layouts, themes, stage layouts and item
-     * names — and not the library: that is every song's slides, tens of
-     * megabytes for a large one, fetched again by every screen at each change.
-     */
-    const adopt = (looks: LibraryLooks): void => {
-      if (looks.layouts.length) setLayouts(looks.layouts)
-      setThemes(looks.themes)
-      if (looks.stageLayouts.length) setStageLayouts(looks.stageLayouts)
-      setItemNames(new Map(Object.entries(looks.itemNames)))
-    }
-    /*
      * The first answers are a snapshot taken when they were asked for, and the
      * library's is the slowest. Whatever the main process pushes while they are
      * on the way is newer than they are, so the snapshot only fills in what
@@ -127,20 +173,15 @@ const Projection: React.FC = () => {
      */
     let pushedProgram = false
     let pushedTimer = false
-    // Only the newest request for the looks is adopted; an older answer arriving late is dropped.
-    let looksAsked = 0
-    const fetchLooks = (): Promise<void> => {
-      const mine = ++looksAsked
-      return window.autosermon['library:looks']().then((looks) => {
-        if (mine === looksAsked) adopt(looks)
+    const waited = window.setTimeout(() => setLooksIn(true), LOOKS_WAIT_MS)
+    void fetchLooks()
+      .catch(() => undefined)
+      .finally(() => {
+        window.clearTimeout(waited)
+        setLooksIn(true)
       })
-    }
     void (async () => {
-      const [p, t] = await Promise.all([
-        window.autosermon['program:state'](),
-        window.autosermon['timer:state'](),
-        fetchLooks()
-      ])
+      const [p, t] = await Promise.all([window.autosermon['program:state'](), window.autosermon['timer:state']()])
       if (!pushedProgram) setProgram(p)
       if (!pushedTimer) setTimer(t)
     })()
@@ -153,12 +194,12 @@ const Projection: React.FC = () => {
         pushedTimer = true
         setTimer(e.state)
       } else if (e.type === 'library:changed') {
+        namesDue.current = markNames(namesDue.current, e.collections, e.itemIds)
         // A change that names only what this window does not paint with is not fetched for.
-        if (e.collections && !e.collections.some((c) => LOOKS.has(c))) return
-        void fetchLooks()
+        if (looksChanged(e.collections, stage.current)) void fetchLooks()
       }
     })
-  }, [])
+  }, [fetchLooks])
 
   const exitButton = (
     <button
@@ -193,7 +234,7 @@ const Projection: React.FC = () => {
     </button>
   )
 
-  if (!program) {
+  if (!program || !looksIn) {
     return (
       <div style={{ width: '100%', height: '100%', background: '#000' }}>{exitButton}</div>
     )
@@ -224,6 +265,7 @@ const Projection: React.FC = () => {
       }}
     >
       {/* A stage screen faces the platform and paints its stage layout; every other screen, the program. */}
+      <ScreenGuard resetKey={program.contentAt ?? 0}>
       {isStageOutput(output) ? (
         <StageView
           layout={stageLayoutFor(stageLayouts, output)}
@@ -252,11 +294,46 @@ const Projection: React.FC = () => {
           timerLabel={timer?.currentSessionName ?? undefined}
           timerHidden={timer?.hidden ?? false}
           resolveAsset={resolveAsset}
+          // A clip is heard from the one screen the program names; from every screen it was heard two and three times, a beat apart.
+          soundAs={OUTPUT_ID}
         />
       )}
+      </ScreenGuard>
       {exitButton}
     </div>
   )
+}
+
+/**
+ * Keeps a screen alive past a picture it could not draw.
+ *
+ * Without it, one slide that failed to draw (a layer missing a field it was
+ * expected to have) took the whole window down: React unmounts everything on
+ * an error nothing catches, and the screen stayed black for the rest of the
+ * service, whatever went up next. Now that picture alone is left out, and
+ * the next thing put up (a new `resetKey`) is drawn again.
+ */
+class ScreenGuard extends React.Component<React.PropsWithChildren<{ resetKey: number }>, { failedAt: number | null }> {
+  state = { failedAt: null as number | null }
+
+  static getDerivedStateFromError(): { failedAt: number } {
+    return { failedAt: -1 }
+  }
+
+  componentDidCatch(err: unknown): void {
+    this.setState({ failedAt: this.props.resetKey })
+    console.error('This screen could not draw what is up:', err)
+  }
+
+  componentDidUpdate(prev: { resetKey: number }): void {
+    if (this.state.failedAt !== null && prev.resetKey !== this.props.resetKey && this.state.failedAt !== this.props.resetKey) {
+      this.setState({ failedAt: null })
+    }
+  }
+
+  render(): React.ReactNode {
+    return this.state.failedAt === null ? this.props.children : null
+  }
 }
 
 createRoot(document.getElementById('root') as HTMLElement).render(<Projection />)

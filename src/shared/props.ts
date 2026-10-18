@@ -10,11 +10,14 @@
 import type {
   Id,
   Layer,
+  Output,
   OutputLayers,
   ProgramProp,
   Prop,
   ScrollDirection,
   Slide,
+  SoundLayer,
+  SoundOutputs,
   TextLayer,
   TextScroll,
   TextStyle,
@@ -51,6 +54,43 @@ export const coerceOutputLayers = (v: unknown): OutputLayers => {
     props: o.props !== false,
     messages: o.messages !== false
   }
+}
+
+/** The layers a clip can be on, in the order a screen paints them. */
+export const SOUND_LAYERS: readonly SoundLayer[] = ['media', 'slides', 'props', 'messages']
+
+/**
+ * The one screen whose videos make their sound, for each layer a clip can be
+ * on.
+ *
+ * Every audience screen plays the same clip through the same speakers, kept
+ * only within half a second of the others, so with each making its sound the
+ * room heard it two and three times over, a beat apart. One screen sounds
+ * each layer: of the switched-on audience screens with a window open (`open`)
+ * and not cut on their own that paint it, the first of those painting the
+ * most layers, so one screen sounds them all where one can. A layer is
+ * sounded only where it is painted: a screen with Media off would leave a
+ * clip on the media layer silent. A screen cut alone hands its sound on, as
+ * the screens it leaves still show the clip. Null for a layer no screen
+ * paints.
+ */
+export const soundOutputsOf = (
+  outputs: readonly Pick<Output, 'id' | 'enabled' | 'role' | 'blackout' | 'layers'>[],
+  open: (id: Id) => boolean
+): SoundOutputs => {
+  const best: SoundOutputs = { media: null, slides: null, props: null, messages: null }
+  const most: Record<SoundLayer, number> = { media: 0, slides: 0, props: 0, messages: 0 }
+  for (const o of outputs) {
+    if (!o.enabled || o.role === 'stage' || o.blackout || !open(o.id)) continue
+    const l = coerceOutputLayers(o.layers)
+    const painted = SOUND_LAYERS.filter((k) => l[k]).length
+    for (const k of SOUND_LAYERS) {
+      if (!l[k] || painted <= most[k]) continue
+      best[k] = o.id
+      most[k] = painted
+    }
+  }
+  return best
 }
 
 /* -------------------------------------------------------------- scrolling */

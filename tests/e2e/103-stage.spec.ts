@@ -16,7 +16,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { defaultStageLayouts, textSlide } from '../../src/shared/defaults'
-import type { Output, ProgramState, ServiceItem, Settings, StageLayout } from '../../src/shared/types'
+import type {
+  Output,
+  ProgramState,
+  ServiceItem,
+  Settings,
+  StageLayout,
+  TextLayer,
+  TimerLayer
+} from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -198,6 +206,30 @@ test('the Stage tab shows the stage message on the stage screen and nowhere else
   await audience.waitForTimeout(600)
   expect(await painted(audience)).not.toContain(`${P} Two minutes`)
   expect(await painted(audience)).not.toContain(`${P} Time up`)
+
+  /*
+   * An edit not yet shown stays in the box while the slides go on. The box
+   * used to follow every program change, and a slide click put the words
+   * that were up back over it.
+   */
+  const field = box.getByLabel('Stage message')
+  await field.fill(`${P} Wrap up now`)
+  await field.blur()
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: song.id, slideIndex: 1, slide: song.slides[1] })
+  await expect
+    .poll(async () => {
+      const content = (await program()).content
+      return content?.type === 'slide' ? content.slideIndex : null
+    })
+    .toBe(1)
+  await h.page.waitForTimeout(300)
+  await expect(field).toHaveValue(`${P} Wrap up now`)
+  expect((await program()).stageMessage?.text).toBe(`${P} Two minutes`)
+  // Changed from elsewhere, the box follows.
+  await invoke(h.page, 'program:stageMessage', `${P} From the other desk`)
+  await expect(field).toHaveValue(`${P} From the other desk`)
+  await invoke(h.page, 'program:stageMessage', `${P} Two minutes`)
+  await expect(field).toHaveValue(`${P} Two minutes`)
 })
 
 test('the stage screen shows the slide now and the one coming', async () => {
@@ -812,4 +844,97 @@ test('a verse sent from the Bible screen shows the next verse on the stage scree
   await expect.poll(() => objectText(stage, 'next-text'), { timeout: 10_000 }).toContain('without form')
   expect(await objectText(stage, 'next-text')).toContain('Genesis 1:2')
   await invoke(h.page, 'program:clear')
+})
+
+test('the Current slide picture hides a countdown the Timer screen hides from the display', async () => {
+  const stage = await awaitWindow(STAGE.id)
+  await invoke(h.page, 'program:stageLayout', STAGE.id, 'stage-pictures')
+  await expect.poll(() => stageLayoutOn(stage), { timeout: 10_000 }).toBe('stage-pictures')
+
+  const base = textSlide(`${P} countdown`, { id: `${P}-cd1`, transition: { kind: 'none', duration: 0 } })
+  const countdown: TimerLayer = {
+    id: `${P}-cd-timer`,
+    kind: 'timer',
+    name: 'Timer',
+    rect: { x: 96, y: 640, w: 1728, h: 300 },
+    rotation: 0,
+    opacity: 1,
+    visible: true,
+    locked: false,
+    format: 'ms',
+    showSessionName: false,
+    hideWhenInactive: false,
+    onEnd: 'zero',
+    onOverrun: 'color',
+    style: (base.layers[0] as TextLayer).style
+  }
+  const item: ServiceItem = {
+    ...song,
+    id: `${P}-countdown`,
+    name: `${P} Countdown`,
+    slides: [{ ...base, layers: [...base.layers, countdown] }]
+  }
+  await invoke(h.page, 'library:saveItem', item)
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: item.slides[0] })
+
+  // The picture is the audience's: what the display hides is hidden in it too.
+  const picture = (): Promise<string> =>
+    stage.evaluate(
+      () => document.querySelector<HTMLElement>('[data-stage-picture="current"]')?.innerText.replace(/\s+/g, ' ') ?? ''
+    )
+  await expect.poll(picture, { timeout: 10_000 }).toContain('5:00')
+  expect(await picture()).toContain(`${P} countdown`)
+  try {
+    await invoke(h.page, 'timer:hide', true)
+    await expect.poll(picture, { timeout: 10_000 }).not.toContain('5:00')
+    expect(await picture()).toContain(`${P} countdown`)
+  } finally {
+    await invoke(h.page, 'timer:hide', false)
+    await invoke(h.page, 'program:clear')
+  }
+})
+
+test('the Item object follows a rename of the song up, and a song made while the screen faced the audience', async () => {
+  const stage = await awaitWindow(STAGE.id)
+  const words = defaultStageLayouts().find((l) => l.id === 'stage-words')!
+  const itemLayout: StageLayout = {
+    ...words,
+    id: `${P}-item`,
+    name: `${P} Item`,
+    system: false,
+    objects: [{ ...words.objects[0], id: `${P}-item-name`, kind: 'item' }]
+  }
+  const late: ServiceItem = {
+    ...song,
+    id: `${P}-late`,
+    name: `${P} Late song`,
+    slides: song.slides.map((s) => ({ ...s, id: `${P}-late-${s.id}` }))
+  }
+  await invoke(h.page, 'library:saveStageLayout', itemLayout)
+  try {
+    await invoke(h.page, 'program:stageLayout', STAGE.id, itemLayout.id)
+    await expect.poll(() => stageLayoutOn(stage), { timeout: 10_000 }).toBe(itemLayout.id)
+    await invoke(h.page, 'program:show', { type: 'slide', itemId: song.id, slideIndex: 0, slide: song.slides[0] })
+    await expect.poll(() => objectText(stage, 'item'), { timeout: 10_000 }).toBe(song.name)
+
+    // A save names the song, and the stage screen reads that one name again.
+    await invoke(h.page, 'library:saveItem', { ...song, name: `${P} Song renamed`, updatedAt: Date.now() })
+    await expect.poll(() => objectText(stage, 'item'), { timeout: 10_000 }).toBe(`${P} Song renamed`)
+
+    // An audience screen reads no names; made a stage screen again, it has the ones it missed.
+    await invoke(h.page, 'program:updateOutput', STAGE.id, { role: 'audience' })
+    await expect.poll(async () => (await outputNow(STAGE.id))?.role).toBe('audience')
+    await invoke(h.page, 'library:saveItem', late)
+    await invoke(h.page, 'program:show', { type: 'slide', itemId: late.id, slideIndex: 0, slide: late.slides[0] })
+    await invoke(h.page, 'program:updateOutput', STAGE.id, { role: 'stage', stageLayoutId: itemLayout.id })
+    const back = await awaitWindow(STAGE.id)
+    await expect.poll(() => objectText(back, 'item'), { timeout: 10_000 }).toBe(late.name)
+  } finally {
+    await invoke(h.page, 'program:clear')
+    await invoke(h.page, 'program:updateOutput', STAGE.id, { role: 'stage', stageLayoutId: 'stage-current-next' })
+    await invoke(h.page, 'library:saveItem', song)
+    await invoke(h.page, 'library:deleteItem', late.id).catch(() => undefined)
+    await invoke(h.page, 'library:deleteStageLayout', itemLayout.id).catch(() => undefined)
+  }
 })

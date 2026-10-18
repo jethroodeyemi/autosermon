@@ -26,9 +26,16 @@ export interface MultiviewProps {
   timerSeconds?: number
   timerActive?: boolean
   timerHidden?: boolean
+  /** The session running now, beside the time, as the screens show it. */
+  timerLabel?: string
   resolveAsset?: (id: string) => string | undefined
   /** Rendered small inside the operator's panel rather than on a screen. */
   preview?: boolean
+  /**
+   * How many switched-on tiles open real players, audience screens first;
+   * the rest are drawn still. Every one of them when not given.
+   */
+  live?: number
   /** Stage screens' tiles paint their stage layout. */
   stageLayouts?: StageLayout[]
   itemName?: (id: string) => string | undefined
@@ -51,8 +58,10 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
   timerSeconds = 0,
   timerActive = false,
   timerHidden = false,
+  timerLabel,
   resolveAsset,
   preview,
+  live,
   stageLayouts = [],
   itemName
 }) => {
@@ -63,6 +72,14 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
    * per frame, for as long as it was open.
    */
   const shown = state.outputs.filter((o) => o.id !== self?.id)
+  /*
+   * Which tiles move: the first `live` switched-on screens, audience screens
+   * before stage ones. A stage monitor is often listed before the projector,
+   * and its tile would take the one player the panel allows, leaving the
+   * wall the room watches as a poster. Every other tile is drawn still.
+   */
+  const order = [...shown.filter((o) => o.enabled && !isStageOutput(o)), ...shown.filter((o) => o.enabled && isStageOutput(o))]
+  const moving = new Set((live === undefined ? order : order.slice(0, live)).map((o) => o.id))
 
   const columns = multiviewColumns(shown.length)
   const gap = Math.max(2, Math.round(width * 0.006))
@@ -101,6 +118,14 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
         alignContent: 'center'
       }}
     >
+      {/*
+        A screen switched off is drawn as it would be, still: its videos from
+        their poster frame (ProgramView's `still`). Every computer with a
+        second monitor tiles the operator's own monitor, off, and its tile
+        decoded the media layer's video for nobody, on top of the projector's.
+        The operator's panel lets one screen move (live): one decoder, not one
+        per screen.
+      */}
       {shown.map((output) => (
         <div key={output.id} style={{ position: 'relative', lineHeight: 0 }}>
           {isStageOutput(output) ? (
@@ -113,11 +138,13 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               layouts={layouts}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
+              timerLabel={timerLabel}
               resolveAsset={resolveAsset}
               itemName={itemName}
               preview={preview}
               stageLayouts={stageLayouts}
               timerHidden={timerHidden}
+              still={!moving.has(output.id)}
             />
           ) : (
             <ProgramView
@@ -128,9 +155,11 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               layouts={layouts}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
+              timerLabel={timerLabel}
               timerHidden={timerHidden}
               resolveAsset={resolveAsset}
               preview={preview}
+              still={!moving.has(output.id)}
             />
           )}
           <span

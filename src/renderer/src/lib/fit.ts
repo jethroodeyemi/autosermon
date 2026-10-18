@@ -92,12 +92,13 @@ const inkBounds = (el: HTMLElement): { top: number; bottom: number; left: number
  * border box hands the text that space back, so the text overflows a padded
  * box by exactly the padding — visibly, on the projector.
  */
-const contentBox = (el: HTMLElement): { top: number; bottom: number; left: number; right: number } => {
+const contentBox = (el: HTMLElement, k: number): { top: number; bottom: number; left: number; right: number } => {
   const box = el.getBoundingClientRect()
   const css = getComputedStyle(el)
+  // Padding is in the box's own pixels, the rect in the screen's (drawnScale).
   const px = (v: string): number => {
     const n = parseFloat(v)
-    return Number.isFinite(n) ? n : 0
+    return Number.isFinite(n) ? n * k : 0
   }
   return {
     top: box.top + px(css.paddingTop),
@@ -105,6 +106,70 @@ const contentBox = (el: HTMLElement): { top: number; bottom: number; left: numbe
     left: box.left + px(css.paddingLeft),
     right: box.right - px(css.paddingRight)
   }
+}
+
+/**
+ * How many screen pixels each of the box's own pixels is drawn as: 1 unless
+ * something around it is scaled.
+ *
+ * The geometry the fit reads is the screen's, and an ancestor's scale scales
+ * it: the deck draws each card at the Size slider's size while it is held,
+ * and a layer that comes in with Zoom starts smaller than it ends. Padding,
+ * the anchor shift and the font size are the box's own pixels, so a box
+ * fitted while scaled came out wrong and stayed so, the drag let go at the
+ * width it started from. Rotation draws a pixel the same size and counts 1.
+ */
+const drawnScale = (el: HTMLElement): number => {
+  let k = 1
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    const transform = getComputedStyle(node).transform
+    if (!transform || transform === 'none') continue
+    const m = new DOMMatrixReadOnly(transform)
+    k *= Math.hypot(m.a, m.b)
+  }
+  return Number.isFinite(k) && k > 0 ? k : 1
+}
+
+/**
+ * Whether a fit is asked for again with nothing it depends on changed.
+ *
+ * React runs every layout effect again when a kept, hidden screen is shown,
+ * and the words are still fitted from before: on a deck of three hundred
+ * slides, refitting each was most of the time it took to go back to
+ * Presentation.
+ */
+export const sameFitInputs = (was: readonly unknown[] | null, now: readonly unknown[]): boolean =>
+  was !== null && was.length === now.length && was.every((v, i) => Object.is(v, now[i]))
+
+/** How many times each face has finished loading in this window, by faceName. */
+const faceLoads = new Map<string, number>()
+let countingFaces = false
+
+/** A family as a loaded face names it: unquoted, in lower case. */
+const faceName = (family: string): string => family.replace(/["']/g, '').trim().toLowerCase()
+
+/**
+ * How many times a box's own face, or the Geist it falls back to, has
+ * arrived so far: one of the things its fit is made for (sameFitInputs).
+ *
+ * A box listens for its face only while it is shown; a kept, hidden screen
+ * has its listeners taken down with its other layout effects. A face that
+ * arrived meanwhile would have left its words fitted in the fallback, too
+ * wide or too narrow, when the screen came back. Counted for the whole
+ * window from the first fit on, so the count shows it.
+ */
+export const faceLoadsFor = (family: string): number => {
+  const fonts = typeof document !== 'undefined' ? document.fonts : undefined
+  if (!countingFaces && fonts?.addEventListener) {
+    countingFaces = true
+    fonts.addEventListener('loadingdone', (e) => {
+      for (const face of (e as FontFaceSetLoadEvent).fontfaces ?? []) {
+        const name = faceName(face.family)
+        faceLoads.set(name, (faceLoads.get(name) ?? 0) + 1)
+      }
+    })
+  }
+  return (faceLoads.get(faceName(family)) ?? 0) + (faceLoads.get('geist') ?? 0)
 }
 
 /**
@@ -168,11 +233,14 @@ export const fitFontSize = (
   inner.style.position = 'relative'
   inner.style.top = '0px'
   let shift = 0
+  // Measured on the screen and compared there; what is written back is in the box's own pixels.
+  const k = drawnScale(outer)
+  const slack = FIT_EPSILON * k
 
   const fitsAt = (px: number): boolean => {
     inner.style.fontSize = `${px}px`
     // Reading geometry forces the reflow this measurement depends on.
-    const box = contentBox(outer)
+    const box = contentBox(outer, k)
     /*
      * The sides come from the inner element, not from the padding arithmetic.
      *
@@ -191,20 +259,20 @@ export const fitFontSize = (
     const ink = inkBounds(inner)
     shift = anchorShift(anchor, ink, box)
     return (
-      ink.top + shift >= box.top - FIT_EPSILON &&
-      ink.bottom + shift <= box.bottom + FIT_EPSILON &&
-      ink.left >= sides.left - FIT_EPSILON &&
-      ink.right <= sides.right + FIT_EPSILON
+      ink.top + shift >= box.top - slack &&
+      ink.bottom + shift <= box.bottom + slack &&
+      ink.left >= sides.left - slack &&
+      ink.right <= sides.right + slack
     )
   }
   /** Sizes the text, and puts its ink on the edge it is anchored to. */
   const settle = (px: number): number => {
     fitsAt(px)
-    inner.style.top = `${shift}px`
+    inner.style.top = `${shift / k}px`
     return px
   }
 
-  const room = contentBox(outer)
+  const room = contentBox(outer, k)
 
   /*
    * A box with no size yet cannot be fitted against.
@@ -221,7 +289,7 @@ export const fitFontSize = (
     return base
   }
 
-  const ceiling = options.grow ? Math.max(base, room.bottom - room.top) : base
+  const ceiling = options.grow ? Math.max(base, (room.bottom - room.top) / k) : base
 
   // The common case, and the only one that costs a single measurement.
   if (fitsAt(ceiling)) return settle(ceiling)

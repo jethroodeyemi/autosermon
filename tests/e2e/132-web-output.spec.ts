@@ -183,11 +183,12 @@ async function useLayout(target: 'scripture' | 'notes', id: string, change: Reco
   await invoke(h.page, 'program:updateOutput', mirrored.id, target === 'scripture' ? { scriptureLayoutId: id } : { notesLayoutId: id })
 }
 
+// The verse is drawn in the look's regions, as on the screens: the verses in one, the reference in another.
 const verseMarks = (): Promise<{ sup: number; inline: number; translation: string; fill: number }> =>
   display.evaluate(() => ({
-    sup: document.querySelectorAll('.script sup.vn').length,
-    inline: document.querySelectorAll('.script span.vni').length,
-    translation: (document.querySelector('.script .ref .tr') as HTMLElement | null)?.textContent ?? '',
+    sup: document.querySelectorAll('.scene [data-region="scripture"] sup.lvn').length,
+    inline: document.querySelectorAll('.scene [data-region="scripture"] span.lvni').length,
+    translation: ((document.querySelector('.scene [data-region="reference"] .tr') as HTMLElement | null)?.textContent ?? '').replace(/[()\s]/g, ''),
     fill: document.querySelectorAll('.scene .bg').length
   }))
 
@@ -209,7 +210,7 @@ test('the browser numbers the verses, names the translation and paints a fill as
 
   await useLayout('scripture', '132-no-name', { verseNumberStyle: 'superscript', showVerseNumber: true, showTranslationName: false })
   await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 2, translation: '' })
-  expect(await display.evaluate(() => (document.querySelector('.script .ref') as HTMLElement).textContent)).toBe('John 3:16-17')
+  expect(await display.evaluate(() => (document.querySelector('.scene [data-region="reference"]') as HTMLElement).textContent)).toBe('John 3:16-17')
 
   // A theme with a fill covers the media layer under it; one with none lets it show.
   await useLayout('scripture', '132-fill', { showTranslationName: true, background: { type: 'solid', value: '#102030' } })
@@ -228,8 +229,8 @@ test('the browser names the kind of a note only when the screen’s notes theme 
   const note = { id: '132-note', text: 'Grace is not earned', type: 'point', at: Date.now(), starred: false, shared: false }
   const noteText = (): Promise<{ text: string; kind: string }> =>
     display.evaluate(() => ({
-      text: (document.querySelector('.note .notet') as HTMLElement | null)?.textContent ?? '',
-      kind: (document.querySelector('.note .notek') as HTMLElement | null)?.textContent ?? ''
+      text: (document.querySelector('.scene [data-region="note"] .lnt') as HTMLElement | null)?.textContent ?? '',
+      kind: (document.querySelector('.scene [data-region="note"] .lnk') as HTMLElement | null)?.textContent ?? ''
     }))
 
   await invoke(h.page, 'program:show', { type: 'note', note })
@@ -242,6 +243,65 @@ test('the browser names the kind of a note only when the screen’s notes theme 
   await expect.poll(noteText, { timeout: 10_000 }).toMatchObject({ kind: '' })
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'library:deleteLayout', '132-note-kind').catch(() => undefined)
+})
+
+test('the browser paints a slide in the mirrored screen’s theme, and verses in its lower third, and follows an edit to either', async () => {
+  const slide = {
+    id: '132-themed-slide',
+    kind: 'text',
+    title: 'Themed',
+    background: { type: 'solid', value: '#400000' },
+    layers: [
+      {
+        id: '132-themed-words',
+        kind: 'text',
+        name: 'Text',
+        rect: { x: 160, y: 140, w: 1600, h: 800 },
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: '132 THEMED WORDS',
+        style: { fontFamily: 'Geist', fontSize: 96, color: '#ffffff', align: 'center' }
+      }
+    ],
+    transition: { kind: 'none', duration: 0 }
+  }
+  const snap = await invoke<{ themes: Array<Record<string, unknown>> }>(h.page, 'library:snapshot')
+  const base = snap.themes[0]!
+  const theme = { ...base, id: '132-stream-theme', name: '132 Stream', system: false, layers: [], background: { type: 'solid', value: '#00ff00' } }
+  await invoke(h.page, 'library:saveTheme', theme)
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { themeId: theme.id })
+
+  const painted = (): Promise<{ words: boolean; green: boolean; red: boolean }> =>
+    display.evaluate(() => {
+      const shown = Array.from(document.querySelectorAll<HTMLElement>('.scene')).find((s) => s.style.opacity === '1')
+      const html = shown?.innerHTML ?? ''
+      return { words: html.includes('132 THEMED WORDS'), green: html.includes('#00ff00'), red: html.includes('#400000') }
+    })
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: '132-themed-item', slideIndex: 0, slide })
+  await expect.poll(painted, { timeout: 10_000 }).toEqual({ words: true, green: true, red: false })
+
+  // An edit to the theme reaches the page without another slide going up.
+  await invoke(h.page, 'library:saveTheme', { ...theme, background: { type: 'solid', value: '#0000ff' } })
+  await expect
+    .poll(() => display.evaluate(() => Array.from(document.querySelectorAll('.scene')).some((s) => s.innerHTML.includes('#0000ff'))), { timeout: 10_000 })
+    .toBe(true)
+
+  // With no theme the slide is as designed.
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { themeId: null })
+  await expect.poll(painted, { timeout: 10_000 }).toEqual({ words: true, green: false, red: true })
+
+  // The lower third look: the verse in its bar along the bottom, not a full-screen box.
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: 'layout-scripture-lower-third' })
+  await invoke(h.page, 'program:show', twoVerses)
+  const bar = (): Promise<string> =>
+    display.evaluate(() => (document.querySelector('.scene [data-region="scripture"]') as HTMLElement | null)?.style.top ?? '')
+  await expect.poll(bar, { timeout: 10_000 }).toBe('67%')
+
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'library:deleteTheme', theme.id).catch(() => undefined)
 })
 
 /* --------------------------------------------------------------- the timer */

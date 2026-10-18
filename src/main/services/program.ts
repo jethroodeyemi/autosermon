@@ -20,6 +20,7 @@ import type {
   ProgramProp,
   ProgramState,
   Prop,
+  Settings,
   Transition,
   Verse,
   Id,
@@ -45,6 +46,7 @@ import {
   coerceOutputLayers,
   coerceProgramProp,
   isPropUp,
+  soundOutputsOf,
   withPropHidden,
   withPropShown
 } from '../../shared/props'
@@ -100,6 +102,26 @@ let unsubscribeSettings: (() => void) | null = null
  * per-screen switch both mean something.
  */
 let lastTimerShow: boolean | null = null
+
+/**
+ * The settings publish() reads, as last seen. A change to any other setting
+ * (a hotkey, a model, a page's layout) leaves the screens as they are, and
+ * every window and phone used to be sent the whole program again for it.
+ */
+const publishedSettings = (s: Settings): string =>
+  JSON.stringify([
+    s.display.timer.show,
+    s.display.timer.fontSize,
+    s.display.scriptureLayoutId,
+    s.display.notesLayoutId,
+    s.props?.fadeMs,
+    s.inputs?.video,
+    s.integrations?.proPresenter,
+    s.integrations?.proPresenterFolder,
+    // The screens as written: one this service changes without publishing (a monitor plugged in) is published as it lands.
+    s.display.outputs
+  ])
+let lastPublished: string | null = null
 
 const state: ProgramState = {
   content: null,
@@ -342,6 +364,20 @@ const keepLiveLook = (output: Output): void => {
   if (!live) return
   const changed = withScreen(live, output)
   if (changed !== live) persistLooks(looks.map((l) => (l.id === live.id ? changed : l)), liveLookId)
+}
+
+/**
+ * New screens into every saved look, as they are now, as ProPresenter does.
+ * A look made before a screen left it out, and a look switched to left such
+ * a screen as the last look had set it: one with Slides off in a look tried
+ * out stayed blank after switching back. A look that names the screen
+ * already (one put back under its old id) keeps what it says for it.
+ */
+const joinLooks = (added: readonly Output[]): void => {
+  if (!added.length) return
+  const { looks, liveLookId } = looksNow()
+  const next = looks.map((l) => added.reduce((look, o) => (look.screens[o.id] ? look : withScreen(look, o)), l))
+  if (next.some((l, i) => l !== looks[i])) persistLooks(next, liveLookId)
 }
 
 const persistOutputs = (): void => {
@@ -734,6 +770,8 @@ const publish = (): void => {
   // item edited while it is live gives the stage screens its new next slide
   // with the next change of any kind.
   state.next = nextSlide(state.content)
+  // The one screen a clip with its sound on is heard from, layer by layer; worked out again as screens open, close and change.
+  state.soundOutputs = soundOutputsOf(state.outputs, (id) => getProjectionWindow(id) !== null)
   const next = cloneState()
   ctx.emit({ type: 'program:state', state: next })
   ctx.services.server?.broadcast('program', next)
@@ -781,6 +819,8 @@ const attach = (win: BrowserWindow | null, outputId: string): void => {
   win.webContents.on('did-finish-load', () => publish())
   win.on('closed', () => {
     attached.delete(win)
+    // A clip's sound moves to a screen still open.
+    if (state.soundOutputs && Object.values(state.soundOutputs).includes(outputId)) publish()
     // Off air only once nothing is left showing, and never mid-rebuild.
     // Closing one of several outputs is an edit to the setup, not the end of
     // the service; closing all of them to move them is not the end either.
@@ -1534,6 +1574,9 @@ const showMedia = (raw: unknown): void => {
   publish()
 }
 
+/** The media commands still being carried out, one after another. */
+let transports: Promise<void> = Promise.resolve()
+
 /**
  * The media controls beside the program: the video on the media layer
  * played, paused, sought, looped or given its sound, on every screen at
@@ -1541,12 +1584,28 @@ const showMedia = (raw: unknown): void => {
  * paused (`mediaPausedAt`); a seek moves `mediaAt`, which every screen
  * follows.
  */
-const mediaTransport = (raw: unknown): void => {
-  const media = state.media
-  if (!media || media.type !== 'video' || !raw || typeof raw !== 'object') return
+const mediaTransport = async (raw: unknown): Promise<void> => {
+  if (!raw || typeof raw !== 'object') return
   const cmd = raw as { action?: unknown; seconds?: unknown; on?: unknown; level?: unknown }
+  /*
+   * Play starts a clip that has run to its end again, which takes its length.
+   * The library has it once the clip's preview is made; until then it is read
+   * from the file, so a hotkey, the LAN API or the assistant starts it again
+   * as the desk's own button does.
+   */
+  const asked = state.media
+  const resumes = cmd.action === 'play' || (cmd.action === 'toggle' && typeof state.mediaPausedAt === 'number')
+  const fileLength =
+    asked?.type === 'video' && asked.loop === false && asked.assetId && resumes && !ctx?.services.media?.get(asked.assetId)?.duration
+      ? ((await ctx?.services.media?.lengthOf?.(asked.assetId)) ?? undefined)
+      : undefined
+  // As it is now: something else may have gone up while the file was read.
+  const media = state.media
+  if (!media || media.type !== 'video') return
   const now = Date.now()
-  const length = media.assetId ? ctx?.services.media?.get(media.assetId)?.duration : undefined
+  const length = media.assetId
+    ? (ctx?.services.media?.get(media.assetId)?.duration ?? (media.assetId === asked?.assetId ? fileLength : undefined))
+    : undefined
   const loop = media.loop !== false
   /** Where the video is now, in seconds. */
   const at = (): number => {
@@ -1783,6 +1842,7 @@ const mod: ServiceModule = {
      * reads as the switch being broken, because for that congregation it is.
      */
     lastTimerShow = cfg.timer.show
+    lastPublished = publishedSettings(context.settings())
     unsubscribeSettings = context.onSettingsChanged((next) => {
       /*
        * Adopt outputs that arrived from outside.
@@ -1793,6 +1853,7 @@ const mod: ServiceModule = {
        * top, silently discarding what was imported. A change that did not come
        * from this service is adopted and the windows re-synced.
        */
+      let adopted = false
       const incoming = Array.isArray(next.display.outputs) ? next.display.outputs : []
       const mine = JSON.stringify(state.outputs)
       /*
@@ -1826,6 +1887,7 @@ const mod: ServiceModule = {
         knownDisplays = null
         ensureOutputs()
         if (state.live) syncOutputs()
+        adopted = true
       }
 
       const wanted = next.display.timer.show
@@ -1834,6 +1896,9 @@ const mod: ServiceModule = {
         persistOutputs()
       }
       lastTimerShow = wanted
+      const seen = publishedSettings(next)
+      if (!adopted && seen === lastPublished) return
+      lastPublished = seen
       publish()
     })
     /*
@@ -1991,7 +2056,10 @@ const mod: ServiceModule = {
     })
 
     context.handle('program:mediaTransport', async (command: unknown) => {
-      mediaTransport(command)
+      // In the order sent: a Play reading its clip's length must not land after the Pause sent behind it.
+      const run = transports.then(() => mediaTransport(command))
+      transports = run.catch(() => undefined)
+      await run
     })
 
     context.handle('program:clearSlide', async () => {
@@ -2042,6 +2110,7 @@ const mod: ServiceModule = {
       // Adding a screen mid-service must not require going off air.
       if (state.live) syncOutputs()
       persistOutputs()
+      joinLooks([output])
       publish()
       return { ...output }
       }
@@ -2121,6 +2190,8 @@ const mod: ServiceModule = {
           if (updated !== live) persistLooks(looks.map((l) => (l.id === live.id ? updated : l)), liveLookId)
         }
       }
+      // And the screens it made into the other looks, as they were set up.
+      joinLooks(made)
       publish()
       return state.outputs.map((o) => ({ ...o }))
     })

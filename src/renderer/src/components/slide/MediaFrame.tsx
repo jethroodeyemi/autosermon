@@ -44,6 +44,11 @@ export interface MediaFrameProps {
    * blurred backdrop is painted from that frame once.
    */
   still?: boolean
+  /**
+   * A still video's poster frame (posters.ts): drawn as a picture in its
+   * place, fitted as the video would be, with no player and no decoder.
+   */
+  poster?: string
   /** Corner radius in CSS pixels, for picture layers. */
   radius?: number
   /** Where the frame sits: a background passes `position: absolute; inset: 0`. */
@@ -338,6 +343,7 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   loop,
   muted,
   still,
+  poster,
   radius,
   style,
   tag,
@@ -346,6 +352,12 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   volume
 }) => {
   const objectFit = objectFitOf(fit)
+  // A still video with a poster is that picture, drawn where and as the video would be.
+  const posted = Boolean(still && poster && kind === 'video')
+  if (posted && poster) {
+    kind = 'image'
+    src = poster
+  }
   const video = kind === 'video'
   const videoRef = useRef<HTMLVideoElement>(null)
   const steady = useSteadyVideo(videoRef, src, video && !still && autoPlay !== false, startedAt)
@@ -366,13 +378,21 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     onLoadedMetadata: still ? showFirstFrame : joined.onLoadedMetadata
   }
 
+  /*
+   * A still's picture is decoded off the main thread, so a grid of them
+   * scrolls while they arrive, and read only once it is near the view.
+   */
+  const imgProps: React.ImgHTMLAttributes<HTMLImageElement> & { 'data-media-poster'?: string } = still
+    ? { decoding: 'async', loading: 'lazy', 'data-media-poster': posted ? '' : undefined }
+    : {}
+
   if (fit !== 'blur' && fit !== 'custom') {
     // One element, as before this file existed: nothing about the three classic modes changes.
     const css: React.CSSProperties = { ...style, width: '100%', height: '100%', objectFit, borderRadius: radius }
     return video ? (
       <video ref={videoRef} src={src} style={css} data-media={tag} data-media-fit={fit ?? 'cover'} {...videoProps} />
     ) : (
-      <img src={src} alt="" style={css} draggable={false} data-media={tag} data-media-fit={fit ?? 'cover'} />
+      <img src={src} alt="" style={css} draggable={false} data-media={tag} data-media-fit={fit ?? 'cover'} {...imgProps} />
     )
   }
 
@@ -397,13 +417,24 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
         {video ? (
           <video ref={videoRef} src={src} style={moved} {...videoProps} />
         ) : (
-          <img src={src} alt="" style={moved} draggable={false} />
+          <img src={src} alt="" style={moved} draggable={false} {...imgProps} />
         )}
       </div>
     )
   }
 
-  return <BlurFrame kind={kind} src={src} frame={frame} videoProps={videoProps} still={Boolean(still)} tag={tag} videoRef={videoRef} />
+  return (
+    <BlurFrame
+      kind={kind}
+      src={src}
+      frame={frame}
+      videoProps={videoProps}
+      imgProps={imgProps}
+      still={Boolean(still)}
+      tag={tag}
+      videoRef={videoRef}
+    />
+  )
 }
 
 /**
@@ -419,16 +450,72 @@ export const showFirstFrame = (e: React.SyntheticEvent<HTMLVideoElement>): void 
   if (v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) v.currentTime = 0.001
 }
 
+/**
+ * Calls `done` once what a box paints can be seen: for a video, its first
+ * frame decoded (its size, for one that does not play), or its poster for a
+ * still drawn from one; for a picture, `picture`, the one its CSS or its
+ * element paints, decoded; anything else at once. A file that will not open
+ * counts as seen; one whose address has not come yet is waited for, and the
+ * caller runs this again when it has. Returns what stops the wait.
+ */
+export const whenSeen = (
+  box: HTMLElement,
+  kind: 'image' | 'video' | null,
+  picture: string | undefined,
+  holds: boolean,
+  done: () => void
+): (() => void) => {
+  let live = true
+  const stop = (): void => {
+    live = false
+  }
+  const once = (): void => {
+    if (!live) return
+    live = false
+    done()
+  }
+  if (kind === 'video') {
+    const v = box.querySelector('video')
+    // A still drawn from its poster frame is that picture.
+    const poster = v ? null : box.querySelector<HTMLImageElement>('img[data-media-poster]')
+    if (poster) return whenSeen(box, 'image', poster.src, holds, done)
+    if (!v) return stop
+    // One that does not play has nothing more to wait for once it is open.
+    const enough = holds ? HTMLMediaElement.HAVE_METADATA : HTMLMediaElement.HAVE_CURRENT_DATA
+    if (v.readyState >= enough || v.error) {
+      once()
+      return stop
+    }
+    const events = holds ? ['loadedmetadata', 'loadeddata', 'error'] : ['loadeddata', 'error']
+    for (const e of events) v.addEventListener(e, once)
+    return () => {
+      live = false
+      for (const e of events) v.removeEventListener(e, once)
+    }
+  }
+  if (kind === 'image') {
+    if (!picture) return stop
+    // Decoded here, the box paints it from the same copy.
+    const img = new Image()
+    img.decoding = 'async'
+    img.src = picture
+    void img.decode().then(once, once)
+  } else once()
+  return stop
+}
+
 /** Scale + Blur: the picture fitted, over a blurred copy filling the frame. */
 const BlurFrame: React.FC<{
   kind: 'image' | 'video'
   src: string
   frame: React.CSSProperties
   videoProps: React.VideoHTMLAttributes<HTMLVideoElement>
+  /** The front picture's own (a still's decoding, and the mark of a poster). */
+  imgProps: React.ImgHTMLAttributes<HTMLImageElement>
   still: boolean
   tag?: string
   videoRef: React.RefObject<HTMLVideoElement>
-}> = ({ kind, src, frame, videoProps, still, tag, videoRef }) => {
+}> = ({ kind, src, frame, videoProps, imgProps, still, tag, videoRef }) => {
   const frameRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -481,8 +568,17 @@ const BlurFrame: React.FC<{
         </>
       ) : (
         <>
-          <img data-media-backdrop="" src={src} alt="" aria-hidden draggable={false} style={{ ...backdrop, objectFit: 'cover' }} />
-          <img src={src} alt="" draggable={false} style={front} />
+          <img
+            data-media-backdrop=""
+            src={src}
+            alt=""
+            aria-hidden
+            draggable={false}
+            style={{ ...backdrop, objectFit: 'cover' }}
+            decoding={imgProps.decoding}
+            loading={imgProps.loading}
+          />
+          <img src={src} alt="" draggable={false} style={front} {...imgProps} />
         </>
       )}
     </div>

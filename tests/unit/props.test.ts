@@ -25,6 +25,7 @@ import {
   scrollPlan,
   scrollTimings,
   scrollingText,
+  soundOutputsOf,
   withPropHidden,
   withPropShown,
   withPropToggled
@@ -202,6 +203,45 @@ describe('coerceOutputLayers', () => {
       props: false,
       messages: false
     })
+  })
+})
+
+describe('soundOutputsOf', () => {
+  type Screen = Parameters<typeof soundOutputsOf>[0][number]
+  const screen = (id: string, extra: Partial<Screen> = {}): Screen => ({ id, enabled: true, blackout: false, layers: ALL_LAYERS, ...extra })
+  const all = (): boolean => true
+  const every = (id: string | null) => ({ media: id, slides: id, props: id, messages: id })
+
+  it('one screen sounds: the first switched-on audience screen with a window open', () => {
+    const outputs = [screen('stage', { role: 'stage' }), screen('off', { enabled: false }), screen('main'), screen('foyer')]
+    expect(soundOutputsOf(outputs, all)).toEqual(every('main'))
+    expect(soundOutputsOf(outputs, (id) => id !== 'main')).toEqual(every('foyer'))
+  })
+
+  it('the screen painting the most layers sounds them all, over one earlier painting fewer', () => {
+    const lowerThird = screen('livestream', { layers: { ...ALL_LAYERS, media: false } })
+    expect(soundOutputsOf([lowerThird, screen('audience')], all)).toEqual(every('audience'))
+    expect(soundOutputsOf([lowerThird], all)).toEqual({ ...every('livestream'), media: null })
+    // A layers value from before layers existed paints everything.
+    expect(soundOutputsOf([lowerThird, screen('old', { layers: undefined as unknown as Screen['layers'] })], all)).toEqual(every('old'))
+  })
+
+  it('a layer is heard only from a screen that paints it', () => {
+    // Slides, props and messages on one screen with Media off; the media alone on another.
+    const words = screen('words', { layers: { ...ALL_LAYERS, media: false } })
+    const wall = screen('wall', { layers: { ...ALL_LAYERS, slides: false, props: false, messages: false } })
+    expect(soundOutputsOf([words, wall], all)).toEqual({ media: 'wall', slides: 'words', props: 'words', messages: 'words' })
+    expect(soundOutputsOf([wall, words], all)).toEqual({ media: 'wall', slides: 'words', props: 'words', messages: 'words' })
+  })
+
+  it('a screen cut on its own hands its sound to one still showing the clip', () => {
+    expect(soundOutputsOf([screen('main', { blackout: true }), screen('foyer')], all)).toEqual(every('foyer'))
+  })
+
+  it('none when no screen can sound', () => {
+    expect(soundOutputsOf([], all)).toEqual(every(null))
+    expect(soundOutputsOf([screen('main')], () => false)).toEqual(every(null))
+    expect(soundOutputsOf([screen('main', { layers: { ...ALL_LAYERS, media: false, slides: false, props: false, messages: false } })], all)).toEqual(every(null))
   })
 })
 
