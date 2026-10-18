@@ -372,4 +372,6 @@
   line-height: 1.5;
   resize: none;
   overflow-y: auto;
+  /* Grows with the draft by itself, with no measuring on each key. */
+  field-sizing: content;
 }

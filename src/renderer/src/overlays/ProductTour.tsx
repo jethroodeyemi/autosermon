@@ -5,26 +5,32 @@
  * else, and explains what that control does. Steps can switch screens or open
  * panels first, and the tour waits for the element to actually exist rather
  * than pointing at empty space — a step whose target never appears is skipped
- * instead of stranding the operator.
+ * instead of stranding the operator, in the direction they were going. Steps
+ * on a workspace switched off in Settings → Features are left out altogether.
  *
  * Escape, Skip and the backdrop all end it; the arrow keys move between steps.
  */
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '@/store'
-import { Button } from '@/components/ui'
+import { Button, useEscapeLayer } from '@/components/ui'
 import s from './tour.module.css'
-import { isMac, keyLabel } from '@/lib/chord'
+import type { Settings } from '@shared/types'
+import { isMac } from '@/lib/chord'
+import { hotkeyLabel } from '@/hooks/useHotkeyLabel'
 
 export interface TourStep {
   id: string
   /** `data-tour` value of the element to spotlight. Omit for a centred card. */
   target?: string
   title: string
-  body: string
+  /** Its words, or how to write them from the keys Settings → Hotkeys holds. */
+  body: string | ((hotkeys: Settings['hotkeys'] | undefined) => string)
   /** Run before the step shows — switch screens, open a panel. */
   before?: () => void
   /** Preferred side; the tour flips it when there is no room. */
   place?: 'top' | 'bottom' | 'left' | 'right'
+  /** The workspace its target is on: switched off in Settings → Features, the step is left out. */
+  feature?: keyof Settings['features']
 }
 
 /** Padding around the highlighted element, in px. */
@@ -39,6 +45,7 @@ const STEPS: TourStep[] = [
     title: 'Detected verses',
     body: 'Verses heard in the sermon appear here.',
     place: 'right',
+    feature: 'bible',
     before: () => useStore.getState().setScreen('verses')
   },
   {
@@ -47,6 +54,7 @@ const STEPS: TourStep[] = [
     title: 'Transcript',
     body: 'Press Start and the live transcript appears here.',
     place: 'left',
+    feature: 'bible',
     before: () => useStore.getState().setScreen('verses')
   },
   {
@@ -55,6 +63,7 @@ const STEPS: TourStep[] = [
     title: 'Program',
     body: 'Shows what the congregation sees.',
     place: 'left',
+    feature: 'bible',
     before: () => useStore.getState().setScreen('verses')
   },
   {
@@ -70,6 +79,7 @@ const STEPS: TourStep[] = [
     title: 'Library',
     body: 'Pick a folder or playlist, then click an item to load its slides.',
     place: 'right',
+    feature: 'slides',
     before: () => {
       const st = useStore.getState()
       st.setScreen('service')
@@ -85,6 +95,7 @@ const STEPS: TourStep[] = [
     title: 'Slides',
     body: `Click a slide to send it live, or ${isMac ? '⌘-click' : 'Ctrl-click'} to select several.`,
     place: 'left',
+    feature: 'slides',
     before: () => {
       const st = useStore.getState()
       st.setScreen('service')
@@ -104,7 +115,10 @@ const STEPS: TourStep[] = [
     id: 'search',
     target: 'search',
     title: 'Search',
-    body: `Find songs, slides and verses from anywhere with ${keyLabel('Mod+K')}.`,
+    body: (hotkeys) => {
+      const key = hotkeyLabel(hotkeys, 'slideSearch')
+      return key ? `Find songs, slides and verses from anywhere with ${key}.` : 'Find songs, slides and verses from anywhere.'
+    },
     place: 'bottom'
   },
   {
@@ -115,6 +129,18 @@ const STEPS: TourStep[] = [
     place: 'left'
   }
 ]
+
+/**
+ * The nearest step from `from`, itself included, in the direction of travel
+ * whose workspace is on; -1 when there is none.
+ */
+export const stepFrom = (from: number, dir: 1 | -1, features: Settings['features'] | undefined): number => {
+  for (let i = from; i >= 0 && i < STEPS.length; i += dir) {
+    const feature = STEPS[i].feature
+    if (!feature || features?.[feature] !== false) return i
+  }
+  return -1
+}
 
 interface Rect {
   top: number
@@ -163,8 +189,12 @@ export const ProductTour: React.FC = () => {
   const open = useStore((st) => st.tourOpen)
   const setOverlay = useStore((st) => st.setOverlay)
   const patchSettings = useStore((st) => st.patchSettings)
+  const hotkeys = useStore((st) => st.settings?.hotkeys)
+  const features = useStore((st) => st.settings?.features)
 
   const [index, setIndex] = useState(0)
+  /** Which way the operator is going: a step whose target is missing is passed over that way. */
+  const dir = useRef<1 | -1>(1)
   const [rect, setRect] = useState<Rect | null>(null)
   /** False only before the very first target resolves, so the tour never
    *  flashes an un-anchored card on open. After that the previous cut-out
@@ -181,7 +211,8 @@ export const ProductTour: React.FC = () => {
 
   useEffect(() => {
     if (open) {
-      setIndex(0)
+      dir.current = 1
+      setIndex(Math.max(0, stepFrom(0, 1, useStore.getState().settings?.features)))
       setStarted(false)
       setRect(null)
     }
@@ -204,13 +235,20 @@ export const ProductTour: React.FC = () => {
       const el = await waitForTarget(step.target, abort.signal)
       if (abort.signal.aborted) return
       if (!el) {
-        // The target is not on screen — a workspace turned off, say. Move past
-        // it rather than spotlighting nothing; if it was the last step, end.
-        setIndex((i) => {
-          if (i + 1 < STEPS.length) return i + 1
-          finish()
-          return i
-        })
+        /*
+         * The target is not on screen. Move past it the way the operator was
+         * going rather than spotlighting nothing: Back skipped forwards onto
+         * the same step again. Back with nothing before it returns to where it
+         * came from; forwards with nothing after it ends the tour.
+         */
+        const on = useStore.getState().settings?.features
+        const to = stepFrom(index + dir.current, dir.current, on)
+        const ahead = to < 0 && dir.current < 0 ? stepFrom(index + 1, 1, on) : -1
+        if (to >= 0) setIndex(to)
+        else if (ahead >= 0) {
+          dir.current = 1
+          setIndex(ahead)
+        } else finish()
         return
       }
       el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -237,20 +275,40 @@ export const ProductTour: React.FC = () => {
     }
   }, [open, started, step?.target])
 
+  // The steps whose workspace is on: the count, the dots and Back go by these.
+  const shown = useMemo(() => STEPS.map((_, i) => i).filter((i) => stepFrom(i, 1, features) === i), [features])
+  const earlier = stepFrom(index - 1, -1, features)
+
   const next = useCallback(() => {
-    if (index + 1 >= STEPS.length) finish()
-    else setIndex(index + 1)
+    const to = stepFrom(index + 1, 1, useStore.getState().settings?.features)
+    dir.current = 1
+    if (to < 0) finish()
+    else setIndex(to)
   }, [index, finish])
 
-  const back = useCallback(() => setIndex((i) => Math.max(0, i - 1)), [])
+  const back = useCallback(() => {
+    const to = stepFrom(index - 1, -1, useStore.getState().settings?.features)
+    if (to < 0) return
+    dir.current = -1
+    setIndex(to)
+  }, [index])
+
+  // Escape ends the tour, unless something opened over it takes the key first.
+  useEscapeLayer(open, finish)
+
+  /*
+   * The card takes the keyboard once it shows, so Space and the section letters
+   * pressed during the tour are not the live deck's.
+   */
+  useEffect(() => {
+    const card = cardRef.current
+    if (open && started && card && !card.contains(document.activeElement)) card.focus({ preventScroll: true })
+  }, [open, started])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        finish()
-      } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+      if (e.key === 'ArrowRight' || e.key === 'Enter') {
         e.preventDefault()
         next()
       } else if (e.key === 'ArrowLeft') {
@@ -264,7 +322,7 @@ export const ProductTour: React.FC = () => {
 
   if (!open || !step || !started) return null
 
-  const last = index + 1 === STEPS.length
+  const last = stepFrom(index + 1, 1, features) < 0
 
   return (
     <div className={s.root} role="dialog" aria-modal="true" aria-label={`Tour: ${step.title}`}>
@@ -297,24 +355,24 @@ export const ProductTour: React.FC = () => {
         <div className={s.shade} style={{ inset: 0 }} onClick={finish} />
       )}
 
-      <div ref={cardRef} className={s.card} style={cardPosition(rect, step.place)}>
+      <div ref={cardRef} className={s.card} style={{ ...cardPosition(rect, step.place), outline: 'none' }} tabIndex={-1}>
         <div className={s.head}>
           <span className={s.count}>
-            {index + 1} / {STEPS.length}
+            {shown.indexOf(index) + 1} / {shown.length}
           </span>
           <h2 className={s.title}>{step.title}</h2>
         </div>
-        <p className={s.body}>{step.body}</p>
+        <p className={s.body}>{typeof step.body === 'function' ? step.body(hotkeys) : step.body}</p>
         <div className={s.foot}>
           <button type="button" className={s.skip} onClick={finish}>
             Skip tour
           </button>
           <span className={s.dots} aria-hidden>
-            {STEPS.map((st, i) => (
-              <span key={st.id} className={i === index ? s.dotOn : s.dot} />
+            {shown.map((i) => (
+              <span key={STEPS[i].id} className={i === index ? s.dotOn : s.dot} />
             ))}
           </span>
-          {index > 0 && (
+          {earlier >= 0 && (
             <Button size="sm" onClick={back}>
               Back
             </Button>

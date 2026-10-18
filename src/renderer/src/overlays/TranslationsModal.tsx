@@ -308,9 +308,11 @@ export const TranslationsModal: React.FC = () => {
         const done = await window.autosermon['bible:install'](t.id)
         setCatalog((list) => list.map((x) => (x.id === done.id ? withInstalled(x, done) : x)))
         setThirdParty((list) => list?.map((x) => (x.id === done.id ? done : x)) ?? null)
-        push('success', `${done.name} installed.`)
+        // The main process toasts the download and its result itself.
       } catch (err) {
-        push('error', `Could not install ${t.name}. ${err instanceof Error ? err.message : ''}`.trim())
+        const message = err instanceof Error ? err.message : String(err)
+        // A failed download was toasted there too; what it refuses before starting (signed out, another install running) only comes back here.
+        if (!message.startsWith('Could not install')) push('error', `Could not install ${t.name}. ${message}`.trim())
       } finally {
         setInstalling((x) => x.filter((id) => id !== t.id))
       }

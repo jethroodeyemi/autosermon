@@ -1,27 +1,35 @@
 /**
  * "Add media" — the one place images and video enter a service.
  *
- * The four sources from the design are all real: Upload runs a file dialog and
- * imports into the media library, Media library browses what is already there,
- * Network starts the LAN server and hands over the upload URL, and Web accepts a
- * YouTube/Vimeo/direct link. Where the result lands depends on context: inside
- * the slide editor it becomes a layer on the current slide, from the Service
- * screen it becomes a new slide on the active item.
+ * Three sources: Upload runs a file dialog and imports into the media library,
+ * Media library browses what is already there, and Network starts the LAN
+ * server and hands over the upload URL. Where the result lands depends on
+ * context: inside the slide editor it becomes a layer on the current slide,
+ * from the Service screen it becomes a new slide on the active item.
+ *
+ * There was a fourth, Web, for a YouTube, Vimeo or file link. The screens
+ * show only what is in the media library (their pages load nothing from the
+ * internet, and a slide's HTML takes no players), so every slide it made was
+ * blank on every screen. It is gone until a link can be brought into the
+ * library first.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import type { HtmlLayer, Id, MediaAsset, MediaCrop, MediaFit, MediaLayer, Slide } from '@shared/types'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { Id, MediaAsset, MediaCrop, MediaFit, MediaLayer, Slide } from '@shared/types'
 import { CANVAS, makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
 import { assetFit } from '@shared/media-fit'
 import { useStore } from '@/store'
 import { Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { bytes } from '@/lib/format'
+import { useAssetResolver } from '@/lib/assets'
+import { WINDOW_FROM, wantsPreview, windowRow } from '@/lib/mediaBin'
+import { previewSettled, requestPreviews, subscribePreviews } from '@/lib/mediaPreviews'
+import { FIRST_ROWS, GRID_COLS as COLS, drawnRows, spacerHeights } from './mediaGrid'
 import { sendEditorMedia, type PickOutcome } from './editor/media-pick'
 import { sendMediaPick } from '@/lib/mediaPick'
-import { showFirstFrame } from '@/components/slide/MediaFrame'
 import s from './overlays.module.css'
 
-type Mode = 'sources' | 'library' | 'network' | 'web'
+type Mode = 'sources' | 'library' | 'network'
 type MediaKind = 'image' | 'video'
 
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp']
@@ -31,24 +39,9 @@ const VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v']
 /** Media files are served to the renderer over the asset:// protocol. */
 const assetUrl = (a: MediaAsset): string => `asset://media/${encodeURIComponent(a.file)}`
 
-/** Turns a YouTube or Vimeo page link into an embeddable player URL. */
-const embedUrl = (url: string): string | null => {
-  const yt = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{6,})/.exec(url)
-  if (yt) return `https://www.youtube.com/embed/${yt[1]}?autoplay=1&mute=1&rel=0&playsinline=1`
-  const vi = /vimeo\.com\/(?:video\/)?(\d+)/.exec(url)
-  if (vi) return `https://player.vimeo.com/video/${vi[1]}?autoplay=1&muted=1`
-  return null
-}
-
-const extOf = (url: string): string => {
-  const clean = url.split(/[?#]/)[0]
-  const dot = clean.lastIndexOf('.')
-  return dot > 0 ? clean.slice(dot + 1).toLowerCase() : ''
-}
-
 const fullRect = { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }
 
-const mediaLayer = (kind: MediaKind, name: string, assetId: Id | null, url: string | null): MediaLayer => ({
+const mediaLayer = (kind: MediaKind, name: string, assetId: Id): MediaLayer => ({
   id: makeId(),
   kind,
   name,
@@ -58,7 +51,7 @@ const mediaLayer = (kind: MediaKind, name: string, assetId: Id | null, url: stri
   visible: true,
   locked: false,
   assetId,
-  url,
+  url: null,
   fit: 'cover',
   loop: kind === 'video',
   autoplay: kind === 'video',
@@ -66,24 +59,10 @@ const mediaLayer = (kind: MediaKind, name: string, assetId: Id | null, url: stri
   radius: 0
 })
 
-const embedLayer = (name: string, src: string): HtmlLayer => ({
-  id: makeId(),
-  kind: 'html',
-  name,
-  rect: { ...fullRect },
-  rotation: 0,
-  opacity: 1,
-  visible: true,
-  locked: false,
-  html: `<iframe src="${src}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen frameborder="0"></iframe>`,
-  css: 'iframe{width:100%;height:100%;border:0;display:block}'
-})
-
 const mediaSlide = (
   kind: MediaKind,
   name: string,
-  assetId: Id | undefined,
-  url: string | undefined,
+  assetId: Id,
   fitted: { fit: MediaFit; crop?: MediaCrop } = { fit: 'cover' }
 ): Slide => ({
   id: makeId(),
@@ -91,7 +70,7 @@ const mediaSlide = (
   title: name,
   background: {
     type: kind,
-    value: url ?? '',
+    value: '',
     assetId,
     ...fitted,
     loop: true,
@@ -102,23 +81,235 @@ const mediaSlide = (
   transition: { kind: 'fade', duration: 220 }
 })
 
-const embedSlide = (name: string, src: string): Slide => ({
-  id: makeId(),
-  kind: 'video',
-  title: name,
-  background: { type: 'solid', value: '#000000' },
-  layers: [embedLayer(name, src)],
-  transition: { kind: 'fade', duration: 220 }
-})
-
+/** A file from the media library, the only place the screens can show one from. */
 interface Choice {
   kind: MediaKind
   name: string
-  assetId?: Id
-  url?: string
-  /** Set for YouTube/Vimeo, which play through an embedded player. */
-  embed?: string
+  assetId: Id
 }
+
+/* ------------------------------------------------------- library grid */
+
+/**
+ * How long the grid rests on a set of tiles before asking for their posters.
+ * A little after the media dock under this window asks for its own, so the
+ * window's tiles are the ones asked for (lib/mediaPreviews.ts keeps the last ask).
+ */
+const PREVIEW_REST_MS = 160
+
+const tileGlyph = (kind: MediaAsset['kind']): React.ReactElement => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    {kind === 'video' ? <path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" /> : <path d="m21 16-5-5-9 9" />}
+  </svg>
+)
+
+/**
+ * A file with no picture yet: an icon while its poster is made, as the media
+ * dock shows it. Once the main process has answered without one, a picture
+ * shows the file the screens show (the lighter copy of a huge one); a video
+ * keeps its icon rather than opening a player per tile.
+ */
+const NoPicture: React.FC<{ asset: MediaAsset; loading: 'lazy' | 'eager' }> = ({ asset, loading }) => {
+  const settled = useSyncExternalStore(subscribePreviews, () => previewSettled(asset.id))
+  const resolveAsset = useAssetResolver()
+  if (asset.kind === 'image' && settled) {
+    return <img src={resolveAsset(asset.id) ?? assetUrl(asset)} alt="" draggable={false} loading={loading} decoding="async" />
+  }
+  return tileGlyph(asset.kind)
+}
+
+/** One file. Memoised: a click draws the tile chosen and the one it took over from, not the grid. */
+const MediaTile = React.memo(function MediaTile({
+  asset,
+  at,
+  selected,
+  eager,
+  onSelect,
+  onChoose
+}: {
+  asset: MediaAsset
+  /** Its place in the grid, for finding which tile has the keyboard. */
+  at: number
+  selected: boolean
+  /** Its picture loads at once: the rows of a long grid are put in the page only near the view. */
+  eager: boolean
+  onSelect: (id: Id) => void
+  onChoose: (asset: MediaAsset) => void
+}) {
+  const loading = eager ? 'eager' : 'lazy'
+  return (
+    <button
+      type="button"
+      data-media-at={at}
+      className={cx(s.mediaCell, selected && s.mediaCellOn)}
+      title={`${asset.name} · ${bytes(asset.size)}`}
+      aria-pressed={selected}
+      onClick={() => onSelect(asset.id)}
+      onDoubleClick={() => onChoose(asset)}
+    >
+      <span className={s.mediaThumb}>
+        {asset.thumb ? (
+          <img src={asset.thumb} alt="" draggable={false} loading={loading} decoding="async" />
+        ) : (
+          <NoPicture asset={asset} loading={loading} />
+        )}
+      </span>
+      <span className={s.mediaName}>{asset.name}</span>
+      <span className={s.mediaMeta}>
+        {asset.kind} · {bytes(asset.size)}
+      </span>
+    </button>
+  )
+})
+
+/**
+ * The Media library's files.
+ *
+ * Above WINDOW_FROM files only the rows near the view are in the page, moved
+ * a few rows at a time, as the media dock does (lib/mediaBin.ts); spacers keep
+ * the scroll bar as it was. A short library is all in the page. Posters are
+ * asked for the tiles the grid rests on, and a video never gets a player.
+ */
+const LibraryGrid = React.memo(function LibraryGrid({
+  assets,
+  query,
+  selected,
+  onSelect,
+  onChoose
+}: {
+  assets: MediaAsset[]
+  /** The search the files were found by. */
+  query: string
+  selected: Id | null
+  onSelect: (id: Id) => void
+  onChoose: (asset: MediaAsset) => void
+}) {
+  const gridRef = useRef<HTMLDivElement>(null)
+  /** From one row's top to the next, measured; nought until then. */
+  const [pitch, setPitch] = useState(0)
+  const [viewHeight, setViewHeight] = useState(300)
+  /** Where the rows in the page start: it changes only when a scroll crosses a step. */
+  const [firstRow, setFirstRow] = useState(0)
+
+  const windowed = assets.length > WINDOW_FROM
+  const rows = Math.ceil(assets.length / COLS)
+  const rowsOnScreen = pitch > 0 ? Math.ceil(viewHeight / pitch) + 1 : FIRST_ROWS
+  const drawn = windowed ? drawnRows(firstRow, rows, rowsOnScreen, pitch > 0) : { start: 0, end: rows }
+  const from = drawn.start * COLS
+  const to = Math.min(assets.length, drawn.end * COLS)
+
+  // Read by the scroll handler and the poster timer, which outlive the render that made them.
+  const live = useRef({ assets, pitch, rows, rowsOnScreen, windowed })
+  live.current = { assets, pitch, rows, rowsOnScreen, windowed }
+
+  /*
+   * The row pitch and the view's height: from two drawn rows, so the spacers
+   * stay true over thousands of rows. Read after each draw, which lays the
+   * grid out before the paint anyway, so a font come in late is caught too.
+   */
+  const measure = useCallback(() => {
+    const grid = gridRef.current
+    if (!grid || grid.clientHeight === 0) return
+    setViewHeight((h) => (h === grid.clientHeight ? h : grid.clientHeight))
+    const tiles = grid.querySelectorAll<HTMLElement>('[data-media-at]')
+    if (tiles.length <= COLS) return
+    const next = tiles[COLS].getBoundingClientRect().top - tiles[0].getBoundingClientRect().top
+    if (next > 0) setPitch((p) => (Math.abs(p - next) < 0.01 ? p : next))
+  }, [])
+  useLayoutEffect(measure)
+  useEffect(() => {
+    const grid = gridRef.current
+    if (!grid || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(() => measure())
+    watch.observe(grid)
+    return () => watch.disconnect()
+  }, [measure])
+
+  /** The first row on screen, kept as the grid scrolls. */
+  const topRow = useRef(0)
+  const previewTimer = useRef<number | null>(null)
+  const askPreviews = useCallback(() => {
+    if (previewTimer.current !== null) window.clearTimeout(previewTimer.current)
+    previewTimer.current = window.setTimeout(() => {
+      previewTimer.current = null
+      const { assets: list, rowsOnScreen: showing } = live.current
+      const start = Math.min(list.length, topRow.current * COLS)
+      const end = Math.min(list.length, (topRow.current + showing) * COLS)
+      const ids = list
+        .slice(start, end)
+        .filter(wantsPreview)
+        .map((a) => a.id)
+      if (ids.length > 0) requestPreviews(ids)
+    }, PREVIEW_REST_MS)
+  }, [])
+  // Asked again whenever what is on screen may have changed without a scroll: a search, a poster come in.
+  useEffect(() => askPreviews(), [assets, rowsOnScreen, askPreviews])
+  useEffect(
+    () => () => {
+      if (previewTimer.current !== null) window.clearTimeout(previewTimer.current)
+    },
+    []
+  )
+
+  const onScroll = useCallback(() => {
+    const grid = gridRef.current
+    const { pitch: step, rows: count, rowsOnScreen: showing, windowed: long } = live.current
+    if (!grid || step <= 0) return
+    const row = Math.max(0, Math.floor(grid.scrollTop / step))
+    if (long) {
+      const next = windowRow(row)
+      /*
+       * The tile with the keyboard leaves the page with its row: the grid
+       * takes the keyboard instead, so keys pressed next stay in the dialog
+       * rather than falling to the page and moving the live output.
+       */
+      const focused = document.activeElement
+      const at = Math.floor(Number(focused?.closest('[data-media-at]')?.getAttribute('data-media-at')) / COLS)
+      const stays = drawnRows(next, count, showing, true)
+      if (focused && grid.contains(focused) && Number.isInteger(at) && (at < stays.start || at >= stays.end)) {
+        grid.focus({ preventScroll: true })
+      }
+      setFirstRow(next)
+    }
+    if (row === topRow.current) return
+    topRow.current = row
+    askPreviews()
+  }, [askPreviews])
+
+  // A new search starts at the top of what it found.
+  useEffect(() => {
+    topRow.current = 0
+    setFirstRow(0)
+    if (gridRef.current) gridRef.current.scrollTop = 0
+  }, [query])
+
+  // Spacers for the rows not drawn; none before the grid is measured, when it draws its first rows only.
+  const spacers = windowed && pitch > 0 ? spacerHeights(drawn, rows, pitch) : { before: 0, after: 0 }
+  const tiles: React.ReactNode[] = []
+  if (spacers.before > 0) tiles.push(<div key="before" aria-hidden style={{ gridColumn: '1 / -1', height: spacers.before }} />)
+  for (let i = from; i < to; i++) {
+    const asset = assets[i]
+    tiles.push(
+      <MediaTile
+        key={asset.id}
+        asset={asset}
+        at={i}
+        selected={selected === asset.id}
+        eager={windowed}
+        onSelect={onSelect}
+        onChoose={onChoose}
+      />
+    )
+  }
+  if (spacers.after > 0) tiles.push(<div key="after" aria-hidden style={{ gridColumn: '1 / -1', height: spacers.after }} />)
+
+  return (
+    <div ref={gridRef} className={s.mediaGrid} tabIndex={-1} onScroll={onScroll}>
+      {tiles}
+    </div>
+  )
+})
 
 export const MediaModal: React.FC = () => {
   const target = useStore((st) => st.mediaModal)
@@ -142,7 +333,6 @@ export const MediaModal: React.FC = () => {
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Id | null>(null)
-  const [webUrl, setWebUrl] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<MediaAsset | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
@@ -153,11 +343,10 @@ export const MediaModal: React.FC = () => {
   useEffect(() => {
     if (!open) return
     // A pick is nearly always from what is already in the library, and
-    // "Open media library…" means exactly that — not the four-tile chooser.
+    // "Open media library…" means exactly that — not the chooser of sources.
     setMode(target === 'pick' || target === 'library' ? 'library' : 'sources')
     setQuery('')
     setSelected(null)
-    setWebUrl('')
     setServerError(null)
   }, [open, target])
 
@@ -176,14 +365,9 @@ export const MediaModal: React.FC = () => {
       if (!choices.length) return
       const st = useStore.getState()
 
-      // A pick goes to whoever asked for it, and only a file in the library can be picked.
+      // A pick goes to whoever asked for it.
       if (picking) {
-        const first = choices[0]
-        if (!first.assetId) {
-          push('warn', 'Choose a file from the media library.')
-          return
-        }
-        if (!sendMediaPick(first.assetId)) push('error', 'Could not use that file; try again.')
+        if (!sendMediaPick(choices[0].assetId)) push('error', 'Could not use that file; try again.')
         return
       }
 
@@ -199,9 +383,7 @@ export const MediaModal: React.FC = () => {
         // Every file chosen goes in, a layer each: an upload of three pictures was one picture.
         const outcomes: PickOutcome[] = []
         for (const choice of choices) {
-          const layer = choice.embed
-            ? embedLayer(choice.name, choice.embed)
-            : mediaLayer(choice.kind, choice.name, choice.assetId ?? null, choice.url ?? null)
+          const layer = mediaLayer(choice.kind, choice.name, choice.assetId)
           const outcome = sendEditorMedia({ ...choice, layer })
           if (!outcome) {
             push('error', 'Could not reach the slide editor; close it and try again.')
@@ -224,13 +406,11 @@ export const MediaModal: React.FC = () => {
 
       // From the Service screen each choice becomes its own slide.
       // A library file goes in fitted as the media dock's Fit menu says.
-      const fitOf = (id: Id | undefined) => {
-        const asset = id ? st.media.find((m) => m.id === id) : undefined
+      const fitOf = (id: Id) => {
+        const asset = st.media.find((m) => m.id === id)
         return asset ? assetFit(asset, 'cover') : undefined
       }
-      const slides = choices.map((c) =>
-        c.embed ? embedSlide(c.name, c.embed) : mediaSlide(c.kind, c.name, c.assetId, c.url, fitOf(c.assetId))
-      )
+      const slides = choices.map((c) => mediaSlide(c.kind, c.name, c.assetId, fitOf(c.assetId)))
       /*
        * Nothing open means nothing to add to — the same guard the media
        * dock's own drop and double-click already keep. This used to make a
@@ -272,7 +452,8 @@ export const MediaModal: React.FC = () => {
    *
    * The same gesture the dock accepts, for the same reason: dragging a
    * picture onto a media library is what people expect to work. Electron
-   * removed `File.path`, so the paths come from the preload bridge.
+   * removed `File.path`, so the paths come from the preload bridge. An empty
+   * library takes them too: that is the first time anyone tries it.
    */
   const [fileOver, setFileOver] = useState(false)
 
@@ -284,9 +465,10 @@ export const MediaModal: React.FC = () => {
       }
       setBusy(true)
       try {
+        // The main process says what it left out and why; what came in is said here, as the dock does.
         const added = await window.autosermon['media:import'](paths)
         await useStore.getState().refreshLibrary(['media'])
-        push('success', `Added ${added.length} file${added.length === 1 ? '' : 's'}.`)
+        if (added.length) push('success', `Added ${added.length} file${added.length === 1 ? '' : 's'}.`)
       } catch (err) {
         push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
       } finally {
@@ -359,6 +541,12 @@ export const MediaModal: React.FC = () => {
 
   const selectedAsset = browsable.find((a) => a.id === selected) ?? null
 
+  // Double-click: the file goes in at once.
+  const chooseAsset = useCallback(
+    (a: MediaAsset) => void choose([{ kind: a.kind === 'video' ? 'video' : 'image', name: a.name, assetId: a.id }]),
+    [choose]
+  )
+
   const deleteAsset = useCallback(
     async (asset: MediaAsset) => {
       try {
@@ -372,29 +560,6 @@ export const MediaModal: React.FC = () => {
     },
     [refreshLibrary, push]
   )
-
-  /* -------------------------------------------------------------- web */
-
-  const webKind: MediaKind = wantsImage
-    ? 'image'
-    : wantsVideo
-      ? 'video'
-      : IMAGE_EXT.includes(extOf(webUrl))
-        ? 'image'
-        : 'video'
-  const webEmbed = embedUrl(webUrl.trim())
-  const webValid = /^https?:\/\/\S+$/i.test(webUrl.trim())
-
-  const addWeb = useCallback(() => {
-    const url = webUrl.trim()
-    if (!webValid) return
-    const name = url.split('/').filter(Boolean).pop() ?? 'Web media'
-    void choose([
-      webEmbed && !wantsImage
-        ? { kind: 'video', name: 'Web video', embed: webEmbed }
-        : { kind: webKind, name: decodeURIComponent(name).slice(0, 60), url }
-    ])
-  }, [webUrl, webValid, webEmbed, webKind, wantsImage, choose])
 
   /* ----------------------------------------------------------- render */
 
@@ -419,15 +584,8 @@ export const MediaModal: React.FC = () => {
       name: 'Network',
       desc: 'From another computer',
       run: () => void openNetwork()
-    },
-    {
-      id: 'web',
-      glyph: '◍',
-      name: 'Web',
-      desc: 'YouTube or Vimeo',
-      run: () => setMode('web')
     }
-  ].filter((x) => x.id !== 'web' || (!wantsImage && !picking))
+  ]
 
   const backButton = (
     <Button onClick={() => setMode('sources')}>
@@ -472,14 +630,6 @@ export const MediaModal: React.FC = () => {
           {picking ? 'Choose' : 'Add'}
         </Button>
       </>
-    ) : mode === 'web' ? (
-      <>
-        {backButton}
-        <Button variant="primary" disabled={!webValid || busy} onClick={addWeb}>
-          {busy ? <Spinner /> : null}
-          Add link
-        </Button>
-      </>
     ) : (
       <>
         {backButton}
@@ -507,7 +657,30 @@ export const MediaModal: React.FC = () => {
         )}
 
         {mode === 'library' && (
-          <div className={s.stack}>
+          <div
+            className={s.stack}
+            style={fileOver ? { outline: '2px dashed var(--accent)', outlineOffset: 3, borderRadius: 'var(--r-lg)' } : undefined}
+            onDragOver={(e) => {
+              // Files only: text dragged within the search box is the box's own.
+              if (!Array.from(e.dataTransfer.types).includes('Files')) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'copy'
+              setFileOver(true)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFileOver(false)
+            }}
+            onDrop={(e) => {
+              if (!Array.from(e.dataTransfer.types).includes('Files')) return
+              e.preventDefault()
+              setFileOver(false)
+              void importPaths(
+                Array.from(e.dataTransfer.files)
+                  .map((f) => window.autosermon.pathForFile(f))
+                  .filter(Boolean)
+              )
+            }}
+          >
             <Input
               size="md"
               value={query}
@@ -517,62 +690,23 @@ export const MediaModal: React.FC = () => {
             />
             {browsable.length === 0 ? (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                {media.length === 0
-                  ? 'No media yet'
-                  : `Nothing matches “${query.trim()}”`}
+                {/* With no search, the library has none of the kind asked for. */}
+                {query.trim()
+                  ? `Nothing matches “${query.trim()}”`
+                  : wantsVideo
+                    ? 'No videos yet'
+                    : wantsImage
+                      ? 'No pictures yet'
+                      : 'No media yet'}
               </div>
             ) : (
-              <div
-                className={s.mediaGrid}
-                style={fileOver ? { outline: '2px dashed var(--accent)', outlineOffset: -3 } : undefined}
-                onDragOver={(e) => {
-                  if (!Array.from(e.dataTransfer.types).includes('Files')) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'copy'
-                  setFileOver(true)
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFileOver(false)
-                }}
-                onDrop={(e) => {
-                  if (!Array.from(e.dataTransfer.types).includes('Files')) return
-                  e.preventDefault()
-                  setFileOver(false)
-                  void importPaths(
-                    Array.from(e.dataTransfer.files)
-                      .map((f) => window.autosermon.pathForFile(f))
-                      .filter(Boolean)
-                  )
-                }}
-              >
-                {browsable.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    className={cx(s.mediaCell, selected === a.id && s.mediaCellOn)}
-                    title={`${a.name} · ${bytes(a.size)}`}
-                    aria-pressed={selected === a.id}
-                    onClick={() => setSelected(a.id)}
-                    onDoubleClick={() =>
-                      void choose([{ kind: a.kind === 'video' ? 'video' : 'image', name: a.name, assetId: a.id }])
-                    }
-                  >
-                    <span className={s.mediaThumb}>
-                      {a.thumb ? (
-                        <img src={a.thumb} alt="" draggable={false} />
-                      ) : a.kind === 'video' ? (
-                        <video src={assetUrl(a)} muted preload="metadata" onLoadedMetadata={showFirstFrame} />
-                      ) : (
-                        <img src={assetUrl(a)} alt="" draggable={false} />
-                      )}
-                    </span>
-                    <span className={s.mediaName}>{a.name}</span>
-                    <span className={s.mediaMeta}>
-                      {a.kind} · {bytes(a.size)}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <LibraryGrid
+                assets={browsable}
+                query={query}
+                selected={selected}
+                onSelect={setSelected}
+                onChoose={chooseAsset}
+              />
             )}
           </div>
         )}
@@ -656,26 +790,6 @@ export const MediaModal: React.FC = () => {
           </div>
         )}
 
-        {mode === 'web' && (
-          <div className={s.stack}>
-            <Input
-              size="lg"
-              mono
-              autoFocus
-              value={webUrl}
-              onChange={(e) => setWebUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') addWeb()
-              }}
-              placeholder="https://"
-              aria-label="Media URL"
-            />
-            <p className={s.copySm}>YouTube, Vimeo or a link to a video or image file</p>
-            {webUrl.trim() && !webValid && (
-              <div className={s.errorBox}>Enter a link that starts with http:// or https://</div>
-            )}
-          </div>
-        )}
       </Modal>
 
       <ConfirmDialog

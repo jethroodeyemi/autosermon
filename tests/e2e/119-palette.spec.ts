@@ -29,6 +29,7 @@ const HEADING = id('head')
 const LIST = id('list')
 const THEME = id('theme')
 const TEMPLATE = id('tpl')
+const SPARE_TEMPLATE = id('tpl')
 const ORDER = id('order')
 const OTHER = id('other')
 const PRAYER = id('prayer')
@@ -72,6 +73,7 @@ test.beforeAll(async () => {
   const snap = await invoke<{ themes: Theme[]; templates: TextTemplate[] }>(page, 'library:snapshot')
   await invoke(page, 'library:saveTheme', { ...snap.themes[0], id: THEME, name: 'Zephyrwind Theme', system: false })
   await invoke(page, 'library:saveTemplate', { ...snap.templates[0], id: TEMPLATE, name: 'Zephyrwind Template' })
+  await invoke(page, 'library:saveTemplate', { ...snap.templates[0], id: SPARE_TEMPLATE, name: 'Brindlecove Template' })
 
   const order: Schedule = {
     id: ORDER,
@@ -225,30 +227,71 @@ test('a playlist hit opens the playlist; Shift+Enter goes live on its first song
   expect(await state<string>('activePlaylistId')).toBe(LIST)
 })
 
-test('a theme hit opens Themes; Shift+Enter never puts its sample text on the screens', async () => {
+test('a theme hit opens that theme in the editor; Shift+Enter never puts its sample text on the screens', async () => {
   const row = await find('Zephyrwind Theme', 'Zephyrwind Theme')
   await highlight(row)
   await page.keyboard.press('Enter')
-  expect(await state<string>('screen')).toBe('settings')
-  expect(await state<string>('settingsPage')).toBe('themes')
+  await expect(box()).toBeHidden()
+  // The theme chosen, not the list it is in.
+  await expect.poll(() => state<string | null>('editorThemeId')).toBe(THEME)
+  expect(await state<boolean>('editorOpen')).toBe(true)
 
   await resetApp()
   const again = await find('Zephyrwind Theme', 'Zephyrwind Theme')
   await highlight(again)
   await page.keyboard.press('Shift+Enter')
   await expect(box()).toBeHidden()
-  expect(await state<string>('settingsPage')).toBe('themes')
+  await expect.poll(() => state<string | null>('editorThemeId')).toBe(THEME)
   const out = await program()
   expect(out.content, 'a theme search put something on the program output').toBeNull()
   expect(out.messages, 'a theme search put a message up').toEqual([])
 })
 
-test('a template hit opens Text import templates', async () => {
+/** The name the open template editor shows in its header, and its unsaved marker. */
+const editingName = (name: string): Locator => page.getByText(`· ${name}`, { exact: true })
+const unsaved = (): Locator => page.getByText('Unsaved changes', { exact: true }).filter({ visible: true })
+
+test('a template hit opens it in the template editor', async () => {
   const row = await find('Zephyrwind Template', 'Zephyrwind Template')
   await highlight(row)
   await page.keyboard.press('Enter')
   expect(await state<string>('screen')).toBe('settings')
   expect(await state<string>('settingsPage')).toBe('templates')
+  await expect(page.getByRole('heading', { name: 'Edit template', exact: true })).toBeVisible()
+  await expect(editingName('Zephyrwind Template')).toBeVisible()
+  await expect.poll(() => state<string | null>('templateEditId')).toBeNull()
+})
+
+test('picking another template while one holds edits asks before dropping them', async () => {
+  const row = await find('Zephyrwind Template', 'Zephyrwind Template')
+  await highlight(row)
+  await page.keyboard.press('Enter')
+  await expect(editingName('Zephyrwind Template')).toBeVisible()
+  await page.getByLabel('Name', { exact: true }).filter({ visible: true }).fill('Zephyrwind Template edited')
+  await expect(unsaved()).toBeVisible()
+
+  // Cancel keeps the edits and the template they belong to.
+  const pick = async (): Promise<void> => {
+    const other = await find('Brindlecove Template', 'Brindlecove Template')
+    await highlight(other)
+    await page.keyboard.press('Enter')
+    await expect(box()).toBeHidden()
+  }
+  await pick()
+  const discard = page.getByRole('dialog', { name: 'Discard changes' })
+  await expect(discard, 'the edits were dropped without asking').toBeVisible()
+  await discard.getByRole('button', { name: 'Cancel' }).click()
+  await expect(discard).toBeHidden()
+  await expect(editingName('Zephyrwind Template edited')).toBeVisible()
+  await expect(unsaved()).toBeVisible()
+
+  // Discard goes to the one picked, and nothing of the edit is saved.
+  await pick()
+  await discard.getByRole('button', { name: 'Discard' }).click()
+  await expect(editingName('Brindlecove Template')).toBeVisible()
+  await expect(unsaved()).toBeHidden()
+  const templates = await state<TextTemplate[]>('templates')
+  expect(templates.find((t) => t.id === TEMPLATE)?.name).toBe('Zephyrwind Template')
 })
 
 test('a schedule item hit loads its schedule on the Timer; Shift+Enter starts that item', async () => {

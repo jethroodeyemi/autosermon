@@ -191,6 +191,9 @@
   border-radius: var(--r);
   background: transparent;
   cursor: pointer;
+  /* A long deck's slides out of sight are not laid out or painted. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 222px auto 148px;
 }
 .palPreviewThumb:hover {
   background: var(--hover);
@@ -354,7 +357,7 @@
 
 .tiles {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 10px;
 }
 .tile {
@@ -405,6 +408,10 @@
   max-height: 300px;
   overflow: auto;
   padding-right: 2px;
+}
+/* It takes the keyboard only when the tile that had it scrolls out of the page. */
+.mediaGrid:focus {
+  outline: none;
 }
 .mediaCell {
   display: flex;
@@ -486,6 +493,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  /* A long paste's slides beyond the strip are not laid out or painted. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 134px auto 95px;
 }
 .qiThumbFrame {
   border: 1px solid var(--border-strong);

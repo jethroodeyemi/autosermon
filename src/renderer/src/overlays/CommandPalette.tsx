@@ -11,12 +11,12 @@
  * Each item is one row, found by its name or by its words, and the
  * highlighted row's words or slides show beside the list (PalettePreview).
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SearchResult } from '@shared/types'
 import { quickSearchMode } from '@shared/bible-search'
 import { useStore } from '@/store'
-import { Button, Kbd, SearchIcon, Spinner, cx, useToast } from '@/components/ui'
+import { Button, Kbd, SearchIcon, Spinner, cx, useEscapeLayer, useToast } from '@/components/ui'
 import s from './overlays.module.css'
 import { keyLabel } from '@/lib/chord'
 import { pointerMoved } from '@/lib/pointer'
@@ -41,6 +41,17 @@ interface Hit {
 type Row = { key: string; hit: Hit } | { key: string; verse: SearchResult }
 
 const isVerseRow = (r: Row): r is { key: string; verse: SearchResult } => 'verse' in r
+
+/** What the open playlist can take: a song or presentation, not a verse, theme or session. */
+const addable = (row: Row | null): row is { key: string; hit: Hit } =>
+  !!row && !isVerseRow(row) && (row.hit.kind === 'item' || row.hit.kind === 'slide')
+
+/**
+ * Keys closer together than this wait for the typing to pause before they
+ * search; a key after a pause searches at once. Every key used to wait
+ * 120 ms, which was most of the time from a key to its results.
+ */
+const SEARCH_WAIT_MS = 80
 
 const RECENTS_KEY = 'autosermon.palette.recents'
 const SCOPE_KEY = 'autosermon.palette.scope'
@@ -93,7 +104,8 @@ export const CommandPalette: React.FC = () => {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[]>([])
   const [verses, setVerses] = useState<SearchResult[]>([])
-  const [busy, setBusy] = useState(false)
+  /** The search the results on screen finished for (searchKey below); the spinner shows until it is this one. */
+  const [doneFor, setDoneFor] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [active, setActive] = useState(0)
   const [scopeContent, setScopeContent] = useState(readScope)
@@ -103,6 +115,9 @@ export const CommandPalette: React.FC = () => {
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const requestRef = useRef(0)
+  /** When the last key was typed, and how long after the one before it. */
+  const lastKeyAt = useRef(0)
+  const keyGap = useRef(Infinity)
 
   /* Reset on every open so the palette always starts clean. */
   useEffect(() => {
@@ -110,8 +125,11 @@ export const CommandPalette: React.FC = () => {
     setQ('')
     setHits([])
     setVerses([])
+    setDoneFor(null)
     setError(null)
     setActive(0)
+    lastKeyAt.current = 0
+    keyGap.current = Infinity
     setRecents(readRecents())
     const t = setTimeout(() => inputRef.current?.focus(), 0)
     return () => clearTimeout(t)
@@ -119,65 +137,70 @@ export const CommandPalette: React.FC = () => {
 
   const trimmed = q.trim()
   const short = trimmed.length < 2
+  /*
+   * What a search is for: the query and everything else that changes its
+   * results. The spinner shows from the key that changes it, in the same
+   * paint, until results for it are in: one draw per key fewer than turning
+   * a busy flag on from an effect.
+   */
+  const searchKey = short ? null : `${reload}\n${translation}\n${threshold}\n${searchMode ?? ''}\n${trimmed}`
+  const busy = open && searchKey !== null && doneFor !== searchKey
 
-  /* Debounced search across the library and, when it reads like scripture, the Bible. */
+  /* Search across the library and, when it reads like scripture, the Bible. */
   useEffect(() => {
-    if (!open || short) {
+    if (!open || searchKey === null) {
+      // A search still on its way is for a query no longer in the box.
+      requestRef.current += 1
       setHits([])
       setVerses([])
-      setBusy(false)
+      // Retyping the query just cleared is a new search: it shows Searching…, not No results.
+      setDoneFor(null)
       setError(null)
       return
     }
     const id = ++requestRef.current
-    setBusy(true)
-    const timer = setTimeout(() => {
-      void (async () => {
-        const api = window.autosermon
-        try {
-          const found = (await api['library:search'](trimmed)) as Hit[]
-          if (requestRef.current !== id) return
-          setHits(found)
-          setError(null)
-        } catch (err) {
-          if (requestRef.current !== id) return
-          setHits([])
-          setError(err instanceof Error ? err.message : String(err))
-        }
-
-        // Scripture: run when the query parses as a reference, or is a phrase.
-        let scriptural = trimmed.split(/\s+/).filter(Boolean).length > 3
-        if (!scriptural) {
-          try {
-            scriptural = (await api['bible:parseRef'](trimmed)).length > 0
-          } catch {
-            scriptural = false
-          }
-        }
-        if (requestRef.current !== id) return
-        if (!scriptural) {
-          setVerses([])
-          setBusy(false)
-          return
-        }
-        try {
-          const found = await api['bible:search']({
-            text: trimmed,
-            translation,
-            mode: quickSearchMode(searchMode),
-            threshold,
-            limit: 6
-          })
-          if (requestRef.current === id) setVerses(found)
-        } catch {
-          if (requestRef.current === id) setVerses([])
-        } finally {
-          if (requestRef.current === id) setBusy(false)
-        }
-      })()
-    }, 120)
+    const run = async (): Promise<void> => {
+      const api = window.autosermon
+      // Both asked at once: the reference check no longer waits for the library's answer.
+      const library = api['library:search'](trimmed).then(
+        (found) => ({ found: found as Hit[], error: null }),
+        (err: unknown) => ({ found: [] as Hit[], error: err instanceof Error ? err.message : String(err) })
+      )
+      // Scripture: run when the query parses as a reference, or is a phrase.
+      const scriptural =
+        trimmed.split(/\s+/).filter(Boolean).length > 3
+          ? Promise.resolve(true)
+          : api['bible:parseRef'](trimmed).then(
+              (refs) => refs.length > 0,
+              () => false
+            )
+      const [lib, scripture] = await Promise.all([library, scriptural])
+      if (requestRef.current !== id) return
+      setHits(lib.found)
+      setError(lib.error)
+      if (!scripture) {
+        setVerses([])
+        setDoneFor(searchKey)
+        return
+      }
+      try {
+        const found = await api['bible:search']({
+          text: trimmed,
+          translation,
+          mode: quickSearchMode(searchMode),
+          threshold,
+          limit: 6
+        })
+        if (requestRef.current === id) setVerses(found)
+      } catch {
+        if (requestRef.current === id) setVerses([])
+      } finally {
+        if (requestRef.current === id) setDoneFor(searchKey)
+      }
+    }
+    const timer = setTimeout(() => void run(), keyGap.current < SEARCH_WAIT_MS ? SEARCH_WAIT_MS : 0)
     return () => clearTimeout(timer)
-  }, [open, trimmed, short, translation, threshold, searchMode, reload])
+  }, [open, searchKey, trimmed, translation, threshold, searchMode])
 
   /* "Title and slide content" off = titles only, so drop slide-body matches. */
   const filtered = useMemo(() => {
@@ -223,6 +246,9 @@ export const CommandPalette: React.FC = () => {
 
   const close = useCallback(() => setOverlay({ searchOpen: false }), [setOverlay])
 
+  // Escape closes the palette and nothing under it, even when it was opened over a dialog.
+  useEscapeLayer(open, close)
+
   const openHit = useCallback(
     async (hit: Hit, live: boolean): Promise<void> => {
       const st = useStore.getState()
@@ -238,10 +264,12 @@ export const CommandPalette: React.FC = () => {
           break
         }
         case 'theme':
-          st.setSettingsPage('themes')
+          // The theme chosen, in the theme editor, as Settings → Themes → Edit opens it.
+          st.openThemeEditor(hit.id)
           break
         case 'template':
-          st.setSettingsPage('templates')
+          // The template chosen, in its editor, as Settings → Templates → Edit opens it.
+          st.openTemplateEditor(hit.id)
           break
         case 'session':
         case 'schedule': {
@@ -285,8 +313,6 @@ export const CommandPalette: React.FC = () => {
    * search stays open for the next one: building a running order from search
    * meant opening each item and finding its row in the library (12 Oct).
    */
-  const addable = (row: Row | null): row is { key: string; hit: Hit } =>
-    !!row && !isVerseRow(row) && (row.hit.kind === 'item' || row.hit.kind === 'slide')
   const addToPlaylist = useCallback(
     async (hit: Hit): Promise<void> => {
       const st = useStore.getState()
@@ -316,12 +342,6 @@ export const CommandPalette: React.FC = () => {
   )
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      close()
-      return
-    }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       if (flat.length) setActive((a) => (a + 1) % flat.length)
@@ -341,9 +361,32 @@ export const CommandPalette: React.FC = () => {
     }
   }
 
+  const current = open ? (flat[active] ?? null) : null
+  /*
+   * The preview follows the highlight a step behind. ↑/↓ and the pointer move
+   * the highlight at once; a long deck's slides are drawn after, and given up
+   * if the highlight moves on before they are done.
+   */
+  const shown = useDeferredValue(current)
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  // What the preview's buttons act on is what it shows, which can be a step behind the highlight.
+  const openShown = useCallback(
+    (slideIndex?: number): void => {
+      const row = shownRef.current
+      if (!row) return
+      if (isVerseRow(row)) run(row, false)
+      else void openHit({ ...row.hit, slideIndex }, false)
+    },
+    [run, openHit]
+  )
+  const addShown = useCallback((): void => {
+    const row = shownRef.current
+    if (addable(row)) void addToPlaylist(row.hit)
+  }, [addToPlaylist])
+
   if (!open) return null
 
-  const current = flat[active] ?? null
   let cursor = -1
 
   return createPortal(
@@ -362,6 +405,9 @@ export const CommandPalette: React.FC = () => {
             className={s.palInput}
             value={q}
             onChange={(e) => {
+              const now = performance.now()
+              keyGap.current = now - lastKeyAt.current
+              lastKeyAt.current = now
               setQ(e.target.value)
               setActive(0)
             }}
@@ -380,7 +426,7 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         <div className={s.palBody}>
-          <div className={cx(s.palList, current && s.palListBeside)} ref={listRef} id="palette-results" role="listbox" aria-label="Results">
+          <div className={cx(s.palList, shown && s.palListBeside)} ref={listRef} id="palette-results" role="listbox" aria-label="Results">
             {error && (
               <div className={s.errorBox} style={{ margin: 8 }}>
                 <span style={{ flex: 1 }}>Search is unavailable. {error}</span>
@@ -456,14 +502,12 @@ export const CommandPalette: React.FC = () => {
               </div>
             ))}
           </div>
-          {current && (
+          {shown && (
             <PalettePreview
-              hit={isVerseRow(current) ? null : current.hit}
-              verse={isVerseRow(current) ? current.verse : null}
-              onOpen={(slideIndex) =>
-                isVerseRow(current) ? run(current, false) : void openHit({ ...current.hit, slideIndex }, false)
-              }
-              onAdd={addable(current) ? () => void addToPlaylist(current.hit) : undefined}
+              hit={isVerseRow(shown) ? null : shown.hit}
+              verse={isVerseRow(shown) ? shown.verse : null}
+              onOpen={openShown}
+              onAdd={addable(shown) ? addShown : undefined}
               addTo={openPlaylist?.name ?? null}
             />
           )}

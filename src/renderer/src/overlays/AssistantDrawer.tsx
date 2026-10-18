@@ -19,7 +19,7 @@ import { useLocalPanelSizes } from '@/components/layout/Panels'
 import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { openAssistantTarget } from './assistant/windowActions'
 import s from './assistant/assistant.module.css'
-import { keyLabel } from '@/lib/chord'
+import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 
 const MIN_WIDTH = 320
 const MAX_WIDTH = 720
@@ -55,6 +55,9 @@ const AttachmentChip: React.FC<{ a: AssistantAttachment; onRemove?: () => void }
   </span>
 )
 
+/** Within this of the bottom, the conversation follows what comes in; scrolled further up, it stays put. */
+const FOLLOW_PX = 40
+
 const ConfirmCard: React.FC<{ m: AssistantMessage; disabled: boolean; onAnswer: (yes: boolean) => void }> = ({ m, disabled, onAnswer }) => {
   const card = m.confirm
   if (!card) return null
@@ -82,6 +85,96 @@ const ConfirmCard: React.FC<{ m: AssistantMessage; disabled: boolean; onAnswer: 
   )
 }
 
+/**
+ * One message, with its files, its log and its confirm card. Drawn again only
+ * when it changes: the store replaces just the message being answered, and
+ * only the pending one is handed the step line.
+ */
+const MessageRow = React.memo(function MessageRow({
+  m,
+  progress,
+  busy,
+  onAnswer
+}: {
+  m: AssistantMessage
+  /** The step line; null for every message but the pending one. */
+  progress: string | null
+  busy: boolean
+  onAnswer: (messageId: string, yes: boolean) => Promise<void>
+}) {
+  const { push } = useToast()
+  return (
+    <div className={cx(s.row, m.role === 'user' && s.rowUser)}>
+      {(m.text || m.pending || m.role === 'user') && (
+        <div className={cx(s.bubble, m.role === 'user' && s.bubbleUser)}>
+          {m.pending && !m.text ? (
+            <span className={s.pending}>
+              <Spinner />
+              {progress ?? 'Thinking…'}
+            </span>
+          ) : (
+            m.text || 'No reply'
+          )}
+        </div>
+      )}
+      {m.attachments && m.attachments.length > 0 && (
+        <div className={s.attachments}>
+          {m.attachments.map((a) => (
+            <AttachmentChip key={a.id} a={a} />
+          ))}
+        </div>
+      )}
+      {m.log && m.log.length > 0 && (
+        <ul className={s.log} aria-label="What the assistant did">
+          {m.log.map((entry, i) => (
+            <li key={`${entry.action}-${i}`} className={cx(s.logEntry, !entry.ok && s.logFailed)}>
+              <Dot color={entry.ok ? 'var(--accent)' : 'var(--danger, #e5484d)'} size={5} />
+              <span className={s.logText}>{entry.summary}</span>
+              {entry.link ? (
+                <button type="button" className={s.logLink} onClick={() => entry.link && openAssistantTarget(entry.link.target, push)}>
+                  {entry.link.label}
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {m.pending && m.text && (
+        <span className={s.step}>
+          <Spinner />
+          {progress ?? 'Working…'}
+        </span>
+      )}
+      <ConfirmCard m={m} disabled={busy} onAnswer={(yes) => void onAnswer(m.id, yes)} />
+    </div>
+  )
+})
+
+/**
+ * The conversation. Typing in the box and dragging the edge draw the drawer
+ * again; a long working session's messages, logs and files are not drawn
+ * again with it.
+ */
+const MessageList = React.memo(function MessageList({
+  messages,
+  progress,
+  busy,
+  onAnswer
+}: {
+  messages: AssistantMessage[]
+  progress: string | null
+  busy: boolean
+  onAnswer: (messageId: string, yes: boolean) => Promise<void>
+}) {
+  return (
+    <>
+      {messages.map((m) => (
+        <MessageRow key={m.id} m={m} progress={m.pending ? progress : null} busy={busy} onAnswer={onAnswer} />
+      ))}
+    </>
+  )
+})
+
 export const AssistantDrawer: React.FC = () => {
   const open = useStore((st) => st.assistantOpen)
   const messages = useStore((st) => st.assistantMessages)
@@ -102,6 +195,8 @@ export const AssistantDrawer: React.FC = () => {
   const assistantGate = useAiEntitlement()
   const clearAssistant = useStore((st) => st.clearAssistant)
   const setOverlay = useStore((st) => st.setOverlay)
+  // The key Settings → Hotkeys holds for the drawer; none shown when it is switched off.
+  const drawerKey = useHotkeyLabel('openAssistant')
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const refreshProviders = useStore((st) => st.refreshProviders)
   const signedIn = useStore((st) => st.account.signedIn)
@@ -119,6 +214,7 @@ export const AssistantDrawer: React.FC = () => {
   const widthRef = useRef(width)
   widthRef.current = width
   const adopted = useRef(false)
+  const drawerRef = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -134,15 +230,25 @@ export const AssistantDrawer: React.FC = () => {
     setWidth(clamp(storedWidth, MIN_WIDTH, MAX_WIDTH))
   }, [storedWidth])
 
-  /* Drag the left edge to resize; the width is saved when the drag ends. */
+  /*
+   * Drag the left edge to resize; the width is saved when the drag ends.
+   * While it moves, the width is set on the drawer itself rather than drawn
+   * again through React on every pointer move, and kept when the drag ends.
+   */
   useEffect(() => {
     if (!resizing) return undefined
-    const move = (e: PointerEvent): void => setWidth(clamp(window.innerWidth - e.clientX, MIN_WIDTH, MAX_WIDTH))
+    // Its own, not widthRef: a draw of the drawer mid-drag (a step line coming in) sets widthRef back.
+    let dragged = widthRef.current
+    const move = (e: PointerEvent): void => {
+      dragged = clamp(window.innerWidth - e.clientX, MIN_WIDTH, MAX_WIDTH)
+      if (drawerRef.current) drawerRef.current.style.width = `${dragged}px`
+    }
     const end = (): void => {
       setResizing(false)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
-      onSizes({ drawer: widthRef.current })
+      setWidth(dragged)
+      onSizes({ drawer: dragged })
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
@@ -166,23 +272,37 @@ export const AssistantDrawer: React.FC = () => {
     }
   }, [open, refreshProviders])
 
-  /* Newest message always in view. */
+  /*
+   * The newest message in view, while the conversation is at its end. Scrolled
+   * up to read an earlier reply, it stays where it is as the assistant works,
+   * until the drawer opens again or the operator sends something.
+   */
+  const following = useRef(true)
+  const lastAsked = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) following.current = true
+  }, [open])
   useEffect(() => {
     const el = listRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (!el) return
+    let asked: string | null = null
+    for (let i = messages.length - 1; i >= 0 && asked === null; i--) if (messages[i].role === 'user') asked = messages[i].id
+    const sent = asked !== lastAsked.current
+    lastAsked.current = asked
+    if (following.current || sent) {
+      el.scrollTop = el.scrollHeight
+      following.current = true
+    }
   }, [messages, busy, open, progress])
+  const onListScroll = (): void => {
+    const el = listRef.current
+    if (el) following.current = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_PX
+  }
 
-  /* Focus the composer on open, and let it grow with the draft. */
+  /* Focus the composer on open. It grows with the draft by itself (assistant.module.css .input). */
   useEffect(() => {
     if (open) inputRef.current?.focus()
   }, [open])
-
-  useEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${clamp(el.scrollHeight, 36, 132)}px`
-  }, [draft, open])
 
   const send = (text: string): void => {
     const value = text.trim()
@@ -250,6 +370,7 @@ export const AssistantDrawer: React.FC = () => {
 
   return (
     <aside
+      ref={drawerRef}
       className={cx(s.drawer, dragging && s.dragging)}
       style={{ width }}
       aria-label="Assistant"
@@ -309,7 +430,7 @@ export const AssistantDrawer: React.FC = () => {
       <header className={s.header}>
         <Dot color="var(--accent)" />
         <span className={s.title}>Assistant</span>
-        <span className={s.hint}>{keyLabel('Shift+A')}</span>
+        {drawerKey && <span className={s.hint}>{drawerKey}</span>}
         <Button size="sm" variant="subtle" icon title="New conversation" aria-label="New conversation" disabled={messages.length === 0 || busy} onClick={clearAssistant}>
           ＋
         </Button>
@@ -321,7 +442,7 @@ export const AssistantDrawer: React.FC = () => {
         </Button>
       </header>
 
-      <div className={s.body} ref={listRef}>
+      <div className={s.body} ref={listRef} onScroll={onListScroll}>
         {messages.length === 0 && (
           <div className={s.intro}>
             <p className={s.introCopy}>Ask for anything you can do in AutoSermon</p>
@@ -333,51 +454,7 @@ export const AssistantDrawer: React.FC = () => {
           </div>
         )}
 
-        {messages.map((m) => (
-          <div key={m.id} className={cx(s.row, m.role === 'user' && s.rowUser)}>
-            {(m.text || m.pending || m.role === 'user') && (
-              <div className={cx(s.bubble, m.role === 'user' && s.bubbleUser)}>
-                {m.pending && !m.text ? (
-                  <span className={s.pending}>
-                    <Spinner />
-                    {progress ?? 'Thinking…'}
-                  </span>
-                ) : (
-                  m.text || 'No reply'
-                )}
-              </div>
-            )}
-            {m.attachments && m.attachments.length > 0 && (
-              <div className={s.attachments}>
-                {m.attachments.map((a) => (
-                  <AttachmentChip key={a.id} a={a} />
-                ))}
-              </div>
-            )}
-            {m.log && m.log.length > 0 && (
-              <ul className={s.log} aria-label="What the assistant did">
-                {m.log.map((entry, i) => (
-                  <li key={`${entry.action}-${i}`} className={cx(s.logEntry, !entry.ok && s.logFailed)}>
-                    <Dot color={entry.ok ? 'var(--accent)' : 'var(--danger, #e5484d)'} size={5} />
-                    <span className={s.logText}>{entry.summary}</span>
-                    {entry.link ? (
-                      <button type="button" className={s.logLink} onClick={() => entry.link && openAssistantTarget(entry.link.target)}>
-                        {entry.link.label}
-                      </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {m.pending && m.text && (
-              <span className={s.step}>
-                <Spinner />
-                {progress ?? 'Working…'}
-              </span>
-            )}
-            <ConfirmCard m={m} disabled={busy} onAnswer={(yes) => void answerAssistant(m.id, yes)} />
-          </div>
-        ))}
+        <MessageList messages={messages} progress={progress} busy={busy} onAnswer={answerAssistant} />
       </div>
 
       {showBanner && (

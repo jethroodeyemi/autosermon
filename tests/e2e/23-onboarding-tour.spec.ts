@@ -778,6 +778,41 @@ test.describe('the walkthrough starts with Bible', () => {
     await expect(dialog).toBeHidden()
     await expect.poll(() => storeState<boolean>(page, 'settings.ui.tourDone')).toBe(true)
   })
+
+  test('with the Bible workspace off its steps are left out, and Back goes back', async () => {
+    const { page } = h
+    await page.evaluate(() => window.__STORE__.getState().patchSettings({ features: { bible: false } }))
+    try {
+      await goTo(page, 'service')
+      await openTour(page)
+      const dialog = page.locator(TOUR)
+      const counter = dialog.locator('[class*="count"]')
+      const shown = TOUR_STEPS.filter((s) => s.screen !== 'verses')
+      await expect(counter).toHaveText(`1 / ${shown.length}`)
+      await expect(dialog).toContainText(shown[0].title)
+      // Nothing before the first step it shows.
+      await expect(dialog.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0)
+
+      await dialog.getByRole('button', { name: 'Next', exact: true }).click()
+      await expect(counter).toHaveText(`2 / ${shown.length}`)
+      await expect(dialog).toContainText(shown[1].title)
+
+      // Back lands on the step before and stays there: it used to bounce forwards again.
+      await dialog.getByRole('button', { name: 'Back', exact: true }).click()
+      await expect(counter).toHaveText(`1 / ${shown.length}`)
+      await expect(dialog).toContainText(shown[0].title)
+      // ← on the first step shown waits on no missing step and stays put.
+      await page.keyboard.press('ArrowLeft')
+      await page.waitForTimeout(1600)
+      await expect(counter).toHaveText(`1 / ${shown.length}`)
+      await expect(dialog).toContainText(shown[0].title)
+
+      await dialog.locator('[class*="skip"]').click()
+      await expect(dialog).toBeHidden()
+    } finally {
+      await page.evaluate(() => window.__STORE__.getState().patchSettings({ features: { bible: true } }))
+    }
+  })
 })
 
 /* --------------------------------------------------------------- fit */

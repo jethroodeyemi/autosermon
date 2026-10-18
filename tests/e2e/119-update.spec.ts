@@ -25,7 +25,7 @@ test.beforeAll(async () => {
     const registry = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
     const real = registry.get('autosermon:invoke')!
     registry.set('autosermon:invoke', (event: unknown, key: unknown, ...args: unknown[]) => {
-      if (key === 'app:installUpdate' || key === 'app:downloadUpdate') {
+      if (key === 'app:installUpdate' || key === 'app:downloadUpdate' || key === 'app:checkUpdates') {
         g.__CALLS__.push(String(key))
         return undefined
       }
@@ -160,6 +160,30 @@ test.describe('the buttons', () => {
     await headerButton().click()
     await dialog().getByRole('button', { name: 'Full changelog' }).click()
     await expect.poll(opened).toEqual(['https://autosermon.app/changelog'])
+  })
+})
+
+test.describe('with no release on offer', () => {
+  // The assistant opens it whenever it is asked to; installing then failed as a download error.
+  test('it says so, and its button checks for one instead of installing', async () => {
+    await setUpdate({ state: 'idle', message: 'AutoSermon is up to date.' })
+    await setStore({ updateOpen: true })
+    const d = dialog()
+    await expect(d).toContainText('AutoSermon is up to date.')
+    await expect(d).not.toContainText('No release notes')
+    await expect(d.getByRole('button', { name: 'Update and restart' })).toHaveCount(0)
+    await d.getByRole('button', { name: 'Check for updates' }).click()
+    await expect.poll(calls).toEqual(['app:checkUpdates'])
+    await expect(d.getByRole('button', { name: 'Checking…' })).toBeDisabled()
+  })
+
+  test('after a failed check it offers to check again, not to install', async () => {
+    await setUpdate({ state: 'error', message: 'Could not check for updates. Check the internet connection.' })
+    await setStore({ updateOpen: true })
+    const d = dialog()
+    await expect(d).toContainText('Could not check for updates')
+    await d.getByRole('button', { name: 'Try again' }).click()
+    await expect.poll(calls).toEqual(['app:checkUpdates'])
   })
 })
 

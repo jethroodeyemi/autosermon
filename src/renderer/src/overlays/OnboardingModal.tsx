@@ -32,19 +32,30 @@ import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo } from '@shared/types'
 import { themeSampleSlide } from '@shared/theming'
 import type { PermissionState } from '@shared/ipc'
-import { CONTACT_EMAIL, PLANS, effectivePlan, planOf, sellablePlans } from '@shared/entitlements'
+import {
+  CONTACT_EMAIL,
+  effectivePlan,
+  formatPlanPrice,
+  offeredPlans,
+  planOf,
+  sellablePlans
+} from '@shared/entitlements'
 import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
-import { Spinner, cx } from '@/components/ui'
+import { Spinner, cx, useEscapeLayer } from '@/components/ui'
 import { LogoMark } from '@/components/LogoMark'
 import { SlideViewAuto } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
 import { SignInForm } from './SignInForm'
 import s from './onboarding.module.css'
-import { keyLabel } from '@/lib/chord'
+import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 
 const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Output', 'Permissions', 'Theme', 'Ready'] as const
 const STEP = { welcome: 0, account: 1, plan: 2, bible: 3, display: 4, permissions: 5, theme: 6, ready: 7 } as const
+
+/** A licensed translation the store sells this account, at a price: the translations window's Buy. */
+const buyable = (t: BibleTranslation): boolean =>
+  !!t.licensed && t.store?.state === 'buy' && t.store.price !== undefined
 
 /** Matches the Recognition language list on the Transcription settings page. */
 const LANGUAGES: Array<[string, string]> = [
@@ -160,17 +171,22 @@ const Illustration: React.FC = () => (
  * a card. Free — that is, a downgrade or cancellation — opens Stripe's portal,
  * where the card and invoices already live.
  *
- * Each card is the plan's name, price and blurb from the shared entitlements
- * table, which say what the plan adds in the website's own words. The derived
- * "Adds …" feature list and the allowances are not repeated here: AI credits
- * show on Settings → Account and the AutoSermon Cloud card once signed in, and
- * cloud transcription minutes are not live.
+ * Each card is the plan's name, price and blurb from the plan table (the live
+ * one once read), which say what the plan adds in the website's own words.
+ * The derived "Adds …" feature list and the allowances are not repeated here:
+ * AI credits show on Settings → Account and the AutoSermon Cloud card once
+ * signed in, and cloud transcription minutes are not live.
  */
 const PlanStep: React.FC = () => {
   const account = useStore((st) => st.account)
   const inForce = effectivePlan(account)
-  const billed = planOf(account.plan)
+  const billed = planOf(account.plan, account)
   const lapsed = account.active === false && billed.id !== 'free'
+  const plans = sellablePlans(account)
+  // A tier sold by conversation (Scale) is named under the cards, as the way
+  // past the most devices on sale, rather than shown as one that cannot be chosen.
+  const quoted = offeredPlans(account).find((p) => p.quoted && p.active) ?? null
+  const mostDevices = Math.max(...plans.map((p) => p.limits.devices))
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -220,7 +236,7 @@ const PlanStep: React.FC = () => {
       )}
 
       <div className={s.plans}>
-        {sellablePlans().map((p) => {
+        {plans.map((p) => {
           return (
             <button
               key={p.id}
@@ -230,7 +246,11 @@ const PlanStep: React.FC = () => {
               className={cx(s.plan, p.id === inForce.id && s.planOn)}
               onClick={() => void choose(p.id)}
               title={
-                p.id === inForce.id ? undefined : p.price > 0 ? 'Subscribe in your browser' : 'Change plan in your browser'
+                p.id === inForce.id
+                  ? undefined
+                  : p.cents.monthly > 0
+                    ? 'Subscribe in your browser'
+                    : 'Change plan in your browser'
               }
             >
               <div className={s.planTop}>
@@ -238,8 +258,8 @@ const PlanStep: React.FC = () => {
                 {p.id === inForce.id && <span className={s.badge}>current</span>}
                 {/* `$0` rather than "Free", which would just repeat the name. */}
                 <span className={s.planPrice}>
-                  ${p.price}
-                  {p.price > 0 && <span className={s.planPer}> / mo</span>}
+                  {formatPlanPrice(p.cents.monthly, p.cents.currency)}
+                  {p.cents.monthly > 0 && <span className={s.planPer}> / mo</span>}
                 </span>
               </div>
               <div className={s.planBlurb}>{p.blurb}</div>
@@ -254,22 +274,22 @@ const PlanStep: React.FC = () => {
         </p>
       )}
 
-      {/* Scale is quoted, not sold, so it is named here rather than listed as
-          a card that cannot be chosen. */}
-      <p className={s.hint}>
-        Need more than {PLANS.pro.limits.devices} devices?{' '}
-        <button
-          type="button"
-          className={s.linkBtn}
-          onClick={() =>
-            void window.autosermon['app:openExternal'](
-              `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('AutoSermon Scale enquiry')}`
-            )
-          }
-        >
-          Contact us about {PLANS.scale.name}
-        </button>
-      </p>
+      {quoted && (
+        <p className={s.hint}>
+          Need more than {mostDevices} {mostDevices === 1 ? 'device' : 'devices'}?{' '}
+          <button
+            type="button"
+            className={s.linkBtn}
+            onClick={() =>
+              void window.autosermon['app:openExternal'](
+                `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(`AutoSermon ${quoted.name} enquiry`)}`
+              )
+            }
+          >
+            Contact us about {quoted.name}
+          </button>
+        </p>
+      )}
 
       <button
         type="button"
@@ -375,7 +395,15 @@ export const OnboardingModal: React.FC = () => {
       try {
         const catalog = await window.autosermon['bible:catalog']()
         const have = new Set(installed.map((t) => t.id))
-        setTranslations([...installed, ...catalog.filter((t) => !have.has(t.id))])
+        /*
+         * A licensed translation is offered only as the store has it for this
+         * account: owned ones install here, ones on sale open the translations
+         * window to buy, and ones not on sale are left out. Offered as plain
+         * downloads, they all failed.
+         */
+        const offered = (t: BibleTranslation): boolean =>
+          !t.licensed || t.store?.state === 'owned' || buyable(t)
+        setTranslations([...installed, ...catalog.filter((t) => !have.has(t.id) && offered(t))])
       } catch {
         /* installed-only is still a usable step */
       }
@@ -384,10 +412,11 @@ export const OnboardingModal: React.FC = () => {
     }
   }, [])
 
+  // Read again when the translations window closes over setup: a translation bought there is installed now.
+  const translationsOpen = useStore((st) => st.translationsModal)
   useEffect(() => {
-    if (!open) return
-    void loadTranslations()
-  }, [open, loadTranslations])
+    if (open && !translationsOpen) void loadTranslations()
+  }, [open, translationsOpen, loadTranslations])
 
   /** Downloads a translation, then makes it the one in use. */
   const installTranslation = useCallback(
@@ -572,20 +601,24 @@ export const OnboardingModal: React.FC = () => {
     }
   }, [open])
 
-  /* Escape closes setup without pretending the tour was seen. */
+  /*
+   * Escape closes setup without pretending the tour was seen. The translations
+   * sheet or a menu opened over it takes the key first and closes alone.
+   */
+  useEscapeLayer(open, () => void finish(false))
+
+  /*
+   * Setup takes the keyboard when it opens, unless a field in it already has,
+   * so Space and the arrows pressed in it are not the live deck's.
+   */
+  const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      // The translations sheet can open on top; let it take its own Escape.
-      if (useStore.getState().translationsModal) return
-      e.preventDefault()
-      e.stopPropagation()
-      void finish(false)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, finish])
+    const root = rootRef.current
+    if (open && root && !root.contains(document.activeElement)) root.focus({ preventScroll: true })
+  }, [open])
+
+  const searchKey = useHotkeyLabel('slideSearch')
+  const assistantKey = useHotkeyLabel('openAssistant')
 
   if (!open) return null
 
@@ -603,7 +636,7 @@ export const OnboardingModal: React.FC = () => {
     // Only claimed when there is an account, because signed out the plan is
     // not "Free" — there is no subscription at all to report.
     ...(account.signedIn
-      ? [['Plan', account.active ? plan.name : `${planOf(account.plan).name} · inactive`] as [string, string]]
+      ? [['Plan', account.active ? plan.name : `${planOf(account.plan, account).name} · inactive`] as [string, string]]
       : []),
     ['Translation', translation],
     ['Sermon language', LANGUAGES.find(([v]) => v === language)?.[1] ?? language],
@@ -613,7 +646,15 @@ export const OnboardingModal: React.FC = () => {
   ]
 
   return createPortal(
-    <div className={s.root} role="dialog" aria-modal="true" aria-label="Set up AutoSermon">
+    <div
+      ref={rootRef}
+      className={s.root}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Set up AutoSermon"
+      tabIndex={-1}
+      style={{ outline: 'none' }}
+    >
       <Illustration />
 
       <div className={s.panel}>
@@ -689,16 +730,22 @@ export const OnboardingModal: React.FC = () => {
                   <div className={s.trGrid}>
                     {translations.map((t) => {
                       const busy = installing === t.id
+                      // On sale and not bought: the translations window sells it, signing in first if need be.
+                      const toBuy = !t.installed && buyable(t)
                       return (
                         <button
                           key={t.id}
                           type="button"
-                          title={t.installed ? t.name : `Download ${t.name}`}
+                          title={t.installed ? t.name : toBuy ? `Buy ${t.name}` : `Download ${t.name}`}
                           aria-pressed={translation === t.id}
                           disabled={installing !== null}
                           className={cx(s.tr, translation === t.id && s.trOn)}
                           onClick={() =>
-                            t.installed ? void setTranslation(t.id) : void installTranslation(t.id)
+                            t.installed
+                              ? void setTranslation(t.id)
+                              : toBuy
+                                ? setOverlay({ translationsModal: true })
+                                : void installTranslation(t.id)
                           }
                         >
                           <span className={s.trId}>{t.id}</span>
@@ -707,6 +754,8 @@ export const OnboardingModal: React.FC = () => {
                             <Spinner />
                           ) : t.installed ? (
                             <span className={s.radio} />
+                          ) : toBuy ? (
+                            <span className={s.trBuy}>Buy</span>
                           ) : (
                             /* Marks the ones that still need fetching, so the
                                wait is expected rather than a stall. */
@@ -901,12 +950,23 @@ export const OnboardingModal: React.FC = () => {
                     </div>
                   ))}
                 </div>
-                <div className={s.keys}>
-                  <kbd className={s.kbd}>{keyLabel('Mod+K')}</kbd>
-                  <span className={s.hint}>search anything</span>
-                  <kbd className={s.kbd}>Shift A</kbd>
-                  <span className={s.hint}>ask the assistant</span>
-                </div>
+                {/* The keys Settings → Hotkeys holds now; one switched off is not offered. */}
+                {(searchKey || assistantKey) && (
+                  <div className={s.keys}>
+                    {searchKey && (
+                      <>
+                        <kbd className={s.kbd}>{searchKey}</kbd>
+                        <span className={s.hint}>search anything</span>
+                      </>
+                    )}
+                    {assistantKey && (
+                      <>
+                        <kbd className={s.kbd}>{assistantKey}</kbd>
+                        <span className={s.hint}>ask the assistant</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -940,7 +1000,7 @@ export const OnboardingModal: React.FC = () => {
                   : at === visible.length - 1
                     ? 'Open AutoSermon'
                     : step === STEP.plan && plan.id === 'free'
-                      ? 'Continue on Free'
+                      ? `Continue on ${plan.name}`
                       : 'Continue'}
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                   <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />

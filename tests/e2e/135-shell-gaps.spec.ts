@@ -163,6 +163,18 @@ test.describe('setup', () => {
     await restoreFetch(h)
   })
 
+  test('a licensed translation not bought is never offered as a download', async () => {
+    await goToStep('Bible')
+    // The step lists the free ones; a licensed one shows only as the store has it (owned, or Buy).
+    await expect(h.page.locator(`${SETUP} button[title="Download American Standard Version (1901)"], ${SETUP} button[title="American Standard Version (1901)"]`)).toHaveCount(1)
+    const catalog = await invoke<BibleTranslation[]>(h.page, 'bible:catalog')
+    const licensed = catalog.filter((t) => t.licensed && !t.installed && t.store?.state !== 'owned')
+    expect(licensed.length, 'the catalog lists no licensed translations to check').toBeGreaterThan(0)
+    for (const t of licensed) {
+      await expect(h.page.locator(`${SETUP} button[title="Download ${t.name}"]`), `${t.id} was offered as a download`).toHaveCount(0)
+    }
+  })
+
   test('Permissions: Allow asks the system and shows Granted; Network → Check reads again', async () => {
     const denied = { microphone: 'denied', camera: 'denied', network: 'denied' }
     await stubIpc(h, 'system:permissions', { replies: [denied, { ...denied, microphone: 'granted', network: 'granted' }] })

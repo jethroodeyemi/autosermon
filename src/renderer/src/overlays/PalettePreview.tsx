@@ -8,7 +8,7 @@
  * Slides view opens the item there.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { SearchResult } from '@shared/types'
+import type { SearchResult, Slide } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, Segmented, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
@@ -39,14 +39,64 @@ const readView = (): View => {
 
 const THUMB = 214
 
-export const PalettePreview: React.FC<{
+/** The same result: a new search hands back a new object for the same row, and the preview need not draw again. */
+const sameHit = (a: PreviewHit | null, b: PreviewHit | null): boolean =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.id === b.id &&
+    a.kind === b.kind &&
+    a.title === b.title &&
+    a.sub === b.sub &&
+    a.slideIndex === b.slideIndex &&
+    a.match === b.match)
+
+/**
+ * One slide of the Slides view. Drawn again only when its slide, its mark or
+ * the files change: a search that finds the same item again, or the mark
+ * moving, draws one or two of them rather than the whole deck.
+ */
+const PreviewThumb = React.memo(function PreviewThumb({
+  slide,
+  index,
+  on,
+  onOpen,
+  resolveAsset
+}: {
+  slide: Slide
+  index: number
+  on: boolean
+  onOpen: (slideIndex?: number) => void
+  resolveAsset: (id: string) => string | undefined
+}) {
+  return (
+    <button
+      type="button"
+      // Where the slide waits to be drawn from: the button, which is laid out while its contents are not.
+      data-fit-cell=""
+      data-preview-slide={index}
+      data-preview-match={on ? '' : undefined}
+      className={cx(s.palPreviewThumb, on && s.palPreviewOn)}
+      title={`Open at slide ${index + 1}`}
+      onClick={() => onOpen(index)}
+    >
+      <SlideView transparency still deferFit slide={slide} width={THUMB} resolveAsset={resolveAsset} />
+      <span className={s.palKind}>{String(index + 1).padStart(2, '0')}</span>
+    </button>
+  )
+})
+
+interface PalettePreviewProps {
   hit: PreviewHit | null
   verse: SearchResult | null
+  /** Opens what the preview shows, at `slideIndex` when given. One function for the palette's life. */
   onOpen: (slideIndex?: number) => void
   /** Adds the item to the open playlist, named by `addTo`; absent for what cannot go in one. */
   onAdd?: () => void
   addTo?: string | null
-}> = ({ hit, verse, onOpen, onAdd, addTo }) => {
+}
+
+const PalettePreviewView: React.FC<PalettePreviewProps> = ({ hit, verse, onOpen, onAdd, addTo }) => {
   const items = useStore((st) => st.items)
   const playlists = useStore((st) => st.playlists)
   const resolveAsset = useAssetResolver()
@@ -119,18 +169,14 @@ export const PalettePreview: React.FC<{
         {item && shown === 'slides' && (
           <div className={s.palPreviewGrid}>
             {item.slides.map((slide, i) => (
-              <button
+              <PreviewThumb
                 key={slide.id}
-                type="button"
-                data-preview-slide={i}
-                data-preview-match={hit?.match && i === found ? '' : undefined}
-                className={cx(s.palPreviewThumb, hit?.match && i === found && s.palPreviewOn)}
-                title={`Open at slide ${i + 1}`}
-                onClick={() => onOpen(i)}
-              >
-                <SlideView transparency still deferFit slide={slide} width={THUMB} resolveAsset={resolveAsset} />
-                <span className={s.palKind}>{String(i + 1).padStart(2, '0')}</span>
-              </button>
+                slide={slide}
+                index={i}
+                on={!!hit?.match && i === found}
+                onOpen={onOpen}
+                resolveAsset={resolveAsset}
+              />
             ))}
           </div>
         )}
@@ -178,3 +224,14 @@ export const PalettePreview: React.FC<{
     </aside>
   )
 }
+
+/**
+ * Drawn again only when what it shows changes. Each key typed in the palette
+ * draws the palette three or four times, and the Slides view of a long deck
+ * was every one of its slides each time.
+ */
+export const PalettePreview = React.memo(
+  PalettePreviewView,
+  (a, b) =>
+    sameHit(a.hit, b.hit) && a.verse === b.verse && a.onOpen === b.onOpen && a.onAdd === b.onAdd && a.addTo === b.addTo
+)

@@ -208,6 +208,18 @@ const loadSchedule = async (id: Id | null): Promise<void> => {
   useStore.setState({ schedules, schedule: schedules.find((s) => s.id === id) ?? useStore.getState().schedule })
 }
 
+/**
+ * Loads a schedule into the Timer, as main has it now: the assistant may have
+ * just changed it. Nothing is written to the library.
+ */
+const showSchedule = async (id: Id): Promise<void> => {
+  const parts = await api()['library:parts'](['schedules'], null)
+  const found = (parts.schedules ?? []).find((s) => s.id === id)
+  if (!found) throw new Error('It was deleted.')
+  await api()['timer:setSchedule'](found)
+  useStore.setState({ schedule: found })
+}
+
 const openWindow = (which: string): UiOutcome => {
   const st = useStore.getState()
   switch (which) {
@@ -243,7 +255,8 @@ const openWindow = (which: string): UiOutcome => {
       return done('Started the tour')
     case 'whats_new':
       st.setOverlay({ updateOpen: true })
-      return done('Opened What’s new')
+      // With no release found, the window says so and offers a check.
+      return done(st.update.version ? 'Opened What’s new' : 'Opened What’s new; no update is on offer')
     case 'search':
       st.setOverlay({ searchOpen: true })
       return done('Opened search')
@@ -315,6 +328,9 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_theme_editor':
         st.openThemeEditor(str(a.themeId))
         return done('Opened the theme editor')
+      case 'open_template_editor':
+        st.openTemplateEditor(str(a.templateId))
+        return done('Opened the template in its editor')
       case 'open_stage_layout_editor':
         st.openStageEditor((a.layoutId as string | null) ?? null, (a.outputId as string | null) ?? null)
         return done('Opened the stage layout editor')
@@ -335,10 +351,17 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'close_windows': {
         // An editor with unsaved edits stays: closing it is the operator's to confirm.
         const held = st.unsavedWork
+        const kept = held.filter(
+          (k) =>
+            (k === 'slide-editor' && st.editorOpen) ||
+            (k === 'overlay-editor' && !!st.overlayEditor) ||
+            (k === 'layout-editor' && st.layoutOpen) ||
+            (k === 'stage-editor' && !!st.stageEditor)
+        ).length
         st.closeOverlays(true)
         if (!held.includes('overlay-editor')) st.closeOverlayEditor()
-        st.closeStageEditor()
-        return done(held.length ? 'Closed the open windows, except an editor with unsaved edits' : 'Closed the open windows')
+        if (!held.includes('stage-editor')) st.closeStageEditor()
+        return done(kept ? 'Closed the open windows, except an editor with unsaved edits' : 'Closed the open windows')
       }
       case 'set_view':
         if (a.view === 'grid' || a.view === 'list') st.setView(a.view)
@@ -448,9 +471,6 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'load_schedule':
         await loadSchedule((a.id as string | null) ?? null)
         return done('The Timer shows the schedule')
-      case 'reload_chapter':
-        await st.loadChapter(st.bibleRef)
-        return done('Reloaded the chapter')
       default:
         return fail(`The window does not know how to ${call.name.replace(/_/g, ' ')}.`)
     }
@@ -459,8 +479,8 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
   }
 }
 
-/** Opens what an assistant log entry points at. */
-export function openAssistantTarget(target: AssistantTarget): void {
+/** Opens what an assistant log entry points at. `say` shows what could not be opened as asked. */
+export function openAssistantTarget(target: AssistantTarget, say?: (level: 'warn' | 'error', message: string) => void): void {
   const st = useStore.getState()
   switch (target.kind) {
     case 'item':
@@ -493,9 +513,24 @@ export function openAssistantTarget(target: AssistantTarget): void {
       st.setLeftTab('library')
       st.setLibraryView({ kind: 'folder', id: target.id })
       return
-    case 'schedule':
+    case 'schedule': {
+      /*
+       * The Timer shows the schedule it has loaded, and the assistant can make
+       * or change one without loading it: bring the one named up first, as the
+       * palette does. A running timer keeps its schedule.
+       */
+      const id = target.id && target.id !== st.schedule?.id ? target.id : null
+      const name = st.schedules.find((x) => x.id === id)?.name
+      if (id && st.timer.running) {
+        say?.('warn', `The Timer is running another schedule. Stop it to show ${name ? `“${name}”` : 'this one'}.`)
+      } else if (id) {
+        void showSchedule(id).catch((err: unknown) =>
+          say?.('error', `Could not open the schedule. ${err instanceof Error ? err.message : ''}`.trim())
+        )
+      }
       st.setScreen('timer')
       return
+    }
     case 'screen':
       st.setScreen(target.screen)
       return

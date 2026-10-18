@@ -8,23 +8,60 @@
  *
  * Drawn above everything, anchored to its button, so a dialog that scrolls
  * does not cut it off.
+ *
+ * With a whole library in it, opening the list built a row for every item
+ * (about 10,000 elements for 3,000 songs) and each row the pointer crossed
+ * drew all of them again. The list now draws the first rows and more as it is
+ * scrolled, and a row draws again only when its own highlight changes.
  */
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { cx } from './index'
+import { pointerMoved } from '@/lib/pointer'
+import { cx, useEscapeLayer } from './index'
+import { filterOptions, optionHeadings, type SearchOption } from './searchOptions'
 import s from './ui.module.css'
 import p from './searchSelect.module.css'
 
-export interface SearchOption {
-  value: string
-  label: string
-  /** The heading it is listed under: a folder's name. */
-  group?: string
-  /** A second, dimmer line: what it is, how many slides. */
-  sub?: string
-}
+export type { SearchOption } from './searchOptions'
 
-const norm = (text: string): string => text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+/** Rows drawn at first, and added each time the list is scrolled near its end. */
+export const LIST_STEP = 200
+
+const OptionRow = React.memo(function OptionRow({
+  option,
+  index,
+  heading,
+  on,
+  chosen,
+  onHover,
+  onPick
+}: {
+  option: SearchOption
+  index: number
+  heading: string | null
+  on: boolean
+  chosen: boolean
+  onHover: (index: number, e: React.MouseEvent) => void
+  onPick: (option: SearchOption) => void
+}) {
+  return (
+    <>
+      {heading !== null && <div className={p.group}>{heading}</div>}
+      <div
+        role="option"
+        data-idx={index}
+        data-value={option.value}
+        aria-selected={chosen}
+        className={cx(p.option, on && p.optionOn, chosen && p.optionChosen)}
+        onMouseMove={(e) => onHover(index, e)}
+        onClick={() => onPick(option)}
+      >
+        <span className={p.optionLabel}>{option.label}</span>
+        {option.sub && <span className={p.optionSub}>{option.sub}</span>}
+      </div>
+    </>
+  )
+})
 
 export const SearchSelect: React.FC<{
   value: string
@@ -42,18 +79,19 @@ export const SearchSelect: React.FC<{
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
+  const [limit, setLimit] = useState(LIST_STEP)
   const [place, setPlace] = useState<{ left: number; top: number; width: number; maxHeight: number; up: boolean } | null>(null)
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  // Set when the keyboard moves the highlight, which the list then scrolls to; a row under the pointer is already in view.
+  const follow = useRef(false)
 
   const chosen = (none && none.value === value ? none : options.find((o) => o.value === value)) ?? null
 
-  const shown = useMemo(() => {
-    const q = norm(query.trim())
-    const found = q ? options.filter((o) => norm(`${o.label} ${o.group ?? ''} ${o.sub ?? ''}`).includes(q)) : options
-    return none && !q ? [none, ...found] : found
-  }, [none, options, query])
+  const shown = useMemo(() => filterOptions(options, query, none), [none, options, query])
+  const headings = useMemo(() => optionHeadings(shown, none), [shown, none])
+  const drawn = Math.min(shown.length, limit)
 
   // Placed below the button, or above when there is more room there.
   useLayoutEffect(() => {
@@ -66,18 +104,36 @@ export const SearchSelect: React.FC<{
   }, [open])
 
   useEffect(() => {
-    if (!open) return
-    setActive(Math.max(0, shown.findIndex((o) => o.value === value)))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open])
+    if (!follow.current) return
+    const row = list.current?.querySelector<HTMLElement>(`[data-idx="${active}"]`)
+    if (!row) return
+    follow.current = false
+    row.scrollIntoView({ block: 'nearest' })
+  }, [active, place, drawn, shown])
 
-  useEffect(() => {
-    setActive((a) => (a >= shown.length ? 0 : a))
-  }, [shown.length])
+  /*
+   * Every way it closes starts the next opening afresh. A click outside used to
+   * keep what was typed, and the list opened again already narrowed, short
+   * of the item the operator was looking for.
+   */
+  const shut = useCallback((refocus: boolean): void => {
+    setOpen(false)
+    setQuery('')
+    setLimit(LIST_STEP)
+    if (refocus) button.current?.focus()
+  }, [])
 
-  useEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-idx="${active}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [active, open])
+  const close = useCallback(() => shut(true), [shut])
+
+  const openList = (): void => {
+    // Opened on the choice already made, drawn far enough down to show it.
+    const at = Math.max(0, filterOptions(options, '', none).findIndex((o) => o.value === value))
+    setQuery('')
+    setActive(at)
+    setLimit(Math.max(LIST_STEP, at + 1 + LIST_STEP / 4))
+    follow.current = true
+    setOpen(true)
+  }
 
   // A click anywhere else closes it.
   useEffect(() => {
@@ -85,34 +141,41 @@ export const SearchSelect: React.FC<{
     const onDown = (e: MouseEvent): void => {
       const t = e.target as Node
       if (panel.current?.contains(t) || button.current?.contains(t)) return
-      setOpen(false)
+      shut(false)
     }
     document.addEventListener('mousedown', onDown, true)
     return () => document.removeEventListener('mousedown', onDown, true)
-  }, [open])
+  }, [open, shut])
 
-  const close = (): void => {
-    setOpen(false)
-    setQuery('')
-    button.current?.focus()
-  }
+  // Escape closes this list, and the dialog it is in stays open.
+  useEscapeLayer(open, close)
+
   const pick = (o: SearchOption): void => {
     onChange(o.value)
     close()
   }
+  const picks = useRef(pick)
+  picks.current = pick
+  const onPick = useCallback((o: SearchOption) => picks.current(o), [])
+
+  // Only a pointer that really moved points at a row: one the list drew under a resting pointer does not.
+  const onHover = useCallback((index: number, e: React.MouseEvent) => {
+    if (pointerMoved(e)) setActive(index)
+  }, [])
+
+  const moveTo = (index: number): void => {
+    follow.current = true
+    if (index >= limit) setLimit(index + 1 + LIST_STEP / 4)
+    setActive(index)
+  }
 
   const onKey = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Escape') {
-      // Only this list: the dialog under it stays open.
+    if (e.key === 'ArrowDown') {
       e.preventDefault()
-      e.stopPropagation()
-      close()
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      if (shown.length) setActive((a) => (a + 1) % shown.length)
+      if (shown.length) moveTo((active + 1) % shown.length)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      if (shown.length) setActive((a) => (a - 1 + shown.length) % shown.length)
+      if (shown.length) moveTo((active - 1 + shown.length) % shown.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       e.stopPropagation()
@@ -123,7 +186,9 @@ export const SearchSelect: React.FC<{
     }
   }
 
-  let lastGroup: string | undefined
+  const more = shown.length - drawn
+  const showMore = (): void => setLimit((l) => l + LIST_STEP)
+
   return (
     <>
       <button
@@ -136,11 +201,11 @@ export const SearchSelect: React.FC<{
         data-value={value}
         disabled={disabled}
         className={cx(s.select, size === 'md' && s.selectMd, p.trigger, className)}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => (open ? shut(false) : openList())}
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault()
-            setOpen(true)
+            openList()
           }
         }}
       >
@@ -155,7 +220,6 @@ export const SearchSelect: React.FC<{
           <div
             ref={panel}
             className={p.panel}
-            data-keeps-escape=""
             style={{
               left: place.left,
               width: place.width,
@@ -170,31 +234,48 @@ export const SearchSelect: React.FC<{
               placeholder="Search"
               aria-label={`Search ${label.toLowerCase()}`}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                // A new search starts on its first match, from the top of the list.
+                setQuery(e.target.value)
+                setActive(0)
+                setLimit(LIST_STEP)
+                follow.current = true
+              }}
             />
-            <div ref={list} className={p.list} role="listbox" aria-label={label}>
+            <div
+              ref={list}
+              className={p.list}
+              role="listbox"
+              aria-label={label}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                if (more > 0 && el.scrollTop + el.clientHeight > el.scrollHeight - 240) showMore()
+              }}
+            >
               {shown.length === 0 && <div className={p.empty}>No matches</div>}
-              {shown.map((o, i) => {
-                const heading = o.group !== undefined && o.group !== lastGroup && o !== none ? o.group : null
-                if (o !== none) lastGroup = o.group
-                return (
-                  <React.Fragment key={`${o.value}-${i}`}>
-                    {heading !== null && <div className={p.group}>{heading}</div>}
-                    <div
-                      role="option"
-                      data-idx={i}
-                      data-value={o.value}
-                      aria-selected={o.value === value}
-                      className={cx(p.option, i === active && p.optionOn, o.value === value && p.optionChosen)}
-                      onMouseMove={() => active !== i && setActive(i)}
-                      onClick={() => pick(o)}
-                    >
-                      <span className={p.optionLabel}>{o.label}</span>
-                      {o.sub && <span className={p.optionSub}>{o.sub}</span>}
-                    </div>
-                  </React.Fragment>
-                )
-              })}
+              {shown.slice(0, drawn).map((o, i) => (
+                <OptionRow
+                  key={`${o.value}-${i}`}
+                  option={o}
+                  index={i}
+                  heading={headings[i]}
+                  on={i === active}
+                  chosen={o.value === value}
+                  onHover={onHover}
+                  onPick={onPick}
+                />
+              ))}
+              {more > 0 && (
+                <button
+                  type="button"
+                  className={p.more}
+                  // The search field keeps the keyboard.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={showMore}
+                >
+                  Show {Math.min(more, LIST_STEP)} more
+                </button>
+              )}
             </div>
           </div>,
           document.body

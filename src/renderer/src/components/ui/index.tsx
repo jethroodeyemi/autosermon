@@ -17,6 +17,8 @@ import React, {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { isColorText, swatchHex } from '@/lib/color'
+import { addEscapeLayer, nextEscapeOrder } from './escape'
+import { TOAST_MS, TOAST_SHOWN, addToast, type Toast } from './toasts'
 import s from './ui.module.css'
 
 export const cx = (...parts: Array<string | false | null | undefined>): string =>
@@ -355,6 +357,26 @@ export const Empty: React.FC<React.PropsWithChildren<{ dashed?: boolean; classNa
   className
 }) => <div className={cx(s.empty, dashed && s.emptyDashed, className)}>{children}</div>
 
+/* ------------------------------------------------------ Escape layers */
+
+/**
+ * Makes something Escape closes one of the layers (./escape.ts) for as long as
+ * `open` is true: Escape then closes it, and only it, while it is the newest
+ * one open. Menus, dialogs, popovers and the search list already are.
+ */
+export function useEscapeLayer(open: boolean, onClose: () => void): void {
+  const close = useRef(onClose)
+  close.current = onClose
+  // Counted while rendering, which reaches a dialog before anything opened inside it.
+  const order = useRef(0)
+  if (!open) order.current = 0
+  else if (order.current === 0) order.current = nextEscapeOrder()
+  useEffect(() => {
+    if (!open) return
+    return addEscapeLayer({ order: order.current || nextEscapeOrder(), close: () => close.current() })
+  }, [open])
+}
+
 /* -------------------------------------------------------------- Menu */
 
 export interface MenuItemSpec {
@@ -407,16 +429,8 @@ export const Menu: React.FC<{
     setPos({ x: Math.max(8, x), y: Math.max(8, y) })
   }, [at.x, at.y, items.length])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  // Escape closes the menu and leaves open whatever it was opened from.
+  useEscapeLayer(true, onClose)
 
   return createPortal(
     <div
@@ -683,18 +697,16 @@ export const Popover: React.FC<
     const onDown = (e: MouseEvent): void => {
       if (ref.current && !ref.current.contains(e.target as Node)) setTimeout(onClose, 0)
     }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
     // Defer so the click that opened the popover does not immediately close it.
     const t = setTimeout(() => document.addEventListener('click', onDown, true), 0)
-    document.addEventListener('keydown', onKey)
     return () => {
       clearTimeout(t)
       document.removeEventListener('click', onDown, true)
-      document.removeEventListener('keydown', onKey)
     }
   }, [open, onClose])
+
+  // Escape closes it and nothing under it: a dialog it sits in heard the key first and closed instead.
+  useEscapeLayer(open, onClose)
 
   if (!open) return null
   return (
@@ -719,35 +731,76 @@ export const Popover: React.FC<
 
 /* -------------------------------------------------------------- Modal */
 
-export const Modal: React.FC<
-  React.PropsWithChildren<{
-    open: boolean
-    onClose: () => void
-    title?: React.ReactNode
-    sub?: React.ReactNode
-    width?: number
-    align?: 'center' | 'top'
-    footer?: React.ReactNode
-    /** Rendered between the header and the scrolling body. */
-    beforeBody?: React.ReactNode
-    zIndex?: number
-    bodyPadding?: string
-  }>
-> = ({ open, onClose, title, sub, width = 640, align = 'center', footer, beforeBody, children, zIndex, bodyPadding }) => {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent): void => {
-      // A list open inside it (a SearchSelect) closes itself first.
-      if (e.key === 'Escape' && !(e.target as Element | null)?.closest?.('[data-keeps-escape]')) {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, onClose])
+type ModalProps = React.PropsWithChildren<{
+  open: boolean
+  onClose: () => void
+  title?: React.ReactNode
+  sub?: React.ReactNode
+  width?: number
+  align?: 'center' | 'top'
+  footer?: React.ReactNode
+  /** Rendered between the header and the scrolling body. */
+  beforeBody?: React.ReactNode
+  zIndex?: number
+  bodyPadding?: string
+}>
 
-  if (!open) return null
+export const Modal: React.FC<ModalProps> = (props) => (props.open ? <ModalFrame {...props} /> : null)
+
+/**
+ * An open dialog: mounted only while it is open, so what had the keyboard
+ * before it can be read before anything inside takes it.
+ */
+const ModalFrame: React.FC<ModalProps> = ({ onClose, title, sub, width = 640, align = 'center', footer, beforeBody, children, zIndex, bodyPadding }) => {
+  const body = useRef<HTMLDivElement>(null)
+  // Read at the first render, before a field inside takes the keyboard with autoFocus.
+  const [returnTo] = useState(() => document.activeElement)
+
+  useEscapeLayer(true, onClose)
+
+  /*
+   * The dialog takes the keyboard when it opens, unless a field in it already
+   * has. Opened from a menu entry, the focus fell to the page when the menu
+   * went; opened from a button, it stayed on the button. Either way the keys
+   * landed outside the dialog, so Space, the arrows and the section letters
+   * pressed in it moved the live slide. The body takes it, being what
+   * PageDown and the arrows scroll.
+   *
+   * On closing, the keyboard goes back to what had it, unless something else
+   * has taken it since; failing that, to a dialog still open beneath.
+   */
+  useEffect(() => {
+    const el = body.current
+    const dialog = el?.closest('[role="dialog"]') ?? null
+    if (el && !dialog?.contains(document.activeElement)) el.focus({ preventScroll: true })
+    return () => {
+      /*
+       * Only a dialog that has gone gives the keyboard back. A real close has
+       * taken it out of the page by now; StrictMode's rehearsal unmount in dev
+       * leaves it there, and handing focus back then stole it from the field
+       * that autoFocus had just given it.
+       */
+      if (dialog?.isConnected) return
+      /*
+       * On the next turn, not now. A dialog closed by Enter in its field still
+       * has that key's press to come, and the button that opened it, given
+       * the keyboard back at once, took the press as a click and opened the
+       * dialog again, empty.
+       */
+      window.setTimeout(() => {
+        const now = document.activeElement
+        // Something else has the keyboard now: a field, or what this dialog opened.
+        if (now && now !== document.body && !dialog?.contains(now)) return
+        if (returnTo instanceof HTMLElement && returnTo !== document.body && returnTo.isConnected) {
+          returnTo.focus({ preventScroll: true })
+          return
+        }
+        const beneath = Array.from(document.querySelectorAll<HTMLElement>('[data-modal-body]')).filter((b) => b !== el)
+        beneath[beneath.length - 1]?.focus({ preventScroll: true })
+      }, 0)
+    }
+  }, [returnTo])
+
   return createPortal(
     <div
       className={cx(s.backdrop, align === 'center' ? s.backdropCenter : s.backdropTop)}
@@ -775,7 +828,13 @@ export const Modal: React.FC<
           </div>
         )}
         {beforeBody}
-        <div className={s.modalBody} style={bodyPadding ? { padding: bodyPadding } : undefined}>
+        <div
+          ref={body}
+          className={s.modalBody}
+          style={bodyPadding ? { padding: bodyPadding } : undefined}
+          tabIndex={-1}
+          data-modal-body=""
+        >
           {children}
         </div>
         {footer && <div className={s.modalFooter}>{footer}</div>}
@@ -804,8 +863,11 @@ export const ConfirmDialog: React.FC<{
     bodyPadding={message ? undefined : '0'}
     footer={
       <>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant={danger ? 'danger' : 'primary'} onClick={() => { onConfirm(); onClose() }}>
+        {/* Enter answers it, but never with a deletion: a destructive one waits on Cancel. */}
+        <Button autoFocus={danger} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button autoFocus={!danger} variant={danger ? 'danger' : 'primary'} onClick={() => { onConfirm(); onClose() }}>
           {confirmLabel}
         </Button>
       </>
@@ -881,11 +943,7 @@ export const PromptDialog: React.FC<{
 
 /* ------------------------------------------------------------- Toasts */
 
-export interface Toast {
-  id: string
-  level: 'info' | 'success' | 'warn' | 'error'
-  message: string
-}
+export type { Toast }
 
 const ToastCtx = createContext<{ push: (level: Toast['level'], message: string) => void }>({
   push: () => undefined
@@ -895,10 +953,44 @@ export const useToast = (): { push: (level: Toast['level'], message: string) => 
 
 export const ToastProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [toasts, setToasts] = useState<Toast[]>([])
-  const push = useCallback((level: Toast['level'], message: string) => {
-    const id = Math.random().toString(36).slice(2)
-    setToasts((t) => [...t, { id, level, message }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
+  // The list as last set, so a burst of toasts in one tick each build on the one before.
+  const held = useRef<Toast[]>([])
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+
+  const dismiss = useCallback((ids: readonly string[]) => {
+    for (const id of ids) {
+      clearTimeout(timers.current.get(id))
+      timers.current.delete(id)
+    }
+    held.current = held.current.filter((t) => !ids.includes(t.id))
+    setToasts(held.current)
+  }, [])
+
+  const push = useCallback(
+    (level: Toast['level'], message: string) => {
+      const next = addToast(held.current, level, message, Math.random().toString(36).slice(2))
+      const kept = new Set(next.map((t) => t.id))
+      for (const [id, timer] of timers.current) {
+        if (kept.has(id)) continue
+        clearTimeout(timer)
+        timers.current.delete(id)
+      }
+      // Said again, it stays its full time from now.
+      const said = next[next.length - 1]
+      clearTimeout(timers.current.get(said.id))
+      timers.current.set(said.id, setTimeout(() => dismiss([said.id]), TOAST_MS))
+      held.current = next
+      setToasts(next)
+    },
+    [dismiss]
+  )
+
+  useEffect(() => {
+    const pending = timers.current
+    return () => {
+      for (const timer of pending.values()) clearTimeout(timer)
+      pending.clear()
+    }
   }, [])
 
   /*
@@ -910,23 +1002,29 @@ export const ToastProvider: React.FC<React.PropsWithChildren> = ({ children }) =
   const colorFor = (l: Toast['level']): string =>
     l === 'error' ? 'var(--danger)' : l === 'warn' ? 'var(--warning)' : l === 'success' ? 'var(--success)' : 'var(--info)'
 
+  const shown = toasts.slice(-TOAST_SHOWN)
+  const more = toasts.length - shown.length
+
   return (
     <ToastCtx.Provider value={value}>
       {children}
-      <div className={s.toastStack}>
-        {toasts.map((t) => (
-          <div key={t.id} className={s.toast} role="status">
+      <div className={s.toastStack} data-toast-stack="">
+        {more > 0 && (
+          <div className={s.toastMore}>
+            <span style={{ flex: 1 }}>{more} more</span>
+            <Button variant="ghost" size="xs" onClick={() => dismiss(toasts.map((t) => t.id))}>
+              Dismiss all
+            </Button>
+          </div>
+        )}
+        {shown.map((t) => (
+          <div key={t.id} className={s.toast} role="status" data-count={t.count}>
             <Dot color={colorFor(t.level)} />
             <span style={{ flex: 1 }} className="pretty">
               {t.message}
             </span>
-            <Button
-              variant="ghost"
-              size="xs"
-              icon
-              title="Dismiss"
-              onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}
-            >
+            {t.count > 1 && <span className={s.toastCount}>×{t.count}</span>}
+            <Button variant="ghost" size="xs" icon title="Dismiss" onClick={() => dismiss([t.id])}>
               ×
             </Button>
           </div>

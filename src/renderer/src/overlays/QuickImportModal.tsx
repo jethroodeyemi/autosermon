@@ -19,7 +19,7 @@
  * closing the dialog by any route — Cancel, Esc, the backdrop, ✕ — ends an
  * import that is still waiting on the AI: nothing is made after it closed.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ItemKind, Slide } from '@shared/types'
 import { folderTree, indentedName } from '@/lib/folders'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
@@ -29,6 +29,7 @@ import { useAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
+import { keepDrawn } from './previewSlides'
 import s from './overlays.module.css'
 
 type Destination = 'active' | 'new'
@@ -53,6 +54,37 @@ const firstLine = (text: string): string => {
     .find((l) => l && !SECTION_LABEL.test(l)) ?? ''
   return line.slice(0, 60)
 }
+
+/** A thumbnail's slide: drawn again only for a slide that changed, not for its number moving. */
+const PreviewSlide = React.memo(function PreviewSlide({ slide }: { slide: Slide }) {
+  return <SlideView transparency still deferFit slide={slide} width={THUMB} />
+})
+
+/**
+ * The slides the text makes, side by side. Its own component, so a key typed
+ * in the box does not draw the thumbnails again; a new split draws only the
+ * slides that changed (previewSlides.ts). The strip shows five or so at a
+ * time, and those beyond it are fitted as they are scrolled near.
+ */
+const PreviewStrip = React.memo(function PreviewStrip({ slides }: { slides: Slide[] }) {
+  const drawn = useRef<Slide[]>([])
+  const shown = useMemo(() => keepDrawn(drawn.current, slides), [slides])
+  useEffect(() => {
+    drawn.current = shown
+  }, [shown])
+  return (
+    <div className={s.qiPreview} data-fit-root="">
+      {shown.map((slide, i) => (
+        <div key={slide.id} className={s.qiThumb} data-fit-cell="">
+          <span className={s.qiThumbFrame}>
+            <PreviewSlide slide={slide} />
+          </span>
+          <span className={s.qiThumbLabel}>{String(i + 1).padStart(2, '0')}</span>
+        </div>
+      ))}
+    </div>
+  )
+})
 
 export const QuickImportModal: React.FC = () => {
   const open = useStore((st) => st.quickImportOpen)
@@ -104,6 +136,9 @@ export const QuickImportModal: React.FC = () => {
     // Opening or closing ends whatever import was waiting.
     runRef.current += 1
     setImporting(false)
+    // And whatever preview was: an AI answer from before a close would fill the next one's empty box.
+    requestRef.current += 1
+    setPreviewBusy(false)
     if (!open) return
     const opened: Mode = open === 'song' ? 'song' : open === 'ai' ? 'ai' : 'text'
     setMode(opened)
@@ -450,16 +485,7 @@ export const QuickImportModal: React.FC = () => {
             Building slides…
           </div>
         ) : slides.length ? (
-          <div className={s.qiPreview}>
-            {slides.map((slide, i) => (
-              <div key={slide.id} className={s.qiThumb}>
-                <span className={s.qiThumbFrame}>
-                  <SlideView transparency still slide={slide} width={THUMB} />
-                </span>
-                <span className={s.qiThumbLabel}>{String(i + 1).padStart(2, '0')}</span>
-              </div>
-            ))}
-          </div>
+          <PreviewStrip slides={slides} />
         ) : (
           <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
             {text.trim()
