@@ -4,16 +4,53 @@
  * Shared by the desktop's gateway route and the workspace's own actions so
  * there is exactly one description of how a church starts paying.
  */
+import type Stripe from 'stripe'
+import { CONTACT_EMAIL } from './contact'
 import { prisma } from './db'
-import { appUrl, isPaidPlan, priceFor, stripe, type BillingPeriod, type PaidPlan } from './stripe'
+import { planCatalog } from './plan-catalog'
+import type { CheckoutProblem } from './plan-rules'
+import { appUrl, priceFor, PriceMismatch, stripe, type BillingPeriod } from './stripe'
 
 /**
  * A refusal written for the person paying, safe to show as it is.
  *
  * Anything else thrown on the way to Stripe (its own errors, a missing price)
  * is for the server log: the routes answer those with a generic message.
+ * `status` is what the route answers with: 400 when the plan asked for cannot
+ * be bought, 503 when it cannot be bought right now, and 502, as these always
+ * were, for the rest.
  */
-export class BillingRefusal extends Error {}
+export class BillingRefusal extends Error {
+  constructor(
+    message: string,
+    readonly status = 502
+  ) {
+    super(message)
+  }
+}
+
+/** The status a billing route answers a thrown error with. */
+export const billingStatus = (err: unknown): number => (err instanceof BillingRefusal ? err.status : 502)
+
+/** Unknown ids, Free and quoted tiers all read the same: none of them is bought here. */
+const NOT_FOR_SALE = 'That plan cannot be bought.'
+
+const unavailable = (name: string): string =>
+  `${name} cannot be bought right now. Try again later, or email ${CONTACT_EMAIL}.`
+
+/** What the buyer is told when the tier asked for cannot be checked out. */
+function checkoutRefusal(problem: CheckoutProblem, name = 'That plan'): BillingRefusal {
+  switch (problem) {
+    case 'not-offered':
+      return new BillingRefusal(`${name} is no longer offered. Choose another plan.`, 400)
+    case 'no-yearly':
+      return new BillingRefusal(`${name} is billed monthly only. Choose Monthly.`, 400)
+    case 'unavailable':
+      return new BillingRefusal(unavailable(name), 503)
+    default:
+      return new BillingRefusal(NOT_FOR_SALE, 400)
+  }
+}
 
 /** What a billing route answers when this deployment has no Stripe key. */
 export const PAYMENTS_OFF = 'Payments are unavailable right now. Try again later.'
@@ -57,6 +94,7 @@ export interface CheckoutInput {
   organizationId: string
   email: string
   orgName: string
+  /** A tier id, as the caller sent it: checked here against the catalogue. */
   plan: string
   /** Monthly or yearly. The site advertises both, so both must be buyable. */
   period: BillingPeriod
@@ -95,10 +133,16 @@ async function liveSubscription(organizationId: string): Promise<string | null> 
  * left a church paying for both, with only the newer one visible in its
  * workspace. The portal switches the plan on the subscription that exists, and
  * prorates it, which is what "change plan" has always meant here.
+ *
+ * The tier is checked first, against a fresh read of the catalogue: a tier the
+ * owner switched off a moment ago is refused here even while a cached page
+ * still lists it, and so is a church already paying asking for one.
  */
 export async function checkoutUrl(input: CheckoutInput): Promise<string> {
-  if (!isPaidPlan(input.plan)) throw new BillingRefusal('That plan cannot be bought.')
-  const plan: PaidPlan = input.plan
+  const catalog = await planCatalog({ fresh: true })
+  const offer = catalog.checkoutable(input.plan, input.period)
+  if (!offer.ok) throw checkoutRefusal(offer.problem, offer.plan?.name)
+  const plan = offer.plan
 
   const existing = await liveSubscription(input.organizationId)
   if (existing) {
@@ -107,8 +151,15 @@ export async function checkoutUrl(input: CheckoutInput): Promise<string> {
     throw new BillingRefusal('You already have a subscription. Open Manage to change your plan.')
   }
 
+  let price: Stripe.Price
+  try {
+    price = await priceFor(plan, input.period)
+  } catch (err) {
+    if (!(err instanceof PriceMismatch)) throw err
+    console.error('billing:', err.message)
+    throw new BillingRefusal(unavailable(plan.name), 503)
+  }
   const customer = await customerFor(input.organizationId, input.email, input.orgName)
-  const price = await priceFor(plan, input.period)
 
   const session = await stripe().checkout.sessions.create({
     mode: 'subscription',
@@ -119,13 +170,13 @@ export async function checkoutUrl(input: CheckoutInput): Promise<string> {
     subscription_data: {
       metadata: {
         organizationId: input.organizationId,
-        autosermon_plan: plan,
+        autosermon_plan: plan.id,
         autosermon_period: input.period
       }
     },
     metadata: {
       organizationId: input.organizationId,
-      autosermon_plan: plan,
+      autosermon_plan: plan.id,
       autosermon_period: input.period
     },
     success_url: appUrl(input.successPath),
@@ -143,6 +194,11 @@ export async function checkoutUrl(input: CheckoutInput): Promise<string> {
  * Card details, plan switches and cancellation all live there rather than
  * being rebuilt here: it is Stripe's job, and it keeps this app off the path
  * of anything that touches a card.
+ *
+ * The plans it lets a church switch to are the products in the portal's own
+ * settings in Stripe, not the tiers on offer here. A tier switched off in
+ * PlanTier also has to come off that list, or churches can still move onto
+ * it (the webhook records the move, and logs it).
  */
 export async function portalUrl(organizationId: string, returnPath: string): Promise<string | null> {
   const sub = await prisma.subscription.findUnique({ where: { organizationId } })

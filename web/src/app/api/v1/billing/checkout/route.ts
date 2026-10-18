@@ -4,12 +4,12 @@
  * The desktop app cannot open a payment page itself — it has no session cookie
  * and should never hold card details — so it asks for a url here and opens it
  * in the operator's browser. The device token is the only credential; the plan
- * is the only input, and it is checked against the plans that actually exist.
+ * is the only input, and checkoutUrl checks it against the tiers on sale.
  */
-import { billingMessage, checkoutUrl, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
+import { billingMessage, billingStatus, checkoutUrl, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
 import { prisma } from '@/lib/db'
 import { fail, json, preflight, sessionFromRequest } from '@/lib/gateway'
-import { isBillingPeriod, isPaidPlan, stripeConfigured } from '@/lib/stripe'
+import { isBillingPeriod, stripeConfigured } from '@/lib/stripe'
 
 export const runtime = 'nodejs'
 
@@ -31,7 +31,6 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const plan = String(body.plan ?? '').trim()
-  if (!isPaidPlan(plan)) return fail('That plan cannot be bought.')
 
   /*
    * The billing period is the caller's choice, and it must be honoured.
@@ -60,6 +59,6 @@ export async function POST(req: Request): Promise<Response> {
     })
     return json({ ok: true, url })
   } catch (err) {
-    return fail(billingMessage(err, CHECKOUT_FAILED), 502)
+    return fail(billingMessage(err, CHECKOUT_FAILED), billingStatus(err))
   }
 }

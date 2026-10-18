@@ -5,11 +5,11 @@
  * device token. Same helper underneath, so there is one description of how a
  * church starts paying — only the credential differs.
  */
-import { billingMessage, checkoutUrl, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
+import { billingMessage, billingStatus, checkoutUrl, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
 import { currentUser } from '@/lib/auth'
+import { CONTACT_EMAIL } from '@/lib/contact'
 import { prisma } from '@/lib/db'
-import { CONTACT_EMAIL } from '@/lib/plans'
-import { isBillingPeriod, isPaidPlan, stripeConfigured } from '@/lib/stripe'
+import { isBillingPeriod, stripeConfigured } from '@/lib/stripe'
 
 export const runtime = 'nodejs'
 
@@ -27,8 +27,8 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ ok: false, error: 'Expected a JSON body.' }, { status: 400 })
   }
 
+  // Checked against the catalogue in checkoutUrl: unknown, switched off and quoted tiers answer 400 there.
   const plan = String(body.plan ?? '').trim()
-  if (!isPaidPlan(plan)) return Response.json({ ok: false, error: 'That plan cannot be bought.' }, { status: 400 })
 
   /*
    * The billing period is the caller's choice, and it must be honoured.
@@ -61,6 +61,6 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ ok: true, url })
   } catch (err) {
     // Stripe's own wording and a missing price are for the log, not the page.
-    return Response.json({ ok: false, error: billingMessage(err, CHECKOUT_FAILED) }, { status: 502 })
+    return Response.json({ ok: false, error: billingMessage(err, CHECKOUT_FAILED) }, { status: billingStatus(err) })
   }
 }

@@ -128,6 +128,69 @@ model Subscription {
 }
 
 /**
+ * ------------------------------------------------------------ plan tiers
+ * The tiers the site sells and the gateway enforces, edited by hand: switch
+ * one off with `UPDATE "PlanTier" SET active = false WHERE id = 'scale';` and
+ * it leaves the pricing page, the workspace and the desktop app's plan lists
+ * within a minute, while churches already on it keep it and keep renewing.
+ * Stripe's customer portal lists plans from its own settings, so take a
+ * switched-off tier's prices off its products there too.
+ * The plan_tier_guards migration's CHECK constraints refuse the worst
+ * mistakes (a database made with `db push` needs that file run by hand), and
+ * a row the site cannot use is not offered (lib/plan-rules.ts) rather than
+ * breaking anything. Changing a price does not change Stripe: run
+ * scripts/stripe-setup.mjs (it tags each price with its tier), create the new
+ * price in Stripe, move the tier's lookup key onto it, then update the row;
+ * checkout refuses while the two disagree, and churches already paying keep
+ * their old price. Subscription.plan still names FREE, STANDARD or PRO, so a
+ * brand-new tier id can only be quoted until Subscription carries the id.
+ */
+
+enum AllowancePeriod {
+  WEEK
+  MONTH
+  LIFETIME
+}
+
+/// One plan tier: the pricing page, the workspace, the desktop app (/api/v1/plans, /me) and the gateway's limits all read this.
+model PlanTier {
+  /// The slug, never renamed: Stripe's autosermon_plan metadata, Subscription and shipped apps key on it.
+  id                  String          @id
+  name                String
+  blurb               String
+  /// The ladder, cheapest first.
+  sortOrder           Int
+  /// The owner's switch. Off hides the tier from sale; its subscribers keep it.
+  active              Boolean         @default(true)
+  /// "Talk to us", never Checkout (Scale).
+  quoted              Boolean         @default(false)
+  /// The Recommended badge.
+  featured            Boolean         @default(false)
+  /// Cents a month.
+  priceMonthly        Int             @default(0)
+  /// Cents for the whole year; null when the tier bills monthly only.
+  priceYearly         Int?
+  currency            String          @default("usd")
+  /// Stripe lookup keys, not price ids.
+  stripeLookupMonthly String?         @unique
+  stripeLookupYearly  String?         @unique
+  devices             Int
+  aiCredits           Int
+  creditPeriod        AllowancePeriod
+  /// Cloud transcription allowance, in minutes.
+  cloudMinutes        Int
+  minutePeriod        AllowancePeriod
+  /// FeatureIds (lib/plan-rules.ts); an id not listed there is ignored.
+  features            String[]
+  /// [{ "text": "...", "cloud": "ai" | "transcription" }], in pricing-page order. `cloud` adds "(coming soon)" while that half is not live.
+  bullets             Json            @default("[]")
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([sortOrder])
+}
+
+/**
  * ------------------------------------------------------------- usage
  */
 

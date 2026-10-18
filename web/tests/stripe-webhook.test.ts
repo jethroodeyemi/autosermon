@@ -182,4 +182,129 @@ describe.skipIf(!up)('stripe webhook', () => {
       })
     }
   })
+
+  it.skipIf(!SECRET)('keeps a church on a tier the owner has switched off as it renews', async () => {
+    /*
+     * The trap this guards: mapping a subscription only to the tiers on offer
+     * would read a renewal on a switched-off tier as "not ours" and drop a
+     * paying church to Free. Switched off means no new churches, nothing more.
+     */
+    const org = await prisma.organization.findFirst({ include: { subscription: true } })
+    expect(org, 'a seeded organization is needed').toBeTruthy()
+    const sub = org!.subscription!
+    const before = {
+      plan: sub.plan,
+      status: sub.status,
+      period: sub.period,
+      stripeCustomerId: sub.stripeCustomerId,
+      stripeSubscriptionId: sub.stripeSubscriptionId,
+      stripePriceId: sub.stripePriceId
+    }
+    const wasActive = (await prisma.planTier.findUnique({ where: { id: 'standard' } }))?.active ?? true
+    // An event for another subscription than the church's own is ignored, so use its own when it has one.
+    const subId = sub.stripeSubscriptionId ?? 'sub_switched_off'
+
+    const renewal = (price: Record<string, unknown>, status = 'active'): string =>
+      JSON.stringify({
+        id: `evt_switched_off_${Date.now()}`,
+        type: 'customer.subscription.updated',
+        data: {
+          object: {
+            id: subId,
+            status,
+            customer: 'cus_test_autosermon',
+            cancel_at_period_end: false,
+            metadata: { organizationId: org!.id },
+            items: {
+              data: [
+                {
+                  current_period_start: Math.floor(Date.now() / 1000),
+                  current_period_end: Math.floor(Date.now() / 1000) + 2_592_000,
+                  price: { id: 'price_test', ...price }
+                }
+              ]
+            }
+          }
+        }
+      })
+    const send = async (body: string): Promise<number> => (await post(body, sign(body, SECRET, Math.floor(Date.now() / 1000)))).status
+    const plan = async (): Promise<string | undefined> =>
+      (await prisma.subscription.findUnique({ where: { organizationId: org!.id } }))?.plan
+
+    await prisma.planTier.update({ where: { id: 'standard' }, data: { active: false } })
+    try {
+      // By the plan this app stamps on its prices…
+      expect(await send(renewal({ metadata: { autosermon_plan: 'standard' }, lookup_key: null }))).toBe(200)
+      expect(await plan()).toBe('STANDARD')
+      // …and by the lookup key alone.
+      expect(await send(renewal({ metadata: {}, lookup_key: 'autosermon_standard_monthly' }))).toBe(200)
+      expect(await plan()).toBe('STANDARD')
+      // Ending it still ends it.
+      expect(await send(renewal({ metadata: { autosermon_plan: 'standard' }, lookup_key: null }, 'canceled'))).toBe(200)
+      expect(await plan()).toBe('FREE')
+    } finally {
+      await prisma.planTier.update({ where: { id: 'standard' }, data: { active: wasActive } })
+      await prisma.subscription.update({ where: { organizationId: org!.id }, data: before })
+    }
+  })
+
+  it.skipIf(!SECRET)('never drops a paying church to Free over a price that has lost its clues', async () => {
+    /*
+     * Two ways a renewal can arrive without the price naming a tier: the
+     * church's old price lost its lookup key to a newer one and was never
+     * tagged, or Stripe bills a tier a subscription cannot record (a Scale
+     * deal priced by hand). Neither may cost the church its plan.
+     */
+    const org = await prisma.organization.findFirst({ include: { subscription: true } })
+    expect(org, 'a seeded organization is needed').toBeTruthy()
+    const sub = org!.subscription!
+    const before = {
+      plan: sub.plan,
+      status: sub.status,
+      period: sub.period,
+      stripeCustomerId: sub.stripeCustomerId,
+      stripeSubscriptionId: sub.stripeSubscriptionId,
+      stripePriceId: sub.stripePriceId
+    }
+    const subId = sub.stripeSubscriptionId ?? 'sub_lost_clues'
+
+    const renewal = (price: Record<string, unknown>, metadata: Record<string, string> = {}): string =>
+      JSON.stringify({
+        id: `evt_lost_clues_${Date.now()}`,
+        type: 'customer.subscription.updated',
+        data: {
+          object: {
+            id: subId,
+            status: 'active',
+            customer: 'cus_test_autosermon',
+            cancel_at_period_end: false,
+            metadata: { organizationId: org!.id, ...metadata },
+            items: {
+              data: [
+                {
+                  current_period_start: Math.floor(Date.now() / 1000),
+                  current_period_end: Math.floor(Date.now() / 1000) + 2_592_000,
+                  price: { id: 'price_old_untagged', metadata: {}, lookup_key: null, ...price }
+                }
+              ]
+            }
+          }
+        }
+      })
+    const send = async (body: string): Promise<number> => (await post(body, sign(body, SECRET, Math.floor(Date.now() / 1000)))).status
+    const plan = async (): Promise<string | undefined> =>
+      (await prisma.subscription.findUnique({ where: { organizationId: org!.id } }))?.plan
+
+    try {
+      // An untagged price with no key: the tier checkout stamped on the subscription still names it.
+      expect(await send(renewal({}, { autosermon_plan: 'pro' }))).toBe(200)
+      expect(await plan()).toBe('PRO')
+
+      // A Scale price: the church stays on the plan it has, rather than dropping to Free.
+      expect(await send(renewal({ metadata: { autosermon_plan: 'scale' } }))).toBe(200)
+      expect(await plan()).toBe('PRO')
+    } finally {
+      await prisma.subscription.update({ where: { organizationId: org!.id }, data: before })
+    }
+  })
 })

@@ -13,8 +13,10 @@
  * credit count per request, and the log keeps status codes.
  */
 import { prisma } from './db'
-import { PLAN_IDS, PLANS, fromDbPlan, windowStart, type PlanDef, type PlanId } from './plans'
-import { effectivePlanId, type Session } from './gateway'
+import { planForSubscription } from './plan-catalog'
+import { isFeatureId } from './plan-rules'
+import { windowStart, type PlanCatalog, type PlanDef, type PlanId } from './plans'
+import type { Session } from './gateway'
 
 /* ----------------------------------------------------------------- model */
 
@@ -74,7 +76,8 @@ export const CLOUD_MODEL_ID = 'autosermon'
  *   all input:   1,000 x $0.15 / 1M = $0.000150 a credit
  *   all output:    250 x $0.50 / 1M = $0.000125 a credit
  *
- * An allowance spent to the last credit therefore costs at most:
+ * An allowance spent to the last credit therefore costs at most (the tiers
+ * as they were seeded; the owner sets them in the PlanTier table now):
  *
  *   Free      200 a week (~867 a month)   x $0.00015 = $0.13 a month
  *   Standard  15,000 a month              x $0.00015 = $2.25 of $14 (16%)
@@ -181,19 +184,14 @@ export const rateLimited = (retryAfter: number): Refusal => ({
   retryAfter
 })
 
-/** The cheapest plan on sale above this one, for the "upgrade to …" in a refusal. */
-const nextPlanUp = (plan: PlanId): PlanDef | null => {
-  for (let i = PLAN_IDS.indexOf(plan) + 1; i < PLAN_IDS.length; i++) {
-    if (PLANS[PLAN_IDS[i]].available) return PLANS[PLAN_IDS[i]]
-  }
-  return null
-}
-
-/** Same words as the desktop's `creditsSpentMessage`, so either side can say it. */
-export const creditsSpent = (plan: PlanId): string => {
-  const def = PLANS[plan]
-  const up = nextPlanUp(plan)
-  const window = `This ${def.limits.creditPeriod}’s AI credits are used up`
+/**
+ * Same words as the desktop's `creditsSpentMessage`, so either side can say it.
+ * The tier offered is the cheapest on sale above this one, so a tier switched
+ * off is never the way out.
+ */
+export const creditsSpent = (plan: PlanDef, catalog: PlanCatalog): string => {
+  const up = catalog.nextUp(plan.id)
+  const window = `This ${plan.limits.creditPeriod}’s AI credits are used up`
   return up
     ? `${window}; upgrade to ${up.name} or add an AI provider key.`
     : `${window}; add an AI provider key to keep going.`
@@ -230,11 +228,9 @@ export async function cloudAccess(
     where: { id: session.organizationId },
     include: { subscription: true }
   })
-  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
-  const { plan, active } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
+  const { plan: def, active, catalog } = await planForSubscription(org?.subscription)
   if (!active) return { ok: false, refusal: REFUSE.inactive }
 
-  const def = PLANS[plan]
   const devices = await prisma.device.findMany({
     where: { organizationId: session.organizationId, revokedAt: null },
     orderBy: { createdAt: 'asc' },
@@ -254,12 +250,14 @@ export async function cloudAccess(
     }
   }
 
-  // Only a feature some plan sells is checked; anything else is ignored.
-  if (feature && (PLANS.pro.features as readonly string[]).includes(feature)) {
+  /*
+   * Any feature a tier can unlock is checked; anything else is ignored. Not
+   * only the ones some tier lists today: a feature the owner takes off every
+   * tier is locked for everyone, as the desktop app locks it, not opened up.
+   */
+  if (feature && isFeatureId(feature)) {
     if (!(def.features as readonly string[]).includes(feature)) {
-      const needs = PLAN_IDS.map((id) => PLANS[id]).find(
-        (p) => p.available && (p.features as readonly string[]).includes(feature)
-      )
+      const needs = catalog.lowestWith(feature)
       const label = FEATURE_LABELS[feature] ?? 'That feature'
       return {
         ok: false,
@@ -282,10 +280,10 @@ export async function cloudAccess(
   const used = period?.used ?? 0
   const allowance = def.limits.aiCredits
   if (used >= allowance) {
-    return { ok: false, refusal: { status: 402, code: 'credits_spent', error: creditsSpent(plan) } }
+    return { ok: false, refusal: { status: 402, code: 'credits_spent', error: creditsSpent(def, catalog) } }
   }
 
-  return { ok: true, access: { plan, used, allowance } }
+  return { ok: true, access: { plan: def.id, used, allowance } }
 }
 
 /* ----------------------------------------------------------- the request */

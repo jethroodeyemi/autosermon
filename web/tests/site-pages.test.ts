@@ -3,7 +3,7 @@
  * activation and the workspace.
  *
  * Nothing under `web/src/app` had a test before this file. The gateway suite
- * covers `/api/v1/*` and the plan suite covers the numbers in `plans.ts`, but
+ * covers `/api/v1/*` and the plan suites cover the PlanTier rules, but
  * no test had ever asked whether a page renders, whether it renders the same
  * figures the gateway enforces, or whether a signed-out visitor is really kept
  * out of the workspace. Those are three different ways to ship a site that
@@ -11,7 +11,7 @@
  *
  *   - a page that 500s, which only a visitor would discover;
  *   - a pricing page whose prices were typed in by hand and have since drifted
- *     from `plans.ts`, so the site sells an allowance the gateway refuses;
+ *     from the PlanTier table, so the site sells an allowance the gateway refuses;
  *   - a workspace route that renders for someone who is not signed in.
  *
  * So the assertions here are deliberately about *effects*, not existence.
@@ -20,18 +20,18 @@
  * defines it, so adding a plan bullet or renaming a platform without touching
  * the page fails here rather than in front of a church.
  *
- * Running it:
+ * Running it (the database migrated, so the PlanTier table holds the tiers):
  *
- *   docker compose up -d && npm run dev     # in web/
+ *   docker compose up -d && npx prisma migrate dev && npm run dev     # in web/
  *   npx vitest run tests/site-pages.test.ts
  *
  * Skipped wholesale when the dev server is not up, so `npm test` still works
  * for the pure unit suites. The signed-in half additionally needs the Clerk
  * dev instance; it skips itself if the sign-in does not complete.
  */
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Plan, type SubscriptionStatus } from '@prisma/client'
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ALL_DOCS,
   APP_VERSION,
@@ -47,9 +47,19 @@ import {
   STEPS
 } from '../src/lib/content'
 import { faqId, sectionIds } from '../src/lib/search'
-import { CONTACT_EMAIL, PLANS, PLAN_IDS, fromDbPlan, windowStart, yearlyMonthly } from '../src/lib/plans'
+import {
+  CONTACT_EMAIL,
+  builtInCatalog,
+  catalogFrom,
+  formatPlanPrice,
+  monthlyFigure,
+  planInForce,
+  windowStart,
+  yearlySaving,
+  type PlanCatalog,
+  type PlanDef
+} from '../src/lib/plans'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../src/lib/cloud'
-import { effectivePlanId } from '../src/lib/gateway'
 import { LEGAL_DOCS } from '../src/lib/legal'
 import {
   BIBLE_SOURCES,
@@ -100,6 +110,24 @@ const decode = (s: string): string =>
     .replace(/&amp;/g, '&')
 
 const titleOf = (html: string): string => decode(/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? '')
+
+/* ----------------------------------------------------------------- plans */
+
+/** The tiers as the database holds them now: what every page must agree with. */
+const readCatalog = async (): Promise<PlanCatalog> =>
+  catalogFrom(await prisma.planTier.findMany({ orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] }))
+
+/** "$14", in the tier's currency. */
+const money = (plan: PlanDef, minor: number): string => formatPlanPrice(minor, plan.price.currency)
+
+/** Polls until a page agrees with the table: each cached read of it lives 30 seconds. */
+async function until(what: string, check: () => Promise<boolean>, ms = 45_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!(await check().catch(() => false))) {
+    if (Date.now() > deadline) throw new Error(`gave up waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+}
 
 /** Collapses the whitespace JSX indentation leaves in rendered text. */
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim()
@@ -162,6 +190,9 @@ async function signIn(page: Page): Promise<void> {
   await page.waitForURL('**/workspace', { timeout: 30_000 })
 }
 
+/** The tiers at the start of the run; the suite that switches one off restores them. */
+const catalog: PlanCatalog = up ? await readCatalog() : builtInCatalog()
+
 if (up) {
   browser = await chromium.launch({ headless: true })
   anon = await browser.newContext()
@@ -183,6 +214,13 @@ if (up) {
 
 /** True when the signed-in half cannot run. */
 const noSession = !up || !signedIn
+
+/** Whether the server takes payments: an unsigned checkout is 401 there, and 503 without a Stripe key. */
+const serverStripe: boolean =
+  up &&
+  (await fetch(`${BASE}/api/v1/billing/checkout`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    .then((r) => r.status !== 503)
+    .catch(() => false))
 
 afterAll(async () => {
   // Only rows this spec created: other suites run against the same database.
@@ -301,29 +339,32 @@ describe('home page', () => {
     await page.close()
   }, LONG)
 
-  it.skipIf(!up)('the three mini plan cards quote plans.ts, not a typed-in copy', async () => {
+  it.skipIf(!up)('the mini plan cards quote the tiers on sale, not a typed-in copy', async () => {
     const page = await anonPage('/')
     // The nav and footer also link to /pricing, but only the teaser cards carry
     // a plan name and a price, so matching on those isolates them.
     const cards = (await page.locator('a[href="/pricing"]').allInnerTexts()).map(norm)
-    for (const id of ['free', 'standard', 'pro'] as const) {
-      const plan = PLANS[id]
-      const want = `$${plan.price}${plan.price === 0 ? ' forever' : ' / mo'}`
+    for (const plan of catalog.sellable()) {
+      const want = `${money(plan, plan.price.monthly)}${plan.price.monthly === 0 ? ' forever' : ' / mo'}`
       const card = cards.find((t) => t.startsWith(plan.name) && t.includes(want))
-      expect(card, `no mini card for ${id} showing "${want}"`).toBeTruthy()
+      expect(card, `no mini card for ${plan.id} showing "${want}"`).toBeTruthy()
       // The teaser is the first three bullets verbatim — if a bullet is added
-      // to plans.ts the teaser changes with it, which catches a hardcode.
-      expect(card, id).toContain(norm(plan.bullets.slice(0, 3).join(' · ')))
+      // to the tier the teaser changes with it, which catches a hardcode.
+      expect(card, plan.id).toContain(norm(plan.bullets.slice(0, 3).join(' · ')))
+    }
+    // A quoted tier is a conversation, so it has no card here.
+    for (const plan of catalog.offered().filter((p) => p.quoted)) {
+      expect(cards.some((t) => t.startsWith(plan.name)), plan.id).toBe(false)
     }
     await page.close()
   }, LONG)
 })
 
-describe('pricing page figures come from plans.ts', () => {
-  it.skipIf(!up).each([...PLAN_IDS])(
+describe('pricing page figures come from the PlanTier table', () => {
+  it.skipIf(!up).each(catalog.offered().map((p) => p.id))(
     'the %s card matches its plan definition exactly',
     async (id) => {
-      const plan = PLANS[id]
+      const plan = catalog.byId(id)!
       const page = await anonPage('/pricing')
       const card = page.locator(`[data-plan="${id}"]`)
       expect(await count(card), id).toBe(1)
@@ -336,12 +377,14 @@ describe('pricing page figures come from plans.ts', () => {
       // figure at all. Rendering Scale's price 0 as "$0 forever" advertised
       // multi-site and priority support at no charge.
       const price = norm(await card.locator('div').first().innerText())
-      if (plan.available) {
-        expect(price, id).toContain(`$${plan.price}`)
-        expect(price, id).toContain(plan.price === 0 ? 'forever' : '/ month')
+      if (!plan.quoted) {
+        expect(price, id).toContain(money(plan, plan.price.monthly))
+        expect(price, id).toContain(plan.price.monthly === 0 ? 'forever' : '/ month')
       } else {
         expect(price, id).not.toContain('$')
       }
+      // The badge follows the row's featured flag, not a tier picked in code.
+      expect(await count(card.getByText('Recommended', { exact: true })), id).toBe(plan.featured ? 1 : 0)
 
       // Exact array equality: a bullet added or reworded on either side fails.
       const bullets = (await card.locator('li').allTextContents()).map((t) => t.replace('✓', '').trim())
@@ -352,55 +395,63 @@ describe('pricing page figures come from plans.ts', () => {
     LONG
   )
 
-  it.skipIf(!up)('Scale is quoted rather than sold', async () => {
+  it.skipIf(!up)('a quoted tier, Scale as seeded, is quoted rather than sold', async () => {
     const page = await anonPage('/pricing')
-    const scale = page.locator('[data-plan="scale"]')
-    // available: false has to keep it out of everything that sells. A /sign-up
-    // link here starts a checkout for a plan Stripe has no price for.
-    expect(await count(scale.locator('a[href="/sign-up"]'))).toBe(0)
-    const cta = scale.locator('a[href^="mailto:"]')
-    expect(await cta.getAttribute('href')).toContain(CONTACT_EMAIL)
-    expect(norm(await scale.innerText())).toContain('By arrangement')
+    for (const plan of catalog.offered().filter((p) => p.quoted)) {
+      const card = page.locator(`[data-plan="${plan.id}"]`)
+      // Being quoted has to keep it out of everything that sells. A /sign-up
+      // link here starts a checkout for a plan Stripe has no price for.
+      expect(await count(card.locator('a[href="/sign-up"]')), plan.id).toBe(0)
+      const cta = card.locator('a[href^="mailto:"]')
+      expect(await cta.getAttribute('href')).toContain(CONTACT_EMAIL)
+      expect(norm(await card.innerText())).toContain('By arrangement')
+    }
 
     // Every plan that IS sold offers the real call to action.
-    for (const id of PLAN_IDS.filter((p) => PLANS[p].available)) {
-      expect(await count(page.locator(`[data-plan="${id}"] a[href="/sign-up"]`)), id).toBe(1)
+    for (const plan of catalog.sellable()) {
+      expect(await count(page.locator(`[data-plan="${plan.id}"] a[href="/sign-up"]`)), plan.id).toBe(1)
     }
     await page.close()
   }, LONG)
 
-  it.skipIf(!up)('the yearly toggle applies the discount plans.ts defines', async () => {
+  it.skipIf(!up)('the yearly toggle applies the yearly prices the table holds', async () => {
     const page = await anonPage('/pricing')
     const yearly = page.getByRole('tab', { name: /Yearly/ })
+    // The switch names the largest saving on sale: −10% for the seeded tiers.
+    expect(norm(await yearly.innerText())).toContain(`−${yearlySaving(catalog.offered())}%`)
     await hydrated(yearly)
     await yearly.click()
     // Wait for the rerender rather than assuming the click landed.
+    const first = catalog.sellable().find((p) => p.price.yearly !== null)!
     await page
-      .locator('[data-plan="standard"]')
-      .getByText(`$${yearlyMonthly(PLANS.standard)}`, { exact: true })
+      .locator(`[data-plan="${first.id}"]`)
+      .getByText(money(first, monthlyFigure(first, 'yearly')), { exact: true })
       .waitFor({ timeout: 15_000 })
 
-    for (const id of PLAN_IDS) {
-      const plan = PLANS[id]
-      const text = norm(await page.locator(`[data-plan="${id}"]`).innerText())
+    for (const plan of catalog.offered()) {
+      const text = norm(await page.locator(`[data-plan="${plan.id}"]`).innerText())
       // Free has nothing to discount and must not sprout a yearly line; a
       // quoted plan shows no figure in either view.
-      if (plan.price === 0) {
-        expect(text, id).toContain(plan.available ? '$0' : 'talk')
-        expect(text, id).not.toContain('billed yearly')
+      if (plan.price.monthly === 0) {
+        expect(text, plan.id).toContain(plan.quoted ? 'talk' : '$0')
+        expect(text, plan.id).not.toContain('billed yearly')
         continue
       }
-      expect(text, id).toContain(`$${yearlyMonthly(plan)}`)
-      expect(text, id).toContain(`$${yearlyMonthly(plan) * 12} / year`)
+      if (plan.price.yearly === null) {
+        expect(text, plan.id).toContain('billed monthly only')
+        continue
+      }
+      expect(text, plan.id).toContain(money(plan, monthlyFigure(plan, 'yearly')))
+      expect(text, plan.id).toContain(`${money(plan, plan.price.yearly)} / year`)
     }
 
     // And back: the toggle is a view, not a one-way door.
     await page.getByRole('tab', { name: 'Monthly' }).click()
     await page
-      .locator('[data-plan="standard"]')
-      .getByText(`$${PLANS.standard.price}`, { exact: true })
+      .locator(`[data-plan="${first.id}"]`)
+      .getByText(money(first, first.price.monthly), { exact: true })
       .waitFor({ timeout: 15_000 })
-    expect(norm(await page.locator('[data-plan="standard"]').innerText())).not.toContain('billed yearly')
+    expect(norm(await page.locator(`[data-plan="${first.id}"]`).innerText())).not.toContain('billed yearly')
     await page.close()
   }, LONG)
 })
@@ -975,9 +1026,8 @@ describe('signed in', () => {
       where: { id: memberOrgId },
       include: { subscription: true }
     })
-    const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
-    const { plan } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
-    const limits = PLANS[plan].limits
+    const { plan } = planInForce(await readCatalog(), org?.subscription)
+    const limits = plan.limits
 
     const [credits, minutes, devices] = await Promise.all([
       prisma.usagePeriod.findFirst({
@@ -1013,7 +1063,7 @@ describe('signed in', () => {
         norm
       )
 
-    expect((await stat('Current plan'))[1]).toBe(PLANS[plan].name)
+    expect((await stat('Current plan'))[1]).toBe(plan.name)
     /*
      * Minutes and credits measure the two halves of AutoSermon Cloud. A half
      * that is not live is not offered by the app, so the workspace must not
@@ -1051,20 +1101,18 @@ describe('signed in', () => {
     await page.close()
   }, SLOW)
 
-  it.skipIf(noSession)('billing lists every plan with the figures plans.ts defines', async () => {
+  it.skipIf(noSession)('billing lists every plan on offer with the figures the table holds', async () => {
     const org = await prisma.organization.findUnique({
       where: { id: memberOrgId },
       include: { subscription: true }
     })
-    const { plan: current } = effectivePlanId(
-      fromDbPlan(org?.subscription?.plan ?? 'FREE'),
-      org?.subscription?.status ?? 'ACTIVE'
-    )
+    const live = await readCatalog()
+    const { plan: current } = planInForce(live, org?.subscription)
 
     const page = await memberPage('/workspace/billing')
-    for (const id of PLAN_IDS) {
-      const p = PLANS[id]
-      const label = `${p.name}${id === current ? ' · current' : ''}${p.available ? '' : ' · by arrangement'}`
+    for (const p of live.offered()) {
+      const id = p.id
+      const label = `${p.name}${id === current.id ? ' · current' : ''}${p.quoted ? ' · by arrangement' : ''}`
       const row = page.locator(`[data-plan="${id}"]`)
       expect(await count(row), id).toBe(1)
       expect(await count(row.getByText(label, { exact: true })), label).toBe(1)
@@ -1078,7 +1126,7 @@ describe('signed in', () => {
 
       // Monthly is the default period, so that is the figure on first render.
       // A plan that is quoted rather than sold shows no figure at all.
-      if (p.available) expect(text, id).toContain(p.price === 0 ? '$0' : `$${p.price} / mo`)
+      if (!p.quoted) expect(text, id).toContain(p.price.monthly === 0 ? '$0' : `${money(p, p.price.monthly)} / mo`)
       else expect(text, id).not.toContain('$')
     }
 
@@ -1099,10 +1147,11 @@ describe('signed in', () => {
     // Wait for the re-render rather than reading straight after the click.
     await page.getByText('billed yearly', { exact: false }).first().waitFor({ timeout: 15_000 })
     const afterToggle = norm(await page.innerText('body'))
-    for (const id of PLAN_IDS) {
-      const p = PLANS[id]
-      if (p.price === 0 || !p.available) continue
-      expect(afterToggle, id).toContain(`$${yearlyMonthly(p)} / mo · $${yearlyMonthly(p) * 12} billed yearly`)
+    for (const p of live.sellable()) {
+      if (p.price.monthly === 0 || p.price.yearly === null) continue
+      expect(afterToggle, p.id).toContain(
+        `${money(p, monthlyFigure(p, 'yearly'))} / mo · ${money(p, p.price.yearly)} billed yearly`
+      )
     }
     await page.close()
   }, SLOW)
@@ -1280,4 +1329,80 @@ describe('links the pages themselves promise', () => {
       }
     }, LONG)
   }
+})
+
+describe('a tier switched off', () => {
+  /*
+   * Standard is switched off in the table, the way the owner would, with the
+   * member's church on it. Every place that offers plans must drop it, and
+   * the church must keep it. Everything is put back afterwards, and waiting
+   * out every page's cached read of the tiers is part of putting it back.
+   */
+  let wasActive = true
+  let had: { plan: Plan; status: SubscriptionStatus } | null = null
+
+  beforeAll(async () => {
+    if (!up) return
+    wasActive = (await prisma.planTier.findUnique({ where: { id: 'standard' } }))?.active ?? true
+    if (memberOrgId) {
+      had = await prisma.subscription.findUnique({
+        where: { organizationId: memberOrgId },
+        select: { plan: true, status: true }
+      })
+      await prisma.subscription.update({
+        where: { organizationId: memberOrgId },
+        data: { plan: 'STANDARD', status: 'ACTIVE' }
+      })
+    }
+    await prisma.planTier.update({ where: { id: 'standard' }, data: { active: false } })
+  }, LONG)
+
+  afterAll(async () => {
+    if (!up) return
+    if (had) await prisma.subscription.update({ where: { organizationId: memberOrgId }, data: had })
+    await prisma.planTier.update({ where: { id: 'standard' }, data: { active: wasActive } })
+    await new Promise((resolve) => setTimeout(resolve, 31_000))
+  }, SLOW)
+
+  it.skipIf(!up)('leaves the pricing page and the home page', async () => {
+    await until('the pricing page to drop Standard', async () => !(await raw('/pricing')).body.includes('data-plan="standard"'))
+    const live = await readCatalog()
+    const page = await anonPage('/pricing')
+    expect(await count(page.locator('[data-plan="standard"]'))).toBe(0)
+    for (const plan of live.offered()) expect(await count(page.locator(`[data-plan="${plan.id}"]`)), plan.id).toBe(1)
+    await page.close()
+
+    await until('the home page to drop Standard', async () => !/miniName[^"]*">Standard</.test((await raw('/')).body))
+    const home = await anonPage('/')
+    const cards = (await home.locator('a[href="/pricing"]').allInnerTexts()).map(norm)
+    expect(cards.some((t) => t.startsWith('Standard'))).toBe(false)
+    for (const plan of live.sellable()) expect(cards.some((t) => t.startsWith(plan.name)), plan.id).toBe(true)
+    await home.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('stays the church’s plan in the workspace, marked no longer offered, with only Manage', async () => {
+    const page = await memberPage('/workspace/billing')
+    const label = 'Standard · current · no longer offered'
+    await until('the workspace to mark Standard no longer offered', async () => {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      return (await count(page.getByText(label, { exact: true }))) === 1
+    })
+    const row = page.locator('[data-plan="standard"]')
+    expect(await count(row.getByRole('button', { name: /Choose|Change/ }))).toBe(0)
+    // Every other tier on offer is still there to move to.
+    const live = await readCatalog()
+    expect(await count(page.locator('[data-plan]'))).toBe(live.offered().length + 1)
+    await page.close()
+
+    const overview = await memberPage('/workspace')
+    const plan = overview.locator('aside + div').getByText('Current plan', { exact: true }).locator('..')
+    expect(norm(await plan.innerText())).toContain('Standard')
+    await overview.close()
+  }, SLOW)
+
+  it.skipIf(noSession || !serverStripe)('refuses to start a checkout for it, in words that say why', async () => {
+    const res = await member!.request.post(`${BASE}/api/billing/checkout`, { data: { plan: 'standard', period: 'monthly' } })
+    expect(res.status()).toBe(400)
+    expect((await res.json()).error).toBe('Standard is no longer offered. Choose another plan.')
+  }, LONG)
 })

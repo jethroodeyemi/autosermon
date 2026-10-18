@@ -91,12 +91,12 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Plan',
-          p: 'Free, Standard and Pro with their prices. Your plan is marked current.',
+          p: 'The plans on offer, with their prices. Your plan is marked current.',
           list: [
             'Click a paid plan to subscribe in your browser. AutoSermon shows the new plan once payment completes.',
             'Continue on Free keeps the free plan.',
             'View plan details opens Plan & billing in your workspace.',
-            'Contact us about Scale, for more than three devices, opens an email to us.'
+            'Contact us about Scale, for more devices than a plan covers, opens an email to us.'
           ]
         },
         {
@@ -266,10 +266,8 @@ export const GETTING_STARTED: DocGroup = {
           h: 'Plans and devices',
           p: 'Each plan covers a number of computers signed in at once. Signing in again on the same computer reuses its seat. Settings → Account lists the plans, with yours marked current.',
           list: [
-            'Free: 1 device.',
-            'Standard: 2 devices, $14 a month.',
-            'Pro: 3 devices, $30 a month.',
-            'More than 3 devices, or several sites: Scale, by arrangement. Write to hello@autosermon.app.'
+            'How many computers each plan covers, and its price, is on autosermon.app/pricing.',
+            'More computers than a plan covers, or several sites: Scale, by arrangement. Write to hello@autosermon.app.'
           ]
         },
         {
@@ -304,7 +302,7 @@ export const GETTING_STARTED: DocGroup = {
           h: 'AutoSermon Cloud and AI providers',
           p: 'AutoSermon Cloud runs the AI features on your plan’s AI credits, with no key of your own. It needs you to be signed in. Settings → AI providers and Settings → Account show the credits left.',
           list: [
-            'Credits: 200 a week on Free, 15,000 a month on Standard, 40,000 a month on Pro. A credit is 1,000 tokens sent or 250 written back; every request costs at least one.',
+            'Credits: every plan includes some each week or month, listed on autosermon.app/pricing. A credit is 1,000 tokens sent or 250 written back; every request costs at least one.',
             'The Default provider in Settings → AI providers answers. Set to First connected, your own provider comes first, and AutoSermon Cloud only when you have none. Your own key uses no credits.',
             'When the credits run out, AI on AutoSermon Cloud stops until the next week or month. Add your own key, or upgrade.',
             'Recap slides on AutoSermon Cloud need Pro. With your own key they work on any plan.'
@@ -315,7 +313,7 @@ export const GETTING_STARTED: DocGroup = {
           p: 'Your plan, billing and devices are managed in the browser. Settings → Account → Plans and billing (See plans, or Manage on a paid plan) opens it.',
           list: [
             'Overview: your plan, the AI credits left and the devices signed in, each with Sign out.',
-            'Plan & billing: status and renewal date. Choose or Change a plan, billed monthly or yearly (10% less per month). Manage opens billing, to update the card, see invoices or cancel.',
+            'Plan & billing: status and renewal date. Choose or Change a plan, billed monthly or yearly (yearly costs less per month). Manage opens billing, to update the card, see invoices or cancel.',
             'Download app: the installers, and Enter code to approve a sign-in by hand.',
             'After a plan change, press Refresh on Settings → Account if the app still shows the old plan.',
             'A lapsed subscription falls back to Free limits. Your library stays.'

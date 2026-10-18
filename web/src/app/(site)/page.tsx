@@ -8,7 +8,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { FAQ, FEATURES, STEPS } from '@/lib/content'
-import { PLANS } from '@/lib/plans'
+import { planCatalog } from '@/lib/plan-catalog'
+import { formatPlanPrice } from '@/lib/plans'
 import { Faq } from '@/components/Faq'
 import s from './home.module.css'
 
@@ -18,7 +19,16 @@ export const metadata: Metadata = {
     'AutoSermon puts each verse on screen as it is read, follows the songs and runs the order of service. Slides, lyrics, media, stage screens, recording and live streaming too. Free for Windows, Mac and Linux.'
 }
 
-export default function HomePage(): React.JSX.Element {
+/*
+ * Rendered per request for the plan cards, like the pricing page: a tier the
+ * owner switches off has to leave here too.
+ */
+export const dynamic = 'force-dynamic'
+
+export default async function HomePage(): Promise<React.JSX.Element> {
+  // The tiers a church can choose; a quoted tier is a conversation and has no card.
+  const plans = (await planCatalog()).sellable()
+
   return (
     <>
       <section className={`page ${s.hero}`}>
@@ -138,20 +148,17 @@ export default function HomePage(): React.JSX.Element {
             devices.
           </p>
         </div>
-        <div className={s.miniPlans}>
-          {(['free', 'standard', 'pro'] as const).map((id) => {
-            const plan = PLANS[id]
-            return (
-              <Link key={id} href="/pricing" className={id === 'standard' ? s.miniPlanOn : s.miniPlan}>
-                <span className={s.miniName}>{plan.name}</span>
-                <span className={s.miniPrice}>
-                  ${plan.price === 0 ? '0' : plan.price}
-                  <span className={s.miniPer}>{plan.price === 0 ? ' forever' : ' / mo'}</span>
-                </span>
-                <span className={s.miniLine}>{plan.bullets.slice(0, 3).join(' · ')}</span>
-              </Link>
-            )
-          })}
+        <div className={s.miniPlans} style={{ '--cards': plans.length } as React.CSSProperties}>
+          {plans.map((plan) => (
+            <Link key={plan.id} href="/pricing" className={plan.featured ? s.miniPlanOn : s.miniPlan}>
+              <span className={s.miniName}>{plan.name}</span>
+              <span className={s.miniPrice}>
+                {formatPlanPrice(plan.price.monthly, plan.price.currency)}
+                <span className={s.miniPer}>{plan.price.monthly === 0 ? ' forever' : ' / mo'}</span>
+              </span>
+              <span className={s.miniLine}>{plan.bullets.slice(0, 3).join(' · ')}</span>
+            </Link>
+          ))}
         </div>
       </section>
 

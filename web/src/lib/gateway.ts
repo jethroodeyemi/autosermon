@@ -7,7 +7,8 @@
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { prisma } from './db'
-import { PLANS, fromDbPlan, windowEnd, windowStart, type PlanId } from './plans'
+import { planForSubscription } from './plan-catalog'
+import { publicPlan, windowEnd, windowStart, type PlanId, type PublicPlan } from './plans'
 import type { Prisma } from '@prisma/client'
 
 /** How long a device-authorization code stays claimable. */
@@ -20,9 +21,11 @@ export const ACCESS_TTL_S = 15 * 60
 /**
  * The most a single usage report may claim.
  *
- * Ten times the largest allowance any plan sells, so a real report — even a
- * long offline stretch — is never touched, while a value that could overflow
- * the column is. Seconds for transcription, credits for AI.
+ * Far past any allowance a tier sells (Pro's 40,000 credits and 216,000
+ * seconds of transcription when it was set), so a real report — even a long
+ * offline stretch — is never touched, while a value that could overflow the
+ * column is. Seconds for transcription, credits for AI. Fixed rather than read
+ * from the tiers: it guards the column, not the plan.
  */
 const MAX_REPORT = 10 * 40_000 * 60
 
@@ -44,7 +47,11 @@ export function userCode(): string {
 
 /* ------------------------------------------------------------- responses */
 
-export const json = (body: unknown, status = 200): Response =>
+/**
+ * `cache` stays no-store unless a route says otherwise: nearly everything here
+ * is one account's state, which no shared cache may hold.
+ */
+export const json = (body: unknown, status = 200, cache = 'no-store'): Response =>
   new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -55,7 +62,7 @@ export const json = (body: unknown, status = 200): Response =>
       'access-control-allow-origin': '*',
       'access-control-allow-headers': 'authorization, content-type',
       'access-control-allow-methods': 'GET, POST, OPTIONS',
-      'cache-control': 'no-store'
+      'cache-control': cache
     }
   })
 
@@ -108,15 +115,17 @@ export async function sessionFromRequest(req: Request): Promise<Session | null> 
 
 export interface Entitlements {
   email: string
+  /** The tier whose limits apply. Still one of free, standard, pro or scale, as 1.0.7 reads it. */
   plan: PlanId
   active: boolean
   usage: { credits: number; minutes: number; since: string; devices: number }
-}
-
-/** The plan in force, dropping to Free when a subscription is not healthy. */
-export function effectivePlanId(plan: PlanId, status: string): { plan: PlanId; active: boolean } {
-  const active = status === 'ACTIVE' || status === 'TRIALING'
-  return { plan: active ? plan : 'free', active }
+  /**
+   * The full definition of `plan`, even once the tier is no longer offered.
+   * Added after 1.0.7, which ignores it; later apps unlock features from it.
+   */
+  planDetail: PublicPlan
+  /** The version /api/v1/plans is serving; an app fetches that list again when it changes. */
+  catalogVersion: string
 }
 
 /**
@@ -133,9 +142,8 @@ export async function entitlements(session: Session): Promise<Entitlements> {
   })
   const user = await prisma.user.findUnique({ where: { id: session.userId } })
 
-  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
-  const { plan, active } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
-  const limits = PLANS[plan].limits
+  const { plan, active, catalog } = await planForSubscription(org?.subscription)
+  const limits = plan.limits
 
   const creditStart = windowStart(limits.creditPeriod)
   const minuteStart = windowStart(limits.minutePeriod)
@@ -152,7 +160,7 @@ export async function entitlements(session: Session): Promise<Entitlements> {
 
   return {
     email: user?.email ?? '',
-    plan,
+    plan: plan.id,
     active,
     usage: {
       credits: credits?.used ?? 0,
@@ -160,7 +168,9 @@ export async function entitlements(session: Session): Promise<Entitlements> {
       minutes: Math.round(((minutes?.used ?? 0) / 60) * 100) / 100,
       since: creditStart.toISOString(),
       devices
-    }
+    },
+    planDetail: publicPlan(plan),
+    catalogVersion: catalog.version
   }
 }
 
@@ -202,9 +212,8 @@ export async function recordUsage(
     where: { id: session.organizationId },
     include: { subscription: true }
   })
-  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
-  const { plan } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
-  const limits = PLANS[plan].limits
+  const { plan } = await planForSubscription(org?.subscription)
+  const limits = plan.limits
   const period = kind === 'AI_CREDIT' ? limits.creditPeriod : limits.minutePeriod
   const start = windowStart(period)
   const end = windowEnd(period)
@@ -257,7 +266,7 @@ export async function withinAllowance(
   kind: 'AI_CREDIT' | 'TRANSCRIPTION'
 ): Promise<{ ok: boolean; used: number; allowance: number }> {
   const ent = await entitlements(session)
-  const limits = PLANS[ent.plan].limits
+  const limits = ent.planDetail.limits
   const used = kind === 'AI_CREDIT' ? ent.usage.credits : ent.usage.minutes
   const allowance = kind === 'AI_CREDIT' ? limits.aiCredits : limits.cloudMinutes
   return { ok: used < allowance, used, allowance }
@@ -308,13 +317,12 @@ export async function activateDevice(
    *
    * A past-due Pro subscription still reads PRO in the plan column, and this
    * was the one place that trusted it — /api/v1/me and the allowance checks
-   * both resolve through effectivePlanId. So an account whose card had failed
-   * was told it was on Free, and still kept three device seats. A seat is what
-   * draws on the allowance, so the two have to agree.
+   * both resolve through planForSubscription. So an account whose card had
+   * failed was told it was on Free, and still kept three device seats. A seat
+   * is what draws on the allowance, so the two have to agree.
    */
-  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
-  const { plan } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
-  const limit = PLANS[plan].limits.devices
+  const { plan } = await planForSubscription(org?.subscription)
+  const limit = plan.limits.devices
 
   const existing = await prisma.device.findUnique({
     where: { organizationId_installId: { organizationId, installId } }
@@ -324,7 +332,7 @@ export async function activateDevice(
     const active = await prisma.device.count({ where: { organizationId, revokedAt: null } })
     if (active >= limit) {
       return {
-        error: `Your ${PLANS[plan].name} plan covers ${limit} device${limit === 1 ? '' : 's'}. Sign one out in the workspace, or upgrade.`
+        error: `Your ${plan.name} plan covers ${limit} device${limit === 1 ? '' : 's'}. Sign one out in the workspace, or upgrade.`
       }
     }
   }

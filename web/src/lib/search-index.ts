@@ -2,7 +2,7 @@
  * The site search index.
  *
  * Built from the same modules the pages render (the docs, the FAQ, the feature
- * copy, plans, releases, the legal pages), so it is fixed at build time and
+ * copy, releases, the legal pages), so it is fixed at build time and
  * bundled with the header: a search never waits on the network, and a doc
  * edited in lib/docs is searchable in the next build with nothing to
  * regenerate.
@@ -14,7 +14,6 @@
 import { BIBLE_SOURCES, IMPORT_FORMATS, OFFICIAL_TRANSLATIONS, PUBLISHERS } from './bible-sources'
 import { CONTACTS, DOC_GROUPS, DOWNLOADS, FAQ, FEATURES, FEATURE_ROWS, RELEASES, type DocSection } from './content'
 import { LEGAL_DOCS } from './legal'
-import { PLANS, PLAN_IDS } from './plans'
 import { faqId, sectionIds, slug, type SearchEntry } from './search'
 
 /** Joins text for the index, whitespace collapsed so snippets read as one line. */
@@ -45,11 +44,16 @@ function pages(): SearchEntry[] {
   return [
     page('Docs', '/docs', DOC_GROUPS.map((g) => g.name)),
     page('Features', '/features', FEATURE_ROWS.map((r) => r.title)),
-    page(
-      'Pricing',
-      '/pricing',
-      PLAN_IDS.flatMap((id) => [PLANS[id].name, PLANS[id].blurb, ...PLANS[id].bullets])
-    ),
+    /*
+     * Fixed words, not the tiers themselves: the tiers live in the database
+     * and the owner edits them, while this index is built into the page.
+     */
+    page('Pricing', '/pricing', [
+      'Plans and prices. Free, and paid plans billed monthly or yearly.',
+      'Signed-in devices, AI credits and cloud transcription on each plan.',
+      'Web output, ProPresenter output, 4K slide image export and the service summary export.',
+      'Plan and billing in the workspace.'
+    ]),
     page('Download', '/download', DOWNLOADS.flatMap((d) => [d.os, d.req, d.firstOpen])),
     page(
       'Changelog',

@@ -3,6 +3,11 @@
  * hands over anything it metered locally while offline.
  *
  * POST rather than GET because it carries that usage report.
+ *
+ * `email`, `plan`, `active` and `usage` are what 1.0.7 reads, and keep their
+ * shape: `plan` is still free, standard, pro or scale. Later apps also read
+ * `planDetail`, the definition of that plan even after its tier stops being
+ * offered, and `catalogVersion`, which tells them to fetch /api/v1/plans again.
  */
 import { entitlements, fail, json, preflight, recordUsage, sessionFromRequest } from '@/lib/gateway'
 

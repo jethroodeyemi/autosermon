@@ -16,7 +16,8 @@
 .toggleOff:hover { color: var(--fg-muted); }
 .save { font-family: var(--font-mono); font-size: 11px; color: var(--success); }
 
-.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; width: 100%; align-items: start; }
+/* --cards is the number of tiers on offer (at most four to a row), set by PlanTable. */
+.grid { display: grid; grid-template-columns: repeat(var(--cards, 4), 1fr); gap: 16px; width: 100%; align-items: start; }
 
 .plan, .planOn {
   position: relative;

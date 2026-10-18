@@ -9,7 +9,6 @@
  */
 import { entitlements, fail, json, preflight, sessionFromRequest } from '@/lib/gateway'
 import { CLOUD_MODEL_ID, inferenceKey } from '@/lib/ai'
-import { PLANS } from '@/lib/plans'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -29,6 +28,6 @@ export async function GET(req: Request): Promise<Response> {
   return json({
     object: 'list',
     data: [{ id: CLOUD_MODEL_ID, object: 'model', name: 'AutoSermon Cloud', owned_by: 'autosermon', vision: true }],
-    autosermon: { used: ent.usage.credits, allowance: PLANS[ent.plan].limits.aiCredits }
+    autosermon: { used: ent.usage.credits, allowance: ent.planDetail.limits.aiCredits }
   })
 }

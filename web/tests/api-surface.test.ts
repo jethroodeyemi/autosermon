@@ -25,6 +25,7 @@
 import { PrismaClient, type Plan, type SubscriptionStatus } from '@prisma/client'
 import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { catalogFrom } from '../src/lib/plans'
 
 const BASE = process.env.TEST_BASE_URL ?? 'http://localhost:3000'
 const prisma = new PrismaClient()
@@ -72,6 +73,21 @@ const send = async (
 
 const post = (path: string, body?: unknown, token?: string): Promise<Reply> => send('POST', path, { body, token })
 const get = (path: string, token?: string): Promise<Reply> => send('GET', path, { token })
+
+/** Polls until the server agrees: its reads of the plan tiers are cached for 30 seconds. */
+async function until(what: string, check: () => Promise<boolean>, ms = 45_000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!(await check().catch(() => false))) {
+    if (Date.now() > deadline) throw new Error(`gave up waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+}
+
+/** Whether the server takes payments: an unsigned checkout is 401 there, and 503 without a Stripe key. */
+const SERVER_STRIPE: boolean = up && (await post('/api/v1/billing/checkout', {})).status !== 503
+
+/** Whether the server offers the development sign-in: it answers a bad body 400, and 404 once Clerk is set up. */
+const DEV_SIGN_IN: boolean = up && (await post('/api/dev/sign-in', {})).status === 400
 
 /* ---------------------------------------------------------------- seeding */
 
@@ -242,6 +258,50 @@ describe.skipIf(!up)('the method surface', () => {
     const res = await get('/api/v1/me', alphaToken)
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
+  })
+})
+
+/* ------------------------------------------------------------- plan tiers */
+
+describe.skipIf(!up)('the plan catalogue', () => {
+  it('is public and cacheable for a minute, unlike everything else here', async () => {
+    const res = await get('/api/v1/plans')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('public, max-age=60')
+    // The desktop app reads it from a file:// origin, signed in or not.
+    expect(res.headers.get('access-control-allow-origin')).toBe('*')
+    expect(res.headers.get('access-control-allow-credentials')).toBeNull()
+    expect((await send('OPTIONS', '/api/v1/plans')).status).toBe(200)
+    expect(res.body.ok).toBe(true)
+    expect(res.body.version).toMatch(/^[0-9a-f]{8}$/)
+  })
+
+  it('lists the tiers on offer, in the shape the app reads, with no Stripe detail', async () => {
+    const res = await get('/api/v1/plans')
+    const offered = catalogFrom(await prisma.planTier.findMany()).offered()
+    expect(res.body.plans.map((p: { id: string }) => p.id)).toEqual(offered.map((p) => p.id))
+    for (const plan of res.body.plans) {
+      expect(Object.keys(plan).sort(), plan.id).toEqual(
+        ['active', 'blurb', 'bullets', 'featured', 'features', 'id', 'limits', 'name', 'order', 'price', 'quoted']
+      )
+      expect(Object.keys(plan.price).sort()).toEqual(['currency', 'monthly', 'yearly'])
+      expect(Object.keys(plan.limits).sort()).toEqual(['aiCredits', 'cloudMinutes', 'creditPeriod', 'devices', 'minutePeriod'])
+      expect(plan.active, plan.id).toBe(true)
+      expect(['week', 'month', 'lifetime']).toContain(plan.limits.creditPeriod)
+      for (const b of plan.bullets) expect(typeof b).toBe('string')
+    }
+    // Lookup keys are how this server finds a Stripe price; nothing outside it needs them.
+    expect(JSON.stringify(res.body)).not.toMatch(/lookup|autosermon_\w+_(monthly|yearly)/)
+  })
+
+  it('keeps the entitlement snapshot 1.0.7 reads, and adds the plan detail and the catalogue version', async () => {
+    const me = await get('/api/v1/me', alphaToken)
+    expect(me.headers.get('cache-control')).toBe('no-store')
+    expect(Object.keys(me.body).sort()).toEqual(['active', 'catalogVersion', 'email', 'plan', 'planDetail', 'usage'])
+    expect(me.body).toMatchObject({ email: alpha.email, plan: 'pro', active: true })
+    expect(Object.keys(me.body.usage).sort()).toEqual(['credits', 'devices', 'minutes', 'since'])
+    expect(me.body.planDetail).toMatchObject({ id: 'pro', active: true, limits: { devices: 3 } })
+    expect(me.body.catalogVersion).toBe((await get('/api/v1/plans')).body.version)
   })
 })
 
@@ -893,4 +953,81 @@ describe.skipIf(!up)('cloud transcription', () => {
     const res = await post('not-a-real-access-token')
     expect(res.status).toBe(401)
   })
+})
+
+/* ---------------------------------------------------- a tier switched off */
+
+describe.skipIf(!up)('a tier switched off', () => {
+  /*
+   * Standard is switched off in the table for these, the way the owner would,
+   * and put back afterwards. Waiting out every cached read of the tiers is
+   * part of putting it back, so the next suite sees the table as it was.
+   */
+  let wasActive = true
+
+  beforeAll(async () => {
+    wasActive = (await prisma.planTier.findUnique({ where: { id: 'standard' } }))?.active ?? true
+    await prisma.planTier.update({ where: { id: 'standard' }, data: { active: false } })
+  })
+
+  afterAll(async () => {
+    await prisma.planTier.update({ where: { id: 'standard' }, data: { active: wasActive } })
+    await new Promise((resolve) => setTimeout(resolve, 31_000))
+  }, 60_000)
+
+  it('leaves the public catalogue', async () => {
+    await until('the catalogue to drop Standard', async () =>
+      (await get('/api/v1/plans')).body.plans.every((p: { id: string }) => p.id !== 'standard')
+    )
+    expect((await get('/api/v1/plans')).body.plans.map((p: { id: string }) => p.id)).toContain('pro')
+  }, 60_000)
+
+  it.skipIf(!SERVER_STRIPE)('is refused at checkout from the app, in words that say why', async () => {
+    // Checkout reads the table fresh, so no cached page can still sell it.
+    for (const period of ['monthly', 'yearly']) {
+      const res = await post('/api/v1/billing/checkout', { plan: 'standard', period }, alphaToken)
+      expect(res.status, period).toBe(400)
+      expect(res.body.error).toBe('Standard is no longer offered. Choose another plan.')
+    }
+    // Unknown and quoted tiers read as they always have.
+    expect((await post('/api/v1/billing/checkout', { plan: 'enterprise' }, alphaToken)).body.error).toBe(
+      'That plan cannot be bought.'
+    )
+  })
+
+  it.skipIf(!SERVER_STRIPE || !DEV_SIGN_IN)('is refused at checkout from the workspace too', async () => {
+    const signedIn = await fetch(`${BASE}/api/dev/sign-in`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: standard.email })
+    })
+    const cookie = (signedIn.headers.get('set-cookie') ?? '').split(';')[0]
+    const res = await fetch(`${BASE}/api/billing/checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ plan: 'standard', period: 'monthly' })
+    })
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: string }).error).toBe('Standard is no longer offered. Choose another plan.')
+  })
+
+  it('keeps the church on it: /me still names it, and its seats still count', async () => {
+    // Reusing an install takes no seat, so this is still the cap from the device tests.
+    const token = (await signIn(standard, `${TAG}-std-1`)).access
+    await until('/me to say Standard is no longer offered', async () => (await get('/api/v1/me', token)).body.planDetail.active === false)
+
+    const me = await get('/api/v1/me', token)
+    expect(me.body).toMatchObject({ plan: 'standard', active: true })
+    expect(me.body.planDetail).toMatchObject({
+      id: 'standard',
+      name: 'Standard',
+      active: false,
+      limits: { devices: 2, aiCredits: 15_000, creditPeriod: 'month' }
+    })
+    expect(me.body.planDetail.features).toEqual(expect.arrayContaining(['webOutput', 'proPresenter']))
+
+    const third = await claim(standard, `${TAG}-std-off`)
+    expect(third.reply.status).toBe(409)
+    expect(third.reply.body.error).toContain('Standard plan covers 2 devices')
+  }, 60_000)
 })

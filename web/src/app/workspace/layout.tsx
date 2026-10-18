@@ -10,8 +10,8 @@ import Link from 'next/link'
 import { clerkClientConfigured, currentUser, devIdentity } from '@/lib/auth'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
-import { PLANS, fromDbPlan, windowStart } from '@/lib/plans'
-import { effectivePlanId } from '@/lib/gateway'
+import { planForSubscription } from '@/lib/plan-catalog'
+import { windowStart } from '@/lib/plans'
 import { WorkspaceNav } from '@/components/WorkspaceNav'
 import { AccountMenu } from '@/components/AccountMenu'
 import w from './workspace.module.css'
@@ -43,9 +43,8 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
     include: { organization: { include: { subscription: true } } }
   })
 
-  const billed = fromDbPlan(membership?.organization.subscription?.plan ?? 'FREE')
-  const { plan } = effectivePlanId(billed, membership?.organization.subscription?.status ?? 'ACTIVE')
-  const limits = PLANS[plan].limits
+  const { plan, catalog } = await planForSubscription(membership?.organization.subscription)
+  const limits = plan.limits
 
   // Each Cloud allowance is only read, and only shown, while its half is live.
   const orgId = membership?.organizationId
@@ -83,14 +82,14 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
         <div className={w.usage}>
           <div className={w.meterHead}>
             <span>Plan</span>
-            <span>{PLANS[plan].name}</span>
+            <span>{plan.name}</span>
           </div>
           {CLOUD_TRANSCRIPTION_LIVE && (
             <Meter label="Cloud minutes" used={usedMinutes} total={limits.cloudMinutes} />
           )}
           {CLOUD_AI_LIVE && <Meter label="AI credits" used={usedCredits} total={limits.aiCredits} />}
           <Link href="/workspace/billing" className={w.upgrade}>
-            {plan === 'free' ? 'Upgrade plan' : 'Manage plan'}
+            {plan.id === catalog.free.id ? 'Upgrade plan' : 'Manage plan'}
           </Link>
         </div>
 

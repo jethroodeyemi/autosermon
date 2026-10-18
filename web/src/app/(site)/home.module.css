@@ -210,7 +210,8 @@
 .cellTitle { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .cellBody { margin: 0; color: var(--fg-muted); font-size: 13px; line-height: 1.6; text-wrap: pretty; }
 
-.miniPlans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+/* --cards is the number of tiers a church can choose, set by the page. */
+.miniPlans { display: grid; grid-template-columns: repeat(var(--cards, 3), 1fr); gap: 16px; }
 .miniPlan,
 .miniPlanOn {
   display: flex;

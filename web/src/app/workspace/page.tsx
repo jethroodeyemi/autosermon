@@ -12,8 +12,8 @@ import { redirect } from 'next/navigation'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
 import { platformName } from '@/lib/devices'
-import { PLANS, fromDbPlan, windowStart, yearlyMonthly } from '@/lib/plans'
-import { effectivePlanId } from '@/lib/gateway'
+import { planForSubscription } from '@/lib/plan-catalog'
+import { formatPlanPrice, windowStart } from '@/lib/plans'
 import { DeviceRow } from '@/components/DeviceRow'
 import w from './workspace.module.css'
 
@@ -43,9 +43,8 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
   const orgId = membership.organizationId
   const sub = membership.organization.subscription
 
-  const billed = fromDbPlan(sub?.plan ?? 'FREE')
-  const { plan, active } = effectivePlanId(billed, sub?.status ?? 'ACTIVE')
-  const limits = PLANS[plan].limits
+  const { billed, plan: current, active } = await planForSubscription(sub)
+  const limits = current.limits
 
   const [credits, minutes, devices] = await Promise.all([
     CLOUD_AI_LIVE
@@ -69,14 +68,14 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
   const deviceCap = Number.isFinite(limits.devices) ? limits.devices : '∞'
 
   // What the plan costs, or why the plan shown is not the one being paid for.
-  const current = PLANS[plan]
+  const { currency, monthly, yearly } = current.price
   const planHint = !active
-    ? `${PLANS[billed].name} subscription inactive`
-    : current.price === 0
+    ? `${billed.name} subscription inactive`
+    : monthly === 0
       ? null
-      : sub?.period === 'YEARLY'
-        ? `$${yearlyMonthly(current) * 12} / year`
-        : `$${current.price} / month`
+      : sub?.period === 'YEARLY' && yearly !== null
+        ? `${formatPlanPrice(yearly, currency)} / year`
+        : `${formatPlanPrice(monthly, currency)} / month`
 
   return (
     <>

@@ -4,6 +4,7 @@
  * Price ids are never written down here or in .env. They are resolved at
  * runtime from a stable `lookup_key` (see scripts/stripe-setup.mjs), so a test
  * and a live account can hold different ids without a single line changing.
+ * Each tier's keys are columns of its PlanTier row.
  *
  * The direction of trust is one-way: Stripe decides what the church is paying
  * for, and this app mirrors it. Nothing in the desktop app or the browser is
@@ -11,25 +12,14 @@
  * the subscription straight from Stripe, may write one.
  */
 import Stripe from 'stripe'
-import type { PlanId } from './plans'
+import type { BillingPeriod } from './plan-rules'
+import { FREE_ID } from './plan-rules'
+import type { PlanCatalog, PlanDef } from './plans'
 
-/** How often a subscription bills. The site advertises both. */
-export type BillingPeriod = 'monthly' | 'yearly'
+export type { BillingPeriod } from './plan-rules'
 
 export const isBillingPeriod = (value: unknown): value is BillingPeriod =>
   value === 'monthly' || value === 'yearly'
-
-/** Lookup keys created by scripts/stripe-setup.mjs. */
-const LOOKUP: Record<Exclude<PlanId, 'free' | 'scale'>, Record<BillingPeriod, string>> = {
-  standard: {
-    monthly: 'autosermon_standard_monthly',
-    yearly: 'autosermon_standard_yearly'
-  },
-  pro: {
-    monthly: 'autosermon_pro_monthly',
-    yearly: 'autosermon_pro_yearly'
-  }
-}
 
 export const stripeConfigured = (): boolean => Boolean(process.env.STRIPE_SECRET_KEY)
 
@@ -43,20 +33,30 @@ export function stripe(): Stripe {
   return client
 }
 
-/** A plan a church can actually buy. */
-export type PaidPlan = keyof typeof LOOKUP
-
-export const isPaidPlan = (value: string): value is PaidPlan => value in LOOKUP
+/**
+ * Stripe would charge something other than what the site shows.
+ *
+ * The message is for the server log; the buyer is told only that the tier
+ * cannot be bought right now (lib/billing.ts).
+ */
+export class PriceMismatch extends Error {}
 
 /**
- * The live price for a plan.
+ * The live price for a tier, checked against the tier's own figure.
  *
  * Looked up every time rather than cached: a price archived and replaced in
  * the Stripe dashboard must take effect without a redeploy, and this runs once
  * per checkout, not once per request.
+ *
+ * A price edited in the database does not change Stripe. If the two disagree
+ * the checkout is refused rather than started, so a church is never charged a
+ * figure the page did not show it.
  */
-export async function priceFor(plan: PaidPlan, period: BillingPeriod = 'monthly'): Promise<Stripe.Price> {
-  const lookup = LOOKUP[plan][period]
+export async function priceFor(tier: PlanDef, period: BillingPeriod = 'monthly'): Promise<Stripe.Price> {
+  const lookup = tier.lookup[period]
+  const expected = period === 'yearly' ? tier.price.yearly : tier.price.monthly
+  if (!lookup || expected === null) throw new PriceMismatch(`${tier.id} has no ${period} price to look up.`)
+
   const found = await stripe().prices.list({ lookup_keys: [lookup], active: true, limit: 1 })
   const price = found.data[0]
   if (!price) {
@@ -68,31 +68,55 @@ export async function priceFor(plan: PaidPlan, period: BillingPeriod = 'monthly'
      * must exist in Stripe, and if it does not the operator is told so.
      */
     throw new Error(
-      `No active Stripe price for ${plan} ${period} (lookup key ${lookup}). ` +
+      `No active Stripe price for ${tier.id} ${period} (lookup key ${lookup}). ` +
         'Run: node scripts/stripe-setup.mjs'
+    )
+  }
+  const interval = period === 'yearly' ? 'year' : 'month'
+  if (
+    price.unit_amount !== expected ||
+    price.currency !== tier.price.currency ||
+    price.recurring?.interval !== interval ||
+    (price.recurring?.interval_count ?? 1) !== 1
+  ) {
+    throw new PriceMismatch(
+      `Stripe's ${lookup} charges ${price.unit_amount} ${price.currency} per ${price.recurring?.interval_count ?? 1} ` +
+        `${price.recurring?.interval ?? 'one-off'}, but the ${tier.id} tier says ${expected} ${tier.price.currency} per ${interval}. ` +
+        'Move the lookup key to a price that matches, or correct the row.'
     )
   }
   return price
 }
 
 /**
- * Which plan a Stripe subscription represents.
+ * Which tier a Stripe subscription represents.
  *
- * Reads the metadata this app stamps on its own prices, and falls back to the
- * lookup key. Returns null for a subscription that is not ours, so a stray
- * webhook cannot silently grant a plan.
+ * Reads the metadata this app stamps on its own prices, then the lookup key,
+ * then the tier checkout stamped on the subscription itself. Every tier
+ * counts, switched off or not: a church whose tier was switched off is still
+ * paying for it, and reading it as "not ours" would drop that church to Free
+ * at its next renewal. Returns null for a subscription that is not ours, so a
+ * stray webhook cannot silently grant a plan.
+ *
+ * The subscription's own tag comes last because a plan switched in the
+ * customer portal does not update it. It is there for a price that has lost
+ * its lookup key to a new price and was never tagged (one made in the Stripe
+ * dashboard): without it, every church still billed on that price would drop
+ * to Free at its next renewal.
  */
-export function planOfSubscription(sub: Stripe.Subscription): PaidPlan | null {
+export function planOfSubscription(sub: Stripe.Subscription, catalog: PlanCatalog): PlanDef | null {
   const item = sub.items.data[0]
   if (!item) return null
   const price = item.price
+  const paid = (tier: PlanDef | undefined): PlanDef | null => (tier && tier.id !== FREE_ID ? tier : null)
   const tagged = price.metadata?.autosermon_plan
-  if (tagged && isPaidPlan(tagged)) return tagged
-  const key = price.lookup_key ?? ''
-  for (const [plan, periods] of Object.entries(LOOKUP)) {
-    if (Object.values(periods).includes(key)) return plan as PaidPlan
-  }
-  return null
+  const keyed = price.lookup_key
+  const stamped = sub.metadata?.autosermon_plan
+  return (
+    (tagged ? paid(catalog.byId(tagged)) : null) ??
+    (keyed ? paid(catalog.byLookupKey(keyed)) : null) ??
+    (stamped ? paid(catalog.byId(stamped)) : null)
+  )
 }
 
 /** Which period a subscription bills on, for the workspace to report. */

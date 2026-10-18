@@ -36,7 +36,9 @@ const db = vi.hoisted(() => {
     sessions: new Map<string, { userId: string; organizationId: string; deviceId: string }>(),
     devices: [] as DeviceRow[],
     periods: [] as PeriodRow[],
-    events: [] as Array<Record<string, unknown>>
+    events: [] as Array<Record<string, unknown>>,
+    /** The PlanTier rows, as the owner left them. */
+    tiers: [] as Array<Record<string, unknown>>
   }
   const samePeriod = (p: PeriodRow, where: { organizationId: string; kind: string; periodStart: Date }): boolean =>
     p.organizationId === where.organizationId &&
@@ -89,6 +91,9 @@ const db = vi.hoisted(() => {
         state.events.push(data)
       }
     },
+    planTier: {
+      findMany: async () => state.tiers.map((t) => ({ ...t }))
+    },
     $transaction: async (fn: (tx: unknown) => Promise<void>) => fn(prisma)
   }
   return { state, prisma }
@@ -110,11 +115,31 @@ import {
   resetRateLimits
 } from '@/lib/ai'
 import { sha256 } from '@/lib/gateway'
-import { PLANS, windowStart } from '@/lib/plans'
+import { invalidatePlanCatalog } from '@/lib/plan-catalog'
+import { PLAN_SEED } from '@/lib/plan-seed'
+import { windowStart, type Period } from '@/lib/plans'
 
 /* --------------------------------------------------------------- helpers */
 
 const KEY = 'do-test-key-not-real'
+
+/** The seeded tiers' figures, which is what the stand-in table holds unless a test changes it. */
+const TIER = Object.fromEntries(
+  PLAN_SEED.map((t) => [
+    t.id,
+    {
+      price: t.priceMonthly / 100,
+      aiCredits: t.aiCredits,
+      creditPeriod: t.creditPeriod.toLowerCase() as Period
+    }
+  ])
+) as Record<'free' | 'standard' | 'pro' | 'scale', { price: number; aiCredits: number; creditPeriod: Period }>
+
+/** Switches a tier off in the stand-in table, the way the owner would by hand. */
+const switchOff = (id: string): void => {
+  db.state.tiers = db.state.tiers.map((t) => (t.id === id ? { ...t, active: false } : t))
+  invalidatePlanCatalog()
+}
 
 /** Signs a device in on an organization and returns its bearer token. */
 function device(
@@ -135,7 +160,7 @@ function device(
 const creditPeriod = (orgId: string): PeriodRow | undefined => {
   const org = db.state.orgs.get(orgId)!
   const plan = org.subscription?.plan === 'PRO' ? 'pro' : org.subscription?.plan === 'STANDARD' ? 'standard' : 'free'
-  const start = windowStart(PLANS[plan].limits.creditPeriod)
+  const start = windowStart(TIER[plan].creditPeriod)
   return db.state.periods.find((p) => p.organizationId === orgId && p.kind === 'AI_CREDIT' && p.periodStart.getTime() === start.getTime())
 }
 
@@ -143,9 +168,9 @@ const spend = (orgId: string, plan: 'free' | 'standard' | 'pro', used: number): 
   db.state.periods.push({
     organizationId: orgId,
     kind: 'AI_CREDIT',
-    periodStart: windowStart(PLANS[plan].limits.creditPeriod),
+    periodStart: windowStart(TIER[plan].creditPeriod),
     used,
-    allowance: PLANS[plan].limits.aiCredits
+    allowance: TIER[plan].aiCredits
   })
 }
 
@@ -185,6 +210,8 @@ beforeEach(() => {
   db.state.devices.length = 0
   db.state.periods.length = 0
   db.state.events.length = 0
+  db.state.tiers = PLAN_SEED.map((t) => ({ ...t, createdAt: new Date(), updatedAt: new Date() }))
+  invalidatePlanCatalog()
   resetRateLimits()
   vi.stubEnv('DO_INFERENCE_KEY', KEY)
   vi.stubEnv('DO_INFERENCE_MODEL', '')
@@ -397,13 +424,13 @@ describe('what gets charged', () => {
       ((INPUT_TOKENS_PER_CREDIT / OUTPUT_TOKEN_WEIGHT) * 0.5) / 1e6
     )
     expect(worstPerCredit).toBeCloseTo(0.00015, 8)
-    expect(PLANS.standard.limits.aiCredits * worstPerCredit).toBeCloseTo(2.25, 5)
-    expect(PLANS.pro.limits.aiCredits * worstPerCredit).toBeCloseTo(6, 5)
+    expect(TIER.standard.aiCredits * worstPerCredit).toBeCloseTo(2.25, 5)
+    expect(TIER.pro.aiCredits * worstPerCredit).toBeCloseTo(6, 5)
     for (const id of ['standard', 'pro'] as const) {
-      expect(PLANS[id].limits.aiCredits * worstPerCredit).toBeLessThan(PLANS[id].price * 0.25)
+      expect(TIER[id].aiCredits * worstPerCredit).toBeLessThan(TIER[id].price * 0.25)
     }
     // Free is weekly: about 4.33 windows a month.
-    expect(((PLANS.free.limits.aiCredits * 52) / 12) * worstPerCredit).toBeLessThan(0.15)
+    expect(((TIER.free.aiCredits * 52) / 12) * worstPerCredit).toBeLessThan(0.15)
   })
 
   it('records the credits DigitalOcean’s token counts come to, and tells the app its new total', async () => {
@@ -530,6 +557,70 @@ describe('who is refused, and why', () => {
     expect(upstream).toHaveBeenCalledTimes(RATE_PER_MINUTE)
     // The limit is per device, not per account.
     expect((await chat(request(other, hello))).status).toBe(200)
+  })
+})
+
+/* -------------------------------------------------- a tier switched off */
+
+describe('with Standard switched off', () => {
+  it('names the next tier still on sale when the credits run out', async () => {
+    switchOff('standard')
+    const token = device('org-free', 'FREE')
+    spend('org-free', 'free', 200)
+    const body = await (await chat(request(token, hello))).json()
+    expect(body.error).toBe('This week’s AI credits are used up; upgrade to Pro or add an AI provider key.')
+  })
+
+  it('goes on serving a church already on Standard, on Standard’s allowance', async () => {
+    switchOff('standard')
+    const token = device('org-std', 'STANDARD')
+    spend('org-std', 'standard', 100)
+    const res = await chat(request(token, hello))
+    expect(res.status).toBe(200)
+    expect((await res.json()).autosermon).toEqual({ credits: 3, used: 103, allowance: 15_000 })
+    // Its second seat still counts: a switched-off tier keeps its limits.
+    const second = device('org-std', 'STANDARD')
+    expect((await chat(request(second, hello))).status).toBe(200)
+  })
+
+})
+
+describe('with Pro switched off', () => {
+  it('keeps recap slides for a church on Pro, and names no tier to anyone else', async () => {
+    switchOff('pro')
+    const pro = device('org-pro', 'PRO')
+    expect((await chat(request(pro, hello, { 'x-autosermon-feature': 'recapSlides' }))).status).toBe(200)
+
+    const standard = device('org-std', 'STANDARD')
+    const res = await chat(request(standard, hello, { 'x-autosermon-feature': 'recapSlides' }))
+    expect(res.status).toBe(403)
+    // No tier on sale has it any more, so there is no tier to name.
+    expect((await res.json()).error).toBe(
+      'Sermon recap slides on AutoSermon Cloud need a higher plan; upgrade or add an AI provider key.'
+    )
+  })
+
+  it('offers a spent Standard account no upgrade, only its own key', async () => {
+    switchOff('pro')
+    const token = device('org-std', 'STANDARD')
+    spend('org-std', 'standard', 15_000)
+    const body = await (await chat(request(token, hello))).json()
+    expect(body.error).toBe('This month’s AI credits are used up; add an AI provider key to keep going.')
+  })
+})
+
+describe('with a feature taken off every tier', () => {
+  it('locks it for every church, as the desktop app does, rather than opening it to all', async () => {
+    db.state.tiers = db.state.tiers.map((t) => ({
+      ...t,
+      features: (t.features as string[]).filter((f) => f !== 'recapSlides')
+    }))
+    invalidatePlanCatalog()
+    for (const [org, plan] of [['org-free', 'FREE'], ['org-pro', 'PRO']] as const) {
+      const res = await chat(request(device(org, plan), hello, { 'x-autosermon-feature': 'recapSlides' }))
+      expect(res.status, plan).toBe(403)
+      expect(await res.json()).toMatchObject({ code: 'upgrade' })
+    }
   })
 })
 

@@ -19,6 +19,7 @@
 import type Stripe from 'stripe'
 import { isBibleSession, recordBiblePurchase, recordBibleRefund } from '@/lib/bibles'
 import { prisma } from '@/lib/db'
+import { planCatalog } from '@/lib/plan-catalog'
 import {
   periodOfSubscription,
   planOfSubscription,
@@ -26,7 +27,7 @@ import {
   stripe,
   stripeConfigured
 } from '@/lib/stripe'
-import { freePeriodEnd } from '@/lib/plans'
+import { freePeriodEnd, toDbPlan } from '@/lib/plans'
 
 export const runtime = 'nodejs'
 
@@ -110,7 +111,8 @@ export async function POST(req: Request): Promise<Response> {
  * Mirrors one Stripe subscription onto the organization's row.
  *
  * A subscription that is not one of ours, or that has ended, lands the church
- * back on Free rather than leaving a stale paid plan in force.
+ * back on Free rather than leaving a stale paid plan in force. A tier the
+ * owner has switched off is still ours: its churches keep it as they renew.
  */
 async function applySubscription(
   organizationId: string,
@@ -133,9 +135,36 @@ async function applySubscription(
     return
   }
 
-  const plan = planOfSubscription(sub)
+  // A fresh read: events are rare, and this is the one place a stale catalogue could cost a church its plan.
+  const tier = planOfSubscription(sub, await planCatalog({ fresh: true }))
   const status = statusOfSubscription(sub)
   const item = sub.items.data[0]
+
+  /*
+   * Subscription.plan can only name FREE, STANDARD or PRO. Checkout never
+   * sells another tier, but a price made by hand in Stripe can carry one (a
+   * Scale church's, say). A church already on a paid plan keeps it rather than
+   * dropping to Free while it pays; anyone else is mirrored as before.
+   */
+  const recorded = tier ? toDbPlan(tier.id) : null
+  const plan = tier ? (recorded ?? (existing.plan !== 'FREE' ? existing.plan : null)) : null
+  if (tier && !recorded) {
+    console.error(
+      `stripe webhook: ${sub.id} is for the ${tier.id} tier, which a subscription cannot record; ` +
+        `the church stays on ${plan ?? 'FREE'}`
+    )
+  }
+  /*
+   * Checkout refuses a tier that is switched off, but the customer portal
+   * offers whatever its own settings in Stripe list, so a church can still move
+   * onto one there. It is billed for it, so it is recorded; the owner is told.
+   */
+  if (tier && !tier.active && recorded && recorded !== existing.plan && status !== 'CANCELED') {
+    console.warn(
+      `stripe webhook: ${sub.id} moved onto the ${tier.id} tier, which is switched off. ` +
+        "Remove its prices from the customer portal's products in Stripe."
+    )
+  }
 
   const live = status !== 'CANCELED' && plan !== null
   const periodEnd = item?.current_period_end
@@ -145,7 +174,7 @@ async function applySubscription(
   await prisma.subscription.update({
     where: { organizationId },
     data: {
-      plan: live ? (plan === 'pro' ? 'PRO' : 'STANDARD') : 'FREE',
+      plan: live && plan ? plan : 'FREE',
       status: live ? status : 'ACTIVE',
       // Read off the price Stripe actually billed, not off what was requested:
       // the workspace shows this back to the church as what it is paying.

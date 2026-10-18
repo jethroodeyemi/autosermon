@@ -1,4 +1,4 @@
-import { CONTACT_EMAIL } from './plans'
+import { CONTACT_EMAIL } from './contact'
 import { BIBLE } from './docs/bible'
 import { GETTING_STARTED } from './docs/getting-started'
 import { OUTPUTS } from './docs/outputs'
@@ -9,9 +9,11 @@ import { TRANSCRIPTION } from './docs/transcription'
 /**
  * Marketing copy, lifted from the design canvas.
  *
- * Kept as data rather than inlined in each page so the pricing table, the
- * feature grid and the docs sidebar all read from one place — and so the plan
- * bullets stay next to `plans.ts`, which the gateway enforces.
+ * Kept as data rather than inlined in each page so the feature grid, the FAQ
+ * and the docs sidebar all read from one place. The plans themselves are not
+ * here: their names, prices, limits and bullets live in the PlanTier table,
+ * which the gateway enforces, and prose here points to the pricing page
+ * rather than repeating its figures.
  */
 
 export interface Step {
@@ -261,11 +263,11 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'What are AI credits?',
-    'They pay for AutoSermon Cloud, the AI the app uses when you are signed in with no key of your own: 200 a week on Free, 15,000 a month on Standard and 40,000 on Pro. A credit is 1,000 tokens sent or 250 received, and most requests cost a few.'
+    'They pay for AutoSermon Cloud, the AI the app uses when you are signed in with no key of your own. Every plan includes some each week or month; the pricing page lists how many. A credit is 1,000 tokens sent or 250 received, and most requests cost a few.'
   ],
   [
     'How many computers can use it?',
-    'Any number, without an account. Signed in, a plan covers 1 computer on Free, 2 on Standard and 3 on Pro; sign one out from the workspace to make room. For more, ask about Scale.'
+    'Any number, without an account. Signed in, each plan covers a set number of computers, listed on the pricing page; sign one out from the workspace to make room. For more, ask about Scale.'
   ],
   [
     'What if a plan lapses during a service?',

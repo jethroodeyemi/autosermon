@@ -6,13 +6,30 @@
  * matters because it is the only sane way to keep a test and a live account in
  * step without hand-copying ids.
  *
- * Prices come from web/src/lib/plans.ts, which a drift test keeps equal to the
- * desktop's shared/entitlements.ts. Nothing about money is written twice.
+ * Prices come from the PlanTier table, the tiers the site sells, when
+ * DATABASE_URL can reach it; otherwise from the tiers as they were seeded
+ * (web/src/lib/plan-seed.ts). Nothing about money is written twice.
  *
  *   node scripts/stripe-setup.mjs            # create/verify, print the ids
  *   node scripts/stripe-setup.mjs --webhook  # also register the webhook endpoint,
  *                                            # or add missing events to it
  *   ... --prod                               # the live account, from web/.env.production
+ *
+ * DATABASE_URL is read from the same file, or the environment (which wins):
+ *   DATABASE_URL=... node scripts/stripe-setup.mjs --prod
+ *
+ * An existing price's amount is never changed, because Stripe cannot change
+ * one: the script warns when it differs from the tier. A price found without
+ * the autosermon_plan tag is given it, because once its lookup key moves to a
+ * newer price the tag is how the webhook still knows which tier the churches
+ * billed on it are paying for. To change a tier's price, run this first, then
+ * create the new price in Stripe with the tier's lookup key
+ * (transfer_lookup_key moves it), then update the row; checkout refuses while
+ * the two disagree, and churches already paying stay on their old price.
+ *
+ * It also reads the customer portal's settings, and warns when they let a
+ * church switch to a tier that is switched off. Stripe's portal decides that
+ * from its own product list, not from PlanTier.
  *
  * Bible translations need no Stripe products or prices: their checkout sends
  * the price from the database (scripts/bible-product.mjs), so the only Stripe
@@ -21,6 +38,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadShared } from './lib/bundle.mjs'
+import { databaseHost, loadEnv, prismaFor } from './lib/env.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ENV = join(ROOT, process.argv.includes('--prod') ? '.env.production' : '.env')
@@ -60,23 +79,51 @@ const api = async (path, body, method) => {
 }
 
 /*
- * The two paid tiers, in both billing periods.
+ * The paid tiers, in every billing period each one offers.
  *
- * The yearly figure is the site's own arithmetic — `yearlyMonthly` in
- * plans.ts rounds 10% off the monthly rate, and the year is twelve of those —
- * so what Stripe charges is what the pricing page quotes. They must be created
- * together: the site offers a yearly option, and an offer with no price behind
- * it either fails at checkout or quietly bills monthly instead.
+ * A tier's row holds its lookup keys and its figures in cents (the yearly one
+ * for the whole year), so what Stripe charges is what the pricing page quotes.
+ * Both periods are created together: the site offers a yearly option, and an
+ * offer with no price behind it fails at checkout. A tier switched off still
+ * gets its prices checked, because its churches go on renewing on them.
  */
-const yearlyMonthly = (dollars) => Math.round(dollars * 0.9)
+const shared = await loadShared(['planSeed', 'planRules'])
 
-const TIERS = [
-  { id: 'standard', name: 'AutoSermon Standard', dollars: 14 },
-  { id: 'pro', name: 'AutoSermon Pro', dollars: 30 }
-]
+async function tiers() {
+  const loaded = loadEnv()
+  if (loaded.env.DATABASE_URL) {
+    const prisma = await prismaFor(loaded)
+    try {
+      const rows = await prisma.planTier.findMany({ orderBy: { sortOrder: 'asc' } })
+      console.log(`Tiers from the database at ${databaseHost(loaded)}.`)
+      return rows
+    } catch (err) {
+      const reason = String(err instanceof Error ? err.message : err).trim().split(String.fromCharCode(10)).pop()
+      console.warn(`Could not read the tiers at ${databaseHost(loaded)} (${reason}); using the seeded ones.`)
+    } finally {
+      await prisma.$disconnect()
+    }
+  }
+  console.log('Tiers from web/src/lib/plan-seed.ts.')
+  return shared.PLAN_SEED
+}
 
+const TIERS = []
+for (const tier of await tiers()) {
+  if (tier.quoted || !tier.stripeLookupMonthly) continue
+  // The webhook could only record a church paying for it as Free, so it gets no prices.
+  if (!shared.isBillable(tier.id)) {
+    console.warn(`Skipping ${tier.id}: a subscription cannot record it yet, so it can only be quoted.`)
+    continue
+  }
+  TIERS.push(tier)
+}
+
+const money = (cents, currency) => `${(cents / 100).toFixed(cents % 100 ? 2 : 0)} ${currency.toUpperCase()}`
 
 const ids = {}
+/** Each price found or made, by id: which tier and period it bills. */
+const priceTiers = new Map()
 
 /** The product a tier's prices hang off, created once and reused. */
 async function productFor(tier) {
@@ -84,17 +131,19 @@ async function productFor(tier) {
   const found = products.data.find((p) => p.metadata?.autosermon_plan === tier.id)
   if (found) return found
   const created = await api('/products', {
-    name: tier.name,
+    name: `AutoSermon ${tier.name}`,
     'metadata[autosermon_plan]': tier.id
   })
-  console.log(`created product ${created.id} (${tier.name})`)
+  console.log(`created product ${created.id} (AutoSermon ${tier.name})`)
   return created
 }
 
 for (const tier of TIERS) {
   for (const period of ['monthly', 'yearly']) {
-    const lookup = `autosermon_${tier.id}_${period}`
-    const dollars = period === 'yearly' ? yearlyMonthly(tier.dollars) * 12 : tier.dollars
+    const lookup = period === 'yearly' ? tier.stripeLookupYearly : tier.stripeLookupMonthly
+    const cents = period === 'yearly' ? tier.priceYearly : tier.priceMonthly
+    // A tier that bills monthly only has no yearly key, and needs no yearly price.
+    if (!lookup || cents === null) continue
     const interval = period === 'yearly' ? 'year' : 'month'
     const per = period === 'yearly' ? 'yr' : 'mo'
 
@@ -106,31 +155,80 @@ for (const tier of TIERS) {
       const product = await productFor(tier)
       price = await api('/prices', {
         product: product.id,
-        currency: 'usd',
-        unit_amount: String(dollars * 100),
+        currency: tier.currency,
+        unit_amount: String(cents),
         'recurring[interval]': interval,
         lookup_key: lookup,
         'metadata[autosermon_plan]': tier.id,
         'metadata[autosermon_period]': period
       })
-      console.log(`created price ${price.id} (${tier.name} $${dollars}/${per})`)
+      console.log(`created price ${price.id} (${tier.name} ${money(cents, tier.currency)}/${per})`)
     } else {
       console.log(`found price ${price.id} (${tier.name} ${period})`)
-      if (price.unit_amount !== dollars * 100) {
+      const tag = price.metadata?.autosermon_plan
+      if (!tag) {
+        // A price's amount cannot change, but its metadata can, and metadata never affects billing.
+        await api(`/prices/${price.id}`, {
+          'metadata[autosermon_plan]': tier.id,
+          'metadata[autosermon_period]': period
+        })
+        console.log(`  tagged it autosermon_plan=${tier.id}, so it still maps to ${tier.name} once its lookup key moves`)
+      } else if (tag !== tier.id) {
         console.warn(
-          `  WARNING: Stripe charges $${price.unit_amount / 100} but the app advertises $${dollars}. ` +
-            `Archive that price in Stripe and re-run, or the two will disagree at checkout.`
+          `  WARNING: it is tagged autosermon_plan=${tag}, but its lookup key belongs to ${tier.id}. ` +
+            'The webhook trusts the tag: correct one of them in Stripe.'
         )
       }
-      if (price.recurring?.interval !== interval) {
+      if (price.unit_amount !== cents || price.currency !== tier.currency) {
         console.warn(
-          `  WARNING: ${lookup} bills per ${price.recurring?.interval}, not per ${interval}. ` +
+          `  WARNING: Stripe charges ${money(price.unit_amount, price.currency)} but the tier says ${money(cents, tier.currency)}. ` +
+            'Checkout refuses this tier until they agree: move the lookup key to a price that matches, or correct the row.'
+        )
+      }
+      if (price.recurring?.interval !== interval || (price.recurring?.interval_count ?? 1) !== 1) {
+        console.warn(
+          `  WARNING: ${lookup} bills every ${price.recurring?.interval_count ?? 1} ${price.recurring?.interval}, not every ${interval}. ` +
             'Archive it in Stripe and re-run.'
         )
       }
     }
     ids[`${tier.id}_${period}`] = price.id
+    priceTiers.set(price.id, { tier, period })
   }
+}
+
+/* ---------------------------------------------------------- customer portal */
+
+/*
+ * Read only. A tier switched off is refused at checkout, but the portal lets a
+ * paying church switch to any price its own settings list, so a switched-off
+ * tier's prices have to come off that list by hand.
+ */
+try {
+  const portal = (await api('/billing_portal/configurations?is_default=true&limit=1')).data[0]
+  const update = portal?.features?.subscription_update
+  if (!portal) {
+    console.log('')
+    console.log('No customer portal settings saved yet.')
+  } else if (!update?.enabled) {
+    console.log('')
+    console.log('The customer portal does not let churches switch plans.')
+  } else {
+    const listed = new Set((update.products ?? []).flatMap((p) => p.prices ?? []))
+    console.log('')
+    for (const [id, { tier, period }] of priceTiers) {
+      if (!tier.active && listed.has(id)) {
+        console.warn(
+          `WARNING: the customer portal still offers ${tier.name} ${period} (${id}), which is switched off. ` +
+            'Take it off the products under Settings, Billing, Customer portal in the Stripe Dashboard.'
+        )
+      } else if (tier.active && !listed.has(id)) {
+        console.log(`note: the customer portal does not offer ${tier.name} ${period} (${id}) as a plan to switch to.`)
+      }
+    }
+  }
+} catch (err) {
+  console.warn(`Could not read the customer portal settings: ${err instanceof Error ? err.message : err}`)
 }
 
 /* ---------------------------------------------------------------- webhook */
