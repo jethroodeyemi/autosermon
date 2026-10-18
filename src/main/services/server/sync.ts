@@ -13,7 +13,7 @@
  * with that remote origin so it does not bounce back.
  */
 import { WebSocket } from 'ws'
-import type { ProgramState, TimerState } from '../../../shared/types'
+import type { Background, ProgramState, TimerState } from '../../../shared/types'
 import { peerWsUrl } from '../../../shared/sync-peers'
 import type { Controls } from './http'
 
@@ -28,6 +28,8 @@ export interface SyncDeps {
   log: (message: string) => void
   /** How often a link is checked and how long it may stay silent twice over; a test shortens it. */
   heartbeatMs?: number
+  /** This computer's clock; a test gives one desk a clock that is out with the other's. */
+  now?: () => number
 }
 
 export interface PeerStatus {
@@ -51,6 +53,8 @@ const MAX_BACKOFF_MS = 20_000
 const HEARTBEAT_MS = 10_000
 /** An apply that has not finished by now is abandoned, so later changes are not held behind it. */
 const APPLY_TIMEOUT_MS = 8000
+/** How far a playing video may be from the other desk's before it is moved, in seconds. */
+const VIDEO_TOLERANCE_S = 0.5
 
 type Channel = 'program' | 'timer'
 
@@ -66,7 +70,17 @@ interface Peer {
   connected: boolean
   refused: boolean
   closed: boolean
+  /**
+   * How far this desk's clock is ahead of the other desk's, in ms, each time
+   * that desk said what its clock read (its hello, and its answer to every
+   * heartbeat), the last few kept. Each one is late by however long it took to
+   * arrive and be read, so the smallest is the truest.
+   */
+  offsets: number[]
 }
+
+/** Clock readings kept per link: a minute's worth of heartbeats. */
+const OFFSET_READINGS = 6
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -76,6 +90,10 @@ const isProgramState = (value: unknown): value is ProgramState =>
 
 const isTimerState = (value: unknown): value is TimerState =>
   isRecord(value) && 'running' in value && 'remaining' in value && 'duration' in value
+
+/** The same picture or video, whatever its fit, sound or loop: how program.ts tells a new one from a change to it. */
+const sameClip = (a: Background, b: Background): boolean =>
+  a.type === b.type && (a.assetId ?? '') === (b.assetId ?? '') && a.value === b.value
 
 export class SyncManager {
   private readonly peers = new Map<string, Peer>()
@@ -98,6 +116,10 @@ export class SyncManager {
   private applied = { program: 0, timer: 0 }
 
   constructor(private readonly deps: SyncDeps) {}
+
+  private now(): number {
+    return this.deps.now ? this.deps.now() : Date.now()
+  }
 
   start(): void {
     this.running = true
@@ -140,7 +162,8 @@ export class SyncManager {
         backoff: 700,
         connected: false,
         refused: false,
-        closed: false
+        closed: false,
+        offsets: []
       }
       this.peers.set(url, peer)
       this.connect(peer)
@@ -167,7 +190,7 @@ export class SyncManager {
   stamp(channel?: string): { origin: string; at: number } {
     const mirroring = channel === 'program' || channel === 'timer' ? this.applying[channel] : null
     if (mirroring) return { origin: mirroring.origin, at: mirroring.at }
-    const at = Date.now()
+    let at = this.now()
     /*
      * Last write wins means the later of the two writes, and a write made on
      * this desk is one of them. Two desks that follow each other and compare
@@ -175,9 +198,18 @@ export class SyncManager {
      * than the change an operator just made here (the other desk's stored
      * state, handed over as soon as the link came back) wipe that change.
      * A desk that only follows is not a writer and always takes the leader's.
+     *
+     * A write made here is also later than every write this desk has seen,
+     * whatever the two clocks say, so it is stamped past the newest of them.
+     * Stamped with this clock alone, a desk whose clock ran behind the other's
+     * had every change it made in that gap thrown away by the other desk: a
+     * church computer with no internet has no time server, and is often
+     * seconds or minutes out. The stamps are only ever compared with each
+     * other, so running ahead of the wall clock does no harm.
      */
     if ((channel === 'program' || channel === 'timer') && this.deps.mode() === 'peer') {
-      this.applied[channel] = Math.max(this.applied[channel], at)
+      at = Math.max(at, this.applied[channel] + 1)
+      this.applied[channel] = at
     }
     return { origin: this.deps.deviceId(), at }
   }
@@ -220,6 +252,8 @@ export class SyncManager {
       peer.connected = false
       peer.refused = false
       peer.socket = null
+      // Whatever answers next at this address says its clock afresh.
+      peer.offsets = []
       this.scheduleRetry(peer)
     })
   }
@@ -324,10 +358,14 @@ export class SyncManager {
     if (!isRecord(parsed)) return
     const channel = parsed.ch
     const origin = typeof parsed.origin === 'string' ? parsed.origin : ''
-    const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
+    const at = typeof parsed.at === 'number' ? parsed.at : this.now()
     const data = isRecord(parsed.data) ? parsed.data : {}
 
     if (channel === 'hello') {
+      // A hello is stamped with the other desk's clock as it was sent, never a stored one.
+      if (typeof parsed.at === 'number' && Number.isFinite(parsed.at)) {
+        peer.offsets = [...(peer.offsets ?? []).slice(1 - OFFSET_READINGS), this.now() - parsed.at]
+      }
       if (data.syncRefused === true) {
         // The other desk said it will not feed followers: the link is up, but nothing is coming down it.
         peer.refused = true
@@ -354,7 +392,21 @@ export class SyncManager {
       const state = isProgramState(data.state) ? data.state : isProgramState(parsed.data) ? parsed.data : null
       if (!state) return
       this.applied.program = at
-      this.apply('program', origin, at, () => this.applyProgram(state))
+      /*
+       * The other desk's clock, for where its video has got to. Its frames
+       * say what that clock read as they left, but an older build hands its
+       * last frame to a link that comes up with the reading from when it was
+       * first sent; the one given with its hello is never stale.
+       */
+      const display = isRecord(data.display) ? data.display : null
+      const readings = peer.offsets ?? []
+      const offset =
+        readings.length > 0
+          ? Math.min(...readings)
+          : display && typeof display.serverNow === 'number'
+            ? this.now() - display.serverNow
+            : null
+      this.apply('program', origin, at, () => this.applyProgram(state, offset))
       return
     }
     if (channel === 'timer') {
@@ -397,7 +449,7 @@ export class SyncManager {
     })
   }
 
-  private async applyProgram(state: ProgramState): Promise<void> {
+  private async applyProgram(state: ProgramState, offset: number | null): Promise<void> {
     const local = this.deps.controls.programState()
     const controls = this.deps.controls
     /*
@@ -419,6 +471,7 @@ export class SyncManager {
       if (incomingMedia) await controls.showMedia(incomingMedia)
       else await controls.clearMedia()
     }
+    if (incomingMedia?.type === 'video') await this.applyVideoPlace(state, offset)
 
     /*
      * The props layer, taken whole: which props, in what order, and when each
@@ -450,6 +503,61 @@ export class SyncManager {
     }
 
     if (local && local.blackout !== state.blackout) await controls.blackout(state.blackout)
+  }
+
+  /**
+   * Where the other desk's video has got to, and whether it is paused.
+   *
+   * Pausing, seeking and restarting move only `mediaPausedAt` and `mediaAt`,
+   * never the media itself, so a desk that compared the media alone played on
+   * through every pause on the desk it follows. `mediaAt` is a moment on the
+   * other desk's clock and means nothing on this one, so the other desk's
+   * place is worked out on that clock, which also lines up a desk that joins
+   * after the video went up. The video here is moved only when one is paused
+   * and the other plays, or when it is somewhere else: a paused one on any
+   * other frame, a playing one more than half a second away. A frame that
+   * agrees does nothing, which is what stops two desks that follow each other
+   * from seeking each other, the same way the timer is matched.
+   */
+  private async applyVideoPlace(state: ProgramState, offset: number | null): Promise<void> {
+    const controls = this.deps.controls
+    const here = controls.programState()
+    const media = here?.media
+    // Only the clip the other desk is playing: one this desk would not put up is left alone.
+    if (!here || !media || !state.media || media.type !== 'video' || !sameClip(media, state.media)) return
+
+    const length = media.assetId ? controls.mediaLength(media.assetId) : undefined
+    const loop = media.loop !== false
+    /** A place as the screens show it: round again for a loop, held on the last frame for one that ends. */
+    const shown = (seconds: number): number => {
+      const at = Math.max(0, seconds)
+      if (!length) return at
+      return loop ? at % length : Math.min(at, Math.max(0, length - 0.05))
+    }
+    const apart = (a: number, b: number): number => {
+      const gap = Math.abs(shown(a) - shown(b))
+      return length && loop ? Math.min(gap, length - gap) : gap
+    }
+    const placeHere = (): number => {
+      const now = controls.programState() ?? here
+      if (typeof now.mediaPausedAt === 'number') return now.mediaPausedAt
+      return (this.now() - (now.mediaAt ?? this.now())) / 1000
+    }
+
+    if (typeof state.mediaPausedAt === 'number') {
+      const there = state.mediaPausedAt
+      if (typeof here.mediaPausedAt !== 'number') await controls.mediaTransport({ action: 'pause' })
+      // Both hold a single frame, so it is the same frame or it is not.
+      if (apart(placeHere(), there) > 0.05) await controls.mediaTransport({ action: 'seek', seconds: shown(there) })
+      return
+    }
+    if (typeof here.mediaPausedAt === 'number') await controls.mediaTransport({ action: 'play' })
+    // With no reading of the other desk's clock, that it plays is all that can be matched.
+    if (typeof state.mediaAt !== 'number' || offset === null) return
+    const there = (this.now() - (state.mediaAt + offset)) / 1000
+    if (apart(placeHere(), there) > VIDEO_TOLERANCE_S) {
+      await controls.mediaTransport({ action: 'seek', seconds: shown(there) })
+    }
   }
 
   /**

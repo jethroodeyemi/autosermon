@@ -254,6 +254,8 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 .note{position:absolute;left:100px;right:100px;bottom:96px;background:rgba(2,6,23,.72);border-radius:22px;padding:38px 46px}
 .notet{text-align:center;text-wrap:balance;line-height:1.2}
 .notek{display:block;text-align:center;font-size:26px;letter-spacing:.16em;text-transform:uppercase;color:#f0a24b;margin-bottom:14px;font-weight:600}
+/* A look's region, and the box inside its padding its words are fitted to. */
+.rgin{width:100%;height:100%;display:grid;place-items:center;overflow:hidden}
 #black{position:absolute;inset:0;background:#000;opacity:0;transition:opacity 200ms ease;pointer-events:none}
 /* The media layer, under both crossfade scenes. Kept outside them so a slide
    change does not rebuild it and restart a playing video. */
@@ -752,7 +754,13 @@ function layerBody(l,fill){
 }
 function slideHtml(s,fill){
   if(!s)return '';
-  var bg=s.background||{};
+  var h=bgHtml(s.background||{});
+  var ls=shownLayers(s.layers||[]);
+  for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill,i);
+  return h;
+}
+/* A slide's or a look's background: its fill, picture or video, and its dim. */
+function bgHtml(bg){
   /* A picture in Scale + Blur or Custom Fit is drawn inside the background's box; bgCss leaves it black. */
   var inner=(bg.type==='image'&&bg.assetId&&bg.value!=='transparent'&&layered(bg.fit))?
     framed('image',asset(bg.assetId),bg.fit,bg.crop,W,H,''):'';
@@ -764,9 +772,87 @@ function slideHtml(s,fill){
   }
   var dim=num(bg.dim,0);
   if(dim>0)h+='<div class="dim" style="opacity:'+Math.min(1,dim)+'"></div>';
-  var ls=shownLayers(s.layers||[]);
-  for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill,i);
   return h;
+}
+/* The slide up as the mirrored screen paints it: in that screen's theme, made
+   by the computer and sent with the frame for this slide only. */
+function themedSlide(c){
+  var id=c.itemId+':'+(c.slide&&c.slide.id);
+  return (disp.slide&&disp.slideFor===id)?disp.slide:c.slide;
+}
+
+/* ------------------------------------------------------------ looks */
+
+/* Verses and notes in the regions of the mirrored screen's looks, styled and
+   sized the way the app's own screens draw them (ProgramView.tsx). */
+var RATIO={scripture:0.075,reference:0.045,note:0.05};
+function regionCss(r){
+  var st=r.style||{},k=r.rect||{};
+  var o='position:absolute;left:'+num(k.x,0)+'%;top:'+num(k.y,0)+'%;width:'+num(k.w,100)+'%;height:'+num(k.h,100)+'%;';
+  o+='display:'+(r.visible===false?'none':'flex')+';align-items:'+(VA[st.verticalAlign]||'center')+';';
+  o+='justify-content:'+(st.align==='left'?'flex-start':(st.align==='right'?'flex-end':'center'))+';';
+  o+='text-align:'+(AL[st.align]?st.align:'center')+';color:'+(css(st.color)||'#fff')+';';
+  o+='font-family:'+ff(st.fontFamily)+';font-weight:'+num(st.fontWeight,600)+';'+(st.italic?'font-style:italic;':'');
+  o+='line-height:'+num(st.lineHeight,1.2)+';padding:'+Math.max(0,num(st.padding,0))+'px;';
+  /* Older looks may not carry these; absent is none, as the screens read it. */
+  if(TT[st.textTransform]&&st.textTransform!=='none')o+='text-transform:'+st.textTransform+';';
+  var d=[];
+  if(st.underline)d.push('underline');
+  if(st.strikethrough)d.push('line-through');
+  if(d.length)o+='text-decoration:'+d.join(' ')+';';
+  if(st.boxBackground){
+    o+='background:'+css(st.boxBackground)+';';
+    if(num(st.boxRadius,0)>0)o+='border-radius:'+num(st.boxRadius,0)+'px;';
+  }
+  if(st.stroke&&num(st.stroke.width,0)>0)
+    o+='-webkit-text-stroke:'+num(st.stroke.width,0)+'px '+(css(st.stroke.color)||'#000')+';';
+  if(st.shadow)
+    o+='text-shadow:'+num(st.shadow.x,0)+'px '+num(st.shadow.y,0)+'px '+num(st.shadow.blur,0)+'px '+(css(st.shadow.color)||'rgba(0,0,0,.6)')+';';
+  return o+'text-wrap:balance;overflow:hidden;overflow-wrap:break-word';
+}
+/* A region with its words fitted inside its padding, no larger than the size it
+   names, or its share of the screen's height when it names none. */
+function regionHtml(r,body){
+  var st=r.style||{};
+  var base=(typeof st.fontSize==='number'&&isFinite(st.fontSize))?Math.max(6,st.fontSize):Math.max(8,Math.round(H*(RATIO[r.kind]||0.06)));
+  var ls=num(st.letterSpacing,0);
+  return '<div data-region="'+esc(r.kind)+'" style="'+regionCss(r)+'"><div class="rgin"><div class="fitme" data-max="'+base+'" style="width:100%;font-size:'+base+'px'+
+    (ls?';letter-spacing:'+ls+'em':'')+'">'+body+'</div></div></div>';
+}
+function regionOf(lk,kind){
+  var rs=(lk&&lk.regions)||[];
+  for(var i=0;i<rs.length;i++)if(rs[i]&&rs[i].kind===kind)return rs[i];
+  return null;
+}
+/* A look with no fill lets the media layer show through, as on the screens. */
+function lookBg(b){return (!b||b.type==='none'||b.value==='transparent')?'':bgHtml(b)}
+function lookScriptureHtml(c,lk){
+  var sr=regionOf(lk,'scripture'),rr=regionOf(lk,'reference');
+  /* A licensed translation always carries its abbreviation: beside the
+     reference, or after the verses when the look shows no reference. */
+  var lic=c.licensed===true,h=lookBg(lk.background),i;
+  if(sr){
+    var vs=c.verses||[],body='',style=lk.verseNumberStyle||'superscript';
+    var showNum=style!=='hidden'&&!!lk.showVerseNumber;
+    for(i=0;i<vs.length;i++){
+      var v=vs[i]||{};
+      if(showNum)body+=style==='superscript'?'<sup class="lvn" style="font-size:.5em;color:#a1a1a1;margin-right:.3em">'+esc(v.verse)+'</sup>':
+        '<span class="lvni" style="color:#a1a1a1;margin-right:.35em">'+esc(v.verse)+'</span>';
+      body+=esc(v.text)+(i<vs.length-1?' ':'');
+    }
+    if(lic&&!(rr&&rr.visible!==false))body+='<span class="tr" style="opacity:.7;font-size:.6em;margin-left:.4em">('+esc(c.translation)+')</span>';
+    h+=regionHtml(sr,'<span>'+body+'</span>');
+  }
+  if(rr)h+=regionHtml(rr,esc(c.ref||'')+((lk.showTranslationName||lic)?'<span class="tr"> ('+esc(c.translation)+')</span>':''));
+  return h;
+}
+function lookNoteHtml(n,lk){
+  var r=regionOf(lk,'note');
+  /* A look with no note region shows no notes, as on the screens. */
+  if(!r)return '';
+  n=n||{};
+  var kind=lk.showNoteType?'<span class="lnk" style="opacity:.6;margin-right:.5em;text-transform:uppercase;font-size:.6em">'+esc(n.type||'')+'</span>':'';
+  return lookBg(lk.background)+regionHtml(r,'<span>'+kind+'<span class="lnt">'+esc(n.text||'')+'</span></span>');
 }
 function scriptureHtml(c){
   var vs=c.verses||[],i,body='';
@@ -867,9 +953,9 @@ function syncTransport(st){
 function sceneHtml(st){
   if(!st||!st.live||st.blackout||!st.content||!layerOn('slides'))return '';
   var c=st.content;
-  if(c.type==='slide')return slideHtml(c.slide);
-  if(c.type==='scripture')return scriptureHtml(c);
-  if(c.type==='note')return noteHtml(c.note);
+  if(c.type==='slide')return slideHtml(themedSlide(c));
+  if(c.type==='scripture')return disp.scriptureLook?lookScriptureHtml(c,disp.scriptureLook):scriptureHtml(c);
+  if(c.type==='note')return disp.notesLook?lookNoteHtml(c.note,disp.notesLook):noteHtml(c.note);
   if(c.type==='message')return messageHtml(c.text);
   return '';
 }
@@ -967,11 +1053,16 @@ function firstText(s){
 /* ------------------------------------------------------------ present */
 
 /* What the scene depends on besides the content: the mirrored screen's
-   settings that change how a slide, a verse or a note is drawn. Not its name,
-   not the clock stamp, not the layers the scene is not. */
-function dispKey(){
-  return JSON.stringify([disp.showTranslationName,disp.showVerseNumber,disp.verseNumberStyle,disp.scriptureFill,
-    disp.showNoteType,disp.fadeScripture,disp.fadeNotes,layerOn('slides')]);
+   settings that change how this kind of content is drawn: its theme for a
+   slide, its look for a verse or a note. Not its name, not the clock stamp,
+   not the layers the scene is not, and not another kind's look, so editing
+   the scripture look does not fade a slide into itself. */
+function dispKey(c){
+  var t=c&&c.type;
+  return JSON.stringify([layerOn('slides'),
+    t==='slide'?[disp.slideFor||null,disp.slide||null]:
+    t==='scripture'?[disp.showTranslationName,disp.showVerseNumber,disp.verseNumberStyle,disp.scriptureFill,disp.fadeScripture,disp.scriptureLook||null]:
+    t==='note'?[disp.showNoteType,disp.fadeNotes,disp.notesLook||null]:null]);
 }
 
 function apply(st){
@@ -996,7 +1087,7 @@ function apply(st){
   /* Rebuilt only when what it shows changes. It used to be rebuilt on every
      frame, and the crossfade from a slide to itself dipped the picture each
      time anything else changed — a prop going up, a screen renamed. */
-  var key=st?JSON.stringify([st.content,st.live,st.blackout,dispKey()]):'null';
+  var key=st?JSON.stringify([st.content,st.live,st.blackout,dispKey(st.content)]):'null';
   if(key===lastKey){paintTimer();return}
   lastKey=key;
   var tr=(st&&st.transition)||{};

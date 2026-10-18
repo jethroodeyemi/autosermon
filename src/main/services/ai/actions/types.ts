@@ -156,6 +156,13 @@ export interface ActionEnv {
    * is the decision, in whatever words.
    */
   said?: string
+  /**
+   * The copy of the open item the operator is on, in the window's open
+   * playlist: a running order can hold a song twice, and a copy made of it
+   * goes after the one they are on, as the window's own Duplicate does.
+   * Undefined when the window has none open there.
+   */
+  open?: { itemId: string; playlistId: string; at: number }
 }
 
 export interface ActionSpec {

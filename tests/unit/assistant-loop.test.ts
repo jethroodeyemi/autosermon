@@ -177,6 +177,34 @@ describe('the confirmation gate', () => {
     expect(askedForScreens('Run the service now, and jump to the sermon.')).toBe(true)
     expect(askedForScreens('Hand it back to the clock, then stop running the service.')).toBe(true)
     expect(askedForScreens('Make a running order for Sunday')).toBe(false)
+    // A verb counts as a whole word starting the request or a clause, not one found inside another.
+    for (const making of [
+      'Make a slide that shows our church name',
+      'Create a theme that displays the title in gold',
+      'Make a stage layout with a countdown',
+      'Build a playlist for Sunday starting with Amazing Grace',
+      'Make a prop for the projector',
+      'Make a playlist for Sunday',
+      'Add Amazing Grace to the playlist',
+      'Put Amazing Grace on the playlist',
+      'Put the logo on every slide',
+      'How do I clear the screen?'
+    ]) {
+      expect(askedForScreens(making), making).toBe(false)
+    }
+    for (const asking of [
+      'Can you show John 3:16?',
+      'OK, clear it',
+      'Make a slide and show it',
+      'What is up? Take it down',
+      'Please put up the logo',
+      'Put on the welcome slide',
+      'Put the logo on the screens',
+      'Let’s start the service',
+      'Countdown from five minutes'
+    ]) {
+      expect(askedForScreens(asking), asking).toBe(true)
+    }
   })
 
   it('changes a screen’s look without a card, but asks before cutting it to black unasked', async () => {
@@ -296,6 +324,32 @@ describe('the window’s calls', () => {
     assistant.stop('stop')
     const after = await assistant.submitResults('stop', [{ id: leg.actions[0].id as string, name: 'start_recording', ok: false, error: 'Stopped by the operator.' }])
     expect(after.text).toBe('Stopped.')
+  })
+
+  it('a Stop pressed while one of a round’s actions runs keeps the rest of the round from running', async () => {
+    script.push(say('', act('create_item', { name: 'Stop first' }), act('create_item', { name: 'Stop second' }), act('blackout', { on: true }, true)))
+    const emit = app.ctx.emit
+    // The operator presses Stop the moment the first action reports it is done.
+    app.ctx.emit = (event) => {
+      emit(event)
+      if (event.type === 'assistant:stream' && event.id === 'stop-round' && event.step) assistant.stop('stop-round')
+    }
+    const reply = await assistant.ask('Make two items and black out the screens', {}, 'stop-round').finally(() => {
+      app.ctx.emit = emit
+    })
+    expect(reply.text).toBe('Stopped.')
+    const names = (await items()).map((i) => i.name)
+    expect(names).toContain('Stop first')
+    expect(names, 'the second action came after the Stop').not.toContain('Stop second')
+    expect((await app.call<{ blackout: boolean }>('program:state')).blackout, 'nor did the screens go black').toBe(false)
+
+    // Every call of the stopped round is answered, so the next request is one a provider accepts.
+    script.push(say('Hello.'))
+    await assistant.ask('hello', {}, 'stop-round')
+    const messages = requests.at(-1)?.messages as AiMessage[]
+    const asked = messages.flatMap((m) => m.toolCalls ?? []).map((c) => c.id)
+    const answered = messages.filter((m) => m.role === 'tool').map((m) => m.toolCallId)
+    expect(asked.every((id) => answered.includes(id))).toBe(true)
   })
 })
 
@@ -493,6 +547,11 @@ describe('what the model is sent', () => {
     expect(system).toContain('blackout(on)~')
     expect(system).toContain('Announcement ticker')
     expect(system.length).toBeLessThan(40_000)
+    // The instructions are marked as the part every round repeats; the app's facts come after them.
+    const stable = req.messages[0].stablePrefix ?? 0
+    expect(system.slice(0, stable)).toContain('delete_item(itemId)!')
+    expect(system.slice(0, stable).trimEnd().endsWith('window is what the operator has open):')).toBe(true)
+    expect(system.slice(stable).startsWith('{')).toBe(true)
   })
 
   it('Gemini gets the free-form arguments as a JSON string, and no empty parameters', () => {
@@ -520,5 +579,12 @@ describe('what the model is sent', () => {
     const trimmed = trimHistory(long)
     expect(trimmed[0].role).toBe('user')
     expect(trimmed.filter((m) => m.role === 'user')).toHaveLength(30)
+
+    // A reply's thinking goes back only while nothing before it has changed: cut at the front, it is dropped.
+    const thought = { provider: 'anthropic' as const, content: [{ type: 'thinking', thinking: '', signature: 's' }] }
+    const thinking = long.map((m) => (m.role === 'assistant' ? { ...m, verbatim: thought } : m))
+    expect(trimHistory(thinking).some((m) => m.verbatim)).toBe(false)
+    const short = thinking.slice(-4)
+    expect(trimHistory(short)).toBe(short)
   })
 })

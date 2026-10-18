@@ -9,7 +9,8 @@ import type { MediaAsset, MediaCrop, MediaFit, TranscriptExportFormat } from '@s
 import { MEDIA_FITS } from '@shared/media-fit'
 import { MAX_STARRED, quickSearchMode } from '@shared/bible-search'
 import { makeId } from '@shared/defaults'
-import { effect, link, q, remember } from '../helpers'
+import { assetsShowing } from '../../../media-use'
+import { andList, link, q, remember } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, bool, id, int, list, nullable, object, oneOf, opt, str } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
@@ -66,7 +67,8 @@ export const sourceActions: ActionSpec[] = [
       const t = await R.translation(env, a.translation)
       const was = env.ctx.settings().bible.defaultTranslation
       await patchSettings(env, 'bible.defaultTranslation', { bible: { defaultTranslation: was } }, { bible: { defaultTranslation: t.id } })
-      return { summary: `Now using ${t.id} (${t.name})`, effects: [effect('reload_chapter')] }
+      // The window's chapter follows the setting into the new translation by itself.
+      return { summary: `Now using ${t.id} (${t.name})` }
     }
   },
   {
@@ -712,6 +714,13 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const assets: MediaAsset[] = []
       for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
+      // What is up stays on the screens; asked first, so a refusal deletes nothing rather than only the rest.
+      const showing = assetsShowing(env.ctx.services.program?.state())
+      const up = assets.filter((x) => showing.has(x.id))
+      if (up.length > 0) {
+        const one = up.length === 1
+        throw new ActionError(`${andList(up.map((x) => q(x.name)))} ${one ? 'is' : 'are'} on the screens or playing. Nothing was deleted: clear ${one ? 'it' : 'them'} first, or delete the others alone.`)
+      }
       await env.ctx.invoke('media:delete', assets.map((x) => x.id))
       return { summary: `Deleted ${assets.length} media file${assets.length === 1 ? '' : 's'}` }
     }

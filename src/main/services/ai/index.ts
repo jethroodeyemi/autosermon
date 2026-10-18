@@ -684,17 +684,17 @@ const mod: ServiceModule = {
   },
 
   async ready(): Promise<void> {
-    // Done here rather than in register() so the keychain is warm and a slow
-    // Ollama probe cannot delay the rest of the boot sequence.
-    try {
-      await refreshConfigured()
-      log.info(
-        `ai: ${PROVIDER_IDS.filter(isConfigured).join(', ') || 'no provider'} configured; ` +
-          `default ${defaults().provider}/${defaults().model}`
-      )
-    } catch (err) {
-      log.warn('ai: could not determine which providers are configured', err)
-    }
+    // Done here rather than in register() so the keychain is warm, and not
+    // awaited, so a slow Ollama probe holds back no other service's start.
+    // Until it ends, the settings flags answer which providers have a key.
+    void refreshConfigured().then(
+      () =>
+        log.info(
+          `ai: ${PROVIDER_IDS.filter(isConfigured).join(', ') || 'no provider'} configured; ` +
+            `default ${defaults().provider}/${defaults().model}`
+        ),
+      (err) => log.warn('ai: could not determine which providers are configured', err)
+    )
   },
 
   dispose(): void {

@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (268)
+## Actions (269)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -368,6 +368,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_prop_editor` | read | renderer | Open the editor on a prop. | store.openOverlayEditor |
 | `open_message_theme_editor` | read | renderer | Open the editor on a message theme. | store.openOverlayEditor |
 | `open_theme_editor` | read | renderer | Open the editor on a slide theme. | store.openThemeEditor |
+| `open_template_editor` | read | renderer | Open a text import template in its editor (Settings › Text import templates). | store.openTemplateEditor |
 | `open_stage_layout_editor` | read | renderer | Open the stage layout editor (on a layout, for a stage screen). | store.openStageEditor |
 | `open_layout_editor` | read | renderer | Open the scripture and AI notes look editor (on one look, or for a screen). | store.setOverlay |
 | `open_playlist` | read | renderer | Open a playlist in the Library tab. | store.showPlaylist, store.setActivePlaylist |
@@ -388,7 +389,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (61)
+## Read scopes (62)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -455,7 +456,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (245)
+## IPC keys (257)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -465,6 +466,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `editor:keepDraft` | — | The editor keeping its own unsaved draft on disk as it changes, so a crash does not lose it; not an operator act. |
 | `editor:dropDraft` | — | The editor letting its kept draft go once it is saved or discarded; not an operator act. |
 | `editor:drafts` | — | The drafts kept for the next start to offer back (the editor and the recovery window read them); not an operator act. |
+| `app:resume` | — | The operator window taking up the running service as it starts, after a crash or Reload; not an operator act. |
 | `app:relaunch` | `restart_app` |  |
 | `app:openExternal` | `open_billing`, `upgrade_plan`, `open_url` |  |
 | `app:showItemInFolder` | `show_in_folder` |  |
@@ -507,6 +509,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `layouts`, read `stage_layouts`, read `schedules`, read `media_shelves` |  |
 | `library:looks` | — | What an output window paints with; read scopes themes, layouts and stage_layouts cover it. |
 | `library:saveItem` | `create_item`, `update_item`, `recap_slides`, `add_slides`, `add_media_slides`, `update_slide`, `delete_slides`, `move_slide`, `duplicate_slide`, `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `set_slide_actions`, `add_slide_action`, `remove_slide_action`, `apply_theme`, `import_files`, `import_text` |  |
+| `library:saveItems` | — | One change to a selection of items saved in one call; update_item and apply_theme make the same change to each. |
 | `library:deleteItem` | `delete_item`, `import_files` |  |
 | `library:restoreItem` | `restore_deleted` |  |
 | `library:purgeDeleted` | `purge_deleted`, `import_files` |  |
@@ -715,7 +718,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (101)
+## Store actions (113)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -734,6 +737,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setRailTab` | `show_rail_tab` | |
 | `setProgramWatching` | — | Which screen the Program preview mirrors: a view, not a change. |
 | `setSettingsPage` | `open_settings`, `sign_in` | |
+| `openTemplateEditor` | `open_template_editor` | |
 | `setActiveItem` | `open_item` | |
 | `revealItem` | `open_item` | |
 | `setActivePlaylist` | `open_playlist` | |
@@ -745,6 +749,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `refreshLibrary` | — | The window following the library; it does so on every change. |
 | `saveItem` | `update_item`, `update_slide` | |
 | `updateItem` | `update_item`, `update_slide`, `add_slides`, `delete_slides` | |
+| `updateItems` | `update_item`, `apply_theme` | |
 | `deleteItem` | `delete_item` | |
 | `deleteItems` | `delete_item` | |
 | `duplicateItem` | `duplicate_item` | |

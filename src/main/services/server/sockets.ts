@@ -27,7 +27,11 @@ export interface Caller {
 
 export interface HubMessage {
   ch: Channel | 'hello'
-  /** Wall clock of the change, used by peer sync for last-write-wins. */
+  /**
+   * When the change was made, for peer sync's last-write-wins: this computer's
+   * clock, or just past the newest change it has seen from another desk if
+   * that is later (see SyncManager.stamp). A hello's is always the clock now.
+   */
   at: number
   /** Device id of the instance the change originated on. */
   origin: string
@@ -56,10 +60,29 @@ export interface HubOptions {
    */
   allowSyncClients: () => boolean
   log: (message: string) => void
+  /** This computer's clock; a test gives one desk a clock that is out with the other's. */
+  now?: () => number
 }
 
 const MAX_CLIENTS = 64
 const HEARTBEAT_MS = 30_000
+
+/**
+ * A stored frame as it is handed to a client that subscribes after it went out.
+ *
+ * The program frame carries this computer's clock as it left
+ * (`display.serverNow`), and the pages set their own clock by it. Handed over
+ * as it was, a TV coming back from a wi-fi drop twenty minutes after the last
+ * change was twenty minutes out: its tickers ran out of step with the room's
+ * and a message showed the time it had left back then. Only the clock is
+ * renewed; the stamp sync goes by stays the one the change was made with.
+ */
+const withClockNow = (data: unknown, now: number): unknown => {
+  if (typeof data !== 'object' || data === null) return data
+  const display = (data as { display?: unknown }).display
+  if (typeof display !== 'object' || display === null || !('serverNow' in display)) return data
+  return { ...data, display: { ...display, serverNow: now } }
+}
 
 interface Client {
   socket: WebSocket
@@ -86,6 +109,10 @@ export class SocketHub {
 
   constructor(private readonly opts: HubOptions) {
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024, clientTracking: false })
+  }
+
+  private now(): number {
+    return this.opts.now ? this.opts.now() : Date.now()
   }
 
   /** Take over `upgrade` for the /ws path on this HTTP server. */
@@ -167,7 +194,7 @@ export class SocketHub {
     socket.on('message', (raw: RawData) => this.onMessage(client, raw))
     socket.on('error', () => this.drop(socket, true))
     socket.on('close', () => this.clients.delete(socket))
-    this.sendTo(socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data: this.opts.hello() })
+    this.sendTo(socket, { ch: 'hello', at: this.now(), origin: this.opts.origin(), data: this.opts.hello() })
   }
 
   private onMessage(client: Client, raw: RawData): void {
@@ -198,7 +225,7 @@ export class SocketHub {
     if (refused) {
       this.sendTo(client.socket, {
         ch: 'hello',
-        at: Date.now(),
+        at: this.now(),
         origin: this.opts.origin(),
         data: { syncRefused: true }
       })
@@ -217,17 +244,17 @@ export class SocketHub {
         client.subs.add(entry)
         if (refused) continue
         const cached = this.last.get(entry)
-        const data = cached ? cached.data : this.opts.snapshot(entry)
+        const data = cached ? withClockNow(cached.data, this.now()) : this.opts.snapshot(entry)
         this.sendTo(client.socket, {
           ch: entry,
-          at: cached?.at ?? Date.now(),
+          at: cached?.at ?? this.now(),
           origin: cached?.origin ?? this.opts.origin(),
           data
         })
       }
     }
     if (denied.length > 0) {
-      this.sendTo(client.socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data: { denied } })
+      this.sendTo(client.socket, { ch: 'hello', at: this.now(), origin: this.opts.origin(), data: { denied } })
     }
     const unsubs = msg.unsub
     if (Array.isArray(unsubs)) {
@@ -241,7 +268,7 @@ export class SocketHub {
      */
     if (msg.ping) {
       const data = client.sync ? { pong: true, syncRefused: refused } : { pong: true }
-      this.sendTo(client.socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data })
+      this.sendTo(client.socket, { ch: 'hello', at: this.now(), origin: this.opts.origin(), data })
     }
   }
 
@@ -266,7 +293,7 @@ export class SocketHub {
   }
 
   /** Push a payload to every subscriber of `channel`. */
-  broadcast(channel: Channel, data: unknown, origin = this.opts.origin(), at = Date.now()): void {
+  broadcast(channel: Channel, data: unknown, origin = this.opts.origin(), at = this.now()): void {
     const message: HubMessage = { ch: channel, at, origin, data }
     this.last.set(channel, message)
     const frame = JSON.stringify(message)

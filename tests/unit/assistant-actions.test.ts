@@ -13,7 +13,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ActionEnv, ActionOutcome, ConversationScope } from '../../src/main/services/ai/actions/types'
-import type { DisplayLayout, Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Settings, Theme } from '../../src/shared/types'
+import type { ServerStatus } from '../../src/shared/ipc'
+import type { DisplayLayout, Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Settings, StreamCamera, Theme } from '../../src/shared/types'
 
 vi.mock('electron', () => {
   const display = {
@@ -153,6 +154,19 @@ describe('library', () => {
     await act('update_item', { itemId: copies[1].id, name: 'Amazing Grace (spare)' })
   })
 
+  it('puts a copy after the copy the operator is on, in a running order holding the item twice', async () => {
+    const loop = (await act('create_item', { name: 'Loop A', slides: ['line one of loop A'] })).data?.itemId as string
+    const talk = (await act('create_item', { name: 'Talk B', slides: ['line one of talk B'] })).data?.itemId as string
+    const pid = (await act('create_playlist', { name: 'Twice', itemIds: [loop, talk, loop] })).data?.playlistId as string
+    const spec = actionNamed('duplicate_item')!
+    const out = await spec.run!({ itemId: loop, playlistId: pid }, { ...env(), open: { itemId: loop, playlistId: pid, at: 2 } })
+    const after = ((await parts('playlists')) as Playlist[]).find((p) => p.id === pid) as Playlist
+    expect(after.itemIds).toEqual([loop, talk, loop, out.data?.itemId])
+    // With no copy open, after the first.
+    const again = await act('duplicate_item', { itemId: loop, playlistId: pid })
+    expect(((await parts('playlists')) as Playlist[]).find((p) => p.id === pid)?.itemIds).toEqual([loop, again.data?.itemId, talk, loop, out.data?.itemId])
+  })
+
   it('deletes to Recovery and restores from it', async () => {
     const item = await itemNamed('Welcome')
     await act('delete_item', { itemId: item.id })
@@ -223,6 +237,8 @@ describe('slides and layers', () => {
     const got = await intakeAttachments(app.ctx, scope, [logo, deck, tool, join(dir, 'missing.png')])
     expect(got[0]).toMatchObject({ id: 'att-1', name: 'logo.png', kind: 'image', width: 400, height: 200 })
     expect(got[0].assetId).toBeTruthy()
+    // The drawer's picture, as the media library has it: inline, or a thumbnail file's address.
+    expect(got[0].thumb).toMatch(/^(data:image\/|asset:\/\/media\/)/)
     expect(got[1]).toMatchObject({ id: 'att-2', name: 'Sermon.pptx', kind: 'presentation' })
     expect(got[1].assetId).toBeUndefined()
     expect(got[2].error).toMatch(/cannot be used/)
@@ -569,6 +585,111 @@ describe('settings', () => {
     await act('set_hotkey', { action: 'clearOutput', enabled: false })
     await act('set_hotkey', { action: 'blackout', key: 'Shift+X', enabled: true })
     await expect(act('set_hotkey', { action: 'clearOutput', enabled: true })).rejects.toThrow(/already the shortcut for blackout/)
+  })
+})
+
+/* ------------------------------------------- two devices with one name */
+
+describe('two identical devices', () => {
+  it('sets which of the inputs with a name the stream sends, and another input is the first of its name', async () => {
+    await act('set_setting', { path: 'stream.audioDevice', value: 'Desk feed' })
+    await act('set_setting', { path: 'stream.audioDeviceIndex', value: '1' })
+    expect(app.settings.stream).toMatchObject({ audioDevice: 'Desk feed', audioDeviceIndex: 1 })
+    await act('undo_last')
+    expect(app.settings.stream.audioDeviceIndex ?? 0).toBe(0)
+    await act('set_setting', { path: 'stream.audioDeviceIndex', value: 1 })
+    // Choosing the same input again keeps which of them it is.
+    await act('set_setting', { path: 'stream.audioDevice', value: 'Desk feed' })
+    expect(app.settings.stream.audioDeviceIndex).toBe(1)
+    await act('set_setting', { path: 'stream.audioDevice', value: 'Room mic' })
+    expect(app.settings.stream).toMatchObject({ audioDevice: 'Room mic' })
+    expect(app.settings.stream.audioDeviceIndex ?? 0).toBe(0)
+    await act('undo_last')
+    expect(app.settings.stream).toMatchObject({ audioDevice: 'Desk feed', audioDeviceIndex: 1 })
+    await expect(act('set_setting', { path: 'stream.atem.programDeviceIndex', value: 1 })).rejects.toThrow(/Choose stream\.atem\.programDevice first/)
+    await expect(act('set_setting', { path: 'stream.audioDeviceIndex', value: 1.5 })).rejects.toThrow(/whole number: 0 for the first device called “Desk feed”/)
+    await act('set_setting', { path: 'stream.audioDevice', value: '' })
+  })
+
+  it('adds the second of two identical cameras to the stream, and reads its state under the name the stream window gives it', async () => {
+    const added = await act('add_stream_camera', { device: 'Webcam C1', deviceIndex: 1, name: 'Choir' })
+    const cam = (): StreamCamera | undefined => app.settings.stream.cameras.find((c) => `cam:${c.id}` === added.data?.key)
+    expect(cam()).toMatchObject({ name: 'Choir', device: 'Webcam C1', deviceIndex: 1 })
+    app.ctx.handle('stream:state', async () =>
+      ({
+        status: 'idle',
+        health: null,
+        ffmpeg: { state: 'idle' },
+        sources: [],
+        program: null,
+        preview: null,
+        overlay: false,
+        engine: { ready: true, devices: { 'Webcam C1': 'missing', 'Webcam C1 (2)': 'ok' }, error: null, h264: true, recording: null },
+        auto: { signals: {}, suggestion: null },
+        atem: {}
+      }) as never
+    )
+    const read = (await readScope({ scope: 'stream' }, env())) as { cameras: Array<{ name: string; deviceIndex?: number; state: unknown }> }
+    expect(read.cameras.find((c) => c.name === 'Choir')).toMatchObject({ deviceIndex: 1, state: 'ok' })
+
+    await act('update_stream_camera', { camera: 'Choir', name: 'Choir left' })
+    expect(cam()).toMatchObject({ name: 'Choir left', device: 'Webcam C1', deviceIndex: 1 })
+    // Another device is the first of its name, unless the call says which.
+    await act('update_stream_camera', { camera: 'Choir left', device: 'Capture card' })
+    expect(cam()).toEqual({ id: expect.any(String), name: 'Choir left', device: 'Capture card' })
+    await act('update_stream_camera', { camera: 'Choir left', deviceIndex: 2 })
+    expect(cam()?.deviceIndex).toBe(2)
+    await act('update_stream_camera', { camera: 'Choir left', deviceIndex: 0 })
+    expect(cam()).not.toHaveProperty('deviceIndex')
+    await act('remove_stream_camera', { camera: 'Choir left' })
+  })
+})
+
+/* ---------------------------------------------------------------- media */
+
+describe('media on the screens', () => {
+  it('is not deleted, and neither is the rest of what was asked, while it is up', async () => {
+    const up = join(dir, 'up.png')
+    const spare = join(dir, 'spare.png')
+    writeFileSync(up, pngBytes('up', 64, 36))
+    writeFileSync(spare, pngBytes('spare', 64, 36))
+    const [a, b] = await app.call<Array<{ id: string }>>('media:import', [up, spare])
+    await app.call('program:showMedia', { type: 'image', value: '', assetId: a!.id })
+    await expect(act('delete_media', { assetIds: [a!.id, b!.id] })).rejects.toThrow(/“up\.png” is on the screens or playing\. Nothing was deleted/)
+    const listed = await app.call<Array<{ id: string }>>('media:list')
+    expect(listed.filter((m) => m.id === a!.id || m.id === b!.id)).toHaveLength(2)
+    await app.call('program:clearMedia')
+    await act('delete_media', { assetIds: [a!.id, b!.id] })
+  })
+
+  it('gives the drawer a large picture’s thumbnail, made after the import', async () => {
+    const big = join(dir, 'poster.png')
+    writeFileSync(big, pngBytes('poster', 4000, 3000))
+    const asked: string[] = []
+    const ctx = {
+      invoke: async (key: string, ids: unknown) => {
+        asked.push(key)
+        if (key === 'media:import') return [{ id: 'big', name: 'poster.png', kind: 'image', width: 4000, height: 3000 }]
+        if (key === 'media:previews') return [{ id: (ids as string[])[0], thumb: 'asset://media/thumbs/big.jpg' }]
+        throw new Error(key)
+      }
+    } as unknown as App['ctx']
+    const [got] = await intakeAttachments(ctx, { attachments: [], stock: new Map(), files: new Set() }, [big])
+    expect(got).toMatchObject({ kind: 'image', assetId: 'big', width: 4000, height: 3000, thumb: 'asset://media/thumbs/big.jpg' })
+    expect(asked).toEqual(['media:import', 'media:previews'])
+  })
+})
+
+/* -------------------------------------------------------------- network */
+
+describe('network', () => {
+  it('says the local server did not start when its port is taken, with the reason the operator saw', async () => {
+    // A failed start answers with the stopped status, as the server service does.
+    const stopped: ServerStatus = { running: false, startError: 'Port 9876 is already in use. Pick another port in Settings → Network.', port: 9876, url: null, displayUrl: null, remoteUrl: null, mediaUrl: null, apiUrl: null, addresses: [], sync: { mode: 'off', peers: [] } }
+    app.ctx.handle('server:start', async () => stopped)
+    await expect(act('start_server')).rejects.toThrow(/did not start: Port 9876 is already in use\. Pick another port in Settings → Network\./)
+    app.ctx.handle('server:start', async (): Promise<ServerStatus> => ({ ...stopped, startError: undefined, running: true, url: 'http://192.168.1.5:9876' }))
+    expect((await act('start_server')).summary).toBe('Started the local server at http://192.168.1.5:9876')
   })
 })
 

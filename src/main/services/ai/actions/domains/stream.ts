@@ -23,6 +23,15 @@ const streamSettings = (env: ActionEnv): StreamSettings => env.ctx.settings().st
 
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
+const DEVICE_INDEX = int('Which of the devices with that same name, from 0 in read scope "devices" order: 1 for the second of two identical cameras.', { minimum: 0, maximum: 63 })
+
+/** A device index as settings keep it: absent for the first device of a name. */
+const deviceIndexOf = (raw: unknown): number | undefined => {
+  if (raw === undefined || raw === null || raw === 0) return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 63) throw new ActionError('deviceIndex takes a whole number: 0 for the first device of that name, 1 for the second.')
+  return raw
+}
+
 /**
  * A source on the switcher, by its key ("cam:…", "atem:3"), its name
  * ("Pulpit", "Camera 3"), an ATEM short name ("Cam3") or an ATEM input
@@ -504,13 +513,14 @@ export const streamActions: ActionSpec[] = [
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
-    args: object({ device: str('The camera’s system name.'), name: opt(str('What to call it: Pulpit, Choir, Wide.')) }),
+    args: object({ device: str('The camera’s system name.'), deviceIndex: opt(DEVICE_INDEX), name: opt(str('What to call it: Pulpit, Choir, Wide.')) }),
     async run(a, env) {
       const s = streamSettings(env)
       const device = String(a.device ?? '').trim()
       if (!device) throw new ActionError('Give the camera’s system name, from read scope "devices".')
       if (s.cameras.length >= MAX_CAMERAS) throw new ActionError(`This computer’s switcher takes ${MAX_CAMERAS} cameras.`)
-      const camera: StreamCamera = { id: makeId(), name: String(a.name ?? '').trim() || `Camera ${s.cameras.length + 1}`, device }
+      const index = deviceIndexOf(a.deviceIndex)
+      const camera: StreamCamera = { id: makeId(), name: String(a.name ?? '').trim() || `Camera ${s.cameras.length + 1}`, device, ...(index ? { deviceIndex: index } : {}) }
       await patchStream(env, 'cameras', { cameras: s.cameras }, { cameras: [...s.cameras, camera] })
       return { summary: `Added the camera ${q(camera.name)}`, data: { key: `cam:${camera.id}` }, link: settingsLink('Switcher') }
     }
@@ -522,13 +532,16 @@ export const streamActions: ActionSpec[] = [
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
-    args: object({ camera: str('Camera: its name or key.'), name: opt(str('New name.')), device: opt(str('Another device’s system name.')) }),
+    args: object({ camera: str('Camera: its name or key.'), name: opt(str('New name.')), device: opt(str('Another device’s system name.')), deviceIndex: opt(DEVICE_INDEX) }),
     async run(a, env) {
       const s = streamSettings(env)
       const text = String(a.camera ?? '').trim()
       const cam = s.cameras.find((c) => `cam:${c.id}` === text || c.id === text || norm(c.name) === norm(text))
       if (!cam) throw new ActionError(`There is no camera ${q(text)}.`)
-      const next = { ...cam, ...(a.name ? { name: String(a.name).trim() } : {}), ...(a.device ? { device: String(a.device).trim() } : {}) }
+      const device = typeof a.device === 'string' && a.device.trim() ? a.device.trim() : cam.device
+      // Another device is the first of its name unless the call says which: which of two identical ones the old one was does not carry over.
+      const index = a.deviceIndex !== undefined ? deviceIndexOf(a.deviceIndex) : device === cam.device ? cam.deviceIndex : undefined
+      const next: StreamCamera = { id: cam.id, name: String(a.name ?? '').trim() || cam.name, device, ...(index ? { deviceIndex: index } : {}) }
       await patchStream(env, 'cameras', { cameras: s.cameras }, { cameras: s.cameras.map((c) => (c.id === cam.id ? next : c)) })
       return { summary: `Updated the camera ${q(next.name)}`, link: settingsLink('Switcher') }
     }

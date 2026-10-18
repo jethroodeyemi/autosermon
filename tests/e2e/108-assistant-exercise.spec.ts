@@ -45,6 +45,7 @@ import type {
   ServiceItem,
   Settings,
   StageLayout,
+  TextTemplate,
   TimerState
 } from '../../src/shared/types'
 
@@ -171,7 +172,7 @@ test.describe('the window and its editors', () => {
     expect(await ui<boolean>('editorOpen')).toBe(false)
   })
 
-  test('open_prop_editor, open_message_theme_editor, open_theme_editor, open_stage_layout_editor, open_layout_editor, open_window', async () => {
+  test('open_prop_editor, open_message_theme_editor, open_theme_editor, open_template_editor, open_stage_layout_editor, open_layout_editor, open_window', async () => {
     const close = (): Promise<void> =>
       h.page.evaluate(() => {
         const st = (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void; closeOverlayEditor: () => void; closeStageEditor: () => void } } }).__STORE__.getState()
@@ -192,6 +193,14 @@ test.describe('the window and its editors', () => {
     await d.exercise('open_theme_editor', { themeId: 'theme-clean' })
     expect(await ui<string>('editorThemeId')).toBe('theme-clean')
     await close()
+
+    // The Templates page takes the template into its editor and lets the store's note of it go.
+    const template = (await parts<TextTemplate>('templates'))[0]
+    await d.exercise('open_template_editor', { templateId: template.id })
+    expect(await ui<string>('settingsPage')).toBe('templates')
+    await expect(h.page.getByRole('heading', { name: 'Edit template' })).toBeVisible()
+    await expect(h.page.getByText(`· ${template.name}`, { exact: true })).toBeVisible()
+    await expect.poll(() => ui<string | null>('templateEditId')).toBeNull()
 
     const stage = (await parts<StageLayout>('stageLayouts'))[0]
     await d.exercise('open_stage_layout_editor', { layoutId: stage.id })

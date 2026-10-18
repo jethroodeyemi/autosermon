@@ -238,6 +238,73 @@ test('Next and Previous follow the song order when the desk put the slide up by 
   await invoke(h.page, 'program:clear')
 })
 
+test('Next and Previous roll from the end of an item into the one beside it in the playlist open on the desk', async () => {
+  const now = Date.now()
+  const song = (n: string) => ({
+    id: `${P}-roll-${n}`,
+    kind: 'song',
+    name: `${P} Roll ${n}`,
+    color: '#8b9cf5',
+    tags: [],
+    slides: [textSlide(`${P} line one of song ${n}`), textSlide(`${P} line two of song ${n}`)].map((s, i) => ({
+      ...s,
+      id: `${P}-roll-${n}${i}`
+    })),
+    arrangement: null,
+    createdAt: now,
+    updatedAt: now
+  })
+  const a = song('a')
+  const b = song('b')
+  await invoke(h.page, 'library:saveItem', a)
+  await invoke(h.page, 'library:saveItem', b)
+  const playlistId = `${P}-roll`
+  // A heading between the two: Next passes over it, as on the desk.
+  await invoke(h.page, 'library:savePlaylist', {
+    id: playlistId,
+    name: `${P} Roll`,
+    itemIds: [a.id, `${P}-roll-heading`, b.id],
+    separators: [{ id: `${P}-roll-heading`, name: 'Songs' }],
+    createdAt: now,
+    updatedAt: now
+  })
+  const held = (): Promise<boolean> =>
+    h.page.evaluate(
+      ([pid, ids]) => {
+        const st = (window as unknown as { __STORE__: { getState: () => { playlists: Array<{ id: string }>; items: Array<{ id: string }> } } }).__STORE__.getState()
+        return st.playlists.some((p) => p.id === pid) && ids.every((id) => st.items.some((i) => i.id === id))
+      },
+      [playlistId, [a.id, b.id]] as const
+    )
+  await expect.poll(held).toBe(true)
+  // Opened on the desk, as a click on the playlist does.
+  await h.page.evaluate(
+    (pid) => (window as unknown as { __STORE__: { getState: () => { setActivePlaylist: (id: string) => void } } }).__STORE__.getState().setActivePlaylist(pid),
+    playlistId
+  )
+
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: a.id, slideIndex: 1, slide: a.slides[1] })
+  await expect.poll(liveSlideId).toBe(`${P}-roll-a1`)
+  const next = await api('POST', '/output/next')
+  expect(next.status).toBe(200)
+  expect(next.body).toMatchObject({ itemId: b.id, slideIndex: 0 })
+  await expect.poll(liveSlideId).toBe(`${P}-roll-b0`)
+
+  const back = await api('POST', '/output/previous')
+  expect(back.status).toBe(200)
+  expect(back.body).toMatchObject({ itemId: a.id, slideIndex: 1 })
+  await expect.poll(liveSlideId).toBe(`${P}-roll-a1`)
+
+  // Nothing before the first item of the running order.
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: a.id, slideIndex: 0, slide: a.slides[0] })
+  await expect.poll(liveSlideId).toBe(`${P}-roll-a0`)
+  const first = await api('POST', '/output/previous')
+  expect(first.status).toBe(409)
+  expect(String(first.body.error)).toContain('first slide')
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'library:deletePlaylist', playlistId)
+})
+
 test('Next and Previous say why they cannot move instead of moving something else', async () => {
   const nothing = await api('POST', '/output/next')
   expect(nothing.status).toBe(409)
@@ -248,6 +315,24 @@ test('Next and Previous say why they cannot move instead of moving something els
   expect(message.status).toBe(409)
   expect(String(message.body.error)).toContain('only on slides')
   expect((await program()).content, 'the message was left alone').toMatchObject({ type: 'message', text: `${P} NOT A SLIDE` })
+  await invoke(h.page, 'program:clear')
+})
+
+test('Next and Previous step a reading verse by verse, into the next chapter, as the Bible screen’s keys do', async () => {
+  expect((await api('POST', '/output/scripture', { ref: 'John 3:35-36' })).status).toBe(200)
+  const next = await api('POST', '/output/next')
+  expect(next.status).toBe(200)
+  expect(next.body.ref).toBe('John 4:1')
+  expect((await program()).content).toMatchObject({ type: 'scripture', ref: 'John 4:1' })
+
+  const back = await api('POST', '/output/previous')
+  expect(back.status).toBe(200)
+  expect(back.body.ref).toBe('John 3:36')
+
+  expect((await api('POST', '/output/scripture', { ref: 'Revelation 22:21' })).status).toBe(200)
+  const end = await api('POST', '/output/next')
+  expect(end.status).toBe(409)
+  expect(String(end.body.error)).toContain('last verse')
   await invoke(h.page, 'program:clear')
 })
 

@@ -75,6 +75,11 @@ export const intakeAttachments = async (ctx: ServiceContext, scope: Conversation
       continue
     }
     const held: HeldAttachment = { id, name, path, kind }
+    /*
+     * Only the drawer shows it, as an <img src>, so a data URL and an asset://
+     * address serve equally well. A picture for a model comes from the media
+     * service's bytes, never from this string.
+     */
     let thumb: string | undefined
     if (kind === 'image' || kind === 'video' || kind === 'audio') {
       try {
@@ -88,7 +93,8 @@ export const intakeAttachments = async (ctx: ServiceContext, scope: Conversation
           held.width = asset.width
           held.height = asset.height
         }
-        if (kind === 'video') {
+        // A video's poster, and a large picture's thumbnail, are made after the import; this waits for them.
+        if (kind === 'video' || (kind === 'image' && !asset.thumb)) {
           const [preview] = await ctx.invoke('media:previews', [asset.id]).catch(() => [])
           if (preview?.duration) held.duration = preview.duration
           thumb = preview?.thumb ?? asset.thumb

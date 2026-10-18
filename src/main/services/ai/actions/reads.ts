@@ -10,7 +10,7 @@
  * can see, what it has open, the panels it holds — and are handed to it like
  * a window action (`RENDERER_SCOPES`).
  */
-import { PLANS, PLAN_IDS } from '@shared/entitlements'
+import { formatPlanPrice, monthlyFigure, sellablePlans, type Plan } from '@shared/entitlements'
 import { messageFields } from '@shared/messages'
 import type { Layer, ProgramContent, Slide } from '@shared/types'
 import { formatRef } from '../../bible/parser'
@@ -297,7 +297,17 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         program: name(st.program),
         preview: name(st.preview),
         overlay: s.switcher === 'app' ? { on: st.overlay, screenId: s.overlayOutputId } : undefined,
-        cameras: s.switcher === 'app' ? s.cameras.map((c) => ({ key: `cam:${c.id}`, name: c.name, device: c.device, state: st.engine.devices[c.device] ?? null })) : undefined,
+        // The stream window reports each camera under the name Settings shows it by: 'Name', or 'Name (2)' for the second of two.
+        cameras:
+          s.switcher === 'app'
+            ? s.cameras.map((c) => ({
+                key: `cam:${c.id}`,
+                name: c.name,
+                device: c.device,
+                ...(c.deviceIndex ? { deviceIndex: c.deviceIndex } : {}),
+                state: st.engine.devices[c.deviceIndex ? `${c.device} (${c.deviceIndex + 1})` : c.device] ?? null
+              }))
+            : undefined,
         auto: {
           mode: s.auto.mode,
           vision: s.auto.vision,
@@ -537,7 +547,10 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     }
     case 'account': {
       const s = await ctx.invoke('account:state')
-      return { signedIn: s.signedIn, email: s.email, plan: s.plan, active: s.active, usage: s.usage, plans: PLAN_IDS.filter((id) => PLANS[id].available).map((id) => ({ id, name: PLANS[id].name, price: PLANS[id].price, blurb: PLANS[id].blurb })) }
+      // What is on sale now: the live list once read, else the bundled one, priced as the pricing page prices it.
+      const price = (p: Plan, period: 'monthly' | 'yearly'): string => `${formatPlanPrice(monthlyFigure(p, period), p.cents.currency)} / month`
+      const plans = sellablePlans(s).map((p) => ({ id: p.id, name: p.name, price: price(p, 'monthly'), ...(p.cents.yearly !== null ? { yearly: `${price(p, 'yearly')}, billed yearly` } : {}), blurb: p.blurb }))
+      return { signedIn: s.signedIn, email: s.email, plan: s.plan, active: s.active, usage: s.usage, plans }
     }
     case 'ai': {
       const providers = await ctx.invoke('ai:providers')

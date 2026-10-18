@@ -153,14 +153,34 @@ const readToolCalls = (calls: WireToolCall[] | undefined): AiToolCall[] => {
 
 /* ------------------------------------------------------------ requests */
 
+/**
+ * OpenAI's reasoning models: o1, o3, o4-mini, gpt-5 and what came after, but
+ * not the -chat ones. They refuse `max_tokens` and any temperature of their
+ * own choosing with a 400, so picking one in Settings broke every AI feature.
+ */
+export const isReasoningModel = (model: string): boolean =>
+  /(?:^|[/:])(?:o\d|gpt-(?:[5-9]|\d{2,}))(?![\w.-]*-chat)/i.test(model)
+
+/**
+ * The least a reasoning model is given to answer in. Its thinking is spent
+ * from the same allowance, and a caller's 600 or 4,096 could go on thinking
+ * alone and come back empty. Only what is written is paid for.
+ */
+const REASONING_MAX_TOKENS = 16_000
+
 /** The chat-completions body for a request, shared with AutoSermon Cloud. */
 export const openaiBody = (req: AiCompletionRequest): Record<string, unknown> => {
   const body: Record<string, unknown> = {
     model: req.model,
     messages: toOpenAiMessages(req.messages)
   }
-  if (typeof req.temperature === 'number') body.temperature = req.temperature
-  if (req.maxTokens) body.max_tokens = req.maxTokens
+  // Only OpenAI's own: Groq and Cloud speak the older dialect, and a server at another address may not know the newer.
+  if (req.provider === 'openai' && isReasoningModel(req.model)) {
+    if (req.maxTokens) body.max_completion_tokens = Math.max(req.maxTokens, REASONING_MAX_TOKENS)
+  } else {
+    if (typeof req.temperature === 'number') body.temperature = req.temperature
+    if (req.maxTokens) body.max_tokens = req.maxTokens
+  }
   if (req.tools?.length) {
     body.tools = req.tools.map((tool) => ({
       type: 'function',

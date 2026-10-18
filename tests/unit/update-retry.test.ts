@@ -134,4 +134,16 @@ describe('a failed update download', () => {
     expect(last.message).toMatch(/Could not check for updates/)
     expect(last.version).toBeUndefined()
   })
+
+  it('Install with nothing on offer says so, and downloads nothing', async () => {
+    updater.listeners.get('update-not-available')!()
+    const download = vi.spyOn(updater, 'downloadUpdate')
+    emitted.length = 0
+    await handlers.get('app:installUpdate')!()
+
+    expect(download).not.toHaveBeenCalled()
+    expect(emitted).toEqual([])
+    expect(toasts).toEqual(['No update to install. Check for updates first.'])
+    download.mockRestore()
+  })
 })

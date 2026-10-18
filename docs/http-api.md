@@ -128,7 +128,8 @@ curl -H "Authorization: Bearer $TOKEN" http://10.0.0.154:9876/api/v1/library
 
 ### `POST /output/slide`
 
-Send a specific slide live.
+Send a specific slide live. `slideIndex` counts from 0, in the song's order
+when it has an arrangement.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -199,12 +200,27 @@ clearing it puts the same slide straight back up.
 
 ### `POST /output/next` · `POST /output/previous`
 
-Advance or retreat within the item that is currently live. Returns `409` at
-either end of the deck.
+Step the slide on screen to the next or previous one of its item, in the
+song's order when it has an arrangement. At either end of an item they roll
+into the next or previous item of the playlist open in the app: onto its first
+slide going forward, its last going back. During a reading they step verse by
+verse instead, into the next or previous chapter at either end of one.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" http://10.0.0.154:9876/api/v1/output/next
 ```
+
+```json
+{ "ok": true, "itemId": "it_…", "slideIndex": 3 }
+```
+
+`slideIndex` counts as in `POST /output/slide`, in the song's order.
+After a verse step the reply carries `ref` (`"John 3:17"`) instead of
+`itemId` and `slideIndex`. Returns `409` when there is nothing to step to:
+the first or last slide of the playlist (or of an item that is not in it), the
+first or last verse of the book, or something on screen that is neither a
+slide nor a verse. It also returns `409` when the app does not roll into the
+next item within 5 seconds; try again.
 
 ---
 

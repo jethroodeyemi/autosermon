@@ -8,7 +8,7 @@ import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER, normaliseChord, 
 import type { AutoSermonDocKind, MidiAction, MidiBinding, Slide } from '@shared/types'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
 import { checkPeer } from '@shared/sync-peers'
-import { INTERNAL_SETTINGS, SECRET_SETTINGS, SETTINGS_BY_ACTION, SETTINGS_GUIDE } from '../settings-guide'
+import { DEVICE_INDEXES, INTERNAL_SETTINGS, SECRET_SETTINGS, SETTINGS_BY_ACTION, SETTINGS_GUIDE } from '../settings-guide'
 import { kindForFile } from '../../../formats'
 import { saidWhere, saidWhich } from '../said'
 import { andList, defaultTheme, link, openItem, q, remember, saveItem } from '../helpers'
@@ -22,11 +22,25 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const valueAt = (root: unknown, path: string): unknown =>
   path.split('.').reduce<unknown>((at, key) => (isRecord(at) ? at[key] : undefined), root)
 
-const nest = (path: string, value: unknown): Record<string, unknown> =>
-  path
-    .split('.')
-    .reverse()
-    .reduce<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>
+/** Dotted keys nested into one patch. */
+const nestAll = (pairs: ReadonlyArray<readonly [string, unknown]>): Record<string, unknown> => {
+  const out: Record<string, unknown> = {}
+  for (const [path, value] of pairs) {
+    const keys = path.split('.')
+    let at = out
+    for (const key of keys.slice(0, -1)) at = (isRecord(at[key]) ? at[key] : (at[key] = {})) as Record<string, unknown>
+    at[keys[keys.length - 1]] = value
+  }
+  return out
+}
+
+const INDEX_KEYS = new Set(Object.values(DEVICE_INDEXES))
+
+/** A setting's value; a device index left out is the first device, 0. */
+const settingAt = (root: unknown, path: string): unknown => {
+  const value = valueAt(root, path)
+  return value === undefined && INDEX_KEYS.has(path) ? 0 : value
+}
 
 const SETTINGS_PAGES = ['account', 'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'inputs', 'network', 'features', 'midi', 'hotkeys', 'version'] as const
 
@@ -42,6 +56,17 @@ export const checkSetting = (env: ActionEnv, path: string, raw: unknown): unknow
   if (INTERNAL_SETTINGS.some((p) => p.test(path))) throw new ActionError(`${path} is kept by the app itself.`)
   const viaAction = Object.entries(SETTINGS_BY_ACTION).find(([key]) => path === key || path.startsWith(`${key}.`))
   if (viaAction) throw new ActionError(`${path} is set with ${viaAction[1]}, which checks what it names.`)
+  // Absent until a second device of the same name is chosen, so it has no current value to check against.
+  const named = Object.keys(DEVICE_INDEXES).find((key) => DEVICE_INDEXES[key] === path)
+  if (named) {
+    const device = valueAt(env.ctx.settings(), named)
+    if (typeof device !== 'string' || !device) throw new ActionError(`Choose ${named} first: ${path} says which of the devices with that name it is.`)
+    const index = typeof raw === 'string' && raw.trim() ? Number(raw) : raw
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > 63) {
+      throw new ActionError(`${path} takes a whole number: 0 for the first device called ${q(device)}, 1 for the second.`)
+    }
+    return index
+  }
   const current = valueAt(env.ctx.settings(), path)
   if (current === undefined) {
     const section = path.split('.').slice(0, -1).join('.')
@@ -80,8 +105,8 @@ export const checkSetting = (env: ActionEnv, path: string, raw: unknown): unknow
 
 const DOC_KINDS: AutoSermonDocKind[] = ['item', 'service', 'theme', 'template', 'schedule', 'layout']
 
-const exportedFile = (env: ActionEnv, res: { canceled: boolean; path: string | null }, what: string) => {
-  if (res.canceled || !res.path) return { summary: `The ${what} was cancelled` }
+const exportedFile = (env: ActionEnv, res: { canceled: boolean; path: string | null }, what: string, several = false) => {
+  if (res.canceled || !res.path) return { summary: `The ${what} ${several ? 'were' : 'was'} cancelled` }
   env.scope.files.add(res.path)
   return { summary: `Saved the ${what} to ${res.path}`, data: { path: res.path }, link: link('Show in folder', { kind: 'file', path: res.path }) }
 }
@@ -150,10 +175,16 @@ export const systemActions: ActionSpec[] = [
     async run(a, env) {
       const path = String(a.path).trim()
       const value = checkSetting(env, path, a.value)
-      const before = valueAt(env.ctx.settings(), path)
-      remember(env, 'settings', path, nest(path, before))
-      await env.ctx.invoke('settings:patch', nest(path, value) as never)
-      const after = valueAt(env.ctx.settings(), path)
+      const settings = env.ctx.settings()
+      const before = settingAt(settings, path)
+      const keys = [path]
+      // Another device is the first of its name: which of two identical ones the old one was does not carry over.
+      const index = DEVICE_INDEXES[path]
+      if (index && value !== before) keys.push(index)
+      const values: Record<string, unknown> = { [path]: value, ...(index ? { [index]: 0 } : {}) }
+      remember(env, 'settings', path, nestAll(keys.map((k) => [k, settingAt(settings, k)] as const)))
+      await env.ctx.invoke('settings:patch', nestAll(keys.map((k) => [k, values[k]] as const)) as never)
+      const after = settingAt(env.ctx.settings(), path)
       const page = SETTINGS_GUIDE[path]?.page ?? path.split('.')[0]
       return {
         summary: `Set ${path} to ${JSON.stringify(after)}`,
@@ -271,7 +302,7 @@ export const systemActions: ActionSpec[] = [
     risk: 'change',
     runs: 'main',
     ipc: ['doc:export'],
-    args: object({ kind: oneOf(DOC_KINDS, 'What to export.'), ids: list(str('Id.'), 'What to export (one, except templates).') }),
+    args: object({ kind: oneOf(DOC_KINDS, 'What to export.'), ids: list(str('Id.'), 'What to export (one, except templates and items; several items are saved one file each, into a folder).') }),
     async run(a, env) {
       const kind = a.kind as AutoSermonDocKind
       const resolved: string[] = []
@@ -283,7 +314,9 @@ export const systemActions: ActionSpec[] = [
         else if (kind === 'schedule') resolved.push((await R.schedule(env, ref)).id)
         else resolved.push((await R.layout(env, ref)).id)
       }
-      return exportedFile(env, await env.ctx.invoke('doc:export', kind, resolved), `${kind} export`)
+      // Several items go one file each into the folder the operator picks, and the path is that folder.
+      const several = kind === 'item' && resolved.length > 1
+      return exportedFile(env, await env.ctx.invoke('doc:export', kind, resolved), several ? `${resolved.length} items` : `${kind} export`, several)
     }
   },
   {
@@ -320,7 +353,9 @@ export const systemActions: ActionSpec[] = [
       await askWhereItGoes(env, 'import_files', a, files.map((f) => f.name))
       const target = a.itemId ? await R.item(env, a.itemId) : null
       const folder = a.folderId ? await R.folder(env, a.folderId) : null
-      const res = await env.ctx.invoke('doc:import', files.length ? files.map((f) => f.path) : undefined)
+      // Made in the folder asked for; with none, or into an item, filed by kind.
+      const into = folder && !target ? { folderId: folder.id } : undefined
+      const res = await env.ctx.invoke('doc:import', files.length ? files.map((f) => f.path) : undefined, into)
       if (!res.ok) throw new ActionError(res.error ?? 'Nothing could be imported.')
       if (target && res.created.items.length) {
         // Into an item that exists: its slides gain the imported ones, and the item the import made goes for good.
@@ -334,12 +369,6 @@ export const systemActions: ActionSpec[] = [
         return { summary: `Added ${slides.length} imported slide${slides.length === 1 ? '' : 's'} to ${q(saved.name)}`, data: { itemId: saved.id, added: slides.length, total: saved.slides.length }, link: openItem(saved.id, target.slides.length) }
       }
       for (const itemId of res.created.items) env.undo.remember({ kind: 'item', id: itemId, before: null })
-      if (a.folderId !== undefined) {
-        for (const itemId of res.created.items) {
-          const item = env.ctx.services.library?.getItem(itemId)
-          if (item && (item.folderId ?? null) !== (folder?.id ?? null)) await env.ctx.invoke('library:saveItem', { ...item, folderId: folder?.id ?? null, updatedAt: Date.now() })
-        }
-      }
       if (a.playlistId && res.created.items.length) {
         const pl = await R.playlist(env, a.playlistId)
         remember(env, 'playlist', pl.id, pl)
@@ -501,6 +530,8 @@ export const systemActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       const s = await env.ctx.invoke('server:start')
+      // A failed start is answered with the stopped status, not an error.
+      if (!s.running) throw new ActionError(`The local server did not start: ${s.startError ?? `could not listen on port ${s.port}.`} The operator has seen this on screen.`)
       return { summary: `Started the local server at ${s.url ?? `port ${s.port}`}`, data: { url: s.url, displayUrl: s.displayUrl, remoteUrl: s.remoteUrl, mediaUrl: s.mediaUrl }, link: link('Network', { kind: 'settings', page: 'network' }) }
     }
   },
@@ -986,6 +1017,18 @@ export const systemActions: ActionSpec[] = [
     args: object({ themeId: id('Theme') }),
     async prepare(a, env) {
       return { themeId: (await R.theme(env, a.themeId)).id }
+    }
+  },
+  {
+    name: 'open_template_editor',
+    domain: 'ui',
+    summary: 'Open a text import template in its editor (Settings › Text import templates).',
+    risk: 'read',
+    runs: 'renderer',
+    store: ['openTemplateEditor'],
+    args: object({ templateId: id('Text import template') }),
+    async prepare(a, env) {
+      return { templateId: (await R.template(env, a.templateId)).id }
     }
   },
   {

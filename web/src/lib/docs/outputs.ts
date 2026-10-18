@@ -510,10 +510,10 @@ export const OUTPUTS: DocGroup = {
           list: [
             'GET /status: whether the output is live or blacked out, what is on screen, the props and messages up, the timer and transcription.',
             'GET /library: playlists, items, media and props, with the ids the other calls take.',
-            'POST /output/slide with {"itemId": "…", "slideIndex": 0} shows a slide and runs its actions. Slides are numbered from 0.',
+            'POST /output/slide with {"itemId": "…", "slideIndex": 0} shows a slide and runs its actions. Slides are numbered from 0, in the song’s order.',
             'POST /output/scripture with {"ref": "John 3:16", "translation": "KJV"} shows a passage. The translation is optional.',
             'POST /output/message with {"text": "…"} shows a line of text.',
-            'POST /output/next and /output/previous step through the presentation on screen.',
+            'POST /output/next and /output/previous step the slide on screen in the song’s order, roll into the next or previous item of the playlist open in the app, or go verse by verse during a reading. At either end of the playlist, or the first or last verse of the book, they answer 409.',
             'POST /output/media with {"type": "image", "assetId": "…"} puts a background on the media layer. Use "video" for a video, or "solid", "gradient" or "none" with a value.',
             'POST /output/clear, /output/clear-slide and /output/clear-media clear every layer, the slide, or the background.',
             'POST /output/prop with {"id": "…", "on": true} puts a prop up or takes it down; with no on, it toggles. POST /output/clear-props takes every prop down.',

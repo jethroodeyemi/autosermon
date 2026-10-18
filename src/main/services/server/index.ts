@@ -19,15 +19,13 @@
  */
 import { createServer, type Server as HttpServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
-import { rm } from 'node:fs/promises'
-import { basename } from 'node:path'
 import { app } from 'electron'
 import type { ApiKey, ServerStatus } from '../../../shared/ipc'
 import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
 import { defaultLayouts } from '../../../shared/defaults'
 import { coerceOutputLayers } from '../../../shared/props'
-import { slidePosition } from '../../../shared/stage'
 import type { ServiceContext, ServiceModule } from '../../context'
+import { onMainEvent } from '../../ipc'
 import { log } from '../../log'
 import { mediaStore } from '../media'
 import {
@@ -35,15 +33,19 @@ import {
   createHttpApp,
   hostOf,
   isListedPeer,
-  orderedSlides,
   remoteSessionValid,
   safeEqual,
+  sweepUploadLeftovers,
   type Controls,
   type Sessions
 } from './http'
 import { lanAddresses } from './lan'
 import { SocketHub, isChannel, type Caller, type Channel } from './sockets'
+import { lookOf, themedForDisplay } from './display'
+import { StateFrames, type Stamp } from './frames'
+import { stepProgram, type StepResult } from './step'
 import { SyncManager } from './sync'
+import { registerUploads, type StagedUpload } from './uploads'
 import { appVersion } from '../../version'
 
 /** A scan probe has to fail fast: a whole /24 is swept in parallel batches. */
@@ -53,6 +55,13 @@ const PROBE_CONCURRENCY = 48
 const MAX_PROBE_HOSTS = 1024
 /** How often open sync connections are reconciled with the settings. */
 const SYNC_REFRESH_MS = 15_000
+/**
+ * How often the browser display is checked against the library's themes and
+ * looks while someone is connected: an edit to one publishes nothing, and the
+ * page would keep the old look until the next slide. Nothing is sent when
+ * nothing changed.
+ */
+const DISPLAY_REFRESH_MS = 2_000
 
 /* ------------------------------------------------------------------ state */
 
@@ -61,14 +70,18 @@ let httpServer: HttpServer | null = null
 let hub: SocketHub | null = null
 let sync: SyncManager | null = null
 let syncTicker: NodeJS.Timeout | null = null
+let displayTicker: NodeJS.Timeout | null = null
 let unsubscribeSettings: (() => void) | null = null
+let unsubscribeLibrary: (() => void) | null = null
 /** The sync settings the open connections were built from. */
 let syncShape = ''
 /** The API switch as the last status told the pages; the API address in the status depends on it. */
 let apiShown: boolean | null = null
-/** The last body put on each state channel, so a republish of the same state is not sent again. */
-const lastSent = new Map<string, string>()
+/** The last frame put on each state channel, so a republish of the same state is not sent again. */
+const frames = new StateFrames()
 let listeningPort = 0
+/** What the operator was told when the last start failed; cleared by the next try or a stop. */
+let startError: string | undefined
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
 
@@ -114,6 +127,7 @@ const status = (): ServerStatus => {
   const apiEnabled = ctxRef?.settings().network.api.enabled === true
   return {
     running: httpServer !== null,
+    ...(httpServer === null && startError ? { startError } : {}),
     port: port(),
     url,
     displayUrl: url ? `${url}/display` : null,
@@ -180,34 +194,49 @@ const viaRenderer = async (key: ApiKey, ...args: unknown[]): Promise<void> => {
   if (done !== true) throw new Error('AutoSermon is still starting. Try again in a moment.')
 }
 
-const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }> => {
+/** How long the operator window has to make a rollover before the press is reported as failed. */
+const DESK_STEP_MS = 5_000
+
+/**
+ * Has the operator window roll from the end of an item into the one beside it
+ * in its open playlist, as its own Next and Previous do there (the renderer
+ * sets window.__remoteRoll). A window that is not open, or has no such hook
+ * yet, simply rolls nowhere.
+ */
+const rollOnDesk = async (itemId: Id, delta: 1 | -1): Promise<'done' | 'timeout'> => {
+  const win = ctxRef?.mainWindow()
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return 'done'
+  // As in viaRenderer: U+2028/U+2029 would end a line of the script.
+  const literal = JSON.stringify([itemId, delta]).replace(/[\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16))
+  const call = win.webContents
+    .executeJavaScript(
+      `(function(a){var f=window.__remoteRoll;if(typeof f!=='function')return false;` +
+        `return Promise.resolve(f(a[0],a[1])).then(function(){return true},function(){return false})})(${literal})`
+    )
+    .then(
+      () => 'done' as const,
+      () => 'done' as const
+    )
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), DESK_STEP_MS)
+  })
+  try {
+    return await Promise.race([call, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Next and Previous for the phone remote and the API; see step.ts. */
+const step = (delta: number): Promise<StepResult> => {
   const ctx = ctxOrThrow()
-  const program = ctx.services.program
-  if (!program) return { ok: false, error: 'AutoSermon is still starting. Try again in a moment.' }
-
-  const content = programState()?.content
-  if (!content) return { ok: false, error: 'No slide is showing.' }
-  if (content.type !== 'slide') return { ok: false, error: 'Next and Previous work only on slides.' }
-
-  const item = ctx.services.library?.getItem(content.itemId)
-  if (!item) return { ok: false, error: 'That presentation is no longer in the library.' }
-
-  /*
-   * The slide that is up is found by its own id in the playback order, not by
-   * its index: the desk numbers slides by the item's list and the phone by the
-   * arrangement, so with a song order set the index alone stepped to the wrong
-   * slide (or to the same one).
-   */
-  const slides = orderedSlides(item)
-  const here = slidePosition(item, content)
-  if (here < 0) return { ok: false, error: 'That slide is no longer in the presentation.' }
-  const index = here + delta
-  if (index < 0) return { ok: false, error: 'Already on the first slide.' }
-  if (index >= slides.length) return { ok: false, error: 'Already on the last slide.' }
-
-  // Next and Previous from the API and the phone remote send the slide live, actions and all.
-  program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index] }, { actions: true })
-  return { ok: true, itemId: content.itemId, slideIndex: index }
+  return stepProgram(delta < 0 ? -1 : 1, {
+    program: ctx.services.program ? { state: programState, show: (content, opts) => ctx.services.program?.show(content, opts) } : null,
+    item: (id) => ctx.services.library?.getItem(id),
+    chapter: async (translation, book, chapter) => ctx.invoke('bible:chapter', translation, book, chapter),
+    rollOnDesk
+  })
 }
 
 const timerOrThrow = (): NonNullable<ServiceContext['services']['timer']> => {
@@ -319,6 +348,15 @@ const controls: Controls = {
     program.clearMedia()
   },
 
+  mediaTransport: async (command) => {
+    await ctxOrThrow().invoke('program:mediaTransport', command)
+  },
+
+  mediaLength: (assetId) => {
+    const duration = ctxRef?.services.media?.get(assetId)?.duration
+    return typeof duration === 'number' && duration > 0 ? duration : undefined
+  },
+
   clearSlide: async () => {
     const program = ctxOrThrow().services.program
     if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
@@ -377,11 +415,19 @@ const controls: Controls = {
 
 /* ------------------------------------------------------- display + media */
 
-const layoutFor = (id: Id | null, target: 'scripture' | 'notes'): DisplayLayout | undefined => {
-  const fromLibrary = id ? ctxRef?.services.library?.getLayout(id) : undefined
-  if (fromLibrary) return fromLibrary
+/**
+ * The look to paint a content family with, most specific first, as the
+ * screens choose it (ProgramView's layoutFor): the screen's own, then the
+ * program-wide one. An id that no longer resolves falls through to the next.
+ */
+const layoutFor = (ids: Array<Id | null | undefined>, target: 'scripture' | 'notes'): DisplayLayout | undefined => {
   const builtIn = defaultLayouts()
-  return builtIn.find((layout) => layout.id === id) ?? builtIn.find((layout) => layout.target === target)
+  for (const id of ids) {
+    if (!id) continue
+    const found = ctxRef?.services.library?.getLayout(id) ?? builtIn.find((layout) => layout.id === id)
+    if (found) return found
+  }
+  return builtIn.find((layout) => layout.target === target)
 }
 
 /**
@@ -401,16 +447,27 @@ const mirroredOutput = (): Output | null => {
   return outputs.find((o) => o.id === wanted) ?? outputs.find((o) => o.enabled) ?? outputs[0] ?? null
 }
 
-/** The verse-number / translation-name flags the browser display honours. */
-const displayConfig = (): Record<string, unknown> => {
+/**
+ * How the browser display paints what is up: as the screen it mirrors does,
+ * in that screen's theme and looks (display.ts), with that screen's layers,
+ * colour, blackout and timer.
+ */
+const displayConfig = (state: ProgramState | null = programState()): Record<string, unknown> => {
   const settings = ctxRef?.settings()
   const mirror = mirroredOutput()
   const scripture = layoutFor(
-    mirror?.scriptureLayoutId ?? settings?.display.scriptureLayoutId ?? null,
+    [mirror?.scriptureLayoutId, state?.scriptureLayoutId, settings?.display.scriptureLayoutId],
     'scripture'
   )
-  const notes = layoutFor(mirror?.notesLayoutId ?? settings?.display.notesLayoutId ?? null, 'notes')
+  const notes = layoutFor([mirror?.notesLayoutId, state?.notesLayoutId, settings?.display.notesLayoutId], 'notes')
+  const theme = mirror?.themeId ? ctxRef?.services.library?.getTheme(mirror.themeId) : undefined
   return {
+    // The slide up in the screen's theme (with slideFor, which slide it is); absent when it has none.
+    ...themedForDisplay(state?.content, theme),
+    // The looks verses and notes are drawn in: their regions, styles and background.
+    scriptureLook: lookOf(scripture),
+    notesLook: lookOf(notes),
+    // The looks again as flags, for a page left open from a version that read only these.
     showTranslationName: scripture?.showTranslationName !== false,
     showVerseNumber: scripture?.showVerseNumber !== false,
     verseNumberStyle: scripture?.verseNumberStyle ?? 'superscript',
@@ -452,32 +509,19 @@ const displayConfig = (): Record<string, unknown> => {
   }
 }
 
-/**
- * Files arrive already staged inside the media root by the upload route, so
- * they are handed to the library and the staging copy is dropped once the
- * store has taken its own content-addressed copy.
- */
-const registerMedia = async (files: string[]): Promise<number> => {
-  const store = mediaStore()
-  if (!store) return 0
-  const imported = await store.importPaths(files)
-  await store.flush()
-  for (const file of files) {
-    // The store names its copy by content hash; anything else is our staging
-    // file and would otherwise sit in the media folder unreferenced forever.
-    if (imported.some((asset) => asset.file === basename(file))) continue
-    await rm(file, { force: true }).catch(() => undefined)
-  }
-  if (imported.length > 0) ctxRef?.emit({ type: 'library:changed' })
-  return imported.length
-}
+/** Files arrive already staged inside the media root and hashed by the upload route; see uploads.ts. */
+const registerMedia = (files: StagedUpload[]): Promise<number> =>
+  registerUploads(mediaStore(), files, (event) => ctxRef?.emit(event))
 
 /* ------------------------------------------------------------- websocket */
 
 const deviceId = (): string => ctxRef?.settings().account.deviceId ?? 'unknown'
 
 const snapshotFor = (channel: Channel): unknown => {
-  if (channel === 'program') return { state: programState(), display: displayConfig() }
+  if (channel === 'program') {
+    const state = programState()
+    return { state, display: displayConfig(state) }
+  }
   if (channel === 'timer') return { state: timerState() }
   const session = ctxRef?.services.transcription?.currentSession() ?? null
   return session
@@ -531,29 +575,28 @@ const broadcast = (channel: string, payload: unknown): void => {
   // Program/timer/recorder publish on every state change; while the server is
   // off this has to be a silent no-op, never a throw.
   if (!active || !isChannel(channel)) return
-  const data =
-    channel === 'program' ? { state: payload, display: displayConfig() } : { state: payload }
-  /*
-   * A state that is the same as the one last sent is not news.
-   *
-   * The services publish on more than a change (a setting being saved is
-   * enough), and every frame is stamped as a write made now. To a desk
-   * following this one such a frame is the newest write there is, so a desk
-   * just switched to Peer, with nothing up, put its empty screens over the
-   * slide the other desk had been showing. The transcript is a stream of
-   * lines, not a state, and a repeated line is a repeated line.
-   */
-  if (channel === 'program' || channel === 'timer') {
-    // The display carries the moment it was read, which differs on every call.
-    const body = JSON.stringify(data, (key, value) => (key === 'serverNow' ? undefined : value))
-    if (lastSent.get(channel) === body) return
-    lastSent.set(channel, body)
-  }
-  const stamp = sync ? sync.stamp(channel) : { origin: deviceId(), at: Date.now() }
+  const display = channel === 'program' ? displayConfig((payload ?? null) as ProgramState | null) : undefined
+  const data = display ? { state: payload, display } : { state: payload }
+  const fresh = (): Stamp => (sync ? sync.stamp(channel) : { origin: deviceId(), at: Date.now() })
+  // Program and timer frames that are not news are not sent (frames.ts); the transcript is a
+  // stream of lines, not a state, and a repeated line is a repeated line.
+  const stamp = channel === 'program' || channel === 'timer' ? frames.stampFor(channel, payload, display, fresh) : fresh()
+  if (!stamp) return
   try {
     active.broadcast(channel, data, stamp.origin, stamp.at)
   } catch (err) {
     log.warn(`server: broadcast on "${channel}" failed`, err)
+  }
+}
+
+/** The program as it is, again: broadcast sends it only when the display's look of it changed. */
+const refreshDisplay = (): void => {
+  if (!hub) return
+  try {
+    const state = programState()
+    if (state) broadcast('program', state)
+  } catch (err) {
+    log.warn('server: display refresh failed', err)
   }
 }
 
@@ -581,9 +624,10 @@ const startServer = async (): Promise<ServerStatus> => {
   if (starting) return starting
 
   starting = (async (): Promise<ServerStatus> => {
+    startError = undefined
     remoteSessions.clear()
     mediaSessions.clear()
-    lastSent.clear()
+    frames.clear()
 
     const nextHub = new SocketHub({
       origin: deviceId,
@@ -648,6 +692,7 @@ const startServer = async (): Promise<ServerStatus> => {
             ? `Port ${wanted} is not allowed. Choose a port above 1024 in Settings → Network.`
             : 'Could not start the local server.'
       ctx.toast('error', message)
+      startError = message
       log.error(`server: listen on ${wanted} failed: ${describe(err)}`)
       publishStatus()
       throw new Error(message)
@@ -683,6 +728,13 @@ const startServer = async (): Promise<ServerStatus> => {
       }
     }, SYNC_REFRESH_MS)
     syncTicker.unref?.()
+    displayTicker = setInterval(() => {
+      if ((hub?.clientCount() ?? 0) > 0) refreshDisplay()
+    }, DISPLAY_REFRESH_MS)
+    displayTicker.unref?.()
+    void sweepUploadLeftovers(ctx.paths.media).then((n) => {
+      if (n > 0) log.info(`server: removed ${n} unfinished upload${n === 1 ? '' : 's'} from the media folder`)
+    })
 
     const current = status()
     log.info(`server: listening on ${current.url ?? `port ${listeningPort}`}`)
@@ -718,6 +770,8 @@ const stopServer = async (): Promise<ServerStatus> => {
   const server = httpServer
   const active = hub
   const manager = sync
+  // Stopping on purpose answers a failed start: it is no longer news.
+  startError = undefined
   if (!server) {
     publishStatus()
     return status()
@@ -729,6 +783,8 @@ const stopServer = async (): Promise<ServerStatus> => {
     sync = null
     if (syncTicker) clearInterval(syncTicker)
     syncTicker = null
+    if (displayTicker) clearInterval(displayTicker)
+    displayTicker = null
     try {
       manager?.stop()
     } catch (err) {
@@ -871,6 +927,7 @@ const mod: ServiceModule = {
         // The toast has already gone out; hand the caller the real state back
         // so a failed start does not leave the UI showing a spinner.
         log.error(`server: start failed: ${describe(err)}`)
+        if (!httpServer && !startError) startError = 'Could not start the local server.'
         return status()
       }
     })
@@ -921,8 +978,19 @@ const mod: ServiceModule = {
       publishStatus()
     })
 
+    /*
+     * A theme or look edited while a browser display is open reaches it at
+     * once rather than at the next tick. An event that names nothing may be
+     * any of them.
+     */
+    unsubscribeLibrary = onMainEvent((event) => {
+      if (event.type !== 'library:changed' || (hub?.clientCount() ?? 0) === 0) return
+      const named = event.collections ?? []
+      if (named.length === 0 || named.includes('themes') || named.includes('layouts')) refreshDisplay()
+    })
+
     apiShown = ctx.settings().network.api.enabled === true
-    ctx.services.server = { status, broadcast }
+    ctx.services.server = { status, broadcast, refreshDisplay }
   },
 
   async ready(): Promise<void> {
@@ -952,6 +1020,8 @@ const mod: ServiceModule = {
   async dispose(): Promise<void> {
     unsubscribeSettings?.()
     unsubscribeSettings = null
+    unsubscribeLibrary?.()
+    unsubscribeLibrary = null
     try {
       await stopServer()
     } catch (err) {

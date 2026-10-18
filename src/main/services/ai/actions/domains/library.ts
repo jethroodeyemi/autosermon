@@ -6,6 +6,7 @@
 import { makeId, textSlide } from '@shared/defaults'
 import { themeNewSlides } from '@shared/theming'
 import { nextPosition, placesAfterDrop } from '@shared/playlist-tree'
+import { entryAt } from '@shared/running-order'
 import type { ItemKind, Playlist, ServiceItem, TextTemplate } from '@shared/types'
 import { buildSlide } from '../build'
 import { andList, clone, defaultTheme, fieldChanges, gist, link, openItem, paragraphs, q, remember, saveItem } from '../helpers'
@@ -202,7 +203,9 @@ export const libraryActions: ActionSpec[] = [
       remember(env, 'item', copy.id, null)
       if (a.playlistId) {
         const pl = await R.playlist(env, a.playlistId)
-        const at = pl.itemIds.indexOf(source.id)
+        // After the copy the operator is on, for an item the running order holds twice.
+        const open = env.open?.playlistId === pl.id && env.open.itemId === source.id ? env.open.at : null
+        const at = entryAt(pl, source.id, open)
         const itemIds = pl.itemIds.slice()
         itemIds.splice(at < 0 ? itemIds.length : at + 1, 0, copy.id)
         await savePlaylist(env, { ...pl, itemIds }, pl)

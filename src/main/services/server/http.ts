@@ -15,14 +15,15 @@
  *  - Nothing here returns a filesystem path, a settings blob or a secret.
  */
 import { createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual, type Hash } from 'node:crypto'
 import express, { type Express, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
 import type { ServiceContext } from '../../context'
 import type { LibrarySnapshot } from '../../../shared/ipc'
 import type {
   Id,
+  MediaTransport,
   Message,
   ProgramContent,
   ProgramState,
@@ -37,6 +38,8 @@ import { browsableMedia } from '../../../shared/media'
 import { quickSearchMode } from '../../../shared/bible-search'
 import { LAN_LICENSED_PER_REQUEST, VerseBudget } from '../bible/licensed'
 import type { SocketHub } from './sockets'
+import type { StepResult } from './step'
+import type { StagedUpload } from './uploads'
 import {
   displayPage,
   errorPage,
@@ -61,6 +64,8 @@ const API_BURST = 40
 const PIN_TRIES_PER_SEC = 1 / 12
 const PIN_TRIES_BURST = 5
 const SNAPSHOT_TTL_MS = 750
+/** Uploads that land within this long of each other are announced in one toast. */
+const RECEIVED_TOAST_MS = 1000
 
 const MEDIA_EXT: Record<string, 'image' | 'video' | 'audio'> = {
   '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image',
@@ -88,6 +93,10 @@ export interface Controls {
   showMedia: (media: unknown) => Promise<void>
   clearMedia: () => Promise<void>
   clearSlide: () => Promise<void>
+  /** The media controls on the media layer's video: how a sync follower pauses and seeks with the other desk. */
+  mediaTransport: (command: MediaTransport) => Promise<void>
+  /** How long a video in this desk's media runs, in seconds, when that is known. */
+  mediaLength: (assetId: Id) => number | undefined
   /** The props layer: one by id from the library (false when there is no such prop), or all of it. */
   showProp: (id: Id) => Promise<boolean>
   hideProp: (id: Id) => Promise<void>
@@ -108,7 +117,8 @@ export interface Controls {
   /** The stage message, as another desk has it; null takes it down. */
   setStageMessage: (text: string | null) => Promise<void>
   blackout: (on: boolean) => Promise<void>
-  step: (delta: number) => Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }>
+  /** Next and Previous as the desk does them: slides, into the open playlist, and verses (step.ts). */
+  step: (delta: number) => Promise<StepResult>
   timerStart: (seconds?: number) => Promise<void>
   timerPause: () => Promise<void>
   timerReset: (seconds?: number) => Promise<void>
@@ -135,8 +145,8 @@ export interface HttpDeps {
   mediaSessions: Sessions
   /** Verse-number / translation-name flags the display page honours. */
   displayConfig: () => Record<string, unknown>
-  /** Hand freshly uploaded files to the media library. */
-  registerMedia: (files: string[]) => Promise<number>
+  /** Hand freshly uploaded files, staged in the media folder and hashed, to the media library. */
+  registerMedia: (files: StagedUpload[]) => Promise<number>
   /** A large video's playback copy (relative to the media folder), which the browser plays as the screens do; absent or null, the file. */
   playbackFile?: (asset: import('../../../shared/types').MediaAsset) => string | null
   log: (message: string) => void
@@ -360,6 +370,8 @@ interface UploadedFile {
   mime: string
   tempPath: string
   size: number
+  /** SHA-256 of the bytes written, in hex, so the library need not read them again. */
+  sha256: string
 }
 
 interface MultipartResult {
@@ -408,18 +420,21 @@ const parseMultipart = async (
 
   let sink: NodeJS.WritableStream | null = null
   let current: UploadedFile | null = null
+  let hasher: Hash | null = null
   let fieldName = ''
   let fieldValue: Buffer[] = []
 
   const finishPart = async (): Promise<void> => {
     if (current && sink) {
       await endAsync(sink)
+      current.sha256 = hasher?.digest('hex') ?? ''
       result.files.push(current)
     } else if (fieldName) {
       result.fields[fieldName] = Buffer.concat(fieldValue).toString('utf8').slice(0, 4096)
     }
     sink = null
     current = null
+    hasher = null
     fieldName = ''
     fieldValue = []
   }
@@ -481,8 +496,9 @@ const parseMultipart = async (
             }
             const clean = sanitizeName(filename)
             const tempPath = path.join(opts.dir, `.upload-${randomUUID()}.part`)
-            current = { field: name, filename: clean, mime, tempPath, size: 0 }
+            current = { field: name, filename: clean, mime, tempPath, size: 0, sha256: '' }
             sink = createWriteStream(tempPath)
+            hasher = createHash('sha256')
           } else {
             fieldName = name || 'field'
           }
@@ -497,6 +513,7 @@ const parseMultipart = async (
               buf = buf.subarray(buf.length - keep)
               if (current && sink) {
                 current.size += slab.length
+                hasher?.update(slab)
                 await writeAsync(sink, slab)
               } else if (fieldValue.length < 64) {
                 fieldValue.push(slab)
@@ -507,6 +524,7 @@ const parseMultipart = async (
           const slab = buf.subarray(0, idx)
           if (current && sink) {
             current.size += slab.length
+            hasher?.update(slab)
             await writeAsync(sink, slab)
           } else {
             fieldValue.push(slab)
@@ -551,6 +569,24 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       deps.log(`library snapshot failed: ${String(err)}`)
       return null
     }
+  }
+
+  /*
+   * The upload page sends each file as a request of its own, all at once, so
+   * twelve photos from one phone were twelve toasts. Files that land close
+   * together are counted and announced once.
+   */
+  let received = 0
+  let receivedTimer: NodeJS.Timeout | null = null
+  const announceReceived = (count: number): void => {
+    received += count
+    if (receivedTimer) clearTimeout(receivedTimer)
+    receivedTimer = setTimeout(() => {
+      ctx.toast('success', `Received ${received} file${received === 1 ? '' : 's'} over the network.`)
+      received = 0
+      receivedTimer = null
+    }, RECEIVED_TOAST_MS)
+    receivedTimer.unref?.()
   }
 
   const allowedOrigins = (): Set<string> => {
@@ -844,7 +880,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       }
       if (parsed.files.length === 0) return fail(res, 400, 'no file in the request')
 
-      const accepted: string[] = []
+      const accepted: StagedUpload[] = []
       const rejected: string[] = []
       for (const file of parsed.files) {
         const ext = path.extname(file.filename).toLowerCase()
@@ -854,7 +890,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
           continue
         }
         try {
-          accepted.push(await moveUnique(ctx.paths.media, file.tempPath, file.filename))
+          accepted.push({ path: await moveUnique(ctx.paths.media, file.tempPath, file.filename), sha256: file.sha256 })
         } catch (err) {
           deps.log(`upload rename failed: ${String(err)}`)
           rejected.push(file.filename)
@@ -864,13 +900,18 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       if (accepted.length === 0) {
         return fail(res, 415, rejected.length ? 'unsupported file type' : 'nothing accepted')
       }
-      const added = await deps.registerMedia(accepted)
+      let added: number
+      try {
+        added = await deps.registerMedia(accepted)
+      } finally {
+        releaseStaged(accepted.map((file) => file.path))
+      }
       cached = null
-      ctx.toast('success', `Received ${accepted.length} file${accepted.length === 1 ? '' : 's'} over the network.`)
+      announceReceived(accepted.length)
       json(res, 200, {
         ok: true,
         added,
-        files: accepted.map((p) => path.basename(p)),
+        files: accepted.map((file) => path.basename(file.path)),
         rejected
       })
     })
@@ -880,9 +921,11 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.get(
     '/asset/:id',
     guard(async (req, res) => {
-      const snap = await snapshot()
-      if (!snap) return fail(res, 503, 'library not ready')
-      const asset = snap.media.find((m) => m.id === req.params.id)
+      // One file by id, from the store itself: a library snapshot sorts every asset to find it.
+      const media = ctx.services.media
+      if (!media) return fail(res, 503, 'library not ready')
+      const id = req.params.id
+      const asset = typeof id === 'string' ? media.get(id) : undefined
       if (!asset) return fail(res, 404, 'not found')
       const root = path.resolve(ctx.paths.media)
       // A large video's playback copy, as the app's own screens play: a phone or a browser decodes it as easily.
@@ -1282,7 +1325,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     guard(async (_req, res) => {
       const result = await controls.step(delta)
       if (!result.ok) return fail(res, 409, result.error ?? 'Cannot move from the current output.')
-      json(res, 200, { ok: true, itemId: result.itemId, slideIndex: result.slideIndex })
+      json(res, 200, { ok: true, itemId: result.itemId, slideIndex: result.slideIndex, ref: result.ref })
     })
 
   api.post('/output/next', step(1))
@@ -1464,11 +1507,55 @@ export const createHttpApp = (deps: HttpDeps): Express => {
 
 /* --------------------------------------------------------------- misc */
 
+/**
+ * Names given to uploads that are not yet in the library. The library may take
+ * a staged file by rename, freeing its name on disk while that upload is still
+ * tidying up; held here, the name cannot go to another phone's file in that
+ * moment and be deleted as the first one's leftover.
+ */
+const staged = new Set<string>()
+
+/** Lets the names `moveUnique` gave out go, once the library has taken those files. */
+export const releaseStaged = (paths: string[]): void => {
+  for (const file of paths) staged.delete(file)
+}
+
+/** An upload still arriving writes to its file all the time; one left this long was cut off. */
+const LEFTOVER_UPLOAD_MS = 15 * 60_000
+
+/**
+ * Removes what uploads cut off by a crash or a closed app left in `dir`: the
+ * half-written `.upload-*.part` files, which nothing else would ever read or
+ * delete. A file still being written to is left alone. Says how many went.
+ */
+export const sweepUploadLeftovers = async (dir: string, now = Date.now()): Promise<number> => {
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return 0
+  }
+  let removed = 0
+  for (const name of names) {
+    if (!/^\.upload-[0-9a-f-]+\.part$/i.test(name)) continue
+    const file = path.join(dir, name)
+    try {
+      if (now - (await stat(file)).mtimeMs < LEFTOVER_UPLOAD_MS) continue
+      await rm(file, { force: true })
+      removed++
+    } catch {
+      // Gone already, or still held open: the next start tries again.
+    }
+  }
+  return removed
+}
+
 const uniquePath = async (dir: string, filename: string): Promise<string> => {
   const ext = path.extname(filename)
   const stem = path.basename(filename, ext)
   for (let n = 0; n < 500; n++) {
     const candidate = path.join(dir, n === 0 ? filename : `${stem} (${n})${ext}`)
+    if (staged.has(candidate)) continue
     try {
       await stat(candidate)
     } catch {
@@ -1487,12 +1574,14 @@ let moving: Promise<unknown> = Promise.resolve()
  *
  * Two phones sending the same photo name at once each found the name free and
  * the second rename replaced the first. Choosing the name and renaming into it
- * are one step here, so the second finds the first already there.
+ * are one step here, so the second finds the first already there. The name is
+ * held until `releaseStaged`.
  */
 export const moveUnique = (dir: string, from: string, filename: string): Promise<string> => {
   const run = moving.then(async () => {
     const target = await uniquePath(dir, filename)
     await rename(from, target)
+    staged.add(target)
     return target
   })
   moving = run.catch(() => undefined)

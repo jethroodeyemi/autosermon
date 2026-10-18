@@ -11,12 +11,14 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { WebSocket } from 'ws'
+import { WebSocket } from 'ws'
 import type { Controls } from '../../src/main/services/server/http'
 import { SocketHub, type Channel } from '../../src/main/services/server/sockets'
 import { SyncManager, type SyncMode } from '../../src/main/services/server/sync'
 import { peerWsUrl } from '../../src/shared/sync-peers'
-import type { ProgramContent, ProgramState, TimerState } from '../../src/shared/types'
+import type { MediaTransport, ProgramContent, ProgramState, TimerState } from '../../src/shared/types'
+
+const clipKey = (media: ProgramState['media']): string => (media ? `${media.type}|${media.assetId ?? ''}|${media.value}` : '')
 
 const idle = (): ProgramState =>
   ({ live: true, blackout: false, content: null, media: null, props: [], messages: [] }) as unknown as ProgramState
@@ -70,7 +72,9 @@ class Desk {
   constructor(
     readonly id: string,
     mode: SyncMode,
-    heartbeatMs = 10_000
+    heartbeatMs = 10_000,
+    /** How far this desk's clock is out with the real one, in ms. */
+    readonly skewMs = 0
   ) {
     this.mode = mode
     this.hub = this.newHub()
@@ -81,28 +85,38 @@ class Desk {
       deviceId: () => this.id,
       controls: this.controls,
       log: () => undefined,
-      heartbeatMs
+      heartbeatMs,
+      now: this.now
     })
   }
+
+  /** This desk's clock. */
+  readonly now = (): number => Date.now() + this.skewMs
 
   private newHub(): SocketHub {
     return new SocketHub({
       origin: () => this.id,
       snapshot: (channel: Channel) =>
-        channel === 'program' ? { state: this.program } : channel === 'timer' ? { state: this.timer } : {},
+        channel === 'program' ? this.programFrame() : channel === 'timer' ? { state: this.timer } : {},
       hello: () => ({ app: 'AutoSermon' }),
       allowOrigin: () => true,
       allowTranscript: () => true,
       allowSyncClients: () => this.mode === 'master' || this.mode === 'peer',
-      log: () => undefined
+      log: () => undefined,
+      now: this.now
     })
+  }
+
+  /** The program frame as server/index.ts builds it: the state, and the display with this desk's clock. */
+  private programFrame(): unknown {
+    return { state: this.program, display: { serverNow: this.now() } }
   }
 
   /** What server/index.ts does for every state change: stamp it and put it on the hub. */
   broadcast(channel: 'program' | 'timer'): void {
     const stamp = this.sync.stamp(channel)
     this.sent.push({ ch: channel, origin: stamp.origin })
-    this.hub.broadcast(channel, { state: channel === 'program' ? this.program : this.timer }, stamp.origin, stamp.at)
+    this.hub.broadcast(channel, channel === 'program' ? this.programFrame() : { state: this.timer }, stamp.origin, stamp.at)
   }
 
   private change(label: string, edit: () => void): void {
@@ -120,9 +134,20 @@ class Desk {
       this.change('show', () => (this.program.content = content))
     },
     clearSlide: async () => this.change('clearSlide', () => (this.program.content = null)),
+    // As program.ts does: a different picture or video goes up from its start, on this desk's clock.
     showMedia: async (media: unknown) =>
-      this.change('showMedia', () => (this.program.media = media as ProgramState['media'])),
+      this.change('showMedia', () => {
+        const next = media as ProgramState['media']
+        if (clipKey(next) !== clipKey(this.program.media)) {
+          this.program.mediaAt = next ? this.now() : undefined
+          delete this.program.mediaPausedAt
+        }
+        this.program.media = next
+      }),
     clearMedia: async () => this.change('clearMedia', () => (this.program.media = null)),
+    mediaTransport: async (command: MediaTransport) =>
+      this.change(`media:${command.action}`, () => this.transport(command)),
+    mediaLength: () => this.videoLength,
     setProps: async (props: unknown) => this.change('setProps', () => (this.program.props = props as never)),
     setMessages: async (messages: unknown) =>
       this.change('setMessages', () => (this.program.messages = messages as never)),
@@ -157,6 +182,52 @@ class Desk {
     this.program.content = message(text)
     this.program = { ...this.program }
     this.broadcast('program')
+  }
+
+  /** How long the video runs, as this desk's media library knows it. */
+  videoLength: number | undefined = 120
+
+  /** The media controls, the way program.ts moves the video: by when it went up, or where it stands paused. */
+  private transport(command: MediaTransport): void {
+    const p = this.program
+    const now = this.now()
+    const length = this.videoLength
+    const elapsed = Math.max(0, (now - (p.mediaAt ?? now)) / 1000)
+    const at = typeof p.mediaPausedAt === 'number' ? p.mediaPausedAt : length ? elapsed % length : elapsed
+    const clamp = (s: number): number => Math.max(0, length ? Math.min(s, length - 0.05) : s)
+    if (command.action === 'pause' && typeof p.mediaPausedAt !== 'number') p.mediaPausedAt = at
+    if (command.action === 'play' && typeof p.mediaPausedAt === 'number') {
+      p.mediaAt = now - p.mediaPausedAt * 1000
+      delete p.mediaPausedAt
+    }
+    if (command.action === 'seek') {
+      if (typeof p.mediaPausedAt === 'number') p.mediaPausedAt = clamp(command.seconds)
+      else p.mediaAt = now - clamp(command.seconds) * 1000
+    }
+  }
+
+  /** The operator at this desk puts a looping video up. */
+  playVideo(id = 'clip-1'): void {
+    this.program.media = { type: 'video', assetId: id, value: `asset://${id}`, loop: true } as ProgramState['media']
+    this.program.mediaAt = this.now()
+    delete this.program.mediaPausedAt
+    this.program = { ...this.program }
+    this.broadcast('program')
+  }
+
+  /** The operator uses the media controls here. */
+  moveVideo(command: MediaTransport): void {
+    this.transport(command)
+    this.program = { ...this.program }
+    this.broadcast('program')
+  }
+
+  /** Where the video here has got to, in seconds into the clip, and whether it is paused. */
+  videoPlace(): { seconds: number; paused: boolean } {
+    const p = this.program
+    if (typeof p.mediaPausedAt === 'number') return { seconds: p.mediaPausedAt, paused: true }
+    const elapsed = (this.now() - (p.mediaAt ?? this.now())) / 1000
+    return { seconds: this.videoLength ? elapsed % this.videoLength : elapsed, paused: false }
   }
 
   /** The text of the message on screen, or null. */
@@ -205,8 +276,8 @@ class Desk {
 }
 
 const desks: Desk[] = []
-const make = async (id: string, mode: SyncMode, heartbeatMs?: number): Promise<Desk> => {
-  const desk = new Desk(id, mode, heartbeatMs)
+const make = async (id: string, mode: SyncMode, heartbeatMs?: number, skewMs?: number): Promise<Desk> => {
+  const desk = new Desk(id, mode, heartbeatMs, skewMs)
   await desk.listen()
   desks.push(desk)
   return desk
@@ -218,9 +289,9 @@ const make = async (id: string, mode: SyncMode, heartbeatMs?: number): Promise<D
  * with the moment it is sent, so a change made while it is in flight is
  * overtaken by it; the tests begin after it, with a quiet pair.
  */
-const pair = async (): Promise<[Desk, Desk]> => {
+const pair = async (skewB = 0): Promise<[Desk, Desk]> => {
   const a = await make('desk-a', 'peer')
-  const b = await make('desk-b', 'peer')
+  const b = await make('desk-b', 'peer', undefined, skewB)
   a.follow(b)
   b.follow(a)
   await until(() => linked(a, b) && linked(b, a), 6000, 'both links')
@@ -305,6 +376,24 @@ describe('a change that comes from the other desk', () => {
     await until(() => a.text() === 'NEWER', 6000, 'a newer change to be taken')
   })
 
+  it('is answered by a change made here, however far apart the two clocks are', async () => {
+    // B's clock runs five seconds ahead of A's, as a computer with no time server often does.
+    const [a, b] = await pair(5000)
+
+    b.say('FROM B')
+    await until(() => a.text() === 'FROM B', 6000, 'A to show B’s change')
+    await settle(300)
+
+    // Well inside those five seconds, the operator at A changes the slide.
+    a.say('FROM A')
+    await until(() => b.text() === 'FROM A', 4000, 'B to take the change made at A after its own')
+
+    // And B answers it.
+    b.say('B AGAIN')
+    await until(() => a.text() === 'B AGAIN', 4000, 'A to take B’s answer')
+    expect(b.text()).toBe('B AGAIN')
+  })
+
   it('does not stop the next one when applying fails', async () => {
     const unhandled: unknown[] = []
     const watch = (reason: unknown): void => void unhandled.push(reason)
@@ -385,6 +474,100 @@ describe('the timer', () => {
     leader.timer = clock({ running: false, remaining: 540 })
     leader.broadcast('timer')
     await until(() => !follower.timer.running && follower.timer.remaining === 540, 6000, 'the pause to arrive')
+  })
+})
+
+describe('the video on the media layer', () => {
+  const apart = (a: Desk, b: Desk): number => Math.abs(a.videoPlace().seconds - b.videoPlace().seconds)
+
+  it('is paused, sought and played again with the desk it follows', async () => {
+    const leader = await make('desk-a', 'master')
+    const follower = await make('desk-b', 'slave')
+    follower.follow(leader)
+    await until(() => linked(follower, leader), 6000, 'the link')
+
+    leader.playVideo()
+    await until(() => follower.program.media?.type === 'video', 6000, 'the video to go up')
+
+    leader.moveVideo({ action: 'seek', seconds: 40 })
+    await until(() => apart(follower, leader) < 0.3, 6000, 'the seek to arrive')
+
+    leader.moveVideo({ action: 'pause' })
+    await until(() => follower.videoPlace().paused, 6000, 'the pause to arrive')
+    await settle(100)
+    expect(apart(follower, leader), 'a paused video holds the same frame').toBeLessThanOrEqual(0.05)
+
+    leader.moveVideo({ action: 'seek', seconds: 12.5 })
+    await until(() => follower.videoPlace().seconds === 12.5, 6000, 'a seek while paused to arrive')
+    expect(follower.videoPlace().paused).toBe(true)
+
+    leader.moveVideo({ action: 'play' })
+    await until(() => !follower.videoPlace().paused, 6000, 'play to arrive')
+    expect(apart(follower, leader)).toBeLessThan(0.5)
+  })
+
+  it('is lined up on a desk that joins after it went up, whatever the two clocks say', async () => {
+    const leader = await make('desk-a', 'master')
+    // The follower's clock is a minute and a half ahead of the leader's.
+    const follower = await make('desk-b', 'slave', undefined, 90_000)
+    leader.playVideo()
+    leader.moveVideo({ action: 'seek', seconds: 30 })
+    await settle(200)
+
+    follower.follow(leader)
+    await until(() => follower.calls.includes('media:seek'), 6000, 'the follower to find the place')
+    expect(follower.program.media?.type).toBe('video')
+    expect(apart(follower, leader)).toBeLessThan(0.5)
+    expect(follower.videoPlace().seconds).toBeGreaterThan(29)
+  })
+
+  it('is not sought back and forth by two desks that follow each other', async () => {
+    // B's clock is four seconds behind A's.
+    const [a, b] = await pair(-4000)
+    a.playVideo()
+    await until(() => b.program.media?.type === 'video', 6000, 'B to put the video up')
+    a.moveVideo({ action: 'seek', seconds: 50 })
+    await until(() => b.calls.includes('media:seek'), 6000, 'B to follow the seek')
+    await settle(200)
+
+    const moved = (): number => [...a.calls, ...b.calls].filter((c) => c.startsWith('media:')).length
+    const before = moved()
+    // Each desk changes the slide in turn, and every frame carries the video as it plays.
+    for (const word of ['ONE', 'TWO', 'THREE']) {
+      a.say(word)
+      await until(() => b.text() === word, 4000, `B to show ${word}`)
+      b.say(`${word} BACK`)
+      await until(() => a.text() === `${word} BACK`, 4000, `A to show ${word} BACK`)
+    }
+    await settle(200)
+    expect(moved(), 'the two videos agree, so neither may be moved again').toBe(before)
+    expect(apart(a, b)).toBeLessThan(0.5)
+  })
+})
+
+describe('a page that subscribes late', () => {
+  it('is given the program with this computer’s clock as it is now, and the change’s own stamp', async () => {
+    const desk = await make('desk-a', 'master')
+    desk.say('UP')
+    const said = Date.now()
+    await settle(1200)
+
+    const socket = new WebSocket(`ws://127.0.0.1:${desk.port}/ws`)
+    try {
+      const frame = await new Promise<{ at: number; data: { display: { serverNow: number } } }>((resolve, reject) => {
+        socket.on('open', () => socket.send(JSON.stringify({ sub: ['program'] })))
+        socket.on('message', (raw) => {
+          const message = JSON.parse(raw.toString())
+          if (message.ch === 'program') resolve(message)
+        })
+        socket.on('error', reject)
+      })
+      // A TV that comes back from a wi-fi drop sets its clock by this; a stale one put its tickers out of step.
+      expect(Math.abs(Date.now() - frame.data.display.serverNow)).toBeLessThan(500)
+      expect(frame.at, 'sync goes by when the change was made').toBeLessThanOrEqual(said)
+    } finally {
+      socket.close()
+    }
   })
 })
 

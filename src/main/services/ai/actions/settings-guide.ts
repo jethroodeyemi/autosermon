@@ -82,7 +82,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 24, max: 600 }),
   'display.autoClearSeconds': g('display', 'Seconds before something the app put up by itself clears (0: never).', { min: 0, max: 3600 }),
   'display.outputOnLaunch': g('display', 'Turn the output on when AutoSermon opens, when a switched-on screen is on another monitor or is a placeholder.'),
-  'display.videoPlayback': g('display', 'Largest video the screens play: auto (1080p copies of larger videos), 720 (720p copies, for a slower computer) or original (every file as it is).', { values: ['auto', '720', 'original'] }),
+  'display.videoPlayback': g('display', 'Largest video the screens play: auto (1080p copies of larger videos), 720 (720p copies, for a slower computer) or original (every file as it is). Huge pictures also show from a lighter copy, except with original.', { values: ['auto', '720', 'original'] }),
 
   /* Songs */
   'songs.hotkeysEnabled': g('songs', 'Section hotkeys (V, C, B…) jump to song sections.'),
@@ -140,13 +140,13 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'stream.resolution': g('stream', 'Picture size when this computer sends.', { values: ['720p', '1080p'] }),
   'stream.fps': g('stream', 'Frames a second when this computer sends: 30 or 60.', { min: 30, max: 60 }),
   'stream.videoKbps': g('stream', 'Video bitrate in kbit/s when this computer sends.', { min: 500, max: 20000 }),
-  'stream.audioDevice': g('stream', 'The sound input sent with the stream, by its system name (read scope "devices"); "" for none.'),
+  'stream.audioDevice': g('stream', 'The sound input sent with the stream, by its system name (read scope "devices"); "" for none. For the second of two with that name, also set stream.audioDeviceIndex to 1.'),
   'stream.overlayOutputId': g('stream', 'The screen (an output id) whose lyrics, scripture and props go over the cameras; null for none.'),
   'stream.transition.style': g('stream', 'This computer’s transition: cut or mix.', { values: ['cut', 'mix'] }),
   'stream.transition.durationMs': g('stream', 'How long a mix takes, ms.', { min: 100, max: 5000 }),
   'stream.atem.address': g('stream', 'The ATEM’s IP address.'),
-  'stream.atem.multiviewDevice': g('stream', 'The capture device showing the ATEM’s multiview, by system name.'),
-  'stream.atem.programDevice': g('stream', 'The capture device carrying the ATEM’s program, for sending it from this computer.'),
+  'stream.atem.multiviewDevice': g('stream', 'The capture device showing the ATEM’s multiview, by system name. For the second of two with that name, also set stream.atem.multiviewDeviceIndex to 1.'),
+  'stream.atem.programDevice': g('stream', 'The capture device carrying the ATEM’s program, for sending it from this computer. For the second of two with that name, also set stream.atem.programDeviceIndex to 1.'),
   'stream.auto.vision': g('stream', 'How automatic switching sees: offline (on this computer) or online (an AI model).', { values: ['offline', 'online'] }),
   'stream.auto.lead': g('stream', 'The lead camera, by source key (read scope "stream"); null for none.'),
   'stream.auto.media': g('stream', 'The media feed (the slides), by source key; null for none.'),
@@ -166,6 +166,18 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'ui.theme': g('account', 'The app’s colours: dark or light.', { values: ['dark', 'light'] }),
   'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels.', { min: 80, max: 600 }),
   'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] })
+}
+
+/**
+ * Settings that name a device by its system name, each with the sibling that
+ * says which of the devices with that name it is: 0 (stored as absent) for the
+ * first, 1 for the second of two identical ones. The sibling is not in the
+ * defaults, so it has no guide line of its own.
+ */
+export const DEVICE_INDEXES: Record<string, string> = {
+  'stream.audioDevice': 'stream.audioDeviceIndex',
+  'stream.atem.multiviewDevice': 'stream.atem.multiviewDeviceIndex',
+  'stream.atem.programDevice': 'stream.atem.programDeviceIndex'
 }
 
 /** Keys set by an action of their own, which checks what they name. */

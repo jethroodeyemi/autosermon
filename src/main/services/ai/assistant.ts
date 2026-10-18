@@ -202,6 +202,8 @@ interface Conversation {
   asked: boolean
   /** This request is the operator's answer to such a question: their words decide, whatever they are. */
   answering: boolean
+  /** The entry of the open item in the open playlist, as the window last said (ActionEnv.open). */
+  open?: ActionEnv['open']
   updatedAt: number
 }
 
@@ -218,7 +220,17 @@ export const trimHistory = (messages: AiMessage[]): AiMessage[] => {
     out = out.slice(next)
   }
   while (out.length && (out[0].role === 'tool' || out[0].role === 'assistant')) out = out.slice(1)
-  return out
+  if (out === messages) return out
+  /*
+   * A model that thinks checks that everything before its thinking is as it
+   * was when it thought, and a request cut short at the front is not, so the
+   * replies left keep their words and calls without it.
+   */
+  return out.map((m) => {
+    if (!m.verbatim) return m
+    const { verbatim: _sent, ...kept } = m
+    return kept
+  })
 }
 
 /**
@@ -267,9 +279,21 @@ const SETTINGS_PAGE_LABEL: Record<SecretFound['page'], string> = { ai: 'AI provi
  * the model sent; a question that does not ask for the screens ("make a
  * theme", "what's on now?") still puts any change to them to the operator.
  * "Show me" and "show us" ask to be told, not for the screens.
+ *
+ * The verb has to be a whole word that starts the request or one of its
+ * clauses ("…, then stop", "can you show…"). Found anywhere, it was found in
+ * "a slide that shows our name", "a prop for the projector", "make a
+ * playlist" and "a layout with a countdown", and every change to the screens
+ * the model made while building them went up without a card. "Put it on the
+ * playlist" is building too.
  */
-export const askedForScreens = (question: string): boolean =>
-  /\b(?:show(?! me\b| us\b)|put\b.*\b(?:up|on)\b|display|project|go live|send\b.*\b(?:out|live|screens?)\b|clear|black ?out|blank|take\b.*\b(?:down|off)\b|hide|bring\b.*\bback\b|start|stop|pause|resume|reset|switch|play|next slide|previous slide|go back|turn (?:on|off)|countdown|count down|run\b|jump|go to|skip|move (?:it |the service )?on|hand\b.*\bback)/i.test(question)
+const CLAUSE_START = String.raw`(?:^|[.!?;:,\n]\s*|\b(?:and|then|also|now|so)\s+)`
+const POLITE = String.raw`(?:(?:please|now|just|also|quickly|ok(?:ay)?|right|so|then|can you|could you|would you|will you|go ahead and|let['’]?s|i (?:want|need) you to|i['’]?d like you to)[\s,]+)*`
+const NOT_SCREENS = String.raw`(?!(?:\s+[\w'’-]+){0,3}?\s+(?:playlists?|running orders?|library|folders?|schedules?|items?|slides?|themes?|layouts?)\b)`
+const SCREEN_VERB = String.raw`(?:show(?!\s+(?:me|us)\b)|put\b(?:\s+(?:up|on)|[^.!?;]*?\b(?:up|on\b${NOT_SCREENS}))|display|project|go live|send\b[^.!?;]*?\b(?:out|live|screens?)|clear|black ?out|blank|take\b[^.!?;]*?\b(?:down|off)|hide|bring\b[^.!?;]*?\bback|start|stop|pause|resume|reset|restart|switch|play|next (?:slide|verse)|previous (?:slide|verse)|go back|turn (?:on|off)|count ?down|run|jump|go to|skip|move (?:it |the service )?on|hand\b[^.!?;]*?\bback|cut|fade)\b`
+const ASKS_FOR_SCREENS = new RegExp(CLAUSE_START + POLITE + SCREEN_VERB, 'i')
+
+export const askedForScreens = (question: string): boolean => ASKS_FOR_SCREENS.test(question)
 
 /* -------------------------------------------------------------- factory */
 
@@ -288,7 +312,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     undo,
     scope: conv.scope,
     deps: { proofread: deps.proofread },
-    ...(conv.answering ? {} : { said: conv.said.join('\n') })
+    ...(conv.answering ? {} : { said: conv.said.join('\n') }),
+    ...(conv.open ? { open: conv.open } : {})
   })
 
   /** A question an action puts to the operator, remembered so their next words count as the answer. */
@@ -440,8 +465,14 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     }
   }
 
-  const systemPrompt = (context: string): string =>
-    [
+  /**
+   * The instructions, the scopes and the action index: the same on every
+   * round of every request, so a provider that caches a prompt's opening
+   * (Anthropic) is told how much of it this is. The app's facts follow it.
+   */
+  let rules: string | null = null
+  const instructions = (): string =>
+    (rules ??= [
       'You are the AutoSermon Assistant, built into AutoSermon — the church presentation app open in front of the operator. You can do anything they could do through the app’s screens, end to end, by calling tools. They may be running a live service: be quick and exact, and never surprise them on the screens.',
       '',
       'Stay on AutoSermon. You help with this app and with running a service in it: slides, songs, scripture, screens, props, messages, timers, schedules, recording, streaming, settings and the account. Anything else — general knowledge, maths, coding, homework, writing that is not for a slide or the service, opinions, small talk — decline in one short sentence ("I can only help with AutoSermon.") and offer one thing you can do in the app instead. Do not answer it first, not even a little. Working something out for a job in the app (a countdown’s length, a schedule’s times, the words of a slide they asked for) is part of the app.',
@@ -482,8 +513,13 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       catalogIndex(),
       '',
       'The app now (JSON; window is what the operator has open):',
-      context
-    ].join('\n')
+      ''
+    ].join('\n'))
+
+  const systemMessage = (context: string): AiMessage => {
+    const head = instructions()
+    return { role: 'system', content: `${head}${context}`, stablePrefix: head.length }
+  }
 
   /* ------------------------------------------------------- one action */
 
@@ -665,13 +701,18 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
         temperature: 0.2,
         maxTokens: MAX_TOKENS,
         tools: META_TOOLS,
-        messages: [{ role: 'system', content: systemPrompt(conv.context) }, ...compact(conv.messages)],
+        messages: [systemMessage(conv.context), ...compact(conv.messages)],
         signalId: `assistant:${conversationId}`
       })
       if (conv.turn.stopped) return drain(conv, 'Stopped.')
 
       const calls = uniqueCalls(conv, res.toolCalls)
-      conv.messages.push({ role: 'assistant', content: res.text, ...(calls.length ? { toolCalls: calls } : {}) })
+      conv.messages.push({
+        role: 'assistant',
+        content: res.text,
+        ...(calls.length ? { toolCalls: calls } : {}),
+        ...(res.verbatim ? { verbatim: res.verbatim } : {})
+      })
       conv.updatedAt = Date.now()
 
       if (!calls.length) return drain(conv, res.text || conv.turn.lastText || 'Done.')
@@ -683,6 +724,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       const ui: AssistantUiCall[] = []
       const held: Held[] = []
       for (const call of calls) {
+        // Stop means the rest of this round too: a live show_slide behind a save must not still go up.
+        if (conv.turn.stopped) break
         const outcome = await handleCall(conv, call)
         if (outcome.kind === 'result') conv.messages.push(toolMessage(call, outcome.value))
         else if (outcome.kind === 'ui') {
@@ -690,6 +733,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
           ui.push({ id: call.id, name: outcome.pending.name, args: outcome.args })
         } else held.push(outcome.held)
       }
+      if (conv.turn.stopped) return stopped(conv)
 
       if (ui.length) {
         conv.deferred = held
@@ -705,7 +749,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       conv.messages = trimHistory(conv.messages)
       return reply
     } catch (error) {
-      if (isCancelled(error) || conv.turn.stopped) return drain(conv, 'Stopped.')
+      if (isCancelled(error) || conv.turn.stopped) return stopped(conv)
       const message = errorMessage(error)
       ctx.toast('error', `Assistant: ${message}`)
       // Close every call still open so the next request starts from history a provider accepts.
@@ -715,6 +759,12 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     } finally {
       emit(conversationId, '', true)
     }
+  }
+
+  /** Stopped mid-round: the calls it did not get to are answered as not done, and nothing more runs. */
+  const stopped = (conv: Conversation): AssistantReply => {
+    settleOpen(conv, 'Stopped by the operator.')
+    return drain(conv, 'Stopped.')
   }
 
   /** Gives every call still waiting an answer, so the history stays one a provider accepts. */
@@ -781,7 +831,14 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
 
     const ctxRecord = asRecord(context) ?? {}
     const attachedIds = asArray(ctxRecord.attachments).map((a) => asString(a)).filter(Boolean)
-    const { attachments: _drop, ...windowState } = ctxRecord
+    // The open entry is for the actions; the model has the open item and playlist by name.
+    const { attachments: _drop, openEntry, ...windowState } = ctxRecord
+    const openItemId = asString(asRecord(windowState.activeItem)?.id)
+    const openPlaylistId = asString(asRecord(windowState.openPlaylist)?.id)
+    conv.open =
+      openItemId && openPlaylistId && typeof openEntry === 'number' && openEntry >= 0
+        ? { itemId: openItemId, playlistId: openPlaylistId, at: openEntry }
+        : undefined
     conv.context = await describeContext(windowState, conv.scope)
 
     let content = kept.text
@@ -840,7 +897,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       )
     }
     conv.messages = trimHistory(conv.messages)
-    if (conv.turn.stopped) return guarded(conversationId, conv, async () => drain(conv, 'Stopped.'))
+    if (conv.turn.stopped) return guarded(conversationId, conv, async () => stopped(conv))
     if (conv.deferred.length) {
       const held = conv.deferred
       conv.deferred = []
@@ -859,6 +916,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     conv.turn = { ...newTurn(), key: conv.turn.key }
     const ui: AssistantUiCall[] = []
     for (const h of held) {
+      // A Stop pressed while the first of them runs keeps the rest from running; stopped() answers them.
+      if (conv.turn.stopped) break
       if (accepted !== true) {
         conv.turn.log.push({ action: h.spec.name, summary: `Cancelled: ${h.summary}`, ok: false, risk: h.spec.risk })
         conv.messages.push(toolMessage(h.call, { ok: false, cancelled: true, error: 'The operator cancelled this. Do not do it again unless they ask.' }))
@@ -871,6 +930,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       }
       conv.messages.push(toolMessage(h.call, await execute(conv, h.spec, h.args)))
     }
+    if (conv.turn.stopped) return guarded(conversationId, conv, async () => stopped(conv))
     if (ui.length) return guarded(conversationId, conv, async () => drain(conv, '', ui))
     return guarded(conversationId, conv, () => run(conversationId, conv))
   }
