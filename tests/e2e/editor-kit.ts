@@ -221,7 +221,9 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
       const slideRoot = wrap.parentElement as HTMLElement
       const unit = parseFloat(getComputedStyle(slideRoot).width) / 1920
       const w = getComputedStyle(wrap)
-      const first = wrap.firstElementChild as HTMLElement | null
+      // Past the box an entrance or a fade runs on (always there on the screens), to what the layer draws.
+      const outer = wrap.firstElementChild as HTMLElement | null
+      const first = (outer?.hasAttribute('data-layer-motion') ? outer.firstElementChild : outer) as HTMLElement | null
       const box: Record<string, string> = {}
       if (first) {
         const c = getComputedStyle(first) as unknown as Record<string, string>
@@ -410,15 +412,18 @@ export function probeSlide(page: Page, scope: string): Promise<SlideProbe | null
         }) ?? null
     }
     if (!root) return null
-    const cs = getComputedStyle(root)
-    const overlay = Array.from(root.children).find(
+    // On the screens the background is a box of its own, the last of them this slide's (the one before it is going).
+    const boxes = Array.from(root.children).filter((c) => c.hasAttribute('data-slide-backdrop'))
+    const bgEl = (boxes[boxes.length - 1] as HTMLElement | undefined) ?? root
+    const cs = getComputedStyle(bgEl)
+    const overlay = Array.from(bgEl.children).find(
       (c) =>
         !c.hasAttribute('data-slide-layer') &&
         !c.hasAttribute('data-media') &&
         /^rgba\(0, 0, 0, [\d.]+\)$/.test(getComputedStyle(c).backgroundColor)
     )
     const alpha = overlay ? Number(/rgba\(0, 0, 0, ([\d.]+)\)/.exec(getComputedStyle(overlay).backgroundColor)![1]) : null
-    const mediaEl = Array.from(root.children).find((c) => c.getAttribute('data-media') === 'background') as HTMLElement | undefined
+    const mediaEl = Array.from(bgEl.children).find((c) => c.getAttribute('data-media') === 'background') as HTMLElement | undefined
     const front = mediaEl
       ? mediaEl instanceof HTMLImageElement || mediaEl instanceof HTMLVideoElement
         ? mediaEl

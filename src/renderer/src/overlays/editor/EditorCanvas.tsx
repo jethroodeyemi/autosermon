@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Layer, Rect, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
-import { SlideView } from '@/components/slide/SlideView'
+import { ClockedSlideView } from './clock'
 import { SilentMedia } from '@/components/slide/MediaFrame'
 import { VideoInputs } from '@/components/slide/LiveInput'
 import { useStore } from '@/store'
@@ -148,12 +148,11 @@ export interface EditorCanvasProps {
   safeArea: boolean
   rulers: boolean
   hand: boolean
-  timerSeconds: number
-  timerLabel?: string
-  timerActive: boolean
   resolveAsset: (id: string) => string | undefined
   /** Bumped by the Animations popover to replay the entrance preview. */
   playToken: number
+  /** False where the screens play no slide transition (a theme, a prop, a message theme): the preview plays none either. */
+  transitions?: boolean
   onSelect: (ids: string[]) => void
   onEditLayer: (id: string | null) => void
   onEditText: (id: string, text: string) => void
@@ -174,11 +173,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   safeArea,
   rulers,
   hand,
-  timerSeconds,
-  timerLabel,
-  timerActive,
   resolveAsset,
   playToken,
+  transitions = true,
   onSelect,
   onEditLayer,
   onEditText,
@@ -599,8 +596,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const selBounds = boundsOf(selected)
   const single = selected.length === 1 ? selected[0] : null
 
-  const transClass =
-    slide?.transition.kind === 'fade'
+  const transClass = !transitions
+    ? undefined
+    : slide?.transition.kind === 'fade'
       ? s.transFade
       : slide?.transition.kind === 'slide'
         ? s.transSlide
@@ -700,14 +698,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {previewSlide && (
                   <SilentMedia.Provider value>
                   <VideoInputs.Provider value={liveInputs}>
-                  <SlideView transparency
+                  {/* The countdown is read by this slide alone, so a running timer redraws it and not the canvas around it. */}
+                  <ClockedSlideView transparency
                     // A layer the screens hide by its Visibility still has to be seen here to be edited.
                     allLayers
                     slide={previewSlide}
                     width={docW}
-                    timerSeconds={timerSeconds}
-                    timerLabel={timerLabel}
-                    timerActive={timerActive}
                     resolveAsset={resolveAsset}
                     selectedLayerId={single?.id ?? null}
                     onSelectLayer={

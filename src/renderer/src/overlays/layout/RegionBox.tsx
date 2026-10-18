@@ -58,24 +58,66 @@ const FitText: React.FC<{
   align: string
   /** In ems of the fitted size, so it is set here rather than on the box around it. */
   letterSpacing?: React.CSSProperties['letterSpacing']
+  /** Everything else the words are drawn with (the region's style, the stage's scale): a change to it fits them again. */
+  fitKey: string
   children: React.ReactNode
-}> = ({ base, align, letterSpacing, children }) => {
+}> = ({ base, align, letterSpacing, fitKey, children }) => {
   const outer = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(base)
+  /** The size of the box the last fit was made in, so the observer's first report of that same size is not taken for a change. */
+  const fittedAt = useRef<{ w: number; h: number } | null>(null)
+  /** What the last fit was made for: the inputs and the words, with their markup (a verse number raised or inline is the same text). */
+  const fittedFor = useRef<string | null>(null)
 
-  useLayoutEffect(() => {
+  const fit = (): void => {
     const el = outer.current
     const inner = el?.firstElementChild as HTMLElement | null
-    if (!el || !inner) return
-    const measure = (): void => {
-      if (!el.clientWidth || !el.clientHeight) return
-      setSize(fitFontSize(el, inner, base))
-    }
-    measure()
-    const ro = new ResizeObserver(measure)
+    if (!el || !inner || !el.clientWidth || !el.clientHeight) return
+    setSize(fitFontSize(el, inner, base))
+    const box = el.getBoundingClientRect()
+    fittedAt.current = { w: box.width, h: box.height }
+  }
+  const latestFit = useRef(fit)
+  latestFit.current = fit
+
+  /*
+   * Fitted again only when something it is drawn with changes. It used to fit
+   * after every render, and set up its size watcher afresh each time: a drag
+   * of one region drew the editor on every frame, which fitted every region
+   * twice a frame, and the stage editor, drawn each second by the timer,
+   * fitted all of its boxes each second too.
+   */
+  useLayoutEffect(() => {
+    const inner = outer.current?.firstElementChild
+    if (!inner) return
+    const want = `${base}|${align}|${String(letterSpacing ?? '')}|${fitKey}|${inner.innerHTML}`
+    if (want === fittedFor.current) return
+    fittedFor.current = want
+    fit()
+  })
+
+  // The box changing size (a region resized, the stage or the window), watched for as long as it is here.
+  useLayoutEffect(() => {
+    const el = outer.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.contentRect
+      const at = fittedAt.current
+      if (box && at && Math.abs(box.width - at.w) < 0.5 && Math.abs(box.height - at.h) < 0.5) return
+      latestFit.current()
+    })
     ro.observe(el)
     return () => ro.disconnect()
-  })
+  }, [])
+
+  // And when a font arrives: the first fit in a face not loaded yet was measured in the fallback.
+  useEffect(() => {
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined
+    if (!fonts?.addEventListener) return
+    const refit = (): void => latestFit.current()
+    fonts.addEventListener('loadingdone', refit)
+    return () => fonts.removeEventListener('loadingdone', refit)
+  }, [])
 
   return (
     <div ref={outer} className={s.regionFit} style={{ alignItems: align }}>
@@ -363,7 +405,12 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
     >
       {selected && <span className={s.regionTint} />}
       <div className={s.regionInner} style={content}>
-        <FitText base={base} align={vAlign} letterSpacing={st.letterSpacing ? `${st.letterSpacing}em` : undefined}>
+        <FitText
+          base={base}
+          align={vAlign}
+          letterSpacing={st.letterSpacing ? `${st.letterSpacing}em` : undefined}
+          fitKey={`${scale}|${JSON.stringify(st)}`}
+        >
           {children}
         </FitText>
       </div>

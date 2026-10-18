@@ -259,6 +259,33 @@ test.describe('every plan', () => {
     const gone = await invoke<{ canceled: boolean }>(FREE.page, 'doc:exportSlideImages', `${P}-nobody`)
     expect(gone.canceled).toBe(true)
   })
+
+  test('a background of several megabytes is in the picture, as a phone photo is', async () => {
+    test.setTimeout(120_000)
+    // The red picture with 3 MB after its end, which nothing reads: past the 2 MB a page URL may be, once embedded.
+    const file = join(SCRATCH, '115x-big.png')
+    writeFileSync(file, Buffer.concat([PNG, Buffer.alloc(3_000_000, 7)]))
+    const [big] = await invoke<MediaAsset[]>(FREE.page, 'media:import', [file])
+    await FREE.store('refreshLibrary')
+    const name = `${P} Big ${Date.now()}`
+    await FREE.putItem(`${P}-big`, name, [
+      slideOf(`${P}-b0`, [shapeLayer(`${P}-b0x`, 'rectangle', { x: 0, y: 0, w: 10, h: 10 })], {
+        type: 'image',
+        value: '',
+        assetId: big.id,
+        fit: 'cover',
+        dim: 0
+      })
+    ])
+    await FREE.closeEditor()
+    const res = await invoke<{ canceled: boolean; path: string | null }>(FREE.page, 'doc:exportSlideImages', `${P}-big`)
+    expect(res.canceled).toBe(false)
+    const [png] = readdirSync(res.path!).filter((f) => f.endsWith('.png'))
+    const got = await pixels(FREE, join(res.path!, png), [[960, 540], [1900, 1060]])
+    for (const p of got.px) closeTo(p, [127, 0, 0], 4)
+    // Drawn with its picture the first time, so nothing says it was left out.
+    await expect(FREE.page.locator('[role="status"]').filter({ hasText: 'exported without' })).toHaveCount(0)
+  })
 })
 
 /* ------------------------------------------------------------- the Pro plan */

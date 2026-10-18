@@ -404,7 +404,8 @@ for (const c of DIALOGS) {
     })
     await expect(dialog).toHaveCount(0)
     await h.page.keyboard.press('ArrowRight')
-    await expect.poll(wall, 'the control key did not move the deck either').toBe(`${ITEM}:1`)
+    // The item was just opened with nothing up, so Next puts its selected (first) slide up, as in ProPresenter.
+    await expect.poll(wall, 'the control key did not move the deck either').toBe(`${ITEM}:0`)
   })
 }
 
@@ -905,18 +906,15 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     await expect(unsaved(scope)).toBeVisible()
   })
 
-  test('linking the words across slides is not kept, and is not unsaved work', async () => {
+  test('linking the words across slides is not offered in a theme, which has one slide and cannot keep it', async () => {
     const scope = await openThemeDoc()
     await main(scope, SAMPLE).click()
-    const linked = scope.getByLabel('Linked text (shared across slides)')
-    await expect(linked).toBeVisible()
-    await expect(linked).not.toBeChecked()
-    await linked.click({ force: true })
-    await h.page.waitForTimeout(400)
-    await expect(linked, 'a theme took a link it cannot save').not.toBeChecked()
-    await expect(unsaved(scope), 'a change that did not take was counted as unsaved work').toHaveCount(0)
+    // The Text inspector is up for the words, without the box it cannot keep.
+    await expect(scope.locator('select[title="Font family"]')).toBeVisible()
+    await expect(scope.getByLabel('Linked text (shared across slides)'), 'a theme offered a link it cannot save').toHaveCount(0)
+    await expect(unsaved(scope)).toHaveCount(0)
 
-    // The same click on an item's text layer takes, so the check above is not blind.
+    // An item's text layer has it, and the click takes, so the check above is not blind.
     await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlayEditor())
     await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlays())
     const item = await openItemEditor()

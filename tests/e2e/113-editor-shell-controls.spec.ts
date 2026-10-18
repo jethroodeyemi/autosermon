@@ -1161,7 +1161,12 @@ async function bringIn(name: string, bytes: Buffer): Promise<MediaAsset> {
 
 const mediaWindow = (title: 'Choose image' | 'Choose video'): Locator => h.page.getByRole('dialog', { name: title })
 const cellOf = (modal: Locator, asset: MediaAsset): Locator => modal.locator(`button[title^="${asset.name} ·"]`)
-const toastCount = (text: string): Promise<number> => h.page.locator('.pretty').filter({ hasText: text }).count()
+/** How many times these words were toasted: the same words said again count up on one toast (data-count). */
+const toastCount = (text: string): Promise<number> =>
+  h.page
+    .locator('[data-toast-stack] [role="status"]')
+    .filter({ hasText: text })
+    .evaluateAll((els) => els.reduce((n, el) => n + Number(el.getAttribute('data-count') ?? 1), 0))
 
 /** Opens the library of a media window that is already up, and takes the file in the cell. */
 async function takeFromLibrary(title: 'Choose image' | 'Choose video', asset: MediaAsset): Promise<void> {
@@ -1218,7 +1223,7 @@ test.describe('Pictures and videos from the media window', () => {
     await cellOf(modal, pictureA).click()
     await expect(cellOf(modal, pictureA)).toHaveAttribute('aria-pressed', 'true')
     await expect(modal.getByRole('button', { name: 'Add', exact: true })).toBeEnabled()
-    // The Web tab is for players; a picture has none.
+    // The sources are the ones the screens can show from: no Web.
     await modal.getByRole('button', { name: '← Back' }).click()
     await expect(modal.getByRole('button', { name: /^Web/ })).toHaveCount(0)
     await modal.getByRole('button', { name: 'Cancel' }).click()
@@ -1383,73 +1388,78 @@ test.describe('Pictures and videos from the media window', () => {
       .toMatchObject({ type: 'video', assetId: clip.id, value: '', loop: true, autoplay: true, muted: true })
   })
 
-  test('a YouTube link from the Web tab becomes a player layer, and a Vimeo link does too', async () => {
+  /*
+   * The Web source made slides from YouTube, Vimeo and file links that were
+   * blank on every screen: the screens show only files in the media library.
+   * It is not offered until a link can be brought into the library.
+   */
+  test('no media window offers a Web source', async () => {
     const scope = await openItemEditor()
-    const before = await layerIds(scope)
     await tool(scope, 'Video').click()
     const modal = mediaWindow('Choose video')
-    await modal.getByRole('button', { name: /^Web/ }).click()
-    const link = modal.getByLabel('Media URL')
-    await link.fill('example.com/film')
-    await expect(modal.getByText('Enter a link that starts with http:// or https://')).toBeVisible()
-    await expect(modal.getByRole('button', { name: 'Add link' })).toBeDisabled()
-
-    await link.fill('https://www.youtube.com/watch?v=dQw4w9WgXcQ')
-    await expect(modal.getByRole('button', { name: 'Add link' })).toBeEnabled()
-    await modal.getByRole('button', { name: 'Add link' }).click()
+    await expect(modal).toBeVisible()
+    await expect(modal.getByRole('button', { name: 'Upload' })).toBeVisible()
+    await expect(modal.getByRole('button', { name: /^Web/ })).toHaveCount(0)
+    await expect(modal.getByLabel('Media URL')).toHaveCount(0)
+    await modal.getByRole('button', { name: 'Cancel' }).click()
     await expect(modal).toHaveCount(0)
-    await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 1)
 
-    // A second one, this time by Enter in the field.
-    await tool(scope, 'Video').click()
-    await mediaWindow('Choose video').getByRole('button', { name: /^Web/ }).click()
-    await mediaWindow('Choose video').getByLabel('Media URL').fill('https://vimeo.com/76979871')
-    await mediaWindow('Choose video').getByLabel('Media URL').press('Enter')
-    await expect(mediaWindow('Choose video')).toHaveCount(0)
-    await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 2)
-
-    await saveButton(scope).click()
-    await expect.poll(async () => (await slideLayers()).length).toBe(before.length + 2)
-    const players = (await slideLayers()).filter((l) => !before.includes(l.id))
-    expect(players.map((l) => l.kind)).toEqual(['html', 'html'])
-    expect(players.map((l) => l.name)).toEqual(['Web video', 'Web video'])
-    expect((players[0] as { html: string }).html).toContain('https://www.youtube.com/embed/dQw4w9WgXcQ')
-    expect((players[1] as { html: string }).html).toContain('https://player.vimeo.com/video/76979871')
-    expect((await savedItem()).slides.length).toBe(2)
+    await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ mediaModal: 'media' }))
+    const add = h.page.getByRole('dialog', { name: 'Add media' })
+    await expect(add.getByRole('button', { name: 'Network' })).toBeVisible()
+    await expect(add.getByRole('button', { name: /^Web/ })).toHaveCount(0)
+    await add.getByRole('button', { name: 'Cancel' }).click()
+    await expect(add).toHaveCount(0)
   })
 
-  test('a link to a video file from the Web tab becomes a video layer that keeps the link', async () => {
+  test('a file dropped where the library search found nothing goes into the library', async () => {
     const scope = await openItemEditor()
-    const before = await layerIds(scope)
-    await tool(scope, 'Video').click()
-    const modal = mediaWindow('Choose video')
-    await modal.getByRole('button', { name: /^Web/ }).click()
-    await modal.getByLabel('Media URL').fill('https://example.com/films/sunday.mp4')
-    await modal.getByRole('button', { name: 'Add link' }).click()
-    await expect(modal).toHaveCount(0)
-    await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 1)
-    await saveButton(scope).click()
-    await expect.poll(async () => (await slideLayers()).length).toBe(before.length + 1)
-    expect((await slideLayers()).at(-1)).toMatchObject({ kind: 'video', assetId: null, url: 'https://example.com/films/sunday.mp4' })
-  })
+    await tool(scope, 'Image').click()
+    const modal = mediaWindow('Choose image')
+    await modal.getByRole('button', { name: 'Media library' }).click()
+    const search = '113 nothing is called this'
+    await modal.getByLabel('Search the media library').fill(search)
+    // No grid is drawn here, and the drop used to be taken only by the grid.
+    const empty = modal.getByText(`Nothing matches “${search}”`)
+    await expect(empty).toBeVisible()
 
-  test('a player link chosen for the background still becomes a layer and leaves the background alone', async () => {
-    const scope = await openItemWithBackground()
-    await rightPane(scope).getByRole('button', { name: 'Video', exact: true }).click()
-    await expect(scope.locator('select[title="Video from the media library"]')).toHaveValue(clip.id)
-    await chooseMedia(scope).click()
-    const modal = mediaWindow('Choose video')
-    await modal.getByRole('button', { name: /^Web/ }).click()
-    await modal.getByLabel('Media URL').fill('https://youtu.be/dQw4w9WgXcQ')
-    await modal.getByRole('button', { name: 'Add link' }).click()
-    await expect(modal).toHaveCount(0)
-
-    await expect.poll(() => layerIds(scope), 'the player did not become a layer').toHaveLength(4)
-    await saveButton(scope).click()
-    await expect.poll(async () => (await slideLayers()).length).toBe(4)
-    expect((await slideLayers()).at(-1)).toMatchObject({ kind: 'html', name: 'Web video' })
-    // The background is the clip the Video button chose: no link was written into it.
-    expect((await savedItem()).slides[0].background).toMatchObject({ type: 'video', assetId: clip.id, value: '' })
+    const name = `113-dropped-${Date.now()}.png`
+    const file = join(MEDIA_DIR, name)
+    writeFileSync(file, Buffer.concat([PNG, Buffer.from('113 dropped')]))
+    // A file on the disk, as a drag from the desktop carries one.
+    await h.page.evaluate(() => {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.id = 'e2e-113-drop'
+      input.style.display = 'none'
+      document.body.append(input)
+    })
+    await h.page.setInputFiles('#e2e-113-drop', file)
+    const dt = await h.page.evaluateHandle(() => {
+      const carried = new DataTransfer()
+      carried.items.add((document.getElementById('e2e-113-drop') as HTMLInputElement).files![0])
+      return carried
+    })
+    let dropped: MediaAsset | undefined
+    const addedBefore = await toastCount('Added 1 file')
+    const importedBefore = await toastCount('Imported 1 file')
+    try {
+      await empty.dispatchEvent('dragover', { dataTransfer: dt })
+      await empty.dispatchEvent('drop', { dataTransfer: dt })
+      await expect
+        .poll(async () => {
+          dropped = (await storeState<MediaAsset[]>(h.page, 'media')).find((a) => a.name.startsWith(name.replace(/\.png$/, '')))
+          return Boolean(dropped)
+        }, { message: 'the dropped file did not reach the library' })
+        .toBe(true)
+      // The window says what came in; main, handed the files, adds no second toast of its own.
+      await expect.poll(() => toastCount('Added 1 file')).toBeGreaterThan(addedBefore)
+      expect(await toastCount('Imported 1 file')).toBe(importedBefore)
+    } finally {
+      await h.page.evaluate(() => document.getElementById('e2e-113-drop')?.remove())
+      if (dropped) await invoke(h.page, 'media:delete', dropped.id).catch(() => undefined)
+      await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ mediaModal: null }))
+    }
   })
 
   test('a picture picked in the message theme editor lands in the theme, not in the service', async () => {

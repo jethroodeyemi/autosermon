@@ -42,9 +42,10 @@ import { MAIN_SLOT, MAIN_SLOT_ID, TEXT_NAMES, freeName, isPlainStack, normalName
 import { withActions } from '@shared/slide-actions'
 import type { SlideAction } from '@shared/types'
 import { useStore } from '@/store'
-import { leaveNow, markUnsavedWork, useUnsavedWork } from '@/hooks/useUnsavedWork'
+import { markUnsavedWork, useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { newId } from '@/lib/id'
 import { liveSlideIndex } from '@/lib/live'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { GROUPS } from '@/theme/tokens'
 import {
   Badge,
@@ -72,6 +73,7 @@ import { InspectorLayer, InspectorLayers } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
+import { discardAndLeave } from './editor/leave'
 import { aligned, restacked, type Restack } from './editor/layer-order'
 import { receiveEditorMedia, type EditorMediaPick, type PickOutcome } from './editor/media-pick'
 import { copiedLayerId, newSlideTheme, themeById, themeNewSlides } from '@/lib/theme'
@@ -289,7 +291,8 @@ const slotsFrom = (layers: readonly Layer[]): ThemeTextSlot[] | undefined => {
  * A theme keeps its text boxes' words, style, place, opacity, turn and
  * entrance, its background and its extra layers, and nothing else: no
  * transition, and no text box of its can be hidden, locked, linked,
- * highlighted or scrolled (nor its main one, Text, renamed). An edit to those
+ * highlighted, scrolled or given a Visibility (nor its main one, Text,
+ * renamed). An edit to those
  * was shown, marked unsaved, "saved" and gone on reopening, so a theme
  * document is held to what a theme can store after every edit.
  */
@@ -300,10 +303,16 @@ const settledTheme = (doc: EditorDoc): EditorDoc => {
       if (!isThemeBox(l)) return l
       const main = isSampleLayer(l)
       const whole =
-        (!main || l.name === MAIN_SLOT) && l.visible && !l.locked && l.linkedKey === null && l.highlights.length === 0 && !l.scroll
+        (!main || l.name === MAIN_SLOT) &&
+        l.visible &&
+        !l.locked &&
+        l.linkedKey === null &&
+        l.highlights.length === 0 &&
+        !l.scroll &&
+        !l.showWhen
       if (whole) return l
       changed = true
-      const { scroll: _scroll, ...rest } = l
+      const { scroll: _scroll, showWhen: _showWhen, ...rest } = l
       return { ...rest, ...(main ? { name: MAIN_SLOT } : {}), visible: true, locked: false, linkedKey: null, highlights: [] } as Layer
     })
     const fade = sl.transition.kind === 'fade' && sl.transition.duration === 220
@@ -523,6 +532,14 @@ const paragraphs = (text: string): string[] => text.split(/\n\s*\n/).map((p) => 
 const splittable = (slide: Slide): TextLayer | undefined =>
   slide.layers.find((l): l is TextLayer => l.kind === 'text' && paragraphs(l.text).length > 1)
 
+/**
+ * The slide copied whole (Ctrl+C with no layer picked, or Copy slide), for
+ * as long as the app is open: kept by one editor, it was gone when that
+ * editor closed, while Ctrl+V in the next still waited for it instead of the
+ * layers. Slides are never changed in place, so the slide itself is kept.
+ */
+let copiedSlide: Slide | null = null
+
 /* ============================================================== shell */
 
 export const SlideEditor: React.FC = () => {
@@ -657,9 +674,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const overlayRecord = prop ?? messageTheme
   const media = useStore((st) => st.media)
   const settings = useStore((st) => st.settings)
-  const timer = useStore((st) => st.timer)
-  const schedule = useStore((st) => st.schedule)
-  const program = useStore((st) => st.program)
+  // No timer here: the slides that draw the countdown read it themselves (editor/clock.tsx).
   const storeSlideIndex = useStore((st) => st.selectedSlideIndex)
   const setOverlay = useStore((st) => st.setOverlay)
   const closeOverlays = useStore((st) => st.closeOverlays)
@@ -722,12 +737,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const [themePrompt, setThemePrompt] = useState(false)
   const [assetUrls, setAssetUrls] = useState<Record<string, string>>({})
 
-  const clipboard = useRef<Slide | null>(null)
   /*
    * Layers copied or cut with Ctrl+C or Ctrl+X go on the editors' clipboard
    * (lib/editorClipboard.ts), which every editor shares: one theme's box goes
    * onto another theme, a prop, a message theme or a slide. Ctrl+V pastes
-   * whichever was copied last, layers or a slide.
+   * whichever was copied last, layers or a slide (copiedSlide, above).
    */
   const slide: Slide | null = slides[slideIndex] ?? null
   const layers = slide?.layers ?? []
@@ -1243,6 +1257,19 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   }, [commitSlides, itemTheme, slideIndex, slides])
   const pasteLayers = useCallback(() => placeLayers(clipLayers()), [placeLayers])
 
+  /** Ctrl+V after a slide was copied whole: a copy of it after this one, opened. A prop or a theme is one slide. */
+  const pasteSlide = (): void => {
+    const src = copiedSlide
+    if (!src || single) return
+    commitSlides((list) => {
+      const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) })) }
+      const next = list.slice()
+      next.splice(slideIndex + 1, 0, copy)
+      return next
+    })
+    setSlideIndex(slideIndex + 1)
+  }
+
   /* ---------------------------------------------------------- select */
 
   const selectLayer = useCallback(
@@ -1513,7 +1540,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!kind || !row) return []
     const items: MenuItemSpec[] = []
     if (kind === 'prop') {
-      const up = (program.props ?? []).some((p) => p.id === id)
+      const up = (useStore.getState().program.props ?? []).some((p) => p.id === id)
       items.push(
         {
           label: up ? 'Hide' : 'Show',
@@ -1705,11 +1732,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /*
    * Closing the window, or Exit, over unsaved edits: the same question as
    * leaving the editor, answered by quitting rather than by closing it. Main
-   * holds the window until this has said so (main/closeGuard.ts).
+   * holds the window until this has said so (main/closeGuard.ts). What was
+   * agreed to be discarded is let go, and an edit after it holds again.
    */
+  const [released, setReleased] = useState<EditorDoc | null>(null)
   useUnsavedWork(
     unsavedKey,
-    anyDirty,
+    anyDirty && doc !== released,
     useCallback((quit: boolean) => {
       setConfirmClose(false)
       setLeaving({ quit })
@@ -1787,6 +1816,19 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       return
     }
 
+    // Bold, italic and underline on the selected text box, as the Text inspector's buttons say; also while typing, as in the stage layout editor.
+    const styleKey = e.key.toLowerCase()
+    if (mod && !e.altKey && !e.shiftKey && (styleKey === 'b' || styleKey === 'i' || styleKey === 'u')) {
+      const look = styleOf(primaryLayer)
+      if (look) {
+        stop()
+        if (styleKey === 'b') patchStyle({ fontWeight: look.fontWeight >= 600 ? 400 : 700 })
+        else if (styleKey === 'i') patchStyle({ italic: !look.italic })
+        else patchStyle({ underline: !look.underline })
+        return
+      }
+    }
+
     if (typing) return
 
     if (mod && e.key.toLowerCase() === 'z') {
@@ -1833,7 +1875,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         push('info', copied.length === 1 ? 'Layer copied' : `${copied.length} layers copied`)
         return
       }
-      clipboard.current = slide
+      // A prop or a theme is its one slide, with nowhere to paste a copy of it.
+      if (single) return
+      copiedSlide = slide
       noteSlideCopied()
       push('info', 'Slide copied')
       return
@@ -1843,16 +1887,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       pasteLayers()
       return
     }
-    if (mod && e.key.toLowerCase() === 'v' && clipboard.current && !single) {
+    if (mod && e.key.toLowerCase() === 'v' && copiedSlide && !single) {
       stop()
-      const src = clipboard.current
-      commitSlides((list) => {
-        const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) })) }
-        const next = list.slice()
-        next.splice(slideIndex + 1, 0, copy)
-        return next
-      })
-      setSlideIndex(slideIndex + 1)
+      pasteSlide()
       return
     }
     if (mod && e.key.toLowerCase() === 'a') {
@@ -1977,8 +2014,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       {
         label: 'Copy slide',
         right: keyLabel('Mod+C'),
+        disabled: single || !target,
         onSelect: () => {
-          clipboard.current = target ?? null
+          if (!target) return
+          copiedSlide = target
           noteSlideCopied()
         }
       },
@@ -2129,18 +2168,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     {
       label: 'Paste slide',
       right: keyLabel('Mod+V'),
-      disabled: !clipboard.current || single,
-      onSelect: () => {
-        const src = clipboard.current
-        if (!src) return
-        commitSlides((list) => {
-          const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) })) }
-          const next = list.slice()
-          next.splice(slideIndex + 1, 0, copy)
-          return next
-        })
-        setSlideIndex(slideIndex + 1)
-      }
+      disabled: !copiedSlide || single,
+      onSelect: pasteSlide
     },
     {
       label: 'Select all layers',
@@ -2170,9 +2199,20 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const { initialSizes, onSizes } = useLocalPanelSizes('editor', settings?.panels, savePanelSizes, PANEL_IDS)
 
   const surface = SURFACE
-  // What is on the wall, not what this window last sent: see lib/live.ts.
-  const liveIndex = liveSlideIndex(program, item?.id ?? null)
-  const sessionName = schedule?.sessions.find((x) => x.id === timer.currentSessionId)?.name
+  // What is on the wall, not what this window last sent: see lib/live.ts. Only the index, so the rest of the program changing draws nothing here.
+  // Found by id among the draft's slides: played through an arrangement, the program's index is the place in the arrangement.
+  const liveIndex = useStore((st) => liveSlideIndex(st.program, itemId, slides))
+
+  // The rails' handlers keep their identity, so an edit that leaves the rail's rows as they were does not draw it again.
+  const railSelectEntry = useStableCallback((id: string) => switchEntry(id))
+  const railEntryMenu = useStableCallback((id: string, e: React.MouseEvent) => openAt(e, entryMenuItems(id), 200))
+  const railAddEntry = useStableCallback(() => void addEntry())
+  const railDropLayers = useStableCallback((id: string, ids: string[]) => copyLayersTo(id, ids))
+  const railSlideMenu = useStableCallback((i: number, e: React.MouseEvent) => {
+    selectSlideAt(i)
+    openAt(e, slideMenuItems(i))
+  })
+  const railExport = useStableCallback(() => void exportImages())
 
   const tools: Array<{ glyph: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
     { glyph: 'T', title: 'Text box', onClick: () => insertLayer(newTextBox()) },
@@ -2228,10 +2268,17 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           onDuplicate={duplicateSelection}
           onDelete={deleteSelection}
           onAddText={() => insertLayer(newTextBox())}
-          onScroll={(scroll, coalesce) => {
-            if (primaryLayer?.kind !== 'text') return
-            updateLayer(primaryLayer.id, (l) => (l.kind === 'text' ? ({ ...l, scroll } as Layer) : l), coalesce)
-          }}
+          // A theme's text box takes slides' words as they come, so it keeps no scrolling of its own.
+          onScroll={
+            themeMode && primaryLayer && isThemeBox(primaryLayer)
+              ? undefined
+              : (scroll, coalesce) => {
+                  if (primaryLayer?.kind !== 'text') return
+                  updateLayer(primaryLayer.id, (l) => (l.kind === 'text' ? ({ ...l, scroll } as Layer) : l), coalesce)
+                }
+          }
+          // One slide has no other slides for linked text to be shared with.
+          hide={single ? { linked: true } : undefined}
           messageText={
             overlay?.kind === 'messageTheme' && primaryLayer?.kind === 'text'
               ? {
@@ -2538,8 +2585,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             className={s.pop}
             style={{ top: 36, right: 0, width: 300, zIndex: 80 }}
           >
-            {/* A theme has no transition to keep, so its editor offers none. */}
-            {!themeMode && (<>
+            {/* A theme has no transition to keep, and a prop or a message comes up at the screens' prop fade, so their editors offer none. */}
+            {!single && (<>
             <div className={s.popTitle}>Slide transition</div>
             <div className={s.group}>
               {TRANSITIONS.map((t) => (
@@ -2581,7 +2628,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             </div>
             </>)}
 
-            <div className={s.popTitle} style={{ paddingTop: themeMode ? 0 : 12 }}>
+            <div className={s.popTitle} style={{ paddingTop: single ? 0 : 12 }}>
               Layer entrance
             </div>
             {layers.length === 0 ? (
@@ -2711,13 +2758,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 currentId={entryId}
                 addLabel={ENTRY_COPY[kind].add}
                 adding={adding}
-                timerSeconds={timer.remaining}
-                timerLabel={sessionName}
-                timerActive={timer.running}
-                onSelect={(id) => switchEntry(id)}
-                onContextMenu={(id, e) => openAt(e, entryMenuItems(id), 200)}
-                onAdd={() => void addEntry()}
-                onDropLayers={(id, ids) => copyLayersTo(id, ids)}
+                onSelect={railSelectEntry}
+                onContextMenu={railEntryMenu}
+                onAdd={railAddEntry}
+                onDropLayers={railDropLayers}
               />
             ) : (
               <SlideList
@@ -2725,20 +2769,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 index={slideIndex}
                 liveIndex={liveIndex}
                 themeMode={single}
-                timerSeconds={timer.remaining}
-                timerLabel={sessionName}
-                timerActive={timer.running}
                 resolveAsset={resolveAsset}
                 exporting={exporting}
                 onSelect={selectSlideAt}
                 onReorder={moveSlide}
-                onContextMenu={(i, e) => {
-                  selectSlideAt(i)
-                  openAt(e, slideMenuItems(i))
-                }}
-                onRename={(i) => setSlideRename(i)}
+                onContextMenu={railSlideMenu}
+                onRename={setSlideRename}
                 onAdd={addSlide}
-                onExport={() => void exportImages()}
+                onExport={railExport}
               />
             )}
             <LayerList
@@ -2770,11 +2808,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               safeArea={prefs.safeArea}
               rulers={prefs.rulers}
               hand={hand}
-              timerSeconds={timer.remaining}
-              timerLabel={sessionName}
-              timerActive={timer.running}
               resolveAsset={resolveAsset}
               playToken={playToken}
+              transitions={!single}
               onSelect={selectLayer}
               onEditLayer={setEditingLayerId}
               onEditText={(id, text) =>
@@ -2894,7 +2930,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         message={unsavedNote}
         confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
         danger
-        onConfirm={() => void dropKept().then(() => leaveNow(leaving?.quit ?? true))}
+        onConfirm={() => {
+          const quit = leaving?.quit ?? true
+          setReleased(doc)
+          // Another editor holding edits asks next (editor/leave.ts).
+          void dropKept().then(() => discardAndLeave(unsavedKey, quit))
+        }}
         onClose={() => setLeaving(null)}
       />
 

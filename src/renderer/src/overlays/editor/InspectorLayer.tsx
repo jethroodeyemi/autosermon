@@ -8,13 +8,14 @@ import type { Layer, LayerCondition, LayerShowWhen, MediaAsset, MediaCrop, Media
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
 import { LAYER_GLYPH, LAYER_KIND_NAME } from './LayerList'
-import { isBrowsable } from '@shared/media'
 import s from './editor.module.css'
 import { NumberInput } from './NumberInput'
 import type { AlignEdge } from './layer-order'
 import { keyLabel } from '@/lib/chord'
 import { normaliseAngle } from './rotate'
 import { useStore } from '@/store'
+import { useStableCallback } from '@/lib/useStableCallback'
+import { AssetSelect } from './AssetSelect'
 
 export interface InspectorLayerProps {
   layer: Layer | null
@@ -68,6 +69,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   onVideoInput
 }) => {
   const videoInputs = useStore((st) => st.settings?.inputs?.video) ?? []
+  const pickAsset = useStableCallback((assetId: string) => onMedia({ assetId }))
   if (!layer) {
     return (
       <div className={s.emptyPanel}>
@@ -90,12 +92,6 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       ? layer.radius
       : null
   const isMedia = layer.kind === 'image' || layer.kind === 'video'
-  // What a person browses, and the file this layer already shows even when it is a deck's own picture.
-  const assets = media.filter(
-    (m) =>
-      m.kind === (layer.kind === 'video' ? 'video' : 'image') &&
-      (isBrowsable(m) || ((layer.kind === 'image' || layer.kind === 'video') && m.id === layer.assetId))
-  )
 
   const setRect = (patch: Partial<Rect>, key: string): void =>
     onRect({ ...layer.rect, ...patch }, `${key}:${layer.id}`)
@@ -270,16 +266,15 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       {isMedia && (
         <div className={s.section}>
           <div className={s.secLabel}>Media</div>
-          {assets.length === 0 ? (
-            <p className={s.note}>The media library is empty</p>
-          ) : (
-            <Select
-              value={layer.assetId ?? ''}
-              title="Media library asset"
-              onChange={(e) => onMedia({ assetId: e.target.value })}
-              options={assets.map((a) => ({ value: a.id, label: a.name }))}
-            />
-          )}
+          {/* What a person browses, and the file this layer already shows even when it is a deck's own picture. */}
+          <AssetSelect
+            media={media}
+            kind={layer.kind === 'video' ? 'video' : 'image'}
+            value={layer.assetId}
+            title="Media library asset"
+            empty="The media library is empty"
+            onPick={pickAsset}
+          />
           <div className={s.inline}>
             <button
               type="button"
@@ -349,7 +344,8 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
         </div>
       )}
 
-      <LayerVisibility layer={layer} boxNames={boxNames} onShowWhen={onShowWhen} />
+      {/* A theme's text box is where slides' words go, and shows with them: a theme keeps no Visibility for it. */}
+      {!themeBox?.on && <LayerVisibility layer={layer} boxNames={boxNames} onShowWhen={onShowWhen} />}
 
       <div className={s.actions}>
         <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>

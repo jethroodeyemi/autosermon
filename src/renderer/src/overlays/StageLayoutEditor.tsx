@@ -46,6 +46,7 @@ import {
   stageLayoutFor
 } from '@shared/stage'
 import { useStore } from '@/store'
+import { useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
   Badge,
@@ -69,6 +70,7 @@ import { RegionBox, type SnapState } from './layout/RegionBox'
 import { HexField } from './layout/HexField'
 import { toHex, withAlpha } from './layout/LayoutInspector'
 import { InspectorText } from './editor/InspectorText'
+import { discardAndLeave } from './editor/leave'
 import s from './layout/layout.module.css'
 import st from './layout/stage.module.css'
 import ed from './editor/editor.module.css'
@@ -306,6 +308,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const [confirmFor, setConfirmFor] = useState<{ then: () => void } | null>(null)
   const [renaming, setRenaming] = useState<StageLayout | null>(null)
   const [deleting, setDeleting] = useState<StageLayout | null>(null)
+  /** The window is being closed (or the app quit) over unsaved edits. */
+  const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
   const [tab, setTab] = useState<'shape' | 'text'>('shape')
   /** Keeps width:height while a selected object resizes, by typed fields or by a handle on the canvas. */
   const [locked, setLocked] = useState(false)
@@ -318,6 +322,23 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
 
   const close = useCallback((): void => closeStageEditor(), [closeStageEditor])
   const requestClose = (): void => guard(close)
+
+  /*
+   * Closing the window, Exit, or the assistant closing windows over unsaved
+   * edits asks first, as the slide editor does (hooks/useUnsavedWork.ts). The
+   * draft agreed to be discarded is let go, and an edit after it holds again.
+   */
+  const [released, setReleased] = useState<StageLayout | null>(null)
+  useUnsavedWork(
+    'stage-editor',
+    dirty && draft !== released,
+    useCallback((quit: boolean) => {
+      setConfirmFor(null)
+      setRenaming(null)
+      setDeleting(null)
+      setLeaving({ quit })
+    }, [])
+  )
 
   /* ------------------------------------------------------- geometry */
 
@@ -579,6 +600,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       confirmFor !== null ||
       renaming !== null ||
       deleting !== null ||
+      leaving !== null ||
       document.querySelector('[role="menu"],[role="dialog"]') !== null
     if (blocked) {
       /*
@@ -1070,6 +1092,19 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
           next?.then()
         }}
         onClose={() => setConfirmFor(null)}
+      />
+      <ConfirmDialog
+        open={leaving !== null}
+        title="Discard unsaved changes?"
+        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
+        danger
+        onConfirm={() => {
+          const quit = leaving?.quit ?? true
+          setLeaving(null)
+          setReleased(draft)
+          discardAndLeave('stage-editor', quit)
+        }}
+        onClose={() => setLeaving(null)}
       />
       <PromptDialog
         open={renaming !== null}

@@ -13,6 +13,7 @@ import type { DisplayLayout, LayoutRegion, LayoutRegionKind, Rect, TextStyle ,
 } from '@shared/types'
 import { CANVAS, defaultLayouts } from '@shared/defaults'
 import { useStore } from '@/store'
+import { useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
   Badge,
@@ -30,6 +31,7 @@ import s from './layout/layout.module.css'
 import { regionFontBase } from '@/lib/fit'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { MediaFrame } from '@/components/slide/MediaFrame'
+import { discardAndLeave } from './editor/leave'
 
 type Target = 'scripture' | 'notes'
 type Drafts = Record<Target, DisplayLayout>
@@ -76,6 +78,9 @@ const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+/** Inputs nothing is typed into, so the editor's undo and redo still work while one has focus. */
+const UNTYPED = new Set(['range', 'checkbox', 'radio', 'color', 'button'])
 
 /**
  * The layout one output paints a content family with.
@@ -176,9 +181,11 @@ const Editor: React.FC = () => {
   const [themeId, setThemeId] = useState<string | null>(() => themeIdFor(asked?.target ?? 'scripture'))
 
   const themeOf = (id: string | null, t: Target): DisplayLayout => {
-    const found = layouts.find((l) => l.id === id && l.target === t)
+    // The store's list now, not this render's: a copy saved a moment ago is in it.
+    const stored = useStore.getState().layouts
+    const found = stored.find((l) => l.id === id && l.target === t)
     if (found) return clone(found)
-    const first = layouts.find((l) => l.target === t)
+    const first = stored.find((l) => l.target === t)
     if (first) return clone(first)
     const defs = defaultLayouts()
     return clone(defs.find((l) => l.target === t) ?? defs[0])
@@ -202,13 +209,13 @@ const Editor: React.FC = () => {
   if (baseline.current === null) baseline.current = clone(draft)
 
   /** Load a theme into the editor, discarding nothing that was saved. */
-  const openTheme = (id: string | null, t: Target = target): void => {
-    const next = themeOf(id, t)
+  const loadTheme = (next: DisplayLayout, t: Target = next.target): void => {
     setThemeId(next.id)
     setTarget(t)
     setDraft(next)
     baseline.current = clone(next)
   }
+  const openTheme = (id: string | null, t: Target = target): void => loadTheme(themeOf(id, t), t)
 
   const [kinds, setKinds] = useState<Record<Target, LayoutRegionKind>>({
     scripture: 'scripture',
@@ -221,7 +228,9 @@ const Editor: React.FC = () => {
   const [discardThen, setDiscardThen] = useState<(() => void) | null>(null)
   /** The theme waiting on "Delete?". */
   const [deleting, setDeleting] = useState<DisplayLayout | null>(null)
-  const confirmOpen = discardThen !== null || deleting !== null
+  /** The window is being closed (or the app quit) over unsaved edits. */
+  const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
+  const confirmOpen = discardThen !== null || deleting !== null || leaving !== null
   /** Does what discards the open theme's changes, after asking when there are some. */
   const guard = (go: () => void): void => {
     if (anyDirty) setDiscardThen(() => go)
@@ -275,8 +284,9 @@ const Editor: React.FC = () => {
     }
     try {
       await saveLayout(copy)
-      await refreshLibrary()
-      openTheme(copy.id)
+      await refreshLibrary(['layouts'])
+      // The copy in hand: this render's list of themes was read before it was saved.
+      loadTheme(clone(copy))
     } catch (err) {
       toast.push('error', `Could not duplicate “${from.name}”. ${errorText(err)}`)
     }
@@ -324,7 +334,7 @@ const Editor: React.FC = () => {
         await window.autosermon['program:updateOutput'](o.id, { [fieldFor(l.target)]: null })
       }
       await window.autosermon['library:deleteLayout'](l.id)
-      await refreshLibrary()
+      await refreshLibrary(['layouts'])
     } catch (err) {
       toast.push('error', `Could not delete “${l.name}”. ${errorText(err)}`)
       return
@@ -454,6 +464,22 @@ const Editor: React.FC = () => {
 
   const anyDirty = JSON.stringify(draft) !== JSON.stringify(baseline.current)
 
+  /*
+   * Closing the window, Exit, or the assistant closing windows over unsaved
+   * edits asks first, as the slide editor does (hooks/useUnsavedWork.ts). The
+   * draft agreed to be discarded is let go, and an edit after it holds again.
+   */
+  const [released, setReleased] = useState<DisplayLayout | null>(null)
+  useUnsavedWork(
+    'layout-editor',
+    anyDirty && draft !== released,
+    useCallback((quit: boolean) => {
+      setDiscardThen(null)
+      setDeleting(null)
+      setLeaving({ quit })
+    }, [])
+  )
+
   const close = useCallback((): void => setOverlay({ layoutOpen: false }), [setOverlay])
 
   const requestClose = (): void => guard(close)
@@ -485,6 +511,9 @@ const Editor: React.FC = () => {
   keyRef.current = (e: KeyboardEvent): void => {
     const el = e.target as HTMLElement | null
     const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
+    // A slider, a tick box, a colour well or a list has no typing of its own to undo: Ctrl+Z there is the theme's.
+    const textEntry =
+      typing && !!el && !(el.tagName === 'SELECT' || (el instanceof HTMLInputElement && UNTYPED.has(el.type)))
     // A menu, dialog or popover owns the keyboard while it is open.
     const blocked =
       popoverOpen || confirmOpen || document.querySelector('[role="menu"],[role="dialog"]') !== null
@@ -493,6 +522,7 @@ const Editor: React.FC = () => {
     const key = e.key.toLowerCase()
 
     if (e.key === 'Escape') {
+      // Not cancelled: the popover, menu or dialog on top closes on it, and only it (components/ui/escape.ts).
       if (blocked) return
       e.preventDefault()
       e.stopPropagation()
@@ -516,14 +546,14 @@ const Editor: React.FC = () => {
       void save(true)
       return
     }
-    if (typing) return
-    if (mod && (key === 'z' || key === 'y')) {
+    if (mod && (key === 'z' || key === 'y') && !textEntry) {
       e.preventDefault()
       e.stopImmediatePropagation()
       if (key === 'y' || e.shiftKey) redo()
       else undo()
       return
     }
+    if (typing) return
     const step = e.shiftKey ? 5 : 1
     const delta =
       e.key === 'ArrowLeft'
@@ -898,6 +928,19 @@ const Editor: React.FC = () => {
           go?.()
         }}
         onClose={() => setDiscardThen(null)}
+      />
+      <ConfirmDialog
+        open={leaving !== null}
+        title="Discard unsaved changes?"
+        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
+        danger
+        onConfirm={() => {
+          const quit = leaving?.quit ?? true
+          setLeaving(null)
+          setReleased(draft)
+          discardAndLeave('layout-editor', quit)
+        }}
+        onClose={() => setLeaving(null)}
       />
       <ConfirmDialog
         open={deleting !== null}

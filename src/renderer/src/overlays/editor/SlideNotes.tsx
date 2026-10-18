@@ -8,7 +8,7 @@
  * what makes that work on a deck nobody wrote notes for, and anything added
  * is more for it to go on — the point the slide makes, the verse it leads to.
  */
-import React, { useCallback, useRef } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import s from './editor.module.css'
 
 export const NOTES_MIN_HEIGHT = 72
@@ -23,7 +23,13 @@ export interface SlideNotesProps {
 }
 
 export const SlideNotes: React.FC<SlideNotesProps> = ({ value, onChange, height, onHeight }) => {
-  const drag = useRef<{ from: number; start: number } | null>(null)
+  const drag = useRef<{ from: number; start: number; at: number } | null>(null)
+  /*
+   * The height while the edge is dragged, held here and handed on when it is
+   * let go: handed on at every move, it drew the whole editor again and saved
+   * the editor’s preferences on every frame of the drag.
+   */
+  const [dragged, setDragged] = useState<number | null>(null)
 
   /*
    * Dragged by its top edge, the way a panel under a canvas is everywhere else:
@@ -32,27 +38,31 @@ export const SlideNotes: React.FC<SlideNotesProps> = ({ value, onChange, height,
   const startDrag = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault()
-      drag.current = { from: e.clientY, start: height }
+      drag.current = { from: e.clientY, start: height, at: height }
       e.currentTarget.setPointerCapture(e.pointerId)
     },
     [height]
   )
-  const moveDrag = useCallback(
+  const moveDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current
+    if (!d) return
+    const next = Math.min(NOTES_MAX_HEIGHT, Math.max(NOTES_MIN_HEIGHT, Math.round(d.start + (d.from - e.clientY))))
+    d.at = next
+    setDragged(next)
+  }, [])
+  const endDrag = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const d = drag.current
-      if (!d) return
-      const next = Math.round(d.start + (d.from - e.clientY))
-      onHeight(Math.min(NOTES_MAX_HEIGHT, Math.max(NOTES_MIN_HEIGHT, next)))
+      drag.current = null
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+      setDragged(null)
+      if (d && d.at !== d.start) onHeight(d.at)
     },
     [onHeight]
   )
-  const endDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    drag.current = null
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-  }, [])
 
   return (
-    <div className={s.notesPane} style={{ height }} data-testid="slide-notes">
+    <div className={s.notesPane} style={{ height: dragged ?? height }} data-testid="slide-notes">
       <div
         className={s.notesGrip}
         role="separator"

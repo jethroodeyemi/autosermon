@@ -9,9 +9,11 @@ import React, { useState } from 'react'
 import type { Background, MediaAsset, Slide, SlideAction } from '@shared/types'
 import { PRESET_BACKGROUNDS } from '@shared/defaults'
 import { isBrowsable } from '@shared/media'
-import { ColorField, cx, Input, Select } from '@/components/ui'
+import { ColorField, cx, Input } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { InspectorActions } from './InspectorActions'
+import { AssetSelect } from './AssetSelect'
 import s from './editor.module.css'
 
 export interface SlideMeta {
@@ -93,6 +95,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   const bg = slide?.background
   // What the Fill box turns back on: the fill it turned off, on this slide, else the first preset.
   const [stash, setStash] = useState<{ slide: string; bg: Background } | null>(null)
+  const pickAsset = useStableCallback((assetId: string) => onBackground({ ...(bg as Background), assetId }))
 
   if (!slide) {
     return (
@@ -109,10 +112,6 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   const kind = bg?.type ?? 'solid'
   const restore: Background =
     stash && stash.slide === slide.id ? stash.bg : { type: 'gradient', value: PRESET_BACKGROUNDS[0] }
-  // What a person browses, and the picture this slide already has even when it is a deck's own.
-  const assets = media.filter(
-    (m) => m.kind === (kind === 'video' ? 'video' : 'image') && (isBrowsable(m) || m.id === bg?.assetId)
-  )
 
   const setKind = (next: Background['type']): void => {
     // Pressing the kind already chosen changes nothing: it used to reset the gradient and the picture.
@@ -240,16 +239,15 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
 
         {filled && (kind === 'image' || kind === 'video') && (
           <>
-            {assets.length === 0 ? (
-              <p className={s.note}>No {kind === 'video' ? 'videos' : 'images'} in the media library</p>
-            ) : (
-              <Select
-                value={bg?.assetId ?? ''}
-                title={`${kind === 'video' ? 'Video' : 'Image'} from the media library`}
-                onChange={(e) => onBackground({ ...(bg as Background), assetId: e.target.value })}
-                options={assets.map((a) => ({ value: a.id, label: a.name }))}
-              />
-            )}
+            {/* What a person browses, and the picture this slide already has even when it is a deck's own. */}
+            <AssetSelect
+              media={media}
+              kind={kind === 'video' ? 'video' : 'image'}
+              value={bg?.assetId ?? null}
+              title={`${kind === 'video' ? 'Video' : 'Image'} from the media library`}
+              empty={`No ${kind === 'video' ? 'videos' : 'images'} in the media library`}
+              onPick={pickAsset}
+            />
             <button
               type="button"
               className={s.textBtn}

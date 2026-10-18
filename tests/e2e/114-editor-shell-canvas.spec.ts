@@ -231,7 +231,12 @@ const layerIds = (scope: Locator): Promise<string[]> =>
 const unsaved = (scope: Locator): Locator => scope.getByText('Unsaved changes', { exact: true })
 /** The newest toast with this text: the one a test just caused, not one left by the test before. */
 const toast = (text: string | RegExp): Locator => h.page.locator('.pretty').filter({ hasText: text }).last()
-const toastCount = (text: string | RegExp): Promise<number> => h.page.locator('.pretty').filter({ hasText: text }).count()
+/** How many times these words were toasted: the same words said again count up on one toast (data-count). */
+const toastCount = (text: string | RegExp): Promise<number> =>
+  h.page
+    .locator('[data-toast-stack] [role="status"]')
+    .filter({ hasText: text })
+    .evaluateAll((els) => els.reduce((n, el) => n + Number(el.getAttribute('data-count') ?? 1), 0))
 const menuItem = (label: string | RegExp): Locator => h.page.getByRole('menuitem', { name: label }).first()
 const anyMenu = (): Locator => h.page.locator('[role="menu"]').first()
 

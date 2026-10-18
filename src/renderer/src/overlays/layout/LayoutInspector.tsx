@@ -31,13 +31,15 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
+import { FONTS } from '../editor/InspectorText'
 import { HexField } from './HexField'
 import s from './layout.module.css'
 
 /** The five swatches the design shows, in the design's order. */
 const SWATCHES = [4, 1, 0, 2, 3].map((i) => PRESET_BACKGROUNDS[i])
 
-const FONTS = ['Geist', 'Poppins', 'System UI', 'Georgia']
+/** The slide editor's fonts: the ones the app carries, then ones every computer has. */
+const FONT_VALUES = FONTS.map((f) => f.value)
 
 /** Sensible starting point when the operator switches Size to Custom. */
 const CUSTOM_SIZE: Record<LayoutRegionKind, number> = {
@@ -198,7 +200,8 @@ export interface LayoutInspectorProps {
   regionKind: LayoutRegionKind
   regionOptions: Array<{ value: LayoutRegionKind; label: string }>
   onRegionKind: (kind: LayoutRegionKind) => void
-  onLayout: (mutate: (l: DisplayLayout) => DisplayLayout) => void
+  /** `coalesce` keys a run of edits into one undo step: a dragged slider or colour is one. */
+  onLayout: (mutate: (l: DisplayLayout) => DisplayLayout, coalesce?: string) => void
   onStyle: (patch: Partial<TextStyle>) => void
   onPreset: (preset: 'lower' | 'full') => void
   media: MediaAsset[]
@@ -255,8 +258,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
   const isScripture = layout.target === 'scripture'
   const boxOn = st.boxBackground !== null
 
-  const setBackground = (patch: Partial<Background>): void =>
-    onLayout((l) => ({ ...l, background: { ...l.background, ...patch } }))
+  const setBackground = (patch: Partial<Background>, coalesce?: string): void =>
+    onLayout((l) => ({ ...l, background: { ...l.background, ...patch } }), coalesce)
 
   const mediaKind = bg.type === 'video' ? 'video' : 'image'
   const pool = media.filter((m) => m.kind === mediaKind && (isBrowsable(m) || m.id === bg.assetId))
@@ -352,7 +355,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           title="Font family"
           value={st.fontFamily}
           onChange={(e) => onStyle({ fontFamily: e.target.value })}
-          options={FONTS.includes(st.fontFamily) ? FONTS : [st.fontFamily, ...FONTS]}
+          // A theme saved with a font no longer offered keeps showing it.
+          options={FONT_VALUES.includes(st.fontFamily) ? FONTS : [{ value: st.fontFamily, label: st.fontFamily }, ...FONTS]}
           style={{ width: '100%', height: 32 }}
         />
       </div>
@@ -735,7 +739,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               value={toHex(bg.value, '#000000')}
               width={92}
               title="Background color"
-              onChange={(value) => setBackground({ value })}
+              onChange={(value) => setBackground({ value }, 'bg:color')}
             />
           </label>
         )}
@@ -748,7 +752,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
                 value={grad.accent}
                 width={70}
                 title="Accent color"
-                onChange={(accent) => setBackground({ value: GRADIENT(accent, grad.depth) })}
+                onChange={(accent) => setBackground({ value: GRADIENT(accent, grad.depth) }, 'bg:accent')}
               />
             </label>
             <label className={s.numField}>
@@ -757,7 +761,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
                 value={grad.depth}
                 width={70}
                 title="Depth color"
-                onChange={(depth) => setBackground({ value: GRADIENT(grad.accent, depth) })}
+                onChange={(depth) => setBackground({ value: GRADIENT(grad.accent, depth) }, 'bg:depth')}
               />
             </label>
           </div>
@@ -777,7 +781,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             {pool.length === 0 && (
               <p className={s.hint}>No {mediaKind}s in the media library</p>
             )}
-            <FitControls fit={bg.fit ?? 'cover'} crop={bg.crop} onChange={(patch) => setBackground(patch)} />
+            <FitControls fit={bg.fit ?? 'cover'} crop={bg.crop} onChange={(patch) => setBackground(patch, 'bg:fit')} />
             {bg.type === 'video' && (
               <div className={s.inline}>
                 <Check label="Loop" checked={bg.loop !== false} onChange={(loop) => setBackground({ loop })} />
@@ -791,7 +795,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               min={0}
               max={90}
               read={`${Math.round((bg.dim ?? 0) * 100)}%`}
-              onChange={(n) => setBackground({ dim: n / 100 })}
+              onChange={(n) => setBackground({ dim: n / 100 }, 'bg:dim')}
             />
           </div>
         )}

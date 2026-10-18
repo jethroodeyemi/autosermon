@@ -208,9 +208,10 @@ test.describe('effects', () => {
     await expect(h.page.locator('[title="Stroke width"]').first()).toBeVisible()
     await expect(h.page.locator('[title="Stroke color"]').first()).toBeVisible()
     await stroke.uncheck()
-    // Close this popover explicitly: while it is open its backdrop covers the
-    // shadow button, and a stray Escape would close the whole editor.
-    await h.page.locator('button[title="Close"]').last().click()
+    // Escape closes the popover alone: the editor under it stays open.
+    await h.page.keyboard.press('Escape')
+    await expect(stroke).toHaveCount(0)
+    await expect(h.page.locator('[data-screen-label="Output theme editor"]')).toBeVisible()
     await h.page.waitForTimeout(200)
 
     await h.page.getByRole('button', { name: /^Text shadow/ }).click()

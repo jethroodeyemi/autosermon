@@ -172,8 +172,11 @@ test('a theme picked in the rail asks first when the one open has unsaved change
   await openEditor()
   // A new theme to go to: the + beside the list copies the open one, and opens the copy.
   const count = await themes().count()
+  const copied = await themes().and(h.page.locator('[aria-pressed="true"]')).getAttribute('title')
   await rail().locator('button[title="Duplicate theme"]').click()
   await expect(themes()).toHaveCount(count + 1)
+  // The copy is the one open, not the first of the list.
+  await expect(themes().and(h.page.locator('[aria-pressed="true"]'))).toHaveAttribute('title', `${copied} copy`)
   const openName = await themes().and(h.page.locator('[aria-pressed="true"]')).getAttribute('title')
   const other = themes().and(h.page.locator('[aria-pressed="false"]')).first()
   const otherName = await other.getAttribute('title')

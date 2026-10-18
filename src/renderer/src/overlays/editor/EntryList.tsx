@@ -7,11 +7,13 @@
  * kept in view; one with unsaved changes carries a dot until Save. A
  * right-click opens the entry's own menu, open or not.
  */
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
-import { SlideViewAuto } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { cx, Spinner } from '@/components/ui'
+import { RailThumb } from './RailThumb'
+import { useRail } from './rail-view'
 import s from './editor.module.css'
 
 /** What a dragged layer row carries (LayerList), so an entry in the rail can take a copy. */
@@ -32,9 +34,6 @@ export interface EntryListProps {
   /** "New prop", for the add button; absent, there is none. */
   addLabel?: string
   adding?: boolean
-  timerSeconds: number
-  timerLabel?: string
-  timerActive: boolean
   onSelect: (id: string) => void
   /** Right-click: the entry's own menu, whether or not it is the one open. */
   onContextMenu?: (id: string, e: React.MouseEvent) => void
@@ -43,15 +42,94 @@ export interface EntryListProps {
   onDropLayers?: (id: string, layerIds: string[]) => void
 }
 
-export const EntryList: React.FC<EntryListProps> = ({
+interface EntryRowProps {
+  id: string
+  name: string
+  slide: Slide
+  dirty: boolean
+  on: boolean
+  /** A dragged layer is over this entry. */
+  dropOn: boolean
+  /** Near the view, so its slide is drawn. */
+  near: boolean
+  /** Takes dropped layers (it is not the one open, and the editor takes copies). */
+  takesLayers: boolean
+  hasMenu: boolean
+  resolveAsset: (id: string) => string | undefined
+  /* The handlers keep their identity (useStableCallback), and take the entry's id. */
+  onSelect: (id: string) => void
+  onContextMenu: (id: string, e: React.MouseEvent) => void
+  /** A dragged layer came over this entry, or left it. */
+  onDropOn: (id: string, over: boolean) => void
+  onDropLayers: (id: string, layerIds: string[]) => void
+}
+
+const EntryRowView: React.FC<EntryRowProps> = ({
+  id,
+  name,
+  slide,
+  dirty,
+  on,
+  dropOn,
+  near,
+  takesLayers,
+  hasMenu,
+  resolveAsset,
+  onSelect,
+  onContextMenu,
+  onDropOn,
+  onDropLayers
+}) => (
+  <button
+    type="button"
+    className={cx(s.slideRow, s.entryRow, on && s.slideRowOn)}
+    data-editor-entry={id}
+    data-dirty={dirty || undefined}
+    data-drop-target={dropOn || undefined}
+    aria-current={on || undefined}
+    aria-label={name}
+    title={name}
+    onClick={() => onSelect(id)}
+    onContextMenu={hasMenu ? (e) => onContextMenu(id, e) : undefined}
+    onDragOver={(e) => {
+      if (!takesLayers || !e.dataTransfer.types.includes(LAYERS_DRAG)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+      onDropOn(id, true)
+    }}
+    onDragLeave={() => onDropOn(id, false)}
+    onDrop={(e) => {
+      onDropOn(id, false)
+      const raw = e.dataTransfer.getData(LAYERS_DRAG)
+      if (!raw || !takesLayers) return
+      e.preventDefault()
+      try {
+        onDropLayers(id, JSON.parse(raw) as string[])
+      } catch {
+        // Not ours.
+      }
+    }}
+  >
+    <span className={s.slideRowLabel}>
+      <span className="truncate">{name}</span>
+      {dirty && <span className={s.entryDirty} title="Unsaved changes" />}
+    </span>
+    {/* The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit). */}
+    <span className={cx(s.thumb, s.entryThumb, on && s.thumbOn)} data-fit-cell="">
+      <RailThumb slide={slide} near={near} resolveAsset={resolveAsset} />
+    </span>
+  </button>
+)
+
+/** Memoised: an entry is drawn again when its own draft, name or marks change, not with every edit to another. */
+const EntryRowItem = React.memo(EntryRowView)
+
+const EntryListView: React.FC<EntryListProps> = ({
   heading,
   entries,
   currentId,
   addLabel,
   adding,
-  timerSeconds,
-  timerLabel,
-  timerActive,
   onSelect,
   onContextMenu,
   onAdd,
@@ -61,33 +139,17 @@ export const EntryList: React.FC<EntryListProps> = ({
   /** The entry a dragged layer is over. */
   const [dropOn, setDropOn] = useState<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const opened = useRef(false)
+  const order = useMemo(() => entries.map((e) => e.id).join('\n'), [entries])
+  // The entry being edited is in view: centred when the editor opens, and scrolled to the nearest edge after that.
+  const isNear = useRail(scroller, 'data-editor-entry', currentId, order)
 
-  /*
-   * The entry being edited is in view: centred when the editor opens, and
-   * scrolled to the nearest edge when it changes after that. Done on the
-   * list itself rather than with scrollIntoView, which would also scroll the
-   * panes around it.
-   */
-  useLayoutEffect(() => {
-    const reveal = (centre: boolean): void => {
-      const box = scroller.current
-      const row = box?.querySelector<HTMLElement>(`[data-editor-entry="${CSS.escape(currentId)}"]`)
-      if (!box || !row) return
-      const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop
-      const bottom = top + row.offsetHeight
-      if (centre) box.scrollTop = Math.max(0, top - (box.clientHeight - row.offsetHeight) / 2)
-      else if (top < box.scrollTop) box.scrollTop = top - 8
-      else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8
-    }
-    const centre = !opened.current
-    opened.current = true
-    reveal(centre)
-    if (!centre) return undefined
-    // Once more after the first paint, when the panes have taken their sizes.
-    const frame = requestAnimationFrame(() => reveal(true))
-    return () => cancelAnimationFrame(frame)
-  }, [currentId])
+  const select = useStableCallback((id: string) => onSelect(id))
+  const menu = useStableCallback((id: string, e: React.MouseEvent) => onContextMenu?.(id, e))
+  // Leaving one entry clears the mark only if it is still that entry's.
+  const markDrop = useStableCallback((id: string, over: boolean) =>
+    setDropOn((cur) => (over ? id : cur === id ? null : cur))
+  )
+  const dropLayers = useStableCallback((id: string, ids: string[]) => onDropLayers?.(id, ids))
 
   return (
     <>
@@ -110,60 +172,39 @@ export const EntryList: React.FC<EntryListProps> = ({
         )}
       </div>
 
-      <div ref={scroller} className={s.slidesScroll} data-editor-entries>
+      <div
+        ref={scroller}
+        className={s.slidesScroll}
+        data-editor-entries
+        // The thumbnails fit their text as they near this scroller's view (SlideView deferFit).
+        data-fit-root=""
+      >
         {entries.map((entry) => {
           const on = entry.id === currentId
           return (
-            <button
+            <EntryRowItem
               key={entry.id}
-              type="button"
-              className={cx(s.slideRow, s.entryRow, on && s.slideRowOn)}
-              data-editor-entry={entry.id}
-              data-dirty={entry.dirty || undefined}
-              data-drop-target={dropOn === entry.id || undefined}
-              aria-current={on || undefined}
-              aria-label={entry.name}
-              title={entry.name}
-              onClick={() => onSelect(entry.id)}
-              onContextMenu={onContextMenu ? (e) => onContextMenu(entry.id, e) : undefined}
-              onDragOver={(e) => {
-                if (on || !onDropLayers || !e.dataTransfer.types.includes(LAYERS_DRAG)) return
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'copy'
-                setDropOn(entry.id)
-              }}
-              onDragLeave={() => setDropOn((cur) => (cur === entry.id ? null : cur))}
-              onDrop={(e) => {
-                setDropOn(null)
-                const raw = e.dataTransfer.getData(LAYERS_DRAG)
-                if (!raw || !onDropLayers) return
-                e.preventDefault()
-                try {
-                  onDropLayers(entry.id, JSON.parse(raw) as string[])
-                } catch {
-                  // Not ours.
-                }
-              }}
-            >
-              <span className={s.slideRowLabel}>
-                <span className="truncate">{entry.name}</span>
-                {entry.dirty && <span className={s.entryDirty} title="Unsaved changes" />}
-              </span>
-              <span className={cx(s.thumb, s.entryThumb, on && s.thumbOn)}>
-                <SlideViewAuto
-                  transparency
-                  still
-                  slide={entry.slide}
-                  timerSeconds={timerSeconds}
-                  timerLabel={timerLabel}
-                  timerActive={timerActive}
-                  resolveAsset={resolveAsset}
-                />
-              </span>
-            </button>
+              id={entry.id}
+              name={entry.name}
+              slide={entry.slide}
+              dirty={entry.dirty}
+              on={on}
+              dropOn={dropOn === entry.id}
+              near={isNear(entry.id)}
+              takesLayers={!on && Boolean(onDropLayers)}
+              hasMenu={Boolean(onContextMenu)}
+              resolveAsset={resolveAsset}
+              onSelect={select}
+              onContextMenu={menu}
+              onDropOn={markDrop}
+              onDropLayers={dropLayers}
+            />
           )
         })}
       </div>
     </>
   )
 }
+
+/** Memoised, as the slide rail is. */
+export const EntryList = React.memo(EntryListView)
