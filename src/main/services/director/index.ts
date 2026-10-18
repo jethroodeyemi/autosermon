@@ -22,13 +22,17 @@ import type {
   Detection,
   DirectorState,
   Id,
+  MainEvent,
   Playlist,
   SegmentKind,
   ServiceItem,
   Session,
+  Slide,
   TranscriptLine
 } from '@shared/types'
+import type { LibrarySnapshot } from '@shared/ipc'
 import type { ServiceContext, ServiceModule } from '../../context'
+import { onMainEvent } from '../../ipc'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentKind, segmentSings } from '@shared/types'
@@ -141,8 +145,8 @@ let songIndexes = new Map<Id, SongIndex>()
  * names no list and does not sing. See `nextListFor`.
  */
 let nextIndexes = new Map<number, SongIndex>()
-/** The list the follower searched last, so a change of list clears its place. */
-let lastSearched: SongIndex | null = null
+/** The list the follower searched last, so a change of list clears its place. See `listInPlay`. */
+let lastSearched: string | null = null
 let tracker = new SegmentTracker([])
 /** The presentation the current item is preached from, followed; see deck.ts. */
 let deck: DeckFollower | null = null
@@ -166,8 +170,12 @@ let knownUp: string | null = null
  * back without stopping the service (8 Oct). Off, the service is still
  * followed — its parts, its timer, the place in a song — but nothing here puts
  * a slide up or takes one down; verses and notes the window holds itself.
+ *
+ * Off until a service starts, as a fresh window has it: a window loaded again
+ * takes the switch from here (DirectorState.autoLive), and one reloaded after a
+ * failed start would otherwise come back with Auto live on.
  */
-let autoLiveOn = true
+let autoLiveOn = false
 /** The place in the song is gone, and with it the slide just left. */
 const forgetPlace = (): void => {
   position = null
@@ -512,6 +520,7 @@ const state = (): DirectorState => {
      * is there, not what is in it.
      */
     autoLiveKinds: session?.autoLive ?? null,
+    autoLive: autoLiveOn,
     heldByOperator: tracker.heldByOperator,
     presentation: deck
       ? {
@@ -573,9 +582,9 @@ const publish = (): void => {
 /**
  * Reloads the schedule and playlist the director is running.
  *
- * Called whenever the library changes, because an operator editing a song
- * mid-service must not leave the follower matching against lyrics that are no
- * longer on the screen.
+ * At boot, on Start, and when a service is chosen. A library change while a
+ * service runs re-reads only the songs and the presentation (`refresh`), so an
+ * edit to the order of service does not move the part the service is in.
  */
 const reload = async (): Promise<void> => {
   const library = ctx().services.library
@@ -620,6 +629,30 @@ const reload = async (): Promise<void> => {
   playlistId = playlist?.id ?? null
 
   items = new Map(snapshot.items.map((item) => [item.id, item]))
+  buildIndexes(snapshot)
+  // Lists read afresh for a service chosen afresh: the place in the last one goes (see songsInPlay).
+  lastSearched = null
+
+  // The item's presentation may have been edited, or a different one named.
+  const fresh = enabled ? deckFor(tracker.state.index) : null
+  const place = fresh && deck?.itemId === fresh.itemId ? deck.slide : null
+  deck = fresh
+  if (deck && place !== null) deck.sync(place, now())
+  publish()
+}
+
+/**
+ * Every item the follower reads: the songs of each list it builds an index
+ * from, and the presentation each part is preached from. An edit to anything
+ * else in the library rebuilds nothing.
+ */
+let followedIds = new Set<Id>()
+
+/** The song indexes for the service's list and every list its parts name, from `items`. */
+const buildIndexes = (snapshot: Pick<LibrarySnapshot, 'playlists'>): void => {
+  const playlist = playlistId ? snapshot.playlists.find((p) => p.id === playlistId) : undefined
+  const followed = new Set<Id>()
+  for (const session of sessions) if (session.presentationId) followed.add(session.presentationId)
   /*
    * Only the playlist's own songs, in its order.
    *
@@ -628,10 +661,12 @@ const reload = async (): Promise<void> => {
    * follower would spend the morning choosing between six settings of the same
    * chorus. The playlist is the statement of what is being sung today.
    */
-  const songsOf = (list: Playlist | undefined): ServiceItem[] =>
-    (list?.itemIds ?? [])
+  const songsOf = (list: Playlist | undefined): ServiceItem[] => {
+    for (const id of list?.itemIds ?? []) followed.add(id)
+    return (list?.itemIds ?? [])
       .map((id) => items.get(id))
       .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
+  }
   songIndex = new SongIndex(songsOf(playlist))
 
   /*
@@ -668,12 +703,151 @@ const reload = async (): Promise<void> => {
     nextIndexes.set(index, new SongIndex(both))
   })
 
-  // The item's presentation may have been edited, or a different one named.
-  const fresh = enabled ? deckFor(tracker.state.index) : null
-  const place = fresh && deck?.itemId === fresh.itemId ? deck.slide : null
-  deck = fresh
-  if (deck && place !== null) deck.sync(place, now())
+  followedIds = followed
+  builtLists = listsKey(snapshot)
+}
+
+/** What each list the indexes were built from held, in order: a playlist saved unchanged rebuilds nothing. */
+let builtLists = ''
+
+const listsKey = (snapshot: Pick<LibrarySnapshot, 'playlists'>): string =>
+  [playlistId, ...sessions.map((s) => s.playlistId)]
+    .filter((id): id is Id => Boolean(id))
+    .map((id) => `${id}:${snapshot.playlists.find((p) => p.id === id)?.itemIds.join(',') ?? ''}`)
+    .join('|')
+
+/* ------------------------------------------------------ library changes */
+
+/*
+ * A library change while a service runs.
+ *
+ * The follower used to keep the items it read at Start for the whole morning.
+ * The library replaces an item whenever it is saved, so a typo the operator
+ * corrected mid-song came back on the next line the choir sang — the follower
+ * renewing its hold on the slide up wrote its old copy back over the corrected
+ * one — and a song dragged into the playlist for an unplanned call was never
+ * followed, because the index built at Start did not hold it.
+ *
+ * Read again a moment after the change, so a burst of saves is one re-read:
+ * the items, the song indexes and the presentation, and nothing about the
+ * order of service. The Timer saves the schedule every time a part starts, and
+ * re-resolving it from here would move the part the service is in.
+ */
+const REFRESH_MS = 300
+let refreshTimer: ReturnType<typeof setTimeout> | null = null
+/** Since the last re-read: whether anything may have changed, whether a playlist did, and which items. */
+let changedAll = false
+let changedLists = false
+const changedItems = new Set<Id>()
+let unsubscribeLibrary: (() => void) | null = null
+
+const libraryChanged = (event: Extract<MainEvent, { type: 'library:changed' }>): void => {
+  // Not running: Start and a service chosen read the library whole.
+  if (!enabled) return
+  const named = event.collections
+  if (!named) changedAll = true
+  if (named?.includes('playlists')) changedLists = true
+  if (named?.includes('items')) {
+    if (event.itemIds) for (const id of event.itemIds) changedItems.add(id)
+    else changedAll = true
+  }
+  if (!changedAll && !changedLists && !changedItems.size) return
+  // Not pushed back by each save after it: a re-read within the moment, however long the burst.
+  if (refreshTimer) return
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null
+    void refresh().catch((err) => trace('refresh-failed', { err: String(err) }))
+  }, REFRESH_MS)
+}
+
+const cancelRefresh = (): void => {
+  if (refreshTimer) clearTimeout(refreshTimer)
+  refreshTimer = null
+  changedAll = false
+  changedLists = false
+  changedItems.clear()
+}
+
+/**
+ * A place in a song after the song was edited: the same slide, found by its id
+ * wherever the edit moved it. Null when the song or that slide has gone.
+ */
+const placeAfterEdit = <P extends SongPosition>(at: P | null, before: Map<Id, ServiceItem>): P | null => {
+  if (!at) return null
+  const item = items.get(at.itemId)
+  if (!item) return null
+  const was = before.get(at.itemId)?.slides[at.slideIndex]
+  // A song the follower read after its last look: only the index to go on.
+  if (!was) return item.slides[at.slideIndex] ? at : null
+  if (item.slides[at.slideIndex]?.id === was.id) return at
+  const slideIndex = item.slides.findIndex((slide) => slide.id === was.id)
+  return slideIndex < 0 ? null : { ...at, slideIndex }
+}
+
+const refresh = async (): Promise<void> => {
+  const all = changedAll
+  const lists = changedLists
+  const changed = [...changedItems]
+  cancelRefresh()
+  const library = ctxRef?.services.library
+  if (!enabled || !library) return
+  const snapshot = await library.snapshot()
+  if (!enabled) return
+
+  const before = items
+  items = new Map(snapshot.items.map((item) => [item.id, item]))
+  const listsMoved = lists && listsKey(snapshot) !== builtLists
+  // The song up counts too when it is on no list: one the operator put up from the library.
+  const followedEdited = changed.some((id) => followedIds.has(id) || id === position?.itemId)
+  if (!all && !listsMoved && !followedEdited) return
+
+  const searchingBefore = lastSearched
+  buildIndexes(snapshot)
+  /*
+   * The place in the song is kept: the list is the same list, rebuilt, and an
+   * edit to one song — or to the next one in the set — says nothing about where
+   * the choir is. It goes only with the song or the slide it was on.
+   */
+  if (listInPlay().key === searchingBefore) {
+    const kept = placeAfterEdit(position, before)
+    if (!kept) forgetPlace()
+    else position = kept
+    left = placeAfterEdit(left, before)
+  }
+
+  // The presentation being followed, when it is the one edited: its place found again the same way.
+  const deckId = sessions[tracker.state.index]?.presentationId
+  if (all || (deckId && changed.includes(deckId))) {
+    const place = deck?.slide ?? null
+    const fresh = deckFor(tracker.state.index)
+    const kept =
+      fresh && place !== null && deck?.itemId === fresh.itemId
+        ? placeAfterEdit({ itemId: fresh.itemId, slideIndex: place }, before)
+        : null
+    deck = fresh
+    if (deck && kept) deck.sync(kept.slideIndex, now())
+  }
+  trace('refresh', { all, lists: listsMoved, items: changed.length, songs: songIndex.songs().length })
   publish()
+}
+
+/**
+ * The item as the library holds it this moment, and the slide asked for in it.
+ *
+ * What goes on the screens is read from the library at the moment it goes up,
+ * not from the follower's copy: that is re-read a moment after a change, and a
+ * hold renewed in that moment would put the slide back as it was before the
+ * operator corrected it. Null when an edit has put another slide at that
+ * index: the follower's place is in its own copy until the re-read moves it.
+ * Null too for an item deleted since: its old copy is not put back up.
+ */
+const slideNow = (itemId: Id, slideIndex: number): { item: ServiceItem; slide: Slide } | null => {
+  const library = ctx().services.library
+  const item = library ? library.getItem(itemId) : items.get(itemId)
+  const slide = item?.slides[slideIndex]
+  if (!item || !slide) return null
+  const known = items.get(itemId)?.slides[slideIndex]
+  return !known || known.id === slide.id ? { item, slide } : null
 }
 
 /* ------------------------------------------------------------- actions */
@@ -705,9 +879,9 @@ const songsGoLive = (): boolean => {
  * a guess that the next pass may withdraw has no business making them.
  */
 const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string): void => {
-  const item = items.get(itemId)
-  const slide = item?.slides[slideIndex]
-  if (!item || !slide) return
+  const found = slideNow(itemId, slideIndex)
+  if (!found) return
+  const { item, slide } = found
   // Held back by this item, or by the church: the operator puts the songs up, and nothing here moves.
   if (!songsGoLive()) {
     follow({ k: 'held', at: now(), name: item.name, slide: slideIndex, settled, wall: Date.now() })
@@ -789,9 +963,9 @@ const deckFor = (index: number): DeckFollower | null => {
  */
 const showDeckSlide = (to: number, why: string): void => {
   if (!deck || !autoLiveOn) return
-  const item = items.get(deck.itemId)
-  const slide = item?.slides[to]
-  if (!item || !slide) return
+  const found = slideNow(deck.itemId, to)
+  if (!found) return
+  const { item, slide } = found
   const shown = ctx().services.program?.show(
     { type: 'slide', itemId: item.id, slideIndex: to, slide },
     { holdMs: holdMs(), rank: 'slide', actions: true }
@@ -993,15 +1167,29 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
  * in the list it is now searching.
  */
 const songsInPlay = (): SongIndex => {
-  const index = tracker.state.index
-  const named = sessions[index]?.playlistId ?? null
-  const searching = nextIndexes.get(index) ?? ((named && songIndexes.get(named)) || songIndex)
-  if (searching !== lastSearched) {
-    lastSearched = searching
+  const { key, searching } = listInPlay()
+  if (key !== lastSearched) {
+    lastSearched = key
     forgetPlace()
     songEntry.reset()
   }
   return searching
+}
+
+/**
+ * The list this part sings from, and which list that is.
+ *
+ * Told apart by the list rather than by its index: a library change rebuilds
+ * every index mid-song (`refresh`), and the place in the song is still good.
+ */
+const listInPlay = (): { key: string; searching: SongIndex } => {
+  const index = tracker.state.index
+  const named = sessions[index]?.playlistId ?? null
+  const next = nextIndexes.get(index)
+  if (next) return { key: `next:${index}`, searching: next }
+  const own = named ? songIndexes.get(named) : undefined
+  if (own) return { key: `list:${named}`, searching: own }
+  return { key: `service:${playlistId ?? ''}`, searching: songIndex }
 }
 
 /**
@@ -1989,6 +2177,7 @@ const stop = (): void => {
   if (ticker) clearInterval(ticker)
   ticker = null
   enabled = false
+  cancelRefresh()
   forgetPlace()
   knownUp = null
   deck = null
@@ -2015,7 +2204,11 @@ const mod: ServiceModule = {
     })
 
     context.handle('director:autoLive', async (on: boolean) => {
-      autoLiveOn = on !== false
+      const next = on !== false
+      if (next === autoLiveOn) return
+      autoLiveOn = next
+      // Every window, and one loaded again later, shows the switch as it is held here.
+      publish()
     })
 
     context.handle('director:use', async (schedule: Id | null, playlist: Id | null) => {
@@ -2066,12 +2259,18 @@ const mod: ServiceModule = {
   async ready() {
     const transcription = ctxRef?.services.transcription
     unsubscribe = transcription?.onLine?.(onLine) ?? null
+    unsubscribeLibrary ??= onMainEvent((event) => {
+      if (event.type === 'library:changed') libraryChanged(event)
+    })
     await reload().catch(() => undefined)
   },
 
   dispose() {
     unsubscribe?.()
     unsubscribe = null
+    unsubscribeLibrary?.()
+    unsubscribeLibrary = null
+    cancelRefresh()
     if (ticker) clearInterval(ticker)
     ticker = null
     enabled = false

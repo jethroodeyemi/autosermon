@@ -3,14 +3,14 @@
  *
  * As well as rendering the transcript this module *is* the renderer-side audio
  * capture: the main process owns the ASR session, but microphone access lives
- * in a window, so browser mode runs `webkitSpeechRecognition` here and cloud /
- * local modes downsample microphone audio to 16 kHz mono PCM16 and push ~250 ms
- * buffers upstream. Capture is driven by a module-level store subscription
+ * in a window, so this downsamples microphone audio to 16 kHz mono PCM16 — on
+ * the audio thread where it can (captureWorklet) — and pushes 100 ms buffers
+ * upstream. Capture is driven by a module-level store subscription
  * rather than the component, so a session keeps streaming while the operator is
  * on another screen. The panel itself is shared with the Bible screen, hence no
  * required props.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useStore } from '@/store'
@@ -20,21 +20,24 @@ import { HeardRail } from './HeardRail'
 import s from './service.module.css'
 import { keyLabel } from '@/lib/chord'
 import { useModelSetup } from '@/hooks/useModelSetup'
+import { useStableCallback } from '@/lib/useStableCallback'
+import { makeHighlighter, type Highlighter, type Mark, type MarkGroup } from './transcriptMarks'
+import { CAPTURE_PROCESSOR, PcmChunker, TARGET_RATE } from './captureDsp'
+import captureWorkletUrl from './captureWorklet?worker&url'
 
 /* -------------------------------------------------------- capture */
 
-/**
- * 16 kHz mono, 100 ms per push.
+/*
+ * 16 kHz mono, 100 ms per push (captureDsp).
  *
  * A word's last sample used to wait for a 4096-frame processor buffer and then
  * for a 250 ms chunk to fill before the main process saw it: a median of 251 ms
  * (p90 391) on the way to the recogniser, modelled over the real push cadence,
  * and missing from every latency the app reports, because `heardAt` is stamped
  * when audio reaches the main process. 1024 frames and 100 ms pushes bring it to
- * a median of 81 ms (p90 126), for ten small messages a second.
+ * a median of 81 ms (p90 126), for ten small messages a second. The audio
+ * worklet hands over 128 frames at a time, so a chunk leaves as it fills.
  */
-const TARGET_RATE = 16_000
-const CHUNK_SAMPLES = TARGET_RATE / 10
 
 interface CaptureSnapshot {
   error: string | null
@@ -60,43 +63,55 @@ const publish = (next: CaptureSnapshot): void => {
   snapshotListeners.forEach((fn) => fn())
 }
 
-/**
- * A windowed-sinc low-pass, carried across buffers.
- *
- * Decimating without one folds every frequency above the new Nyquist back
- * into the speech band, which is what the hand-written downsample here used
- * to do. Only reached when the AudioContext would not run at 16 kHz; state is
- * kept between calls so the filter does not restart, and click, on every
- * 4096-sample buffer.
- */
-const makeLowPass = (ratio: number): ((input: Float32Array) => Float32Array) => {
-  const taps = 65
-  const mid = (taps - 1) / 2
-  const cutoff = 0.45 / ratio
-  const h = new Float32Array(taps)
-  let sum = 0
-  for (let i = 0; i < taps; i += 1) {
-    const n = i - mid
-    const sinc = n === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * n) / (Math.PI * n)
-    // Hamming window, so the stop band is deep enough to matter.
-    h[i] = sinc * (0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (taps - 1)))
-    sum += h[i]
-  }
-  for (let i = 0; i < taps; i += 1) h[i] /= sum
+/** Where the microphone's samples are cut into chunks, and how to let go of it. */
+interface CaptureTap {
+  node: AudioNode
+  detach: () => void
+}
 
-  const history = new Float32Array(taps - 1)
-  return (input) => {
-    const padded = new Float32Array(history.length + input.length)
-    padded.set(history, 0)
-    padded.set(input, history.length)
-    const out = new Float32Array(input.length)
-    for (let i = 0; i < input.length; i += 1) {
-      let acc = 0
-      for (let k = 0; k < taps; k += 1) acc += h[k] * (padded[i + history.length - k + mid] ?? 0)
-      out[i] = acc
+/**
+ * On the audio thread, where a busy window cannot drop audio (captureWorklet).
+ * Null where the runtime has no worklets or the module would not load, and
+ * the window-thread tap below does the same job.
+ */
+const workletTap = async (ctx: AudioContext, send: (pcm: ArrayBuffer) => void): Promise<CaptureTap | null> => {
+  if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return null
+  try {
+    await ctx.audioWorklet.addModule(captureWorkletUrl)
+    const node = new AudioWorkletNode(ctx, CAPTURE_PROCESSOR, {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      // Mixed down to one channel before it arrives, as the ScriptProcessor's single input did.
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers'
+    })
+    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => send(e.data)
+    return {
+      node,
+      detach: () => {
+        node.port.onmessage = null
+        node.port.postMessage('stop')
+        node.port.close()
+      }
     }
-    history.set(padded.subarray(padded.length - history.length))
-    return out
+  } catch (err) {
+    console.warn('capture: the audio worklet did not load; capturing on the window thread', err)
+    return null
+  }
+}
+
+/** The window-thread fallback: a long task here loses the audio that arrives during it. */
+const scriptTap = (ctx: AudioContext, send: (pcm: ArrayBuffer) => void): CaptureTap => {
+  const processor = ctx.createScriptProcessor(1024, 1, 1)
+  const chunker = new PcmChunker(ctx.sampleRate / TARGET_RATE, (pcm) => send(pcm.buffer as ArrayBuffer))
+  processor.onaudioprocess = (e) => chunker.push(e.inputBuffer.getChannelData(0))
+  return {
+    node: processor,
+    detach: () => {
+      processor.onaudioprocess = null
+    }
   }
 }
 
@@ -199,63 +214,48 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
       }
       void ctx.resume().catch(() => undefined)
       const source = ctx.createMediaStreamSource(stream)
-      const processor = ctx.createScriptProcessor(1024, 1, 1)
-      // A silent sink keeps the processor pumping without echoing into the room.
+      // A silent sink keeps the tap pumping without echoing into the room.
       const sink = ctx.createGain()
       sink.gain.value = 0
-
-      const ratio = ctx.sampleRate / TARGET_RATE
-      let queue: number[] = []
-      // Only built when the context would not run at 16 kHz; at ratio 1 there
-      // is nothing to filter and nothing to interpolate.
-      const lowPass = ratio > 1.001 ? makeLowPass(ratio) : null
-
-      processor.onaudioprocess = (e) => {
-        const raw = e.inputBuffer.getChannelData(0)
-        if (!lowPass) {
-          for (let i = 0; i < raw.length; i += 1) queue.push(raw[i] ?? 0)
-        } else {
-          const input = lowPass(raw)
-          const outLength = Math.floor(input.length / ratio)
-          for (let i = 0; i < outLength; i += 1) {
-            const pos = i * ratio
-            const i0 = Math.floor(pos)
-            const frac = pos - i0
-            const a = input[i0] ?? 0
-            const b = input[i0 + 1] ?? a
-            queue.push(a + (b - a) * frac)
-          }
-        }
-        while (queue.length >= CHUNK_SAMPLES) {
-          const slice = queue.slice(0, CHUNK_SAMPLES)
-          queue = queue.slice(CHUNK_SAMPLES)
-          const pcm = new Int16Array(CHUNK_SAMPLES)
-          for (let i = 0; i < CHUNK_SAMPLES; i += 1) {
-            const v = Math.max(-1, Math.min(1, slice[i]))
-            pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff
-          }
-          void window.autosermon['transcribe:pushAudio'](pcm.buffer, false).catch(() => undefined)
-        }
+      const send = (pcm: ArrayBuffer): void => {
+        void window.autosermon['transcribe:pushAudio'](pcm, false).catch(() => undefined)
       }
 
-      source.connect(processor)
-      processor.connect(sink)
-      sink.connect(ctx.destination)
-
-      teardownCapture = () => {
-        stopped = true
-        processor.onaudioprocess = null
+      let tap: CaptureTap | null = null
+      const release = (): void => {
+        tap?.detach()
         try {
           source.disconnect()
-          processor.disconnect()
+          tap?.node.disconnect()
           sink.disconnect()
         } catch {
           /* nodes already detached */
         }
         stream.getTracks().forEach((t) => t.stop())
-        void window.autosermon['transcribe:pushAudio'](new ArrayBuffer(0), true).catch(() => undefined)
         void ctx.close().catch(() => undefined)
       }
+      // A stop while the worklet loads: nothing was sent, so there is nothing to end.
+      teardownCapture = () => {
+        stopped = true
+        release()
+      }
+
+      void workletTap(ctx, send).then((fromWorklet) => {
+        if (stopped) {
+          fromWorklet?.detach()
+          return
+        }
+        tap = fromWorklet ?? scriptTap(ctx, send)
+        source.connect(tap.node)
+        tap.node.connect(sink)
+        sink.connect(ctx.destination)
+
+        teardownCapture = () => {
+          stopped = true
+          release()
+          void window.autosermon['transcribe:pushAudio'](new ArrayBuffer(0), true).catch(() => undefined)
+        }
+      })
     })
     .catch((err: unknown) => {
       const name = err instanceof Error ? err.name : ''
@@ -374,41 +374,281 @@ function useStickyFlag(key: string, fallback: boolean): [boolean, (next: boolean
 
 /* ------------------------------------------------------- highlighting */
 
-const escapeRe = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-interface Mark {
-  start: number
-  end: number
-  className: string
-}
-
-const collect = (text: string, source: string, className: string, marks: Mark[]): void => {
-  const re = new RegExp(source, 'gi')
-  let match = re.exec(text)
-  while (match) {
-    if (match[0].length) marks.push({ start: match.index, end: match.index + match[0].length, className })
-    if (re.lastIndex === match.index) re.lastIndex += 1
-    match = re.exec(text)
-  }
-}
-
+/** Marks come in order and never overlap (transcriptMarks). */
 const renderMarked = (text: string, marks: Mark[]): React.ReactNode => {
   if (marks.length === 0) return text
-  const sorted = marks.slice().sort((a, b) => a.start - b.start || b.end - a.end)
   const parts: React.ReactNode[] = []
   let cursor = 0
-  sorted.forEach((m, i) => {
-    if (m.start < cursor) return
+  for (const m of marks) {
     if (m.start > cursor) parts.push(text.slice(cursor, m.start))
     parts.push(
-      <mark key={`${m.start}-${i}`} className={m.className}>
+      <mark key={m.start} className={m.className}>
         {text.slice(m.start, m.end)}
       </mark>
     )
     cursor = m.end
-  })
+  }
   if (cursor < text.length) parts.push(text.slice(cursor))
   return parts
+}
+
+/* -------------------------------------------------------------- lines */
+
+/**
+ * The newest lines drawn; "Show earlier lines" adds as many again above.
+ *
+ * A paragraph ends at a pause or after 25 seconds, so a two-hour service is
+ * several hundred of them, and every one used to be drawn and laid out again
+ * for each word the recogniser revised. Two hundred is most of an hour. A
+ * search still looks through, and shows, every line of the session.
+ */
+const TAIL = 200
+
+interface RowProps {
+  line: TranscriptLine
+  highlight: Highlighter
+  showAdd: boolean
+  onMenu: (e: React.MouseEvent, line: TranscriptLine) => void
+  onAdd: (text: string) => void
+}
+
+/**
+ * One line, drawn again only when it changes.
+ *
+ * The store keeps a finished line's object when a later one is revised, so a
+ * provisional word redraws the open line and nothing above it.
+ */
+const TranscriptRow = React.memo(function TranscriptRow({ line, highlight, showAdd, onMenu, onAdd }: RowProps) {
+  return (
+    <div className={cx(s.line, !line.final && s.lineInterim)} onContextMenu={(e) => onMenu(e, line)}>
+      <span className={s.lineTime}>{ms(line.t)}</span>
+      <p className={s.lineText}>{renderMarked(line.text, highlight(line.text))}</p>
+      {showAdd && (
+        <button
+          type="button"
+          className={s.lineAdd}
+          title="Add as slide"
+          aria-label={`Add "${line.text.slice(0, 40)}" as a slide`}
+          onClick={() => onAdd(line.text)}
+        >
+          +
+        </button>
+      )}
+    </div>
+  )
+})
+
+interface LinesProps {
+  showTranscript: boolean
+  onShowTranscript: (next: boolean) => void
+  highlightVerses: boolean
+  highlightNotes: boolean
+  showAddToSlide: boolean
+  listening: boolean
+  onMenu: (e: React.MouseEvent, line: TranscriptLine) => void
+  onAdd: (text: string) => void
+}
+
+/**
+ * The transcript itself, apart from the header above it.
+ *
+ * Its own component so a revised word redraws the list and the session clock
+ * ticking redraws neither: the header and its banners change with the
+ * transcription's state, this changes with the words.
+ */
+const TranscriptLines = React.memo(function TranscriptLines({
+  showTranscript,
+  onShowTranscript,
+  highlightVerses,
+  highlightNotes,
+  showAddToSlide,
+  listening,
+  onMenu,
+  onAdd
+}: LinesProps) {
+  const transcript = useStore((st) => st.transcript)
+  const detections = useStore((st) => st.detections)
+  const aiNotes = useStore((st) => st.aiNotes)
+  const query = useStore((st) => st.transcriptQuery)
+  const setQuery = useStore((st) => st.setTranscriptQuery)
+  const autoScroll = useStore((st) => st.autoScroll)
+
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const q = query.trim()
+  const lines = useMemo(() => {
+    const needle = q.toLowerCase()
+    return needle ? transcript.filter((l) => l.text.toLowerCase().includes(needle)) : transcript
+  }, [transcript, q])
+
+  // Lines revealed above the newest TAIL; a new session starts from none.
+  const [earlier, setEarlier] = useState(0)
+  const empty = transcript.length === 0
+  useEffect(() => {
+    if (empty) setEarlier(0)
+  }, [empty])
+  const from = q ? 0 : Math.max(0, lines.length - TAIL - earlier)
+  const shown = from > 0 ? lines.slice(from) : lines
+
+  /*
+   * What is coloured, as text: the matcher is built again only when that
+   * text changes, not each time a card is read or starred, because a new
+   * matcher draws every line again.
+   */
+  const marksKey = useMemo(() => {
+    const groups: MarkGroup[] = []
+    if (highlightVerses) {
+      /*
+       * Green means detected, and only that.
+       *
+       * This used to mark anything shaped like a reference as well, so a
+       * line could be highlighted as scripture while the Detected panel
+       * beside it held nothing — the app disagreeing with itself about
+       * whether it had found a verse. What was actually found is the only
+       * thing worth colouring.
+       *
+       * The words that produced a detection are marked too, which is what
+       * the transcript actually contains — "Judges 4." rather than the
+       * "Judges 4:1" it resolved to.
+       */
+      const refs = detections.map((d) => d.ref).filter(Boolean).slice(0, 40)
+      const heard = detections
+        .map((d) => (d.sourceText ?? '').trim())
+        .filter((t) => t.length > 3 && t.length < 120)
+        .slice(0, 40)
+      groups.push({ className: s.markVerse, sources: [...refs, ...heard] })
+    }
+    if (highlightNotes) {
+      const notes = aiNotes.map((n) => n.text.trim()).filter((t) => t.length > 8).slice(0, 40)
+      groups.push({ className: s.markNote, sources: notes })
+    }
+    if (q.length > 1) groups.push({ className: s.markQuery, sources: [q] })
+    return JSON.stringify(groups)
+  }, [aiNotes, detections, highlightNotes, highlightVerses, q])
+  const highlight = useMemo(() => makeHighlighter(JSON.parse(marksKey) as MarkGroup[]), [marksKey])
+
+  /*
+   * Follow the newest words: before paint, so the list is never drawn a
+   * frame behind, and only when the lines changed — not for a click on
+   * "Show earlier lines", which would throw the operator back to the bottom.
+   */
+  const last = lines[lines.length - 1]
+  useLayoutEffect(() => {
+    if (!autoScroll || !showTranscript) return
+    const el = bodyRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [autoScroll, showTranscript, last, lines.length])
+
+  return (
+    <div className={s.trBody} ref={bodyRef}>
+      {!showTranscript ? (
+        <div className={s.trEmpty}>
+          <p className={s.trEmptyText}>Transcript hidden</p>
+          <Button size="xs" onClick={() => onShowTranscript(true)}>
+            Show transcript
+          </Button>
+        </div>
+      ) : shown.length > 0 ? (
+        <div className={s.lines}>
+          {from > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <Button size="xs" variant="subtle" onClick={() => setEarlier((n) => n + TAIL)}>
+                Show earlier lines
+              </Button>
+            </div>
+          )}
+          {shown.map((line) => (
+            <TranscriptRow
+              key={line.id}
+              line={line}
+              highlight={highlight}
+              showAdd={showAddToSlide}
+              onMenu={onMenu}
+              onAdd={onAdd}
+            />
+          ))}
+        </div>
+      ) : transcript.length > 0 ? (
+        <div className={s.trEmpty}>
+          <p className={s.trEmptyText}>No lines match “{q}”</p>
+          <Button size="xs" onClick={() => setQuery('')}>
+            Clear search
+          </Button>
+        </div>
+      ) : (
+        <div className={s.trEmpty}>
+          <div className={s.micIcon} aria-hidden>
+            <div className={s.micIconInner} />
+          </div>
+          <p className={s.trEmptyText}>{listening ? 'Listening…' : 'Press Start to transcribe'}</p>
+        </div>
+      )}
+    </div>
+  )
+})
+
+/* ------------------------------------------------------------- header */
+
+/** The session clock: the one part of the panel that changes every second. */
+const TranscriptClock: React.FC = () => {
+  const elapsed = useStore((st) => st.transcription.elapsed)
+  const listening = useStore((st) => st.transcription.state === 'listening')
+  return (
+    <span className={s.trClock} style={{ color: listening ? 'var(--fg)' : 'var(--fg-subtle)' }}>
+      {ms(elapsed)}
+    </span>
+  )
+}
+
+/**
+ * The speech model a new install fetches by itself (main's auto-model.ts).
+ * Where the operator is looking when they first press Start, so the wait
+ * and anything that went wrong are said here, once.
+ *
+ * Its own component because the setup travels on every status, a new object
+ * each second while listening, and only this banner draws it.
+ */
+const ModelSetupBanner: React.FC = () => {
+  const { setup, retry } = useModelSetup()
+  const failedToStart = useStore((st) => st.transcription.state === 'error')
+  const setSettingsPage = useStore((st) => st.setSettingsPage)
+  if (!setup || (setup.state === 'manual' && failedToStart)) return null
+  return (
+    <div
+      className={cx(s.banner, setup.state === 'failed' && s.bannerDanger)}
+      role={setup.state === 'downloading' ? 'status' : 'alert'}
+      data-testid="model-setup"
+    >
+      {setup.state === 'downloading' ? (
+        <>
+          <p className={s.bannerText}>
+            {setup.startsAfter ? 'Starting transcription' : 'Setting up transcription'} · {setup.percent}%
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Transcription setup"
+            aria-valuenow={setup.percent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            style={{ height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden' }}
+          >
+            <div style={{ width: `${setup.percent}%`, height: '100%', background: 'var(--accent)' }} />
+          </div>
+        </>
+      ) : (
+        <>
+          <p className={s.bannerText}>{setup.message}</p>
+          <div className={s.bannerRow}>
+            <Button size="xs" onClick={retry}>
+              {setup.state === 'failed' ? 'Retry' : 'Check again'}
+            </Button>
+            <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
+              Transcription settings
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  )
 }
 
 /* -------------------------------------------------------------- panel */
@@ -424,10 +664,14 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
   label = 'Live transcription',
   showAddToSlide = true
 }) => {
-  const transcription = useStore((st) => st.transcription)
-  const transcript = useStore((st) => st.transcript)
-  const detections = useStore((st) => st.detections)
-  const aiNotes = useStore((st) => st.aiNotes)
+  /*
+   * The status piece by piece: main sends a new one every second while
+   * listening, with the clock and the level in it, and only the clock needs
+   * that (TranscriptClock).
+   */
+  const state = useStore((st) => st.transcription.state)
+  const message = useStore((st) => st.transcription.message)
+  const startsAfterSetup = useStore((st) => st.transcription.setup?.startsAfter === true)
   const query = useStore((st) => st.transcriptQuery)
   const setQuery = useStore((st) => st.setTranscriptQuery)
   const autoScroll = useStore((st) => st.autoScroll)
@@ -436,47 +680,28 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
   const autoRunning = useStore((st) => st.director?.enabled === true)
   const newTranscriptSession = useStore((st) => st.newTranscriptSession)
   const noiseReduction = useStore((st) => st.settings?.transcription.noiseReduction ?? false)
-  const translation = useStore((st) => st.translation)
   const patchSettings = useStore((st) => st.patchSettings)
   const setOverlay = useStore((st) => st.setOverlay)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const setScreen = useStore((st) => st.setScreen)
   const setVerseTab = useStore((st) => st.setVerseTab)
   const runSearch = useStore((st) => st.runSearch)
-  const activeItemId = useStore((st) => st.activeItemId)
-  const activeItemSlides = useStore((st) => st.items.find((i) => i.id === st.activeItemId)?.slides.length ?? 0)
-  const addSlides = useStore((st) => st.addSlides)
-  const createItem = useStore((st) => st.createItem)
 
   const { menu, openUnder, openAt } = useMenu()
   const { push } = useToast()
   const capture = useTranscriptionCapture()
-  const { setup, retry: retrySetup } = useModelSetup()
 
   const [showTranscript, setShowTranscript] = useStickyFlag('as.tr.showTranscript', true)
   const [highlightVerses, setHighlightVerses] = useStickyFlag('as.tr.highlightVerses', true)
   const [highlightNotes, setHighlightNotes] = useStickyFlag('as.tr.highlightNotes', false)
 
-
-  const listening = transcription.state === 'listening'
+  const listening = state === 'listening'
   /*
    * A Start kept until the speech model has downloaded (main's start()). The
    * button stays live, as Cancel, because the wait can be minutes long.
    */
-  const waiting = transcription.state === 'starting' && setup?.startsAfter === true
-  const busy = (transcription.state === 'starting' || transcription.state === 'stopping') && !waiting
-
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const lines = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return q ? transcript.filter((l) => l.text.toLowerCase().includes(q)) : transcript
-  }, [transcript, query])
-
-  useEffect(() => {
-    if (!autoScroll) return
-    const el = bodyRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [lines.length, autoScroll, transcript])
+  const waiting = state === 'starting' && startsAfterSetup
+  const busy = (state === 'starting' || state === 'stopping') && !waiting
 
   /*
    * Where a transcript line becomes a slide is the operator's call.
@@ -484,20 +709,22 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
    * It used to go into whatever item was selected, or into an invented
    * "Transcript notes" — see overlays/DestinationDialog for why that is the
    * wrong default during a live service.
+   *
+   * The selected item is read when the line is added, not watched: watching
+   * it searched the whole library on every change to the store.
    */
-  const addAsSlide = useCallback(
-    async (text: string): Promise<void> => {
-      const slide = textSlide(text, {
-        background: gradientBg(PRESET_BACKGROUNDS[activeItemSlides % PRESET_BACKGROUNDS.length])
-      })
-      setOverlay({ addSlideTo: { slides: [slide], label: 'Transcript notes' } })
-    },
-    [activeItemSlides, setOverlay]
-  )
+  const addAsSlide = useStableCallback((text: string): void => {
+    const st = useStore.getState()
+    const slides = st.items.find((i) => i.id === st.activeItemId)?.slides.length ?? 0
+    const slide = textSlide(text, {
+      background: gradientBg(PRESET_BACKGROUNDS[slides % PRESET_BACKGROUNDS.length])
+    })
+    setOverlay({ addSlideTo: { slides: [slide], label: 'Transcript notes' } })
+  })
 
   const lineMenu = useCallback(
     (line: TranscriptLine): MenuItemSpec[] => [
-      ...(showAddToSlide ? [{ label: 'Add as slide', onSelect: () => void addAsSlide(line.text) } as MenuItemSpec] : []),
+      ...(showAddToSlide ? [{ label: 'Add as slide', onSelect: () => addAsSlide(line.text) } as MenuItemSpec] : []),
       {
         label: 'Copy text',
         right: keyLabel('Mod+C'),
@@ -554,52 +781,13 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
     ]
   )
 
-  const noteSources = useMemo(
-    () => aiNotes.map((n) => n.text.trim()).filter((t) => t.length > 8).slice(0, 40),
-    [aiNotes]
-  )
-  const detectionSources = useMemo(() => detections.map((d) => d.ref).filter(Boolean).slice(0, 40), [detections])
-  /*
-   * The words that produced a detection, which is what the transcript actually
-   * contains — "Judges 4." rather than the "Judges 4:1" it resolved to.
-   */
-  const sourceTexts = useMemo(
-    () =>
-      detections
-        .map((d) => (d.sourceText ?? '').trim())
-        .filter((t) => t.length > 3 && t.length < 120)
-        .slice(0, 40),
-    [detections]
-  )
-
-  const marksFor = useCallback(
-    (text: string): Mark[] => {
-      const marks: Mark[] = []
-      if (highlightVerses) {
-        /*
-         * Green means detected, and only that.
-         *
-         * This used to mark anything shaped like a reference as well, so a
-         * line could be highlighted as scripture while the Detected panel
-         * beside it held nothing — the app disagreeing with itself about
-         * whether it had found a verse. What was actually found is the only
-         * thing worth colouring.
-         */
-        detectionSources.forEach((ref) => collect(text, escapeRe(ref), s.markVerse, marks))
-        sourceTexts.forEach((source) => collect(text, escapeRe(source), s.markVerse, marks))
-      }
-      if (highlightNotes) noteSources.forEach((note) => collect(text, escapeRe(note), s.markNote, marks))
-      const q = query.trim()
-      if (q.length > 1) collect(text, escapeRe(q), s.markQuery, marks)
-      return marks
-    },
-    [detectionSources, highlightNotes, highlightVerses, noteSources, query, sourceTexts]
-  )
+  // Stable, so the memoised rows are not drawn again for a new handler.
+  const onLineMenu = useStableCallback((e: React.MouseEvent, line: TranscriptLine) => openAt(e, lineMenu(line)))
 
   const startStopLabel = waiting
     ? 'Cancel'
     : busy
-      ? transcription.state === 'starting'
+      ? state === 'starting'
         ? 'Starting'
         : 'Stopping'
       : listening
@@ -613,9 +801,7 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
           <span className={s.trLabelFull}>{label}</span>
           <span className={s.trLabelShort}>Transcript</span>
         </span>
-        <span className={s.trClock} style={{ color: listening ? 'var(--fg)' : 'var(--fg-subtle)' }}>
-          {ms(transcription.elapsed)}
-        </span>
+        <TranscriptClock />
         <button
           type="button"
           className={cx(s.trBtn, listening && s.trBtnOn)}
@@ -649,52 +835,11 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
         </button>
       </div>
 
-      {/*
-        The speech model a new install fetches by itself (main's auto-model.ts).
-        Where the operator is looking when they first press Start, so the wait
-        and anything that went wrong are said here, once.
-      */}
-      {setup && !(setup.state === 'manual' && transcription.state === 'error') && (
-        <div
-          className={cx(s.banner, setup.state === 'failed' && s.bannerDanger)}
-          role={setup.state === 'downloading' ? 'status' : 'alert'}
-          data-testid="model-setup"
-        >
-          {setup.state === 'downloading' ? (
-            <>
-              <p className={s.bannerText}>
-                {setup.startsAfter ? 'Starting transcription' : 'Setting up transcription'} · {setup.percent}%
-              </p>
-              <div
-                role="progressbar"
-                aria-label="Transcription setup"
-                aria-valuenow={setup.percent}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                style={{ height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden' }}
-              >
-                <div style={{ width: `${setup.percent}%`, height: '100%', background: 'var(--accent)' }} />
-              </div>
-            </>
-          ) : (
-            <>
-              <p className={s.bannerText}>{setup.message}</p>
-              <div className={s.bannerRow}>
-                <Button size="xs" onClick={retrySetup}>
-                  {setup.state === 'failed' ? 'Retry' : 'Check again'}
-                </Button>
-                <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
-                  Transcription settings
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      <ModelSetupBanner />
 
-      {transcription.state === 'error' && (
+      {state === 'error' && (
         <div className={cx(s.banner, s.bannerDanger)} role="alert">
-          <p className={s.bannerText}>{transcription.message ?? 'Transcription stopped unexpectedly.'}</p>
+          <p className={s.bannerText}>{message ?? 'Transcription stopped unexpectedly.'}</p>
           <div className={s.bannerRow}>
             <Button size="xs" onClick={() => void toggleTranscription()}>
               Try again
@@ -761,54 +906,16 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
 
       <HeardRail />
 
-      <div className={s.trBody} ref={bodyRef}>
-        {!showTranscript ? (
-          <div className={s.trEmpty}>
-            <p className={s.trEmptyText}>Transcript hidden</p>
-            <Button size="xs" onClick={() => setShowTranscript(true)}>
-              Show transcript
-            </Button>
-          </div>
-        ) : lines.length > 0 ? (
-          <div className={s.lines}>
-            {lines.map((line) => (
-              <div
-                key={line.id}
-                className={cx(s.line, !line.final && s.lineInterim)}
-                onContextMenu={(e) => openAt(e, lineMenu(line))}
-              >
-                <span className={s.lineTime}>{ms(line.t)}</span>
-                <p className={s.lineText}>{renderMarked(line.text, marksFor(line.text))}</p>
-                {showAddToSlide && (
-                  <button
-                    type="button"
-                    className={s.lineAdd}
-                    title="Add as slide"
-                    aria-label={`Add "${line.text.slice(0, 40)}" as a slide`}
-                    onClick={() => void addAsSlide(line.text)}
-                  >
-                    +
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : transcript.length > 0 ? (
-          <div className={s.trEmpty}>
-            <p className={s.trEmptyText}>No lines match “{query.trim()}”</p>
-            <Button size="xs" onClick={() => setQuery('')}>
-              Clear search
-            </Button>
-          </div>
-        ) : (
-          <div className={s.trEmpty}>
-            <div className={s.micIcon} aria-hidden>
-              <div className={s.micIconInner} />
-            </div>
-            <p className={s.trEmptyText}>{listening ? 'Listening…' : 'Press Start to transcribe'}</p>
-          </div>
-        )}
-      </div>
+      <TranscriptLines
+        showTranscript={showTranscript}
+        onShowTranscript={setShowTranscript}
+        highlightVerses={highlightVerses}
+        highlightNotes={highlightNotes}
+        showAddToSlide={showAddToSlide}
+        listening={listening}
+        onMenu={onLineMenu}
+        onAdd={addAsSlide}
+      />
 
       {menu}
     </div>

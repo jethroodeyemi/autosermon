@@ -8,7 +8,8 @@
  */
 import { normaliseNumberWords, formatRef } from './detect'
 import type { ServiceContext } from '../../context'
-import type { ProgramContent, Slide, Verse, VerseRef } from '../../../shared/types'
+import type { Verse, VerseRef } from '../../../shared/types'
+import { slideBeside, slidePosition } from '../../../shared/stage'
 
 /** Longest chapter in the canon (Psalm 119) — the upper bound when probing. */
 const MAX_VERSE = 176
@@ -176,35 +177,27 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     return true
   }
 
-  /** Playback order honours a saved arrangement when the item has one. */
-  const playbackOrder = (slides: Slide[], arrangement: string[] | null | undefined): Slide[] => {
-    if (!arrangement || !arrangement.length) return slides
-    const out: Slide[] = []
-    for (const id of arrangement) {
-      const slide = slides.find((s) => s.id === id)
-      if (slide) out.push(slide)
-    }
-    return out.length ? out : slides
-  }
-
+  /**
+   * One slide on or back in the order the item plays, its arrangement's when it
+   * has one.
+   *
+   * From the slide that is up found by its id, as the remote's arrows do: the
+   * desk numbers slides by the item's own list and the remote by the
+   * arrangement, so the index alone read a desk's Bridge in V1 C V2 C B C as the
+   * arrangement's fifth slide, and "next slide" put the Bridge up again.
+   */
   const moveSlide = (delta: number): boolean => {
     const program = ctx.services.program
     const library = ctx.services.library
     const content = program?.state().content
     if (!program || !library || !content || content.type !== 'slide') return false
     const item = library.getItem(content.itemId)
-    if (!item) return false
-    const order = playbackOrder(item.slides, item.arrangement)
-    const index = content.slideIndex + delta
-    if (index < 0 || index >= order.length) {
+    // A slide the item no longer has is no place to step from.
+    if (!item || slidePosition(item, content) < 0) return false
+    const next = slideBeside(item, content, delta)
+    if (!next) {
       ctx.toast('warn', delta > 0 ? 'Last slide.' : 'First slide.')
       return true
-    }
-    const next: ProgramContent = {
-      type: 'slide',
-      itemId: content.itemId,
-      slideIndex: index,
-      slide: order[index]
     }
     // "Next slide" said aloud sends it live like the arrow key, actions and all.
     program.show(next, { actions: true })

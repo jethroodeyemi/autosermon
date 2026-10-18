@@ -11,7 +11,8 @@ import { Button, Empty, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
 import { BrowsePopover } from './BrowsePopover'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
-import { verseIsLive } from '@/lib/live'
+import { onScreen } from '@/lib/live'
+import { dialogOpen, inModalDialog } from '@/lib/typing'
 import s from './bible.module.css'
 
 export interface ChapterTabProps {
@@ -37,7 +38,23 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const moveVerse = useStore((st) => st.moveVerse)
   const settings = useStore((st) => st.settings)
   const setOverlay = useStore((st) => st.setOverlay)
-  const program = useStore((st) => st.program)
+  /*
+   * The program as the two things this tab reads from it, not whole: it is
+   * a new object on every slide change, and a chapter is up to 176 cards.
+   * What is showing (for the green), and the verse the program holds (for
+   * "Follow live verse"), each as text.
+   */
+  const showingRefs = useStore((st) => {
+    const content = onScreen(st.program)
+    return content?.type === 'scripture' ? [content.ref, ...content.verses.map((v) => v.ref)].join('\u0000') : ''
+  })
+  const programVerse = useStore((st) =>
+    st.program.content?.type === 'scripture' ? (st.program.content.verses[0]?.ref ?? null) : null
+  )
+  const programVerseNumber = useStore((st) =>
+    st.program.content?.type === 'scripture' ? (st.program.content.verses[0]?.verse ?? null) : null
+  )
+  const showing = useMemo(() => new Set(showingRefs ? showingRefs.split('\u0000') : []), [showingRefs])
 
   const actions = useVerseActions()
   const { menu, openAt } = useMenu()
@@ -45,7 +62,6 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const [draft, setDraft] = useState(bibleRef)
   const [refError, setRefError] = useState<string | null>(null)
   const [browseOpen, setBrowseOpen] = useState(false)
-  const [pendingVerse, setPendingVerse] = useState<number | null>(null)
   const currentRef = useRef<HTMLElement>(null)
 
   const general = settings?.bible.general
@@ -57,6 +73,12 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
 
   /* -------------------------------------------------- load a reference */
 
+  /*
+   * The cursor goes to the verse by its number, not its place in the list.
+   * A translation that leaves verses out has fewer rows than numbers —
+   * Matthew 18 without 18:11 — so "Matthew 18:12" as row 11 was 18:13, and
+   * Enter sent it. Where the verse itself is left out, the one after it.
+   */
   const load = async (ref: string, verse?: number): Promise<void> => {
     const wanted = ref.trim()
     if (!wanted) return
@@ -67,11 +89,8 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
         setRefError(`“${wanted}” is not a valid reference. Try “John 3” or “Psalm 23:1”.`)
         return
       }
-      await loadChapter(wanted)
-      if (verse !== undefined) {
-        asked.current = verse - 1
-        setPendingVerse(verse - 1)
-      }
+      const keepVerse = verse ?? (parsed[0].verse > 0 ? parsed[0].verse : undefined)
+      await loadChapter(wanted, keepVerse === undefined ? undefined : { keepVerse })
     } catch (err) {
       setRefError(err instanceof Error ? err.message : String(err))
     }
@@ -79,27 +98,18 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
 
   /* ------------------------- scroll the current verse into view -------- */
 
-  useEffect(() => {
-    if (pendingVerse === null) return
-    const i = Math.max(0, Math.min(pendingVerse, chapterVerses.length - 1))
-    setCurrentVerse(i)
-    setPendingVerse(null)
-  }, [pendingVerse, chapterVerses.length, setCurrentVerse])
-
   /*
    * A verse asked for, or a chapter just opened, goes to the top of the list
    * as far as it scrolls: Revelation 22:11 looked up sat at the bottom edge,
    * under the ten verses before it (8 Oct). A step through the chapter moves
-   * only as far as it must.
+   * only as far as it must. A verse asked for arrives with its chapter, read
+   * again even when it is the one showing, so "opened" covers both.
    */
-  const asked = useRef<number | null>(null)
   const lastChapter = useRef(chapterVerses)
   useEffect(() => {
     const opened = lastChapter.current !== chapterVerses
     lastChapter.current = chapterVerses
-    const sought = asked.current === currentVerseIndex
-    if (sought) asked.current = null
-    currentRef.current?.scrollIntoView({ block: opened || sought ? 'start' : 'nearest' })
+    currentRef.current?.scrollIntoView({ block: opened ? 'start' : 'nearest' })
   }, [currentVerseIndex, chapterVerses])
 
   /**
@@ -113,8 +123,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const followed = useRef<string | null>(null)
   useEffect(() => {
     if (!general?.followLiveInBibleTab) return
-    const content = program.content
-    const live = content?.type === 'scripture' ? content.verses[0]?.ref ?? null : null
+    const live = programVerse
     if (!live || live === followed.current) return
 
     const i = chapterVerses.findIndex((v) => v.ref === live)
@@ -136,13 +145,15 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
      * by default and reads as broken, because within a chapter it works.
      *
      * `loadChapter` takes the whole reference and places the cursor on its
-     * verse, and the effect above scrolls that verse into view.
+     * verse — by number, which a translation that leaves verses out needs —
+     * and the effect above scrolls that verse into view.
      */
     if (draft.trim() !== bibleRef.trim()) return
     followed.current = live
-    void loadChapter(live)
+    void loadChapter(live, programVerseNumber ? { keepVerse: programVerseNumber } : undefined)
   }, [
-    program.content,
+    programVerse,
+    programVerseNumber,
     chapterVerses,
     general?.followLiveInBibleTab,
     setCurrentVerse,
@@ -164,6 +175,8 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       if (e.key !== 'Enter' || !e.shiftKey || e.defaultPrevented) return
       const el = e.target as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      // A key pressed with a dialog open is the dialog's, never a verse sent live.
+      if (inModalDialog(e.target) || dialogOpen()) return
       const st = useStore.getState()
       const verse = st.chapterVerses[st.currentVerseIndex]
       if (!verse) return
@@ -309,7 +322,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
               key={v.ref}
               verse={v}
               variant="chapter"
-              live={verseIsLive(program, v.ref)}
+              live={showing.has(v.ref)}
               selected={i === currentVerseIndex}
               hoverPreview={general?.hoverPreview ?? false}
               cardRef={i === currentVerseIndex ? currentRef : undefined}

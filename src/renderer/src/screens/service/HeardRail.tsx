@@ -8,7 +8,7 @@
  * reaches the screens and every line is an offer waiting for a click.
  */
 import React from 'react'
-import type { HeardRequest } from '@shared/types'
+import type { HeardRequest, ServiceItem } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, useToast } from '@/components/ui'
 import { songForRequest } from '@/lib/songRequest'
@@ -29,26 +29,56 @@ const line = (request: HeardRequest): string => {
   return what || request.action
 }
 
-export const HeardRail: React.FC = () => {
+/**
+ * Memoised, and with no props, so the transcript around it — redrawn for
+ * every word the recogniser revises — does not redraw it: it changes only
+ * when a request arrives or one of its rows does.
+ */
+export const HeardRail: React.FC = React.memo(function HeardRail() {
   const requests = useStore((st) => st.requests)
   const items = useStore((st) => st.items)
   const setActiveItem = useStore((st) => st.setActiveItem)
   const setScreen = useStore((st) => st.setScreen)
   const { push } = useToast()
   const [dismissed, setDismissed] = React.useState<string[]>([])
+  const showing = React.useMemo(
+    () => requests.filter((r) => !dismissed.includes(r.id)).slice(0, 4),
+    [requests, dismissed]
+  )
+
+  /*
+   * The library song each offered song names, worked out once per request
+   * rather than on every draw: it scores every song title in the library,
+   * ten milliseconds and more for a few thousand songs. A library change
+   * works it out again.
+   */
+  const songs = React.useMemo(() => {
+    const out = new Map<string, ServiceItem | null>()
+    for (const request of showing) {
+      if (request.action === 'song' && request.decision === 'offered') {
+        out.set(request.id, songForRequest(request.target, items))
+      }
+    }
+    return out
+  }, [showing, items])
+
   /*
    * Nothing else makes this component re-render once a request's undo
    * window has passed, so the button sat there offering an undo that would
-   * only ever answer "That can no longer be undone." A tick a second is
-   * cheap for a rail of at most four rows, and keeps the button honest.
+   * only ever answer "That can no longer be undone." It draws again when the
+   * soonest one runs out, and not at all while there is none.
    */
   const [, tick] = React.useState(0)
-  React.useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 1000)
-    return () => clearInterval(id)
-  }, [])
   const now = Date.now()
-  const showing = requests.filter((r) => !dismissed.includes(r.id)).slice(0, 4)
+  const nextExpiry = showing.reduce<number | null>((soonest, r) => {
+    if (r.decision !== 'acted' || !r.undoUntil || r.undoUntil <= now) return soonest
+    return soonest === null || r.undoUntil < soonest ? r.undoUntil : soonest
+  }, null)
+  React.useEffect(() => {
+    if (nextExpiry === null) return
+    const id = setTimeout(() => tick((n) => n + 1), Math.max(0, nextExpiry - Date.now()) + 50)
+    return () => clearTimeout(id)
+  }, [nextExpiry])
   if (!showing.length) return null
 
   /*
@@ -90,7 +120,7 @@ export const HeardRail: React.FC = () => {
     <div className={s.heardRail} aria-label="Requests heard">
       {showing.map((request) => {
         const isSong = request.action === 'song'
-        const song = isSong && request.decision === 'offered' ? songForRequest(request.target, items) : null
+        const song = songs.get(request.id) ?? null
         return (
           <div key={request.id} className={s.heardRow} data-decision={request.decision}>
             <span className={s.heardTag}>{LABEL[request.decision]}</span>
@@ -131,4 +161,4 @@ export const HeardRail: React.FC = () => {
       })}
     </div>
   )
-}
+})

@@ -172,6 +172,37 @@ const parseSession = (raw: string): TranscriptSession | null => {
   }
 }
 
+/**
+ * The first line of each file this store writes: what Transcript history
+ * lists, ahead of the session itself. Files from 1.0.7 and earlier have none
+ * and are read in full.
+ *
+ * Counting a transcript's lines meant parsing all of it, so opening the
+ * history read and parsed every stored service in full — 30 or 40 of them,
+ * half a megabyte each, on the process that answers every slide click. The
+ * listing is read from the first few kilobytes instead. It is an extra key
+ * that every version's reader ignores, and stringified JSON has no raw line
+ * breaks, so the one after it marks where it ends.
+ */
+const LISTING = '{"listing":'
+const LISTING_BYTES = 4096
+
+const withListing = (summary: SessionSummary, json: string): string =>
+  `${LISTING}${JSON.stringify(summary)},\n${json.slice(1)}`
+
+const readListing = (head: string): SessionSummary | null => {
+  const end = head.indexOf('\n')
+  if (end < 0 || !head.startsWith(LISTING) || head[end - 1] !== ',') return null
+  try {
+    const bag = JSON.parse(head.slice(LISTING.length, end - 1)) as Partial<SessionSummary> | null
+    if (!bag || typeof bag.id !== 'string' || typeof bag.title !== 'string') return null
+    if (typeof bag.startedAt !== 'number' || typeof bag.lines !== 'number') return null
+    return { id: bag.id, title: bag.title, startedAt: bag.startedAt, lines: bag.lines }
+  } catch {
+    return null
+  }
+}
+
 export const createSessionStore = (
   ctx: ServiceContext,
   liveSession: () => TranscriptSession | null
@@ -180,6 +211,8 @@ export const createSessionStore = (
   const fileFor = (id: Id): string => path.join(dir, `${id}.json`)
 
   const pending = new Map<Id, TranscriptSession>()
+  /** Deleted by the operator: a summary still out for one must not write it back. */
+  const removed = new Set<Id>()
   let index: Map<Id, SessionSummary> | null = null
   let timer: NodeJS.Timeout | null = null
   let writing: Promise<void> = Promise.resolve()
@@ -191,21 +224,39 @@ export const createSessionStore = (
     lines: session.lines.length
   })
 
-  const writeAtomic = async (session: TranscriptSession): Promise<void> => {
-    const target = fileFor(session.id)
+  const writeAtomic = async (id: Id, json: string, summary: SessionSummary): Promise<void> => {
+    const target = fileFor(id)
     const tmp = `${target}.tmp`
     await fs.mkdir(dir, { recursive: true })
-    await fs.writeFile(tmp, JSON.stringify(session), 'utf8')
+    await fs.writeFile(tmp, json, 'utf8')
     await fs.rename(tmp, target)
-    index?.set(session.id, summarise(session))
+    // Deleted while this write was under way: the delete stands.
+    if (removed.has(id)) {
+      await fs.rm(target, { force: true })
+      return
+    }
+    index?.set(id, summary)
   }
 
+  /*
+   * The snapshot is taken here, once per write, not once per save.
+   *
+   * `save` runs on every word the recogniser hears, provisional ones included,
+   * and it used to deep-clone the whole session each time — every line and
+   * every detection of a two-hour service, several times a second, on the
+   * process that answers every slide click. Stringifying is synchronous, so
+   * the text taken here is as consistent a copy as the clone was, and the
+   * live session can go on changing while the file is written.
+   */
   const drain = async (): Promise<void> => {
-    const batch = [...pending.values()]
+    const batch = [...pending.values()].map((session) => {
+      const summary = summarise(session)
+      return { id: session.id, json: withListing(summary, JSON.stringify(session)), summary }
+    })
     pending.clear()
-    for (const session of batch) {
+    for (const write of batch) {
       try {
-        await writeAtomic(session)
+        await writeAtomic(write.id, write.json, write.summary)
       } catch (err) {
         ctx.toast('error', `Could not save the transcript: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -224,24 +275,53 @@ export const createSessionStore = (
     }
   }
 
-  const buildIndex = async (): Promise<Map<Id, SessionSummary>> => {
-    const built = new Map<Id, SessionSummary>()
+  const listingOf = async (file: string): Promise<SessionSummary | null> => {
+    const handle = await fs.open(file, 'r')
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(LISTING_BYTES), 0, LISTING_BYTES, 0)
+      const listed = readListing(buffer.toString('utf8', 0, bytesRead))
+      if (listed) return listed
+    } finally {
+      await handle.close()
+    }
+    // Written by 1.0.7 or earlier, or a title too long for the first few kilobytes.
+    const session = parseSession(await fs.readFile(file, 'utf8'))
+    return session ? summarise(session) : null
+  }
+
+  /**
+   * The history list, kept in step with the folder.
+   *
+   * It is kept between openings, and between the hourly sweeps that used to
+   * throw it away, so only a file it has not seen yet is read; one that has
+   * gone is dropped. Writes and deletes here update it as they happen.
+   */
+  const syncIndex = async (): Promise<Map<Id, SessionSummary>> => {
+    const known = index ?? new Map<Id, SessionSummary>()
+    index = known
     let names: string[] = []
     try {
       names = await fs.readdir(dir)
     } catch {
-      return built
+      known.clear()
+      return known
     }
+    const present = new Set<Id>()
     for (const name of names) {
       if (!name.endsWith('.json')) continue
+      const id = name.slice(0, -'.json'.length)
+      present.add(id)
+      if (known.has(id)) continue
       try {
-        const session = parseSession(await fs.readFile(path.join(dir, name), 'utf8'))
-        if (session) built.set(session.id, summarise(session))
+        const listed = await listingOf(path.join(dir, name))
+        // Gone by the time it was read, or deleted while it was: the delete stands.
+        if (listed && !removed.has(id)) known.set(id, listed)
       } catch {
         /* skip unreadable file */
       }
     }
-    return built
+    for (const id of [...known.keys()]) if (!present.has(id)) known.delete(id)
+    return known
   }
 
   /**
@@ -263,6 +343,7 @@ export const createSessionStore = (
         await fs.mkdir(dir, { recursive: true })
         const names = await fs.readdir(dir)
         const cutoff = Date.now() - Math.max(1, historyDays) * 86_400_000
+        // The history list stays: it drops what has gone the next time it is read (syncIndex).
         for (const name of names) {
           const file = path.join(dir, name)
           if (name.endsWith('.tmp')) {
@@ -279,7 +360,6 @@ export const createSessionStore = (
           const stat = await fs.stat(file)
           if (stat.mtimeMs < cutoff) await fs.rm(file, { force: true })
         }
-        index = null
       } catch (err) {
         ctx.toast('warn', `Could not open the transcript history: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -316,9 +396,9 @@ export const createSessionStore = (
     },
 
     save(session: TranscriptSession): void {
-      if (!ctx.settings().transcription.keepHistory) return
-      // Snapshot: the live session keeps mutating while the write is queued.
-      pending.set(session.id, JSON.parse(JSON.stringify(session)) as TranscriptSession)
+      if (!ctx.settings().transcription.keepHistory || removed.has(session.id)) return
+      // The session itself, not a copy: the write takes its snapshot (see drain).
+      pending.set(session.id, session)
       if (timer) return
       timer = setTimeout(() => {
         timer = null
@@ -336,8 +416,7 @@ export const createSessionStore = (
     },
 
     async list(): Promise<SessionSummary[]> {
-      if (!index) index = await buildIndex()
-      const rows = new Map(index)
+      const rows = new Map(await syncIndex())
       const live = liveSession()
       if (live) rows.set(live.id, summarise(live))
       for (const queued of pending.values()) rows.set(queued.id, summarise(queued))
@@ -347,6 +426,7 @@ export const createSessionStore = (
     get: getSession,
 
     async remove(id: Id): Promise<void> {
+      removed.add(id)
       pending.delete(id)
       index?.delete(id)
       try {

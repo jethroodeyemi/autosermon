@@ -182,46 +182,79 @@ export const readNotes = (
 export interface NotesEngine {
   /** Feed a finalised transcript line. */
   push: (text: string) => void
-  /** Summarise whatever is buffered now (used when transcription stops). */
+  /**
+   * Summarise whatever is buffered now (used when transcription stops). It
+   * settles when the notes arrive; nothing needs to wait for it, because they
+   * go to the session they were said in whenever that is.
+   */
   flush: () => Promise<void>
   /** Drop buffered text and recent-note memory (new session). */
   reset: () => void
   dispose: () => void
 }
 
-export const createNotes = (
-  ctx: ServiceContext,
-  onNote: (note: AiNote) => void
-): NotesEngine => {
+/** Where one summary's notes go. */
+export type NoteSink = (note: AiNote) => void
+
+/**
+ * `sinkNow` is asked for a sink as each summary starts, and that summary's
+ * notes all go to it however late the model answers.
+ *
+ * A summary is a model round trip of seconds, up to a minute when a church's
+ * internet has dropped. Asked where to put the notes only once they arrived,
+ * a summary of the first service that came back after "+ New session" put the
+ * first sermon's notes into the second one, on its file and on its screen.
+ */
+export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): NotesEngine => {
   let buffer: string[] = []
   let words = 0
   let lastRunAt = Date.now()
-  let running = false
+  /** Summaries out now, counting one a flush has queued behind them. */
+  let active = 0
+  /** The last of them to finish, which a flush queues behind. */
+  let inflight: Promise<void> = Promise.resolve()
+  /**
+   * This session's notes so far, so the model does not repeat them. `reset`
+   * starts a new list rather than emptying this one, so a summary still out
+   * for the last session goes on adding to its own.
+   */
   let recent: string[] = []
 
   const enabled = (): boolean => ctx.settings().bible.aiNotes.enabled
 
-  const run = async (): Promise<void> => {
-    if (running) return
-    const ai = ctx.services.ai
-    // Silently skip: notes are a bonus, not something to nag about mid-service.
-    if (!enabled() || !ai || !ai.configured()) {
-      buffer = []
-      words = 0
-      lastRunAt = Date.now()
-      return
-    }
+  /** One summary: the words, where its notes go, and the session's notes so far. */
+  interface Job {
+    transcript: string
+    deliver: NoteSink
+    memory: string[]
+  }
+
+  /** Takes what is buffered, with the session it was said in. */
+  const take = (): Job | null => {
     const transcript = buffer.join(' ').trim()
     buffer = []
     words = 0
     lastRunAt = Date.now()
-    if (!transcript) return
+    if (!transcript) return null
+    // Before anything is awaited: the session these words were said in.
+    return { transcript, deliver: sinkNow(), memory: recent }
+  }
 
-    running = true
+  const track = (work: Promise<void>): Promise<void> => {
+    active += 1
+    inflight = work.finally(() => {
+      active -= 1
+    })
+    return inflight
+  }
+
+  const summarise = async ({ transcript, deliver, memory }: Job): Promise<void> => {
+    const ai = ctx.services.ai
+    if (!enabled() || !ai || !ai.configured()) return
     try {
       const guidance = ctx.settings().bible.aiNotes.guidance
-      const already = recent.length
-        ? `\n\nAlready captured (do not repeat these):\n- ${recent.slice(-6).join('\n- ')}`
+      const already = memory.length
+        ? `\n\nAlready captured (do not repeat these):\n- ${memory.slice(-6).join('\n- ')}`
         : ''
       const defaults = ai.defaults()
       const res = await ai.complete({
@@ -269,20 +302,31 @@ export const createNotes = (
           shared: false,
           screenable: entry.screenable
         }
-        recent.push(note.text)
-        if (recent.length > 12) recent = recent.slice(-12)
-        onNote(note)
-        ctx.emit({ type: 'transcription:note', note })
+        memory.push(note.text)
+        if (memory.length > 12) memory.splice(0, memory.length - 12)
+        deliver(note)
       }
     } catch {
       // A failed notes call must not interrupt transcription; try again next window.
-    } finally {
-      running = false
     }
   }
 
+  const run = async (): Promise<void> => {
+    if (active) return
+    const ai = ctx.services.ai
+    // Silently skip: notes are a bonus, not something to nag about mid-service.
+    if (!enabled() || !ai || !ai.configured()) {
+      buffer = []
+      words = 0
+      lastRunAt = Date.now()
+      return
+    }
+    const job = take()
+    if (job) await track(summarise(job))
+  }
+
   const maybeRun = (): void => {
-    if (!enabled() || running || words < MIN_WORDS) return
+    if (!enabled() || active || words < MIN_WORDS) return
     if (words >= WORD_TRIGGER || Date.now() - lastRunAt >= WINDOW_MS) void run()
   }
 
@@ -303,7 +347,16 @@ export const createNotes = (
         words = 0
         return
       }
-      await run()
+      if (!active) return run()
+      /*
+       * A summary is already out: what was said since goes after it, to the
+       * same session. Left in the buffer, "+ New session" threw it away
+       * unsummarised.
+       */
+      const job = take()
+      if (!job) return
+      const behind = inflight
+      await track(behind.then(() => summarise(job)))
     },
 
     reset(): void {

@@ -1114,7 +1114,11 @@ export class BibleStore {
         this.bundledRemoved = false
         if (await this.copyBundled()) {
           const restored = this.manifest.get(id)
-          if (restored) return this.toTranslation(restored)
+          if (restored) {
+            // Said here, as a download says it: the window cannot tell the copy from the download and adds none.
+            this.ctx.toast('success', `${entry.name} installed.`)
+            return this.toTranslation(restored)
+          }
         }
         this.ctx.toast('info', `Downloading ${entry.name}…`)
         await ensureKjv(this.ctx.paths, (level, message) => this.ctx.toast(level, message))

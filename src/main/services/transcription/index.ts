@@ -120,7 +120,7 @@ const ensureSession = (): TranscriptSession => {
   if (!session) {
     session = blankSession()
     detector?.reset()
-  recentFinals = []
+    recentFinals = []
     notes?.reset()
     requests?.reset()
     requestLine = null
@@ -516,10 +516,21 @@ const onDetection = (detection: Detection): void => {
   ctx.emit({ type: 'transcription:detection', detection })
 }
 
-const onNote = (note: AiNote): void => {
-  if (!session) return
-  session.notes.push(note)
-  store?.save(session)
+/**
+ * Where a summary starting now puts its notes: the session open now.
+ *
+ * A note that comes back after "+ New session" is still saved with the
+ * service it was made from, and is not shown in the panel the new one has
+ * just cleared.
+ */
+const noteSink = (): ((note: AiNote) => void) => {
+  const target = session
+  return (note) => {
+    if (!target) return
+    target.notes.push(note)
+    store?.save(target)
+    if (target === session) ctxRef?.emit({ type: 'transcription:note', note })
+  }
 }
 
 /* ---------------------------------------------------------------- control */
@@ -657,7 +668,15 @@ const stop = async (): Promise<void> => {
   meterCloudMinutes(true)
   billableFrom = 0
   finaliseActiveLine()
-  await notes?.flush()
+  /*
+   * The last minute's notes are asked for and not waited on.
+   *
+   * A summary is a model round trip — seconds, or a minute with the internet
+   * down — and Stop showed "Stopping" for all of it, with Auto's own Stop
+   * behind it. What comes back is saved with this session whenever it lands
+   * (noteSink).
+   */
+  void notes?.flush()
   if (session) {
     session.endedAt = Date.now()
     store?.save(session)
@@ -679,7 +698,7 @@ const mod: ServiceModule = {
     ctxRef = ctx
     store = createSessionStore(ctx, () => session)
     detector = createDetector(ctx, onDetection)
-    notes = createNotes(ctx, onNote)
+    notes = createNotes(ctx, noteSink)
     voice = createVoiceCommands(ctx)
     requests = createRequests(ctx)
     versions = createVersionFollower(ctx)
@@ -754,7 +773,8 @@ const mod: ServiceModule = {
         session.endedAt = Date.now()
         store?.save(session)
       }
-      await notes?.flush()
+      // Not waited on, as at Stop: a late summary still goes to the session it was made from.
+      void notes?.flush()
       await store?.flush()
       session = null
       const next = ensureSession()
@@ -915,6 +935,8 @@ const mod: ServiceModule = {
     ctx.services.transcription = {
       status: () => status,
       currentSession: () => session,
+      // The open session's: a new one resets the request layer (ensureSession).
+      requests: () => requests?.heard() ?? [],
       // The live one as it stands, not as last written: the store's copy trails it by a debounce.
       session: async (id) => (session?.id === id ? session : store ? store.get(id) : null),
       onLine: (listener) => {

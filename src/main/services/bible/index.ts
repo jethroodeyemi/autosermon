@@ -24,7 +24,7 @@ import {
   scheduleIndex,
   type EmbedDeps
 } from './embed'
-import { dropTextIndex, neighboursToResults, runSearch, type SemanticFn } from './search'
+import { dropTextIndex, neighboursToResults, runSearch, warmTextIndex, type SemanticFn } from './search'
 import { REVALIDATE_RETRY_MS, revalidationDue, verdicts } from './licensed'
 import { log } from '../../log'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -45,10 +45,13 @@ const DEFAULT_SEMANTIC_LIMIT = 5
 const OTHER_INDEX_STAGGER_MS = 15_000
 /** After transcription starts, before paraphrase detection's index is read in. */
 const PARAPHRASE_WARM_DELAY_MS = 10_000
+/** After launch, before the word index of the version in use is built: the window's first work comes first. */
+const TEXT_INDEX_WARM_DELAY_MS = 8_000
 
 let store: BibleStore | null = null
 let deps: EmbedDeps | null = null
 let ctxRef: ServiceContext | null = null
+let textWarmTimer: NodeJS.Timeout | null = null
 
 /* ----------------------------------------------------- licensed upkeep */
 
@@ -56,6 +59,18 @@ let ctxRef: ServiceContext | null = null
 let lastCheckOk: number | null = null
 let lastCheckTry: number | null = null
 let checkTimer: NodeJS.Timeout | null = null
+
+/**
+ * The installed translations changed: a library change that names none of
+ * the library.
+ *
+ * It used to be a bare `library:changed`, which reads as "anything may have
+ * changed", so every window fetched the whole library — songs, playlists,
+ * media, tens of megabytes for a large church — because a Bible was
+ * installed. The Bible screen, which lists the translations, listens for a
+ * change that names nothing and reads them again.
+ */
+const translationsChanged = (ctx: ServiceContext): void => ctx.emit({ type: 'library:changed', collections: [] })
 let checking = false
 let unsubscribeRevoked: (() => void) | null = null
 
@@ -86,7 +101,7 @@ const removeLicensed = async (ctx: ServiceContext, active: BibleStore, id: strin
   dropTextIndex(key)
   dropIndex(key)
   await active.uninstall(key)
-  ctx.emit({ type: 'library:changed' })
+  translationsChanged(ctx)
   await dropStaleStars(ctx, active)
   if (normaliseId(ctx.settings().bible.defaultTranslation) === key) {
     const next = active.resolve('')
@@ -138,7 +153,7 @@ const applyStoreAnswer = async (
       reason === 'refunded' ? `${id} was refunded and has been removed.` : `${id} is no longer licensed and has been removed.`
     )
   }
-  if (verdict.refresh.length > 0) ctx.emit({ type: 'library:changed' })
+  if (verdict.refresh.length > 0) translationsChanged(ctx)
 }
 
 /* ------------------------------------------------------------- semantic */
@@ -217,7 +232,7 @@ const mod: ServiceModule = {
     ctx.handle('bible:install', async (id: string): Promise<BibleTranslation> => {
       const installed = await active.install(id)
       forget(installed.id)
-      ctx.emit({ type: 'library:changed' })
+      translationsChanged(ctx)
       return installed
     })
 
@@ -241,7 +256,7 @@ const mod: ServiceModule = {
 
       forget(id)
       await active.uninstall(id)
-      ctx.emit({ type: 'library:changed' })
+      translationsChanged(ctx)
       await dropStaleStars(ctx, active)
       const settings = ctx.settings()
       if (normaliseId(settings.bible.defaultTranslation) === normaliseId(id)) {
@@ -253,7 +268,7 @@ const mod: ServiceModule = {
     ctx.handle('bible:importFile', async (paths?: string[]): Promise<BibleTranslation[]> => {
       const imported = await active.importWithDialog(paths)
       for (const translation of imported) forget(translation.id)
-      if (imported.length > 0) ctx.emit({ type: 'library:changed' })
+      if (imported.length > 0) translationsChanged(ctx)
       return imported
     })
 
@@ -446,6 +461,18 @@ const mod: ServiceModule = {
         // The Bible screen opens on it, so it is wanted at launch anyway.
         await active.load(ctx.settings().bible.defaultTranslation)
         /*
+         * And its word index, a slice at a time once launch has settled: built
+         * by the first search instead, it held this process — and every slide
+         * click waiting on it — for about a quarter of a second.
+         */
+        textWarmTimer = setTimeout(() => {
+          textWarmTimer = null
+          void active
+            .load(ctx.settings().bible.defaultTranslation)
+            .then((doc) => (doc ? warmTextIndex(doc) : undefined))
+            .catch((err) => log.warn('bible: the word index was not prepared', err))
+        }, TEXT_INDEX_WARM_DELAY_MS)
+        /*
          * Paraphrase detection's vectors are not touched here. They were read
          * in (or built, on a first run, with a toast either side) moments
          * after every launch, and every other installed version after them —
@@ -485,6 +512,8 @@ const mod: ServiceModule = {
   dispose(): void {
     if (checkTimer) clearInterval(checkTimer)
     checkTimer = null
+    if (textWarmTimer) clearTimeout(textWarmTimer)
+    textWarmTimer = null
     unsubscribeRevoked?.()
     unsubscribeRevoked = null
     const active = store

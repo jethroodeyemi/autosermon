@@ -141,6 +141,40 @@ test.describe('Microphone', () => {
     await transcribing('idle')
   })
 
+  test('listening captures on the audio thread, not the window', async () => {
+    // Counts the capture worklet's chunks; a module the built page could not load falls back to the window thread.
+    const warnings: string[] = []
+    const onConsole = (m: { type: () => string; text: () => string }): void => {
+      if (m.type() === 'warning' && m.text().includes('audio worklet')) warnings.push(m.text())
+    }
+    h.page.on('console', onConsole)
+    await h.page.evaluate(() => {
+      const w = window as unknown as { __WORKLET__?: { made: number; chunks: number }; AudioWorkletNode: typeof AudioWorkletNode }
+      if (w.__WORKLET__) return
+      const seen = (w.__WORKLET__ = { made: 0, chunks: 0 })
+      const Real = w.AudioWorkletNode
+      w.AudioWorkletNode = class extends Real {
+        constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
+          super(...args)
+          seen.made += 1
+          this.port.addEventListener('message', () => (seen.chunks += 1))
+        }
+      }
+    })
+    const seen = (): Promise<{ made: number; chunks: number }> =>
+      h.page.evaluate(() => ({ ...(window as unknown as { __WORKLET__: { made: number; chunks: number } }).__WORKLET__ }))
+    const before = await seen()
+
+    await transcribing('listening')
+    await expect.poll(async () => (await seen()).made, { message: 'the capture worklet was made' }).toBeGreaterThan(before.made)
+    await expect
+      .poll(async () => (await seen()).chunks - before.chunks, { timeout: 10_000, message: 'the worklet sent the fake microphone’s audio' })
+      .toBeGreaterThan(5)
+    await transcribing('idle')
+    h.page.off('console', onConsole)
+    expect(warnings, 'the worklet module loaded under the built page').toEqual([])
+  })
+
   test('a saved microphone that is gone shows as Not connected', async () => {
     await invoke(h.page, 'settings:patch', { transcription: { microphoneId: 'a-microphone-that-was-unplugged' } })
     await openPage(h, 'transcription', 'Transcription')

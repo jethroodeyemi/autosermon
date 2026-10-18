@@ -89,3 +89,26 @@ describe('undoing a request from the room', () => {
     expect(screen()).toBeNull()
   })
 })
+
+describe('the requests a window loaded again gets back', () => {
+  it('keeps every line told to the windows, newest first, until the next service', () => {
+    const { ctx, heard } = app('suggest')
+    const requests = createRequests(ctx)
+    requests.observe('p1', ASK, ASK)
+    requests.observe('p2', `${ASK} Again`, `${ASK} Again`)
+    expect(heard.length, 'each paragraph wrote a line').toBe(2)
+    expect(requests.heard()).toEqual([...heard].reverse())
+
+    requests.reset()
+    expect(requests.heard()).toEqual([])
+  })
+
+  it('keeps as many as the rail does', () => {
+    const { ctx, heard } = app('suggest')
+    const requests = createRequests(ctx)
+    for (let i = 0; i < 70; i++) requests.observe(`p${i}`, `${ASK} ${i}`, `${ASK} ${i}`)
+    expect(heard.length).toBe(70)
+    expect(requests.heard()).toHaveLength(60)
+    expect(requests.heard()[0]).toBe(heard.at(-1))
+  })
+})

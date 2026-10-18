@@ -16,6 +16,7 @@
  * the card the congregation is reading.
  */
 import { makeId } from '../../../../shared/defaults'
+import { playbackOrder, slidePosition } from '../../../../shared/stage'
 import { formatRef } from '../../bible/parser'
 import { overlapScore } from '../detect'
 import { read, type Intent, type Reading, type World } from './grammar'
@@ -42,7 +43,12 @@ export interface Requests {
   accept: (id: Id) => boolean
   /** A new service: forget every phrase, every snapshot and every hold. */
   reset: () => void
+  /** The requests told to the windows since the last reset, newest first, as the rail lists them. */
+  heard: () => HeardRequest[]
 }
+
+/** As many as the rail keeps. */
+const HEARD_KEPT = 60
 
 /** One screen-changing act every six seconds, corrections aside. */
 const ACT_EVERY_MS = 6_000
@@ -137,7 +143,11 @@ export const createRequests = (ctx: ServiceContext): Requests => {
   const settings = (): RequestSettings => ctx.settings().voice.requests
   const mode = (): RequestSettings['mode'] => (quietened ? 'suggest' : settings().mode)
 
+  /** What the rail shows, kept so a window loaded again mid-service gets it back. */
+  let heard: HeardRequest[] = []
+
   const say = (request: HeardRequest): void => {
+    heard = [request, ...heard].slice(0, HEARD_KEPT)
     ctx.emit({ type: 'transcription:request', request })
   }
 
@@ -334,13 +344,24 @@ export const createRequests = (ctx: ServiceContext): Requests => {
         if (world.live?.kind !== 'slide') return { decision: 'declined', action: 'nothing', target: '', why: 'no deck is loaded' }
         const item = ctx.services.library?.getItem(world.live.itemId)
         if (!item?.slides.length) return { decision: 'declined', action: 'nothing', target: '', why: 'no deck is loaded' }
+        /*
+         * In the order the item plays, its arrangement's when it has one, from
+         * the slide that is up found by its id: the desk numbers slides by the
+         * item's own list and the remote by the arrangement, so the index alone
+         * can mean either (shared/stage.ts). A position in that order is the
+         * slide's index, as the remote's arrows send it.
+         */
+        const order = playbackOrder(item)
+        const here = slidePosition(item, ctx.services.program?.state().content)
         const index =
-          intent.do === 'slide-goto' ? intent.index : Math.min(item.slides.length - 1, Math.max(0, world.live.index + intent.delta))
-        const slide = item.slides[index]
+          intent.do === 'slide-goto'
+            ? intent.index
+            : Math.min(order.length - 1, Math.max(0, (here < 0 ? world.live.index : here) + intent.delta))
+        const slide = order[index]
         if (!slide) return { decision: 'declined', action: 'nothing', target: '', why: 'the deck ends there' }
         const content: ProgramContent = { type: 'slide', itemId: item.id, slideIndex: index, slide }
         return showContent(content, heardAt)
-          ? { decision: 'acted', action: 'moved to', target: `slide ${index + 1} of ${item.slides.length}` }
+          ? { decision: 'acted', action: 'moved to', target: `slide ${index + 1} of ${order.length}` }
           : { decision: 'declined', action: 'nothing', target: '', why: 'the screen is busy' }
       }
       case 'restore': {
@@ -596,6 +617,9 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       undosAt = []
       quietened = false
       ours = null
-    }
+      heard = []
+    },
+
+    heard: () => heard
   }
 }

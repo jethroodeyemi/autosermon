@@ -16,7 +16,7 @@
  */
 import { parseReferences } from './parser'
 import { log } from '../../log'
-import { indexReady } from './embed'
+import { MAX_RESIDENT, indexReady } from './embed'
 import { rerankParaphrase } from './rerank'
 import type { ServiceContext } from '../../context'
 import type { SearchQuery, SearchResult, Verse } from '@shared/types'
@@ -164,58 +164,126 @@ interface InvertedIndex {
   postings: Map<string, Int32Array>
 }
 
-/** One index per translation; two resident is plenty for a compare view. */
-const INDEX_CACHE_LIMIT = 2
+/**
+ * One index per translation, as many as there are versions held ready.
+ *
+ * Two used to be kept, while every installed version is held in memory for a
+ * switch mid-service (MAX_RESIDENT): searching a third — "@NKJV", the
+ * assistant, a compare — threw one away, and the next search in it rebuilt it
+ * on this process, which answers nothing else while it does. An index is two
+ * or three megabytes. (Read when trimming, not here: embed.ts and this file
+ * import each other.)
+ */
 const indexes = new Map<string, InvertedIndex>()
+/** Builds running a slice at a time (warmTextIndex), by translation. */
+const warming = new Map<string, Promise<void>>()
 
 export const dropTextIndex = (id: string): void => {
   indexes.delete(id)
+  warming.delete(id)
+}
+
+interface InvertedDraft {
+  draft: Map<string, number[]>
+  /** Row a stem was last recorded for, so repeats inside a verse collapse. */
+  lastRow: Map<string, number>
+}
+
+const indexRows = (doc: LoadedBible, into: InvertedDraft, from: number, to: number): void => {
+  const rows = doc.verses
+  for (let row = from; row < to; row++) {
+    scanTokens(rows[row].t, (word) => {
+      const key = stem(word)
+      if (!key || STOPS.has(key)) return
+      if (into.lastRow.get(key) === row) return
+      into.lastRow.set(key, row)
+      const bucket = into.draft.get(key)
+      if (bucket) bucket.push(row)
+      else into.draft.set(key, [row])
+    })
+  }
+}
+
+const finishInverted = (doc: LoadedBible, built: InvertedDraft, started: number): InvertedIndex => {
+  const postings = new Map<string, Int32Array>()
+  for (const [key, list] of built.draft) postings.set(key, Int32Array.from(list))
+  log.info(
+    `bible: text index for ${doc.id} — ${postings.size} terms over ${doc.verses.length} verses in ${Date.now() - started}ms`
+  )
+  return { token: doc.token, postings }
 }
 
 const buildInverted = (doc: LoadedBible): InvertedIndex => {
   const started = Date.now()
-  const draft = new Map<string, number[]>()
-  /** Row a stem was last recorded for, so repeats inside a verse collapse. */
-  const lastRow = new Map<string, number>()
-  const rows = doc.verses
+  const built: InvertedDraft = { draft: new Map(), lastRow: new Map() }
+  indexRows(doc, built, 0, doc.verses.length)
+  return finishInverted(doc, built, started)
+}
 
-  for (let row = 0; row < rows.length; row++) {
-    scanTokens(rows[row].t, (word) => {
-      const key = stem(word)
-      if (!key || STOPS.has(key)) return
-      if (lastRow.get(key) === row) return
-      lastRow.set(key, row)
-      const bucket = draft.get(key)
-      if (bucket) bucket.push(row)
-      else draft.set(key, [row])
-    })
+const keepIndex = (id: string, index: InvertedIndex): void => {
+  indexes.delete(id)
+  indexes.set(id, index)
+  while (indexes.size > MAX_RESIDENT) {
+    const oldest = indexes.keys().next()
+    if (oldest.done) break
+    indexes.delete(oldest.value)
   }
-
-  const postings = new Map<string, Int32Array>()
-  for (const [key, list] of draft) postings.set(key, Int32Array.from(list))
-
-  log.info(
-    `bible: text index for ${doc.id} — ${postings.size} terms over ${rows.length} verses in ${Date.now() - started}ms`
-  )
-  return { token: doc.token, postings }
 }
 
 const indexFor = (doc: LoadedBible): InvertedIndex => {
   const hit = indexes.get(doc.id)
   if (hit && hit.token === doc.token) {
-    indexes.delete(doc.id)
-    indexes.set(doc.id, hit)
+    keepIndex(doc.id, hit)
     return hit
   }
   const built = buildInverted(doc)
-  indexes.delete(doc.id)
-  indexes.set(doc.id, built)
-  while (indexes.size > INDEX_CACHE_LIMIT) {
-    const oldest = indexes.keys().next()
-    if (oldest.done) break
-    indexes.delete(oldest.value)
-  }
+  keepIndex(doc.id, built)
   return built
+}
+
+/** Rows indexed between yields: about fifteen milliseconds of work. */
+const WARM_SLICE_ROWS = 2000
+
+const yieldToLoop = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve)
+  })
+
+/**
+ * Builds a translation's word index ahead of its first search, a slice at a
+ * time.
+ *
+ * Built on the spot, the first word search of the day held this process for
+ * about a quarter of a second — Online search included, since words are
+ * searched in every mode — and with it every slide click and program change
+ * waiting on it. A search that arrives before this finishes still builds what
+ * it needs at once, and this one then leaves it alone.
+ */
+export const warmTextIndex = (doc: LoadedBible): Promise<void> => {
+  const hit = indexes.get(doc.id)
+  if (hit && hit.token === doc.token) return Promise.resolve()
+  const running = warming.get(doc.id)
+  if (running) return running
+  // Declared first: run() compares against it, before its first await when there are no rows.
+  let build: Promise<void> | undefined
+  const run = async (): Promise<void> => {
+    const started = Date.now()
+    const built: InvertedDraft = { draft: new Map(), lastRow: new Map() }
+    for (let from = 0; from < doc.verses.length; from += WARM_SLICE_ROWS) {
+      await yieldToLoop()
+      // Dropped (an uninstall), or built by a search in the meantime.
+      if (warming.get(doc.id) !== build) return
+      if (indexes.get(doc.id)?.token === doc.token) return
+      indexRows(doc, built, from, Math.min(doc.verses.length, from + WARM_SLICE_ROWS))
+    }
+    if (warming.get(doc.id) !== build || indexes.get(doc.id)?.token === doc.token) return
+    keepIndex(doc.id, finishInverted(doc, built, started))
+  }
+  build = run().finally(() => {
+    if (warming.get(doc.id) === build) warming.delete(doc.id)
+  })
+  warming.set(doc.id, build)
+  return build
 }
 
 /** Postings are ascending, so membership is a binary search. */
@@ -431,6 +499,71 @@ export const textSearch = (
   return out
 }
 
+/* -------------------------------------------------------- passage search */
+
+/** Content words past which a query is a passage rather than something a verse could hold. */
+const PASSAGE_TERMS = 12
+/** Words in each piece a passage is searched by, and how far apart the pieces start. */
+const PASSAGE_WINDOW = 6
+const PASSAGE_STEP = 2
+/** Content words a piece needs to be worth a search: "in the name of the Lord" is not one. */
+const PASSAGE_PIECE_TERMS = 3
+/** How well a piece has to match: its words all there, and close together, or in order. */
+const PASSAGE_FLOOR = 90
+
+const contentTerms = (words: readonly string[]): number => {
+  const seen = new Set<string>()
+  for (const word of words) {
+    const key = stem(word)
+    if (key && !STOPS.has(key)) seen.add(key)
+  }
+  return seen.size
+}
+
+/** Whether `text` is long enough to be searched as a passage (passageSearch). */
+export const isPassage = (text: string): boolean => parseQuery(text).terms.length > PASSAGE_TERMS
+
+/**
+ * A paragraph — a stretch of a sermon — searched a few words at a time.
+ *
+ * Word search asks one verse to carry most of the query's words, which no
+ * verse can do for seventy words of preaching: a paragraph quoting John 3:16
+ * word for word found nothing, and so did "the Lord is my shepherd, I shall
+ * not want" said in the middle of a sentence. Searched in short overlapping
+ * pieces, the quoted words are a piece of their own. Only strong matches
+ * count, and a verse more of the pieces found ranks above one found once.
+ */
+export const passageSearch = (
+  store: BibleStore,
+  doc: LoadedBible,
+  text: string,
+  options: TextSearchOptions
+): SearchResult[] => {
+  const words: string[] = []
+  scanTokens(text, (word) => {
+    words.push(word)
+  })
+  const best = new Map<string, { result: SearchResult; pieces: number }>()
+  const floor = Math.max(PASSAGE_FLOOR, Math.min(options.threshold, 100))
+  for (let start = 0; start < words.length; start += PASSAGE_STEP) {
+    const piece = words.slice(start, start + PASSAGE_WINDOW)
+    if (contentTerms(piece) >= PASSAGE_PIECE_TERMS) {
+      const found = textSearch(store, doc, piece.join(' '), { limit: options.limit, threshold: floor, capThreshold: false })
+      for (const result of found) {
+        const key = keyOf(result.verse)
+        const was = best.get(key)
+        if (!was) best.set(key, { result, pieces: 1 })
+        else best.set(key, { result: result.score > was.result.score ? result : was.result, pieces: was.pieces + 1 })
+      }
+    }
+    if (start + PASSAGE_WINDOW >= words.length) break
+  }
+  return [...best.values()]
+    .sort((a, b) => b.result.score - a.result.score || b.pieces - a.pieces)
+    .slice(0, options.limit)
+    .map((entry) => entry.result)
+}
+
 /* ----------------------------------------------------- reference search */
 
 /** Tier 1. Empty when the query is not a reference, or names nothing we hold. */
@@ -586,6 +719,8 @@ export async function runSearch(
     // term still scores 100 and clears any bar, which is the point.
     capThreshold: mode !== 'ai'
   })
+  // A stretch of a sermon, which no single verse carries: see passageSearch.
+  if (results.length === 0 && isPassage(text)) results = passageSearch(deps.store, doc, text, { limit, threshold })
 
   const settings = deps.ctx.settings().bible
   const semanticAllowed = settings.paraphrase.enabled !== false

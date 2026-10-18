@@ -110,7 +110,8 @@ export interface VerseActions {
   /** File an AI note as a slide, carrying the app's screen judgement with it. */
   addNoteSlide: (note: AiNote) => Promise<void>
   copyText: (text: string) => Promise<void>
-  openInBibleTab: (ref: string) => Promise<void>
+  /** `verse`, when known, places the cursor by its number: a translation may leave verses out. */
+  openInBibleTab: (ref: string, verse?: number) => Promise<void>
   /** `translations`, in order, when the caller already knows which to show ("Pro 4:20 NLT/MSG"). */
   compare: (ref: string, translations?: string[]) => void
   /** Appends a result set to the Chat tab's search history. */
@@ -176,7 +177,7 @@ export function useVerseActions(): VerseActions {
         // switching to Bible later lands in the right place without having
         // moved them now. The browser is already showing this chapter.
         if (source === 'detection') st.setVerseTab('bible')
-        if (source !== 'browse') void st.loadChapter(ref)
+        if (source !== 'browse') void st.loadChapter(ref, { keepVerse: shown[0].verse })
       }
     },
     [push, addToHistory]
@@ -240,11 +241,11 @@ ${ref} (${st.translation})` : text
     [push]
   )
 
-  const openInBibleTab = useCallback(async (ref: string) => {
+  const openInBibleTab = useCallback(async (ref: string, verse?: number) => {
     const st = useStore.getState()
     st.setScreen('verses')
     st.setVerseTab('bible')
-    await st.loadChapter(ref)
+    await st.loadChapter(ref, verse ? { keepVerse: verse } : undefined)
   }, [])
 
   const compare = useCallback((ref: string, translations?: string[]) => {
@@ -323,7 +324,7 @@ export function verseMenuItems(a: VerseActions, o: VerseMenuOptions): MenuItemSp
   const items: MenuItemSpec[] = [
     { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void a.goLiveVerses(o.verses, o.ref, o.source) }
   ]
-  if (o.includeOpenInBible) items.push({ label: 'Open in Bible tab', onSelect: () => void a.openInBibleTab(o.ref) })
+  if (o.includeOpenInBible) items.push({ label: 'Open in Bible tab', onSelect: () => void a.openInBibleTab(o.ref, o.verses[0]?.verse) })
   items.push(
     { label: 'Add as slide', onSelect: () => void a.addSlide(o.text, o.ref) },
     { label: 'Copy text', onSelect: () => void a.copyText(`${o.text}\n${o.ref}`) },
@@ -394,7 +395,8 @@ export const VerseCard: React.FC<VerseCardProps> = ({
     }
     setBusy(dir)
     try {
-      const next = await window.autosermon['bible:verses'](translation, {
+      // The card's own version: a search result stays the version it was found in (goLiveVerses).
+      const next = await window.autosermon['bible:verses'](cur.translation || translation, {
         book: cur.book,
         bookIndex: cur.bookIndex,
         chapter: cur.chapter,
@@ -416,7 +418,8 @@ export const VerseCard: React.FC<VerseCardProps> = ({
   const openChapter = async (): Promise<void> => {
     const store = useStore.getState()
     try {
-      await store.loadChapter(`${cur.book} ${cur.chapter}:${cur.verse}`)
+      // By number: a translation that leaves verses out has fewer rows than verses.
+      await store.loadChapter(`${cur.book} ${cur.chapter}:${cur.verse}`, { keepVerse: cur.verse })
       store.setVerseTab('bible')
     } catch (err) {
       push(

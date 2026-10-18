@@ -885,6 +885,11 @@ test.describe('translations', () => {
       expect(still.map((t) => t.id), 'the app must never be left with no Bible').toEqual(['T34SOLO'])
       // And it still answers lookups afterwards.
       expect((await invoke<Verse[]>(solo.page, 'bible:chapter', 'T34SOLO', 'John', 3))[0].text).toContain('SOLO')
+
+      // Installed again, the bundled one comes back from the copy the app ships with, and says so as a download does.
+      const back = await invoke<BibleTranslation>(solo.page, 'bible:install', 'KJV')
+      expect(back.installed).toBe(true)
+      await expect(solo.page.locator('[role="status"]').filter({ hasText: 'King James Version installed.' })).toHaveCount(1)
     } finally {
       await solo.close()
     }

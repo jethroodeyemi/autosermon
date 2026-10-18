@@ -7,13 +7,83 @@
  * opens the compare view instead of searching.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { BibleTranslation, Verse } from '@shared/types'
+import type { BibleTranslation, SearchResult, Verse } from '@shared/types'
 import { Button, Segmented, Spinner, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
+import { useStableCallback } from '@/lib/useStableCallback'
+import { dialogOpen, inModalDialog } from '@/lib/typing'
 import { PercentField, VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
 import { OfflineFallback } from './OfflineFallback'
 import s from './bible.module.css'
+
+/**
+ * Entries drawn, newest last. Every verse a sermon cites is added here as
+ * well as every search, and every entry was drawn — and drawn again with
+ * each new one.
+ */
+const HISTORY_SHOWN = 100
+
+/**
+ * The store's name for a card: the entry it is in and the verse it was found
+ * as. A reference alone named every card with it — "John 3:16" searched in
+ * KJV and again with @NIV — so both lit up, and Shift+Enter sent the older.
+ */
+const cardKey = (entryId: string, ref: string): string => `${entryId}\u0000${ref}`
+
+/**
+ * The verse the selected card shows, which its Prev and Next buttons may have
+ * moved off the result it was found as. Shift+Enter sends this one. Cleared
+ * when the tab opens: its cards open on the verses they were found as.
+ */
+let chosen: { key: string; verse: Verse } | null = null
+
+interface ResultCardProps {
+  entryId: string
+  result: SearchResult
+  selected: boolean
+  starred: boolean
+  hoverPreview: boolean
+  onSelect: (key: string, v: Verse) => void
+  onGoLive: (key: string, v: Verse) => void
+  onMenu: (e: React.MouseEvent, key: string, v: Verse) => void
+  onStar: (v: Verse) => void
+}
+
+/** One result, drawn again only when it changes: a new entry leaves the others alone. */
+const ResultCard = React.memo(function ResultCard({
+  entryId,
+  result,
+  selected,
+  starred,
+  hoverPreview,
+  onSelect,
+  onGoLive,
+  onMenu,
+  onStar
+}: ResultCardProps) {
+  const key = cardKey(entryId, result.verse.ref)
+  return (
+    <VerseCard
+      verse={result.verse}
+      highlights={result.highlights}
+      selected={selected}
+      hoverPreview={hoverPreview}
+      starred={starred}
+      onStar={onStar}
+      onSelect={(v) => onSelect(key, v)}
+      onGoLive={(v) => onGoLive(key, v)}
+      onMenu={(e, v) => onMenu(e, key, v)}
+    />
+  )
+})
+
+/**
+ * Whether the end of `el` is inside the scrolled box's view: the operator is
+ * at the tail, not reading further up in it (a long search's results).
+ */
+const endInView = (el: Element, box: Element): boolean =>
+  el.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom + 1
 
 /** Recognised even before the installed list has loaded. */
 const FALLBACK_ABBRS = [
@@ -69,7 +139,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
   const setTranslation = useStore((st) => st.setTranslation)
   const runSearch = useStore((st) => st.runSearch)
   const clearHistory = useStore((st) => st.clearHistory)
-  const selectedRef = useStore((st) => st.selectedChatVerse)
+  const selectedKey = useStore((st) => st.selectedChatVerse)
   const bibleSearchLocal = useStore((st) => st.bibleSearchLocal)
   /*
    * Only AutoSermon's own hosted tier spends the subscription. A church using
@@ -90,6 +160,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const latestRef = useRef<HTMLElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
 
   const known = useMemo(() => translations.filter((t) => t.installed).map((t) => t.id), [translations])
   const noTranslations = translations.length > 0 && known.length === 0
@@ -97,35 +168,100 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
   const threshold = settings?.bible.threshold ?? 80
 
   /*
+   * With "Update history" off only the newest entry is shown, however it was
+   * added: a search from the transcript or the palette, or a verse the
+   * sermon cited, as well as one from this box.
+   */
+  const shown = useMemo(
+    () => (updateHistory ? entries.slice(-HISTORY_SHOWN) : entries.slice(-1)),
+    [entries, updateHistory]
+  )
+  const newest = shown[shown.length - 1]
+
+  /*
    * Bring the newest search to the TOP of the view, not the bottom.
    *
    * Results come back ranked, best first, so scrolling to the end of the list
    * parks the operator on the weakest match and makes them scroll up past
    * everything to reach the verse they actually asked for.
+   *
+   * Only a search is brought into view whatever the operator is reading — it
+   * was asked for, here or from the transcript or the palette, and starts out
+   * searching. A verse the sermon cited is added on its own, several times a
+   * sermon, and every one smooth-scrolled the operator away from the results
+   * they were reading. It is followed only while the end of the entry before
+   * it is in view, so an operator reading a long search's results stays put.
    */
+  const followed = useRef<{ id: string | undefined; searched: boolean } | null>(null)
   useEffect(() => {
-    latestRef.current?.scrollIntoView({ block: 'start', behavior: entries.length > 1 ? 'smooth' : 'auto' })
-  }, [entries.length, entries[entries.length - 1]?.loading])
-
-  const select = (v: Verse): void => useStore.setState({ selectedChatVerse: v.ref })
-
-  // Shift+Enter sends the selected result, which is what the verse menu promises.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Enter' || !e.shiftKey || e.defaultPrevented) return
-      const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
-      const st = useStore.getState()
-      const verse = st.chatEntries
-        .flatMap((en) => en.results)
-        .find((r) => r.verse.ref === st.selectedChatVerse)?.verse
-      if (!verse) return
-      e.preventDefault()
-      void actions.goLiveVerses([verse], verse.ref, 'chat')
+    const was = followed.current
+    const id = newest?.id
+    const target = latestRef.current
+    const body = bodyRef.current
+    if (!was) {
+      followed.current = { id, searched: newest?.loading === true }
+      target?.scrollIntoView({ block: 'start', behavior: 'auto' })
+      return
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [actions])
+    if (id !== was.id) {
+      // A search carries `loading` from the moment it starts; a mirrored verse never does.
+      const searched = newest?.loading !== undefined
+      followed.current = { id, searched }
+      if (!searched && was.id && body) {
+        const before = body.querySelector(`[data-entry="${CSS.escape(was.id)}"]`)
+        // The new entry is appended below it, so this still reads where the operator was.
+        if (before && !endInView(before, body)) return
+      }
+    } else if (!was.searched) {
+      return
+    }
+    target?.scrollIntoView({ block: 'start', behavior: shown.length > 1 ? 'smooth' : 'auto' })
+  }, [newest?.id, newest?.loading])
+
+  // Cards open on the verses they were found as; see `chosen`.
+  useEffect(() => {
+    chosen = null
+  }, [])
+
+  const select = useStableCallback((key: string, v: Verse): void => {
+    chosen = { key, verse: v }
+    useStore.setState({ selectedChatVerse: key })
+  })
+  const goLiveCard = useStableCallback((key: string, v: Verse): void => {
+    select(key, v)
+    void actions.goLiveVerses([v], v.ref, 'chat')
+  })
+  const cardMenu = useStableCallback((e: React.MouseEvent, key: string, v: Verse): void => {
+    select(key, v)
+    openAt(e, verseMenuItems(actions, { ref: v.ref, text: v.text, verses: [v], source: 'chat', includeOpenInBible: true }))
+  })
+  const starCard = useStableCallback((v: Verse): void => actions.toggleStar(v.ref, [v]))
+
+  /*
+   * Shift+Enter sends the selected result, which is what the verse menu
+   * promises: the card selected, in the version it was found in, at the verse
+   * it shows.
+   */
+  const sendSelected = useStableCallback((e: KeyboardEvent): void => {
+    if (e.key !== 'Enter' || !e.shiftKey || e.defaultPrevented) return
+    const el = e.target as HTMLElement | null
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+    // A key pressed with a dialog open is the dialog's, never a verse sent live.
+    if (inModalDialog(e.target) || dialogOpen()) return
+    const st = useStore.getState()
+    const key = st.selectedChatVerse
+    if (!key) return
+    const [entryId, ref] = key.split('\u0000')
+    const found = st.chatEntries.find((en) => en.id === entryId)?.results.find((r) => r.verse.ref === ref)?.verse
+    if (!found) return
+    const verse = chosen?.key === key ? chosen.verse : found
+    e.preventDefault()
+    void actions.goLiveVerses([verse], verse.ref, 'chat')
+  })
+  useEffect(() => {
+    window.addEventListener('keydown', sendSelected)
+    return () => window.removeEventListener('keydown', sendSelected)
+  }, [sendSelected])
 
   const search = async (raw: string, forceOnline = false): Promise<void> => {
     const parsed = parseInlineTranslation(raw, known)
@@ -180,7 +316,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
 
   return (
     <>
-      <div className={cx(s.chatBody, 'scroll')}>
+      <div ref={bodyRef} className={cx(s.chatBody, 'scroll')}>
         <div className={s.historyHead}>
           <span className="label">Search history</span>
           <span style={{ flex: 1 }} />
@@ -190,6 +326,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
               variant="ghost"
               onClick={() => {
                 clearHistory()
+                chosen = null
                 useStore.setState({ selectedChatVerse: null })
               }}
             >
@@ -222,11 +359,12 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           </div>
         )}
 
-        {entries.map((entry, i) => (
+        {shown.map((entry, i) => (
           <section
             key={entry.id}
             className={s.entry}
-            ref={i === entries.length - 1 ? latestRef : undefined}
+            data-entry={entry.id}
+            ref={i === shown.length - 1 ? latestRef : undefined}
           >
             <div className={s.queryRow}>
               <button
@@ -282,23 +420,17 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             )}
 
             {entry.results.map((r) => (
-              <VerseCard
+              <ResultCard
                 key={`${entry.id}:${r.verse.ref}`}
-                verse={r.verse}
-                highlights={r.highlights}
-                selected={selectedRef === r.verse.ref}
+                entryId={entry.id}
+                result={r}
+                selected={selectedKey === cardKey(entry.id, r.verse.ref)}
                 hoverPreview={hoverPreview}
                 starred={actions.isStarred(r.verse.ref)}
-                onStar={(v) => actions.toggleStar(v.ref, [v])}
+                onStar={starCard}
                 onSelect={select}
-                onGoLive={(v) => {
-                  select(v)
-                  void actions.goLiveVerses([v], v.ref, 'chat')
-                }}
-                onMenu={(e, v) => {
-                  select(v)
-                  openAt(e, verseMenuItems(actions, { ref: v.ref, text: v.text, verses: [v], source: 'chat', includeOpenInBible: true }))
-                }}
+                onGoLive={goLiveCard}
+                onMenu={cardMenu}
               />
             ))}
           </section>

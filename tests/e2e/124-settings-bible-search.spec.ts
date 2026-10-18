@@ -11,7 +11,7 @@ import { expect, test, type Locator } from '@playwright/test'
 import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import { startFakeModel, type FakeModel } from './fake-model'
 import { defaultSettings } from '../../src/shared/defaults'
-import { flip, openPage, rowOf, selectRow, setting, switchRow } from './settings-kit'
+import { flip, ipcCalls, openPage, rowOf, selectRow, setting, spyIpc, switchRow } from './settings-kit'
 
 let h: Harness
 let model: FakeModel
@@ -29,7 +29,7 @@ async function paletteSearch(text: string): Promise<void> {
   const input = h.page.getByPlaceholder('Search title, artist, lyric, chorus or verse…')
   await expect(input).toBeVisible()
   await input.fill(text)
-  // The palette debounces 120ms before it asks `bible:search`.
+  // The palette asks `bible:search` after the library search and the reference check come back.
   await h.page.waitForTimeout(500)
   // Closed again: its backdrop sits over the whole window and would eat the next click.
   await setOverlay({ searchOpen: false })
@@ -126,6 +126,31 @@ test.describe('Search', () => {
     await h.page.keyboard.press('End')
     await expect(rowOf(h.page, 'Match threshold')).toContainText('100%')
     expect(await setting(h, 'bible.threshold')).toBe(100)
+  })
+
+  test('Match threshold: dragged, the read-out follows the hand and the setting is saved once it is let go, not at every step', async () => {
+    const slider = h.page.locator('input[type=range][title="Match threshold"]')
+    await slider.focus()
+    await h.page.keyboard.press('Home')
+    await expect.poll(() => setting(h, 'bible.threshold')).toBe(0)
+    await spyIpc(h, ['settings:patch'])
+
+    const box = (await slider.boundingBox())!
+    const y = box.y + box.height / 2
+    await h.page.mouse.move(box.x + 2, y)
+    await h.page.mouse.down()
+    for (let i = 1; i <= 20; i++) await h.page.mouse.move(box.x + (box.width * i * 0.8) / 20, y)
+    // The thumb stays where the hand is, not where the last save left it.
+    const shown = Number(((await rowOf(h.page, 'Match threshold').textContent()) ?? '').match(/(\d+)%/)?.[1])
+    expect(shown).toBeGreaterThan(50)
+    await expect(slider).toHaveValue(String(shown))
+    await h.page.mouse.up()
+
+    await expect.poll(() => setting<number>(h, 'bible.threshold')).toBe(shown)
+    const writes = (await ipcCalls(h, 'settings:patch')).filter((args) => JSON.stringify(args).includes('"threshold"'))
+    // Once when it is let go; twice at most, should the machine have paused mid-drag long enough to save there.
+    expect(writes.length, `a drag of 20 steps wrote ${writes.length} times`).toBeGreaterThanOrEqual(1)
+    expect(writes.length, `a drag of 20 steps wrote ${writes.length} times`).toBeLessThanOrEqual(2)
   })
 })
 

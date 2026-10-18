@@ -127,7 +127,8 @@ export const BrowsePopover: React.FC<BrowsePopoverProps> = ({
             </div>
           )}
           {shownBooks.map((b) => {
-            const on = b.name === selBook
+            // The book the other two columns show, however the reference spelled it ("Psalm", "1 Cor").
+            const on = b.index === current?.index
             return (
               <button
                 key={b.index}

@@ -16,8 +16,11 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { HELD_BACK, heldBack } from '@/lib/heldNotes'
+import { onScreen } from '@/lib/live'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { useStore, type DetFilter } from '@/store'
 import { PercentField, preview, useVerseActions } from './VerseCard'
+import { feedTime } from './feedTime'
 import s from './bible.module.css'
 import { keyLabel } from '@/lib/chord'
 
@@ -67,6 +70,8 @@ const markAllRead = (): void =>
 const starNote = (id: string): void =>
   useStore.setState((st) => ({ aiNotes: st.aiNotes.map((n) => (n.id === id ? { ...n, starred: !n.starred } : n)) }))
 
+const starNoteRow = (n: AiNote): void => starNote(n.id)
+
 export const DetectedPanel: React.FC = () => {
   const detections = useStore((st) => st.detections)
   const aiNotes = useStore((st) => st.aiNotes)
@@ -78,11 +83,39 @@ export const DetectedPanel: React.FC = () => {
     ? 'Put songs, verses and notes up automatically'
     : 'Send detected verses live automatically'
   const setAutoLive = useStore((st) => st.setAutoLive)
-  const settings = useStore((st) => st.settings)
+  /*
+   * Settings, status and program value by value: each arrives as a new
+   * object — the status every second while listening, the program on every
+   * slide change — and the feed draws none of the rest of them.
+   */
+  const directColor = useStore((st) => st.settings?.bible?.general?.directColor ?? '#22c55e')
+  const paraphraseColor = useStore((st) => st.settings?.bible?.general?.paraphraseColor ?? '#f97316')
+  const paraPct = useStore((st) => st.settings?.bible?.paraphrase?.threshold ?? 60)
+  const autoLivePct = useStore((st) => st.settings?.bible?.general?.autoLiveThreshold ?? 85)
+  const paraphraseOn = useStore((st) => st.settings?.bible?.paraphrase?.enabled ?? false)
+  const aiNotesOn = useStore((st) => st.settings?.bible?.aiNotes?.enabled ?? false)
+  const followNewDetections = useStore((st) => st.settings?.bible?.general?.followNewDetections === true)
+  const hoverPreview = useStore((st) => st.settings?.bible?.general?.hoverPreview ?? false)
   const patchSettings = useStore((st) => st.patchSettings)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
-  const transcription = useStore((st) => st.transcription)
-  const program = useStore((st) => st.program)
+  const listening = useStore((st) => st.transcription.state === 'listening' || st.transcription.state === 'starting')
+  /*
+   * What is on the screen right now.
+   *
+   * The card used to light up on click, which said "you picked this", not
+   * "the congregation is reading this" — and after a detection went live by
+   * itself, nothing in the feed showed which one. Read from the program, so
+   * it is right however the verse got there: a click, Auto live, a hotkey or
+   * the Bible tab.
+   */
+  const liveRef = useStore((st) => {
+    const content = onScreen(st.program)
+    return content?.type === 'scripture' ? content.ref : null
+  })
+  const liveNoteId = useStore((st) => {
+    const content = onScreen(st.program)
+    return content?.type === 'note' ? content.note.id : null
+  })
   /*
    * Whether anything can write the notes. They come from an AI provider — a
    * local Ollama counts — and with none the switch turned on and nothing ever
@@ -92,6 +125,8 @@ export const DetectedPanel: React.FC = () => {
   const noNoteWriter = useStore((st) => st.aiProviders.length > 0 && !st.aiProviders.some((p) => p.configured))
 
   const actions = useVerseActions()
+  // Stable on their own, unlike the object that carries them.
+  const { goLiveVerses, goLiveNote } = actions
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
   const panelRef = useRef<HTMLElement>(null)
@@ -126,29 +161,21 @@ export const DetectedPanel: React.FC = () => {
         e.preventDefault()
         setSelected(id)
         markLive(id)
-        void actions.goLiveVerses(detection.verses, detection.ref, 'detection')
+        void goLiveVerses(detection.verses, detection.ref, 'detection')
         return
       }
       const note = st.aiNotes.find((n) => n.id === id)
       if (note) {
         e.preventDefault()
         setSelected(id)
-        void actions.goLiveNote(note)
+        void goLiveNote(note)
       }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [actions])
+  }, [goLiveVerses, goLiveNote])
   /** Detections whose heard-text the operator has asked to see in full. */
   const [openQuotes, setOpenQuotes] = useState<ReadonlySet<string>>(() => new Set())
-
-  const bible = settings?.bible
-  const general = bible?.general
-  const directColor = general?.directColor ?? '#22c55e'
-  const paraphraseColor = general?.paraphraseColor ?? '#f97316'
-  const paraPct = bible?.paraphrase.threshold ?? 60
-  const autoLivePct = general?.autoLiveThreshold ?? 85
-  const paraphraseOn = bible?.paraphrase.enabled ?? false
 
   /* -------------------------------------------------------- the feed */
 
@@ -175,19 +202,6 @@ export const DetectedPanel: React.FC = () => {
 
   const unread = detections.filter((d) => !d.read).length
 
-  /*
-   * What is on the screen right now.
-   *
-   * The card used to light up on click, which said "you picked this", not
-   * "the congregation is reading this" — and after a detection went live by
-   * itself, nothing in the feed showed which one. Read from the program, so
-   * it is right however the verse got there: a click, Auto live, a hotkey or
-   * the Bible tab.
-   */
-  const liveContent = program.live && !program.blackout ? program.content : null
-  const liveRef = liveContent?.type === 'scripture' ? liveContent.ref : null
-  const liveNoteId = liveContent?.type === 'note' ? liveContent.note.id : null
-
   /* --- new detections: follow them (the search history is kept by the store) --- */
 
   const seen = useRef<string | null>(null)
@@ -197,8 +211,8 @@ export const DetectedPanel: React.FC = () => {
     const first = seen.current === null
     seen.current = newest.id
     if (first) return
-    if (general?.followNewDetections) bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-  }, [detections, general?.followNewDetections])
+    if (followNewDetections) bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [detections, followNewDetections])
 
   /* ------------------------------------------------------- menu items */
 
@@ -250,7 +264,7 @@ export const DetectedPanel: React.FC = () => {
       }
     },
     { label: 'Add as slide', onSelect: () => void actions.addSlide(verseText(d), d.ref) },
-    { label: 'Open in Bible tab', onSelect: () => void actions.openInBibleTab(d.ref) },
+    { label: 'Open in Bible tab', onSelect: () => void actions.openInBibleTab(d.ref, d.verses[0]?.verse) },
     { label: 'Copy text', onSelect: () => void actions.copyText(`${verseText(d)}\n${d.ref}`) },
     ...(d.sourceText
       ? [
@@ -286,10 +300,31 @@ export const DetectedPanel: React.FC = () => {
     { label: 'Bible & AI settings…', onSelect: () => setSettingsPage('bible', 'AI notes') }
   ]
 
-  /* ------------------------------------------------------------ empty */
+  /*
+   * The rows' handlers, one of each for the whole feed and resolved by the
+   * card they are called with, so a memoised row is drawn again only when its
+   * own card or its highlight changes.
+   */
+  const onSelectDetection = useStableCallback((d: Detection) => {
+    setSelected(d.id)
+    markRead(d.id)
+  })
+  const onGoLiveDetection = useStableCallback((d: Detection) => {
+    markLive(d.id)
+    void goLiveVerses(d.verses, d.ref, 'detection')
+  })
+  const onAddDetectionSlide = useStableCallback((d: Detection) => void actions.addSlide(verseText(d), d.ref))
+  const onOpenDetection = useStableCallback((d: Detection) => void actions.openInBibleTab(d.ref, d.verses[0]?.verse))
+  // Not markRead(): the menu's own "Mark as read" item reads d.read from this
+  // same row, and marking it here first (before the menu was built from a
+  // stale copy) left it permanently enabled and clicking it a no-op.
+  const onDetectionMenu = useStableCallback((e: React.MouseEvent, d: Detection) => openAt(e, detectionMenu(d)))
+  const onSelectNote = useStableCallback((n: AiNote) => setSelected(n.id))
+  const onGoLiveNote = useStableCallback((n: AiNote) => void goLiveNote(n))
+  const onAddNoteSlide = useStableCallback((n: AiNote) => void actions.addNoteSlide(n))
+  const onNoteMenu = useStableCallback((e: React.MouseEvent, n: AiNote) => openAt(e, noteMenu(n)))
 
-  const listening = transcription.state === 'listening' || transcription.state === 'starting'
-  const aiNotesOn = bible?.aiNotes.enabled ?? false
+  /* ------------------------------------------------------------ empty */
 
   const emptyBody =
     detections.length + aiNotes.length > 0 ? (
@@ -456,25 +491,13 @@ export const DetectedPanel: React.FC = () => {
                 }
                 selected={selected === row.id}
                 live={liveRef !== null && liveRef === row.detection.ref}
-                hoverPreview={general?.hoverPreview ?? false}
-                onSelect={() => {
-                  setSelected(row.id)
-                  markRead(row.detection.id)
-                }}
-                onGoLive={() => {
-                  markLive(row.detection.id)
-                  void actions.goLiveVerses(row.detection.verses, row.detection.ref, 'detection')
-                }}
-                onAddSlide={() => void actions.addSlide(verseText(row.detection), row.detection.ref)}
-                onOpen={() => void actions.openInBibleTab(row.detection.ref)}
-                onStar={() => unstarOrToggle(row.detection)}
-                onMenu={(e) => {
-                  // Not markRead(): the menu's own "Mark as read" item reads
-                  // d.read from this same row, and marking it here first (before
-                  // the menu was built from a stale copy) left it permanently
-                  // enabled and clicking it a no-op.
-                  openAt(e, detectionMenu(row.detection))
-                }}
+                hoverPreview={hoverPreview}
+                onSelect={onSelectDetection}
+                onGoLive={onGoLiveDetection}
+                onAddSlide={onAddDetectionSlide}
+                onOpen={onOpenDetection}
+                onStar={unstarOrToggle}
+                onMenu={onDetectionMenu}
                 quoteOpen={openQuotes.has(row.detection.id)}
               />
             ) : (
@@ -483,11 +506,11 @@ export const DetectedPanel: React.FC = () => {
                 note={row.note}
                 selected={selected === row.id}
                 live={liveNoteId === row.note.id}
-                onSelect={() => setSelected(row.id)}
-                onGoLive={() => void actions.goLiveNote(row.note)}
-                onAddSlide={() => void actions.addNoteSlide(row.note)}
-                onStar={() => starNote(row.note.id)}
-                onMenu={(e) => openAt(e, noteMenu(row.note))}
+                onSelect={onSelectNote}
+                onGoLive={onGoLiveNote}
+                onAddSlide={onAddNoteSlide}
+                onStar={starNoteRow}
+                onMenu={onNoteMenu}
               />
             )
           )}
@@ -523,17 +546,22 @@ interface DetectionRowProps {
   /** This reference is what the congregation is looking at. */
   live: boolean
   hoverPreview: boolean
-  onSelect: () => void
-  onGoLive: () => void
-  onAddSlide: () => void
-  onOpen: () => void
-  onStar: () => void
-  onMenu: (e: React.MouseEvent) => void
+  onSelect: (d: Detection) => void
+  onGoLive: (d: Detection) => void
+  onAddSlide: (d: Detection) => void
+  onOpen: (d: Detection) => void
+  onStar: (d: Detection) => void
+  onMenu: (e: React.MouseEvent, d: Detection) => void
   /** Whether the words that were heard are shown in full or clamped. */
   quoteOpen: boolean
 }
 
-const DetectionRow: React.FC<DetectionRowProps> = ({
+/*
+ * Memoised, with handlers that take the card: the feed holds hundreds of
+ * them by the end of a service, and a new detection or a slide change used
+ * to draw every one again.
+ */
+const DetectionRow = React.memo(function DetectionRow({
   detection: d,
   color,
   selected,
@@ -546,205 +574,219 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
   onStar,
   onMenu,
   quoteOpen
-}) => (
-  <div
-    className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
-    title={`${d.ref} · ${d.manual ? 'starred from a search' : d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live`}
-    // Focusable, so the click that selects a row also brings Shift+Enter here.
-    tabIndex={0}
-    data-row-id={d.id}
-    aria-current={selected ? 'true' : undefined}
-    onClick={(e) => {
-      onSelect()
-      // A detection is a candidate the operator is choosing to show, and
-      // there is no preview stage, so the click sends it.
-      if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive()
-    }}
-    /*
-     * Stopped here, not sent live again: the click above already fires for
-     * both clicks of a double-click, so going live a third time on the
-     * dblclick as well sent one double-click's detection live three times.
-     */
-    onDoubleClick={(e) => e.stopPropagation()}
-    onContextMenu={onMenu}
-  >
-    <span className={s.detRule} style={{ background: color }} aria-hidden />
-    <div className={s.detHead}>
-      {!d.read && <span className={s.detUnread} style={{ background: color }} title="Unread" />}
-      <span className={s.detRef}>{d.ref}</span>
-      {/*
-        The version its words are in: the one in use when it was heard. A
-        service moves between versions, and a card from before a switch reads
-        in the old one (8 Oct).
-      */}
-      {d.verses[0]?.translation && (
-        <span className={s.detVersion} title="Bible version" data-det-version="">
-          {d.verses[0].translation}
-        </span>
-      )}
-      {d.manual ? (
-        <span className={s.detConf} title="Starred from a search">
-          starred
-        </span>
+}: DetectionRowProps) {
+  return (
+    <div
+      className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
+      title={`${d.ref} · ${d.manual ? 'starred from a search' : d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live`}
+      // Focusable, so the click that selects a row also brings Shift+Enter here.
+      tabIndex={0}
+      data-row-id={d.id}
+      aria-current={selected ? 'true' : undefined}
+      onClick={(e) => {
+        onSelect(d)
+        // A detection is a candidate the operator is choosing to show, and
+        // there is no preview stage, so the click sends it.
+        if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(d)
+      }}
+      /*
+       * Stopped here, not sent live again: the click above already fires for
+       * both clicks of a double-click, so going live a third time on the
+       * dblclick as well sent one double-click's detection live three times.
+       */
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => onMenu(e, d)}
+    >
+      <span className={s.detRule} style={{ background: color }} aria-hidden />
+      <div className={s.detHead}>
+        {!d.read && <span className={s.detUnread} style={{ background: color }} title="Unread" />}
+        <span className={s.detRef}>{d.ref}</span>
+        {/*
+          The version its words are in: the one in use when it was heard. A
+          service moves between versions, and a card from before a switch reads
+          in the old one (8 Oct).
+        */}
+        {d.verses[0]?.translation && (
+          <span className={s.detVersion} title="Bible version" data-det-version="">
+            {d.verses[0].translation}
+          </span>
+        )}
+        {d.manual ? (
+          <span className={s.detConf} title="Starred from a search">
+            starred
+          </span>
+        ) : (
+          <span className={s.detConf} title={`${d.kind === 'paraphrase' ? 'Paraphrase' : 'Direct'} match confidence`}>
+            {Math.round(d.confidence)}%
+          </span>
+        )}
+        {d.wentLive && <span className={s.detSent} title="Sent to the output in this session">sent</span>}
+        {d.chapterOpening && !d.wentLive && (
+          <span className={s.detHeld} title="Only the chapter was heard: send it yourself">
+            {HELD_BACK}
+          </span>
+        )}
+        <span style={{ flex: 1 }} />
+        <span className={s.detTime}>{feedTime(d.at)}</span>
+        <button
+          type="button"
+          className={cx(s.starBtn, d.starred && s.starOn)}
+          title={d.starred ? 'Unstar' : 'Star'}
+          aria-label={d.starred ? `Unstar ${d.ref}` : `Star ${d.ref}`}
+          aria-pressed={d.starred}
+          onClick={(e) => {
+            e.stopPropagation()
+            onStar(d)
+          }}
+        >
+          {d.starred ? '★' : '☆'}
+        </button>
+      </div>
+
+      {d.verses.length > 0 ? (
+        <p className={s.detText}>{d.verses.map((v) => v.text).join(' ')}</p>
       ) : (
-        <span className={s.detConf} title={`${d.kind === 'paraphrase' ? 'Paraphrase' : 'Direct'} match confidence`}>
-          {Math.round(d.confidence)}%
-        </span>
+        <p className={s.detSource}>No verse text in the current translation.</p>
       )}
-      {d.wentLive && <span className={s.detSent} title="Sent to the output in this session">sent</span>}
-      {d.chapterOpening && !d.wentLive && (
-        <span className={s.detHeld} title="Only the chapter was heard: send it yourself">
-          {HELD_BACK}
-        </span>
+      {/*
+        The words that were heard, which are context rather than content.
+        A recogniser window can run to a paragraph, and printed whole it pushed
+        the verse, the confidence and the buttons off the panel — one detection
+        filling the rail. Three lines is enough to recognise what was said and to
+        judge a paraphrase by; the right-click menu shows the rest.
+      */}
+      {d.sourceText && (
+        <p className={cx(s.detSource, !quoteOpen && s.detSourceClamp)}>“{d.sourceText}”</p>
       )}
-      <span style={{ flex: 1 }} />
-      <span className={s.detTime}>{new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-      <button
-        type="button"
-        className={cx(s.starBtn, d.starred && s.starOn)}
-        title={d.starred ? 'Unstar' : 'Star'}
-        aria-label={d.starred ? `Unstar ${d.ref}` : `Star ${d.ref}`}
-        aria-pressed={d.starred}
-        onClick={(e) => {
-          e.stopPropagation()
-          onStar()
-        }}
-      >
-        {d.starred ? '★' : '☆'}
-      </button>
-    </div>
 
-    {d.verses.length > 0 ? (
-      <p className={s.detText}>{d.verses.map((v) => v.text).join(' ')}</p>
-    ) : (
-      <p className={s.detSource}>No verse text in the current translation.</p>
-    )}
-    {/*
-      The words that were heard, which are context rather than content.
-      A recogniser window can run to a paragraph, and printed whole it pushed
-      the verse, the confidence and the buttons off the panel — one detection
-      filling the rail. Three lines is enough to recognise what was said and to
-      judge a paraphrase by; the right-click menu shows the rest.
-    */}
-    {d.sourceText && (
-      <p className={cx(s.detSource, !quoteOpen && s.detSourceClamp)}>“{d.sourceText}”</p>
-    )}
-
-    <div className={s.detActions}>
-      <Button
-        variant="golive"
-        title={hoverPreview ? preview(d.verses.map((v) => v.text).join(' ')) : undefined}
-        onClick={(e) => {
-          e.stopPropagation()
-          onGoLive()
-        }}
-        onDoubleClick={(e) => e.stopPropagation()}
-      >
-        Go live
-      </Button>
-      <Button
-        size="xs"
-        onClick={(e) => {
-          e.stopPropagation()
-          onAddSlide()
-        }}
-      >
-        Add as slide
-      </Button>
-      <Button
-        size="xs"
-        variant="ghost"
-        title="Open in Bible tab"
-        onClick={(e) => {
-          e.stopPropagation()
-          onOpen()
-        }}
-      >
-        Open
-      </Button>
+      <div className={s.detActions}>
+        <Button
+          variant="golive"
+          title={hoverPreview ? preview(d.verses.map((v) => v.text).join(' ')) : undefined}
+          onClick={(e) => {
+            e.stopPropagation()
+            onGoLive(d)
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          Go live
+        </Button>
+        <Button
+          size="xs"
+          onClick={(e) => {
+            e.stopPropagation()
+            onAddSlide(d)
+          }}
+        >
+          Add as slide
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          title="Open in Bible tab"
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpen(d)
+          }}
+        >
+          Open
+        </Button>
+      </div>
     </div>
-  </div>
-)
+  )
+})
 
 interface NoteRowProps {
   note: AiNote
   selected: boolean
   /** This note is what the congregation is looking at. */
   live: boolean
-  onSelect: () => void
-  onGoLive: () => void
-  onAddSlide: () => void
-  onStar: () => void
-  onMenu: (e: React.MouseEvent) => void
+  onSelect: (note: AiNote) => void
+  onGoLive: (note: AiNote) => void
+  onAddSlide: (note: AiNote) => void
+  onStar: (note: AiNote) => void
+  onMenu: (e: React.MouseEvent, note: AiNote) => void
 }
 
-const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoLive, onAddSlide, onStar, onMenu }) => (
-  <div
-    className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
-    title="AI note · click to go live"
-    tabIndex={0}
-    data-row-id={note.id}
-    aria-current={selected ? 'true' : undefined}
-    onClick={(e) => {
-      onSelect()
-      // A detection is a candidate the operator is choosing to show, and
-      // there is no preview stage, so the click sends it.
-      if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive()
-    }}
-    // Same fix as the detection row: not sent live a third time on dblclick.
-    onDoubleClick={(e) => e.stopPropagation()}
-    onContextMenu={onMenu}
-  >
-    <span className={s.detRule} style={{ background: 'var(--info)' }} aria-hidden />
-    <div className={s.detHead}>
-      <span className={s.noteType}>{noteTypeLabel[note.type]}</span>
-      {/*
-        Clicking a row sends it, and nothing in the feed separated a note the
-        app puts up by itself from one it has already refused to. The wording
-        is there to be read; this only has to name the state.
-      */}
-      {heldBack(note) && (
-        <span className={s.detHeld} title="Not sent live automatically">
-          {HELD_BACK}
-        </span>
-      )}
-      <span style={{ flex: 1 }} />
-      <span className={s.detTime}>{new Date(note.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-      <button
-        type="button"
-        className={cx(s.starBtn, note.starred && s.starOn)}
-        title={note.starred ? 'Unstar' : 'Star'}
-        aria-label={note.starred ? 'Unstar this note' : 'Star this note'}
-        aria-pressed={note.starred}
-        onClick={(e) => {
-          e.stopPropagation()
-          onStar()
-        }}
-      >
-        {note.starred ? '★' : '☆'}
-      </button>
+// Memoised as the detection row is.
+const NoteRow = React.memo(function NoteRow({
+  note,
+  selected,
+  live,
+  onSelect,
+  onGoLive,
+  onAddSlide,
+  onStar,
+  onMenu
+}: NoteRowProps) {
+  return (
+    <div
+      className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
+      title="AI note · click to go live"
+      tabIndex={0}
+      data-row-id={note.id}
+      aria-current={selected ? 'true' : undefined}
+      onClick={(e) => {
+        onSelect(note)
+        // A detection is a candidate the operator is choosing to show, and
+        // there is no preview stage, so the click sends it.
+        if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(note)
+      }}
+      // Same fix as the detection row: not sent live a third time on dblclick.
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => onMenu(e, note)}
+    >
+      <span className={s.detRule} style={{ background: 'var(--info)' }} aria-hidden />
+      <div className={s.detHead}>
+        <span className={s.noteType}>{noteTypeLabel[note.type]}</span>
+        {/*
+          Clicking a row sends it, and nothing in the feed separated a note the
+          app puts up by itself from one it has already refused to. The wording
+          is there to be read; this only has to name the state.
+        */}
+        {heldBack(note) && (
+          <span className={s.detHeld} title="Not sent live automatically">
+            {HELD_BACK}
+          </span>
+        )}
+        <span style={{ flex: 1 }} />
+        <span className={s.detTime}>{feedTime(note.at)}</span>
+        <button
+          type="button"
+          className={cx(s.starBtn, note.starred && s.starOn)}
+          title={note.starred ? 'Unstar' : 'Star'}
+          aria-label={note.starred ? 'Unstar this note' : 'Star this note'}
+          aria-pressed={note.starred}
+          onClick={(e) => {
+            e.stopPropagation()
+            onStar(note)
+          }}
+        >
+          {note.starred ? '★' : '☆'}
+        </button>
+      </div>
+      <p className={s.detText}>{note.text}</p>
+      <div className={s.detActions}>
+        <Button
+          variant="golive"
+          onClick={(e) => {
+            e.stopPropagation()
+            onGoLive(note)
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          Go live
+        </Button>
+        <Button
+          size="xs"
+          onClick={(e) => {
+            e.stopPropagation()
+            onAddSlide(note)
+          }}
+        >
+          Add as slide
+        </Button>
+      </div>
     </div>
-    <p className={s.detText}>{note.text}</p>
-    <div className={s.detActions}>
-      <Button
-        variant="golive"
-        onClick={(e) => {
-          e.stopPropagation()
-          onGoLive()
-        }}
-        onDoubleClick={(e) => e.stopPropagation()}
-      >
-        Go live
-      </Button>
-      <Button
-        size="xs"
-        onClick={(e) => {
-          e.stopPropagation()
-          onAddSlide()
-        }}
-      >
-        Add as slide
-      </Button>
-    </div>
-  </div>
-)
+  )
+})

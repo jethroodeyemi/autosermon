@@ -74,23 +74,25 @@ export const BibleScreen: React.FC = () => {
    *
    * Same rule as the Service tab: nothing is invented behind the operator's
    * back, so with no item open it says so rather than guessing.
+   *
+   * The songs are read at the drop, not subscribed to: this screen would
+   * otherwise draw again whenever the library changed, for a drop it rarely gets.
    */
-  const items = useStore((st) => st.items)
-  const activeItemId = useStore((st) => st.activeItemId)
   const addSlides = useStore((st) => st.addSlides)
   const { push } = useToast()
   const addMediaSlides = useCallback(
     (assets: MediaAsset[]) => {
       if (assets.length === 0) return
+      const { items, activeItemId, ready } = useStore.getState()
       const item = items.find((i) => i.id === activeItemId)
       if (!item) {
-        push('warn', 'Open a service item in the Presentation tab first.')
+        push('warn', ready ? 'Open a service item in the Presentation tab first.' : 'The library is still loading. Try again in a moment.')
         return
       }
       void addSlides(item.id, assets.map(slideForAsset))
       push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
     },
-    [activeItemId, addSlides, items, push]
+    [addSlides, push]
   )
 
   /**
@@ -127,11 +129,16 @@ export const BibleScreen: React.FC = () => {
    * onboarding walkthrough, a drag onto the window, the LAN API. The modal
    * closing was the only trigger, so a translation added any other way stayed
    * invisible here until the screen was remounted.
+   *
+   * Translations change with a library change that names nothing of the
+   * library (main's bible service), or with one that names nothing at all,
+   * as a restored backup does. A saved song or a moved picture names what it
+   * touched, and is no reason to read the translations again.
    */
   useEffect(
     () =>
       window.autosermon.on((e) => {
-        if (e.type === 'library:changed') reload(true)
+        if (e.type === 'library:changed' && !e.collections?.length) reload(true)
       }),
     [reload]
   )

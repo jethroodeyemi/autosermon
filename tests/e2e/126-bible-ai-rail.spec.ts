@@ -393,6 +393,10 @@ test.describe('Chapter browser', () => {
       await h.page.evaluate((r) => window.__STORE__.getState().setBibleRef(r), ref)
       await h.page.getByRole('button', { name: /Browse Bible/ }).click()
       await expect(h.page.getByText(`${book} chapters`)).toBeVisible()
+      // The books column marks that book too; it compared names exactly and marked none.
+      const marked = h.page.locator('[class*="browseColBody"]').first().locator('[class*="browseItemOn"]')
+      await expect(marked).toHaveCount(1)
+      await expect(marked).toContainText(book)
       await h.page.getByRole('button', { name: /Browse Bible/ }).click()
     }
     await h.page.evaluate(() => window.__STORE__.getState().setBibleRef('Genesis 1'))
@@ -775,6 +779,34 @@ test.describe('Transcript panel', () => {
     await expect(h.page.getByText('the first line about grace')).toBeVisible()
   })
 
+  test('a long transcript draws its newest lines, and Show earlier lines the rest', async () => {
+    await h.page.evaluate(() =>
+      window.__STORE__.setState({
+        transcript: Array.from({ length: 250 }, (_, i) => ({
+          id: `long-${i}`,
+          t: i * 10,
+          text: `paragraph number ${i} of the sermon`,
+          final: true
+        }))
+      })
+    )
+    const rows = h.page.locator('[data-left-transcript]:visible p[class*="lineText"]')
+    await expect(rows).toHaveCount(200)
+    await expect(rows.last()).toHaveText('paragraph number 249 of the sermon')
+    // A search looks through every line, not only the ones drawn.
+    const search = h.page.getByLabel('Search transcript').filter({ visible: true })
+    await search.fill('number 3 of')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toHaveText('paragraph number 3 of the sermon')
+    await search.fill('')
+    await expect(rows).toHaveCount(200)
+    await h.page.getByRole('button', { name: 'Show earlier lines' }).filter({ visible: true }).click()
+    await expect(rows).toHaveCount(250)
+    await expect(rows.first()).toHaveText('paragraph number 0 of the sermon')
+    await expect(h.page.getByRole('button', { name: 'Show earlier lines' }).filter({ visible: true })).toHaveCount(0)
+    await h.page.evaluate(() => window.__STORE__.setState({ transcript: [] }))
+  })
+
   test('the options menu: Noise reduction, Transcript on/off, + New session', async () => {
     await h.page.getByRole('button', { name: 'Transcription options' }).click()
     await h.page.getByRole('menuitemcheckbox', { name: 'Noise reduction' }).click()
@@ -808,5 +840,127 @@ test.describe('Transcript panel', () => {
       .toMatch(/listening|starting/)
 
     await invoke(h.page, 'transcribe:stop')
+  })
+})
+
+/* ======================================================================== */
+/* Search cards and the chapter cursor, by version and verse number        */
+/* ======================================================================== */
+
+test.describe('Search cards and the chapter cursor', () => {
+  test.beforeAll(async () => {
+    await goTo(h.page, 'bible')
+  })
+
+  test.beforeEach(async () => {
+    // A selected detection has a Shift+Enter of its own.
+    await h.page.evaluate(() => window.__STORE__.setState({ detections: [] }))
+  })
+
+  test.afterEach(async () => {
+    await h.page.evaluate(() => window.__STORE__.getState().setTranslation('KJV'))
+    await invoke(h.page, 'program:clear')
+  })
+
+  /** Searches `query` with `translation` in use, and waits for its results. */
+  const searchIn = async (translation: string, query: string): Promise<void> => {
+    await h.page.evaluate((t) => window.__STORE__.getState().setTranslation(t), translation)
+    await h.page.evaluate((q) => window.__STORE__.getState().runSearch(q), query)
+    await expect
+      .poll(async () => {
+        const entries = await storeState<Array<{ loading?: boolean; results: Array<{ verse: Verse }> }>>(h.page, 'chatEntries')
+        const last = entries.at(-1)
+        return last && !last.loading ? last.results[0]?.verse.translation : undefined
+      })
+      .toBe(translation)
+  }
+
+  const liveTranslation = async (): Promise<string | undefined> => {
+    const content = (await program()).content as unknown as { type?: string; verses?: Verse[] } | null
+    return content?.type === 'scripture' ? content.verses?.[0]?.translation : undefined
+  }
+
+  test('Shift+Enter sends the card selected, not an older card with the same reference', async () => {
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
+    await h.page.evaluate(() => window.__STORE__.getState().clearHistory())
+    await searchIn('KJV', 'John 3:16')
+    await searchIn('T126', 'John 3:16')
+
+    // Shift-click selects a card without sending it.
+    await h.page.locator('[data-entry]').last().locator('article').first().click({ modifiers: ['Shift'] })
+    expect((await program()).content, 'selecting is not sending').toBeNull()
+    await expect(h.page.locator('[data-entry]').first().locator('[class*="cardSel"]'), 'both cards lit up').toHaveCount(0)
+
+    await h.page.keyboard.press('Shift+Enter')
+    await expect.poll(liveTranslation, 'the older KJV card went live').toBe('T126')
+  })
+
+  test('a cited verse does not pull the operator out of the search results they are reading', async () => {
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
+    await h.page.evaluate(() => window.__STORE__.getState().clearHistory())
+    const madeUp = (n: number): Verse =>
+      ({ ref: `Psalm 23:${n}`, bookIndex: 19, book: 'Psalms', chapter: 23, verse: n, text: `made-up line ${n}`, translation: 'KJV' }) as Verse
+    // A finished search with many results, as runSearch leaves it.
+    await h.page.evaluate((verses) => {
+      const results = verses.map((verse) => ({ verse, score: 90, highlights: [], matchedBy: 'text' as const }))
+      window.__STORE__.setState({ chatEntries: [{ id: 'e2e-long', query: 'made-up words', results, at: Date.now(), loading: false }] })
+    }, Array.from({ length: 30 }, (_, i) => madeUp(i + 1)))
+    await expect(h.page.locator('[data-entry="e2e-long"] article')).toHaveCount(30)
+
+    const body = (): Promise<{ top: number; max: number }> =>
+      h.page.evaluate(() => {
+        const el = document.querySelector('[data-entry]')!.parentElement!
+        return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight }
+      })
+    const scrollTo = (top: number): Promise<void> =>
+      h.page.evaluate((t) => {
+        document.querySelector('[data-entry]')!.parentElement!.scrollTop = t
+      }, top)
+
+    // Reading results part way down the newest search.
+    const { max } = await body()
+    expect(max, 'the results overflow the panel').toBeGreaterThan(200)
+    await scrollTo(Math.round(max / 2))
+    const reading = (await body()).top
+    await h.page.evaluate((v) => window.__STORE__.getState().addToHistory(v.ref, [v]), madeUp(40))
+    await expect(h.page.locator('[data-entry]')).toHaveCount(2)
+    await h.page.waitForTimeout(400)
+    expect((await body()).top, 'stayed on the results being read').toBe(reading)
+
+    // At the tail, the next cited verse is followed.
+    await scrollTo((await body()).max)
+    const atTail = (await body()).top
+    await h.page.evaluate((v) => window.__STORE__.getState().addToHistory(v.ref, [v]), madeUp(41))
+    await expect(h.page.locator('[data-entry]')).toHaveCount(3)
+    await expect.poll(async () => (await body()).top, 'followed the new verse').toBeGreaterThan(atTail)
+  })
+
+  test("a search card's Next verse stays in the card's own translation", async () => {
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
+    await h.page.evaluate(() => window.__STORE__.getState().clearHistory())
+    await searchIn('T126', 'John 3:16')
+    await h.page.evaluate(() => window.__STORE__.getState().setTranslation('KJV'))
+
+    const card = h.page.locator('[data-entry]').last().locator('article').first()
+    await card.getByRole('button', { name: /Next verse/ }).click()
+    await expect(card).toContainText('John 3:17')
+    // The fixture's verses carry their translation's name in their text.
+    await expect(card.locator('p'), 'stepped into the version in use, not the card’s').toContainText('T126')
+  })
+
+  test('a verse loaded in a translation that leaves verses out is the verse asked for', async () => {
+    // T126 holds only John 3:16-17, so 3:16 is the chapter's first row, not its sixteenth.
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('bible'))
+    await h.page.evaluate(() => window.__STORE__.getState().setTranslation('T126'))
+    const box = h.page.getByLabel('Bible reference')
+    await box.fill('John 3:16')
+    await box.press('Enter')
+    await expect
+      .poll(async () => {
+        const verses = await storeState<Verse[]>(h.page, 'chapterVerses')
+        const at = await storeState<number>(h.page, 'currentVerseIndex')
+        return verses.length === 2 ? verses[at]?.verse : null
+      })
+      .toBe(16)
   })
 })
