@@ -16,13 +16,33 @@ import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
 import { checkInDescription } from '@shared/checkin-fields'
 import { CLOUD_AI_LIVE } from '@shared/cloud'
-import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
+import {
+  effectivePlan,
+  formatPlanPrice,
+  offeredPlans,
+  planOf,
+  type AccountState,
+  type Plan
+} from '@shared/entitlements'
 import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
 import { SignInForm } from '@/overlays/SignInForm'
 import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, TextRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const ORDER: PlanId[] = ['free', 'standard', 'pro', 'scale']
+const monthly = (plan: Plan): string => `${formatPlanPrice(plan.cents.monthly, plan.cents.currency)} / month`
+
+/**
+ * The ladder the Plans card shows: every tier on offer, and the church's own.
+ *
+ * A tier the owner has switched off is gone from the offer, but the churches
+ * on it still pay for it, so theirs is placed back in its own rung.
+ */
+const plansListed = (account: AccountState): readonly Plan[] => {
+  const offered = offeredPlans(account)
+  const own = account.signedIn ? planOf(account.plan, account) : null
+  if (!own || offered.some((p) => p.id === own.id)) return offered
+  return [...offered, own].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+}
 
 const count = (n: number): string => (Number.isFinite(n) ? n.toLocaleString() : 'Unlimited')
 
@@ -179,7 +199,7 @@ export const AccountPage: React.FC = () => {
           )}
           <ActionRow
             label="Plans and billing"
-            desc={plan.price === 0 ? undefined : `$${plan.price} / month`}
+            desc={plan.cents.monthly === 0 ? undefined : monthly(plan)}
             button={plan.id === 'free' ? 'See plans' : 'Manage'}
             title="Opens in your browser"
             onClick={() => void window.autosermon['account:openWorkspace']('billing')}
@@ -211,27 +231,24 @@ export const AccountPage: React.FC = () => {
         </Card>
 
         <Card title="Plans">
-          {ORDER.map((id) => {
-            const p = PLANS[id]
-            return (
-              <InfoRow
-                key={id}
-                label={
-                  <Row>
-                    <span style={{ fontWeight: p.id === plan.id ? 600 : 400 }}>{p.name}</span>
-                    {p.id === plan.id && <Badge>current</Badge>}
-                    {!p.available && <Badge>by arrangement</Badge>}
-                  </Row>
-                }
-                value={
-                  <span style={{ color: 'var(--fg-muted)', fontSize: 12, textAlign: 'right' }}>
-                    {p.available ? `$${p.price} / month · ` : ''}
-                    {p.blurb}
-                  </span>
-                }
-              />
-            )
-          })}
+          {plansListed(account).map((p) => (
+            <InfoRow
+              key={p.id}
+              label={
+                <Row>
+                  <span style={{ fontWeight: p.id === plan.id ? 600 : 400 }}>{p.name}</span>
+                  {p.id === plan.id && <Badge>current</Badge>}
+                  {p.quoted ? <Badge>by arrangement</Badge> : !p.active && <Badge>no longer offered</Badge>}
+                </Row>
+              }
+              value={
+                <span style={{ color: 'var(--fg-muted)', fontSize: 12, textAlign: 'right' }}>
+                  {p.quoted ? '' : `${monthly(p)} · `}
+                  {p.blurb}
+                </span>
+              }
+            />
+          ))}
         </Card>
 
         <Card title="This device">

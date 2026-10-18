@@ -114,6 +114,6 @@ export function useDeviceSeats(): DeviceSeats {
     atLimit: atDeviceLimit(account),
     overLimit: used > cap,
     // sellablePlans() is cheapest first, so this is the smallest step up.
-    moreSeats: sellablePlans().find((p) => p.limits.devices > cap) ?? null
+    moreSeats: sellablePlans(account).find((p) => p.limits.devices > cap) ?? null
   }
 }

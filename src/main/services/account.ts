@@ -26,9 +26,9 @@ import {
   type AccountState,
   type FeatureId,
   type GateResult,
-  type PlanId,
   type Usage
 } from '../../shared/entitlements'
+import { parsePlan, parsePlanCatalog, storedCatalog, wirePlan, type StoredCatalog, type WirePlan } from '../../shared/plan-catalog'
 import type { ServiceContext, ServiceModule } from '../context'
 import { ClerkError, ClerkSession, type SignInStep } from './clerk'
 import type { FormStep } from '../../shared/ipc'
@@ -76,6 +76,24 @@ const REFRESH_MS = 15 * 60_000
 /** Floor between focus-triggered re-checks, so alt-tabbing cannot spam the gateway. */
 const FOCUS_SYNC_MS = 20_000
 let lastFocusSync = 0
+/** The tiers on offer are read again this often, signed in or not. */
+const CATALOG_MS = 6 * 60 * 60_000
+/**
+ * Floor between reads of the tiers that a /me asks for.
+ *
+ * The list may be cached for a minute on its way here, so for that long a /me
+ * can name a version the list does not serve yet. Asking at every /me until
+ * then would only fetch the same answer again.
+ */
+const CATALOG_FLOOR_MS = 60_000
+/**
+ * How long a read of the tiers may take. Refresh waits on it, and a path that
+ * stalls should not hold the button once /me has answered: until a read
+ * comes back, the list in use stands anyway.
+ */
+const CATALOG_TIMEOUT_MS = 5_000
+let catalogAskedAt = 0
+let catalogTimer: NodeJS.Timeout | null = null
 
 let ctxRef: ServiceContext | null = null
 let state: AccountState = signedOutAccount()
@@ -111,13 +129,25 @@ const tokenFile = (): string => join(ctxRef!.paths.root, 'account.token')
 
 interface Persisted {
   version: 1
+  /** Without `planDetail` and `catalog`, which are kept below, so 1.0.7 reads this as it always has. */
   account: AccountState
   unreported: { credits: number; minutes: number }
+  /**
+   * The church's own tier and the tiers on offer, in the gateway's shape, and
+   * read back through the same parser as a fresh answer. 1.0.7 ignores this.
+   */
+  plans?: { detail: WirePlan | null; catalog: StoredCatalog | null }
 }
 
 const save = async (): Promise<void> => {
   if (!ctxRef) return
-  const body: Persisted = { version: 1, account: state, unreported }
+  const { planDetail, catalog, ...account } = state
+  const body: Persisted = {
+    version: 1,
+    account,
+    unreported,
+    plans: { detail: planDetail ? wirePlan(planDetail) : null, catalog: catalog ? storedCatalog(catalog) : null }
+  }
   const tmp = `${stateFile()}.tmp`
   try {
     await writeFile(tmp, JSON.stringify(body, null, 2), 'utf8')
@@ -132,8 +162,16 @@ const load = async (): Promise<void> => {
     const raw = await readFile(stateFile(), 'utf8')
     const parsed = JSON.parse(raw) as Partial<Persisted>
     if (parsed.account && typeof parsed.account === 'object') {
-      state = { ...signedOutAccount(), ...parsed.account, usage: { ...emptyUsage(), ...parsed.account.usage } }
+      // The tiers are only ever taken from the parsed copies below.
+      const { planDetail: _detail, catalog: _catalog, ...account } = parsed.account
+      state = { ...signedOutAccount(), ...account, usage: { ...emptyUsage(), ...account.usage } }
     }
+    const planDetail = parsePlan(parsed.plans?.detail)
+    if (planDetail && state.signedIn && planDetail.id === state.plan) state = { ...state, planDetail }
+    const kept = parsed.plans?.catalog
+    const fetchedAt = typeof kept?.fetchedAt === 'string' ? kept.fetchedAt : new Date(0).toISOString()
+    const catalog = kept ? parsePlanCatalog(kept, fetchedAt) : null
+    if (catalog) state = { ...state, catalog }
     if (parsed.unreported) {
       unreported = {
         credits: Number(parsed.unreported.credits) || 0,
@@ -327,9 +365,48 @@ const refreshAccess = async (): Promise<string | null> => {
 
 interface MeResponse {
   email: string
-  plan: PlanId
+  plan: string
   active: boolean
   usage: Partial<Usage>
+  /** `plan` as the gateway defines it, even once its tier is switched off. Older servers send neither of these. */
+  planDetail?: unknown
+  /** The version /api/v1/plans serves, so a changed list is read again. */
+  catalogVersion?: unknown
+}
+
+/** The read of the tiers under way: one asked for meanwhile is the same read. */
+let catalogReading: Promise<void> | null = null
+
+/**
+ * Reads the tiers on offer. Never throws, and never retries on its own.
+ *
+ * The list is public, so a signed-out app reads it too. Anything but a clean
+ * answer (an older server's 404 page, a proxy, no network) keeps the list the
+ * app already has: the last one read, else the bundled table.
+ */
+const readCatalog = (): Promise<void> => {
+  catalogReading ??= readCatalogOnce().finally(() => {
+    catalogReading = null
+  })
+  return catalogReading
+}
+
+const readCatalogOnce = async (): Promise<void> => {
+  catalogAskedAt = Date.now()
+  try {
+    const answer = await call<unknown>('/api/v1/plans', { timeoutMs: CATALOG_TIMEOUT_MS })
+    const catalog = parsePlanCatalog(answer, new Date().toISOString())
+    if (!catalog) {
+      log.warn('account: the plan list did not read as one; keeping the one in use')
+      return
+    }
+    state = { ...state, catalog }
+    publish()
+  } catch (err) {
+    // A server from before the plan table has no such route.
+    if ((err as { status?: number }).status === 404) return
+    log.warn('account: could not read the plan list', err instanceof Error ? err.message : String(err))
+  }
 }
 
 /** The sync under way: one asked for meanwhile is the same sync. */
@@ -371,15 +448,25 @@ const syncOnce = async (confirming = false): Promise<AccountState> => {
     if (!refreshToken) return state
     unreported = { credits: 0, minutes: 0 }
     reportId = null
+    // The detail counts only for the plan it names; one for any other id is not this account's.
+    const detail = parsePlan(me.planDetail)
+    const planDetail = detail && detail.id === me.plan ? detail : undefined
+    const catalog = state.catalog
     state = {
       signedIn: true,
       email: me.email ?? state.email,
-      plan: planOf(me.plan).id,
+      plan: planOf(me.plan, { planDetail, catalog }).id,
       active: Boolean(me.active),
       usage: { ...emptyUsage(), ...me.usage, since: me.usage?.since ?? new Date().toISOString() },
-      syncedAt: new Date().toISOString()
+      syncedAt: new Date().toISOString(),
+      ...(planDetail ? { planDetail } : {}),
+      ...(catalog ? { catalog } : {})
     }
     publish()
+    const listed = typeof me.catalogVersion === 'string' ? me.catalogVersion : null
+    if (listed && listed !== catalog?.version && Date.now() - catalogAskedAt >= CATALOG_FLOOR_MS) {
+      void readCatalog()
+    }
   } catch (err) {
     const status = (err as { status?: number }).status
     /*
@@ -645,7 +732,8 @@ const hardSignOut = async (notice?: string): Promise<AccountState> => {
   await saveToken(null)
   access = null
   unreported = { credits: 0, minutes: 0 }
-  state = signedOutAccount()
+  // The tiers on offer are nobody's in particular, so the list read stays.
+  state = { ...signedOutAccount(), ...(state.catalog ? { catalog: state.catalog } : {}) }
   publish()
   if (notice) ctxRef?.toast('info', notice)
   return state
@@ -742,7 +830,8 @@ const mod: ServiceModule = {
 
     ctx.handle('account:refresh', async () => {
       rollWindows()
-      return syncEntitlements()
+      await Promise.all([syncEntitlements(), readCatalog()])
+      return state
     })
 
     ctx.handle('account:renameDevice', async (name: string) => renameDevice(ctx, name))
@@ -806,6 +895,10 @@ const mod: ServiceModule = {
       rollWindows()
       if (refreshToken) void syncEntitlements()
     }, REFRESH_MS)
+    // A signed-in app also hears of a changed list from /me; this keeps a
+    // signed-out one current, and corrects a /me that named a version early.
+    void readCatalog()
+    catalogTimer = setInterval(() => void readCatalog(), CATALOG_MS)
 
     /*
      * Re-check the moment the operator comes back to the window.
@@ -834,6 +927,8 @@ const mod: ServiceModule = {
     unsubscribeName = null
     if (refreshTimer) clearInterval(refreshTimer)
     refreshTimer = null
+    if (catalogTimer) clearInterval(catalogTimer)
+    catalogTimer = null
     await save()
   }
 }

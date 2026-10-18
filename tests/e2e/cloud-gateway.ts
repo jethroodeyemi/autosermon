@@ -19,6 +19,11 @@
  * the six licensed translations as not on sale, exactly as the real store does
  * until a publisher's licence is in place. `bibles.own` and `bibles.refund`
  * stand in for the Stripe webhook.
+ *
+ * And the plan table: /api/v1/plans answers with `plans` once a spec sets it,
+ * and /api/v1/me then names its version and carries `planDetail` when that is
+ * set. Left unset, the route is missing and answers a 404 page, as a server
+ * from before the plan table does.
  */
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -26,7 +31,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AccountState, PlanId } from '../../src/shared/entitlements'
-import { PLANS } from '../../src/shared/entitlements'
+import { PLANS, PLAN_IDS } from '../../src/shared/entitlements'
+import { wirePlan, type WirePlan } from '../../src/shared/plan-catalog'
+
+/**
+ * The tiers as the gateway serves them from its seeded rows: the bundled
+ * table in the wire shape, with Standard carrying the Recommended badge.
+ */
+export const seededPlans = (): WirePlan[] =>
+  PLAN_IDS.map((id) => ({ ...wirePlan(PLANS[id]), featured: id === 'standard' }))
 
 export interface CloudChat {
   path: string
@@ -108,6 +121,15 @@ export interface CloudGateway {
   token: string
   /** What /api/v1/me answers with. Change it, then `account:refresh`. */
   snapshot: { email: string; plan: PlanId; active: boolean; usage: AccountState['usage'] }
+  /**
+   * What /api/v1/plans answers with, and the version /me names. Unset, the
+   * route answers a 404 page, as a server from before the plan table does.
+   */
+  plans?: { version: string; plans: WirePlan[] }
+  /** Sent on /api/v1/me as `planDetail` when set. */
+  planDetail?: WirePlan
+  /** How many times the app has asked for /api/v1/plans. */
+  plansRead: number
   /** Every Cloud AI request, in order. */
   chats: CloudChat[]
   /** Every request to the own-key provider route. */
@@ -156,6 +178,7 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
       active: true,
       usage: { credits: 0, minutes: 0, since: new Date().toISOString(), devices: 1 }
     },
+    plansRead: 0,
     chats: [],
     ownKey: [],
     reports: [],
@@ -199,7 +222,19 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
         // A ledger, like the real one: reported offline usage is added.
         gw.snapshot.usage.credits += Number(body.usedCredits ?? 0)
         gw.snapshot.usage.minutes += Number(body.usedMinutes ?? 0)
-        return json(200, gw.snapshot)
+        return json(200, {
+          ...gw.snapshot,
+          ...(gw.planDetail ? { planDetail: gw.planDetail } : {}),
+          ...(gw.plans ? { catalogVersion: gw.plans.version } : {})
+        })
+      }
+      if (path.endsWith('/api/v1/plans')) {
+        gw.plansRead += 1
+        if (gw.plans) return json(200, { ok: true, version: gw.plans.version, plans: gw.plans.plans })
+        // Next's own not-found page, which is what a server from before the plan table answers.
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' })
+        res.end('<!DOCTYPE html><html><head><title>404: This page could not be found.</title></head><body></body></html>')
+        return
       }
 
       if (path.endsWith('/api/v1/ai/models') || path.endsWith('/api/v1/ai/chat')) {

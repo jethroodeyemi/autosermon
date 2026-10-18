@@ -1,9 +1,15 @@
 /**
  * Plans, limits and feature gates.
  *
- * This is the single source of truth shared by the desktop app and the web
- * workspace. The desktop copy is advisory — it decides what the UI offers and
- * keeps an operator from starting something that will be refused. The gateway
+ * The tiers live in the gateway's database, where the owner switches one off
+ * or edits it, and reach the app as the live table: /api/v1/plans lists the
+ * tiers on offer and /api/v1/me describes the church's own (account.ts reads
+ * both through plan-catalog.ts). The table bundled here stands in until the
+ * app has read one, and against a server too old to send it. Every lookup
+ * takes the account, so it reads whichever is current.
+ *
+ * The desktop's verdicts are advisory — they decide what the UI offers and
+ * keep an operator from starting something that will be refused. The gateway
  * re-checks every one of these server-side before it spends money, because
  * anything running on the operator's machine can be edited.
  *
@@ -56,16 +62,34 @@ export interface PlanLimits {
 }
 
 export interface Plan {
-  id: PlanId
+  /**
+   * A PlanId for every bundled tier. The live table may add a quoted tier
+   * with an id of its own, so this is read as any string.
+   */
+  id: string
   name: string
-  /** Monthly price in whole USD. Yearly bills at 10% less per month. */
+  /** Monthly price in USD, whole dollars on every tier so far. `cents` has the exact figures. */
   price: number
   blurb: string
   limits: PlanLimits
   features: readonly FeatureId[]
-  /** Scale is quoted, not sold, so it never appears where plans are chosen. */
+  /**
+   * On sale: offered and not quoted. Scale is quoted, not sold, so it never
+   * appears where plans are chosen.
+   */
   available: boolean
+  /** Where the tier sits on the ladder, cheapest first. */
+  order: number
+  /** False once the owner switches the tier off. Its subscribers keep it; nobody else is offered it. */
+  active: boolean
+  /** Priced with the church, never through checkout. */
+  quoted: boolean
+  /** Prices in cents: a month, and the whole year (null when the tier bills monthly only). */
+  cents: { currency: string; monthly: number; yearly: number | null }
 }
+
+/** A tier as the bundled table writes it; `PLANS` works out the rest. */
+type BundledPlan = Omit<Plan, 'order' | 'active' | 'quoted' | 'cents'>
 
 const STANDARD_FEATURES: readonly FeatureId[] = ['cloudTranscription', 'proPresenter', 'webOutput']
 
@@ -76,7 +100,15 @@ const PRO_FEATURES: readonly FeatureId[] = [
   'advancedExport'
 ]
 
-export const PLANS: Record<PlanId, Plan> = {
+/**
+ * The tiers as they stood when they moved into the gateway's database.
+ *
+ * The app's table until it has read the live one: on first launch, offline
+ * before any read, and against a server too old to send one (1.0.7 knows no
+ * other). web/tests/plans.test.ts holds it equal to the gateway's seed, so an
+ * app that has not synced offers what the gateway enforces.
+ */
+const BUNDLED: Record<PlanId, BundledPlan> = {
   free: {
     id: 'free',
     name: 'Free',
@@ -135,23 +167,102 @@ export const FEATURE_LABELS: Record<FeatureId, string> = {
   advancedExport: 'Service summary export'
 }
 
-/** Yearly billing is 10% off the monthly rate, matching the pricing page. */
+/**
+ * Yearly billing is 10% off the monthly rate, matching the pricing page.
+ *
+ * The bundled tiers' rule. A tier from the live table states its own yearly
+ * price, and `monthlyFigure` reads that.
+ */
 export const yearlyMonthly = (plan: Plan): number => Math.round(plan.price * 0.9)
 
-export const planOf = (id: string | null | undefined): Plan => PLANS[(id as PlanId) ?? 'free'] ?? PLANS.free
-
-export const planIncludes = (id: PlanId, feature: FeatureId): boolean => PLANS[id].features.includes(feature)
-
-/** The cheapest plan that unlocks a feature — what an upgrade prompt should name. */
-export const lowestPlanWith = (feature: FeatureId): Plan | null => {
-  for (const id of PLAN_IDS) {
-    if (PLANS[id].available && planIncludes(id, feature)) return PLANS[id]
+/** A bundled tier in the live table's terms, placed on the ladder at `order`. */
+const placed = (tier: BundledPlan, order: number): Plan => {
+  const plan: Plan = {
+    ...tier,
+    order,
+    active: true,
+    quoted: !tier.available,
+    cents: { currency: 'usd', monthly: tier.price * 100, yearly: null }
   }
-  return null
+  // A tier on sale bills yearly at twelve months of the yearly rate, which is
+  // how the gateway's seed prices it.
+  if (plan.available && plan.price > 0) plan.cents.yearly = yearlyMonthly(plan) * 12 * 100
+  return plan
 }
 
+/** The bundled table, in PLAN_IDS order: every tier switched on, quoted where not for sale. */
+export const PLANS = Object.fromEntries(
+  PLAN_IDS.map((id, order) => [id, placed(BUNDLED[id], order)])
+) as Record<PlanId, Plan>
+
+const BUNDLED_LADDER: readonly Plan[] = PLAN_IDS.map((id) => PLANS[id])
+
+/**
+ * "$14", or "$12.50" when there are cents.
+ *
+ * Whole amounts drop the decimals because that is how the pricing page has
+ * always read; a price with cents keeps both places. The site formats its
+ * prices the same way (web/src/lib/plan-rules.ts).
+ */
+export const formatPlanPrice = (cents: number, currency = 'usd'): string => {
+  const digits = cents % 100 === 0 ? 0 : 2
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: currency.toUpperCase(),
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits
+    }).format(cents / 100)
+  } catch {
+    return `${(cents / 100).toFixed(digits)} ${currency.toUpperCase()}`
+  }
+}
+
+/** What a tier costs a month, in cents, billed monthly or yearly, worked out as the pricing page does. */
+export const monthlyFigure = (plan: Plan, period: 'monthly' | 'yearly'): number =>
+  period === 'yearly' && plan.cents.yearly !== null ? Math.round(plan.cents.yearly / 12) : plan.cents.monthly
+
+/**
+ * What a lookup reads besides the bundled table: the church's own tier
+ * (`planDetail`) and the live list (`catalog`), both from the account. Left
+ * out, a lookup reads the bundled table alone.
+ */
+export type PlanSource = Pick<AccountState, 'planDetail' | 'catalog'>
+
+/** The tiers on offer, quoted ones included, cheapest first: the live list once read, else the bundled one. */
+export const offeredPlans = (from?: PlanSource): readonly Plan[] => from?.catalog?.plans ?? BUNDLED_LADDER
+
+const isPlanId = (id: string): id is PlanId => (PLAN_IDS as readonly string[]).includes(id)
+
+/**
+ * A tier by id: the church's own definition of it, then the live list, then
+ * the bundled table, then Free.
+ *
+ * The bundled table comes before Free so a tier missing from the list, as one
+ * switched off is, never drops a paying church to Free: the gateway describes
+ * that tier in `planDetail`, and failing that the bundled copy stands. What
+ * comes back is the object as stored, never a copy.
+ */
+export const planOf = (id: string | null | undefined, from?: PlanSource): Plan => {
+  const key = id || 'free'
+  if (from?.planDetail?.id === key) return from.planDetail
+  const listed = from?.catalog?.plans.find((p) => p.id === key) ?? (isPlanId(key) ? PLANS[key] : undefined)
+  return listed ?? planOf('free', from)
+}
+
+export const planIncludes = (id: string, feature: FeatureId, from?: PlanSource): boolean =>
+  planOf(id, from).features.includes(feature)
+
 /** The plans an operator can actually buy today, cheapest first. */
-export const sellablePlans = (): Plan[] => PLAN_IDS.filter((id) => PLANS[id].available).map((id) => PLANS[id])
+export const sellablePlans = (from?: PlanSource): Plan[] => offeredPlans(from).filter((p) => p.available)
+
+/** The cheapest plan that unlocks a feature — what an upgrade prompt should name. */
+export const lowestPlanWith = (feature: FeatureId, from?: PlanSource): Plan | null =>
+  sellablePlans(from).find((p) => p.features.includes(feature)) ?? null
+
+/** The cheapest plan on sale above this one. A quoted tier never is: nothing can be bought there. */
+export const nextPlanUp = (plan: Plan, from?: PlanSource): Plan | null =>
+  sellablePlans(from).find((p) => p.order > plan.order) ?? null
 
 /**
  * What a tier unlocks that the tier below it does not.
@@ -161,12 +272,12 @@ export const sellablePlans = (): Plan[] => PLAN_IDS.filter((id) => PLANS[id].ava
  * settings page, first-run setup — without anyone remembering to edit copy.
  * The bottom tier has nothing below it, so it reports its own features.
  */
-export const planAdds = (id: PlanId): readonly FeatureId[] => {
+export const planAdds = (id: string, from?: PlanSource): readonly FeatureId[] => {
+  const plan = planOf(id, from)
   // An unsellable tier is still compared against the last one that is, so
-  // Ultra reads as "adds over Pro" rather than listing everything.
-  const ladder = PLAN_IDS.filter((p) => PLANS[p].available || p === id)
-  const below = PLANS[ladder[ladder.indexOf(id) - 1]] ?? null
-  return PLANS[id].features.filter((f) => !below || !below.features.includes(f))
+  // Scale reads as "adds over Pro" rather than listing everything.
+  const below = sellablePlans(from).filter((p) => p.order < plan.order).pop() ?? null
+  return plan.features.filter((f) => !below || !below.features.includes(f))
 }
 
 /* ------------------------------------------------------------------ usage */
@@ -189,10 +300,21 @@ export const emptyUsage = (): Usage => ({
   devices: 0
 })
 
+/** The tiers on offer, as /api/v1/plans last listed them. */
+export interface PlanCatalog {
+  /** Switched on, cheapest first, quoted ones included. Free is always there. */
+  plans: readonly Plan[]
+  /** The gateway's fingerprint of the list. /me names the current one, so a change is noticed. */
+  version: string
+  /** When this copy was read. */
+  fetchedAt: string
+}
+
 export interface AccountState {
   signedIn: boolean
   email: string | null
-  plan: PlanId
+  /** The tier in force. One of PlanId from every gateway so far; `planDetail` describes any other. */
+  plan: string
   /** False once a subscription lapses; the account falls back to Free limits. */
   active: boolean
   usage: Usage
@@ -200,6 +322,18 @@ export interface AccountState {
   offlineReason?: string
   /** When the entitlement snapshot was last confirmed with the gateway. */
   syncedAt?: string
+  /**
+   * `plan` as the gateway defines it now, from /me.
+   *
+   * It wins over every list for that id, because a tier the owner switches
+   * off leaves the list but stays the church's, features and limits included.
+   */
+  planDetail?: Plan
+  /**
+   * The tiers on offer, once read. Kept through sign-out, so a signed-out
+   * app shows the last list it read rather than the bundled one.
+   */
+  catalog?: PlanCatalog
 }
 
 export const signedOutAccount = (): AccountState => ({
@@ -214,9 +348,13 @@ export const signedOutAccount = (): AccountState => ({
  * The plan whose limits actually apply. A lapsed subscription keeps the
  * account but drops to Free rather than locking the operator out of their
  * own library.
+ *
+ * Always a plan stored in the account or the bundled table, never one built
+ * here: AppHeader selects it straight from the store, and a new object on
+ * every read would render it again forever.
  */
 export const effectivePlan = (account: AccountState): Plan =>
-  account.signedIn && account.active ? planOf(account.plan) : PLANS.free
+  account.signedIn && account.active ? planOf(account.plan, account) : planOf('free', account)
 
 /* ------------------------------------------------------------------ gates */
 
@@ -255,8 +393,8 @@ export const gate = (
   const plan = effectivePlan(account)
   const label = FEATURE_LABELS[feature]
 
-  if (!planIncludes(plan.id, feature)) {
-    const needs = lowestPlanWith(feature)
+  if (!plan.features.includes(feature)) {
+    const needs = lowestPlanWith(feature, account)
     if (!account.signedIn) {
       return {
         allowed: false,
@@ -279,7 +417,7 @@ export const gate = (
       return {
         allowed: false,
         reason: 'quota',
-        needs: nextPlanUp(plan),
+        needs: nextPlanUp(plan, account),
         message:
           metered === 'credits'
             ? `You have used every AI credit in this ${plan.limits.creditPeriod}.`
@@ -300,8 +438,8 @@ export const CLOUD_SIGN_IN = 'Sign in for AutoSermon Cloud, or add an AI provide
 export const CLOUD_INACTIVE = 'Your AutoSermon subscription is inactive; update billing in the workspace.'
 
 /** The refusal once the window's credits are gone. The gateway sends the same words. */
-export const creditsSpentMessage = (plan: Plan): string => {
-  const up = nextPlanUp(plan)
+export const creditsSpentMessage = (plan: Plan, from?: PlanSource): string => {
+  const up = nextPlanUp(plan, from)
   const window = `This ${plan.limits.creditPeriod}’s AI credits are used up`
   return up
     ? `${window}; upgrade to ${up.name} or add an AI provider key.`
@@ -324,8 +462,8 @@ export const cloudAiGate = (account: AccountState, feature?: FeatureId): GateRes
   if (!account.active) return { allowed: false, reason: 'upgrade', needs: null, message: CLOUD_INACTIVE }
 
   const plan = effectivePlan(account)
-  if (feature && !planIncludes(plan.id, feature)) {
-    const needs = lowestPlanWith(feature)
+  if (feature && !plan.features.includes(feature)) {
+    const needs = lowestPlanWith(feature, account)
     return {
       allowed: false,
       reason: 'upgrade',
@@ -337,7 +475,12 @@ export const cloudAiGate = (account: AccountState, feature?: FeatureId): GateRes
   }
 
   if (remaining(account, 'credits') <= 0) {
-    return { allowed: false, reason: 'quota', needs: nextPlanUp(plan), message: creditsSpentMessage(plan) }
+    return {
+      allowed: false,
+      reason: 'quota',
+      needs: nextPlanUp(plan, account),
+      message: creditsSpentMessage(plan, account)
+    }
   }
   return ALLOW
 }
@@ -363,15 +506,6 @@ export const usedFraction = (account: AccountState, metered: 'credits' | 'minute
 export const atDeviceLimit = (account: AccountState): boolean => {
   const plan = effectivePlan(account)
   return account.usage.devices >= plan.limits.devices
-}
-
-const nextPlanUp = (plan: Plan): Plan | null => {
-  const idx = PLAN_IDS.indexOf(plan.id)
-  for (let i = idx + 1; i < PLAN_IDS.length; i++) {
-    const candidate = PLANS[PLAN_IDS[i]]
-    if (candidate.available) return candidate
-  }
-  return null
 }
 
 /* ------------------------------------------------------- window rollover */

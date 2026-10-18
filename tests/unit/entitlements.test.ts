@@ -4,22 +4,34 @@ import {
   CLOUD_SIGN_IN,
   FEATURE_LABELS,
   PLANS,
+  PLAN_IDS,
   atDeviceLimit,
   cloudAiGate,
+  creditsSpentMessage,
   effectivePlan,
   emptyUsage,
+  formatPlanPrice,
   gate,
   lowestPlanWith,
+  monthlyFigure,
+  nextPlanUp,
+  offeredPlans,
+  planAdds,
   planIncludes,
+  planOf,
   remaining,
+  sellablePlans,
   signedOutAccount,
   usedFraction,
   windowElapsed,
   windowStart,
   yearlyMonthly,
   type AccountState,
+  type Plan,
+  type PlanCatalog,
   type PlanId
 } from '@shared/entitlements'
+import { parsePlan, parsePlanCatalog, wirePlan, type WirePlan } from '@shared/plan-catalog'
 
 const account = (over: Partial<AccountState> = {}): AccountState => ({
   signedIn: true,
@@ -258,5 +270,174 @@ describe('AutoSermon Cloud AI gate', () => {
     expect(g).toMatchObject({ allowed: false, reason: 'upgrade', message: 'Sermon recap slides is included with Pro.' })
     expect(g.needs?.id).toBe('pro')
     expect(cloudAiGate(account({ plan: 'pro' }), 'recapSlides').allowed).toBe(true)
+  })
+})
+
+/* ------------------------------------------------- the live plan table */
+
+const ids = (plans: readonly Plan[]): string[] => plans.map((p) => p.id)
+
+/** The bundled tiers as the gateway sends them, which is what its seeded rows serve. */
+const wire = (): WirePlan[] => PLAN_IDS.map((id) => wirePlan(PLANS[id]))
+
+const listed = (plans: WirePlan[], version = 'live'): PlanCatalog =>
+  parsePlanCatalog({ ok: true, version, plans }, new Date().toISOString())!
+
+/** The owner has switched Standard off. */
+const noStandard = (): PlanCatalog => listed(wire().filter((p) => p.id !== 'standard'), 'no-standard')
+
+/** Standard as /me describes it to a church still on it. */
+const standardOff = (over: Partial<WirePlan> = {}): Plan =>
+  parsePlan({ ...wirePlan(PLANS.standard), active: false, ...over })!
+
+describe('the bundled table, in the live table’s terms', () => {
+  it('places, flags and prices each tier as the gateway’s seed does', () => {
+    expect(PLAN_IDS.map((id) => PLANS[id].order)).toEqual([0, 1, 2, 3])
+    expect(PLAN_IDS.filter((id) => PLANS[id].quoted)).toEqual(['scale'])
+    expect(PLAN_IDS.every((id) => PLANS[id].active)).toBe(true)
+    expect(PLANS.free.cents).toEqual({ currency: 'usd', monthly: 0, yearly: null })
+    expect(PLANS.standard.cents).toEqual({ currency: 'usd', monthly: 1400, yearly: 15_600 })
+    expect(PLANS.pro.cents).toEqual({ currency: 'usd', monthly: 3000, yearly: 32_400 })
+    expect(PLANS.scale.cents).toEqual({ currency: 'usd', monthly: 0, yearly: null })
+  })
+
+  it('reads prices the way the pricing page does', () => {
+    expect(formatPlanPrice(PLANS.standard.cents.monthly)).toBe('$14')
+    expect(formatPlanPrice(0)).toBe('$0')
+    expect(formatPlanPrice(1250)).toBe('$12.50')
+    // A year's price over twelve months, rounded to the cent: the site's yearly figure.
+    expect(formatPlanPrice(monthlyFigure(PLANS.standard, 'yearly'))).toBe('$13')
+    expect(formatPlanPrice(monthlyFigure(PLANS.pro, 'yearly'))).toBe('$27')
+    expect(monthlyFigure(PLANS.free, 'yearly')).toBe(0)
+    const monthlyOnly = standardOff({ price: { currency: 'usd', monthly: 1450, yearly: null } })
+    expect(monthlyFigure(monthlyOnly, 'yearly')).toBe(1450)
+  })
+})
+
+describe('with Standard switched off', () => {
+  const catalog = noStandard()
+  const free = account({ plan: 'free', catalog })
+
+  it('sells Free and Pro, and still lists Scale', () => {
+    expect(ids(sellablePlans(free))).toEqual(['free', 'pro'])
+    expect(ids(offeredPlans(free))).toEqual(['free', 'pro', 'scale'])
+  })
+
+  it('names Pro wherever an upgrade is offered', () => {
+    const web = gate(free, 'webOutput')
+    expect(web).toMatchObject({ allowed: false, reason: 'upgrade', message: 'Web output is included with Pro.' })
+    expect(web.needs?.id).toBe('pro')
+    expect(gate({ ...signedOutAccount(), catalog }, 'proPresenter').message).toBe(
+      'ProPresenter output needs an AutoSermon account on Pro.'
+    )
+    expect(lowestPlanWith('webOutput', free)?.id).toBe('pro')
+    expect(nextPlanUp(effectivePlan(free), free)?.id).toBe('pro')
+    // The smallest step up in seats, as Settings → Account names it.
+    expect(sellablePlans(free).find((p) => p.limits.devices > 1)?.name).toBe('Pro')
+  })
+
+  it('names Pro when the week’s credits are spent', () => {
+    const since = new Date().toISOString()
+    const g = cloudAiGate(account({ plan: 'free', catalog, usage: { ...emptyUsage(), since, credits: 200 } }))
+    expect(g.needs?.id).toBe('pro')
+    expect(g.message).toBe('This week’s AI credits are used up; upgrade to Pro or add an AI provider key.')
+  })
+
+  it('reads what Pro adds against the tier now below it', () => {
+    expect(planAdds('pro', free)).toEqual(['proPresenter', 'webOutput', 'aiImagesHd', 'recapSlides', 'advancedExport'])
+    expect(planAdds('pro')).toEqual(['aiImagesHd', 'recapSlides', 'advancedExport'])
+  })
+
+  it('leaves a lookup without the account on the bundled table', () => {
+    expect(ids(sellablePlans())).toEqual(['free', 'standard', 'pro'])
+    expect(lowestPlanWith('webOutput')?.id).toBe('standard')
+  })
+})
+
+describe('a church on a tier that has been switched off', () => {
+  const catalog = noStandard()
+  const planDetail = standardOff()
+  const church = account({ plan: 'standard', planDetail, catalog })
+
+  it('keeps every feature its tier unlocks', () => {
+    expect(effectivePlan(church)).toBe(planDetail)
+    for (const feature of PLANS.standard.features) expect(gate(church, feature).allowed, feature).toBe(true)
+    expect(planIncludes('standard', 'webOutput', church)).toBe(true)
+    expect(gate(church, 'recapSlides').needs?.id).toBe('pro')
+  })
+
+  it('takes its limits from the detail, not the bundled copy', () => {
+    const edited = standardOff({ limits: { ...PLANS.standard.limits, aiCredits: 12_000 } })
+    expect(remaining(account({ plan: 'standard', planDetail: edited, catalog }), 'credits')).toBe(12_000)
+    const seated = (devices: number): AccountState =>
+      account({ plan: 'standard', planDetail, catalog, usage: { ...emptyUsage(), devices } })
+    expect(atDeviceLimit(seated(1))).toBe(false)
+    expect(atDeviceLimit(seated(2))).toBe(true)
+  })
+
+  it('is offered to nobody, the church itself included', () => {
+    expect(ids(sellablePlans(church))).toEqual(['free', 'pro'])
+    expect(nextPlanUp(planDetail, church)?.id).toBe('pro')
+    expect(creditsSpentMessage(planDetail, church)).toBe(
+      'This month’s AI credits are used up; upgrade to Pro or add an AI provider key.'
+    )
+  })
+
+  it('counts a detail only for the plan it names', () => {
+    const pro = account({ plan: 'pro', planDetail, catalog })
+    expect(effectivePlan(pro)).toBe(catalog.plans.find((p) => p.id === 'pro'))
+  })
+
+  it('holds a lapsed church to the live Free', () => {
+    expect(effectivePlan(account({ plan: 'standard', active: false, planDetail, catalog }))).toBe(catalog.plans[0])
+  })
+})
+
+describe('falling back', () => {
+  it('reads the bundled table before any list arrives', () => {
+    expect(effectivePlan(account({ plan: 'pro' }))).toBe(PLANS.pro)
+    expect(ids(offeredPlans(account()))).toEqual([...PLAN_IDS])
+  })
+
+  it('keeps a paying church on its bundled tier when the list leaves it out and no detail came', () => {
+    const church = account({ plan: 'standard', catalog: noStandard() })
+    expect(effectivePlan(church)).toBe(PLANS.standard)
+    expect(gate(church, 'webOutput').allowed).toBe(true)
+  })
+
+  it('reads an id nobody knows as Free, the live one once there is a list', () => {
+    const catalog = noStandard()
+    expect(planOf('gold', { catalog })).toBe(catalog.plans[0])
+    expect(planOf('gold')).toBe(PLANS.free)
+    expect(planOf(undefined)).toBe(PLANS.free)
+    expect(planOf('toString')).toBe(PLANS.free)
+  })
+
+  it('takes the owner’s edits from the list', () => {
+    const plans = wire()
+    plans[2] = { ...plans[2], name: 'Pro Plus', price: { currency: 'usd', monthly: 3500, yearly: null } }
+    const edited = account({ plan: 'standard', catalog: listed(plans) })
+    expect(gate(edited, 'recapSlides').message).toBe('Sermon recap slides is included with Pro Plus.')
+    expect(formatPlanPrice(nextPlanUp(effectivePlan(edited), edited)!.cents.monthly)).toBe('$35')
+  })
+})
+
+describe('stable references', () => {
+  const catalog = noStandard()
+  const planDetail = standardOff()
+
+  it.each<[string, AccountState]>([
+    ['the bundled table', account({ plan: 'pro' })],
+    ['the live list', account({ plan: 'pro', catalog })],
+    ['the church’s own tier', account({ plan: 'standard', planDetail, catalog })],
+    ['signed out, with a list kept', { ...signedOutAccount(), catalog }]
+  ])('effectivePlan hands back the same object every time, from %s', (_from, a) => {
+    expect(effectivePlan(a)).toBe(effectivePlan(a))
+  })
+
+  it('hands back the stored tier, never a copy of it', () => {
+    expect(effectivePlan(account({ plan: 'pro', catalog }))).toBe(catalog.plans.find((p) => p.id === 'pro'))
+    expect(effectivePlan({ ...signedOutAccount(), catalog })).toBe(catalog.plans[0])
+    expect(effectivePlan(signedOutAccount())).toBe(PLANS.free)
   })
 })
