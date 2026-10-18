@@ -7,6 +7,7 @@
  */
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useShallow } from 'zustand/react/shallow'
 import type { DisplayInfo, Output } from '@shared/types'
 import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
@@ -65,18 +66,117 @@ export interface ProgramPanelProps {
   label?: string
 }
 
-export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' }) => {
+interface PreviewPictureProps {
+  /** Every screen tiled, rather than the one watched. */
+  multiview: boolean
+  shown: Output | null
+  width: number
+}
+
+/**
+ * The picture itself, apart from the panel round it.
+ *
+ * It watches the clock and the looks it paints with, so a running countdown
+ * or a song saved elsewhere draws the picture again, not the clear buttons,
+ * menus and status line round it. The timer carries the session's name, as
+ * the screens show it beside the time.
+ */
+const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, width }: PreviewPictureProps) {
   const program = useStore((st) => st.program)
   const layouts = useStore((st) => st.layouts)
   const themes = useStore((st) => st.themes)
   // Stage screens' previews paint their stage layouts, the Item object by name.
   const stageLayouts = useStore((st) => st.stageLayouts)
-  const items = useStore((st) => st.items)
-  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
+  const timer = useStore(
+    useShallow((st) => ({
+      remaining: st.timer.remaining,
+      running: st.timer.running,
+      label: st.timer.currentSessionName ?? undefined,
+      hidden: st.timer.hidden
+    }))
+  )
+  /*
+   * A stage picture names the item that is up and no other, so that name is
+   * what is watched rather than every song (StageTab.tsx does the same).
+   */
+  const liveItemName = useStore((st) => {
+    const content = st.program.content
+    return content?.type === 'slide' ? st.items.find((i) => i.id === content.itemId)?.name : undefined
+  })
+  const itemName = useCallback(
+    (id: string) => useStore.getState().items.find((i) => i.id === id)?.name,
+    // A new function when the name that is up changes, so the pictures draw it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveItemName]
+  )
+  const resolveAsset = useAssetResolver()
+
+  if (multiview) {
+    /* The same grid a multiview output paints, so the panel and the
+       gallery screen cannot disagree about what is on the walls. One tile
+       moves; the others are drawn still, so the panel opens one decoder. */
+    return (
+      <MultiviewView
+        state={program}
+        self={null}
+        width={width}
+        layouts={layouts}
+        themes={themes}
+        timerSeconds={timer.remaining}
+        timerActive={timer.running}
+        timerLabel={timer.label}
+        timerHidden={timer.hidden}
+        resolveAsset={resolveAsset}
+        preview
+        live={1}
+        stageLayouts={stageLayouts}
+        itemName={itemName}
+      />
+    )
+  }
+  if (isStageOutput(shown)) {
+    return (
+      <StageView
+        layout={stageLayoutFor(stageLayouts, shown)}
+        state={program}
+        output={shown}
+        themes={themes}
+        width={width}
+        layouts={layouts}
+        timerSeconds={timer.remaining}
+        timerActive={timer.running}
+        timerLabel={timer.label}
+        resolveAsset={resolveAsset}
+        itemName={itemName}
+        preview
+        stageLayouts={stageLayouts}
+        timerHidden={timer.hidden}
+      />
+    )
+  }
+  return (
+    <ProgramView
+      state={program}
+      output={shown}
+      themes={themes}
+      width={width}
+      layouts={layouts}
+      timerSeconds={timer.remaining}
+      timerLabel={timer.label}
+      timerActive={timer.running}
+      timerHidden={timer.hidden}
+      resolveAsset={resolveAsset}
+      preview
+    />
+  )
+})
+
+export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' }) => {
+  const program = useStore((st) => st.program)
   const webGate = useEntitlement('webOutput')
   const displays = useStore((st) => st.displays)
-  const timer = useStore((st) => st.timer)
-  const settings = useStore((st) => st.settings)
+  // The one switch the menu shows; the rest of the settings are read when the switch is used.
+  const webOn = useStore((st) => st.settings?.display.web.enabled ?? false)
   const server = useStore((st) => st.server)
   const hotkeys = useStore((st) => st.settings?.hotkeys)
   /** The key an entry actually answers to, so the menu cannot go stale. */
@@ -107,7 +207,6 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
 
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
-  const resolveAsset = useAssetResolver()
   /*
    * The space the picture may take: the column below the clear buttons, less
    * the row under the picture. Measured on a box the column sizes, never on
@@ -152,8 +251,6 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         : area.h <= 0
           ? Math.floor(area.w)
         : Math.floor(Math.min(area.w, ((area.h - PREVIEW_BORDER) * 16) / 9))
-  // Two per row, so four screens stay legible in a panel this size.
-  const tileWidth = Math.max(0, Math.floor((previewWidth - 8) / 2))
 
   const activeIndex = displayNumber(displays, program.displayId)
   /** What the dropdown reads: the output being watched, or all of them. */
@@ -195,7 +292,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
    * stream that is already running.
    */
   const toggleWebDisplay = useCallback(async (): Promise<void> => {
-    const on = settings?.display.web.enabled ?? false
+    const on = webOn
     if (!on && !webGate.allowed) {
       push('info', webGate.message)
       return
@@ -203,6 +300,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     await patchSettings({ display: { web: { enabled: !on } } })
     if (on) {
       // The remote, uploads, the API and sync run on the same server: only the display goes.
+      const settings = useStore.getState().settings
       if (!settings || !serverNeededBesidesDisplay(settings.network)) await window.autosermon['server:stop']()
       await refreshServer()
       push('info', 'Web display off.')
@@ -228,7 +326,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       push('error', `Could not start the web display. ${err instanceof Error ? err.message : ''}`.trim())
       await patchSettings({ display: { web: { enabled: false } } })
     }
-  }, [patchSettings, push, refreshServer, settings, webGate])
+  }, [patchSettings, push, refreshServer, webOn, webGate])
 
 
   /**
@@ -270,7 +368,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       { sep: true },
       {
         label: 'Web display',
-        checked: settings?.display.web.enabled ?? false,
+        checked: webOn,
         right: server.running ? String(server.port) : undefined,
         onSelect: () => void toggleWebDisplay()
       },
@@ -284,7 +382,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     server.port,
     server.running,
     setSettingsPage,
-    settings?.display.web.enabled,
+    webOn,
     toggleWebDisplay,
     watching
   ])
@@ -411,61 +509,15 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
          */
         style={previewWidth ? { width: previewWidth } : { width: '100%', height: 0 }}
       >
-        {previewWidth > 0 &&
-          (multiview ? (
-            /* The same grid a multiview output paints, so the panel and the
-               gallery screen cannot disagree about what is on the walls. */
-            <MultiviewView
-              state={program}
-              self={null}
-              width={previewWidth}
-              layouts={layouts}
-              themes={themes}
-              timerSeconds={timer.remaining}
-              timerActive={timer.running}
-              timerHidden={timer.hidden}
-              resolveAsset={resolveAsset}
-              preview
-              stageLayouts={stageLayouts}
-              itemName={itemName}
-            />
-          ) : isStageOutput(shown) ? (
-            <StageView
-              layout={stageLayoutFor(stageLayouts, shown)}
-              state={program}
-              output={shown}
-              themes={themes}
-              width={previewWidth}
-              layouts={layouts}
-              timerSeconds={timer.remaining}
-              timerActive={timer.running}
-              resolveAsset={resolveAsset}
-              itemName={itemName}
-              preview
-              stageLayouts={stageLayouts}
-              timerHidden={timer.hidden}
-            />
-          ) : (
-            <ProgramView
-              state={program}
-              output={shown}
-              themes={themes}
-              width={previewWidth}
-              layouts={layouts}
-              timerSeconds={timer.remaining}
-              timerActive={timer.running}
-              timerHidden={timer.hidden}
-              resolveAsset={resolveAsset}
-              preview
-            />
-          ))}
+        {previewWidth > 0 && <PreviewPicture multiview={multiview} shown={shown} width={previewWidth} />}
         {/*
-          Nothing on screen means NOTHING — including the media layer. Keying
-          this off the slide alone painted the empty-state sentence over a
-          background that was up and playing.
+          Nothing on screen means NOTHING — including the media layer and a
+          camera on the video input layer. Keying this off the slide alone
+          painted the empty-state sentence over a background that was up and
+          playing.
         */}
         {/* A stage screen always shows its layout, so it is never "nothing". */}
-        {!program.content && !program.media && !program.props?.length && !program.messages?.length && !program.blackout &&
+        {!program.content && !program.media && !program.videoInput && !program.props?.length && !program.messages?.length && !program.blackout &&
           !(isStageOutput(shown) && !(watching === 'all' && program.outputs.length > 1)) && (
           <div className={s.previewEmpty}>
             <span className="pretty">Nothing on screen</span>

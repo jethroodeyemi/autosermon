@@ -11,6 +11,7 @@ import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
+import { CARD_FRAME, deckSized } from './deckSize'
 import { SlideActionBadges } from './slideActions'
 import { MEDIA_DRAG, mediaDragIds } from '@/components/media/shared'
 import s from './service.module.css'
@@ -47,7 +48,127 @@ export interface SlideGridProps {
   /** Media dropped onto the deck: one asset, or the dock's selection. Each becomes a slide at the end. */
   onDropMedia?: (assetIds: string[]) => void
   onAddContent: (e: React.MouseEvent) => void
+  /** The deck's scroller, where the Size slider sets --deck-k while it is held (ServiceScreen SizeSlider). */
+  deckRef?: React.Ref<HTMLDivElement>
 }
+
+interface SlideRowProps {
+  slide: Slide
+  /** Index inside `item.slides`, not inside the filtered view. */
+  index: number
+  selected: boolean
+  live: boolean
+  /** Why the program's slide is not on the screens, when this is it. */
+  held: string | null
+  groupColor?: string
+  draggable: boolean
+  dragging: boolean
+  drop: 'above' | 'below' | null
+  onSelect: (index: number, e: React.MouseEvent) => void
+  onGoLive: (index: number) => void
+  onEdit: (index: number) => void
+  onContext: (index: number, e: React.MouseEvent) => void
+  onDragStart: (index: number, e: React.DragEvent) => void
+  onDragOver: (index: number, e: React.DragEvent) => void
+  onDrop: (index: number, e: React.DragEvent) => void
+  onDragEnd: () => void
+}
+
+/** One slide in the list view. */
+const SlideRowView: React.FC<SlideRowProps> = ({
+  slide,
+  index,
+  selected,
+  live,
+  held,
+  groupColor,
+  draggable,
+  dragging,
+  drop,
+  onSelect,
+  onGoLive,
+  onEdit,
+  onContext,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd
+}) => (
+  <div
+    role="button"
+    tabIndex={0}
+    aria-pressed={selected}
+    // Same hooks as the grid card: a slide should be addressable
+    // the same way whichever view is showing it.
+    data-slide-index={index}
+    data-slide-live={live || undefined}
+    data-slide-held={held !== null || undefined}
+    title={held !== null ? `Slide ${index + 1} · hidden while ${held}` : undefined}
+    className={cx(
+      s.listRow,
+      selected && s.listRowOn,
+      live && s.listRowLive,
+      held !== null && s.listRowHeld,
+      dragging && s.dragging,
+      drop && (drop === 'below' ? s.listDropBelow : s.listDropAbove)
+    )}
+    draggable={draggable}
+    onDragStart={(e) => onDragStart(index, e)}
+    onDragOver={(e) => onDragOver(index, e)}
+    onDrop={(e) => onDrop(index, e)}
+    onDragEnd={onDragEnd}
+    onClick={(e) => {
+      onSelect(index, e)
+      // Same gesture as the grid: a plain click goes live, and
+      // the modifiers are reserved for multi-selection. The second
+      // click of a double-click only selects, as on a grid card.
+      if (!e.shiftKey && !e.metaKey && !e.ctrlKey && e.detail < 2) onGoLive(index)
+    }}
+    // Not sent live again here either — see the same fix on the grid card.
+    onDoubleClick={(e) => e.stopPropagation()}
+    onContextMenu={(e) => onContext(index, e)}
+    // Enter, E and F2 are the screen's, as on a grid card.
+  >
+    <span className={s.num}>{String(index + 1).padStart(2, '0')}</span>
+    {slide.group ? (
+      <span className={s.groupChip} style={{ width: 96 }}>
+        <span className={s.groupDot} style={{ background: groupColor ?? 'var(--fg-subtle)' }} />
+        {slide.group}
+      </span>
+    ) : (
+      <span style={{ width: 96, color: 'var(--fg-ghost)', fontSize: 11 }}>—</span>
+    )}
+    <span className={s.listText}>{slideExcerpt(slide)}</span>
+    {slide.actions?.length ? <SlideActionBadges actions={slide.actions} inline /> : null}
+    <span className={s.listActions}>
+      <Button
+        variant="golive"
+        onClick={(e) => {
+          e.stopPropagation()
+          if (e.detail < 2) onGoLive(index)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        Go live
+      </Button>
+      <Button
+        variant="subtle"
+        size="xs"
+        title="Open in slide editor"
+        onClick={(e) => {
+          e.stopPropagation()
+          onEdit(index)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        Edit
+      </Button>
+    </span>
+  </div>
+)
+
+/** Memoised like the grid's cards: a click redraws the rows whose marks change, not the whole list. */
+const SlideRow = React.memo(SlideRowView)
 
 const SlideGridView: React.FC<SlideGridProps> = ({
   item,
@@ -69,7 +190,8 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   onMove,
   onClearFilter,
   onAddContent,
-  onDropMedia
+  onDropMedia,
+  deckRef
 }) => {
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null)
@@ -157,6 +279,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   const cardContext = useStableCallback(onSlideContext)
   const cardDragStart = useStableCallback(startDrag)
   const cardDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'x'))
+  const rowDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'y'))
   const cardDrop = useStableCallback(finishDrag)
   const cardDragEnd = useStableCallback(endDrag)
 
@@ -170,6 +293,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   if (item.slides.length === 0) {
     return (
       <div
+        ref={deckRef}
         className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
         data-tour="slides"
         onContextMenu={onBackgroundContext}
@@ -199,6 +323,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   if (entries.length === 0) {
     return (
       <div
+        ref={deckRef}
         className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
         data-tour="slides"
         onContextMenu={onBackgroundContext}
@@ -223,6 +348,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   if (view === 'list') {
     return (
       <div
+        ref={deckRef}
         className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
         data-tour="slides"
         onContextMenu={onBackgroundContext}
@@ -231,84 +357,28 @@ const SlideGridView: React.FC<SlideGridProps> = ({
         onDrop={dropMedia}
       >
         <div className={s.list}>
-          {entries.map(({ slide, index }) => {
-            const drop = dragFrom !== null && dropAt?.index === index
-            return (
-              <div
-                key={slide.id}
-                role="button"
-                tabIndex={0}
-                aria-pressed={selection.includes(index)}
-                // Same hooks as the grid card: a slide should be addressable
-                // the same way whichever view is showing it.
-                data-slide-index={index}
-                data-slide-live={liveIndex === index || undefined}
-                data-slide-held={heldIndex === index || undefined}
-                title={heldIndex === index ? `Slide ${index + 1} · hidden while ${heldWhy}` : undefined}
-                className={cx(
-                  s.listRow,
-                  selection.includes(index) && s.listRowOn,
-                  liveIndex === index && s.listRowLive,
-                  heldIndex === index && s.listRowHeld,
-                  dragFrom === index && s.dragging,
-                  drop && (dropAt?.after ? s.listDropBelow : s.listDropAbove)
-                )}
-                draggable={!filtering}
-                onDragStart={(e) => startDrag(index, e)}
-                onDragOver={(e) => overDrag(index, e, 'y')}
-                onDrop={(e) => finishDrag(index, e)}
-                onDragEnd={endDrag}
-                onClick={(e) => {
-                  onSelect(index, e)
-                  // Same gesture as the grid: a plain click goes live, and
-                  // the modifiers are reserved for multi-selection.
-                  if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(index)
-                }}
-                // Not sent live again here: the click above already fires
-                // for both clicks of a double-click, so this used to go live
-                // a third time — see the same fix on the grid card.
-                onDoubleClick={(e) => e.stopPropagation()}
-                onContextMenu={(e) => onSlideContext(index, e)}
-                // Enter, E and F2 are the screen's, as on a grid card.
-              >
-                <span className={s.num}>{String(index + 1).padStart(2, '0')}</span>
-                {slide.group ? (
-                  <span className={s.groupChip} style={{ width: 96 }}>
-                    <span className={s.groupDot} style={{ background: groupColorOf(slide.group) ?? 'var(--fg-subtle)' }} />
-                    {slide.group}
-                  </span>
-                ) : (
-                  <span style={{ width: 96, color: 'var(--fg-ghost)', fontSize: 11 }}>—</span>
-                )}
-                <span className={s.listText}>{slideExcerpt(slide)}</span>
-                {slide.actions?.length ? <SlideActionBadges actions={slide.actions} inline /> : null}
-                <span className={s.listActions}>
-                  <Button
-                    variant="golive"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onGoLive(index)
-                    }}
-                    onDoubleClick={(e) => e.stopPropagation()}
-                  >
-                    Go live
-                  </Button>
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    title="Open in slide editor"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onEdit(index)
-                    }}
-                    onDoubleClick={(e) => e.stopPropagation()}
-                  >
-                    Edit
-                  </Button>
-                </span>
-              </div>
-            )
-          })}
+          {entries.map(({ slide, index }) => (
+            <SlideRow
+              key={slide.id}
+              slide={slide}
+              index={index}
+              selected={selection.includes(index)}
+              live={liveIndex === index}
+              held={heldIndex === index ? heldWhy : null}
+              groupColor={groupColorOf(slide.group)}
+              draggable={!filtering}
+              dragging={dragFrom === index}
+              drop={dragFrom !== null && dropAt?.index === index ? (dropAt.after ? 'below' : 'above') : null}
+              onSelect={cardSelect}
+              onGoLive={cardGoLive}
+              onEdit={cardEdit}
+              onContext={cardContext}
+              onDragStart={cardDragStart}
+              onDragOver={rowDragOver}
+              onDrop={cardDrop}
+              onDragEnd={cardDragEnd}
+            />
+          ))}
         </div>
 
         <div style={{ marginTop: 12 }}>
@@ -324,6 +394,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
 
   return (
     <div
+      ref={deckRef}
       className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
       data-tour="slides"
       // The thumbnails fit their text as they near this scroller's view (SlideView deferFit).
@@ -360,7 +431,8 @@ const SlideGridView: React.FC<SlideGridProps> = ({
         <button
           type="button"
           className={s.newTile}
-          style={{ width: thumbWidth }}
+          // Sized as a card is, so it follows the Size slider with them.
+          style={{ width: deckSized(thumbWidth - CARD_FRAME, CARD_FRAME) }}
           onClick={onNewSlide}
         >
           <span className={s.newTilePlus}>+</span>

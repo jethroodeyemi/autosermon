@@ -8,7 +8,7 @@
  * and the app keeps where they left it.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, libraryReady, storeState, type Harness } from './helpers'
 import type { Playlist, ServiceItem, Settings } from '../../src/shared/types'
 
 let h: Harness
@@ -263,6 +263,7 @@ test.describe('the divider', () => {
     // A reload is a restart as far as the sidebar is concerned.
     await h.page.reload()
     await h.page.waitForSelector('header', { timeout: 20_000 })
+    await libraryReady(h.page)
     await goTo(h.page, 'service')
     await h.page.waitForTimeout(600)
     expect(Math.abs((await heightOf(top)) - after), 'the split was not kept').toBeLessThan(6)

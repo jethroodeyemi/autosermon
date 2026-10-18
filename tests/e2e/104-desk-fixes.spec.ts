@@ -107,10 +107,14 @@ test('a video in a slide thumbnail holds still, and plays on the program', async
   await invoke(h.page, 'library:saveItem', { ...item, slides })
   await h.page.evaluate((id) => window.__STORE__.getState().refreshLibrary().then(() => window.__STORE__.getState().setActiveItem(id)), item.id)
 
-  const thumb = h.page.locator('[data-slide-index="0"] video').first()
-  await expect(thumb).toBeAttached({ timeout: 10_000 })
-  expect(await thumb.evaluate((v: HTMLVideoElement) => v.autoplay), 'a thumbnail must not autoplay').toBe(false)
-  expect(await thumb.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+  // Drawn from its poster frame, or, for a file with none (this one is not a real clip), from a video that holds its first frame.
+  const card = h.page.locator('[data-slide-index="0"]').first()
+  await expect(card.locator('video, img[data-media-poster]').first()).toBeAttached({ timeout: 10_000 })
+  const videos = await card.evaluate((el) =>
+    Array.from(el.querySelectorAll('video')).map((v) => ({ autoplay: v.autoplay, paused: v.paused }))
+  )
+  expect(videos.every((v) => !v.autoplay), 'a thumbnail must not autoplay').toBe(true)
+  expect(videos.every((v) => v.paused)).toBe(true)
 
   // The program preview is the live picture: there, it plays as authored.
   await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: slides[0] })

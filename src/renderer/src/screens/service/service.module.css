@@ -172,6 +172,16 @@
 }
 
 /*
+ * Stands in for the rows of a long list scrolled out of view (WindowedList),
+ * at their height. It takes no pointer: a click, a right-click or a drop there
+ * is on the list, as it is on the space below the last row.
+ */
+.listSpacer {
+  flex: none;
+  pointer-events: none;
+}
+
+/*
  * The item open in the middle: outlined like its playlist and its selected
  * slide. Two classes, because .libRow comes later in this file and its
  * transparent border and background used to win, so no item ever looked open.
@@ -572,6 +582,28 @@
   line-height: 0;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
+
+/*
+ * The picture inside the frame, at the size it is drawn. A card scrolled far
+ * from the view is skipped by style, layout and paint, so coming back to the
+ * screen, resizing a panel or dragging the Size slider lays out and paints
+ * the cards near the view, not every card of a long deck. Its size is set on
+ * it, so a skipped card keeps its place in the grid.
+ */
+.thumbBody {
+  content-visibility: auto;
+}
+
+/*
+ * While the Size slider is held, each picture stays as it was drawn and is
+ * scaled to the size the thumb is at (--deck-k, set by ServiceScreen). It is
+ * drawn and fitted again once, at the size it is let go at.
+ */
+.gridWrap[data-sizing] .thumbBody > * {
+  transform: scale(var(--deck-k, 1));
+  transform-origin: 0 0;
+}
+
 .card:hover .thumb {
   border-color: var(--border-hover);
 }
@@ -1235,6 +1267,12 @@
  * thirty-five of them.
  */
 .segmentMark {
+  /*
+   * Its own height in a running order that overflows: with overflow hidden it
+   * could otherwise be squeezed to nothing. A long list places its rows from
+   * these margins (HEADING_MARGIN_* in LibrarySidebar.tsx).
+   */
+  flex: none;
   margin: 10px 0 2px;
   padding: 0 8px;
   color: var(--fg-subtle);

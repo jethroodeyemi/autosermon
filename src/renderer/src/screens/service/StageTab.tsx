@@ -6,8 +6,9 @@
  * the platform that no one in the congregation sees. ProPresenter keeps both
  * in one tab, and so does this.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { Output } from '@shared/types'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import type { DisplayLayout, Output, ProgramState, StageLayout, Theme } from '@shared/types'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { useStore } from '@/store'
 import { Button, Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -28,20 +29,116 @@ const UpDown = (): React.JSX.Element => (
   </svg>
 )
 
+interface StageRowProps {
+  output: Output
+  layout: StageLayout | null
+  program: ProgramState
+  themes: Theme[]
+  layouts: DisplayLayout[]
+  stageLayouts: StageLayout[]
+  timer: { remaining: number; running: boolean; label: string | null; hidden: boolean }
+  resolveAsset: (id: string) => string | undefined
+  itemName: (id: string) => string | undefined
+  onPick: (e: React.MouseEvent, output: Output) => void
+}
+
+/**
+ * One stage screen: what it shows now, its name and layout, and the picker.
+ *
+ * The picture is still — its videos drawn from their poster frame — as a
+ * thumbnail this size should be: playing, each was another decoder for the
+ * clip on the screens, beside the projector's own. Memoised, so the row
+ * draws again for the program and the clock, not for a song saved elsewhere.
+ */
+const StageRowView: React.FC<StageRowProps> = ({
+  output: o,
+  layout,
+  program,
+  themes,
+  layouts,
+  stageLayouts,
+  timer,
+  resolveAsset,
+  itemName,
+  onPick
+}) => (
+  <div className={r.stageRow} data-stage-screen={o.id}>
+    <span className={r.stageThumb} style={{ width: THUMB_WIDTH }}>
+      <StageView
+        layout={layout}
+        state={program}
+        output={o}
+        themes={themes}
+        width={THUMB_WIDTH}
+        layouts={layouts}
+        timerSeconds={timer.remaining}
+        timerActive={timer.running}
+        timerLabel={timer.label ?? undefined}
+        resolveAsset={resolveAsset}
+        itemName={itemName}
+        preview
+        still
+        stageLayouts={stageLayouts}
+        timerHidden={timer.hidden}
+      />
+    </span>
+    <span className={r.rowText}>
+      <span className={r.rowName}>{o.name}</span>
+      <span className={r.rowSub} data-stage-layout-name="">
+        {layout?.name ?? 'No layout'}
+        {!o.enabled ? ' · off' : o.blackout ? ' · black' : ''}
+      </span>
+    </span>
+    <button
+      type="button"
+      className={r.rowEdit}
+      title="Layout"
+      aria-label={`Layout for ${o.name}`}
+      data-stage-layout-picker={o.id}
+      onClick={(e) => onPick(e, o)}
+    >
+      <UpDown />
+    </button>
+  </div>
+)
+
+const StageRow = React.memo(StageRowView)
+
 export const StageTab: React.FC = () => {
   const program = useStore((st) => st.program)
   const stageLayouts = useStore((st) => st.stageLayouts)
   const themes = useStore((st) => st.themes)
   const layouts = useStore((st) => st.layouts)
-  const timer = useStore((st) => st.timer)
-  const items = useStore((st) => st.items)
+  // What the pictures draw from the clock, not the whole timer and its settings.
+  const timer = useStore(
+    useShallow((st) => ({
+      remaining: st.timer.remaining,
+      running: st.timer.running,
+      label: st.timer.currentSessionName,
+      hidden: st.timer.hidden
+    }))
+  )
+  /*
+   * A stage picture names the item that is up and no other, so that name is
+   * what is watched rather than every song: a song saved elsewhere draws
+   * nothing here.
+   */
+  const liveItemName = useStore((st) => {
+    const content = st.program.content
+    return content?.type === 'slide' ? st.items.find((i) => i.id === content.itemId)?.name : undefined
+  })
+  const itemName = useCallback(
+    (id: string) => useStore.getState().items.find((i) => i.id === id)?.name,
+    // A new function when the name that is up changes, so the pictures draw it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveItemName]
+  )
   const openStageEditor = useStore((st) => st.openStageEditor)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const resolveAsset = useAssetResolver()
   const { push } = useToast()
   const { menu, openUnder } = useMenu()
 
-  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
   const screens = program.outputs.filter((o) => isStageOutput(o))
 
   const switchLayout = (o: Output, layoutId: string): void => {
@@ -64,6 +161,11 @@ export const StageTab: React.FC = () => {
   }
 
   const firstLayout = screens[0] ? stageLayoutFor(stageLayouts, screens[0])?.id ?? null : null
+
+  // The picker reads this render's layouts when it opens: one function for the tab's life, so the rows stay memoised.
+  const pickRef = useRef<StageRowProps['onPick']>(() => undefined)
+  pickRef.current = (e, o) => openUnder(e, layoutMenu(o), 220)
+  const onPick = useMemo<StageRowProps['onPick']>(() => (e, o) => pickRef.current(e, o), [])
 
   return (
     <>
@@ -90,48 +192,21 @@ export const StageTab: React.FC = () => {
           </div>
         ) : (
           <div className={r.list}>
-            {screens.map((o) => {
-              const layout = stageLayoutFor(stageLayouts, o)
-              return (
-                <div key={o.id} className={r.stageRow} data-stage-screen={o.id}>
-                  <span className={r.stageThumb} style={{ width: THUMB_WIDTH }}>
-                    <StageView
-                      layout={layout}
-                      state={program}
-                      output={o}
-                      themes={themes}
-                      width={THUMB_WIDTH}
-                      layouts={layouts}
-                      timerSeconds={timer.remaining}
-                      timerActive={timer.running}
-                      timerLabel={timer.currentSessionName ?? undefined}
-                      resolveAsset={resolveAsset}
-                      itemName={itemName}
-                      preview
-                      stageLayouts={stageLayouts}
-                      timerHidden={timer.hidden}
-                    />
-                  </span>
-                  <span className={r.rowText}>
-                    <span className={r.rowName}>{o.name}</span>
-                    <span className={r.rowSub} data-stage-layout-name="">
-                      {layout?.name ?? 'No layout'}
-                      {!o.enabled ? ' · off' : o.blackout ? ' · black' : ''}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    className={r.rowEdit}
-                    title="Layout"
-                    aria-label={`Layout for ${o.name}`}
-                    data-stage-layout-picker={o.id}
-                    onClick={(e) => openUnder(e, layoutMenu(o), 220)}
-                  >
-                    <UpDown />
-                  </button>
-                </div>
-              )
-            })}
+            {screens.map((o) => (
+              <StageRow
+                key={o.id}
+                output={o}
+                layout={stageLayoutFor(stageLayouts, o)}
+                program={program}
+                themes={themes}
+                layouts={layouts}
+                stageLayouts={stageLayouts}
+                timer={timer}
+                resolveAsset={resolveAsset}
+                itemName={itemName}
+                onPick={onPick}
+              />
+            ))}
           </div>
         )}
       </div>
@@ -144,15 +219,21 @@ export const StageTab: React.FC = () => {
 
 /** The stage message: typed, shown, updated while it is up, hidden. */
 const StageMessageBox: React.FC = () => {
-  const up = useStore((st) => st.program.stageMessage ?? null)
+  /*
+   * The words that are up, not the message: the program is sent afresh at
+   * every slide, and following the object put the words that are up back
+   * over an edit not yet shown each time the slide changed.
+   */
+  const upText = useStore((st) => st.program.stageMessage?.text ?? null)
+  const up = upText !== null
   const { push } = useToast()
-  const [text, setText] = useState(() => up?.text ?? draft)
+  const [text, setText] = useState(() => upText ?? draft)
   const field = useRef<HTMLTextAreaElement>(null)
 
   // Changed from elsewhere (a slide action, another desk): the box follows, unless it is being typed in.
   useEffect(() => {
-    if (up && document.activeElement !== field.current) setText(up.text)
-  }, [up])
+    if (upText !== null && document.activeElement !== field.current) setText(upText)
+  }, [upText])
 
   const edit = (value: string): void => {
     draft = value

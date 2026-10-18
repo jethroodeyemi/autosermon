@@ -503,7 +503,7 @@ const backdropOf = (page: Page, scope: string): Promise<{ painted: string; video
     }
   }, scope)
 
-test('a video in Scale + Blur paints its backdrop from the one video playing, and a thumbnail from its first frame', async () => {
+test('a video in Scale + Blur paints its backdrop from the one video playing, and a thumbnail from its poster frame', async () => {
   test.setTimeout(120_000)
   const file = join(SCRATCH, '101-loop.webm')
   writeFileSync(file, await recordClip())
@@ -553,14 +553,26 @@ test('a video in Scale + Blur paints its backdrop from the one video playing, an
     .poll(() => backdropOf(out, OUTPUT), { timeout: 15_000 })
     .toEqual({ painted: 'painted', videos: 1, playing: true })
 
-  // A thumbnail holds the first frame: it does not play, and its backdrop is painted from that frame.
+  // A thumbnail is drawn from the clip's poster frame: the same fit, a picture before a blurred copy of it, and no player.
   await goTo(h.page, 'service')
   await store(h.page, 'setActiveItem', CLIP_ITEM)
   const thumb = '[data-slide-index="0"]'
   await expect(h.page.locator(thumb).first()).toBeVisible({ timeout: 10_000 })
   await expect
-    .poll(() => backdropOf(h.page, thumb), { timeout: 15_000 })
-    .toEqual({ painted: 'painted', videos: 1, playing: false })
+    .poll(
+      () =>
+        h.page.evaluate((sel) => {
+          const frame = document.querySelector(`${sel} [data-media="background"][data-media-fit="blur"]`)
+          const front = frame?.querySelector<HTMLImageElement>('img[data-media-poster]')
+          return {
+            videos: document.querySelectorAll(`${sel} video`).length,
+            backdrop: frame?.querySelector('[data-media-backdrop]')?.tagName ?? null,
+            poster: Boolean(front?.complete && front.naturalWidth > 0)
+          }
+        }, thumb),
+      { timeout: 15_000 }
+    )
+    .toEqual({ videos: 0, backdrop: 'IMG', poster: true })
 })
 
 /* ------------------------------------------------------------- the media dock */

@@ -164,6 +164,14 @@ test('fill-ins are typed before showing, and remembered', async () => {
   await detail.getByRole('button', { name: 'Update', exact: true }).click()
   await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Ada')
   await invoke(h.page, 'program:clear')
+  await expect.poll(upIds).toEqual([])
+
+  // Typed into the open message, then its row clicked: it goes up with what was typed, not what was kept.
+  await detail.locator('input[aria-label="Child"]').fill('Ben')
+  await h.page.locator('[data-message-row="msg-nursery"]').click()
+  await expect.poll(upIds).toEqual(['msg-nursery'])
+  await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Ben')
+  await invoke(h.page, 'program:clear')
 })
 
 test('the Timer fill-in counts down on the screens', async () => {
@@ -262,7 +270,8 @@ test('messages and message themes are in a backup and survive a restart', async 
   await h.app.close()
   h = await launch({ userData })
   snap = await invoke<{ messages: Message[]; messageThemes: MessageTheme[] }>(h.page, 'library:snapshot')
-  expect(snap.messages.find((m) => m.id === 'msg-nursery')?.values.Child, 'the typed value was forgotten').toBe('Ada')
+  // Ben was typed last and went up from the row, which keeps it as Show does.
+  expect(snap.messages.find((m) => m.id === 'msg-nursery')?.values.Child, 'the typed value was forgotten').toBe('Ben')
   expect(snap.messages.some((m) => m.id === `${P}-msg`)).toBe(true)
   expect(snap.messageThemes.map((t) => t.id)).toEqual([
     'msgtheme-bottom-ticker',

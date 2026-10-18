@@ -18,6 +18,7 @@ import { SCHEDULE_VERSION } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
+import { entryAt } from '@/lib/runningOrder'
 import { folderTree, indentedName } from '@/lib/folders'
 import { isMac } from '@/lib/chord'
 import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
@@ -31,7 +32,12 @@ import {
   shownList
 } from '@/lib/librarySidebar'
 import { Button, ConfirmDialog, FolderIcon, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { AiNotesPanel } from './AiNotesPanel'
+import { updateItemsWith } from './itemEdits'
+import { LIST_GAP, ROW_PITCH, WINDOW_FROM } from './listWindow'
+import { carryKeys, entryKeys, moveEntries, removeEntries, type OrderEdit } from './orderEdits'
+import { WindowedList, type WindowedListHandle } from './WindowedList'
 import s from './service.module.css'
 
 const ITEM_DRAG = 'application/x-autosermon-playlist-item'
@@ -96,7 +102,37 @@ interface ConfirmState {
   name: string
 }
 
-type Row = { kind: 'item'; item: ServiceItem } | { kind: 'separator'; separator: PlaylistSeparator }
+/**
+ * A line of the running order: a song or the operator's own heading.
+ *
+ * `at` is its entry in the playlist's itemIds, which can hold the same item
+ * twice; `key` tells two such copies apart, and `segment` is the part of the
+ * service the order of service starts at this item.
+ */
+type Row =
+  | { kind: 'item'; id: Id; item: ServiceItem; at: number; key: string; segment?: string }
+  | { kind: 'separator'; id: Id; separator: PlaylistSeparator; at: number; key: string }
+
+/**
+ * An item row of the list below, as picking and dragging see it: `key` names
+ * the row (one copy of a song twice in the running order), and `at` is its
+ * entry in the running order, or its place in the folder.
+ */
+interface ListRow {
+  key: string
+  id: Id
+  at: number
+}
+
+/*
+ * Heights the CSS gives a heading in the running order (.segmentMark), for
+ * placing rows in a long list: its margins, and its own height until one has
+ * been measured on screen. The first line of a list has no top margin.
+ */
+const HEADING_MARGIN_TOP = 10
+const HEADING_MARGIN_BOTTOM = 2
+const HEADING_GUESS = { own: 19, mark: 13 }
+const NO_KEYS: readonly string[] = []
 
 /** The disclosure mark on a folder or playlist row: turned down when its items are the ones listed below. */
 const Chevron: React.FC<{ open: boolean }> = ({ open }) => (
@@ -106,6 +142,137 @@ const Chevron: React.FC<{ open: boolean }> = ({ open }) => (
     </svg>
   </span>
 )
+
+/** What a row in the list below hands back: which row it is, and the event. */
+interface RowHandlers {
+  onClick?: (id: Id, at: number, e: React.MouseEvent) => void
+  onMenu: (id: Id, at: number, e: React.MouseEvent) => void
+  onDragStart: (id: Id, at: number, e: React.DragEvent) => void
+  onDragOver?: (id: Id, at: number, e: React.DragEvent) => void
+  onDrop?: (id: Id, at: number, e: React.DragEvent) => void
+  onDragEnd: () => void
+}
+
+type DropMark = 'above' | 'below' | null
+const dropClass = (drop: DropMark): string | false => !!drop && (drop === 'below' ? s.rowDropBelow : s.rowDropAbove)
+
+interface LibraryRowProps {
+  id: Id
+  /** Its place in the list as drawn. */
+  index: number
+  /** Its place in what is listed: its entry in the running order, or its row in the folder. */
+  at: number
+  name: string
+  title: string
+  count: number
+  on: boolean
+  live: boolean
+  picked: boolean
+  dragging: boolean
+  drop: DropMark
+  /** The part of the service that starts here, from the order of service. */
+  segment?: string
+  handlers: RowHandlers
+}
+
+/**
+ * One item in the list below.
+ *
+ * Plain values and handlers that never change, behind a memo: a click, a song
+ * going up or a drag across the playlists draws again the rows it changes,
+ * not every song in the folder.
+ */
+const LibraryRow = React.memo(function LibraryRow({
+  id,
+  index,
+  at,
+  name,
+  title,
+  count,
+  on,
+  live,
+  picked,
+  dragging,
+  drop,
+  segment,
+  handlers: h
+}: LibraryRowProps) {
+  return (
+    <>
+      {/*
+        The heading is not a row: it cannot be clicked, dragged or removed,
+        because it is not in the playlist. It is the order of service
+        showing through.
+      */}
+      {segment && (
+        <div className={s.segmentMark} title={segment} data-heading="mark">
+          {segment}
+        </div>
+      )}
+      <button
+        type="button"
+        className={cx(
+          s.libRow,
+          on && s.navRowOn,
+          live && s.libRowLive,
+          picked && s.libRowPicked,
+          dragging && s.dragging,
+          dropClass(drop)
+        )}
+        title={title}
+        data-lib-item={id}
+        data-row-at={index}
+        data-picked={picked || undefined}
+        aria-selected={picked || on}
+        draggable
+        onDragStart={(e) => h.onDragStart(id, at, e)}
+        onDragOver={h.onDragOver && ((e) => h.onDragOver?.(id, at, e))}
+        onDrop={h.onDrop && ((e) => h.onDrop?.(id, at, e))}
+        onDragEnd={h.onDragEnd}
+        onClick={(e) => h.onClick?.(id, at, e)}
+        onContextMenu={(e) => h.onMenu(id, at, e)}
+      >
+        <span className={s.rowName}>{name}</span>
+        <span className={s.rowCount}>{count}</span>
+      </button>
+    </>
+  )
+})
+
+interface HeadingRowProps {
+  id: Id
+  index: number
+  at: number
+  name: string
+  dragging: boolean
+  drop: DropMark
+  handlers: RowHandlers
+}
+
+/**
+ * A heading the operator put there: an entry in the running order like any
+ * other, so it drags, reorders and is removed the same way. The one drawn
+ * above a row, from the order of service, is not — it is the schedule
+ * showing through.
+ */
+const HeadingRow = React.memo(function HeadingRow({ id, index, at, name, dragging, drop, handlers: h }: HeadingRowProps) {
+  return (
+    <div
+      className={cx(s.segmentMark, s.segmentMarkOwn, dragging && s.dragging, dropClass(drop))}
+      title={name}
+      data-heading="own"
+      data-row-at={index}
+      draggable
+      onDragStart={(e) => h.onDragStart(id, at, e)}
+      onDragOver={(e) => h.onDragOver?.(id, at, e)}
+      onDrop={(e) => h.onDrop?.(id, at, e)}
+      onDragEnd={h.onDragEnd}
+      onContextMenu={(e) => h.onMenu(id, at, e)}
+    >
+      {name}
+    </div>
+  )
+})
 
 export interface LibrarySidebarProps {
   /** Opens the shared "+ Add content" dropdown owned by the screen. */
@@ -136,15 +303,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const items = useStore((st) => st.items)
   const folders = useStore((st) => st.folders)
   const activeItemId = useStore((st) => st.activeItemId)
+  const activeEntry = useStore((st) => st.activeEntry)
   // The song on the screens, marked apart from the one open: Auto moves the first without the second when the operator is elsewhere.
   const liveItemId = useStore((st) => (st.program.content?.type === 'slide' ? st.program.content.itemId : null))
   const setActiveItem = useStore((st) => st.setActiveItem)
-  const updateItem = useStore((st) => st.updateItem)
   const createPlaylist = useStore((st) => st.createPlaylist)
   const savePlaylist = useStore((st) => st.savePlaylist)
   const deletePlaylist = useStore((st) => st.deletePlaylist)
   const saveSchedule = useStore((st) => st.saveSchedule)
-  const schedule = useStore((st) => st.schedule)
   const schedules = useStore((st) => st.schedules)
   const setScreen = useStore((st) => st.setScreen)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
@@ -164,13 +330,19 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     setPrompt({ kind: 'newPlaylist', value: '' })
   }, [menuRequest])
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
-  const [dragItem, setDragItem] = useState<Id | null>(null)
-  /** Everything a drag is carrying: the picked rows when the row picked up is one of them, else that row. */
-  const dragGroup = useRef<Id[]>([])
-  const [dropRow, setDropRow] = useState<{ id: Id; after: boolean } | null>(null)
+  /** The running-order row picked up, by its entry: a song can be in the order twice. */
+  const [dragAt, setDragAt] = useState<number | null>(null)
+  /** Everything a drag is carrying, by entry: the picked rows when the row picked up is one of them, else that row. */
+  const dragGroup = useRef<number[]>([])
+  /** The same, to ask of each row whether it is carried. */
+  const dragCarried = useRef<Set<number>>(new Set())
+  /** The row picked up, by its key in the list. */
+  const dragKey = useRef<string | null>(null)
+  const [dropRow, setDropRow] = useState<{ at: number; after: boolean } | null>(null)
   const [libDragActive, setLibDragActive] = useState(false)
   /** The library rows a drag from a folder is carrying. */
-  const [libDragGroup, setLibDragGroup] = useState<Id[]>([])
+  const [libDragGroup, setLibDragGroup] = useState<ReadonlySet<Id>>(() => new Set())
+  const libDragKey = useRef<string | null>(null)
   /** The library folder a dragged item is held over, to be moved into. */
   const [dropFolder, setDropFolder] = useState<Id | null>(null)
   /** The playlist a library item is being held over, to be dropped into. */
@@ -196,26 +368,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
   const shown = shownList(libraryView, playlist, folders)
-
-  /**
-   * The running order as it is shown: songs and the operator's own headings.
-   *
-   * One walk over `itemIds`, because that list is the order — a heading is an
-   * entry in it like anything else, which is what lets it be dragged about and
-   * removed without a second set of rules for doing so.
-   */
-  const rows = useMemo<Row[]>(() => {
-    if (!playlist) return []
-    const seps = new Map((playlist.separators ?? []).map((sep) => [sep.id, sep]))
-    return playlist.itemIds
-      .map((id): Row | null => {
-        const sep = seps.get(id)
-        if (sep) return { kind: 'separator', separator: sep }
-        const item = items.find((i) => i.id === id)
-        return item ? { kind: 'item', item } : null
-      })
-      .filter((row): row is Row => row !== null)
-  }, [playlist, items])
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
 
   /**
    * Where each part of the service starts, by the item that starts it.
@@ -247,6 +400,60 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     return marks
   }, [playlist, schedules])
 
+  /**
+   * The running order as it is shown: songs and the operator's own headings.
+   *
+   * One walk over `itemIds`, because that list is the order — a heading is an
+   * entry in it like anything else, which is what lets it be dragged about and
+   * removed without a second set of rules for doing so.
+   */
+  const rows = useMemo<Row[]>(() => {
+    if (!playlist) return []
+    const seps = new Map((playlist.separators ?? []).map((sep) => [sep.id, sep]))
+    // The same song twice is two rows: the second copy is keyed apart from the first.
+    const keys = entryKeys(playlist.itemIds)
+    const out: Row[] = []
+    playlist.itemIds.forEach((id, at) => {
+      const key = keys[at]!
+      const sep = seps.get(id)
+      if (sep) {
+        out.push({ kind: 'separator', id, separator: sep, at, key })
+        return
+      }
+      const item = itemById.get(id)
+      if (!item) return
+      // A part of the service starts at the first copy of its song, not at each.
+      out.push({ kind: 'item', id, item, at, key, segment: key === id ? segmentStarts.get(id) : undefined })
+    })
+    return out
+  }, [playlist, itemById, segmentStarts])
+
+  /*
+   * Where each line of a long running order sits, for drawing only those on
+   * screen. A song is a row; a heading is as tall as one measured on screen,
+   * with its margins, which the first line of the list does not have.
+   */
+  const [headings, setHeadings] = useState(HEADING_GUESS)
+  const orderPitch = useMemo(
+    () =>
+      (i: number): number => {
+        const row = rows[i]
+        const above = i === 0 ? 0 : HEADING_MARGIN_TOP
+        if (!row) return ROW_PITCH
+        if (row.kind === 'separator') return above + headings.own + HEADING_MARGIN_BOTTOM + LIST_GAP
+        return row.segment ? above + headings.mark + HEADING_MARGIN_BOTTOM + LIST_GAP + ROW_PITCH : ROW_PITCH
+      },
+    [rows, headings]
+  )
+  const measureHeadings = useCallback((list: HTMLDivElement): void => {
+    const own = list.querySelector('[data-heading="own"]')?.getBoundingClientRect().height ?? 0
+    const mark = list.querySelector('[data-heading="mark"]')?.getBoundingClientRect().height ?? 0
+    setHeadings((was) => {
+      const next = { own: own > 0 ? own : was.own, mark: mark > 0 ? mark : was.mark }
+      return Math.abs(next.own - was.own) < 0.25 && Math.abs(next.mark - was.mark) < 0.25 ? was : next
+    })
+  }, [])
+
   /*
    * No search box here.
    *
@@ -260,6 +467,13 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     () => (shownFolderId ? items.filter((i) => i.folderId === shownFolderId) : []),
     [items, shownFolderId]
   )
+  const folderRows = useMemo(() => folderTree(folders), [folders])
+  /** How many items each folder holds, counted once per change of the library rather than once per folder per draw. */
+  const folderCounts = useMemo(() => {
+    const counts = new Map<Id, number>()
+    for (const item of items) if (item.folderId) counts.set(item.folderId, (counts.get(item.folderId) ?? 0) + 1)
+    return counts
+  }, [items])
 
   /*
    * The open item's row in view, as an item opened from search lands in a long
@@ -273,44 +487,80 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
    * out. Neither opens anything; a plain click opens the row and picks just
    * it. A right-click or a drag on a picked row takes all of them.
    */
-  const [picked, setPicked] = useState<Set<Id>>(() => new Set())
-  const anchor = useRef<Id | null>(null)
+  /** Picked rows by key: in a running order that holds a song twice, one copy can be picked without the other. */
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const anchor = useRef<string | null>(null)
   useEffect(() => {
     setPicked((cur) => (cur.size ? new Set() : cur))
     anchor.current = null
   }, [shownKey])
-  /** The rows of the list below, in order: what a range runs over. */
-  const listIds = useMemo(
-    () => (shown.kind === 'playlist' ? rows.flatMap((r) => (r.kind === 'item' ? [r.item.id] : [])) : folderItems.map((i) => i.id)),
+  /** The item rows of the list below, in order: what a range runs over. */
+  const listRows = useMemo<ListRow[]>(
+    () =>
+      shown.kind === 'playlist'
+        ? rows.flatMap((r) => (r.kind === 'item' ? [{ key: r.key, id: r.id, at: r.at }] : []))
+        : folderItems.map((it, at) => ({ key: it.id, id: it.id, at })),
     [shown.kind, rows, folderItems]
   )
-  /** The picked items in list order; a row that is not picked stands alone. */
-  const groupFor = (id: Id): Id[] => (picked.has(id) && picked.size > 1 ? listIds.filter((x) => picked.has(x)) : [id])
-  const itemsOf = (ids: Id[]): ServiceItem[] => ids.flatMap((id) => items.find((i) => i.id === id) ?? [])
+  /** A row by its `at`, as a row's handlers name it, and a row's place in the list by its key. */
+  const rowAt = useMemo(() => new Map(listRows.map((r) => [r.at, r])), [listRows])
+  const placeOf = useMemo(() => new Map(listRows.map((r, i) => [r.key, i])), [listRows])
 
-  const pickRow = (id: Id, e: React.MouseEvent): void => {
+  /*
+   * The open row. In a running order that holds the open song twice, the copy
+   * it was opened from (or Next rolled onto), not every copy of it.
+   */
+  const openEntry = shown.kind === 'playlist' && playlist && activeItemId ? entryAt(playlist, activeItemId, activeEntry) : -1
+  const openKey =
+    shown.kind === 'playlist'
+      ? rowAt.get(openEntry)?.key ?? null
+      : activeItemId && placeOf.has(activeItemId)
+        ? activeItemId
+        : null
+
+  /** The picked rows in list order; a row that is not picked stands alone. */
+  const groupFor = (row: ListRow): ListRow[] =>
+    picked.has(row.key) && picked.size > 1 ? listRows.filter((r) => picked.has(r.key)) : [row]
+  /** The items of some rows, each once: two copies of a song are one item to theme, file or export. */
+  const idsOf = (group: ListRow[]): Id[] => [...new Set(group.map((r) => r.id))]
+  const itemsOf = (ids: Id[]): ServiceItem[] => ids.flatMap((id) => itemById.get(id) ?? [])
+
+  /**
+   * A click on a row. `at` is the row's entry in the running order, which says
+   * which copy is open when the same song is in it twice, or its place in a
+   * folder.
+   */
+  const pickRow = (id: Id, at: number, e: React.MouseEvent): void => {
+    const key = rowAt.get(at)?.key ?? id
     const toggle = isMac ? e.metaKey : e.ctrlKey
     if (e.shiftKey) {
-      const from = listIds.indexOf(anchor.current ?? activeItemId ?? id)
-      const to = listIds.indexOf(id)
-      const range = from < 0 || to < 0 ? [id] : listIds.slice(Math.min(from, to), Math.max(from, to) + 1)
+      const from = placeOf.get(anchor.current ?? openKey ?? key) ?? -1
+      const to = placeOf.get(key) ?? -1
+      const range = from < 0 || to < 0 ? [key] : listRows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.key)
       setPicked((cur) => new Set(toggle ? [...cur, ...range] : range))
       return
     }
     if (toggle) {
       setPicked((cur) => {
         // The open row is part of what is picked until something else is.
-        const next = new Set(cur.size ? cur : activeItemId && listIds.includes(activeItemId) ? [activeItemId] : [])
-        if (next.has(id)) next.delete(id)
-        else next.add(id)
+        const next = new Set(cur.size ? cur : openKey ? [openKey] : [])
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
         return next
       })
-      anchor.current = id
+      anchor.current = key
       return
     }
     setPicked((cur) => (cur.size ? new Set() : cur))
-    anchor.current = id
-    setActiveItem(id)
+    anchor.current = key
+    /*
+     * The open row clicked again leaves the deck where it is. Opening it again
+     * put the selection back on the first slide, so an operator on slide 7
+     * who clicked the song's row lost their place, and Enter acted on slide 1.
+     */
+    const entry = shown.kind === 'playlist' ? at : null
+    if (id === activeItemId && (entry === null || entry === openEntry)) return
+    setActiveItem(id, entry)
   }
 
   /** Keys on the list: Ctrl+A picks every row, Esc lets them go, Delete takes them out. */
@@ -319,7 +569,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (mod && e.key.toLowerCase() === 'a') {
       e.preventDefault()
       e.stopPropagation()
-      setPicked(new Set(listIds))
+      setPicked(new Set(listRows.map((r) => r.key)))
       return
     }
     if (e.key === 'Escape' && picked.size) {
@@ -329,62 +579,100 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       return
     }
     if (e.key === 'Delete' || (mod && e.key === 'Backspace')) {
-      const ids = picked.size ? listIds.filter((x) => picked.has(x)) : activeItemId && listIds.includes(activeItemId) ? [activeItemId] : []
-      if (!ids.length) return
+      const chosen = listRows.filter((r) => (picked.size ? picked.has(r.key) : r.key === openKey))
+      if (!chosen.length) return
       e.preventDefault()
       e.stopPropagation()
-      if (shown.kind === 'playlist') removeManyFromPlaylist(ids)
-      else askDelete(itemsOf(ids))
+      if (shown.kind === 'playlist') removeEntriesAt(chosen.map((r) => r.at))
+      else askDelete(itemsOf(idsOf(chosen)))
     }
   }
+  /*
+   * The open item's row, found in the list rather than the page: a long list
+   * holds only the rows on screen, and the one to scroll to may not be one.
+   * In a running order that holds it twice, the copy that was opened.
+   */
+  const listRef = useRef<WindowedListHandle>(null)
+  const openRow = useRef<() => number>(() => -1)
+  openRow.current = () => {
+    if (!activeItemId) return -1
+    if (shown.kind !== 'playlist') return folderItems.findIndex((i) => i.id === activeItemId)
+    return rows.findIndex((r) => r.at === openEntry)
+  }
+  /*
+   * By the open row's key, not its place: a drag or a remove above the open
+   * song moves it down or up a row, and snapping the list back to it took the
+   * operator away from where they were dropping. The last row revealed is kept
+   * too, as a save lands in two draws (the order, then the open entry) and the
+   * first can briefly name the other copy of a song held twice.
+   */
+  const revealed = useRef('')
   useEffect(() => {
-    if (!activeItemId) return
+    if (!activeItemId) {
+      revealed.current = ''
+      return
+    }
+    const target = `${shownKey}\n${openKey ?? activeItemId}`
     const frame = requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLElement>(`[data-lib-item="${CSS.escape(activeItemId)}"]`)
-        ?.scrollIntoView({ block: 'nearest' })
+      if (target === revealed.current) return
+      const index = openRow.current()
+      if (index < 0) return
+      revealed.current = target
+      listRef.current?.reveal(index)
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeItemId, shownKey])
-
-  const slideCounts = useMemo(() => new Map(items.map((i) => [i.id, i.slides.length])), [items])
-  const itemCount = (id: Id): number => slideCounts.get(id) ?? 0
+  }, [activeItemId, openKey, shownKey])
 
   /* --------------------------------------------------------- playlists */
 
-  const persistOrder = useCallback(
-    (itemIds: Id[]) => {
-      if (!playlist) return
-      void savePlaylist({ ...playlist, itemIds, updatedAt: Date.now() }).catch((err: unknown) =>
-        push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
-      )
-    },
-    [playlist, push, savePlaylist]
-  )
+  /**
+   * Saves a changed running order. The open copy of a song, and the picked
+   * rows, follow their entries to where the change put them: Next steps on
+   * from the copy the operator is on, wherever it now is.
+   */
+  const persistOrder = (edit: OrderEdit, patch: Partial<Playlist> = {}): Promise<void> => {
+    if (!playlist) return Promise.resolve()
+    const st = useStore.getState()
+    const open = st.activeItemId
+    // Only a known entry is followed: an unknown one is the first copy, wherever that goes.
+    const was = open && st.activeEntry !== null && st.activePlaylistId === playlist.id ? entryAt(playlist, open, st.activeEntry) : -1
+    const now = was >= 0 ? edit.moved(was) : -1
+    const atOf = new Map(listRows.map((r) => [r.key, r.at]))
+    return savePlaylist({ ...playlist, ...patch, itemIds: edit.itemIds, updatedAt: Date.now() }).then(() => {
+      if (was >= 0 && now !== was) {
+        useStore.setState((cur) =>
+          cur.activeItemId === open && cur.activePlaylistId === playlist.id ? { activeEntry: now >= 0 ? now : null } : cur
+        )
+      }
+      /*
+       * The picks as they are when the save lands, not when it was asked for:
+       * a remove from a right-click on an unpicked row has let them go by then,
+       * and they stay gone.
+       */
+      setPicked((cur) => carryKeys(cur, atOf, edit))
+    })
+  }
+  const saveOrder = (edit: OrderEdit): void => {
+    void persistOrder(edit).catch((err: unknown) =>
+      push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
+    )
+  }
 
   /**
-   * Takes an item out of the running order, leaving the library alone.
+   * Takes rows out of the running order, leaving the library alone.
    *
    * A playlist holds references to library items: the same object, so editing
    * it in the running order edits the saved song. Removing it is the one place
    * that has to be different — the item stays in the library, ready for next
    * week. The only menu entry here used to be "Delete", which deleted the
    * song itself and every other playlist's reference to it along with it.
+   *
+   * By entry: a song in the order twice loses only the copy taken out.
    */
-  const removeFromPlaylist = useCallback(
-    (itemId: Id) => {
-      if (!playlist) return
-      persistOrder(playlist.itemIds.filter((x) => x !== itemId))
-    },
-    [persistOrder, playlist]
-  )
-
-  /** Several rows out of the running order at once; the items stay in the library. */
-  const removeManyFromPlaylist = (ids: Id[]): void => {
-    if (!playlist) return
-    const gone = new Set(ids)
-    persistOrder(playlist.itemIds.filter((x) => !gone.has(x)))
+  const removeEntriesAt = (ats: number[]): void => {
+    if (!playlist || ats.length === 0) return
     setPicked(new Set())
+    saveOrder(removeEntries(playlist.itemIds, ats))
   }
 
   /**
@@ -417,7 +705,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
        * above, with its count, and an operator filing several songs from a
        * folder would otherwise be taken out of the folder after each one.
        */
-      if (target.id === activePlaylistId) setActiveItem(itemId)
+      if (target.id === activePlaylistId) setActiveItem(itemId, itemIds.length - 1)
     },
     [activePlaylistId, push, savePlaylist, setActiveItem]
   )
@@ -436,9 +724,10 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   /** Files items in another library folder. */
   const moveItemsTo = (folder: Folder, ids: Id[]): void => {
-    const moving = ids.filter((id) => items.find((i) => i.id === id)?.folderId !== folder.id)
+    const moving = ids.filter((id) => itemById.get(id)?.folderId !== folder.id)
     if (moving.length === 0) return
-    void Promise.all(moving.map((id) => updateItem(id, (it) => ({ ...it, folderId: folder.id }))))
+    // Saved together, so the list draws once for the lot (itemEdits.ts).
+    void updateItemsWith(moving, (it) => (it.folderId === folder.id ? it : { ...it, folderId: folder.id }))
       .then(() => push('success', moving.length === 1 ? `Moved to “${folder.name}”.` : `Moved ${moving.length} items to “${folder.name}”.`))
       .catch((err: unknown) => push('error', `Could not move them. ${err instanceof Error ? err.message : ''}`.trim()))
     setPicked(new Set())
@@ -455,11 +744,11 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       : [{ label: 'No playlists yet', disabled: true }]
   })
   const moveToFolderMenu = (ids: Id[]): MenuItemSpec => {
-    const homes = new Set(ids.map((id) => items.find((i) => i.id === id)?.folderId ?? null))
+    const homes = new Set(ids.map((id) => itemById.get(id)?.folderId ?? null))
     return {
       label: 'Move to folder',
       items: folders.length
-        ? folderTree(folders).map((row) => {
+        ? folderRows.map((row) => {
             const here = homes.size === 1 && homes.has(row.folder.id)
             return { label: indentedName(row), checked: here, disabled: here, onSelect: () => moveItemsTo(row.folder, ids) }
           })
@@ -502,7 +791,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         push('error', `Could not build a schedule. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push, saveSchedule, schedule, setScreen]
+    [push, saveSchedule, setScreen]
   )
 
   const exportPlaylist = useCallback(
@@ -602,22 +891,17 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const contentCount = (p: Playlist): number => p.itemIds.length - (p.separators?.length ?? 0)
 
   /** Takes a heading out of the running order, record and all. */
-  const removeSeparator = useCallback(
-    async (id: Id): Promise<void> => {
-      if (!playlist) return
-      try {
-        await savePlaylist({
-          ...playlist,
-          itemIds: playlist.itemIds.filter((x) => x !== id),
-          separators: (playlist.separators ?? []).filter((sep) => sep.id !== id),
-          updatedAt: Date.now()
-        })
-      } catch (err) {
-        push('error', `Could not remove that heading. ${err instanceof Error ? err.message : ''}`.trim())
-      }
-    },
-    [playlist, push, savePlaylist]
-  )
+  const removeSeparator = async (id: Id): Promise<void> => {
+    if (!playlist) return
+    try {
+      const at = playlist.itemIds.flatMap((x, i) => (x === id ? [i] : []))
+      await persistOrder(removeEntries(playlist.itemIds, at), {
+        separators: (playlist.separators ?? []).filter((sep) => sep.id !== id)
+      })
+    } catch (err) {
+      push('error', `Could not remove that heading. ${err instanceof Error ? err.message : ''}`.trim())
+    }
+  }
 
   /* ----------------------------------------------------------- folders */
 
@@ -661,6 +945,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   /** Opens `build`'s menu only for a right-click on the element itself, so a row's own menu wins. */
   const onBlank = (build: () => MenuItemSpec[]) => (e: React.MouseEvent) => {
+    // A long list's spacers take no pointer, so a click there is on the list itself.
     if (e.target !== e.currentTarget) return
     openAt(e, build())
   }
@@ -694,7 +979,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           if (target) await savePlaylist({ ...target, name: value, updatedAt: Date.now() })
         } else if (prompt.kind === 'newFolder') {
           await window.autosermon['library:saveFolder']({ id: newId(), name: value, parentId: prompt.id ?? null })
-          await refreshLibrary()
+          // Only the folders: the whole library read again sent every song across for one name.
+          await refreshLibrary(['folders'])
         } else if (prompt.kind === 'newSeparator') {
           if (playlist) {
             const sep = { id: newId(), name: value }
@@ -720,7 +1006,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           const target = folders.find((f) => f.id === prompt.id)
           if (target) {
             await window.autosermon['library:saveFolder']({ ...target, name: value })
-            await refreshLibrary()
+            await refreshLibrary(['folders'])
           }
         }
       } catch (err) {
@@ -770,7 +1056,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         await window.autosermon['library:deleteFolder'](confirm.id)
         const view = useStore.getState().libraryView
         if (view.kind === 'folder' && view.id === confirm.id) setLibraryView({ kind: 'none' })
-        await refreshLibrary()
+        // No item ids: only the library's order is read, so the items it took drop out and the rest are kept.
+        await refreshLibrary(['folders', 'items', 'playlists', 'trash'], [])
         push('success', `Deleted folder “${confirm.name}”.`)
       }
     } catch (err) {
@@ -780,28 +1067,46 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   /* -------------------------------------------------------------- drag */
 
-  const onItemDragStart = (id: Id) => (e: React.DragEvent) => {
+  /*
+   * A running-order row picked up, and the rows it carries, by their entries:
+   * the order can hold a song twice, and by id a drag took every copy of it
+   * out of the order and put one back.
+   */
+  const onItemDragStart = (id: Id, at: number, e: React.DragEvent): void => {
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData(ITEM_DRAG, id)
-    dragGroup.current = groupFor(id)
-    setDragItem(id)
+    // A heading is not a row a range picks: it goes alone.
+    const row = rowAt.get(at)
+    dragGroup.current = row ? groupFor(row).map((r) => r.at) : [at]
+    dragCarried.current = new Set(dragGroup.current)
+    // Kept in the page while the list scrolls under the drag, so its drag still ends.
+    dragKey.current = rows.find((r) => r.at === at)?.key ?? null
+    setDragAt(at)
   }
 
   const endItemDrag = (): void => {
-    setDragItem(null)
+    setDragAt(null)
     setDropRow(null)
   }
 
-  const onRowDragOver = (id: Id) => (e: React.DragEvent) => {
-    if (!dragItem) return
+  /** The entries a drop carries: the drag's, or, with none known, the first copy of the id it holds. */
+  const carriedBy = (e: React.DragEvent): number[] => {
+    if (dragAt !== null) return dragGroup.current
+    const id = e.dataTransfer.getData(ITEM_DRAG)
+    const at = id && playlist ? playlist.itemIds.indexOf(id) : -1
+    return at < 0 ? [] : [at]
+  }
+
+  const onRowDragOver = (_id: Id, at: number, e: React.DragEvent): void => {
+    if (dragAt === null) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const after = e.clientY > r.top + r.height / 2
-    setDropRow((prev) => (prev && prev.id === id && prev.after === after ? prev : { id, after }))
+    setDropRow((prev) => (prev && prev.at === at && prev.after === after ? prev : { at, after }))
   }
 
-  const onRowDrop = (id: Id) => (e: React.DragEvent) => {
+  const onRowDrop = (_id: Id, at: number, e: React.DragEvent): void => {
     e.preventDefault()
     /*
      * The row sits inside the list, and the list has its own drop handler for
@@ -811,35 +1116,139 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
      * indicator drew in the right place and the running order ignored it.
      */
     e.stopPropagation()
-    const target = dropRow?.id === id ? dropRow : { id, after: false }
-    const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
-    const moving = dragItem && dragGroup.current.includes(dragItem) ? dragGroup.current : from ? [from] : []
+    const after = dropRow?.at === at ? dropRow.after : false
+    const moving = carriedBy(e)
     endItemDrag()
-    // Dropped on one of the rows it carries: nowhere new to go.
-    if (!playlist || moving.length === 0 || moving.includes(id)) return
-    const without = playlist.itemIds.filter((x) => !moving.includes(x))
-    const at = without.indexOf(id)
-    without.splice(at < 0 ? without.length : at + (target.after ? 1 : 0), 0, ...moving)
-    persistOrder(without)
+    if (!playlist) return
+    // Null when dropped on one of the rows it carries: nowhere new to go.
+    const edit = moveEntries(playlist.itemIds, moving, at, after)
+    if (edit) saveOrder(edit)
   }
 
   const onListDrop = (e: React.DragEvent): void => {
     e.preventDefault()
-    const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
-    const moving = dragItem && dragGroup.current.includes(dragItem) ? dragGroup.current : from ? [from] : []
+    const moving = carriedBy(e)
     endItemDrag()
-    if (moving.length === 0 || !playlist) return
-    const without = playlist.itemIds.filter((x) => !moving.includes(x))
-    without.push(...moving)
-    persistOrder(without)
+    if (!playlist) return
+    const edit = moveEntries(playlist.itemIds, moving, null, false)
+    if (edit) saveOrder(edit)
   }
 
   const endLibDrag = (): void => {
     setLibDragActive(false)
-    setLibDragGroup([])
+    setLibDragGroup((cur) => (cur.size ? new Set() : cur))
+    libDragKey.current = null
     setDropPlaylist(null)
     setDropFolder(null)
   }
+
+  /** A row of a folder picked up: moved into a folder or copied into a playlist, the picked rows going together. */
+  const onLibDragStart = (id: Id, at: number, e: React.DragEvent): void => {
+    const row = rowAt.get(at)
+    const group = row ? idsOf(groupFor(row)) : [id]
+    e.dataTransfer.effectAllowed = 'copyMove'
+    e.dataTransfer.setData(LIB_DRAG, group.join('\n'))
+    libDragKey.current = id
+    setLibDragGroup(new Set(group))
+    setLibDragActive(true)
+  }
+
+  /*
+   * The rows' handlers, made once: each calls the latest closure, so the memo
+   * on a row holds through every render of the sidebar around it.
+   */
+  const clickRow = useStableCallback(pickRow)
+  const startOrderDrag = useStableCallback(onItemDragStart)
+  const overOrderRow = useStableCallback(onRowDragOver)
+  const dropOnOrderRow = useStableCallback(onRowDrop)
+  const endOrderDrag = useStableCallback(endItemDrag)
+  const startFolderDrag = useStableCallback(onLibDragStart)
+  const endFolderDrag = useStableCallback(endLibDrag)
+
+  const orderRowMenu = useStableCallback((id: Id, at: number, e: React.MouseEvent) => {
+    const it = itemById.get(id)
+    const row = rowAt.get(at)
+    if (!it || !row) return
+    const group = groupFor(row)
+    if (!picked.has(row.key)) setPicked((cur) => (cur.size ? new Set() : cur))
+    if (group.length > 1) {
+      // Rows come out by entry; the songs they are, each once, are what the rest act on.
+      const ids = idsOf(group)
+      openAt(e, [
+        { label: `Remove ${group.length} from playlist`, onSelect: () => removeEntriesAt(group.map((r) => r.at)) },
+        { sep: true },
+        addToPlaylistMenu(ids),
+        moveToFolderMenu(ids),
+        { sep: true },
+        ...(ids.length > 1 ? itemsMenuFor(itemsOf(ids), { canDelete: false }) : itemMenuFor(it, { canDelete: false }))
+      ])
+      return
+    }
+    openAt(e, [
+      // Removes the reference; the item stays in the library, and any other copy of it in this order stays.
+      { label: 'Remove from playlist', onSelect: () => removeEntriesAt([at]) },
+      moveToFolderMenu([id]),
+      { sep: true },
+      /*
+       * No "Delete from library" here. In a running order the
+       * destructive-looking entry an operator reaches for means
+       * "take it out of this service", and it used to mean "delete
+       * the song and strip it from every other service too". The
+       * folder lists keep it.
+       */
+      ...itemMenuFor(it, { canDelete: false })
+    ])
+  })
+
+  const headingMenu = useStableCallback((id: Id, _at: number, e: React.MouseEvent) => {
+    const sep = playlist?.separators?.find((x) => x.id === id)
+    e.preventDefault()
+    if (!sep) return
+    openAt(e, [
+      { label: 'Rename heading…', onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name }) },
+      { label: 'Remove heading', onSelect: () => void removeSeparator(sep.id) }
+    ])
+  })
+
+  const folderRowMenu = useStableCallback((id: Id, at: number, e: React.MouseEvent) => {
+    const it = itemById.get(id)
+    const row = rowAt.get(at)
+    if (!it || !row) return
+    const group = idsOf(groupFor(row))
+    if (!picked.has(row.key)) setPicked((cur) => (cur.size ? new Set() : cur))
+    openAt(
+      e,
+      group.length > 1
+        ? [addToPlaylistMenu(group), moveToFolderMenu(group), { sep: true }, ...itemsMenuFor(itemsOf(group))]
+        : [addToPlaylistMenu([id]), moveToFolderMenu([id]), { sep: true }, ...itemMenuFor(it)]
+    )
+  })
+
+  const orderHandlers = useMemo<RowHandlers>(
+    () => ({
+      onClick: clickRow,
+      onMenu: orderRowMenu,
+      onDragStart: startOrderDrag,
+      onDragOver: overOrderRow,
+      onDrop: dropOnOrderRow,
+      onDragEnd: endOrderDrag
+    }),
+    [clickRow, orderRowMenu, startOrderDrag, overOrderRow, dropOnOrderRow, endOrderDrag]
+  )
+  const headingHandlers = useMemo<RowHandlers>(
+    () => ({
+      onMenu: headingMenu,
+      onDragStart: startOrderDrag,
+      onDragOver: overOrderRow,
+      onDrop: dropOnOrderRow,
+      onDragEnd: endOrderDrag
+    }),
+    [headingMenu, startOrderDrag, overOrderRow, dropOnOrderRow, endOrderDrag]
+  )
+  const folderHandlers = useMemo<RowHandlers>(
+    () => ({ onClick: clickRow, onMenu: folderRowMenu, onDragStart: startFolderDrag, onDragEnd: endFolderDrag }),
+    [clickRow, folderRowMenu, startFolderDrag, endFolderDrag]
+  )
 
   /** A library item held over a playlist row goes into that playlist, at the end. */
   /** Where a playlist or folder held over a row would land: above, below, or (a folder's middle) inside it. */
@@ -1056,164 +1465,68 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   const listTitle =
     shown.kind === 'playlist' ? shown.playlist.name : shown.kind === 'folder' ? shown.folder.name : ''
-  const listCount =
-    shown.kind === 'playlist' ? rows.filter((r) => r.kind === 'item').length : folderItems.length
+  const listCount = listRows.length
 
-  const renderPlaylistRows = (): React.ReactNode =>
-    rows.map((row) => {
-      /*
-       * A heading the operator put there: an entry in the running order like
-       * any other, so it drags, reorders and is removed the same way. The one
-       * below it, from the order of service, is not — it is the schedule
-       * showing through.
-       */
-      if (row.kind === 'separator') {
-        const sep = row.separator
-        const droppingHere = dropRow?.id === sep.id
-        return (
-          <div
-            key={sep.id}
-            className={cx(
-              s.segmentMark,
-              s.segmentMarkOwn,
-              dragItem === sep.id && s.dragging,
-              droppingHere && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
-            )}
-            title={sep.name}
-            draggable
-            onDragStart={onItemDragStart(sep.id)}
-            onDragOver={onRowDragOver(sep.id)}
-            onDrop={onRowDrop(sep.id)}
-            onDragEnd={endItemDrag}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              openAt(e, [
-                {
-                  label: 'Rename heading…',
-                  onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name })
-                },
-                { label: 'Remove heading', onSelect: () => void removeSeparator(sep.id) }
-              ])
-            }}
-          >
-            {sep.name}
-          </div>
-        )
-      }
-      const it = row.item
-      const dropping = dropRow?.id === it.id
-      const startsSegment = segmentStarts.get(it.id)
+  const renderOrderRow = (i: number): React.ReactNode => {
+    const row = rows[i]!
+    const drop: DropMark = dropRow?.at === row.at ? (dropRow.after ? 'below' : 'above') : null
+    const dragging = dragAt !== null && dragCarried.current.has(row.at)
+    if (row.kind === 'separator') {
       return (
-        <React.Fragment key={it.id}>
-          {/*
-            The heading is not a row: it cannot be clicked, dragged or removed,
-            because it is not in the playlist. It is the order of service
-            showing through.
-          */}
-          {startsSegment && (
-            <div className={s.segmentMark} title={startsSegment}>
-              {startsSegment}
-            </div>
-          )}
-          <button
-            type="button"
-            className={cx(
-              s.libRow,
-              it.id === activeItemId && s.navRowOn,
-              it.id === liveItemId && s.libRowLive,
-              picked.has(it.id) && s.libRowPicked,
-              (dragItem === it.id || (dragItem !== null && dragGroup.current.includes(it.id))) && s.dragging,
-              dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
-            )}
-            title={it.name}
-            data-lib-item={it.id}
-            data-picked={picked.has(it.id) || undefined}
-            aria-selected={picked.has(it.id) || it.id === activeItemId}
-            draggable
-            onDragStart={onItemDragStart(it.id)}
-            onDragOver={onRowDragOver(it.id)}
-            onDrop={onRowDrop(it.id)}
-            onDragEnd={endItemDrag}
-            onClick={(e) => pickRow(it.id, e)}
-            onContextMenu={(e) => {
-              const group = groupFor(it.id)
-              if (!picked.has(it.id)) setPicked((cur) => (cur.size ? new Set() : cur))
-              if (group.length > 1) {
-                openAt(e, [
-                  { label: `Remove ${group.length} from playlist`, onSelect: () => removeManyFromPlaylist(group) },
-                  { sep: true },
-                  addToPlaylistMenu(group),
-                  moveToFolderMenu(group),
-                  { sep: true },
-                  ...itemsMenuFor(itemsOf(group), { canDelete: false })
-                ])
-                return
-              }
-              openAt(e, [
-                // Removes the reference; the item stays in the library.
-                { label: 'Remove from playlist', onSelect: () => removeFromPlaylist(it.id) },
-                moveToFolderMenu([it.id]),
-                { sep: true },
-                /*
-                 * No "Delete from library" here. In a running order the
-                 * destructive-looking entry an operator reaches for means
-                 * "take it out of this service", and it used to mean "delete
-                 * the song and strip it from every other service too". The
-                 * folder lists keep it.
-                 */
-                ...itemMenuFor(it, { canDelete: false })
-              ])
-            }}
-          >
-            <span className={s.rowName}>{it.name}</span>
-            <span className={s.rowCount}>{it.slides.length}</span>
-          </button>
-        </React.Fragment>
+        <HeadingRow
+          key={row.key}
+          id={row.id}
+          index={i}
+          at={row.at}
+          name={row.separator.name}
+          dragging={dragging}
+          drop={drop}
+          handlers={headingHandlers}
+        />
       )
-    })
+    }
+    const it = row.item
+    return (
+      <LibraryRow
+        key={row.key}
+        id={it.id}
+        index={i}
+        at={row.at}
+        name={it.name}
+        title={it.name}
+        count={it.slides.length}
+        // Of a song in the order twice, the copy that is open; it is the live one too when it went up from here.
+        on={row.at === openEntry}
+        live={it.id === liveItemId && (it.id !== activeItemId || row.at === openEntry)}
+        picked={picked.has(row.key)}
+        dragging={dragging}
+        drop={drop}
+        segment={row.segment}
+        handlers={orderHandlers}
+      />
+    )
+  }
 
-  const renderLibraryRows = (): React.ReactNode =>
-    folderItems.map((it) => (
-      <button
+  const renderFolderRow = (i: number): React.ReactNode => {
+    const it = folderItems[i]!
+    return (
+      <LibraryRow
         key={it.id}
-        type="button"
-        className={cx(
-          s.libRow,
-          it.id === activeItemId && s.navRowOn,
-          it.id === liveItemId && s.libRowLive,
-          picked.has(it.id) && s.libRowPicked,
-          libDragGroup.includes(it.id) && s.dragging
-        )}
+        id={it.id}
+        index={i}
+        at={i}
+        name={it.name}
         title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
-        data-lib-item={it.id}
-        data-picked={picked.has(it.id) || undefined}
-        aria-selected={picked.has(it.id) || it.id === activeItemId}
-        draggable
-        onDragStart={(e) => {
-          const group = groupFor(it.id)
-          // Moved into a folder or copied into a playlist: the picked rows go together.
-          e.dataTransfer.effectAllowed = 'copyMove'
-          e.dataTransfer.setData(LIB_DRAG, group.join('\n'))
-          setLibDragGroup(group)
-          setLibDragActive(true)
-        }}
-        onDragEnd={endLibDrag}
-        onClick={(e) => pickRow(it.id, e)}
-        onContextMenu={(e) => {
-          const group = groupFor(it.id)
-          if (!picked.has(it.id)) setPicked((cur) => (cur.size ? new Set() : cur))
-          openAt(
-            e,
-            group.length > 1
-              ? [addToPlaylistMenu(group), moveToFolderMenu(group), { sep: true }, ...itemsMenuFor(itemsOf(group))]
-              : [addToPlaylistMenu([it.id]), moveToFolderMenu([it.id]), { sep: true }, ...itemMenuFor(it)]
-          )
-        }}
-      >
-        <span className={s.rowName}>{it.name}</span>
-        <span className={s.rowCount}>{itemCount(it.id)}</span>
-      </button>
-    ))
+        count={it.slides.length}
+        on={it.id === activeItemId}
+        live={it.id === liveItemId}
+        picked={picked.has(it.id)}
+        dragging={libDragGroup.has(it.id)}
+        drop={null}
+        handlers={folderHandlers}
+      />
+    )
+  }
 
   const renderEmptyList = (): React.ReactNode => {
     if (shown.kind === 'playlist') {
@@ -1296,7 +1609,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             ) : (
               <div className={s.rowList}>
                 {/* Each folder under its parent, indented a step per level. */}
-                {folderTree(folders).map(({ folder: f, depth }) => {
+                {folderRows.map(({ folder: f, depth }) => {
                   const on = shown.kind === 'folder' && shown.folder.id === f.id
                   return (
                     <div
@@ -1345,7 +1658,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                         easy to hit by accident. Delete lives in the right-click
                         menu with the rest of the folder actions, behind a confirm.
                       */}
-                      <span className={s.rowCount}>{items.filter((i) => i.folderId === f.id).length}</span>
+                      <span className={s.rowCount}>{folderCounts.get(f.id) ?? 0}</span>
                     </div>
                   )
                 })}
@@ -1509,31 +1822,44 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             {listEmpty ? (
               renderEmptyList()
             ) : shown.kind === 'playlist' ? (
-              <div
+              <WindowedList
+                // A list of its own for each playlist or folder: it opens at its top, not where the last one was.
+                key={`playlist:${shownKey}`}
+                ref={listRef}
                 className={cx(s.rowList, s.paneScroll)}
+                spacerClassName={s.listSpacer}
                 role="listbox"
                 aria-label="Running order"
                 aria-multiselectable
+                count={rows.length}
+                pitch={orderPitch}
+                rowKey={(i) => rows[i]?.key ?? ''}
+                renderRow={renderOrderRow}
+                pinnedKeys={dragAt !== null && dragKey.current ? [dragKey.current] : NO_KEYS}
+                onDraw={rows.length > WINDOW_FROM ? measureHeadings : undefined}
                 onKeyDown={onListKey}
                 onDragOver={(e) => {
-                  if (dragItem) e.preventDefault()
+                  if (dragAt !== null) e.preventDefault()
                 }}
                 onDrop={onListDrop}
                 onContextMenu={onBlank(bottomMenu)}
-              >
-                {renderPlaylistRows()}
-              </div>
+              />
             ) : (
-              <div
+              <WindowedList
+                key={`folder:${shownKey}`}
+                ref={listRef}
                 className={cx(s.rowList, s.paneScroll)}
+                spacerClassName={s.listSpacer}
                 role="listbox"
                 aria-label="Folder items"
                 aria-multiselectable
+                count={folderItems.length}
+                rowKey={(i) => folderItems[i]?.id ?? ''}
+                renderRow={renderFolderRow}
+                pinnedKeys={libDragActive && libDragKey.current ? [libDragKey.current] : NO_KEYS}
                 onKeyDown={onListKey}
                 onContextMenu={onBlank(bottomMenu)}
-              >
-                {renderLibraryRows()}
-              </div>
+              />
             )}
           </div>
         </div>
@@ -1568,7 +1894,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             ? `Delete “${confirm.name}”? Its items stay in the library.`
             : confirm?.kind === 'playlistFolder'
               ? playlistFolderDeleteMessage(confirm.id, confirm.name)
-              : folderDeleteMessage(confirm?.id ?? '', confirm?.name ?? '')
+              : confirm
+                ? folderDeleteMessage(confirm.id, confirm.name)
+                : ''
         }
         onConfirm={() => void runConfirm()}
         onClose={() => setConfirm(null)}

@@ -7,7 +7,8 @@
  * it is dismissed are set — and where the values for its fill-ins are typed
  * before it is shown.
  */
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { Message } from '@shared/types'
 import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageTextLayerId, missingFields } from '@shared/messages'
 import { useStore } from '@/store'
@@ -37,6 +38,17 @@ const TEXT_MAX = 2000
 /** What a click on a message is waiting for before it can go up: its words, or the first empty fill-in. */
 type Ask = { id: string; field: string | null; n: number }
 
+/**
+ * The message open below the list, as it stands: what it still needs before
+ * it can go up, judged on the words and fill-ins typed into it, and its Show.
+ */
+interface OpenMessage {
+  id: string
+  /** Whether the words are empty, and the first fill-in nothing is typed for. */
+  missing: () => { empty: boolean; field: string | undefined }
+  show: () => Promise<void>
+}
+
 /** What the list says under a message's name. */
 const summary = (m: Message): string => {
   const words = m.text.trim().split(/\s+/).join(' ')
@@ -46,7 +58,15 @@ const summary = (m: Message): string => {
 
 export const MessagesTab: React.FC = () => {
   const messages = useStore((st) => st.messages)
-  const program = useStore((st) => st.program)
+  /*
+   * The program, a field at a time: it is replaced at every slide, and the
+   * list only cares which messages are up and whether the screens show them.
+   * Taken whole, every slide drew the list and the open message's picture
+   * again.
+   */
+  const upIds = useStore(useShallow((st) => (st.program.messages ?? []).map((m) => m.id)))
+  const programLive = useStore((st) => st.program.live)
+  const programBlackout = useStore((st) => st.program.blackout)
   const saveMessage = useStore((st) => st.saveMessage)
   const deleteMessage = useStore((st) => st.deleteMessage)
   const clearMessages = useStore((st) => st.clearMessages)
@@ -65,23 +85,35 @@ export const MessagesTab: React.FC = () => {
   const shown = query
     ? messages.filter((m) => m.name.toLowerCase().includes(query) || m.text.toLowerCase().includes(query))
     : messages
-  const up = new Set((program.messages ?? []).map((m) => m.id))
-  const onWall = program.live && !program.blackout
-  const heldWhy = program.blackout ? 'blacked out' : 'the output is off'
+  const up = useMemo(() => new Set(upIds), [upIds])
+  const onWall = programLive && !programBlackout
+  const heldWhy = programBlackout ? 'blacked out' : 'the output is off'
   const selected = messages.find((m) => m.id === selectedId) ?? null
 
-  // With the values typed for it last time, which main keeps on the message.
+  const open = useRef<OpenMessage | null>(null)
+
+  /*
+   * With the values typed for it last time, which main keeps on the message;
+   * or, for the message open below, with what is typed there now, saved and
+   * shown as its Show button does.
+   */
   const toggle = async (message: Message): Promise<void> => {
     /*
      * One with no words, or a fill-in nothing was typed for, opens to be
      * finished instead of going up with a gap in it; main refuses it too.
      */
     if (!up.has(message.id)) {
-      const empty = !message.text.trim()
-      const [field] = missingFields(message.text, message.values)
+      const typed = open.current?.id === message.id ? open.current : null
+      const { empty, field } = typed
+        ? typed.missing()
+        : { empty: !message.text.trim(), field: missingFields(message.text, message.values)[0] }
       if (empty || field) {
         setSelectedId(message.id)
-        setAsk((a) => ({ id: message.id, field: empty ? null : field, n: (a?.n ?? 0) + 1 }))
+        setAsk((a) => ({ id: message.id, field: empty ? null : (field ?? null), n: (a?.n ?? 0) + 1 }))
+        return
+      }
+      if (typed) {
+        await typed.show()
         return
       }
     }
@@ -212,6 +244,7 @@ export const MessagesTab: React.FC = () => {
             message={selected}
             up={up.has(selected.id)}
             ask={ask && ask.id === selected.id ? ask : null}
+            open={open}
           />
         )}
       </div>
@@ -259,7 +292,13 @@ export const MessagesTab: React.FC = () => {
 }
 
 /** One message, open for editing and for showing with its fill-ins. */
-const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }> = ({ message, up, ask }) => {
+const MessageDetail: React.FC<{
+  message: Message
+  up: boolean
+  ask: Ask | null
+  /** Where the list finds this message as typed, for a click on its row. */
+  open: React.MutableRefObject<OpenMessage | null>
+}> = ({ message, up, ask, open }) => {
   const saveMessage = useStore((st) => st.saveMessage)
   const messageThemes = useStore((st) => st.messageThemes)
   const resolveAsset = useAssetResolver()
@@ -360,6 +399,19 @@ const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }
       push('error', `Could not show “${message.name}”. ${errorText(err)}`)
     }
   }
+
+  // This render's words and fill-ins, for a click on the message's row in the list.
+  useLayoutEffect(() => {
+    const mine: OpenMessage = {
+      id: message.id,
+      missing: () => ({ empty: !text.trim(), field: missingFields(text, values)[0] }),
+      show
+    }
+    open.current = mine
+    return () => {
+      if (open.current === mine) open.current = null
+    }
+  })
 
   const commitSeconds = (): void => {
     const n = Math.min(DISMISS_MAX_SECONDS, Math.max(1, Math.round(Number(seconds) || 0)))

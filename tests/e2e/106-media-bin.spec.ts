@@ -10,16 +10,17 @@
  * Driven as an operator would: the sidebar's places and the header saying
  * where the grid is, a new shelf from its +, the Filter, the list with each
  * video's length, the size slider surviving a restart, a video's poster
- * standing in for the video, a click still putting a file on the media layer,
+ * standing in for the video, a large picture's thumbnail made after its
+ * import in its own shape, a click still putting a file on the media layer,
  * and a shelf of three hundred files putting only its rows on screen into the
  * page.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
-import type { LibrarySnapshot } from '../../src/shared/ipc'
+import type { LibrarySnapshot, MediaPreview } from '../../src/shared/ipc'
 import type { MediaAsset, ProgramState } from '../../src/shared/types'
 
 const SCRATCH = mkdtempSync(join(tmpdir(), 'autosermon-106-'))
@@ -103,30 +104,51 @@ async function recordClip(page: Page): Promise<Buffer> {
   return Buffer.from(base64, 'base64')
 }
 
-/** The average colour of a tile's picture, read off the page. */
-const pictureColour = (a: MediaAsset): Promise<{ r: number; g: number; b: number } | null> =>
-  tile(a)
-    .locator('img')
-    .evaluate(async (img: HTMLImageElement) => {
-      await img.decode().catch(() => undefined)
-      if (!img.naturalWidth) return null
-      const canvas = document.createElement('canvas')
-      canvas.width = 32
-      canvas.height = 18
-      const ctx = canvas.getContext('2d')!
-      ctx.drawImage(img, 0, 0, 32, 18)
-      const data = ctx.getImageData(0, 0, 32, 18).data
-      let r = 0
-      let g = 0
-      let b = 0
-      for (let i = 0; i < data.length; i += 4) {
-        r += data[i]!
-        g += data[i + 1]!
-        b += data[i + 2]!
-      }
-      const n = data.length / 4
-      return { r: r / n, g: g / n, b: b / n }
-    })
+/** A tile's thumbnail address: a small file beside the media, which every window shows from asset://. */
+const THUMB_SRC = /^asset:\/\/media\/thumbs\/[\w-]+\.jpg$/
+
+/**
+ * The average colour of a tile's picture: drawn on the tile, and read from
+ * its thumbnail file, since a page may show an asset:// picture but not read
+ * its pixels.
+ */
+const pictureColour = async (a: MediaAsset): Promise<{ r: number; g: number; b: number } | null> => {
+  const img = tile(a).locator('img')
+  const drawn = await img.evaluate(async (el: HTMLImageElement) => {
+    await el.decode().catch(() => undefined)
+    return el.naturalWidth > 0
+  })
+  const src = await img.getAttribute('src')
+  if (!drawn || !src) return null
+  let picture = src
+  if (src.startsWith('asset://media/')) {
+    const media = (await invoke<{ paths: Record<string, string> }>(h.page, 'app:info')).paths.media
+    const file = join(media, ...src.slice('asset://media/'.length).split('/').map(decodeURIComponent))
+    picture = `data:image/jpeg;base64,${readFileSync(file).toString('base64')}`
+  }
+  return h.page.evaluate(async (url: string) => {
+    const img = new Image()
+    img.src = url
+    await img.decode().catch(() => undefined)
+    if (!img.naturalWidth) return null
+    const canvas = document.createElement('canvas')
+    canvas.width = 32
+    canvas.height = 18
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0, 32, 18)
+    const data = ctx.getImageData(0, 0, 32, 18).data
+    let r = 0
+    let g = 0
+    let b = 0
+    for (let i = 0; i < data.length; i += 4) {
+      r += data[i]!
+      g += data[i + 1]!
+      b += data[i + 2]!
+    }
+    const n = data.length / 4
+    return { r: r / n, g: g / n, b: b / n }
+  }, picture)
+}
 
 test.beforeAll(async () => {
   test.setTimeout(120_000)
@@ -231,7 +253,7 @@ test('a video tile shows a poster picture and its length, and the bin plays no v
   const video = tile(clip)
   await expect(video).toBeVisible()
   await expect(video.locator('img'), 'the video tile has no poster').toHaveCount(1, { timeout: 30_000 })
-  await expect.poll(() => video.locator('img').getAttribute('src'), { timeout: 10_000 }).toMatch(/^data:image\/jpeg;base64,/)
+  await expect.poll(() => video.locator('img').getAttribute('src'), { timeout: 10_000 }).toMatch(THUMB_SRC)
   await expect(video.locator('[data-duration]'), 'the video tile does not show its length').toHaveText(/^\d+:\d\d$/, {
     timeout: 30_000
   })
@@ -243,11 +265,58 @@ test('a video tile shows a poster picture and its length, and the bin plays no v
   expect(colour!.r, `the poster is not the clip's frame: ${JSON.stringify(colour)}`).toBeGreaterThan(110)
   expect(colour!.r).toBeGreaterThan(colour!.g + 40)
 
-  // Kept with the file, as a picture's thumbnail is.
+  // Kept with the file, as a picture's thumbnail is: a file of its own, which the index names.
   const kept = (await invoke<MediaAsset[]>(h.page, 'media:list')).find((a) => a.id === clip.id)!
-  expect(kept.thumb).toMatch(/^data:image\/jpeg;base64,/)
+  expect(kept.thumb).toMatch(THUMB_SRC)
   expect(kept.duration).toBeGreaterThan(0.5)
   expect(kept.duration).toBeLessThan(10)
+})
+
+test('a large picture is not decoded at import; its thumbnail comes after, in its own shape', async () => {
+  test.setTimeout(60_000)
+  // Bigger than the importer decodes on the main process (a megapixel), small on disk: one colour.
+  const base64 = await h.page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1600
+    canvas.height = 1200
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#1f6feb'
+    ctx.fillRect(0, 0, 1600, 1200)
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'))
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    let text = ''
+    for (const b of bytes) text += String.fromCharCode(b)
+    return btoa(text)
+  })
+  const file = join(SCRATCH, '106-large.png')
+  writeFileSync(file, Buffer.from(base64, 'base64'))
+  const [large] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  try {
+    expect(large.thumb, 'the import waited for a full-size decode').toBeUndefined()
+    const [made] = await invoke<MediaPreview[]>(h.page, 'media:previews', [large.id])
+    expect(made?.thumb).toMatch(THUMB_SRC)
+
+    const media = (await invoke<{ paths: Record<string, string> }>(h.page, 'app:info')).paths.media
+    const jpeg = readFileSync(join(media, ...made!.thumb!.slice('asset://media/'.length).split('/')))
+    const drawn = await h.page.evaluate(async (url: string) => {
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(img, 0, 0)
+      // A corner: a bar left by the window would be black there.
+      const [r, g, b] = ctx.getImageData(2, 2, 1, 1).data
+      return { width: img.naturalWidth, height: img.naturalHeight, r, g, b }
+    }, `data:image/jpeg;base64,${jpeg.toString('base64')}`)
+    expect({ width: drawn.width, height: drawn.height }, 'the thumbnail is not the picture’s shape').toEqual({ width: 320, height: 240 })
+    expect(drawn.b, `the thumbnail is not the picture: ${JSON.stringify(drawn)}`).toBeGreaterThan(180)
+    expect(drawn.b).toBeGreaterThan(drawn.r + 100)
+  } finally {
+    await invoke(h.page, 'media:delete', large.id)
+  }
 })
 
 test('the list shows a row a file, with each video’s length', async () => {
@@ -318,7 +387,8 @@ test('the size slider resizes the tiles, and the size and the sidebar are kept a
   await expect(allMedia()).toBeVisible()
 
   // The poster and the length came back with the file, with no video to make them from again.
-  await expect(tile(clip).locator('img')).toHaveAttribute('src', /^data:image\/jpeg;base64,/)
+  await expect(tile(clip).locator('img')).toHaveAttribute('src', THUMB_SRC)
+  expect(await pictureColour(clip), 'the poster did not draw after a restart').not.toBeNull()
   await expect(tile(clip).locator('[data-duration]')).toHaveText(/^\d+:\d\d$/)
   await expect(dock().locator('video')).toHaveCount(0)
 })

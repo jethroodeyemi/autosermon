@@ -62,9 +62,7 @@ import {
 } from '@/components/media/shared'
 import {
   ALL_MEDIA,
-  BIN_PAD,
   BIN_PREFS_KEY,
-  OVERSCAN_ROWS,
   STOCK,
   INPUTS,
   TILE_MAX,
@@ -74,7 +72,9 @@ import {
   binPrefsToPanel,
   clampTile,
   crumbsFor,
+  droppedFiles,
   filterMedia,
+  folderDropWarning,
   forgetShelves,
   goBack,
   goForward,
@@ -82,11 +82,14 @@ import {
   placeKey,
   readBinPrefs,
   rectOf,
+  rowAt,
   sameBinPrefs,
   shelfPlace,
   startHistory,
   visit,
   wantsPreview,
+  windowItems,
+  windowRow,
   type BinPlace,
   type BinPrefs,
   type Rect
@@ -137,6 +140,16 @@ const MARQUEE_SLOP = 4
 const EDGE = 28
 /** How long the size slider rests before the size is saved: one write per drag, not one per pixel. */
 const SIZE_SAVE_MS = 300
+/** How long the grid rests on tiles before their posters are asked for. */
+const PREVIEW_REST_MS = 120
+/**
+ * How long after a tile drag starts a mouse movement counts as its end. None
+ * come during a drag, but one can as the drag picture is first drawn.
+ */
+const MOUSE_AFTER_DRAG_MS = 1000
+
+/** A drag of the dock's own tiles. A slide, a song or text dragged over the dock is not one, whatever the dock last carried. */
+const isTileDrag = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes(MEDIA_DRAG)
 
 const sameSet = (a: ReadonlySet<Id>, b: ReadonlySet<Id>): boolean =>
   a.size === b.size && [...a].every((id) => b.has(id))
@@ -360,42 +373,68 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const shownRef = useRef(shown)
   shownRef.current = shown
 
-  /** The first row on screen; only a change of row re-renders, not every pixel of a scroll. */
-  const [topRow, setTopRow] = useState(0)
+  const rowsOnScreen = Math.max(1, Math.ceil(viewport.height / layout.pitchY) + 1)
+  const rowsRef = useRef(rowsOnScreen)
+  rowsRef.current = rowsOnScreen
+  /*
+   * A long shelf puts only the rows on screen, and a few either side, into
+   * the page, moved a few rows at a time (lib/mediaBin.ts windowRow). A short
+   * one is all there — the box, the keyboard and Playwright all see every
+   * tile — and scrolling it changes nothing on the page at all.
+   */
+  const windowed = shown.length > WINDOW_FROM
+  const windowedRef = useRef(windowed)
+  windowedRef.current = windowed
+  /** The first row on screen, kept as the grid scrolls; nothing re-renders for it. */
+  const topRow = useRef(0)
+  /** Where the rows in the page start: it changes, and the grid re-renders, only when a scroll crosses a step. */
+  const [firstRow, setFirstRow] = useState(0)
+  const drawn = windowed ? windowItems(layout, firstRow, rowsOnScreen) : { from: 0, to: shown.length }
+
+  /** Off the grid, in Stock or Video inputs: the shelf behind wants no posters. */
+  const offGrid = useRef(false)
+  offGrid.current = stockOpen || inputsOpen
+  const previewTimer = useRef<number | null>(null)
+  /**
+   * Posters and lengths for the tiles on screen that have none, once the
+   * grid has rested on them a moment — the rows only scrolled past are not
+   * asked for.
+   */
+  const askPreviews = useCallback(() => {
+    if (previewTimer.current !== null) window.clearTimeout(previewTimer.current)
+    previewTimer.current = window.setTimeout(() => {
+      previewTimer.current = null
+      if (offGrid.current) return
+      const list = shownRef.current
+      const cols = layoutRef.current.cols
+      const start = Math.min(list.length, topRow.current * cols)
+      const end = Math.min(list.length, (topRow.current + rowsRef.current) * cols)
+      const ids = list
+        .slice(start, end)
+        .filter(wantsPreview)
+        .map((a) => a.id)
+      if (ids.length > 0) requestPreviews(ids)
+    }, PREVIEW_REST_MS)
+  }, [])
+  // Asked again whenever what is on screen may have changed without a scroll.
+  useEffect(() => askPreviews(), [shown, layout, rowsOnScreen, stockOpen, inputsOpen, askPreviews])
+  useEffect(
+    () => () => {
+      if (previewTimer.current !== null) window.clearTimeout(previewTimer.current)
+    },
+    []
+  )
+
   const syncScroll = useCallback(() => {
     const grid = gridRef.current
     if (!grid) return
-    const row = Math.max(0, Math.floor((grid.scrollTop - BIN_PAD) / layoutRef.current.pitchY))
-    setTopRow((r) => (r === row ? r : row))
-  }, [])
-  useLayoutEffect(syncScroll, [layout, gridEl, syncScroll])
-
-  const rowsOnScreen = Math.max(1, Math.ceil(viewport.height / layout.pitchY) + 1)
-  const onScreen = {
-    start: Math.min(shown.length, topRow * layout.cols),
-    end: Math.min(shown.length, (topRow + rowsOnScreen) * layout.cols)
-  }
-  /*
-   * A long shelf puts only the rows on screen, and two either side, into the
-   * page. A short one is all there — the box, the keyboard and Playwright all
-   * see every tile — with the browser skipping the drawing of those off
-   * screen (content-visibility on the tile).
-   */
-  const windowed = shown.length > WINDOW_FROM
-  const drawFrom = windowed ? Math.max(0, topRow - OVERSCAN_ROWS) * layout.cols : 0
-  const drawTo = windowed ? Math.min(shown.length, (topRow + rowsOnScreen + OVERSCAN_ROWS) * layout.cols) : shown.length
-
-  // Posters and lengths for the tiles on screen that have none, the first time they are shown.
-  useEffect(() => {
-    if (stockOpen) return
-    const ids = shown
-      .slice(onScreen.start, onScreen.end)
-      .filter(wantsPreview)
-      .map((a) => a.id)
-    if (ids.length === 0) return
-    const timer = window.setTimeout(() => requestPreviews(ids), 120)
-    return () => window.clearTimeout(timer)
-  }, [shown, onScreen.start, onScreen.end, stockOpen])
+    const row = rowAt(layoutRef.current, grid.scrollTop)
+    if (windowedRef.current) setFirstRow(windowRow(row))
+    if (row === topRow.current) return
+    topRow.current = row
+    askPreviews()
+  }, [askPreviews])
+  useLayoutEffect(syncScroll, [layout, gridEl, windowed, syncScroll])
 
   /* -------------------------------------------------------- import */
 
@@ -411,14 +450,14 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       // Straight onto the shelf that is open, which is where the operator is
       // looking — otherwise every import lands at the root and has to be moved.
       if (shelf && added.length) await window.autosermon['media:move'](added.map((a) => a.id), shelf)
-      await refreshLibrary(['media'])
-      push('success', `Added ${plural(added.length, 'file')}.`)
+      // Nothing added: the import has already said why.
+      if (added.length) push('success', `Added ${plural(added.length, 'file')}.`)
     } catch (err) {
       push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
     } finally {
       setBusy(false)
     }
-  }, [push, refreshLibrary, shelf])
+  }, [push, shelf])
 
   /**
    * Files dragged in from the desktop.
@@ -445,28 +484,32 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       try {
         const added = await window.autosermon['media:import'](paths)
         if (folderId && added.length) await window.autosermon['media:move'](added.map((a) => a.id), folderId)
-        await refreshLibrary(['media'])
-        push('success', `Added ${plural(added.length, 'file')}.`)
+        if (added.length) push('success', `Added ${plural(added.length, 'file')}.`)
       } catch (err) {
         push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push, refreshLibrary]
+    [push]
   )
+
+  /**
+   * The paths a desktop drop carries, once it has said what it cannot add: a
+   * folder is passed over by the importer without a word, so it is named here.
+   */
+  const dropPaths = (e: React.DragEvent): string[] => {
+    const { paths, folders } = droppedFiles(e.dataTransfer, (f) => window.autosermon.pathForFile(f))
+    if (folders.length) push('warn', folderDropWarning(folders))
+    else if (paths.length === 0) push('warn', 'Could not read that file. Use Add media instead.')
+    return paths
+  }
 
   const onFileDrop = (e: React.DragEvent): boolean => {
     if (!carriesFiles(e)) return false
     e.preventDefault()
     e.stopPropagation()
     setFileOver(false)
-    const paths = Array.from(e.dataTransfer.files)
-      .map((f) => window.autosermon.pathForFile(f))
-      .filter(Boolean)
-    if (paths.length === 0) {
-      push('warn', 'Could not read that file. Use Add media instead.')
-      return true
-    }
-    void importFilesTo(paths, shelf)
+    const paths = dropPaths(e)
+    if (paths.length) void importFilesTo(paths, shelf)
     return true
   }
 
@@ -687,21 +730,25 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   /* ---------------------------------------------------- reordering */
 
   /**
-   * Writes the shelf's order after a drop, then lets the snapshot catch up.
+   * Writes the shelf's order after a drop.
    *
    * All media is every shelf at once, so its order is written without a shelf
    * and every file stays where it is filed.
+   *
+   * Nothing is read back here, nor after the dock's other changes: the media
+   * service announces each one (library:changed, media) and the store reads
+   * the media again for it. Reading it here as well sent the whole list
+   * across twice for every drop, move and delete.
    */
   const commitOrder = useCallback(
     async (ids: Id[]) => {
       try {
         await window.autosermon['media:reorder'](ids, shelf ?? undefined)
-        await refreshLibrary(['media'])
       } catch (err) {
         push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push, refreshLibrary, shelf]
+    [push, shelf]
   )
 
   /**
@@ -719,10 +766,56 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     e.dataTransfer.setData(MEDIA_DRAG, carrying.join('\n'))
     if (carrying.length > 1) dragBadge(e, carrying.length)
     setDragIds(carrying)
+    watchDragEnd(e.currentTarget as HTMLElement)
   }
 
+  /*
+   * A tile drag's end, heard from the window as well as from the tile.
+   *
+   * Hovering a shelf opens it mid-drag, and the tile the drag began on leaves
+   * the page: React never heard its dragend, and the dock went on dimming the
+   * files and carrying them into the next unrelated drop. A drop anywhere, a
+   * dragend the window or the tile hears, and the first mouse movement once
+   * the tile is gone all end it.
+   */
+  const stopWatching = useRef<(() => void) | null>(null)
+  const watchDragEnd = (source: HTMLElement): void => {
+    stopWatching.current?.()
+    let mouseTimer: number | null = window.setTimeout(() => {
+      mouseTimer = null
+      window.addEventListener('mousemove', moved, true)
+    }, MOUSE_AFTER_DRAG_MS)
+    const stop = (): void => {
+      if (mouseTimer !== null) window.clearTimeout(mouseTimer)
+      window.removeEventListener('drop', endSoon, true)
+      window.removeEventListener('dragend', endSoon, true)
+      window.removeEventListener('mousemove', moved, true)
+      source.removeEventListener('dragend', endSoon)
+      if (stopWatching.current === stop) stopWatching.current = null
+    }
+    const end = (): void => {
+      stop()
+      setDragIds(null)
+      setDropOn(null)
+      if (hoverShelf.current !== null) window.clearTimeout(hoverShelf.current)
+      hoverShelf.current = null
+    }
+    // Once the drop has been handled, which reads what the drag carries.
+    function endSoon(): void {
+      window.setTimeout(end, 0)
+    }
+    function moved(): void {
+      if (!source.isConnected) end()
+    }
+    window.addEventListener('drop', endSoon, true)
+    window.addEventListener('dragend', endSoon, true)
+    source.addEventListener('dragend', endSoon)
+    stopWatching.current = stop
+  }
+  useEffect(() => () => stopWatching.current?.(), [])
+
   const onCellDragOver = (id: Id, e: React.DragEvent): void => {
-    if (!dragIds || dragIds.includes(id)) return
+    if (!dragIds || !isTileDrag(e) || dragIds.includes(id)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -731,8 +824,9 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     setDropOn((prev) => (prev && prev.id === id && prev.after === after ? prev : { id, after }))
   }
 
-  /** The ids a tile drag carries, from state or, failing that, from the payload. */
-  const carried = (e: React.DragEvent): Id[] => dragIds ?? mediaDragIds(e.dataTransfer.getData(MEDIA_DRAG))
+  /** The ids a tile drag carries, from state or, failing that, from the payload; none for any other drag. */
+  const carried = (e: React.DragEvent): Id[] =>
+    isTileDrag(e) ? (dragIds ?? mediaDragIds(e.dataTransfer.getData(MEDIA_DRAG))) : []
 
   /**
    * The carried files, kept in their order, go in beside the tile dropped on.
@@ -794,7 +888,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
      * — accepting a tile drag here just to un-file it onto "Unfiled" is not
      * what dragging a tile onto this row looks like it does.
      */
-    if (id === null || !dragIds) return
+    if (id === null || !dragIds || !isTileDrag(e)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     if (shelf === id || hoverShelf.current !== null) return
@@ -814,7 +908,6 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     async (ids: Id[], folderId: Id | null) => {
       try {
         await window.autosermon['media:move'](ids, folderId)
-        await refreshLibrary(['media'])
       } catch (err) {
         push(
           'error',
@@ -822,21 +915,15 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
         )
       }
     },
-    [push, refreshLibrary]
+    [push]
   )
 
   const onShelfDrop = (id: Id | null) => (e: React.DragEvent) => {
     if (carriesFiles(e)) {
       e.preventDefault()
       e.stopPropagation()
-      const paths = Array.from(e.dataTransfer.files)
-        .map((f) => window.autosermon.pathForFile(f))
-        .filter(Boolean)
-      if (paths.length === 0) {
-        push('warn', 'Could not read that file. Use Add media instead.')
-        return
-      }
-      void importFilesTo(paths, id)
+      const paths = dropPaths(e)
+      if (paths.length) void importFilesTo(paths, id)
       return
     }
     // All media holds everything already; a tile dropped here has nowhere to go.
@@ -855,8 +942,10 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const saveFolder = useCallback(
     async (folder: Folder): Promise<boolean> => {
       try {
+        const isNew = !useStore.getState().mediaFolders.some((f) => f.id === folder.id)
         await window.autosermon['media:saveFolder'](folder)
-        await refreshLibrary(['media'])
+        // A new shelf is opened straight after, so the store must hold it by then; a rename is read back as it is announced.
+        if (isNew) await refreshLibrary(['media'])
         return true
       } catch (err) {
         push('error', `Could not save that shelf. ${err instanceof Error ? err.message : ''}`.trim())
@@ -896,17 +985,20 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
    *
    * A file on the media layer right now takes it at once: choosing Scale +
    * Blur for the background that is up is asking to see it blurred.
+   *
+   * A selection is sent all at once, not each file after the last came back:
+   * one after another, every file was its own write of the media index and
+   * its own read of the whole list, and a large selection held up the dock
+   * and the screens' commands for seconds. Together, the index is written
+   * once or twice for the lot.
    */
   const setFit = useCallback(
     async (list: MediaAsset[], fit: MediaFit, crop?: MediaCrop) => {
       try {
-        let onAir: MediaAsset | null = null
         const live = useStore.getState().program.media
-        for (const a of list) {
-          const updated = await window.autosermon['media:update'](a.id, crop ? { fit, crop } : { fit })
-          if (updated && live?.assetId === updated.id) onAir = updated
-        }
-        await refreshLibrary(['media'])
+        const patch = crop ? { fit, crop } : { fit }
+        const updated = await Promise.all(list.map((a) => window.autosermon['media:update'](a.id, patch)))
+        const onAir = updated.find((u) => u !== null && u.id === live?.assetId) ?? null
         if (onAir && live) {
           // The crop goes with Custom Fit; any other mode leaves none behind on the layer.
           const { crop: _crop, ...rest } = live
@@ -916,7 +1008,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
         push('error', `Could not change the fit. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push, refreshLibrary, showMedia]
+    [push, showMedia]
   )
 
   /** Fit ▸ the five modes, ticked where every one of `list` already has it; Custom Fit asks for its size and place. */
@@ -1039,6 +1131,9 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const doomedOne = doomed?.length === 1 ? doomed[0] : null
   const crumbs = crumbsFor(place, folders)
   const filtering = filterText.trim().length > 0
+  /** Stock and Video inputs draw a grid of their own, sized by the slider, whatever view the shelves are in. */
+  const gridOnly = stockOpen || inputsOpen
+  const viewShown = gridOnly ? 'grid' : prefs.view
 
   /** Sidebar, back, forward and where the grid is: the header's left, here and in Stock. */
   const nav = (
@@ -1222,7 +1317,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
                 onKeyDown={onGridKeyDown}
                 onDragOver={(e) => {
                   if (carriesFiles(e)) onFileDragOver(e)
-                  else if (dragIds) e.preventDefault()
+                  else if (dragIds && isTileDrag(e)) e.preventDefault()
                 }}
                 onDrop={onGridDrop}
                 onContextMenu={(e) => {
@@ -1232,8 +1327,8 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
                 }}
               >
                 <div className={s.dockCanvas} style={{ height: layout.height }}>
-                  {shown.slice(drawFrom, drawTo).map((a, k) => {
-                    const i = drawFrom + k
+                  {shown.slice(drawn.from, drawn.to).map((a, k) => {
+                    const i = drawn.from + k
                     const r = rectOf(layout, i)
                     const held = heldMediaId === a.id
                     return (
@@ -1252,6 +1347,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
                         heldWhy={held ? heldWhy : ''}
                         dragging={dragging.has(a.id)}
                         drop={dropOn?.id === a.id ? (dropOn.after ? 'after' : 'before') : null}
+                        eager={windowed}
                         on={tileOn}
                       />
                     )
@@ -1301,23 +1397,26 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
               </button>
             )}
           </InputGroup>
+          {/* Stock and Video inputs are always a grid: there, Grid is what shows and List has nothing to switch. */}
           <div className={s.binViews} role="group" aria-label="View">
             <button
               type="button"
-              className={cx(s.binIconBtn, prefs.view === 'grid' && s.binIconOn)}
+              className={cx(s.binIconBtn, viewShown === 'grid' && s.binIconOn)}
               title="Grid"
               aria-label="Grid view"
-              aria-pressed={prefs.view === 'grid'}
+              aria-pressed={viewShown === 'grid'}
+              disabled={gridOnly}
               onClick={() => changePrefs({ view: 'grid' })}
             >
               <GridIcon size={13} />
             </button>
             <button
               type="button"
-              className={cx(s.binIconBtn, prefs.view === 'list' && s.binIconOn)}
+              className={cx(s.binIconBtn, viewShown === 'list' && s.binIconOn)}
               title="List"
               aria-label="List view"
-              aria-pressed={prefs.view === 'list'}
+              aria-pressed={viewShown === 'list'}
+              disabled={gridOnly}
               onClick={() => changePrefs({ view: 'list' })}
             >
               <ListIcon size={13} />
@@ -1330,7 +1429,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
             max={TILE_MAX}
             step={2}
             value={prefs.tile}
-            disabled={prefs.view === 'list' && !stockOpen}
+            disabled={viewShown === 'list'}
             title="Tile size"
             aria-label="Media tile size"
             onChange={(e) => changePrefs({ tile: clampTile(Number(e.target.value)) }, SIZE_SAVE_MS)}
@@ -1347,7 +1446,9 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
         onSubmit={(value) => {
           if (!prompt) return
           const id = prompt.kind === 'renameFolder' ? prompt.id! : newId()
-          void saveFolder({ id, name: value, parentId: null }).then((ok) => {
+          // A rename leaves a shelf where it is: one the assistant put inside another stays inside it.
+          const parentId = prompt.kind === 'renameFolder' ? (folders.find((f) => f.id === id)?.parentId ?? null) : null
+          void saveFolder({ id, name: value, parentId }).then((ok) => {
             // A failed save has nothing to open; the error toast already said so.
             if (ok && prompt.kind === 'newFolder') go(shelfPlace(id))
           })
@@ -1366,9 +1467,8 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           const name = confirm.name
           void (async () => {
             try {
-              await window.autosermon['media:deleteFolder'](confirm.id)
               // The history lets go of it when the shelves come back without it.
-              await refreshLibrary(['media'])
+              await window.autosermon['media:deleteFolder'](confirm.id)
               push('success', `“${name}” deleted.`)
             } catch (err) {
               push('error', `Could not delete “${name}”. ${err instanceof Error ? err.message : ''}`.trim())
@@ -1419,14 +1519,19 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           void (async () => {
             try {
               await window.autosermon['media:delete'](assets.map((a) => a.id))
-              await refreshLibrary(['media'])
               clearSelection()
               push('info', assets.length === 1 ? `${assets[0].name} deleted.` : `${assets.length} files deleted.`)
             } catch (err) {
-              push(
-                'error',
-                `Could not delete ${assets.length === 1 ? 'that file' : 'those files'}. ${err instanceof Error ? err.message : ''}`.trim()
-              )
+              /*
+               * Main deletes what it can and refuses only the files on the
+               * screens or playing; for several, its message says whether
+               * the rest went, so it is shown as it is. The deleted files
+               * leave the shelf, and the selection with them, when main
+               * announces the change; the kept ones stay selected, ready to
+               * delete once cleared.
+               */
+              const message = err instanceof Error ? err.message : ''
+              push('error', assets.length === 1 ? `Could not delete that file. ${message}`.trim() : message || 'Could not delete those files.')
             }
           })()
         }}

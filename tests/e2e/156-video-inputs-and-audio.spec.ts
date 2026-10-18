@@ -111,13 +111,20 @@ test('the media dock’s Video inputs put the camera beneath the media on the sc
   await expect.poll(() => Boolean(screen()), { timeout: 15_000 }).toBe(true)
 
   const dock = h.page.locator('[data-media-dock]:visible')
+  // List kept for the shelves: Video inputs is a grid all the same, so Grid and List are off there and the size slider is not.
+  await dock.getByRole('button', { name: 'List view', exact: true }).click()
   await dock.locator('[data-shelf-inputs]').click()
+  await expect(dock.getByRole('button', { name: 'List view', exact: true })).toBeDisabled()
+  await expect(dock.getByRole('button', { name: 'Grid view', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(dock.getByRole('slider', { name: 'Media tile size' })).toBeEnabled()
   const tile = dock.locator(`[data-video-input-tile="${input.id}"]`)
   await expect(tile).toBeVisible()
   await tile.click()
   await expect.poll(async () => (await program()).videoInput?.inputId).toBe(input.id)
   await expect(tile).toHaveAttribute('aria-selected', 'true')
   await expect(tile).toContainText('LIVE')
+  // The camera is what is up: the preview draws it, without "Nothing on screen" over it.
+  await expect(h.page.locator('[data-program-preview]:visible')).not.toContainText('Nothing on screen')
   await expect.poll(() => ready(screen(), '[data-program-video-input] video'), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
 
   // The media layer goes over it: drawn after it, in the same stack.
@@ -144,6 +151,10 @@ test('the media dock’s Video inputs put the camera beneath the media on the sc
   await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
   await h.page.keyboard.press('Shift+V')
   await expect.poll(async () => (await program()).videoInput).toBeNull()
+
+  await dock.locator('[data-bin-sidebar] button:has-text("All media")').click()
+  await dock.getByRole('button', { name: 'Grid view', exact: true }).click()
+  await expect(dock.getByRole('button', { name: 'Grid view', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('Settings → Outputs can leave the video input layer off a screen', async () => {

@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, libraryReady, storeState, type Harness } from './helpers'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Folder, MediaAsset, ProgramState, ServiceItem } from '../../src/shared/types'
 
@@ -103,6 +103,7 @@ test('the dock can be dragged upward for more room, and the height is remembered
   // Remembered across a reload, or the operator sets it every Sunday.
   await h.page.reload()
   await h.page.waitForSelector('header', { timeout: 20_000 })
+  await libraryReady(h.page)
   await goTo(h.page, 'service')
   await h.page.waitForTimeout(600)
   const restored = (await dock().boundingBox())!.height
@@ -254,7 +255,9 @@ const emptySpace = async (x?: number): Promise<{ x: number; y: number }> => {
 
 /** Clears the selection the way an operator would: a click on the empty space. */
 const deselect = async (): Promise<void> => {
-  const at = await emptySpace()
+  // Mid-way across, clear of the toasts stacked at the window's right edge.
+  const box = (await grid().boundingBox())!
+  const at = await emptySpace(box.x + box.width / 2)
   await h.page.mouse.click(at.x, at.y)
   expect(await selectedIds()).toEqual([])
 }
@@ -370,6 +373,41 @@ test('several selected tiles are deleted together, after one question that count
   for (const a of doomed) expect(existsSync(join(info.paths.media, a.file)), `${a.name} is still on disk`).toBe(false)
 })
 
+test('a selection with a file on the screens deletes the rest, and keeps that one selected', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-media-'))
+  const files = ['50-shown.png', '50-spare.png'].map((name, i) => {
+    const file = join(dir, name)
+    writeFileSync(file, Buffer.concat([PNG, Buffer.from(`50-partial-${i}`)]))
+    return file
+  })
+  const [shown, spare] = await invoke<MediaAsset[]>(h.page, 'media:import', files)
+  const tile = (a: MediaAsset) => dock().locator(`[data-asset-id="${a.id}"]`)
+  await expect(tile(spare)).toBeVisible()
+
+  // A plain click puts it on the media layer; Ctrl adds the other without sending it.
+  await tile(shown).click()
+  await expect
+    .poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).media?.assetId ?? null, { timeout: 6000 })
+    .toBe(shown.id)
+  await tile(spare).click({ modifiers: ['ControlOrMeta'] })
+  await tile(spare).click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: /^Delete 2 files/ }).click()
+  await h.page.getByRole('dialog', { name: 'Delete 2 media files?' }).getByRole('button', { name: 'Delete', exact: true }).click()
+
+  // Main's words alone: a "could not delete" in front would say nothing went.
+  await expect(
+    h.page.getByText(/^One of them is on the screens or playing; the rest were deleted\./).first(),
+    'the refusal did not say the rest went, or said nothing went'
+  ).toBeVisible()
+  await expect.poll(async () => (await tileIds()).includes(spare.id), { timeout: 8000 }).toBe(false)
+  expect((await tileIds()).includes(shown.id), 'the file on the screens was deleted').toBe(true)
+  expect(await selectedIds(), 'the selection still held the deleted file, or lost the kept one').toEqual([shown.id])
+
+  await invoke(h.page, 'program:clearMedia')
+  await invoke(h.page, 'media:delete', shown.id)
+  await expect.poll(async () => (await tileIds()).length, { timeout: 8000 }).toBe(3)
+})
+
 test('a drag carries the selection: onto the deck as slides, and to a new place on the shelf', async () => {
   const items = await storeState<ServiceItem[]>(h.page, 'items')
   const target = items.find((i) => i.slides.length > 0)!
@@ -416,6 +454,81 @@ test('a drag carries the selection: onto the deck as slides, and to a new place 
   expect(media.find((a) => a.id === ids[1])?.folderId ?? null).toBeNull()
   await deselect()
   await invoke(h.page, 'media:deleteFolder', '50-keep')
+})
+
+test('a drag that opens a shelf and ends elsewhere leaves nothing carried, and still files tiles', async () => {
+  /*
+   * Hovering a shelf opens it mid-drag, which takes the tile the drag began
+   * on off the page. Its dragend never reached the dock, so the files stayed
+   * dimmed, and the next unrelated drop on the grid filed them onto the shelf.
+   */
+  await invoke(h.page, 'media:saveFolder', { id: '50-hover', name: '50 Hover', parentId: null })
+  await dock().locator('button:has-text("All media")').click()
+  await h.page.waitForTimeout(300)
+  const ids = await tileIds()
+  await invoke(h.page, 'media:move', [ids[2]], '50-hover')
+  await h.page.waitForTimeout(300)
+  const folderOf = async (id: string): Promise<string | null> =>
+    (await storeState<MediaAsset[]>(h.page, 'media')).find((a) => a.id === id)?.folderId ?? null
+
+  /** Picks up a tile and holds it over the shelf until the shelf opens; the drag is left unfinished. */
+  const pickUpOverShelf = async (id: string): Promise<void> => {
+    await h.page.evaluate((assetId) => {
+      const dt = new DataTransfer()
+      ;(window as unknown as { __dragData: DataTransfer }).__dragData = dt
+      const fire = (el: Element, type: string): void => {
+        el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }))
+      }
+      fire(document.querySelector(`[data-media-dock] button[data-asset-id="${assetId}"]`)!, 'dragstart')
+    }, id)
+    // A real drag reaches the shelf a moment later, once the dock has taken up what it carries.
+    await h.page.waitForTimeout(50)
+    await h.page.evaluate(() => {
+      const dt = (window as unknown as { __dragData: DataTransfer }).__dragData
+      document
+        .querySelector('[data-media-dock] [data-shelf-id="50-hover"]')!
+        .dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    })
+    await expect(dock().locator('[data-bin-crumbs]'), 'holding a tile over the shelf did not open it').toContainText('50 Hover')
+    await expect(dock().locator(`button[data-asset-id="${id}"]`)).toHaveCount(0)
+  }
+
+  // Cancelled with Esc: no dragend reaches the page. The first mouse movement after it ends the drag.
+  await pickUpOverShelf(ids[0])
+  await h.page.waitForTimeout(1200)
+  await h.page.mouse.move(20, 20)
+  await h.page.mouse.move(40, 40)
+  await dock().locator('button:has-text("All media")').click()
+  await expect(dock().locator('button[data-dragging]'), 'the tile is still dimmed after the drag was cancelled').toHaveCount(0)
+
+  // Something else dropped on the open shelf, with the tile drag never finished, files nothing.
+  await pickUpOverShelf(ids[0])
+  await h.page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.setData('text/plain', 'line one of song A')
+    const grid = document.querySelector('[data-media-dock] [data-dock-grid]')!
+    grid.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    grid.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+  })
+  await h.page.waitForTimeout(500)
+  expect(await folderOf(ids[0]), 'an unrelated drop filed the last tile dragged onto the shelf').toBeNull()
+
+  // A real cross-shelf move: picked up in All media, hovered over the shelf, dropped on a tile there.
+  await dock().locator('button:has-text("All media")').click()
+  await pickUpOverShelf(ids[0])
+  await h.page.evaluate((onto) => {
+    const dt = (window as unknown as { __dragData: DataTransfer }).__dragData
+    const tile = document.querySelector(`[data-media-dock] button[data-asset-id="${onto}"]`)!
+    tile.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    tile.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+  }, ids[2])
+  await expect.poll(() => folderOf(ids[0]), { message: 'the tile was not filed onto the shelf it was dropped on' }).toBe('50-hover')
+  await expect(dock().locator('button[data-dragging]')).toHaveCount(0)
+
+  await dock().locator('button:has-text("All media")').click()
+  await invoke(h.page, 'media:deleteFolder', '50-hover')
+  await h.page.waitForTimeout(300)
+  await deselect()
 })
 
 test('a box drawn to the edge scrolls the shelf and keeps selecting what comes into view', async () => {

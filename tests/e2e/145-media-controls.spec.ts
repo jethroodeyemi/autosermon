@@ -116,3 +116,46 @@ test('loop, sound and volume reach the screens', async () => {
   await expect.poll(async () => (await program()).media).toBeNull()
   await expect(controls()).toContainText('No video playing')
 })
+
+test('Play after a pause goes on from where it stopped, and a clip that has ended plays again from the start', async () => {
+  await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: false, autoplay: true, muted: true })
+  const time = controls().locator('[data-media-time]')
+  await expect(time).toContainText('/ 0:20')
+  await button('Pause').click()
+  const bar = controls().getByRole('slider', { name: 'Position' })
+  await bar.fill('12')
+  await bar.dispatchEvent('pointerup')
+  await expect(time).toContainText('0:12')
+  await h.page.waitForTimeout(1500)
+
+  /*
+   * Every time shown from Play on. The time used to be worked out from the
+   * moment the pause began, so it went back by the length of the pause for a
+   * tick before it caught up.
+   */
+  await time.evaluate((el) => {
+    const seen: string[] = []
+    ;(window as unknown as { __times: string[] }).__times = seen
+    new MutationObserver(() => seen.push(el.textContent ?? '')).observe(el, { childList: true, characterData: true, subtree: true })
+  })
+  await button('Play').click()
+  await expect.poll(async () => (await onScreen()).paused).toBe(false)
+  // Played on from 0:12 exactly, the time shown first changes when it reaches 0:13.
+  await expect(time).toContainText(/^0:1[3-9] /, { timeout: 5000 })
+  const times = await h.page.evaluate(() => (window as unknown as { __times: string[] }).__times)
+  expect(times.length, 'the time did not move after Play').toBeGreaterThan(0)
+  for (const t of times) expect(t, `the time went back to ${t} on Play`).toMatch(/^0:1[2-9] /)
+
+  // Run to its end with Loop off, Play starts it again rather than doing nothing.
+  await bar.fill('19')
+  await bar.dispatchEvent('pointerup')
+  await expect(button('Play'), 'the clip ran to its end and the controls still offer Pause').toBeVisible({ timeout: 8000 })
+  await expect(time).toContainText('0:20 / 0:20')
+  await button('Play').click()
+  await expect.poll(async () => (await onScreen()).time, { timeout: 8000 }).toBeLessThan(3)
+  await expect.poll(async () => (await onScreen()).paused).toBe(false)
+  await expect(button('Pause')).toBeVisible()
+
+  await button('Clear media').click()
+  await expect.poll(async () => (await program()).media).toBeNull()
+})

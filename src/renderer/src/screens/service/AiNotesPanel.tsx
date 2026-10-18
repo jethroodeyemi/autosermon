@@ -13,7 +13,6 @@ import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { Button, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './service.module.css'
-import { keyLabel } from '@/lib/chord'
 
 const NOTE_LABEL: Record<AiNote['type'], string> = {
   point: 'Point',
@@ -84,7 +83,8 @@ export const AiNotesPanel: React.FC = () => {
   const noteMenu = useCallback(
     (note: AiNote): MenuItemSpec[] => [
       { label: 'Send to output', onSelect: () => void send(note) },
-      { label: 'Copy text', right: keyLabel('Mod+C'), onSelect: () => void copyText(note.text) },
+      // No shortcut beside it: a note card takes no keys, so Ctrl+C would copy nothing.
+      { label: 'Copy text', onSelect: () => void copyText(note.text) },
       { label: note.starred ? 'Remove star' : 'Star note', onSelect: () => star(note.id) },
       { sep: true },
       { label: 'Bible & AI settings', onSelect: () => setSettingsPage('bible') }

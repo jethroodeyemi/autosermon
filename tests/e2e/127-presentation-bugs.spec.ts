@@ -188,10 +188,10 @@ test.describe('a double-click does not send the same thing live a third time', (
     await card(1).dblclick()
     await expect.poll(async () => (await program()).content?.type).toBe('slide')
 
-    // Two clicks make up a double-click, and a plain click is the go-live
-    // gesture here by design; the bug was a THIRD call from the dblclick
-    // handler on top of those two, which is what this asserts is gone.
-    expect(await goLiveCalls(), 'a double-click must not go live a third time').toBe(2)
+    // A plain click is the go-live gesture here by design. The second click
+    // of a double-click only selects, and the dblclick sends nothing: sent
+    // twice, a slide's actions ran twice (a timer skipped a session).
+    expect(await goLiveCalls(), 'a double-click goes live once').toBe(1)
   })
 
   test('a Bible detection row (DetectedPanel)', async () => {

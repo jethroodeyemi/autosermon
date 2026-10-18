@@ -271,10 +271,15 @@
   outline: none;
 }
 
-/* The scrolled content, the tiles placed on it; the box a drag draws is placed here too, and scrolls with them. */
+/*
+ * The scrolled content, the tiles placed on it; the box a drag draws is
+ * placed here too, and scrolls with them. Its size is set, never taken from
+ * the tiles, so tiles coming and going lay out nothing outside it.
+ */
 .dockCanvas {
   position: relative;
   width: 100%;
+  contain: size layout;
 }
 
 .dockMarquee {
@@ -333,10 +338,16 @@
   outline-offset: -1px;
 }
 
-/* Placed by the layout; off screen, the browser skips drawing it. */
+/*
+ * Placed by the layout, and contained: a tile put into the page or taken out
+ * as the grid scrolls is laid out and painted on its own, without the rest.
+ * Not content-visibility, which skips a tile put in just off screen and lays
+ * it out only once it scrolls into view: in the middle of the scroll, in the
+ * frame it arrives, which is the work the rows put in ahead were there to save.
+ */
 .dockPlaced {
   position: absolute;
-  content-visibility: auto;
+  contain: strict;
 }
 
 .dockCellDragging {

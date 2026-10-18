@@ -8,7 +8,7 @@
  * and the running order did another.
  */
 import { expect, test } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, libraryReady, storeState, type Harness } from './helpers'
 import type { Playlist, ServiceItem } from '../../src/shared/types'
 
 let h: Harness
@@ -96,6 +96,7 @@ test('a reorder survives a reload, because it was written to the playlist', asyn
   await invoke(h.page, 'library:snapshot')
   await h.page.reload()
   await h.page.waitForSelector('header', { timeout: 20_000 })
+  await libraryReady(h.page)
   await goTo(h.page, 'service')
   await h.page.waitForTimeout(600)
 

@@ -14,7 +14,26 @@ export const TransitionSlider: React.FC = () => {
   const { push } = useToast()
   const [draft, setDraft] = useState<number | null>(null)
   const pending = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(pending.current), [])
+  const save = useRef<(ms: number) => Promise<void>>(async () => undefined)
+  save.current = (ms) =>
+    patchSettings({ props: { fadeMs: ms } }).catch((err: unknown) =>
+      push('error', `Could not change the transition. ${err instanceof Error ? err.message : String(err)}`)
+    )
+  const latest = useRef(fadeMs)
+  /*
+   * Saved at once when the pane closes with a change still waiting: Props and
+   * Messages each mount the slider, so switching tabs within the moment after
+   * a move would otherwise drop the new length without a word.
+   */
+  useEffect(
+    () => () => {
+      if (pending.current === undefined) return
+      window.clearTimeout(pending.current)
+      pending.current = undefined
+      void save.current(latest.current)
+    },
+    []
+  )
   const value = draft ?? fadeMs
   return (
     <>
@@ -30,13 +49,11 @@ export const TransitionSlider: React.FC = () => {
         onChange={(e) => {
           const ms = Number(e.target.value)
           setDraft(ms)
+          latest.current = ms
           window.clearTimeout(pending.current)
           pending.current = window.setTimeout(() => {
-            void patchSettings({ props: { fadeMs: ms } })
-              .catch((err: unknown) =>
-                push('error', `Could not change the transition. ${err instanceof Error ? err.message : String(err)}`)
-              )
-              .finally(() => setDraft(null))
+            pending.current = undefined
+            void save.current(ms).finally(() => setDraft(null))
           }, 250)
         }}
       />

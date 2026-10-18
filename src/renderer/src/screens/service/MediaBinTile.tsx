@@ -16,6 +16,7 @@ import { assetBackground } from '@shared/media'
 import { MEDIA_FIT_LABELS } from '@shared/media-fit'
 import { cx } from '@/components/ui'
 import { assetUrl, bytes } from '@/components/media/shared'
+import { useAssetResolver } from '@/lib/assets'
 import { FIT_BADGES, formatDuration, type BinView } from '@/lib/mediaBin'
 import { previewSettled, subscribePreviews } from '@/lib/mediaPreviews'
 import s from './mediaBin.module.css'
@@ -116,23 +117,32 @@ const LoopIcon: React.FC<IconProps> = (p) => (
 
 /**
  * A file with no picture yet. While its poster is being made, an icon; once
- * the main process has answered without one, a picture still gets its
- * original, lazily — a video never gets a decoder.
+ * the main process has answered without one, a picture still gets the file
+ * the screens show — the lighter copy of a huge one, else the original — and
+ * a video never gets a decoder.
  */
-const NoPicture: React.FC<{ asset: MediaAsset }> = ({ asset }) => {
+const NoPicture: React.FC<{ asset: MediaAsset; loading: 'lazy' | 'eager' }> = ({ asset, loading }) => {
   const settled = useSyncExternalStore(subscribePreviews, () => previewSettled(asset.id))
+  const resolveAsset = useAssetResolver()
   if (asset.kind === 'image' && settled) {
-    return <img src={assetUrl(asset)} alt="" draggable={false} loading="lazy" decoding="async" />
+    return <img src={resolveAsset(asset.id) ?? assetUrl(asset)} alt="" draggable={false} loading={loading} decoding="async" />
   }
   return <span className={s.dockNoPicture}>{asset.kind === 'video' ? <FilmIcon size={16} /> : <PictureIcon size={16} />}</span>
 }
 
-const TilePicture: React.FC<{ asset: MediaAsset }> = ({ asset }) =>
-  asset.thumb ? (
-    <img src={asset.thumb} alt="" draggable={false} loading="lazy" decoding="async" />
+/**
+ * Lazy on a short shelf, where every tile is in the page and those far off
+ * screen need not load yet. A long shelf's page holds only the rows near the
+ * screen, and those load at once, so a row scrolled to has its pictures.
+ */
+const TilePicture: React.FC<{ asset: MediaAsset; eager: boolean }> = ({ asset, eager }) => {
+  const loading = eager ? 'eager' : 'lazy'
+  return asset.thumb ? (
+    <img src={asset.thumb} alt="" draggable={false} loading={loading} decoding="async" />
   ) : (
-    <NoPicture asset={asset} />
+    <NoPicture asset={asset} loading={loading} />
   )
+}
 
 /* --------------------------------------------------------------- tile */
 
@@ -163,6 +173,8 @@ export interface MediaBinTileProps {
   heldWhy: string
   dragging: boolean
   drop: 'before' | 'after' | null
+  /** Its picture loads at once rather than when it nears the screen: a long shelf's tiles, which are only in the page near it. */
+  eager?: boolean
   on: TileHandlers
 }
 
@@ -182,6 +194,7 @@ const TileImpl: React.FC<MediaBinTileProps> = ({
   heldWhy,
   dragging,
   drop,
+  eager = false,
   on
 }) => {
   const list = view === 'list'
@@ -212,6 +225,7 @@ const TileImpl: React.FC<MediaBinTileProps> = ({
       title={held ? `${a.name} · hidden while ${heldWhy}` : `${a.name} · ${a.kind} · ${bytes(a.size)}`}
       data-media-live={live || undefined}
       data-media-held={held || undefined}
+      data-dragging={dragging || undefined}
       data-asset-id={a.id}
       data-kind={a.kind}
       draggable
@@ -231,7 +245,7 @@ const TileImpl: React.FC<MediaBinTileProps> = ({
       {list ? (
         <>
           <span className={s.dockThumb}>
-            <TilePicture asset={a} />
+            <TilePicture asset={a} eager={eager} />
           </span>
           <span className={s.dockIndex}>{number}</span>
           <span className={s.dockName}>{a.name}</span>
@@ -249,7 +263,7 @@ const TileImpl: React.FC<MediaBinTileProps> = ({
       ) : (
         <>
           <span className={s.dockThumb}>
-            <TilePicture asset={a} />
+            <TilePicture asset={a} eager={eager} />
             {length && (
               <span className={s.dockDuration} data-duration={length}>
                 {length}
@@ -302,6 +316,7 @@ const sameTile = (p: MediaBinTileProps, n: MediaBinTileProps): boolean =>
   p.heldWhy === n.heldWhy &&
   p.dragging === n.dragging &&
   p.drop === n.drop &&
+  p.eager === n.eager &&
   p.on === n.on
 
 export const MediaBinTile = React.memo(TileImpl, sameTile)

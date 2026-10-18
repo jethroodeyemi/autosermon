@@ -8,13 +8,14 @@
  */
 import React from 'react'
 import type { Layer, Slide } from '@shared/types'
-import { makeId } from '@shared/defaults'
+import { CANVAS, makeId } from '@shared/defaults'
 import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
 import { useAssetResolver } from '@/lib/assets'
 import { useStore } from '@/store'
 import { Button, cx } from '@/components/ui'
 import { SlideActionBadges } from './slideActions'
+import { CARD_FRAME, deckSized } from './deckSize'
 import s from './service.module.css'
 
 /* ----------------------------------------------------------- helpers */
@@ -138,11 +139,14 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   const tip = held
     ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · hidden while ${held}`
     : slide.title
+  // The picture inside the frame, at the canvas's shape.
+  const picture = width - CARD_FRAME
+  const pictureHeight = picture * (CANVAS.height / CANVAS.width)
 
   return (
     <div
       className={cx(s.card, dropSide === 'left' && s.dropLeft, dropSide === 'right' && s.dropRight)}
-      style={{ width }}
+      style={{ width: deckSized(picture, CARD_FRAME) }}
       title={tip}
       data-slide-index={index}
       data-slide-live={live || undefined}
@@ -162,13 +166,14 @@ const SlideCardView: React.FC<SlideCardProps> = ({
         // Ctrl/Cmd and Shift are held back for building a multi-selection —
         // sending a slide to the congregation while the operator is only
         // trying to select a range would be the worst possible surprise.
-        if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(index)
+        // The second click of a double-click (detail 2) only selects: sent
+        // again, the slide's actions ran twice, a timer skipping a session.
+        if (!e.shiftKey && !e.metaKey && !e.ctrlKey && e.detail < 2) onGoLive(index)
       }}
       /*
-       * Stopped here, not sent live again: the click above already fires for
-       * both clicks of a double-click, so going live a third time on the
-       * dblclick as well sent a slide with a "next session" or "clear"
-       * action three times for one double-click — skipping two.
+       * Stopped here, not sent live again: going live on the dblclick as well
+       * sent a slide with a "next session" or "clear" action again for one
+       * double-click, skipping a session.
        */
       onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => onContext(index, e)}
@@ -178,7 +183,10 @@ const SlideCardView: React.FC<SlideCardProps> = ({
         // The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit).
         data-fit-cell=""
       >
-        <Thumb slide={slide} width={width - 2} />
+        {/* Its own size, so a card scrolled far from view is skipped whole (service.module.css .thumbBody). */}
+        <div className={s.thumbBody} style={{ width: deckSized(picture), height: deckSized(pictureHeight) }}>
+          <Thumb slide={slide} width={picture} />
+        </div>
         {slide.actions?.length ? <SlideActionBadges actions={slide.actions} /> : null}
       </div>
 
@@ -195,7 +203,8 @@ const SlideCardView: React.FC<SlideCardProps> = ({
           variant="golive"
           onClick={(e) => {
             e.stopPropagation()
-            onGoLive(index)
+            // Once for a double-click, as the card itself.
+            if (e.detail < 2) onGoLive(index)
           }}
           onDoubleClick={(e) => e.stopPropagation()}
         >

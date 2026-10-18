@@ -50,7 +50,6 @@ export interface StockShelfProps {
  * has just downloaded something goes to look for it.
  */
 export const StockShelf: React.FC<StockShelfProps> = ({ nav, filter }) => {
-  const refreshLibrary = useStore((st) => st.refreshLibrary)
   const media = useStore((st) => st.media)
   const { push } = useToast()
 
@@ -121,7 +120,7 @@ export const StockShelf: React.FC<StockShelfProps> = ({ nav, filter }) => {
           push('error', res.error ?? 'That file could not be saved.')
           return
         }
-        await refreshLibrary(['media'])
+        // Not read back here: the save announces itself, and the store reads the media for it.
         push('success', `“${result.title}” downloaded to All media.`)
       } catch (err) {
         push('error', `Could not save that file. ${err instanceof Error ? err.message : ''}`.trim())
@@ -129,7 +128,7 @@ export const StockShelf: React.FC<StockShelfProps> = ({ nav, filter }) => {
         setSaving(null)
       }
     },
-    [push, refreshLibrary]
+    [push]
   )
 
   return (

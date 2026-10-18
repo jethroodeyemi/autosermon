@@ -8,7 +8,7 @@
  * the panes themselves live in their own components.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ItemKind, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
+import type { ItemKind, LibraryCollection, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
@@ -41,12 +41,16 @@ import { TranscriptColumn } from './TranscriptColumn'
 import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { cloneSlide, slideText } from './SlideCard'
+import { deckScale } from './deckSize'
+import { shiftRange, shownSelection, toggleSlide } from './deckSelection'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { useSlideActionMenu } from './slideActions'
 import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
+import { firstItemOf, itemLookup } from '@/lib/runningOrder'
+import { updateItemsWith } from './itemEdits'
 
 const PANELS: PanelSpec[] = [
   // The left column, as wide as the Bible screen's: see RightRail.
@@ -74,9 +78,14 @@ const STAGE_PANEL_IDS = STAGE_PANELS.map((p) => p.id)
 
 const QUICK_OUTPUTS = 'Quick outputs'
 
-/** The colours the importers give a presentation and a song. */
-const PRESENTATION_COLOR = '#8b9cf5'
-const SONG_COLOR = '#e0407a'
+/**
+ * What an import can add to the library, read again once it is done rather
+ * than the whole library. Not its pictures: main names them with the items
+ * when an import brought any, and the deck asks for each one it draws, so
+ * reading the whole media list again after a text file was work for nothing.
+ * Imports leave the trash alone.
+ */
+const IMPORTED: LibraryCollection[] = ['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts']
 
 /** Song files the importers read as songs; see importers.ts. */
 const SONG_FILES = { name: 'Song files', extensions: ['txt', 'md', 'xml', 'pro', 'pro6', 'pro5', 'pdf', 'docx'] }
@@ -115,6 +124,80 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
   }
 }
 
+/**
+ * The deck's Size slider.
+ *
+ * While the thumb is held the cards are resized by CSS alone: --deck-k on the
+ * deck scales each picture as it was drawn (service.module.css). The size is
+ * set when the thumb is let go, and only then is every thumbnail drawn and
+ * its words fitted again, once. Set at every step, a long deck drew and
+ * refitted every card dozens of times a drag and the thumb lagged behind.
+ */
+const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck }) => {
+  const thumbWidth = useStore((st) => st.thumbWidth)
+  const setThumbWidth = useStore((st) => st.setThumbWidth)
+  const saveThumbWidth = useStore((st) => st.saveThumbWidth)
+  // Where the thumb is while it is held, and null when it is not. The ref is read by
+  // the native change listener, which can run before React has drawn the state.
+  const [held, setHeld] = useState<number | null>(null)
+  const heldRef = useRef<number | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+
+  const unscale = useCallback(() => {
+    const el = deck.current
+    if (!el) return
+    el.style.removeProperty('--deck-k')
+    el.removeAttribute('data-sizing')
+  }, [deck])
+
+  // Heard more than once for one change (the change event, then pointerup or keyup): the first acts.
+  const letGo = useCallback(() => {
+    const to = heldRef.current
+    if (to === null) return
+    heldRef.current = null
+    setHeld(null)
+    // Unscaled in the same task as the size is set: no frame shows the cards scaled twice,
+    // and they are fitted again at their new size, unscaled.
+    unscale()
+    setThumbWidth(to, false)
+    // Saved once, when it is let go: saving at every step wrote settings and
+    // re-sent them to every window dozens of times a drag.
+    saveThumbWidth()
+  }, [saveThumbWidth, setThumbWidth, unscale])
+
+  // The browser's own end of a change: a drag let go, a key pressed, a value set from outside.
+  useEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.addEventListener('change', letGo)
+    return () => el.removeEventListener('change', letGo)
+  }, [letGo])
+
+  return (
+    <input
+      ref={input}
+      type="range"
+      min={180}
+      max={420}
+      value={held ?? thumbWidth}
+      aria-label="Thumbnail size"
+      onChange={(e) => {
+        const to = Number(e.target.value)
+        heldRef.current = to
+        setHeld(to)
+        const el = deck.current
+        if (!el) return
+        el.style.setProperty('--deck-k', String(deckScale(to, thumbWidth)))
+        el.setAttribute('data-sizing', '')
+      }}
+      onPointerUp={letGo}
+      onKeyUp={letGo}
+      onBlur={letGo}
+      style={{ width: 100 }}
+    />
+  )
+}
+
 export const ServiceScreen: React.FC = () => {
   const slideBuilder = useAiEntitlement()
   const aiProvider = useAiProvider()
@@ -136,8 +219,6 @@ export const ServiceScreen: React.FC = () => {
   const view = useStore((st) => st.view)
   const setView = useStore((st) => st.setView)
   const thumbWidth = useStore((st) => st.thumbWidth)
-  const setThumbWidth = useStore((st) => st.setThumbWidth)
-  const saveThumbWidth = useStore((st) => st.saveThumbWidth)
   const slideFilter = useStore((st) => st.slideFilter)
   const setSlideFilter = useStore((st) => st.setSlideFilter)
   const setOverlay = useStore((st) => st.setOverlay)
@@ -172,16 +253,56 @@ export const ServiceScreen: React.FC = () => {
 
   const item = items.find((i) => i.id === activeItemId) ?? null
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
+  /*
+   * What the empty deck offers to open: the first song of the open running
+   * order, past any heading at its top, rather than the library's first item.
+   */
+  const offered = useMemo((): { item: ServiceItem; at: number | null } | null => {
+    if (item) return null
+    const lookup = itemLookup(items)
+    const first = firstItemOf(playlist, lookup)
+    const opening = first ? lookup(first.id) : undefined
+    if (opening && first) return { item: opening, at: first.at }
+    return items[0] ? { item: items[0], at: null } : null
+  }, [item, items, playlist])
+
+  /* ------------------------------------------------------- filtering */
+  const entries: SlideEntry[] = useMemo(() => {
+    if (!item) return []
+    const q = slideFilter.trim().toLowerCase()
+    const all = item.slides.map((slide, index) => ({ slide, index }))
+    if (!q) return all
+    return all.filter(
+      ({ slide }) =>
+        slideText(slide).toLowerCase().includes(q) ||
+        (slide.title ?? '').toLowerCase().includes(q) ||
+        (slide.group ?? '').toLowerCase().includes(q)
+    )
+  }, [item, slideFilter])
+  /** The slides the filter shows, by their place in the deck, in order; null when it hides none. */
+  const shownSlides = useMemo(
+    () => (item && entries.length < item.slides.length ? entries.map((en) => en.index) : null),
+    [entries, item]
+  )
+  // Read by the click handler, which is made once.
+  const shownRef = useRef(shownSlides)
+  shownRef.current = shownSlides
 
   /* ------------------------------------------------------- selection */
   /*
    * The slide the store has selected, from the first paint. Started at the
    * first slide and moved after it, the outline slid across the deck each
    * time the screen was opened.
+   *
+   * Every slide selected, those the filter hides included. `selection` is
+   * what the filter shows of it, and the only part anything acts on.
    */
-  const [selection, setSelection] = useState<number[]>(() => [useStore.getState().selectedSlideIndex])
+  const [allSelected, setSelection] = useState<number[]>(() => [useStore.getState().selectedSlideIndex])
+  const selection = useMemo(() => shownSelection(allSelected, shownSlides), [allSelected, shownSlides])
   const anchor = useRef<number>(useStore.getState().selectedSlideIndex)
   const stageRef = useRef<HTMLDivElement>(null)
+  // The deck's scroller, which the Size slider scales while it is held.
+  const deckRef = useRef<HTMLDivElement>(null)
 
   // Another item opened: its first slide. Not on opening the screen, which keeps the slide selected.
   const openedItem = useRef(activeItemId)
@@ -201,15 +322,12 @@ export const ServiceScreen: React.FC = () => {
   const onSelect = useCallback(
     (index: number, e: React.MouseEvent) => {
       if (e.shiftKey) {
-        const from = Math.min(anchor.current, index)
-        const to = Math.max(anchor.current, index)
-        const range: number[] = []
-        for (let i = from; i <= to; i += 1) range.push(i)
-        setSelection(range)
+        // The slides shown between the two, not those the filter hides.
+        setSelection(shiftRange(shownRef.current, anchor.current, index))
         return
       }
       if (e.metaKey || e.ctrlKey) {
-        setSelection((cur) => (cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index].sort((a, b) => a - b)))
+        setSelection((cur) => toggleSlide(cur, shownRef.current, index))
         anchor.current = index
         return
       }
@@ -219,20 +337,6 @@ export const ServiceScreen: React.FC = () => {
     },
     [selectSlide]
   )
-
-  /* ------------------------------------------------------- filtering */
-  const entries: SlideEntry[] = useMemo(() => {
-    if (!item) return []
-    const q = slideFilter.trim().toLowerCase()
-    const all = item.slides.map((slide, index) => ({ slide, index }))
-    if (!q) return all
-    return all.filter(
-      ({ slide }) =>
-        slideText(slide).toLowerCase().includes(q) ||
-        (slide.title ?? '').toLowerCase().includes(q) ||
-        (slide.group ?? '').toLowerCase().includes(q)
-    )
-  }, [item, slideFilter])
 
   /*
    * Which slide of this item is on the wall.
@@ -249,10 +353,12 @@ export const ServiceScreen: React.FC = () => {
    * the whole deck when what it reads changes.
    */
   const itemId = item?.id ?? null
-  const liveIndex = useStore((st) => liveSlideIndex(st.program, itemId))
+  // Found by id among the item's slides: played through an arrangement, the program's index is the place in the arrangement.
+  const itemSlides = item?.slides
+  const liveIndex = useStore((st) => liveSlideIndex(st.program, itemId, itemSlides))
   // In the program but not on the wall: the output is off, or blacked out.
   const heldIndex = useStore((st) =>
-    liveSlideIndex(st.program, itemId) === null ? programSlideIndex(st.program, itemId) : null
+    liveSlideIndex(st.program, itemId, itemSlides) === null ? programSlideIndex(st.program, itemId, itemSlides) : null
   )
   const heldWhy = useStore((st) => (st.program.blackout ? 'blacked out' : 'the output is off'))
 
@@ -666,19 +772,21 @@ export const ServiceScreen: React.FC = () => {
             label: t.label,
             checked: kind === t.kind,
             onSelect: () => {
-              const changing = targets.filter((x) => x.kind !== t.kind)
-              void Promise.all(changing.map((x) => updateItem(x.id, (it) => ({ ...it, kind: t.kind })))).then(() =>
-                push('success', `${targets.length} items are now ${t.label.toLowerCase()}s.`)
-              )
+              void updateItemsWith(
+                targets.map((x) => x.id),
+                (it) => (it.kind === t.kind ? it : { ...it, kind: t.kind })
+              ).then(() => push('success', `${targets.length} items are now ${t.label.toLowerCase()}s.`))
             }
           }))
         },
         {
           label: 'Theme',
+          // What the store's applyTheme does to one item, done to all of them in one update.
           items: themeRows(shared((t) => t.themeId ?? null), (theme) => {
-            void Promise.all(targets.map((x) => applyTheme(x.id, theme.id))).then(() =>
-              push('success', `Applied “${theme.name}” to ${targets.length} items.`)
-            )
+            void updateItemsWith(
+              targets.map((x) => x.id),
+              (it) => ({ ...it, themeId: theme.id, slides: it.slides.map((sl) => themeItemSlide(sl, theme)) })
+            ).then(() => push('success', `Applied “${theme.name}” to ${targets.length} items.`))
           })
         },
         {
@@ -696,16 +804,15 @@ export const ServiceScreen: React.FC = () => {
             ])
       ]
     },
-    [applyTheme, push, themeRows, updateItem]
+    [push, themeRows]
   )
 
   /**
-   * Imports files, then files what came back where the operator said.
+   * Imports files into the folder the operator said.
    *
-   * The importer writes the items in the main process, which cannot know
-   * which folder this church wanted them in — so everything landed by kind
-   * and the operator went looking. Now the answer is taken first and applied
-   * to whatever the import produced.
+   * Everything used to land by kind and the operator went looking. Now the
+   * answer is taken first and main makes the items there: in that folder,
+   * and as songs when song files were asked for.
    */
   const importDocuments = useCallback(
     async (destination?: Destination, only?: { name: string; extensions: string[] }, kind?: ItemKind): Promise<void> => {
@@ -717,27 +824,20 @@ export const ServiceScreen: React.FC = () => {
           if (picked.canceled || picked.paths.length === 0) return
           paths = picked.paths
         }
-        // The import says what went wrong itself, in a toast of its own.
-        const res = await window.autosermon['doc:import'](paths)
-        if (!res.ok) return
-        // The new items first: updateItem skips one it has not loaded, so filing
-        // before this left every import in its default folder.
-        await refreshLibrary()
         /*
-         * Song files are songs. A lyrics file without section labels is read as
-         * a presentation, and only a song is followed while the service runs.
+         * Main is told where the items go, so it makes them there. Song files
+         * are songs: a lyrics file without section labels is read as a
+         * presentation, and only a song is followed while the service runs.
          */
-        if (kind === 'song') {
-          for (const id of res.created.items) {
-            await updateItem(id, (it) =>
-              it.kind === 'song' ? it : { ...it, kind: 'song', color: it.color === PRESENTATION_COLOR ? SONG_COLOR : it.color }
-            )
-          }
-        }
+        const into: { folderId?: string; kind?: ItemKind } = {}
+        if (destination) into.folderId = destination.folderId
+        if (kind === 'song') into.kind = kind
+        // The import says what went wrong itself, in a toast of its own.
+        const res = await window.autosermon['doc:import'](paths, into)
+        if (!res.ok) return
+        // Only what an import can make is read again, and of the items only the new ones.
+        await refreshLibrary(IMPORTED, res.created.items)
         if (destination) {
-          for (const id of res.created.items) {
-            await updateItem(id, (it) => ({ ...it, folderId: destination.folderId }))
-          }
           if (destination.playlistId) {
             const pl = useStore.getState().playlists.find((p) => p.id === destination.playlistId)
             if (pl) {
@@ -752,7 +852,7 @@ export const ServiceScreen: React.FC = () => {
         push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push, refreshLibrary, savePlaylist, setActiveItem, updateItem]
+    [push, refreshLibrary, savePlaylist, setActiveItem]
   )
 
   /**
@@ -765,7 +865,8 @@ export const ServiceScreen: React.FC = () => {
   const importService = useCallback(async (): Promise<void> => {
     try {
       const res = await window.autosermon['service:import']()
-      await refreshLibrary()
+      // What it made, before the first service is opened: its playlist has to be here to open.
+      if (res.ok) await refreshLibrary(IMPORTED, res.created.items)
       if (!res.ok) {
         const [why] = res.warnings
         if (why && why !== 'Cancelled') push('error', why)
@@ -1181,7 +1282,11 @@ export const ServiceScreen: React.FC = () => {
         <Button disabled={!item} onClick={(e) => openUnder(e, themeItems(item))}>
           Theme <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
-        <Button disabled={!item} onClick={() => item && openEditor(item.id, selection[0] ?? 0)}>
+        {/* The selected slide, else the first the filter shows, else the selected one it hides. */}
+        <Button
+          disabled={!item}
+          onClick={() => item && openEditor(item.id, selection[0] ?? entries[0]?.index ?? allSelected[0] ?? 0)}
+        >
           Edit slide
         </Button>
         <Button
@@ -1227,23 +1332,7 @@ export const ServiceScreen: React.FC = () => {
           ]}
         />
         <span className={s.sizeLabel}>Size</span>
-        <input
-          type="range"
-          min={180}
-          max={420}
-          value={thumbWidth}
-          aria-label="Thumbnail size"
-          /*
-           * The deck follows the thumb as it moves; the size is saved once,
-           * when it is let go. Saving at every step wrote settings and
-           * re-sent them to every window dozens of times a drag.
-           */
-          onChange={(e) => setThumbWidth(Number(e.target.value), false)}
-          onPointerUp={saveThumbWidth}
-          onKeyUp={saveThumbWidth}
-          onBlur={saveThumbWidth}
-          style={{ width: 100 }}
-        />
+        <SizeSlider deck={deckRef} />
         <Button size="md" style={{ marginLeft: 8 }} title="Present from the first slide" onClick={present}>
           ▶ Present
         </Button>
@@ -1283,6 +1372,7 @@ export const ServiceScreen: React.FC = () => {
           onClearFilter={clearFilter}
           onAddContent={addContentAt}
           onDropMedia={dropMedia}
+          deckRef={deckRef}
           />
         ) : (
           <div className={s.stageEmpty}>
@@ -1295,9 +1385,9 @@ export const ServiceScreen: React.FC = () => {
                 <Button variant="primary" size="md" onClick={openAddContent}>
                   + Add content
                 </Button>
-                {items[0] && (
-                  <Button size="md" onClick={() => setActiveItem(items[0].id)}>
-                    Open “{items[0].name}”
+                {offered && (
+                  <Button size="md" onClick={() => setActiveItem(offered.item.id, offered.at)}>
+                    Open “{offered.item.name}”
                   </Button>
                 )}
               </div>

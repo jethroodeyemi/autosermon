@@ -297,6 +297,37 @@ test.describe('deck toolbar', () => {
     await expect.poll(async () => (await invoke<Settings>(h.page, 'settings:get')).ui.thumbWidth).toBe(340)
   })
 
+  test('while the size slider is held the cards follow it scaled, and are drawn at the new size when let go', async () => {
+    const it = await saveItem(item('136 Size Hold', [textSlide('line one of slide A'), textSlide('line one of slide B')]))
+    await open(it)
+    const slider = deck().getByLabel('Thumbnail size')
+    const from = await storeState<number>(h.page, 'thumbWidth')
+    const to = from === 300 ? 240 : 300
+    const width = (): Promise<number> => card(0).evaluate((el) => Math.round(el.getBoundingClientRect().width))
+    const sizing = (): Promise<boolean> =>
+      h.page.locator('[data-tour="slides"]').first().evaluate((el) => el.hasAttribute('data-sizing'))
+    await slider.evaluate((el: HTMLInputElement, v) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, String(v))
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }, to)
+    // Held: the card is already the new width, scaled, but the size is not set or saved yet.
+    await expect.poll(width).toBe(to)
+    expect(await sizing()).toBe(true)
+    expect(await storeState<number>(h.page, 'thumbWidth')).toBe(from)
+    // The picture is drawn as it was and scaled; its own size is still the old one.
+    const drawn = await card(0).evaluate((el) => (el.querySelector('[data-fit-cell] > div > div') as HTMLElement).style.width)
+    expect(parseFloat(drawn)).toBe(from - 2)
+
+    // Let go (the change event a released drag sends): set, saved, and drawn at its size, unscaled.
+    await slider.evaluate((el: HTMLInputElement) => el.dispatchEvent(new Event('change', { bubbles: true })))
+    await expect.poll(() => storeState<number>(h.page, 'thumbWidth')).toBe(to)
+    expect(await sizing()).toBe(false)
+    expect(await width()).toBe(to)
+    await expect.poll(async () => (await invoke<Settings>(h.page, 'settings:get')).ui.thumbWidth).toBe(to)
+    const redrawn = await card(0).evaluate((el) => (el.querySelector('[data-fit-cell] > div > div') as HTMLElement).style.width)
+    expect(parseFloat(redrawn)).toBe(to - 2)
+  })
+
   test('▶ Present sends slide 0 live and turns the screens on', async () => {
     const it = await saveItem(item('136 Present Button', [textSlide('First'), textSlide('Second')]))
     await open(it)
@@ -315,13 +346,18 @@ test.describe('deck toolbar', () => {
 /* ======================================================================== */
 
 test.describe('empty and no-item states', () => {
-  test('"No service item selected" offers Open on the first item', async () => {
+  test('"No service item selected" offers Open on the first item of the open playlist', async () => {
     await goTo(h.page, 'service')
     const before = await storeState<ServiceItem[]>(h.page, 'items')
+    const playlists = await storeState<Playlist[]>(h.page, 'playlists')
+    const openId = await storeState<string | null>(h.page, 'activePlaylistId')
+    // The open running order's first song, past any heading; the library's first item when none is open.
+    const firstId = playlists.find((p) => p.id === openId)?.itemIds.find((id) => before.some((i) => i.id === id))
+    const first = before.find((i) => i.id === firstId) ?? before[0]
     await setActiveItem(null)
     await expect(h.page.getByText('No service item selected')).toBeVisible()
-    await h.page.getByRole('button', { name: new RegExp(`^Open “${before[0].name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}”$`) }).click()
-    await expect.poll(() => storeState<string | null>(h.page, 'activeItemId')).toBe(before[0].id)
+    await h.page.getByRole('button', { name: new RegExp(`^Open “${first.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}”$`) }).click()
+    await expect.poll(() => storeState<string | null>(h.page, 'activeItemId')).toBe(first.id)
   })
 
   test('an empty item offers its own "+ Add content"', async () => {

@@ -154,6 +154,12 @@ export const TILE_DEFAULT = 112
 export const WINDOW_FROM = 150
 /** Rows drawn beyond the visible ones, so a quick scroll does not show blanks. */
 export const OVERSCAN_ROWS = 2
+/**
+ * The rows a long shelf puts into the page move this many at a time. Moved
+ * at every row, a quick scroll changed the page on every frame; in steps, it
+ * changes once every few rows and the frames between only scroll.
+ */
+export const WINDOW_STEP = 4
 
 export const clampTile = (n: number): number =>
   Number.isFinite(n) ? Math.min(TILE_MAX, Math.max(TILE_MIN, Math.round(n))) : TILE_DEFAULT
@@ -244,6 +250,28 @@ export const itemsBetween = (
   return { start: first * layout.cols, end: Math.min(layout.count, (last + 1) * layout.cols) }
 }
 
+/** The first row on screen when the content is scrolled `scrollTop` down. */
+export const rowAt = (layout: BinLayout, scrollTop: number): number =>
+  Math.max(0, Math.floor((scrollTop - BIN_PAD) / layout.pitchY))
+
+/**
+ * Where the rows a long shelf puts into the page start, with `top` the first
+ * row on screen: at least OVERSCAN_ROWS above it, on a WINDOW_STEP boundary,
+ * so it is the same for every row of a step.
+ */
+export const windowRow = (top: number): number =>
+  Math.floor(Math.max(0, top - OVERSCAN_ROWS) / WINDOW_STEP) * WINDOW_STEP
+
+/**
+ * The files a long shelf puts into the page, [from, to), from `first` (a
+ * windowRow) with `rowsOnScreen` showing: the rows on screen anywhere in the
+ * step, and at least OVERSCAN_ROWS either side of them.
+ */
+export const windowItems = (layout: BinLayout, first: number, rowsOnScreen: number): { from: number; to: number } => ({
+  from: Math.min(layout.count, first * layout.cols),
+  to: Math.min(layout.count, (first + WINDOW_STEP + rowsOnScreen + OVERSCAN_ROWS * 2) * layout.cols)
+})
+
 const overlaps = (a: Rect, b: Rect): boolean =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
@@ -324,3 +352,45 @@ export const applyPreviews = (media: MediaAsset[], found: readonly MediaPreview[
   })
   return changed ? next : media
 }
+
+/* ----------------------------------------------------- desktop drops */
+
+/** The part of a drop's DataTransfer this reads, so a test can hand in a plain object. */
+export interface DroppedData {
+  files: ArrayLike<File>
+  items?: ArrayLike<{ kind: string; webkitGetAsEntry?: () => { isDirectory: boolean; name: string } | null }>
+}
+
+/**
+ * What a drop from the desktop carries: the files' paths, and the names of
+ * any folders. The importer passes over a folder without a word, so the
+ * caller says so itself rather than import nothing in silence. Read during
+ * the drop event: the browser empties `items` once it returns.
+ */
+export const droppedFiles = (
+  data: DroppedData,
+  pathFor: (file: File) => string
+): { paths: string[]; folders: string[] } => {
+  const folders = new Set<number>()
+  const names: string[] = []
+  const items = Array.from(data.items ?? []).filter((it) => it.kind === 'file')
+  // Files and file items come in the same order, so an item's place names its file.
+  items.forEach((it, i) => {
+    const entry = it.webkitGetAsEntry?.()
+    if (entry?.isDirectory) {
+      folders.add(i)
+      names.push(entry.name)
+    }
+  })
+  const paths = Array.from(data.files)
+    .filter((_, i) => !folders.has(i))
+    .map(pathFor)
+    .filter(Boolean)
+  return { paths, folders: names }
+}
+
+/** The warning for folders dropped in with, or instead of, files. */
+export const folderDropWarning = (folders: readonly string[]): string =>
+  folders.length === 1
+    ? `${folders[0]} is a folder. Add the files inside it.`
+    : `${folders.length} folders were skipped. Add the files inside them.`

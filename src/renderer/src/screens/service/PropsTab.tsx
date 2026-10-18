@@ -6,7 +6,8 @@
  * congregation can see it, dashed when it is up but the output is off or
  * blacked out.
  */
-import React, { useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { Prop } from '@shared/types'
 import { useStore } from '@/store'
 import { ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -19,9 +20,78 @@ import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
+/** What a tile does, read when it happens: one object for the tab's life, so a memoised tile never draws again for a new function. */
+interface PropHandlers {
+  toggle: (prop: Prop) => void
+  menu: (e: React.MouseEvent, prop: Prop) => void
+}
+
+interface PropTileProps {
+  prop: Prop
+  list: boolean
+  up: boolean
+  /** Up and on the screens. */
+  live: boolean
+  /** Up while the output is off or blacked out. */
+  held: boolean
+  heldWhy: string
+  resolveAsset: (id: string) => string | undefined
+  on: PropHandlers
+}
+
+/**
+ * One prop, a tile in the grid or a row in the list.
+ *
+ * Memoised: the program is replaced at every slide, verse and volume step,
+ * and every prop's picture used to draw again with it. A tile draws again
+ * only when its prop or its marks change.
+ */
+const PropTileView: React.FC<PropTileProps> = ({ prop, list, up, live, held, heldWhy, resolveAsset, on }) => {
+  const thumb = (
+    <span className={r.thumb}>
+      <SlideViewAuto transparency still slide={prop.slide} resolveAsset={resolveAsset} />
+    </span>
+  )
+  return (
+    <button
+      type="button"
+      className={cx(list ? r.row : r.tile, live && r.live, held && r.held)}
+      data-prop-tile={prop.id}
+      data-prop-live={live || undefined}
+      data-prop-held={held || undefined}
+      aria-pressed={up}
+      title={held ? `${prop.name} · hidden while ${heldWhy}` : prop.name}
+      onClick={() => on.toggle(prop)}
+      onContextMenu={(e) => on.menu(e, prop)}
+    >
+      {list ? (
+        <>
+          <span className={r.rowThumb}>{thumb}</span>
+          <span className={r.rowText}>
+            <span className={r.rowName}>{prop.name}</span>
+          </span>
+        </>
+      ) : (
+        <>
+          {thumb}
+          <span className={r.name}>{prop.name}</span>
+        </>
+      )}
+    </button>
+  )
+}
+
+const PropTile = React.memo(PropTileView)
+
 export const PropsTab: React.FC = () => {
   const props = useStore((st) => st.props)
-  const program = useStore((st) => st.program)
+  /*
+   * The program, a field at a time: it is replaced at every slide, and the
+   * tab only cares which props are up and whether the screens show them.
+   */
+  const upIds = useStore(useShallow((st) => (st.program.props ?? []).map((p) => p.id)))
+  const programLive = useStore((st) => st.program.live)
+  const programBlackout = useStore((st) => st.program.blackout)
   const saveProp = useStore((st) => st.saveProp)
   const deleteProp = useStore((st) => st.deleteProp)
   const clearProps = useStore((st) => st.clearProps)
@@ -36,10 +106,10 @@ export const PropsTab: React.FC = () => {
   const [renaming, setRenaming] = useState<Prop | null>(null)
   const [deleting, setDeleting] = useState<Prop | null>(null)
 
-  const up = new Set((program.props ?? []).map((p) => p.id))
+  const up = useMemo(() => new Set(upIds), [upIds])
   // Held rather than live: up, but nobody can see it. The slide grid's rule.
-  const onWall = program.live && !program.blackout
-  const heldWhy = program.blackout ? 'blacked out' : 'the output is off'
+  const onWall = programLive && !programBlackout
+  const heldWhy = programBlackout ? 'blacked out' : 'the output is off'
   const query = filter.trim().toLowerCase()
   const shown = query ? props.filter((p) => p.name.toLowerCase().includes(query)) : props
 
@@ -91,20 +161,36 @@ export const PropsTab: React.FC = () => {
     { label: 'Delete', danger: true, onSelect: () => setDeleting(prop) }
   ]
 
-  const marks = (prop: Prop): { live: boolean; held: boolean; title: string } => {
-    const isUp = up.has(prop.id)
-    return {
-      live: isUp && onWall,
-      held: isUp && !onWall,
-      title: isUp && !onWall ? `${prop.name} · hidden while ${heldWhy}` : prop.name
-    }
+  const handlers = useRef<PropHandlers | null>(null)
+  handlers.current = {
+    toggle: (prop) => void toggle(prop),
+    menu: (e, prop) => openAt(e, menuFor(prop))
   }
-
-  const thumb = (prop: Prop): React.ReactNode => (
-    <span className={r.thumb}>
-      <SlideViewAuto transparency still slide={prop.slide} resolveAsset={resolveAsset} />
-    </span>
+  const on = useMemo<PropHandlers>(
+    () => ({
+      toggle: (prop) => handlers.current?.toggle(prop),
+      menu: (e, prop) => handlers.current?.menu(e, prop)
+    }),
+    []
   )
+
+  const tile = (prop: Prop, list: boolean): React.ReactNode => {
+    const isUp = up.has(prop.id)
+    const held = isUp && !onWall
+    return (
+      <PropTile
+        key={prop.id}
+        prop={prop}
+        list={list}
+        up={isUp}
+        live={isUp && onWall}
+        held={held}
+        heldWhy={held ? heldWhy : ''}
+        resolveAsset={resolveAsset}
+        on={on}
+      />
+    )
+  }
 
   return (
     <>
@@ -155,52 +241,10 @@ export const PropsTab: React.FC = () => {
           <p className={r.empty}>{props.length === 0 ? 'No props yet' : `No props match “${filter.trim()}”`}</p>
         ) : view === 'grid' ? (
           <div className={r.grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
-            {shown.map((prop) => {
-              const m = marks(prop)
-              return (
-                <button
-                  key={prop.id}
-                  type="button"
-                  className={cx(r.tile, m.live && r.live, m.held && r.held)}
-                  data-prop-tile={prop.id}
-                  data-prop-live={m.live || undefined}
-                  data-prop-held={m.held || undefined}
-                  aria-pressed={up.has(prop.id)}
-                  title={m.title}
-                  onClick={() => void toggle(prop)}
-                  onContextMenu={(e) => openAt(e, menuFor(prop))}
-                >
-                  {thumb(prop)}
-                  <span className={r.name}>{prop.name}</span>
-                </button>
-              )
-            })}
+            {shown.map((prop) => tile(prop, false))}
           </div>
         ) : (
-          <div className={r.list}>
-            {shown.map((prop) => {
-              const m = marks(prop)
-              return (
-                <button
-                  key={prop.id}
-                  type="button"
-                  className={cx(r.row, m.live && r.live, m.held && r.held)}
-                  data-prop-tile={prop.id}
-                  data-prop-live={m.live || undefined}
-                  data-prop-held={m.held || undefined}
-                  aria-pressed={up.has(prop.id)}
-                  title={m.title}
-                  onClick={() => void toggle(prop)}
-                  onContextMenu={(e) => openAt(e, menuFor(prop))}
-                >
-                  <span className={r.rowThumb}>{thumb(prop)}</span>
-                  <span className={r.rowText}>
-                    <span className={r.rowName}>{prop.name}</span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+          <div className={r.list}>{shown.map((prop) => tile(prop, true))}</div>
         )}
       </div>
 
