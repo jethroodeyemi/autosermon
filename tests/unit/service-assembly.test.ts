@@ -100,6 +100,17 @@ describe('buildService', () => {
     expect(at(praise.triggerItemId!)).toBeLessThan(at(thanksgiving.triggerItemId!))
   })
 
+  it('names its own playlist on each item that sings, and none on the rest', () => {
+    // A session follows only the playlist it names unless the church turns on Follow songs outside the session.
+    built.schedules.forEach((schedule, index) => {
+      const playlist = built.playlists[index]
+      const singing = schedule.sessions.filter((s) => s.triggerItemId)
+      expect(singing.length, `${schedule.name} has no item that sings`).toBeGreaterThan(0)
+      for (const session of singing) expect(session.playlistId, session.name).toBe(playlist.id)
+      for (const session of schedule.sessions.filter((s) => !s.triggerItemId)) expect(session.playlistId ?? null, session.name).toBeNull()
+    })
+  })
+
   it('gives the second service its own thanksgiving songs', () => {
     const second = built.schedules[1]
     const thanksgiving = second.sessions.find((s) => s.kind === 'thanksgiving')!

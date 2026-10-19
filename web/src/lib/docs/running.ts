@@ -28,8 +28,8 @@ export const RUNNING: DocGroup = {
             'From file… loads a schedule file (.assched), or the schedule in a service file (.assvc).',
             'From image (AI) reads a photo or screenshot of a printed run sheet into the loaded schedule, in place of its items, and names it Imported schedule. Start a new schedule first to keep the one loaded. It needs an AI provider.',
             'From network… loads the schedule another AutoSermon computer on your network has, as a new schedule.',
-            'Build one from a playlist makes a schedule with one timed item per playlist item, named after the playlist with “(songs)” added. Load into timer schedule, on a playlist’s right-click menu, does the same.',
-            'File → Import… with a run sheet (Word, PDF or text) makes a schedule for each service on the sheet. Import the song sheets in the same pick and each service gets its own playlist.'
+            'Build one from a playlist makes a schedule with one timed item per playlist item, named after the playlist with “(songs)” added. Each song’s item names the playlist under Songs. Load into timer schedule, on a playlist’s right-click menu, does the same.',
+            'File → Import… with a run sheet (Word, PDF or text) makes a schedule for each service on the sheet. Import the song sheets in the same pick and each service gets its own playlist, named under Songs on the items that sing from it.'
           ],
           note: 'From network… needs the other computer’s local server running, with this computer’s IP address under Settings → Network → Network sync → Peers there. If it is missing, the message names the address to add.'
         },
@@ -45,11 +45,12 @@ export const RUNNING: DocGroup = {
             'Press Add session, or Ctrl+Enter (⌘Enter on a Mac).'
           ],
           list: [
+            'While Auto runs, a session follows only what it names under Songs and Presentation; one with no playlist puts no song up. To have it use the songs of the rest of the service, turn on Follow songs outside the session in Settings → Bible & AI → General.',
             'Auto live, in the same dialog, sets what may go on screen by itself during this item: Use the setting (Settings → Bible & AI), Nothing, or your pick of Songs, Verses, Points, Applications, Quotes and Summaries. Nothing includes songs: the song slides are yours to put up. A row with its own choice shows a tag: Nothing auto, or Auto and the number chosen.',
             'Each row has Start, Edit and ×. Right-click a row for Start, Edit, Duplicate, Move up, Move down and Delete.',
             'Drag rows to reorder them, or select one and press Alt+↑ or Alt+↓ (⌥↑ or ⌥↓ on Mac). Enter starts the selected row.',
             'Click the minister cell to type a name in place.',
-            'Trigger sends a chosen slide live when the item starts: pick the Service item and the Slide, each with a search box. It is offered only for items with no Songs playlist. Once fired, the ◈ trigger tag dims; Reset triggers arms them all again.'
+            'Trigger sends a chosen slide live when the item starts: pick the Service item and the Slide, each with a search box. It is offered only for items with no Songs playlist; an item imported or built from a playlist keeps the trigger it came with until you choose another playlist. Once fired, the ◈ trigger tag dims; Reset triggers arms them all again.'
           ]
         },
         {
@@ -102,7 +103,7 @@ export const RUNNING: DocGroup = {
             'Auto live can be turned off while Auto runs: in the Detected panel, in the Auto menu, or with A. Nothing then goes up or comes down by itself, and the Auto button turns amber.',
             'Stop running the service, in the Auto menu, hands everything back.'
           ],
-          note: 'If starting shows “No songs found in this order of service”, the schedule’s playlist holds no song items. Name a playlist under Songs on the singing items.'
+          note: 'If starting shows “No songs to follow”, no session names a playlist with song items in it. Name a playlist under Songs on the singing items.'
         },
         {
           h: 'Taking over',
@@ -460,7 +461,7 @@ export const RUNNING: DocGroup = {
             'Songs are only followed while Auto is running. Check the header.',
             'An amber Auto button means Auto live is off. Turn it on in the Auto menu.',
             'The item’s type must be Songs. Check the tag on its Timer row and change the Type if it is wrong.',
-            'The song must be in the playlist named under the item’s Songs. With none named, it must be in the first playlist, in library order, that another item of the service names under Songs, or, if no item names one, the playlist holding an item a Trigger puts up. To be sure, name the playlist on this item too.',
+            'The song must be in the playlist named under the item’s Songs. With none named, nothing is followed there unless Follow songs outside the session is on, in Settings → Bible & AI → General. Then it must be in the first playlist, in library order, that another item of the service names under Songs, or, if no item names one, the playlist holding an item a Trigger puts up. To be sure, name the playlist on this item.',
             'The song must be a song item with its lyrics on slides.',
             'If the Auto menu shows Held on, choose Resume order of service to go back to the printed times.'
           ]

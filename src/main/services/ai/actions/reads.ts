@@ -75,7 +75,7 @@ export const MAIN_SCOPES: Record<string, string> = {
   timer: 'The timer and the schedule loaded in it.',
   schedules: 'Schedules (orders of service).',
   schedule: 'One schedule (id) with its sessions.',
-  director: 'Whether the app is running the service, and where it is.',
+  director: 'Whether the app is running the service, where it is, and the songs and presentation each item follows.',
   translations: 'Installed Bible translations, the one in use and the starred ones.',
   catalog: 'Translations that can be installed or bought.',
   verses: 'The words of a passage (ref, translation).',
@@ -448,7 +448,34 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       // Where it is, and the items it runs through: go_to_segment takes an index into these, or a name.
       const state = await ctx.invoke('director:state')
       const running = state.scheduleId ? (await R.schedules(env)).find((s) => s.id === state.scheduleId) : null
-      return { ...state, ...(running ? { items: running.sessions.map((x, index) => ({ index, name: x.name, kind: x.kind ?? 'other' })) } : {}) }
+      /*
+       * And what each item follows, which answers "why did no song go up in
+       * the sermon": the playlist and presentation it names, or with Follow
+       * songs outside the session on, the service's list for one naming none.
+       */
+      const outside = ctx.settings().bible.general.followOutsideSession === true
+      const lists = running ? new Map((await R.playlists(env)).map((l) => [l.id, l.name])) : new Map<string, string>()
+      const songsOf = (playlistId: string | null | undefined): { playlist: string; own: boolean } | null =>
+        playlistId
+          ? { playlist: lists.get(playlistId) ?? playlistId, own: true }
+          : outside && state.playlistId
+            ? { playlist: lists.get(state.playlistId) ?? state.playlistId, own: false }
+            : null
+      return {
+        ...state,
+        followSongsOutsideSession: outside,
+        ...(running
+          ? {
+              items: running.sessions.map((x, index) => ({
+                index,
+                name: x.name,
+                kind: x.kind ?? 'other',
+                songs: songsOf(x.playlistId),
+                presentation: x.presentationId ? (lib?.getItem(x.presentationId)?.name ?? x.presentationId) : null
+              }))
+            }
+          : {})
+      }
     }
     case 'translations': {
       const b = ctx.settings().bible

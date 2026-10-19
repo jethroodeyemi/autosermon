@@ -1589,7 +1589,7 @@ export interface DirectorState {
   /** The song being followed, when one is. */
   songId: Id | null
   slideIndex: number | null
-  /** Songs on the playlist it can recognise. */
+  /** Songs it can recognise, across every list the service's items follow. */
   songCount: number
   /**
    * What the item now running allows on the screens by itself, or null to
@@ -2448,6 +2448,18 @@ export interface Settings {
        * is the single most disruptive thing an automatic system can do.
        */
       autoLiveKinds: AutoLiveKind[]
+      /**
+       * Whether a session with no playlist of its own follows songs from
+       * outside it while Auto runs the service: the service's playlist, and
+       * in a session that does not sing, the next session's list as well.
+       *
+       * Off by default, and for a settings file that has never said (18 Oct).
+       * A session then follows only what it names — its playlist and its
+       * presentation — and one that names neither puts no song up. Verses
+       * and notes are not songs and go up as they did. On is how every
+       * service ran before.
+       */
+      followOutsideSession: boolean
     }
   }
   display: {
@@ -2598,6 +2610,10 @@ export interface Settings {
      * Null means "no theme", which is what a fresh item used to always get.
      */
     defaultThemeId: Id | null
+    /** The reflow editor's Text size: its words' size in the list, in pixels. */
+    reflowTextSize: number
+    /** The reflow editor's Size: its thumbnails' width, in pixels. */
+    reflowThumbWidth: number
   }
 }
 

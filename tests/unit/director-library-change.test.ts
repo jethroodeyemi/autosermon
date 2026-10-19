@@ -71,7 +71,8 @@ const rig = () => {
         id: 'sched',
         name: 'Sunday',
         sessions: [
-          { id: 's1', name: 'Praise & Worship', kind: 'praise', duration: 1800, triggered: false },
+          // Named, as a session must name what it sings from (Follow songs outside the session is off).
+          { id: 's1', name: 'Praise & Worship', kind: 'praise', duration: 1800, triggered: false, playlistId: 'list' },
           { id: 's2', name: 'Sermon', kind: 'word', duration: 1800, triggered: false, presentationId: 'p' }
         ],
         createdAt: 0,

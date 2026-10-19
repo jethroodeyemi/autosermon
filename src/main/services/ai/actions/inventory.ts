@@ -221,6 +221,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   closeOverlays: by('close_windows'),
   openEditor: by('open_editor'),
   openThemeEditor: by('open_theme_editor'),
+  openReflowEditor: by('open_reflow_editor'),
   sendAssistant: no('The assistant itself.'),
   answerAssistant: no('The assistant itself.'),
   stopAssistant: no('The assistant itself.'),

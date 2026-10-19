@@ -15,7 +15,7 @@
  *
  * Pure, so the rules are tested without React (tests/unit/editor-drafts.test.ts).
  */
-import type { Slide } from '@shared/types'
+import type { Id, Slide } from '@shared/types'
 
 /** Everything the editor may change before Save. */
 export interface EditorDoc {
@@ -27,6 +27,8 @@ export interface EditorDoc {
   ccli: string
   /** A message theme: the text box its messages' words go in. */
   messageTextLayerId?: string | null
+  /** The reflow editor: the song's order, kept up as its slides are split and joined (overlays/reflow/reflow.ts). */
+  arrangement?: Id[] | null
 }
 
 export const HISTORY_LIMIT = 50

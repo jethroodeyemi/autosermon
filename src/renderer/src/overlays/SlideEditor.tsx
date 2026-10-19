@@ -74,6 +74,7 @@ import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import { discardAndLeave } from './editor/leave'
+import { titleBarKey } from './editor/titleBarKey'
 import { aligned, restacked, type Restack } from './editor/layer-order'
 import { receiveEditorMedia, type EditorMediaPick, type PickOutcome } from './editor/media-pick'
 import { copiedLayerId, newSlideTheme, themeById, themeNewSlides } from '@/lib/theme'
@@ -499,9 +500,6 @@ const cloneLayer = (l: Layer): Layer =>
     ...(l.kind === 'text' ? { linkedKey: null } : {})
   }) as Layer
 
-/** The keys an open menu in the title bar reads (components/TitleBar.tsx). */
-const TITLE_MENU_KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '])
-
 /**
  * A button, link or the like that Enter presses. Only when the keyboard
  * brought focus there (a Tab since the last click): a click leaves focus on a
@@ -512,18 +510,6 @@ const pressesControl = (el: HTMLElement | null, byKeyboard: boolean): boolean =>
   byKeyboard &&
   !!el &&
   el.matches('button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="switch"], [role="option"]')
-
-/**
- * A key the title bar's menus read, when it has any: Alt and a letter opens a
- * menu, and an open one takes the arrows, Enter, Space and Escape. The bar
- * listens again each time a menu opens or closes, which puts it after the
- * editor, so the editor steps aside rather than acting first and swallowing it.
- */
-const titleBarKey = (e: KeyboardEvent): boolean => {
-  if (!document.querySelector('[role="menubar"]')) return false
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.length === 1) return true
-  return TITLE_MENU_KEYS.has(e.key) && !!document.querySelector('[role="menubar"] [aria-expanded="true"]')
-}
 
 /** A text box's paragraphs: what is between blank lines. */
 const paragraphs = (text: string): string[] => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)

@@ -5,9 +5,9 @@
  * quarter of a second; the order has to be the one the library shows.
  */
 import { describe, expect, it } from 'vitest'
-import type { Folder, ServiceItem } from '../../src/shared/types'
+import type { Folder, ServiceItem, Session } from '../../src/shared/types'
 import { byName, folderTree } from '../../src/renderer/src/lib/folders'
-import { itemOptions } from '../../src/renderer/src/screens/timer/SessionDialog'
+import { itemOptions, triggerShown } from '../../src/renderer/src/screens/timer/SessionDialog'
 
 const folder = (id: string, name: string, parentId: string | null = null): Folder => ({ id, name, parentId }) as Folder
 const item = (id: string, name: string, folderId: string | null = null, kind = 'song'): ServiceItem =>
@@ -47,5 +47,28 @@ describe('the session dialog’s item picker', () => {
   it('says what kind each item is when asked', () => {
     const options = itemOptions([item('p', 'Sermon', 'f1', 'presentation')], folders, (i) => i.kind)
     expect(options).toEqual([{ value: 'p', label: 'Sermon', group: 'Hymns', sub: 'presentation' }])
+  })
+})
+
+describe('the session dialog’s Trigger fields beside a Songs list', () => {
+  const session = (over: Partial<Session>): Session =>
+    ({ id: 's', name: 'Praise', duration: 600, triggered: false, ...over }) as Session
+
+  it('shows them with no list, and hides them once a list is chosen on a new session', () => {
+    expect(triggerShown('', null)).toBe(true)
+    expect(triggerShown('worship', null)).toBe(false)
+  })
+
+  it('keeps the trigger of a session that came with its list, while that list stays', () => {
+    // As the importer and Build one from a playlist make them: editing the start time keeps both.
+    const imported = session({ playlistId: 'worship', triggerItemId: 'song-1', triggerSlideIndex: 0 })
+    expect(triggerShown('worship', imported)).toBe(true)
+    expect(triggerShown('', imported)).toBe(true)
+    // Another list chosen here: the follower finds the slide, so the trigger goes.
+    expect(triggerShown('thanks', imported)).toBe(false)
+  })
+
+  it('hides them on a session with a list and no trigger', () => {
+    expect(triggerShown('worship', session({ playlistId: 'worship', triggerItemId: null }))).toBe(false)
   })
 })

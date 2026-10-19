@@ -984,6 +984,22 @@ export const systemActions: ActionSpec[] = [
     }
   },
   {
+    name: 'open_reflow_editor',
+    domain: 'ui',
+    summary: 'Open the reflow editor on an item: every slide’s words in one list, to retype, split and join (at a slide).',
+    risk: 'read',
+    runs: 'renderer',
+    store: ['openReflowEditor'],
+    notes:
+      'Already open on the item: goes to the slide, keeping unsaved edits. Read scope item gives the same words, slide by slide; update_slide, duplicate_slide and delete_slides change them without the editor.',
+    args: object({ itemId: id('Item'), slide: opt(int('0-based slide.', { minimum: 0 })) }),
+    async prepare(a, env) {
+      const item = await R.item(env, a.itemId)
+      // No slide: the open item's selected one, or where an editor already open on it is.
+      return a.slide === undefined ? { itemId: item.id } : { itemId: item.id, slide: R.slideIndex(item, a.slide) }
+    }
+  },
+  {
     name: 'open_prop_editor',
     domain: 'ui',
     summary: 'Open the editor on a prop.',

@@ -111,6 +111,7 @@ const readUi = (): Record<string, unknown> => {
     open: {
       ...(st.editorOpen ? { editor: st.editorThemeId ? { themeId: st.editorThemeId } : { itemId: st.editorItemId } } : {}),
       ...(st.overlayEditor ? { overlayEditor: st.overlayEditor } : {}),
+      ...(st.reflow ? { reflowEditor: { itemId: st.reflow.itemId } } : {}),
       ...(st.stageEditor ? { stageEditor: st.stageEditor } : {}),
       ...(st.layoutOpen ? { layoutEditor: { outputId: st.layoutOutputId } } : {}),
       ...(st.mediaModal ? { mediaWindow: st.mediaModal } : {})
@@ -314,10 +315,29 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_editor': {
         const id = str(a.itemId)
         if (!st.items.some((i) => i.id === id)) return fail('That item is not in the library.')
+        // One editor on the words at a time: the reflow editor's edits are the operator's to save or let go.
+        if (st.reflow && st.unsavedWork.includes('reflow-editor')) return fail('The reflow editor has unsaved changes. Save or close it first.')
+        if (st.reflow) st.setOverlay({ reflow: null })
         st.setScreen('service')
         st.setActiveItem(id)
         st.openEditor(id, typeof a.slide === 'number' ? a.slide : 0)
         return done('Opened the slide editor')
+      }
+      case 'open_reflow_editor': {
+        const id = str(a.itemId)
+        const item = st.items.find((i) => i.id === id)
+        if (!item) return fail('That item is not in the library.')
+        const slide = typeof a.slide === 'number' ? a.slide : undefined
+        const already = st.reflow?.itemId === id
+        // Another item's words in place of the operator's unsaved ones would drop them without asking.
+        if (st.reflow && !already && st.unsavedWork.includes('reflow-editor')) return fail('The reflow editor has unsaved changes. Save or close it first.')
+        if (st.editorOpen && st.unsavedWork.includes('slide-editor')) return fail('The slide editor has unsaved changes. Save or close it first.')
+        if (st.editorOpen) st.setOverlay({ editorOpen: false, editorThemeId: null })
+        st.setScreen('service')
+        // Open on this item already: its draft stays, and only a slide asked for moves it.
+        if (already && slide === undefined) return done(`The reflow editor is already open on ${item.name}`)
+        st.openReflowEditor(id, slide)
+        return done(already ? `Moved to slide ${(slide ?? 0) + 1} in the reflow editor` : 'Opened the reflow editor')
       }
       case 'open_prop_editor':
         st.openOverlayEditor('prop', str(a.propId))
@@ -355,6 +375,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
           (k) =>
             (k === 'slide-editor' && st.editorOpen) ||
             (k === 'overlay-editor' && !!st.overlayEditor) ||
+            (k === 'reflow-editor' && !!st.reflow) ||
             (k === 'layout-editor' && st.layoutOpen) ||
             (k === 'stage-editor' && !!st.stageEditor)
         ).length

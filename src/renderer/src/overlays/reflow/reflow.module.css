@@ -1,0 +1,266 @@
+/*
+ * The reflow editor: the words on the left, the slides they make on the right
+ * (ReflowEditor.tsx). The header, footers and buttons are the slide editor's
+ * own (editor/editor.module.css), so the two editors look like one app.
+ */
+
+.closeBtn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+.closeBtn:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.doneBtn {
+  border-radius: var(--r);
+}
+
+.panes {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.pane {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sunken);
+}
+.thumbPane {
+  border-left: 1px solid var(--border);
+}
+
+.slider {
+  width: 110px;
+}
+
+/* -------------------------------------------------------------- words */
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 12px 12px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.row {
+  flex: none;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+/* The group's colour down the side, its name on the first slide of the run (ProPresenter's Group strip). */
+.gutter {
+  position: relative;
+  background: transparent;
+}
+.gutterName {
+  position: absolute;
+  inset: 6px 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  color: rgba(0, 0, 0, 0.75);
+}
+
+.body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.head {
+  position: relative;
+  height: 26px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  background: var(--hover);
+}
+.num {
+  position: absolute;
+  left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  pointer-events: none;
+}
+.groupBtn {
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 28px 0 36px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.groupBtn:hover {
+  background: var(--selected);
+}
+.groupName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.groupNone {
+  color: var(--fg-subtle);
+  font-weight: 400;
+}
+.caret {
+  position: absolute;
+  right: 10px;
+  font-size: 10px;
+  color: var(--fg-subtle);
+}
+
+/*
+ * A slide's words: a text field near the view, the same words drawn in a
+ * block further off (ReflowList.tsx). Everything that sets where a line
+ * wraps or how tall the box is is the same for both.
+ */
+.field {
+  display: block;
+  width: 100%;
+  min-height: calc(1.4em + 17px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  /* Set by the Text size slider, on the pane (ReflowEditor.tsx). */
+  font-size: var(--reflow-text, 16px);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+textarea.field {
+  field-sizing: content;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+}
+textarea.field:focus {
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+}
+textarea.field::placeholder,
+.stillEmpty {
+  color: var(--fg-ghost);
+}
+.still {
+  cursor: text;
+}
+
+/* ------------------------------------------------------------ slides */
+
+.thumbs {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px;
+}
+
+.tile {
+  /* Set by the Size slider, on the pane (ReflowEditor.tsx). */
+  width: var(--reflow-thumb, 200px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tileFrame {
+  display: block;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--bg);
+  line-height: 0;
+}
+.tile:hover .tileFrame {
+  border-color: var(--border-hover);
+}
+.tileOn .tileFrame,
+.tileOn:hover .tileFrame {
+  border-color: var(--inverted);
+  box-shadow: 0 0 0 1px var(--inverted);
+}
+.tileMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 6px;
+  border-left: 3px solid transparent;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.tileNum {
+  font-family: var(--font-mono);
+  color: var(--fg-subtle);
+  flex: none;
+}
+
+.empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}

@@ -997,6 +997,8 @@ export interface AppState {
   updateOpen: boolean
   /** The editor, open on a prop or a message theme rather than an item. */
   overlayEditor: { kind: 'prop' | 'messageTheme'; id: Id } | null
+  /** The reflow editor, open on an item at a slide: every slide's words in one list (overlays/reflow). */
+  reflow: { itemId: Id; slide: number } | null
   /** The stage layout editor, open on a layout (null: the first). */
   stageEditor: { layoutId: Id | null; outputId?: Id | null } | null
   /** The editors holding edits not yet saved (hooks/useUnsavedWork.ts): Escape elsewhere leaves them open, and closing the window asks. */
@@ -1220,11 +1222,13 @@ export interface AppActions {
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'layoutThemeId' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
-    | 'addSlideTo' | 'updateOpen' | 'unsavedWork'>>) => void
-  /** Closes every overlay; `keepUnsaved` leaves the slide editor or theme editor open while it holds edits not yet saved. */
+    | 'addSlideTo' | 'updateOpen' | 'unsavedWork' | 'reflow'>>) => void
+  /** Closes every overlay; `keepUnsaved` leaves the slide, theme or reflow editor open while it holds edits not yet saved. */
   closeOverlays: (keepUnsaved?: boolean) => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
+  /** Opens the reflow editor on an item (the open one by default), at a slide. */
+  openReflowEditor: (itemId?: Id, slideIndex?: number) => void
 
   /* assistant */
   sendAssistant: (prompt: string) => Promise<void>
@@ -1527,6 +1531,7 @@ export const useStore = create<Store>()(
     editorOpen: false,
     editorItemId: null,
     editorThemeId: null,
+    reflow: null,
     layoutOpen: false,
     layoutOutputId: null,
     layoutThemeId: null,
@@ -2888,7 +2893,11 @@ export const useStore = create<Store>()(
          */
         ...(keepUnsaved === true && st.editorOpen && st.unsavedWork.includes('slide-editor')
           ? {}
-          : { editorOpen: false, editorThemeId: null })
+          : { editorOpen: false, editorThemeId: null }),
+        // The reflow editor the same way: its own question ("Discard changes?") lets its edits go.
+        ...(keepUnsaved === true && st.reflow !== null && st.unsavedWork.includes('reflow-editor')
+          ? {}
+          : { reflow: null })
       })),
 
     openEditor: (itemId, slideIndex) =>
@@ -2900,6 +2909,14 @@ export const useStore = create<Store>()(
       })),
 
     openThemeEditor: (themeId) => set({ editorOpen: true, editorThemeId: themeId, editorItemId: null }),
+
+    openReflowEditor: (itemId, slideIndex) =>
+      set((st) => {
+        const id = itemId ?? st.activeItemId
+        // The open item's selected slide when none is named; another item's first.
+        const slide = slideIndex ?? (id === st.activeItemId ? st.selectedSlideIndex : 0)
+        return id ? { reflow: { itemId: id, slide } } : {}
+      }),
 
     /* ---------------------------------------------------- assistant */
 

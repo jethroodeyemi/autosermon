@@ -433,6 +433,14 @@ const GeneralTab: React.FC = () => {
             })}
           </span>
         </Row>
+        {/*
+          What a session reaches for when it names no playlist.
+
+          Off, a session follows its own playlist and presentation and nothing
+          else, so a part of the service that names nothing puts no song up.
+          Verses and notes are not songs: they go up as Auto live sends says.
+        */}
+        {toggle('followOutsideSession', 'Follow songs outside the session', "Sessions with no playlist use the service's songs")}
         {toggle('followNewDetections', 'Follow new detections')}
         {toggle('addDetectedToHistory', 'Add detections to the search history when found')}
         {toggle('addDetectedToChatOnGoLive', 'Add detections to the search history when sent live')}

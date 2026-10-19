@@ -77,6 +77,7 @@ export const BIBLE: DocGroup = {
           p: 'Settings → Bible & AI → General:',
           list: [
             'Auto live sends: what Auto live may put on screen. Songs and Verses are on by default; Points, Applications, Quotes and Summaries are off until you turn them on. Turn off Songs to put song slides up by hand.',
+            'Follow songs outside the session: while Auto runs, a session with no playlist of its own uses the songs of the rest of the service. Off by default: a session follows only the playlist and presentation it names in Timer, and one that names neither puts no song up. Verses and notes go up either way.',
             'Follow new detections: scrolls the Detected panel to each new find. Off by default.',
             'Add detections to the search history when found, or when sent live.',
             'Follow live verse in Bible tab: the chapter browser moves to whatever verse is live.',

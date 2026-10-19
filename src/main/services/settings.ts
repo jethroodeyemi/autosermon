@@ -13,7 +13,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
-import { defaultSettings } from '../../shared/defaults'
+import { REFLOW_SIZES, defaultSettings } from '../../shared/defaults'
 import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
 import { coerceInputs } from '../../shared/inputs'
@@ -514,7 +514,10 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['midi', 'note'], lo: 0, hi: 127 },
   { path: ['midi', 'velocity'], lo: 0, hi: 127 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
-  { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 }
+  { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 },
+  // The reflow editor's sliders' own ends.
+  { path: ['ui', 'reflowTextSize'], lo: REFLOW_SIZES.textSize.min, hi: REFLOW_SIZES.textSize.max },
+  { path: ['ui', 'reflowThumbWidth'], lo: REFLOW_SIZES.thumbWidth.min, hi: REFLOW_SIZES.thumbWidth.max }
 ]
 
 /** String fields that may only hold one of a fixed set. */

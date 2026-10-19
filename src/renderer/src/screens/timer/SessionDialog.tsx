@@ -161,6 +161,19 @@ export const playlistOptions = (playlists: readonly Playlist[], folders: readonl
   })
 }
 
+/**
+ * Whether the Trigger fields are shown, and what they hold saved, for the Songs
+ * list `playlistId` ('' for None).
+ *
+ * They go once a list is chosen here, and their trigger with them. A session
+ * that came with both keeps its trigger while its list is the one it came
+ * with: the importer and Build one from a playlist give a singing item its
+ * playlist and the song the Timer starts it on, and editing its start time
+ * used to throw that song away without a word.
+ */
+export const triggerShown = (playlistId: string, session: Session | null): boolean =>
+  !playlistId || (playlistId === (session?.playlistId ?? '') && Boolean(session?.triggerItemId))
+
 const KIND_LABELS: Record<string, string> = { song: 'Song', presentation: 'Presentation', scripture: 'Scripture', media: 'Media', assets: 'Assets' }
 
 /**
@@ -193,6 +206,8 @@ const SessionForm: React.FC<SessionDialogProps> = ({
   const patch = (p: Partial<Draft>): void => setDraft((d) => ({ ...d, ...p }))
 
   const folders = useStore((st) => st.folders)
+  // Settings → Bible & AI → General: whether None here still sings from the rest of the service.
+  const outside = useStore((st) => st.settings?.bible.general.followOutsideSession === true)
   const playlistFolders = useStore((st) => st.playlistFolders)
   const presentations = useMemo(() => items.filter((i) => i.kind === 'presentation'), [items])
   const songLists = useMemo(() => playlistOptions(playlists, playlistFolders, items), [playlists, playlistFolders, items])
@@ -215,11 +230,13 @@ const SessionForm: React.FC<SessionDialogProps> = ({
     touched && (!Number(draft.durationMin) || Number(draft.durationMin) < 1) ? 'At least one minute.' : null
   const valid = !!draft.name.trim() && Number(draft.durationMin) >= 1
 
+  const withTrigger = triggerShown(draft.playlistId, session)
+
   const submit = (): void => {
     setTouched(true)
     if (!valid) return
-    // The Trigger fields are hidden once a song list is chosen, so what they held is not saved.
-    const trigger = draft.playlistId ? null : triggerItem
+    // Hidden Trigger fields are not saved: a trigger nobody can see would still go live.
+    const trigger = withTrigger ? triggerItem : null
     const next: Session = {
       id: session?.id ?? makeId(),
       name: draft.name.trim(),
@@ -431,9 +448,17 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               options={songLists}
               onChange={(playlistId) => patch({ playlistId })}
             />
-            {/* With None the director sings from the list another session names (servicePlaylist). */}
+            {/*
+              With None the director sings from the list another session names
+              (servicePlaylist) only when the church follows songs outside the
+              session; otherwise this session follows none.
+            */}
             <span className={css.formHint}>
-              {draft.playlistId ? 'Only songs in this list are followed' : 'Follows the playlist the rest of the service uses'}
+              {draft.playlistId
+                ? 'Only songs in this list are followed'
+                : outside
+                  ? 'Follows the playlist the rest of the service uses'
+                  : 'No songs are followed'}
             </span>
           </label>
 
@@ -463,15 +488,17 @@ const SessionForm: React.FC<SessionDialogProps> = ({
             Once a session names a playlist there is nothing for it to do: the
             follower finds the song and the slide from what it hears, and moves
             between them as the choir does. A fixed slide sent at the start
-            would only be the first thing it then replaces.
+            would only be the first thing it then replaces. One the session
+            already had beside its list stays shown (`triggerShown`): it is what
+            the Timer starts the session on when Auto is not running.
           */}
-          {!draft.playlistId && (
+          {withTrigger && (
             <div className={css.formField}>
               <span className={css.formLabel}>Trigger</span>
               <span className={css.formHint}>Sends a slide live when this session starts</span>
             </div>
           )}
-          {draft.playlistId ? null : items.length === 0 ? (
+          {!withTrigger ? null : items.length === 0 ? (
             <span className={css.formHint}>No service items yet. Add one on the Presentation screen</span>
           ) : (
             <div className={css.formRow}>

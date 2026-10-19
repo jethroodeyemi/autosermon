@@ -971,6 +971,12 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
   openSettings: { key: 'Mod+,', enabled: true }
 }
 
+/** The reflow editor's two sizes (Settings ui.reflowTextSize and ui.reflowThumbWidth): their sliders' ends, and where they start. */
+export const REFLOW_SIZES = {
+  textSize: { min: 12, max: 36, default: 16 },
+  thumbWidth: { min: 120, max: 420, default: 200 }
+} as const
+
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   version: 5,
   account: {
@@ -1085,7 +1091,12 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        * until a church turns them on: what the app writes by itself goes up
        * only when it has been asked to (7 Oct).
        */
-      autoLiveKinds: ['song', 'verse']
+      autoLiveKinds: ['song', 'verse'],
+      /*
+       * A session follows what it names and nothing else (18 Oct). A settings
+       * file from before this has no value, and reads as off too.
+       */
+      followOutsideSession: false
     }
   },
   display: {
@@ -1180,6 +1191,15 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     assistantEnabled: true
   },
   panels: {},
-  ui: { theme: 'dark', thumbWidth: 200, view: 'grid', onboardingDone: false, tourDone: false, defaultThemeId: null },
+  ui: {
+    theme: 'dark',
+    thumbWidth: 200,
+    view: 'grid',
+    onboardingDone: false,
+    tourDone: false,
+    defaultThemeId: null,
+    reflowTextSize: REFLOW_SIZES.textSize.default,
+    reflowThumbWidth: REFLOW_SIZES.thumbWidth.default
+  },
   ...over
 })

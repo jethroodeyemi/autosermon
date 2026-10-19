@@ -717,7 +717,7 @@ export const timerActions: ActionSpec[] = [
     ipc: ['director:use', 'transcribe:start', 'director:start', 'timer:setSchedule'],
     store: ['setAutoLive'],
     notes: 'It runs the order of service loaded in the Timer, as the header’s Run service does; a scheduleId given is loaded there first.',
-    args: object({ scheduleId: opt(id('Order of service (default: the one in the Timer)')), playlistId: opt(id('Playlist of its songs (default: its own, or the one chosen)')) }),
+    args: object({ scheduleId: opt(id('Order of service (default: the one in the Timer)')), playlistId: opt(id('Playlist for its items that name none (default: its own, or the one chosen); used only with setting bible.general.followOutsideSession on — otherwise name a playlist on each session with update_session')) }),
     async run(a, env) {
       const chosen = await env.ctx.invoke('director:state')
       const named = a.scheduleId ? await serviceInTimer(env, a.scheduleId) : null
@@ -755,7 +755,7 @@ export const timerActions: ActionSpec[] = [
     risk: 'change',
     runs: 'main',
     ipc: ['director:use', 'timer:setSchedule'],
-    args: object({ scheduleId: opt(nullable(id('Schedule'))), playlistId: opt(nullable(id('Playlist'))) }),
+    args: object({ scheduleId: opt(nullable(id('Schedule'))), playlistId: opt(nullable(id('Playlist for items that name none; used only with setting bible.general.followOutsideSession on'))) }),
     /*
      * The order of service to run is the one loaded in the Timer: the header
      * reads it from there and re-reads it whenever it changes, and so does

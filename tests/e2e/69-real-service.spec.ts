@@ -222,7 +222,9 @@ test('plays a whole recorded service into the app and writes down what it did', 
             ? firstOf('Thanksgiving')
             : null,
       triggerSlideIndex: 0,
-      triggered: false
+      triggered: false,
+      // Its singing items name the playlist, as an imported service's do: a session follows only what it names.
+      ...(segmentKind(name) === 'praise' || segmentKind(name) === 'thanksgiving' ? { playlistId } : {})
     }))
     schedule = {
       id: makeId(),

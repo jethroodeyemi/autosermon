@@ -1318,6 +1318,7 @@ test.describe('the shortcut sheet', () => {
       ['Quick edit', [caps('Enter')]],
       ['Go live', [caps('Shift+Enter')]],
       ['Edit slide', [['F2'], ['E']]],
+      ['Reflow', [caps('Mod+R')]],
       ['Delete', mac ? [['Del'], ['⌘⌫']] : [['Del']]],
       ['Select all', [caps('Mod+A')]],
       ['Cut, copy, paste', [caps('Mod+X'), caps('Mod+C'), caps('Mod+V')]],

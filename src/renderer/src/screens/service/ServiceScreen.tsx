@@ -223,6 +223,7 @@ export const ServiceScreen: React.FC = () => {
   const setSlideFilter = useStore((st) => st.setSlideFilter)
   const setOverlay = useStore((st) => st.setOverlay)
   const openEditor = useStore((st) => st.openEditor)
+  const openReflowEditor = useStore((st) => st.openReflowEditor)
   const setScreen = useStore((st) => st.setScreen)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const setActiveItem = useStore((st) => st.setActiveItem)
@@ -716,6 +717,8 @@ export const ServiceScreen: React.FC = () => {
       // One item as a .asitem file. File → Export… exports the open playlist instead.
       { label: 'Export…', onSelect: () => void exportItem(target) },
       { label: 'Edit service item', onSelect: () => openEditor(target.id, 0) },
+      // Every slide's words in one list, as ProPresenter's Reflow.
+      { label: 'Reflow', onSelect: () => openReflowEditor(target.id, 0) },
       { label: 'Edit name', onSelect: () => setRenameTarget(target) },
       /*
        * Song or presentation, changed after the fact.
@@ -753,7 +756,7 @@ export const ServiceScreen: React.FC = () => {
             { label: 'Delete from library', danger: true, onSelect: () => setDeleteTarget([target]) }
           ]),
     ],
-    [downloadImages, exportItem, openEditor, push, themeItems, updateItem]
+    [downloadImages, exportItem, openEditor, openReflowEditor, push, themeItems, updateItem]
   )
 
   /**
@@ -1001,6 +1004,7 @@ export const ServiceScreen: React.FC = () => {
         },
         // E belongs to a song's Ending while section keys are on; F2 always opens the editor.
         { label: 'Edit slide', right: isSectionKey('e') ? 'F2' : 'E', onSelect: () => openEditor(item.id, index) },
+        { label: 'Reflow', right: keyLabel('Mod+R'), onSelect: () => openReflowEditor(item.id, index) },
         { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(item.id, index) },
         { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? selection : [index]) },
         { label: 'Rename…', onSelect: () => setSlideRename(index) },
@@ -1061,6 +1065,7 @@ export const ServiceScreen: React.FC = () => {
       isSectionKey,
       item,
       openEditor,
+      openReflowEditor,
       selection,
       setOverlay,
       slideActions,
@@ -1162,6 +1167,11 @@ export const ServiceScreen: React.FC = () => {
       } else if (mod && key === 'v') {
         e.stopPropagation()
         void pasteSlides()
+      } else if (mod && !e.shiftKey && !e.altKey && key === 'r') {
+        // ProPresenter's key for Reflow; held here, so it never reaches the window's own Reload.
+        e.preventDefault()
+        e.stopPropagation()
+        openReflowEditor(item.id, target ?? selection[0] ?? 0)
       } else if (
         !mod &&
         !e.altKey &&
@@ -1174,7 +1184,7 @@ export const ServiceScreen: React.FC = () => {
         openEditor(item.id, target)
       }
     },
-    [copySlides, duplicateSlides, entries, goLiveSlide, isSectionKey, item, openEditor, pasteSlides, removeSlide, selection, setOverlay]
+    [copySlides, duplicateSlides, entries, goLiveSlide, isSectionKey, item, openEditor, openReflowEditor, pasteSlides, removeSlide, selection, setOverlay]
   )
 
   /* ---------------------------------------------------------- render */
@@ -1288,6 +1298,13 @@ export const ServiceScreen: React.FC = () => {
           onClick={() => item && openEditor(item.id, selection[0] ?? entries[0]?.index ?? allSelected[0] ?? 0)}
         >
           Edit slide
+        </Button>
+        <Button
+          disabled={!item}
+          title={`Every slide’s words in one list (${keyLabel('Mod+R')})`}
+          onClick={() => item && openReflowEditor(item.id, selection[0] ?? entries[0]?.index ?? allSelected[0] ?? 0)}
+        >
+          Reflow
         </Button>
         <Button
           icon

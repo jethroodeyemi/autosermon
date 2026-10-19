@@ -47,7 +47,7 @@ export const SERVICE: DocGroup = {
             'Copy slides, to paste into another item.',
             'Download slide images: saves every slide as a PNG.',
             'Export…: saves the item as a .asitem file.',
-            'Edit service item opens the slide editor; Edit name renames the item.',
+            'Edit service item opens the slide editor; Reflow opens the reflow editor; Edit name renames the item.',
             'Type: Song or Presentation. Only songs are followed while Auto runs the service.',
             'Theme: restyles every slide in the item (see Themes and templates).',
             'Delete from library.'
@@ -84,6 +84,7 @@ export const SERVICE: DocGroup = {
             'Backspace (⌫ on Mac), ← or Page Up: previous slide.',
             'Shift+Enter: send the selected slide live.',
             'Enter: Quick edit the selected slide’s text. F2 or E: open it in the slide editor. In a song, E jumps to the Ending instead (see Section hotkeys).',
+            'Ctrl+R (⌘R on Mac): open the item in the reflow editor at the selected slide.',
             'Filter slides narrows the deck by text or section; Grid, List and Size change the view.',
             'Add to quick outputs, on a slide’s right-click menu, copies the slide into an item named Quick outputs, for slides you show often.'
           ]
@@ -182,6 +183,19 @@ export const SERVICE: DocGroup = {
         {
           h: 'Quick edit',
           p: 'To change only the words, right-click a slide on the Presentation screen and choose Quick edit, or select it and press Enter. It shows every text box on the slide. Ctrl+Enter (⌘Enter on Mac) saves.'
+        },
+        {
+          h: 'Reflow editor',
+          p: 'To rework an item’s words across its slides, as in ProPresenter’s Reflow, click Reflow above the deck, choose Reflow on a slide’s or an item’s right-click menu, or press Ctrl+R (⌘R on Mac). Every slide’s words are listed on the left, each under its number and group, and the slides they make are on the right. Nothing changes in the library until you click Save or Done.',
+          list: [
+            'Type in a slide’s words to change them; Enter adds a line. A slide with no text box takes one styled like the item’s other slides.',
+            'Insert slide break, or Alt+Enter (⌥↵ on Mac), splits the slide at the cursor. The new slide has the same background, layers and style, and plays right after the first in a song’s arrangement.',
+            'Backspace at the very start of a slide’s words joins it to the slide before. A slide a song’s arrangement also plays somewhere else stays a slide of its own.',
+            '↑ on a slide’s first line and ↓ on its last move to the slide before and after.',
+            'Click a slide’s bar to set its group: the item’s groups, those in Settings → Songs, or New group….',
+            'Click a thumbnail to go to its words. Text size and Size, at the bottom, set how big the words and thumbnails are.',
+            'Undo and redo: Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on Mac). × or Esc closes the editor, asking first if there are unsaved changes.'
+          ]
         },
         {
           h: 'Saving, closing and exporting',

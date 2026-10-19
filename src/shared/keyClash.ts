@@ -87,6 +87,7 @@ export const FIXED_CHORDS: FixedChord[] = [
   { chord: 'Shift+Enter', use: 'Go live' },
   { chord: 'F2', use: 'Edit slide' },
   { chord: 'E', use: 'Edit slide' },
+  { chord: 'Mod+R', use: 'Reflow' },
   { chord: 'Delete', use: 'Delete slides' },
   { chord: 'Mod+Backspace', use: 'Delete slides', platforms: ['darwin'] },
   { chord: 'Mod+D', use: 'Duplicate slides' }

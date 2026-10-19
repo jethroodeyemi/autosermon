@@ -658,6 +658,8 @@ test.describe('timer — where a schedule comes from', () => {
       // Twenty seconds a slide with a one minute floor: a running order of five
       // second sessions would be useless.
       expect(session.duration, `${session.name} length`).toBe(Math.max(60, slides * 20))
+      // A song's session names the playlist under Songs, or Auto follows nothing there.
+      expect(session.playlistId ?? null, `${session.name} songs`).toBe(item!.kind === 'song' ? playlist.id : null)
     }
 
     // Each session starts when the one before it ends, so the result reads as a

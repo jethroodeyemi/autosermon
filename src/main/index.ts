@@ -9,7 +9,6 @@
  * meets a key that is not live yet.
  */
 import { app, dialog, ipcMain } from 'electron'
-import { optimizer } from '@electron-toolkit/utils'
 import { IPC_INVOKE, type ApiKey } from '../shared/ipc'
 import type { ServiceContext, ServiceModule } from './context'
 import { createContext, installRouter, invokeHandler, missingKeys, scopeContext } from './ipc'
@@ -94,6 +93,8 @@ const servicesIn = new Promise<void>((resolve) => {
 })
 /** Registration has begun: a quit from now on waits for it, so nothing is disposed half-made. */
 let registering = false
+/** The app's own menu is in place of Electron's default one, whose Reload is on CmdOrCtrl+R. */
+let menuBuilt = false
 
 /**
  * Answers the window's requests that come before the services are all in,
@@ -226,6 +227,7 @@ async function start(): Promise<void> {
   }
 
   buildMenu(context)
+  menuBuilt = true
 
   /*
    * In order, each started once the one before is done or has had
@@ -358,9 +360,27 @@ if (!app.requestSingleInstanceLock()) {
     if (app.isReady() && !getMainWindow()) createMainWindow(ctx?.settings().ui.theme)
   })
 
+  /*
+   * F12 opens the developer tools in a development build. In a released one,
+   * CmdOrCtrl+R is held back only while Electron's default menu, with its
+   * Reload, is still in place as the services start; once the app's own menu
+   * is in (menu.ts leaves Reload out), the key reaches the page, where it is
+   * the deck's Reflow. electron-toolkit's watcher, used here before, swallowed
+   * it for good, and CmdOrCtrl+- and CmdOrCtrl+Shift+= with it: the View
+   * menu's own Zoom Out and Zoom In.
+   */
   app.on('browser-window-created', (_event, win) => {
-    // F12 opens devtools in dev; CmdOrCtrl+R is ignored in production.
-    optimizer.watchWindowShortcuts(win)
+    const { webContents } = win
+    webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      if (app.isPackaged) {
+        if (!menuBuilt && input.code === 'KeyR' && (input.control || input.meta)) event.preventDefault()
+        return
+      }
+      if (input.code !== 'F12') return
+      if (webContents.isDevToolsOpened()) webContents.closeDevTools()
+      else webContents.openDevTools({ mode: 'undocked' })
+    })
   })
 
   app.on('before-quit', onBeforeQuit)

@@ -675,6 +675,13 @@ describe('schedules and the Timer’s switches', () => {
     const built = await schedule(fromPlaylist.result.scheduleId)
     expect(built?.name).toBe('Sample Service (songs)')
     expect(built?.sessions.length).toBeGreaterThan(0)
+    // A song's session names the playlist under Songs, as an imported service's
+    // does: with Follow songs outside the session off, Auto follows nothing else.
+    const kinds = new Map((await items()).map((i) => [i.id, i.kind]))
+    const lists = (built?.sessions ?? []).map((s) => [kinds.get(s.triggerItemId ?? ''), s.playlistId ?? null])
+    expect(lists).toContainEqual(['song', sample.id])
+    expect(lists).toContainEqual(['presentation', null])
+    for (const [kind, list] of lists) expect(list).toBe(kind === 'song' ? sample.id : null)
 
     await exercise('delete_schedule', { scheduleId: copy.result.scheduleId })
     expect(await schedule(copy.result.scheduleId)).toBeUndefined()

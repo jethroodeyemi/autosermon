@@ -10,6 +10,7 @@
  * microphone the window can see, a translation that is installed — and
  * `set_setting` points there instead.
  */
+import { REFLOW_SIZES } from '@shared/defaults'
 
 export interface SettingGuide {
   /** Settings page id, for opening it. */
@@ -64,6 +65,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.general.paraphraseColor': g('bible', 'Colour of paraphrased verses.'),
   'bible.general.autoLiveThreshold': g('bible', 'How sure a paraphrase must be before Auto live sends it, 0–100.', { min: 0, max: 100 }),
   'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself (remove "verse" to stop verses going up by themselves, "song" for songs).', { items: ['song', 'verse', 'point', 'application', 'quote', 'summary'] }),
+  'bible.general.followOutsideSession': g('bible', 'Follow songs outside the session: while the app runs the service, a session with no playlist of its own sings from the service’s playlist (and one that does not sing, from the next session’s too). Off (the default), a session follows only the playlist and presentation it names, so one naming neither puts no song up; verses and notes are unaffected. Name a playlist on a session with update_session instead, to follow songs there only.'),
 
   /* AI providers */
   'ai.defaultProvider': g('ai', 'The AI provider used ("" picks the first connected).', { values: ['', 'cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] }),
@@ -165,7 +167,9 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'account.checkIn': g('account', 'The daily anonymous check-in.'),
   'ui.theme': g('account', 'The app’s colours: dark or light.', { values: ['dark', 'light'] }),
   'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels.', { min: 80, max: 600 }),
-  'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] })
+  'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] }),
+  'ui.reflowTextSize': g('account', 'The reflow editor’s Text size: its words’ size in pixels.', { min: REFLOW_SIZES.textSize.min, max: REFLOW_SIZES.textSize.max }),
+  'ui.reflowThumbWidth': g('account', 'The reflow editor’s Size: its thumbnails’ width in pixels.', { min: REFLOW_SIZES.thumbWidth.min, max: REFLOW_SIZES.thumbWidth.max })
 }
 
 /**

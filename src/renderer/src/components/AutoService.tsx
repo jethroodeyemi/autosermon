@@ -130,8 +130,9 @@ export const AutoService: React.FC = () => {
       setAutoLive(true)
       const next = await window.autosermon['director:start']()
       setState(next)
+      // A session follows only the playlist it names, unless Follow songs outside the session is on.
       if (next.songCount === 0) {
-        push('warn', 'No songs found in this order of service.')
+        push('warn', 'No songs to follow. Choose a playlist under Songs on a session in Timer.')
       }
     } catch (err) {
       if (!transcriptionFailed) push('error', err instanceof Error ? err.message : 'Could not start the service.')

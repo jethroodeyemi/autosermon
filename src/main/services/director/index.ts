@@ -33,6 +33,7 @@ import type {
 import type { LibrarySnapshot } from '@shared/ipc'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { onMainEvent } from '../../ipc'
+import { log } from '../../log'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentKind, segmentSings } from '@shared/types'
@@ -147,6 +148,27 @@ let songIndexes = new Map<Id, SongIndex>()
 let nextIndexes = new Map<number, SongIndex>()
 /** The list the follower searched last, so a change of list clears its place. See `listInPlay`. */
 let lastSearched: string | null = null
+/** Searched by a session that names no list, when nothing is followed from outside it. */
+const NO_SONGS = new SongIndex([])
+/** Distinct songs across every index built, for `DirectorState.songCount`. */
+let songCount = 0
+
+/**
+ * Whether a session that names no playlist follows songs from outside it.
+ *
+ * Settings → Bible & AI → General → Follow songs outside the session. On, it
+ * sings from the service's list, and one that does not sing from the next
+ * session's list beside it (`nextListFor`) — which is how every service ran
+ * until 18 Oct. Off, the default, a session follows only what it names: its
+ * playlist and its presentation, or nothing. A slide had gone up in a part of
+ * the service it had nothing to do with, and an operator cannot tell from a
+ * session's own settings what it will reach for when they say nothing.
+ *
+ * Read at each build of the indexes, not per line; `builtOutside` is what they
+ * were built under, and a change to the setting builds them again.
+ */
+const outsideSession = (): boolean => ctxRef?.settings().bible.general.followOutsideSession === true
+let builtOutside = false
 let tracker = new SegmentTracker([])
 /** The presentation the current item is preached from, followed; see deck.ts. */
 let deck: DeckFollower | null = null
@@ -510,7 +532,7 @@ const state = (): DirectorState => {
     confidence: tracker.confidence(now()),
     songId: position?.itemId ?? null,
     slideIndex: position?.slideIndex ?? null,
-    songCount: songIndex.songs().length,
+    songCount,
     /*
      * Null, not the church's list, when this item says nothing.
      *
@@ -648,8 +670,19 @@ const reload = async (): Promise<void> => {
  */
 let followedIds = new Set<Id>()
 
+/** Each song once, where it first appears. */
+const distinct = (songs: ServiceItem[]): ServiceItem[] => {
+  const seen = new Set<Id>()
+  return songs.filter((song) => {
+    if (seen.has(song.id)) return false
+    seen.add(song.id)
+    return true
+  })
+}
+
 /** The song indexes for the service's list and every list its parts name, from `items`. */
 const buildIndexes = (snapshot: Pick<LibrarySnapshot, 'playlists'>): void => {
+  const outside = outsideSession()
   const playlist = playlistId ? snapshot.playlists.find((p) => p.id === playlistId) : undefined
   const followed = new Set<Id>()
   for (const session of sessions) if (session.presentationId) followed.add(session.presentationId)
@@ -667,7 +700,6 @@ const buildIndexes = (snapshot: Pick<LibrarySnapshot, 'playlists'>): void => {
       .map((id) => items.get(id))
       .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
   }
-  songIndex = new SongIndex(songsOf(playlist))
 
   /*
    * And one for every other list this order of service names.
@@ -675,36 +707,56 @@ const buildIndexes = (snapshot: Pick<LibrarySnapshot, 'playlists'>): void => {
    * An item that names its own playlist is the church saying what is being
    * sung in that part of the morning, which is a narrower and better answer
    * than the service's list as a whole.
+   *
+   * Every list, when nothing is followed from outside a session: the service's
+   * list is then no fallback, so a session naming that same list has its own.
    */
   songIndexes = new Map()
   for (const session of sessions) {
     const id = session.playlistId
-    if (!id || songIndexes.has(id) || id === playlistId) continue
+    if (!id || songIndexes.has(id) || (outside && id === playlistId)) continue
     const list = snapshot.playlists.find((p) => p.id === id)
     if (list) songIndexes.set(id, new SongIndex(songsOf(list)))
   }
 
   /*
+   * Before the service is placed, and for an item that names no list: the
+   * service's list.
+   *
+   * Without songs from outside a session, it is searched only before the
+   * service is placed, and it is the lists the items name. Placing it is what
+   * a song is heard for then — a recogniser with no voice gate has only a
+   * choir's words to say the room is singing — and every song it can find is
+   * one a session of this service names.
+   */
+  if (outside) songIndex = new SongIndex(songsOf(playlist))
+  else if (songIndexes.size === 1) songIndex = [...songIndexes.values()][0]
+  else {
+    const named = [...songIndexes.keys()].map((id) => snapshot.playlists.find((p) => p.id === id))
+    songIndex = new SongIndex(distinct(named.flatMap((list) => songsOf(list))))
+  }
+
+  /*
    * And for an item with no list of its own that does not sing, the next
    * item's list beside the service's, when that item sings from one: the room
-   * starts its songs before the sheet gets there. See `nextListFor`.
+   * starts its songs before the sheet gets there. See `nextListFor`. Only with
+   * songs from outside a session followed: the next item's list is not this
+   * one's.
    */
   nextIndexes = new Map()
-  sessions.forEach((_, index) => {
-    const id = nextListFor(sessions, index, playlistId)
-    const list = id ? snapshot.playlists.find((p) => p.id === id) : undefined
-    if (!list) return
-    const seen = new Set<Id>()
-    const both = [...songsOf(playlist), ...songsOf(list)].filter((song) => {
-      if (seen.has(song.id)) return false
-      seen.add(song.id)
-      return true
+  if (outside) {
+    sessions.forEach((_, index) => {
+      const id = nextListFor(sessions, index, playlistId)
+      const list = id ? snapshot.playlists.find((p) => p.id === id) : undefined
+      if (!list) return
+      nextIndexes.set(index, new SongIndex(distinct([...songsOf(playlist), ...songsOf(list)])))
     })
-    nextIndexes.set(index, new SongIndex(both))
-  })
+  }
 
+  songCount = new Set([songIndex, ...songIndexes.values()].flatMap((index) => index.songs())).size
   followedIds = followed
   builtLists = listsKey(snapshot)
+  builtOutside = outside
 }
 
 /** What each list the indexes were built from held, in order: a playlist saved unchanged rebuilds nothing. */
@@ -729,30 +781,23 @@ const listsKey = (snapshot: Pick<LibrarySnapshot, 'playlists'>): string =>
  * followed, because the index built at Start did not hold it.
  *
  * Read again a moment after the change, so a burst of saves is one re-read:
- * the items, the song indexes and the presentation, and nothing about the
- * order of service. The Timer saves the schedule every time a part starts, and
- * re-resolving it from here would move the part the service is in.
+ * the items, the song indexes and the presentation, and of the order of
+ * service only what each item names (`takeAttachments`). The Timer saves the
+ * schedule every time a part starts, and re-resolving it from here would move
+ * the part the service is in.
  */
 const REFRESH_MS = 300
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
-/** Since the last re-read: whether anything may have changed, whether a playlist did, and which items. */
+/** Since the last re-read: whether anything may have changed, whether a playlist or the order of service did, and which items. */
 let changedAll = false
 let changedLists = false
+let changedSessions = false
 const changedItems = new Set<Id>()
 let unsubscribeLibrary: (() => void) | null = null
+let unsubscribeSettings: (() => void) | null = null
 
-const libraryChanged = (event: Extract<MainEvent, { type: 'library:changed' }>): void => {
-  // Not running: Start and a service chosen read the library whole.
-  if (!enabled) return
-  const named = event.collections
-  if (!named) changedAll = true
-  if (named?.includes('playlists')) changedLists = true
-  if (named?.includes('items')) {
-    if (event.itemIds) for (const id of event.itemIds) changedItems.add(id)
-    else changedAll = true
-  }
-  if (!changedAll && !changedLists && !changedItems.size) return
-  // Not pushed back by each save after it: a re-read within the moment, however long the burst.
+/** A re-read a moment from now. Not pushed back by each save after it: one within the moment, however long the burst. */
+const queueRefresh = (): void => {
   if (refreshTimer) return
   refreshTimer = setTimeout(() => {
     refreshTimer = null
@@ -760,12 +805,74 @@ const libraryChanged = (event: Extract<MainEvent, { type: 'library:changed' }>):
   }, REFRESH_MS)
 }
 
+const libraryChanged = (event: Extract<MainEvent, { type: 'library:changed' }>): void => {
+  // Not running: Start and a service chosen read the library whole.
+  if (!enabled) return
+  const named = event.collections
+  if (!named) changedAll = true
+  if (named?.includes('playlists')) changedLists = true
+  if (named?.includes('schedules')) changedSessions = true
+  if (named?.includes('items')) {
+    if (event.itemIds) for (const id of event.itemIds) changedItems.add(id)
+    else changedAll = true
+  }
+  if (!changedAll && !changedLists && !changedSessions && !changedItems.size) return
+  queueRefresh()
+}
+
+/*
+ * Follow songs outside the session switched while the app runs.
+ *
+ * Running, the indexes are built again in the same re-read as a library
+ * change, with the place kept where the list in play is the same list. Not
+ * running, they are built again as a service chosen builds them, so the
+ * header's song count is right before Start.
+ */
+const settingsChanged = (): void => {
+  if (outsideSession() === builtOutside) return
+  if (enabled) queueRefresh()
+  else void reload().catch(() => undefined)
+}
+
 const cancelRefresh = (): void => {
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = null
   changedAll = false
   changedLists = false
+  changedSessions = false
   changedItems.clear()
+}
+
+/**
+ * What each item names, read again from the order of service as saved: its
+ * playlist, its presentation and its Auto live. Nothing else of it — the
+ * tracker keeps the items, their order and their times as the service started
+ * with them, so an edit cannot move the part it is in.
+ *
+ * Without this a playlist chosen for the sermon mid-service was followed only
+ * after Stop and Start, which is the moment nobody has. Returns whether
+ * anything an item names changed.
+ */
+const takeAttachments = (snapshot: Pick<LibrarySnapshot, 'schedules'>): boolean => {
+  const saved = snapshot.schedules.find((s) => s.id === scheduleId)
+  if (!saved) return false
+  const byId = new Map(saved.sessions.map((s) => [s.id, s]))
+  let moved = false
+  sessions = sessions.map((session) => {
+    const now = byId.get(session.id)
+    if (!now) return session
+    const playlist = now.playlistId ?? null
+    const presentation = now.presentationId ?? null
+    const same =
+      (session.playlistId ?? null) === playlist &&
+      (session.presentationId ?? null) === presentation &&
+      JSON.stringify(session.autoLive ?? null) === JSON.stringify(now.autoLive ?? null)
+    if (same) return session
+    moved = true
+    return { ...session, playlistId: playlist, presentationId: presentation, autoLive: now.autoLive }
+  })
+  if (moved) tracker.setSessions(sessions)
+  return moved
 }
 
 /**
@@ -787,6 +894,7 @@ const placeAfterEdit = <P extends SongPosition>(at: P | null, before: Map<Id, Se
 const refresh = async (): Promise<void> => {
   const all = changedAll
   const lists = changedLists
+  const schedules = changedSessions
   const changed = [...changedItems]
   cancelRefresh()
   const library = ctxRef?.services.library
@@ -796,10 +904,13 @@ const refresh = async (): Promise<void> => {
 
   const before = items
   items = new Map(snapshot.items.map((item) => [item.id, item]))
-  const listsMoved = lists && listsKey(snapshot) !== builtLists
+  // First: a list or a presentation an item now names is what the indexes below are built from.
+  const attached = (all || schedules) && takeAttachments(snapshot)
+  // A list's songs, a list named or taken off an item, or Follow songs outside the session switched.
+  const listsMoved = ((lists || attached) && listsKey(snapshot) !== builtLists) || outsideSession() !== builtOutside
   // The song up counts too when it is on no list: one the operator put up from the library.
   const followedEdited = changed.some((id) => followedIds.has(id) || id === position?.itemId)
-  if (!all && !listsMoved && !followedEdited) return
+  if (!all && !attached && !listsMoved && !followedEdited) return
 
   const searchingBefore = lastSearched
   buildIndexes(snapshot)
@@ -815,9 +926,14 @@ const refresh = async (): Promise<void> => {
     left = placeAfterEdit(left, before)
   }
 
-  // The presentation being followed, when it is the one edited: its place found again the same way.
-  const deckId = sessions[tracker.state.index]?.presentationId
-  if (all || (deckId && changed.includes(deckId))) {
+  /*
+   * The presentation being followed, when it is the one edited: its place
+   * found again the same way. And another named for this item, or none: that
+   * one followed from the start, or nothing.
+   */
+  const deckId = sessions[tracker.state.index]?.presentationId ?? null
+  const deckNamed = (deck?.itemId ?? null) !== deckId
+  if (all || deckNamed || (deckId && changed.includes(deckId))) {
     const place = deck?.slide ?? null
     const fresh = deckFor(tracker.state.index)
     const kept =
@@ -827,7 +943,7 @@ const refresh = async (): Promise<void> => {
     deck = fresh
     if (deck && kept) deck.sync(kept.slideIndex, now())
   }
-  trace('refresh', { all, lists: listsMoved, items: changed.length, songs: songIndex.songs().length })
+  trace('refresh', { all, lists: listsMoved, attached, items: changed.length, songs: songCount, outside: builtOutside })
   publish()
 }
 
@@ -878,6 +994,17 @@ const songsGoLive = (): boolean => {
  * and behind a song going stale — those are judgements about the service, and
  * a guess that the next pass may withdraw has no business making them.
  */
+/**
+ * One line in the app log for every slide the director puts up by itself:
+ * what, in which session, and why. The follow log is off unless asked for,
+ * so nothing said afterwards what had put a presentation slide up in the
+ * middle of a service (18 Oct).
+ */
+const noteShown = (what: string, name: string, slideIndex: number, why: string | undefined): void => {
+  const session = sessions[tracker.state.index]
+  log.info(`director: ${what} "${name}" slide ${slideIndex + 1} in ${session ? `"${session.name}"` : 'no session'}${why ? ` (${why})` : ''}`)
+}
+
 const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string): void => {
   const found = slideNow(itemId, slideIndex)
   if (!found) return
@@ -931,6 +1058,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
     lagMs: shownLagMs,
     wall: Date.now()
   })
+  noteShown(item.kind, item.name, slideIndex, why)
   publish()
 }
 
@@ -983,6 +1111,7 @@ const showDeckSlide = (to: number, why: string): void => {
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   trace('deck', { name: item.name, to, why })
   follow({ k: 'deck', at: now(), name: item.name, slide: to, why, lagMs: shownLagMs, wall: Date.now() })
+  noteShown(item.kind, item.name, to, why)
   publish()
 }
 
@@ -1161,10 +1290,11 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
  * The songs this part of the service is singing from.
  *
  * The item's own list when it names one, and the service's otherwise — with
- * the next item's beside it in an item that does not sing (`nextListFor`). A
- * position held in one list means nothing in another, so it is dropped at the
- * boundary rather than pointing the follower at a slide of a song that is not
- * in the list it is now searching.
+ * the next item's beside it in an item that does not sing (`nextListFor`).
+ * Without songs from outside a session (`outsideSession`), an item that names
+ * no list searches none. A position held in one list means nothing in
+ * another, so it is dropped at the boundary rather than pointing the follower
+ * at a slide of a song that is not in the list it is now searching.
  */
 const songsInPlay = (): SongIndex => {
   const { key, searching } = listInPlay()
@@ -1189,7 +1319,18 @@ const listInPlay = (): { key: string; searching: SongIndex } => {
   if (next) return { key: `next:${index}`, searching: next }
   const own = named ? songIndexes.get(named) : undefined
   if (own) return { key: `list:${named}`, searching: own }
-  return { key: `service:${playlistId ?? ''}`, searching: songIndex }
+  /*
+   * The service's list under the list's own key: with songs from outside a
+   * session followed it has no index of its own (`buildIndexes`), and keyed
+   * apart, switching the setting mid-song lost the place in the song of every
+   * session that names the service's list — which every imported one does.
+   */
+  if (builtOutside) return { key: playlistId ? `list:${playlistId}` : 'none', searching: songIndex }
+  // A session that names no list, or one no longer in the library: nothing of anyone else's.
+  if (sessions[index]) return { key: 'none', searching: NO_SONGS }
+  // Not placed yet: the lists the items name, under the one list's own key when they name one, so placing keeps the place.
+  const lists = [...songIndexes.keys()]
+  return { key: lists.length === 1 ? `list:${lists[0]}` : `items:${lists.join('+')}`, searching: songIndex }
 }
 
 /**
@@ -1762,7 +1903,8 @@ const onLine = (line: TranscriptLine): void => {
      * singing, whatever is on the screens.
      */
     const stale = position !== null && at - lastAgreedAt > SONG_STALE_MS
-    if ((position && !stale) || !inASet || items.size === 0) break followSong
+    // Nor with no songs to choose from: a session that names no list, with Follow songs outside the session off.
+    if ((position && !stale) || !inASet || items.size === 0 || !searching.songs().length) break followSong
     /*
      * And only where there is a model to ask.
      *
@@ -2123,7 +2265,9 @@ const start = async (): Promise<void> => {
       hookHold: true,
       novelSwitch: true,
       announcedEntry: true,
-      nextList: true,
+      // The next item's list is searched only with songs from outside a session followed.
+      nextList: builtOutside,
+      outsideSession: builtOutside,
       idleOwnSong: true,
       heldEntry: true,
       pulpitEntry: true,
@@ -2262,6 +2406,7 @@ const mod: ServiceModule = {
     unsubscribeLibrary ??= onMainEvent((event) => {
       if (event.type === 'library:changed') libraryChanged(event)
     })
+    unsubscribeSettings ??= ctxRef?.onSettingsChanged?.(settingsChanged) ?? null
     await reload().catch(() => undefined)
   },
 
@@ -2270,6 +2415,8 @@ const mod: ServiceModule = {
     unsubscribe = null
     unsubscribeLibrary?.()
     unsubscribeLibrary = null
+    unsubscribeSettings?.()
+    unsubscribeSettings = null
     cancelRefresh()
     if (ticker) clearInterval(ticker)
     ticker = null

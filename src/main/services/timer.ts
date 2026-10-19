@@ -660,7 +660,14 @@ const buildSessionsFromPlaylist = async (playlistId: Id): Promise<Session[]> => 
         triggerItemId: item.id,
         triggerSlideIndex: 0,
         triggered: false,
-        kind: item.kind === 'song' ? 'praise' : segmentKind(item.name)
+        kind: item.kind === 'song' ? 'praise' : segmentKind(item.name),
+        /*
+         * A song's item names the playlist too, under Songs, as an imported
+         * service's does. A session follows only what it names unless a church
+         * switches on Follow songs outside the session (18 Oct), so without it
+         * a schedule built this way ran under Auto with nothing going up.
+         */
+        playlistId: item.kind === 'song' ? playlist.id : null
       })
       clock += duration * 1000
     }

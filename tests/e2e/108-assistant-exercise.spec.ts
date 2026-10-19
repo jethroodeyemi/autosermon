@@ -154,7 +154,7 @@ test.describe('the window and its editors', () => {
     expect(await ui<number>('thumbWidth')).toBe(200)
   })
 
-  test('open_item, select_slide, open_editor, close_windows', async () => {
+  test('open_item, select_slide, open_editor, open_reflow_editor, close_windows', async () => {
     const grace = await named('Amazing Grace')
     await d.exercise('open_item', { itemId: grace.id, slide: 1 })
     expect(await ui<string>('screen')).toBe('service')
@@ -170,6 +170,38 @@ test.describe('the window and its editors', () => {
 
     await d.exercise('close_windows')
     expect(await ui<boolean>('editorOpen')).toBe(false)
+
+    await d.exercise('open_reflow_editor', { itemId: grace.id, slide: 1 })
+    expect(await ui<{ itemId: string; slide: number }>('reflow')).toEqual({ itemId: grace.id, slide: 1 })
+    const reflow = h.page.locator('[data-screen-label="Reflow editor"]')
+    await expect(reflow).toBeVisible()
+    await d.exercise('close_windows')
+    expect(await ui<unknown>('reflow')).toBeNull()
+
+    // Unsaved words in the reflow editor: another item is refused, the same one moves to the slide asked for.
+    await d.exercise('open_reflow_editor', { itemId: grace.id, slide: 1 })
+    const words = reflow.locator('[data-reflow-slide][data-index="1"] textarea')
+    await words.fill('108 zib zab')
+    await expect.poll(() => ui<string[]>('unsavedWork')).toContain('reflow-editor')
+    const other = (await parts<ServiceItem>('items')).find((i) => i.id !== grace.id && i.slides.length > 0)!
+    const refused = await d.exercise('open_reflow_editor', { itemId: other.id }, { refuses: true })
+    expect(refused.result).toMatchObject({ ok: false, error: expect.stringMatching(/unsaved changes/) })
+    expect(await ui<{ itemId: string }>('reflow')).toMatchObject({ itemId: grace.id })
+    await expect(words).toHaveValue('108 zib zab')
+
+    await d.exercise('open_reflow_editor', { itemId: grace.id, slide: 2 })
+    expect(await ui<{ itemId: string; slide: number }>('reflow')).toEqual({ itemId: grace.id, slide: 2 })
+    await expect(reflow.locator('[data-reflow-thumb]').nth(2)).toHaveAttribute('data-selected', 'true')
+    await expect(words, 'moving to another slide dropped the draft').toHaveValue('108 zib zab')
+
+    // close_windows leaves an editor holding edits; closing it here lets them go, as Discard does.
+    await d.exercise('close_windows')
+    expect(await ui<{ itemId: string }>('reflow')).toMatchObject({ itemId: grace.id })
+    await h.page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: { reflow: null }) => void } } }).__STORE__.getState().setOverlay({ reflow: null })
+    )
+    await expect(reflow).toHaveCount(0)
+    expect((await named('Amazing Grace')).slides, 'the unsaved words reached the library').toEqual(grace.slides)
   })
 
   test('open_prop_editor, open_message_theme_editor, open_theme_editor, open_template_editor, open_stage_layout_editor, open_layout_editor, open_window', async () => {

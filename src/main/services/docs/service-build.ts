@@ -212,8 +212,18 @@ export const buildService = (
       }
     }
 
+    const playlist = playlistOf(plan.date ? `${plan.name} — ${plan.date}` : plan.name, ordered, plan.date)
+    /*
+     * And each item that starts a song names the playlist too, under Songs.
+     *
+     * A session follows only what it names unless a church switches on Follow
+     * songs outside the session (18 Oct), and the trigger alone names one song.
+     * Without this an imported Sunday sang to blank screens until somebody
+     * chose its playlist on every singing item.
+     */
+    for (const session of sessions) if (session.triggerItemId) session.playlistId = playlist.id
     schedules.push(scheduleOf(plan, sessions))
-    playlists.push(playlistOf(plan.date ? `${plan.name} — ${plan.date}` : plan.name, ordered, plan.date))
+    playlists.push(playlist)
   })
 
   return { schedules, items, playlists, warnings }

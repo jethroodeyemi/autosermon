@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (269)
+## Actions (270)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -365,6 +365,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_item` | read | renderer | Show an item’s slides on the Presentation screen, with a slide selected. | store.setActiveItem, store.selectSlide, store.setScreen |
 | `select_slide` | read | renderer | Select a slide of the item that is open. | store.selectSlide |
 | `open_editor` | read | renderer | Open the slide editor on an item (at a slide). | store.openEditor |
+| `open_reflow_editor` | read | renderer | Open the reflow editor on an item: every slide’s words in one list, to retype, split and join (at a slide). | store.openReflowEditor |
 | `open_prop_editor` | read | renderer | Open the editor on a prop. | store.openOverlayEditor |
 | `open_message_theme_editor` | read | renderer | Open the editor on a message theme. | store.openOverlayEditor |
 | `open_theme_editor` | read | renderer | Open the editor on a slide theme. | store.openThemeEditor |
@@ -422,7 +423,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `timer` | main | The timer and the schedule loaded in it. |
 | `schedules` | main | Schedules (orders of service). |
 | `schedule` | main | One schedule (id) with its sessions. |
-| `director` | main | Whether the app is running the service, and where it is. |
+| `director` | main | Whether the app is running the service, where it is, and the songs and presentation each item follows. |
 | `translations` | main | Installed Bible translations, the one in use and the starred ones. |
 | `catalog` | main | Translations that can be installed or bought. |
 | `verses` | main | The words of a passage (ref, translation). |
@@ -718,7 +719,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (113)
+## Store actions (114)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -827,6 +828,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `closeOverlays` | `close_windows` | |
 | `openEditor` | `open_editor` | |
 | `openThemeEditor` | `open_theme_editor` | |
+| `openReflowEditor` | `open_reflow_editor` | |
 | `sendAssistant` | — | The assistant itself. |
 | `answerAssistant` | — | The assistant itself. |
 | `stopAssistant` | — | The assistant itself. |

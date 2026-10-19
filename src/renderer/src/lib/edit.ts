@@ -23,7 +23,9 @@ const KEYS: Record<EditCommand, { key: string; shift?: boolean; mod: boolean }> 
  */
 export function runEdit(command: EditCommand): void {
   const active = document.activeElement
-  if (isTypingTarget(active)) {
+  // A field whose undo is its editor's (the reflow editor's, where slides are split and joined): the key goes to it.
+  const ownUndo = (command === 'undo' || command === 'redo') && !!active?.closest('[data-own-undo]')
+  if (isTypingTarget(active) && !ownUndo) {
     void window.autosermon['app:edit'](command)
     return
   }
