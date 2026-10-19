@@ -21,9 +21,17 @@ import type { Id, MediaAsset } from '@shared/types'
 
 /* -------------------------------------------------------------- which */
 
+/**
+ * Whether a file gets a preview at all. An internal picture does not: nothing
+ * lists it, its slides draw it from the file, and a sync bringing in
+ * thousands would make one for each. An internal video does, when one of its
+ * slides' thumbnails asks: without its poster each thumbnail plays the video.
+ */
+export const previewable = (asset: MediaAsset): boolean => !asset.internal || asset.kind === 'video'
+
 /** Whether a file still needs its picture made, or a video its length read. */
 export const needsPreview = (asset: MediaAsset): boolean => {
-  if (asset.internal) return false
+  if (!previewable(asset)) return false
   if (asset.kind === 'video') return !asset.thumb || !(typeof asset.duration === 'number' && asset.duration > 0)
   if (asset.kind === 'image') return !asset.thumb
   return false

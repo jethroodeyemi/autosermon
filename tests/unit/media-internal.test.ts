@@ -792,6 +792,50 @@ describe('the media store', () => {
     expect(store().list()).toEqual([])
   })
 
+  it('keeps a file added for a slide out of the dock, and leaves a file already in the dock there', async () => {
+    await register()
+    const files = mkdtempSync(join(tmpdir(), 'autosermon-media-unit-in-'))
+    const own = join(files, 'Sunrise.png')
+    const docked = join(files, 'Welcome.png')
+    writeFileSync(own, bytesFor('sunrise'))
+    writeFileSync(docked, bytesFor('welcome'))
+
+    const [forDock] = await call<MediaAsset[]>('media:import', [docked])
+    const [forSlide] = await call<MediaAsset[]>('media:import', [own], { forSlides: true })
+    expect(forSlide.internal).toBe(true)
+    expect(store().browsable().map((a) => a.id)).toEqual([forDock.id])
+    // Its address is there for the slides all the same.
+    expect(store().urls()[forSlide.id]).toBeTruthy()
+
+    // The dock's own file, put on a slide: it stays in the dock.
+    const [again] = await call<MediaAsset[]>('media:import', [docked], { forSlides: true })
+    expect(again.id).toBe(forDock.id)
+    expect(store().get(forDock.id)?.internal).toBeUndefined()
+    // A slide's file added to the dock by a person: it joins the dock.
+    await call('media:import', [own])
+    expect(store().browsable().map((a) => a.id).sort()).toEqual([forDock.id, forSlide.id].sort())
+    rmSync(files, { recursive: true, force: true })
+  })
+
+  it('takes a file slides use out of the dock without deleting it, and deletes one nothing uses', async () => {
+    await register()
+    const used = await store().importBuffer('Used.png', bytesFor('used'))
+    const spare = await store().importBuffer('Spare.png', bytesFor('spare'))
+    const themed = await store().importBuffer('Themed.png', bytesFor('themed'))
+    h.library.holders = holders([item('song', 'Song', [slide('s1', used.id)])], {
+      layouts: [{ id: 'look', background: { type: 'image', value: '', assetId: themed.id } } as never]
+    })
+
+    await call('media:delete', [used.id, spare.id, themed.id])
+    // Out of the dock, but still here for the slide and the look that show them.
+    expect(store().browsable()).toEqual([])
+    expect(store().get(used.id)?.internal).toBe(true)
+    expect(store().get(themed.id)?.internal).toBe(true)
+    expect(existsSync(join(h.dir, used.file))).toBe(true)
+    expect(store().has(spare.id)).toBe(false)
+    expect(existsSync(join(h.dir, spare.file))).toBe(false)
+  })
+
   it('hands the screens a video’s playback copy only when it is on disk, and forgets it with the video', async () => {
     const [on, off] = ['a'.repeat(32), 'b'.repeat(32)]
     const clip = (id: string): MediaAsset =>

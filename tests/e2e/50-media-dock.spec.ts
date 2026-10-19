@@ -408,6 +408,47 @@ test('a selection with a file on the screens deletes the rest, and keeps that on
   await expect.poll(async () => (await tileIds()).length, { timeout: 8000 }).toBe(3)
 })
 
+test('deleting a file a slide uses takes it out of the dock and leaves the slide its picture', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-media-'))
+  const file = join(dir, '50-on-a-slide.png')
+  writeFileSync(file, Buffer.concat([PNG, Buffer.from('50-on-a-slide')]))
+  const [pic] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  const tile = dock().locator(`[data-asset-id="${pic.id}"]`)
+  await expect(tile).toBeVisible()
+  const song: ServiceItem = {
+    id: '50-uses-a-picture',
+    name: '50 Uses a picture',
+    kind: 'song',
+    color: '#8b9cf5',
+    themeId: null,
+    arrangement: null,
+    folderId: null,
+    tags: [],
+    slides: [
+      {
+        id: '50-uses-s1',
+        kind: 'image',
+        background: { type: 'image', value: '', assetId: pic.id, fit: 'cover' },
+        layers: [],
+        transition: { kind: 'none', duration: 0 }
+      } as ServiceItem['slides'][number]
+    ],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await invoke(h.page, 'library:saveItem', song)
+
+  await tile.click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: /^Delete/ }).first().click()
+  await h.page.getByRole('dialog', { name: 'Delete this media file?' }).getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await tileIds()).includes(pic.id), { timeout: 8000 }).toBe(false)
+  // Kept for the slide, as ProPresenter's media bin leaves its presentations alone: it still has an address to draw from.
+  const urls = await invoke<Record<string, string>>(h.page, 'media:urls')
+  expect(urls[pic.id], 'the slide lost its picture').toBeTruthy()
+
+  await invoke(h.page, 'library:deleteItem', song.id)
+})
+
 test('a drag carries the selection: onto the deck as slides, and to a new place on the shelf', async () => {
   const items = await storeState<ServiceItem[]>(h.page, 'items')
   const target = items.find((i) => i.slides.length > 0)!

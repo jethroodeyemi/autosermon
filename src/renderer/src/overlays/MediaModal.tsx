@@ -354,6 +354,13 @@ export const MediaModal: React.FC = () => {
   const wantsImage = target === 'image'
   // One library file for a caller, such as a slide's media action: see lib/mediaPick.ts.
   const picking = target === 'pick'
+  /*
+   * A file brought in here is for a slide, a deck or a slide's action — all
+   * but "Open media library…" from the dock — and is kept out of the dock
+   * (media:import forSlides): every picture put on a slide used to land in
+   * the dock as well and fill it up.
+   */
+  const forSlides = target !== null && target !== 'library'
 
   // Image and video are only ever asked for by the slide editor, where the pick goes on the slide.
   const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : picking ? 'Choose media' : 'Add media'
@@ -466,8 +473,20 @@ export const MediaModal: React.FC = () => {
       setBusy(true)
       try {
         // The main process says what it left out and why; what came in is said here, as the dock does.
-        const added = await window.autosermon['media:import'](paths)
+        const added = await window.autosermon['media:import'](paths, { forSlides })
         await useStore.getState().refreshLibrary(['media'])
+        if (forSlides) {
+          // Kept out of the library list, so it goes where it was asked for at once, as an uploaded file does.
+          const usable = added.filter((a) => (wantsVideo ? a.kind === 'video' : wantsImage ? a.kind === 'image' : a.kind !== 'audio'))
+          if (usable.length) {
+            await choose(
+              (picking ? usable.slice(0, 1) : usable).map((a) => ({ kind: a.kind === 'video' ? 'video' : 'image', name: a.name, assetId: a.id }))
+            )
+          } else if (added.length) {
+            push('warn', wantsVideo ? 'That is not a video. Drop a video file.' : wantsImage ? 'That is not a picture. Drop a picture file.' : 'Only pictures and videos can go on a slide.')
+          }
+          return
+        }
         if (added.length) push('success', `Added ${added.length} file${added.length === 1 ? '' : 's'}.`)
       } catch (err) {
         push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
@@ -475,7 +494,7 @@ export const MediaModal: React.FC = () => {
         setBusy(false)
       }
     },
-    [push]
+    [push, forSlides, wantsVideo, wantsImage, picking, choose]
   )
 
   const upload = useCallback(async () => {
@@ -493,7 +512,7 @@ export const MediaModal: React.FC = () => {
       // A pick takes one file, like the image and video asks: the rest would be imported and left unused.
       const picked = await window.autosermon['doc:openDialog'](filters, !wantsVideo && !wantsImage && !picking)
       if (picked.canceled || !picked.paths.length) return
-      const assets = await window.autosermon['media:import'](picked.paths)
+      const assets = await window.autosermon['media:import'](picked.paths, { forSlides })
       if (!assets.length) return
       await refreshLibrary(['media'])
       await choose(
@@ -506,7 +525,7 @@ export const MediaModal: React.FC = () => {
     } finally {
       setBusy(false)
     }
-  }, [wantsVideo, wantsImage, picking, refreshLibrary, choose, push])
+  }, [wantsVideo, wantsImage, picking, forSlides, refreshLibrary, choose, push])
 
   /* ---------------------------------------------------------- network */
 

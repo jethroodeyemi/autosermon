@@ -1412,8 +1412,9 @@ test.describe('Pictures and videos from the media window', () => {
     await expect(add).toHaveCount(0)
   })
 
-  test('a file dropped where the library search found nothing goes into the library', async () => {
+  test('a file dropped on the media window goes on the slide, and stays out of the media dock', async () => {
     const scope = await openItemEditor()
+    const before = await layerIds(scope)
     await tool(scope, 'Image').click()
     const modal = mediaWindow('Choose image')
     await modal.getByRole('button', { name: 'Media library' }).click()
@@ -1440,24 +1441,23 @@ test.describe('Pictures and videos from the media window', () => {
       carried.items.add((document.getElementById('e2e-113-drop') as HTMLInputElement).files![0])
       return carried
     })
-    let dropped: MediaAsset | undefined
-    const addedBefore = await toastCount('Added 1 file')
     const importedBefore = await toastCount('Imported 1 file')
+    const urlsBefore = new Set(Object.keys(await invoke<Record<string, string>>(h.page, 'media:urls')))
     try {
       await empty.dispatchEvent('dragover', { dataTransfer: dt })
       await empty.dispatchEvent('drop', { dataTransfer: dt })
-      await expect
-        .poll(async () => {
-          dropped = (await storeState<MediaAsset[]>(h.page, 'media')).find((a) => a.name.startsWith(name.replace(/\.png$/, '')))
-          return Boolean(dropped)
-        }, { message: 'the dropped file did not reach the library' })
-        .toBe(true)
-      // The window says what came in; main, handed the files, adds no second toast of its own.
-      await expect.poll(() => toastCount('Added 1 file')).toBeGreaterThan(addedBefore)
+      // On the slide at once, as an uploaded file goes: kept out of the library list, it could not be picked there.
+      await expect.poll(() => layerIds(scope), { message: 'the dropped file did not go on the slide' }).toHaveLength(before.length + 1)
+      await expect(modal).toBeHidden()
+      const media = await storeState<MediaAsset[]>(h.page, 'media')
+      expect(media.some((a) => a.name.startsWith(name.replace(/\.png$/, ''))), 'a picture added for a slide landed in the media dock').toBe(false)
+      // The slide still has it to draw: every window's address map holds it, and the dock's list does not.
+      const fresh = Object.keys(await invoke<Record<string, string>>(h.page, 'media:urls')).filter((id) => !urlsBefore.has(id))
+      expect(fresh, 'the dropped file has no address for the slide to draw it from').toHaveLength(1)
+      expect(media.some((a) => a.id === fresh[0])).toBe(false)
       expect(await toastCount('Imported 1 file')).toBe(importedBefore)
     } finally {
       await h.page.evaluate(() => document.getElementById('e2e-113-drop')?.remove())
-      if (dropped) await invoke(h.page, 'media:delete', dropped.id).catch(() => undefined)
       await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ mediaModal: null }))
     }
   })

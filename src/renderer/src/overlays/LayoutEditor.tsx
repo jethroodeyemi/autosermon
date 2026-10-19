@@ -8,7 +8,7 @@
  * copy away.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DisplayLayout, LayoutRegion, LayoutRegionKind, Rect, TextStyle ,
+import type { DisplayLayout, LayoutRegion, LayoutRegionKind, MediaAsset, Rect, TextStyle ,
   Output
 } from '@shared/types'
 import { CANVAS, defaultLayouts } from '@shared/defaults'
@@ -238,6 +238,9 @@ const Editor: React.FC = () => {
   }
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [importing, setImporting] = useState(false)
+  // Backgrounds imported here this session: kept out of the media library list, which names the others.
+  const [ownMedia, setOwnMedia] = useState<MediaAsset[]>([])
+  const pickable = React.useMemo(() => (ownMedia.length ? [...media, ...ownMedia] : media), [media, ownMedia])
   const [assetUrl, setAssetUrl] = useState<string | null>(null)
   const [fadeKey, setFadeKey] = useState(0)
 
@@ -609,8 +612,11 @@ const Editor: React.FC = () => {
   const importMedia = async (): Promise<void> => {
     setImporting(true)
     try {
-      const added = await window.autosermon['media:import']()
+      // The look's own background, kept out of the media dock like a slide's pictures.
+      const added = await window.autosermon['media:import'](undefined, { forSlides: true })
       await refreshLibrary(['media'])
+      const own = added.filter((a) => a.internal)
+      if (own.length) setOwnMedia((was) => [...was, ...own])
       const want = layout.background.type === 'video' ? 'video' : 'image'
       const first = added.find((a) => a.kind === want)
       if (first) setLayout((l) => ({ ...l, background: { ...l.background, assetId: first.id } }))
@@ -910,7 +916,7 @@ const Editor: React.FC = () => {
           onLayout={setLayout}
           onStyle={setStyle}
           onPreset={applyPreset}
-          media={media}
+          media={pickable}
           importing={importing}
           onImportMedia={() => void importMedia()}
           onPopoverChange={onPopoverChange}

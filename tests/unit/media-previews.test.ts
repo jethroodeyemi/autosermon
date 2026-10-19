@@ -346,14 +346,16 @@ describe('a video’s length from its header', () => {
 /* ---------------------------------------------------------- bookkeeping */
 
 describe('which files want a preview', () => {
-  it('a video without a poster or a length, a picture without a thumbnail, and nothing internal or audio', () => {
+  it('a video without a poster or a length, a picture without a thumbnail, and no internal picture or audio', () => {
     expect(needsPreview(asset('a'))).toBe(true)
     expect(needsPreview(asset('b', { thumb: 'data:x' }))).toBe(true)
     expect(needsPreview(asset('c', { duration: 4 }))).toBe(true)
     expect(needsPreview(asset('d', { thumb: 'data:x', duration: 4 }))).toBe(false)
     expect(needsPreview(asset('e', { kind: 'image', mime: 'image/png' }))).toBe(true)
     expect(needsPreview(asset('f', { kind: 'image', mime: 'image/png', thumb: 'data:x' }))).toBe(false)
-    expect(needsPreview(asset('g', { internal: true }))).toBe(false)
+    // A slide's own video still wants its poster: the deck's thumbnails of its slides are drawn from it.
+    expect(needsPreview(asset('g', { internal: true }))).toBe(true)
+    expect(needsPreview(asset('i', { kind: 'image', mime: 'image/png', internal: true }))).toBe(false)
     expect(needsPreview(asset('h', { kind: 'audio', mime: 'audio/mpeg' }))).toBe(false)
   })
 
@@ -533,13 +535,16 @@ describe('the media store’s previews', () => {
     expect(shell.thumbnail).not.toHaveBeenCalled()
   })
 
-  it('refuses rubbish, an unknown id and an internal file, without throwing', async () => {
+  it('refuses rubbish, an unknown id and an internal picture, without throwing; a slide’s own video answers', async () => {
     expect(await call<MediaPreview[]>('media:previews', null)).toEqual([])
     expect(await call<MediaPreview[]>('media:previews', ['nope', 7, ''])).toEqual([])
     const store = mediaStore()!
     const slide = await store.importBuffer('deck video.mp4', Buffer.concat([ftyp, moov(mvhd0(1, 5))]), 'video/mp4', {
       internal: true
     })
-    expect(await call<MediaPreview[]>('media:previews', [slide.id])).toEqual([])
+    // Its slides' thumbnails are drawn from its poster, so it answers with what it has: its length here.
+    expect((await call<MediaPreview[]>('media:previews', [slide.id]))[0]).toMatchObject({ id: slide.id, duration: 5 })
+    const picture = await store.importBuffer('deck picture.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'), 'image/png', { internal: true })
+    expect(await call<MediaPreview[]>('media:previews', [picture.id])).toEqual([])
   })
 })

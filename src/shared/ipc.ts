@@ -575,8 +575,18 @@ export interface ApiSchema {
   'media:list': () => Promise<MediaAsset[]>
   /** Every asset's URL by id, internal ones included: what a slide is painted from. */
   'media:urls': () => Promise<Record<Id, string>>
-  'media:import': (paths?: string[]) => Promise<MediaAsset[]>
-  /** One file, or a selection, removed in one write. */
+  /**
+   * Files into the media library: the ones named, or those picked in a file
+   * dialog. `forSlides`: added for a slide, a deck or a theme rather than to
+   * the media dock, so they are kept internal (MediaAsset.internal) and never
+   * listed there; a file already in the dock stays in it.
+   */
+  'media:import': (paths?: string[], options?: { forSlides?: boolean }) => Promise<MediaAsset[]>
+  /**
+   * One file, or a selection, out of the media library in one write. A file
+   * slides, themes or props still use leaves the dock and the lists but is
+   * kept for them; the rest are deleted.
+   */
   'media:delete': (id: Id | Id[]) => Promise<void>
   'media:url': (id: Id) => Promise<string>
   /** Renames an asset or moves it to another shelf. */

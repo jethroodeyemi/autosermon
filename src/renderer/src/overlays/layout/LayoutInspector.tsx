@@ -775,7 +775,10 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               onClick={(e) => openUnder(e, mediaItems, 240)}
             >
               {importing ? <Spinner /> : <span style={{ color: 'var(--fg-subtle)' }}>▣</span>}
-              <span className={s.mediaName}>{chosen ? chosen.name : `Choose ${mediaKind}…`}</span>
+              {/* A background imported for this look alone is not in the media library's list. */}
+              <span className={s.mediaName}>
+                {chosen ? chosen.name : bg.assetId ? `Own ${mediaKind === 'video' ? 'video' : 'picture'}` : `Choose ${mediaKind}…`}
+              </span>
               <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
             </button>
             {pool.length === 0 && (

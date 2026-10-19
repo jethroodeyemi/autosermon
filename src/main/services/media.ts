@@ -54,6 +54,7 @@ import {
   needsPreview,
   picturePage,
   posterPage,
+  previewable,
   previewOf,
   readGrabTitle,
   videoFileDuration
@@ -1726,7 +1727,7 @@ class MediaStoreImpl implements MediaStore {
    */
   async preview(id: Id): Promise<MediaPreview | null> {
     const asset = this.assets.get(id)
-    if (!asset || asset.internal || asset.kind === 'audio') return null
+    if (!asset || asset.kind === 'audio' || !previewable(asset)) return null
     if (!needsPreview(asset)) return previewOf(asset)
     const made = await this.previews.run(id)
     if (made) return made
@@ -1780,7 +1781,7 @@ class MediaStoreImpl implements MediaStore {
 
       // Onto the file as it is now: it may have been renamed, filed or deleted meanwhile.
       const current = this.assets.get(id)
-      if (!current || current.internal) return null
+      if (!current || !previewable(current)) return null
       const next: MediaAsset = { ...current }
       if (thumb && !next.thumb) next.thumb = thumb
       if (isVideo && duration && !(typeof next.duration === 'number' && next.duration > 0)) next.duration = duration
@@ -1854,7 +1855,8 @@ class MediaStoreImpl implements MediaStore {
       const next: MediaAsset = { ...asset, internal: true, folderId: null }
       delete next.order
       // Its file goes at the next launch (tidyThumbs): deleted now, a person importing it again at once could lose the new one.
-      delete next.thumb
+      // A video keeps its poster: the deck's thumbnails of its slides are drawn from it.
+      if (next.kind !== 'video') delete next.thumb
       this.assets.set(id, next)
       marked += 1
     }
@@ -2282,8 +2284,16 @@ const mod: ServiceModule = {
      */
     ctx.handle('media:urls', async () => store.urls())
 
-    ctx.handle('media:import', async (paths?: string[]) => {
+    ctx.handle('media:import', async (paths?: string[], options?: { forSlides?: boolean }) => {
       let chosen = paths ?? []
+      /*
+       * A file added in the slide editor, to a deck or to a theme is the
+       * slide's, not the dock's: every picture put on a slide used to land in
+       * the dock too and fill it. Kept internal, as an imported deck's
+       * pictures are, it is listed nowhere a person browses and goes with
+       * the last thing that uses it.
+       */
+      const internal = options?.forSlides === true
       // A caller that passes its own files says what came in, and where it put them.
       const picked = chosen.length === 0
       if (picked) {
@@ -2302,7 +2312,7 @@ const mod: ServiceModule = {
         if (res.canceled) return []
         chosen = res.filePaths
       }
-      const imported = await store.importPaths(chosen)
+      const imported = await store.importPaths(chosen, { internal })
       if (imported.length > 0) {
         await store.flush()
         // Announced here: the library's next save need not name the media again.
@@ -2325,7 +2335,18 @@ const mod: ServiceModule = {
       const showing = assetsShowing(state)
       const kept = ids.filter((one) => showing.has(one) && store.has(one))
       const doomed = ids.filter((one) => !showing.has(one))
-      for (const one of doomed) await store.remove(one)
+      /*
+       * A file a slide, theme, prop or message theme still uses only leaves
+       * the dock and the lists, as taking a file out of ProPresenter's media
+       * bin leaves its presentations alone: deleted, those slides went black.
+       * It is kept internal, as a slide's own pictures are, and goes with
+       * the last thing that uses it.
+       */
+      const library = ctx.services.library
+      const used = library ? assetsInUse(library.assetHolders()) : null
+      const forSlides = used ? doomed.filter((one) => used.has(one)) : []
+      store.markInternal(forSlides)
+      for (const one of doomed) if (!forSlides.includes(one)) await store.remove(one)
       if (doomed.length > 0) {
         await store.flush()
         ctx.emit({ type: 'library:changed', collections: ['media'] })
