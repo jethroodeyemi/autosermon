@@ -60,6 +60,45 @@ const live = async (): Promise<string | null> => {
 
 const deck = (): Locator => page.locator('[data-tour="slides"]:visible')
 const section = (entry: number): Locator => deck().locator(`[data-section-entry="${entry}"]`)
+
+/*
+ * Only the items near the view are drawn. These scroll the deck the way the
+ * app scrolls it, which opens nothing: through it, to read the whole order,
+ * and down to an entry, to draw it before a test works on it.
+ */
+const orderShown = (): Promise<string[]> =>
+  deck().evaluate(async (el) => {
+    const seen = new Map<number, string>()
+    const frames = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    const read = (): void =>
+      el.querySelectorAll('[data-section-entry]').forEach((s) => {
+        seen.set(Number(s.getAttribute('data-section-entry')), s.getAttribute('data-item-id') ?? 'heading')
+      })
+    const start = el.scrollTop
+    el.scrollTop = 0
+    await frames()
+    read()
+    while (el.scrollTop < el.scrollHeight - el.clientHeight - 1) {
+      el.scrollTop += Math.max(40, el.clientHeight / 2)
+      await frames()
+      read()
+    }
+    el.scrollTop = start
+    await frames()
+    return [...seen].sort((a, b) => a[0] - b[0]).map(([at, id]) => `${at}:${id}`)
+  })
+const reach = (entry: number): Promise<void> =>
+  deck().evaluate(async (el, at) => {
+    const frames = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    const drawn = (): boolean => el.querySelector(`[data-section-entry="${at}"]`) !== null
+    if (drawn()) return
+    el.scrollTop = 0
+    await frames()
+    while (!drawn() && el.scrollTop < el.scrollHeight - el.clientHeight - 1) {
+      el.scrollTop += Math.max(40, el.clientHeight / 2)
+      await frames()
+    }
+  }, entry)
 const bar = (entry: number): Locator => section(entry).locator('[data-section-bar]')
 /** A card of entry `entry`, whether or not it is the open one. */
 const cardOf = (entry: number, index: number): Locator =>
@@ -181,9 +220,8 @@ test('every item of the running order is in the deck, in order, with its heading
 
   await expect(section(0)).toHaveAttribute('data-section-heading', '')
   await expect(section(0)).toHaveText(`${P} Opening songs`)
-  const shown = await deck()
-    .locator('[data-section-entry]')
-    .evaluateAll((els) => els.map((el) => `${el.getAttribute('data-section-entry')}:${el.getAttribute('data-item-id') ?? 'heading'}`))
+  // Only the items near the view are drawn: the order is read as the deck is scrolled through it.
+  const shown = await orderShown()
   expect(shown).toEqual(ORDER.map((id, at) => `${at}:${id === HEADING ? 'heading' : id}`))
 
   // Each item under its bar, with its slides in the deck's grid.
@@ -240,6 +278,7 @@ test('a row clicked brings its item’s bar to the top of the deck', async () =>
 test('a slide clicked in an item further down goes live as that item’s', async () => {
   await openEntry(ALPHA.id, 1)
   await invoke(page, 'program:setLive', true)
+  await reach(3)
   await cardOf(3, 2).click()
   await expect.poll(live).toBe(`${CHARLIE.id}:2`)
   expect(await state<string>('activeItemId')).toBe(CHARLIE.id)
@@ -250,6 +289,7 @@ test('a slide clicked in an item further down goes live as that item’s', async
 })
 
 test('Next from an item’s last slide goes live on the next item’s first, and the deck follows', async () => {
+  await reach(3)
   await cardOf(3, CHARLIE.slides.length - 1).click()
   await expect.poll(live).toBe(`${CHARLIE.id}:${CHARLIE.slides.length - 1}`)
   await settled()
@@ -265,18 +305,21 @@ test('Next from an item’s last slide goes live on the next item’s first, and
 })
 
 test('an item the order holds twice is there twice, and each copy goes live as its own', async () => {
-  await expect(deck().locator(`[data-section-entry][data-item-id="${ALPHA.id}"]`)).toHaveCount(2)
+  expect((await orderShown()).filter((one) => one.endsWith(`:${ALPHA.id}`))).toHaveLength(2)
 
   // The first copy, clicked: entry 1, and Next goes on to Bravo.
+  await reach(1)
   await cardOf(1, ALPHA.slides.length - 1).click()
   await expect.poll(live).toBe(`${ALPHA.id}:${ALPHA.slides.length - 1}`)
   expect(await state<number>('activeEntry')).toBe(1)
   await expect(section(1)).toHaveAttribute('data-section-open', 'true')
+  await reach(4)
   await expect(section(4)).not.toHaveAttribute('data-section-open', 'true')
   await store('nextSlide')
   await expect.poll(live).toBe(`${BRAVO.id}:0`)
 
   // The second copy, clicked: entry 4, and Next goes on to Delta.
+  await reach(4)
   await cardOf(4, ALPHA.slides.length - 1).click()
   await expect.poll(live).toBe(`${ALPHA.id}:${ALPHA.slides.length - 1}`)
   expect(await state<number>('activeEntry')).toBe(4)
@@ -290,6 +333,7 @@ test('an item the order holds twice is there twice, and each copy goes live as i
 test('reading another song leaves Next on the copy that is up, and that copy alone marked', async () => {
   // The second copy of Alpha's last slide up.
   await openEntry(ALPHA.id, 4)
+  await reach(4)
   await cardOf(4, ALPHA.slides.length - 1).click()
   await expect.poll(live).toBe(`${ALPHA.id}:${ALPHA.slides.length - 1}`)
   await settled()
@@ -323,6 +367,7 @@ test('reading ahead leaves the first slide cued on the song chosen', async () =>
 
 test('the live song’s row, clicked from further down, brings its bar to the top in one scroll', async () => {
   await openEntry(BRAVO.id, 2)
+  await reach(2)
   await cardOf(2, BRAVO.slides.length - 1).click()
   await expect.poll(live).toBe(`${BRAVO.id}:${BRAVO.slides.length - 1}`)
   await openEntry(DELTA.id, 5)
@@ -364,6 +409,7 @@ test('a song put up from elsewhere is followed when the operator had only scroll
 
 test('Ctrl+A on a card of another item opens it with every slide of it selected', async () => {
   await openEntry(ALPHA.id, 1)
+  await reach(3)
   const card = cardOf(3, 1)
   await card.scrollIntoViewIfNeeded()
   await card.focus()
