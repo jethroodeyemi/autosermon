@@ -228,6 +228,8 @@ textarea.field::placeholder,
 }
 .tileFrame {
   display: block;
+  /* Said outright: a button's flex children are not stretched to it, and the thumbnail inside has no width of its own (contain: strict). */
+  width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: var(--r);
   overflow: hidden;
