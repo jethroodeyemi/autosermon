@@ -1350,13 +1350,19 @@ test.describe('media library', () => {
       expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === asset.id)).toBe(true)
       expect((await programState()).content?.type).toBe('slide')
 
-      // Cleared, it goes, and the protocol answers instead of hanging.
+      // Cleared, it leaves the library; the slide that shows it keeps it, as ProPresenter's media bin leaves its presentations alone.
       await invoke(h.page, 'program:clear')
       await invoke(h.page, 'media:delete', asset.id)
-      mine.delete(asset.id)
-      expect(await loadable()).toBe(false)
-      expect(existsSync(onDisk), 'the file should be gone, not just unlisted').toBe(false)
       expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === asset.id)).toBe(false)
+      expect(existsSync(onDisk), 'the slide that uses it lost its picture').toBe(true)
+      expect(await loadable(), 'the slide that uses it can no longer draw it').toBe(true)
+
+      // With the slide gone for good, out of Recovery too, the file goes with it, and the protocol answers instead of hanging.
+      await invoke(h.page, 'library:deleteItem', item.id)
+      await invoke(h.page, 'library:purgeDeleted', item.id)
+      mine.delete(asset.id)
+      await expect.poll(() => existsSync(onDisk), { message: 'the file should be gone, not just unlisted' }).toBe(false)
+      expect(await loadable()).toBe(false)
     } finally {
       await invoke(h.page, 'program:clear').catch(() => undefined)
       await invoke(h.page, 'library:deleteItem', item.id).catch(() => undefined)

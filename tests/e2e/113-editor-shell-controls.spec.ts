@@ -1450,11 +1450,13 @@ test.describe('Pictures and videos from the media window', () => {
       await expect.poll(() => layerIds(scope), { message: 'the dropped file did not go on the slide' }).toHaveLength(before.length + 1)
       await expect(modal).toBeHidden()
       const media = await storeState<MediaAsset[]>(h.page, 'media')
-      expect(media.some((a) => a.name.startsWith(name.replace(/\.png$/, ''))), 'a picture added for a slide landed in the media dock').toBe(false)
+      // In the store's list of every file, marked as the slide's own: the dock and the pickers leave those out.
+      const dropped = media.find((a) => a.name.startsWith(name.replace(/\.png$/, '')))
+      expect(dropped?.internal, 'a picture added for a slide landed in the media dock').toBe(true)
       // The slide still has it to draw: every window's address map holds it, and the dock's list does not.
       const fresh = Object.keys(await invoke<Record<string, string>>(h.page, 'media:urls')).filter((id) => !urlsBefore.has(id))
       expect(fresh, 'the dropped file has no address for the slide to draw it from').toHaveLength(1)
-      expect(media.some((a) => a.id === fresh[0])).toBe(false)
+      expect(fresh).toEqual([dropped!.id])
       expect(await toastCount('Imported 1 file')).toBe(importedBefore)
     } finally {
       await h.page.evaluate(() => document.getElementById('e2e-113-drop')?.remove())
