@@ -379,6 +379,31 @@ describe('showing the kept Presentation again', () => {
     expect(await fitsIn(() => boxes[0].report(BOX.w + 20, BOX.h))).toBeGreaterThanOrEqual(1)
   })
 
+  /*
+   * In the app some of a kept page's observers are still watching as it is
+   * hidden, and each reported its box at no size. Each of those asked for a
+   * fit, and all three hundred ran as Presentation came back, to the sizes
+   * the words already had (18 Oct): two thirds of a second, after a media
+   * import, to go back to the deck.
+   */
+  it('fits nothing for a box hidden with its page, nor as it comes back at the size it had', async () => {
+    const boxes = [...watching].filter((o) => o.els.some((el) => el.tagName === 'div'))
+    expect(boxes.length).toBeGreaterThanOrEqual(N)
+    await act(() => root.render(page(true)))
+    // Hidden, display: none: every box is at no size.
+    expect(await fitsIn(() => boxes.forEach((o) => o.report(0, 0)))).toBe(0)
+    expect(await fitsIn(() => root.render(page(false)))).toBe(0)
+    expect(await fitsIn(() => boxes.forEach((o) => o.report(BOX.w, BOX.h)))).toBe(0)
+  })
+
+  it('fits a box that had no size once it has a new one', async () => {
+    const boxes = [...watching].filter((o) => o.els.some((el) => el.tagName === 'div'))
+    expect(await fitsIn(() => boxes[0].report(0, 0))).toBe(0)
+    expect(await fitsIn(() => boxes[0].report(BOX.w + 20, BOX.h))).toBeGreaterThanOrEqual(1)
+    // A box with a width and no height, or the other way, is a resize like any other.
+    expect(await fitsIn(() => boxes[1].report(BOX.w, 0))).toBeGreaterThanOrEqual(1)
+  })
+
   it('fits again when the font the words are set in arrives', async () => {
     expect(await fitsIn(() => doc.fonts.load('A face no card uses'))).toBe(0)
     expect(await fitsIn(() => doc.fonts.load('Geist'))).toBe(N)

@@ -367,6 +367,16 @@ function useAutofit(
       const box = entries[entries.length - 1]?.contentRect
       const at = fittedAt.current
       if (box && at && Math.abs(box.width - at.w) < 0.01 && Math.abs(box.height - at.h) < 0.01) return
+      /*
+       * A box with no size has nothing to fit (fitFontSize leaves it at its
+       * base) and shows nothing. Every box of a kept page is at no size while
+       * another page shows (App.tsx Freeze), and some of their observers are
+       * still watching as it goes: each asked for a fit, and after a media
+       * import three hundred ran at once as Presentation came back, all to
+       * the sizes the words already had (18 Oct). The size a box comes back
+       * at is reported like any other.
+       */
+      if (box && box.width === 0 && box.height === 0) return
       setResizes((n) => n + 1)
     })
     ro.observe(outer)
