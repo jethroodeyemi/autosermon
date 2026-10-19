@@ -28,6 +28,12 @@ export const slideText = (slide: Slide): string =>
     .join('\n')
     .trim()
 
+/** Whether the deck's filter, `q` lowercased, shows a slide: its words, its name or its group. */
+export const slideMatches = (slide: Slide, q: string): boolean =>
+  slideText(slide).toLowerCase().includes(q) ||
+  (slide.title ?? '').toLowerCase().includes(q) ||
+  (slide.group ?? '').toLowerCase().includes(q)
+
 /** A one-line excerpt for the list view and menus. */
 export const slideExcerpt = (slide: Slide): string => {
   const text = slideText(slide).replace(/\s+/g, ' ').trim()
@@ -66,6 +72,13 @@ export interface SlideCardProps {
   groupColor?: string
   draggable: boolean
   dropSide: 'left' | 'right' | null
+  /**
+   * False for a card of another item in a playlist's deck (PlaylistDeck). Its
+   * place is then named data-section-slide-index, so `[data-slide-index]`
+   * still finds the open item's cards and only those, as it did when the deck
+   * showed one item.
+   */
+  inOpenItem?: boolean
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
   onEdit: (index: number) => void
@@ -86,11 +99,19 @@ const drawsTimer = (slide: Slide): boolean => slide.layers.some((l) => l.kind ==
  * it and no others; and the clock read only by a slide that shows one, so a
  * running timer redraws the timer slides instead of the whole deck.
  */
-const Thumb: React.FC<{ slide: Slide; width: number }> = ({ slide, width }) => {
+const ThumbView: React.FC<{ slide: Slide; width: number }> = ({ slide, width }) => {
   const resolveAsset = useAssetResolver()
   if (drawsTimer(slide)) return <TimedThumb slide={slide} width={width} resolveAsset={resolveAsset} />
   return <SlideView transparency still deferFit slide={slide} width={width} resolveAsset={resolveAsset} />
 }
+
+/**
+ * Memoised apart from the card: a card is drawn again when its marks change
+ * (selected, live, the item it is in opened), and the picture inside it is
+ * the same picture. A playlist's deck re-marks every card of two items when
+ * the operator moves from one to the next.
+ */
+const Thumb = React.memo(ThumbView)
 
 const TimedThumb: React.FC<{ slide: Slide; width: number; resolveAsset: (id: string) => string | undefined }> = ({
   slide,
@@ -126,6 +147,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   groupColor,
   draggable,
   dropSide,
+  inOpenItem = true,
   onSelect,
   onGoLive,
   onEdit,
@@ -148,7 +170,8 @@ const SlideCardView: React.FC<SlideCardProps> = ({
       className={cx(s.card, dropSide === 'left' && s.dropLeft, dropSide === 'right' && s.dropRight)}
       style={{ width: deckSized(picture, CARD_FRAME) }}
       title={tip}
-      data-slide-index={index}
+      data-slide-index={inOpenItem ? index : undefined}
+      data-section-slide-index={inOpenItem ? undefined : index}
       data-slide-live={live || undefined}
       data-slide-held={held ? true : undefined}
       tabIndex={0}

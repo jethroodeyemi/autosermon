@@ -954,11 +954,23 @@ export const systemActions: ActionSpec[] = [
     summary: 'Show an item’s slides on the Presentation screen, with a slide selected.',
     risk: 'read',
     runs: 'renderer',
-    store: ['setActiveItem', 'selectSlide', 'setScreen'],
-    args: object({ itemId: id('Item'), slide: opt(int('0-based slide to select.', { minimum: 0 })) }),
+    store: ['revealItem', 'showOpenItem', 'setScreen'],
+    notes:
+      'An item in the open playlist is shown among the rest of the running order, one item after another, and scrolled to; read scope ui gives deck and openEntry. entry picks the copy of an item the running order holds twice; alone shows it on its own, as from a library folder.',
+    args: object({
+      itemId: id('Item'),
+      slide: opt(int('0-based slide to select.', { minimum: 0 })),
+      entry: opt(int('0-based place in the open playlist’s running order, for an item it holds more than once.', { minimum: 0 })),
+      alone: opt(bool('Show it on its own rather than among the open playlist.'))
+    }),
     async prepare(a, env) {
       const item = await R.item(env, a.itemId)
-      return { itemId: item.id, slide: a.slide === undefined ? 0 : R.slideIndex(item, a.slide) }
+      return {
+        itemId: item.id,
+        slide: a.slide === undefined ? 0 : R.slideIndex(item, a.slide),
+        ...(a.entry !== undefined ? { entry: a.entry } : {}),
+        ...(a.alone !== undefined ? { alone: a.alone } : {})
+      }
     }
   },
   {

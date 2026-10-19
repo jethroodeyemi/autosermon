@@ -533,6 +533,115 @@
   align-items: flex-start;
 }
 
+/* ------------------------------------------------ a playlist's deck */
+
+/*
+ * Every item of the running order, one after another (PlaylistDeck.tsx). The
+ * heights here are the ones the deck places undrawn items by
+ * (deckSections.ts: BAR_HEIGHT, HEADING_HEIGHT, SECTION_GAP, EMPTY_HEIGHT):
+ * change one, change the other.
+ */
+.sections {
+  display: flex;
+  flex-direction: column;
+}
+
+.section {
+  flex: none;
+  padding-bottom: 18px;
+}
+
+/* An item's bar, as ProPresenter's: its colour, its name, New slide and its menu. */
+.sectionBar {
+  height: 30px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  cursor: default;
+}
+.sectionBar:hover {
+  border-color: var(--border-strong);
+}
+
+/* The item being worked in: the one the toolbar, the keys and the selection act on. */
+.sectionOpen .sectionBar {
+  border-color: var(--border-hover);
+  background: var(--selected);
+}
+
+.sectionSwatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.sectionName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.sectionOpen .sectionName {
+  color: var(--fg);
+}
+
+/* An item with no slides: a line saying so, with New slide and Add content on the open one's (EMPTY_HEIGHT). */
+.sectionEmpty {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+
+/* A heading of the running order: a line between items, as in the library. */
+.sectionHeading {
+  flex: none;
+  height: 34px;
+  padding: 4px 2px 0;
+  line-height: 16px;
+  color: var(--fg-subtle);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sectionMediaDrop {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-md);
+}
+
+/* Stands in for the items scrolled far out of view (PlaylistDeck). */
+.deckSpacer {
+  flex: none;
+  pointer-events: none;
+}
+
+/* Stands in for rows of a long item's cards not drawn: a line of the grid, or of the list, to itself. */
+.rowsSpacer {
+  flex: none;
+  width: 100%;
+  pointer-events: none;
+}
+
 
 .stageEmpty {
   flex: 1;

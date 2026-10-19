@@ -133,6 +133,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   setSettingsPage: by('open_settings', 'sign_in'),
   openTemplateEditor: by('open_template_editor'),
   setActiveItem: by('open_item'),
+  showOpenItem: by('open_item'),
   revealItem: by('open_item'),
   setActivePlaylist: by('open_playlist'),
   selectSlide: by('select_slide', 'open_item'),

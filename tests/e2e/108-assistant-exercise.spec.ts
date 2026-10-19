@@ -161,6 +161,19 @@ test.describe('the window and its editors', () => {
     expect(await ui<string>('activeItemId')).toBe(grace.id)
     expect(await ui<number>('selectedSlideIndex')).toBe(1)
 
+    // In the open playlist: at the entry named, among the rest of it; and on its own, as from a library folder.
+    const openId = await ui<string | null>('activePlaylistId')
+    const order = (await ui<Array<{ id: string; itemIds: string[] }>>('playlists')).find((p) => p.id === openId)
+    const entry = order?.itemIds.indexOf(grace.id) ?? -1
+    if (entry >= 0) {
+      await d.exercise('open_item', { itemId: grace.id, entry })
+      expect(await ui<number>('activeEntry')).toBe(entry)
+      await expect(h.page.locator(`[data-tour="slides"] [data-section-entry="${entry}"][data-section-open]`)).toHaveCount(1)
+    }
+    await d.exercise('open_item', { itemId: grace.id, alone: true })
+    expect(await ui<string | null>('shownAlone')).toBe(grace.id)
+    await expect(h.page.locator('[data-tour="slides"][data-deck="playlist"]')).toHaveCount(0)
+
     await d.exercise('select_slide', { slide: 2 })
     expect(await ui<number>('selectedSlideIndex')).toBe(2)
 

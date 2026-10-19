@@ -14,7 +14,7 @@ import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
 import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
 import { useAiProvider } from '@/hooks/useAiProvider'
-import { useStore } from '@/store'
+import { chosenPlace, useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { liveSlideIndex, programSlideIndex } from '@/lib/live'
 import { slideThemeId, themeItemSlide } from '@/lib/theme'
@@ -40,7 +40,8 @@ import { LibrarySidebar } from './LibrarySidebar'
 import { TranscriptColumn } from './TranscriptColumn'
 import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
-import { cloneSlide, slideText } from './SlideCard'
+import { PlaylistDeck, type DeckHandlers, type DeckMark } from './PlaylistDeck'
+import { cloneSlide, slideMatches, slideText } from './SlideCard'
 import { deckScale } from './deckSize'
 import { shiftRange, shownSelection, toggleSlide } from './deckSelection'
 import { useStableCallback } from '@/lib/useStableCallback'
@@ -49,7 +50,7 @@ import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
-import { firstItemOf, itemLookup } from '@/lib/runningOrder'
+import { deckEntry, firstItemOf, itemLookup, liveEntryIn } from '@/lib/runningOrder'
 import { updateItemsWith } from './itemEdits'
 
 const PANELS: PanelSpec[] = [
@@ -95,6 +96,17 @@ const ITEM_TYPES: Array<{ kind: ItemKind; label: string }> = [
   { kind: 'song', label: 'Song' },
   { kind: 'presentation', label: 'Presentation' }
 ]
+
+/**
+ * Whether the deck's key handler acts on a key (ServiceScreen onKeyDown): the
+ * keys a card with the focus answers, which open its item when it is not the
+ * open one.
+ */
+const deckKey = (e: React.KeyboardEvent): boolean => {
+  const key = e.key.toLowerCase()
+  if (e.metaKey || e.ctrlKey) return ['a', 'c', 'd', 'x', 'v', 'r', 'backspace'].includes(key)
+  return e.key === 'Delete' || e.key === 'Enter' || e.key === 'F2' || key === 'e'
+}
 
 /** Slides copied inside the app keep their full fidelity, unlike text on the OS clipboard. */
 let slideClipboard: Slide[] = []
@@ -214,6 +226,9 @@ export const ServiceScreen: React.FC = () => {
   const themes = useStore((st) => st.themes)
   const activeItemId = useStore((st) => st.activeItemId)
   const activePlaylistId = useStore((st) => st.activePlaylistId)
+  const activeEntry = useStore((st) => st.activeEntry)
+  const shownAlone = useStore((st) => st.shownAlone)
+  const deckReveal = useStore((st) => st.deckReveal)
   const selectedSlideIndex = useStore((st) => st.selectedSlideIndex)
   const selectSlide = useStore((st) => st.selectSlide)
   const view = useStore((st) => st.view)
@@ -252,8 +267,16 @@ export const ServiceScreen: React.FC = () => {
   // sidebar and rail widths.
   const stagePanels = useDockSizes('serviceStage', STAGE_PANEL_IDS)
 
-  const item = items.find((i) => i.id === activeItemId) ?? null
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
+  const item = (activeItemId ? itemById.get(activeItemId) : undefined) ?? null
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
+  /*
+   * Where the deck shows the open item: among the rest of the open playlist,
+   * one after another as ProPresenter shows a playlist (PlaylistDeck), or on
+   * its own (-1) — opened from a library folder, or not in the playlist.
+   */
+  const openEntry = deckEntry(playlist, item?.id ?? null, activeEntry, shownAlone)
+  const continuous = playlist !== null && openEntry >= 0
   /*
    * What the empty deck offers to open: the first song of the open running
    * order, past any heading at its top, rather than the library's first item.
@@ -273,12 +296,7 @@ export const ServiceScreen: React.FC = () => {
     const q = slideFilter.trim().toLowerCase()
     const all = item.slides.map((slide, index) => ({ slide, index }))
     if (!q) return all
-    return all.filter(
-      ({ slide }) =>
-        slideText(slide).toLowerCase().includes(q) ||
-        (slide.title ?? '').toLowerCase().includes(q) ||
-        (slide.group ?? '').toLowerCase().includes(q)
-    )
+    return all.filter(({ slide }) => slideMatches(slide, q))
   }, [item, slideFilter])
   /** The slides the filter shows, by their place in the deck, in order; null when it hides none. */
   const shownSlides = useMemo(
@@ -299,26 +317,56 @@ export const ServiceScreen: React.FC = () => {
    * what the filter shows of it, and the only part anything acts on.
    */
   const [allSelected, setSelection] = useState<number[]>(() => [useStore.getState().selectedSlideIndex])
-  const selection = useMemo(() => shownSelection(allSelected, shownSlides), [allSelected, shownSlides])
+  /*
+   * Another item opened, or another copy of it in the running order: the
+   * slide it was opened on, its first unless it was opened at one (a slide
+   * clicked in another item of a playlist's deck). Not on opening the screen,
+   * which keeps the slide selected. Read from the store in the draw that
+   * opens it, so the item opened is never drawn for a frame with the last
+   * one's selection.
+   */
+  const openedKey = `${activeItemId}:${openEntry}`
+  const openedItem = useRef(openedKey)
+  const opening = openedItem.current !== openedKey
+  const selection = useMemo(
+    () => shownSelection(opening ? [selectedSlideIndex] : allSelected, shownSlides),
+    [allSelected, opening, selectedSlideIndex, shownSlides]
+  )
   const anchor = useRef<number>(useStore.getState().selectedSlideIndex)
   const stageRef = useRef<HTMLDivElement>(null)
   // The deck's scroller, which the Size slider scales while it is held.
   const deckRef = useRef<HTMLDivElement>(null)
 
-  // Another item opened: its first slide. Not on opening the screen, which keeps the slide selected.
-  const openedItem = useRef(activeItemId)
   useEffect(() => {
-    if (openedItem.current === activeItemId) return
-    openedItem.current = activeItemId
-    setSelection([0])
-    anchor.current = 0
-  }, [activeItemId])
+    if (openedItem.current === openedKey) return
+    openedItem.current = openedKey
+    const at = useStore.getState().selectedSlideIndex
+    setSelection([at])
+    anchor.current = at
+  }, [openedKey])
 
+  // The store's selected slide as last taken in here (handOver).
+  const seenIndex = useRef(selectedSlideIndex)
   useEffect(() => {
+    if (seenIndex.current === selectedSlideIndex) return
+    seenIndex.current = selectedSlideIndex
     // Keep in step when something else (hotkeys, the assistant) moves the caret.
     setSelection((cur) => (cur.length === 1 && cur[0] === selectedSlideIndex ? cur : [selectedSlideIndex]))
     anchor.current = selectedSlideIndex
   }, [selectedSlideIndex])
+
+  /*
+   * The item just opened, with its selection set here rather than left to the
+   * two effects above, which would put it back on the one slide opened a draw
+   * later: Ctrl+A on a card of another item of a playlist's deck opened it
+   * with that card alone selected.
+   */
+  const handOver = (): void => {
+    const st = useStore.getState()
+    const pl = st.playlists.find((p) => p.id === st.activePlaylistId)
+    openedItem.current = `${st.activeItemId}:${deckEntry(pl, st.activeItemId, st.activeEntry, st.shownAlone)}`
+    seenIndex.current = st.selectedSlideIndex
+  }
 
   const onSelect = useCallback(
     (index: number, e: React.MouseEvent) => {
@@ -362,7 +410,31 @@ export const ServiceScreen: React.FC = () => {
     liveSlideIndex(st.program, itemId, itemSlides) === null ? programSlideIndex(st.program, itemId, itemSlides) : null
   )
   const heldWhy = useStore((st) => (st.program.blackout ? 'blacked out' : 'the output is off'))
-
+  /*
+   * The same, for a playlist's deck, which shows the slide on the program
+   * wherever it is in the running order and not only in the open item.
+   */
+  const programItemId = useStore((st) => (st.program.content?.type === 'slide' ? st.program.content.itemId : null))
+  const programSlides = programItemId ? itemById.get(programItemId)?.slides : undefined
+  const programLive = useStore((st) => liveSlideIndex(st.program, programItemId, programSlides))
+  const programHeld = useStore((st) =>
+    liveSlideIndex(st.program, programItemId, programSlides) === null
+      ? programSlideIndex(st.program, programItemId, programSlides)
+      : null
+  )
+  // In the copy it went up from, which need not be the copy open: the deck's scroll opens the item it reaches.
+  const liveCopy = useStore((st) => st.liveCopy)
+  const programEntry = liveEntryIn(playlist, programItemId, liveCopy)
+  const deckLive = useMemo(
+    (): DeckMark | null =>
+      programItemId && programLive !== null ? { itemId: programItemId, index: programLive, entry: programEntry } : null,
+    [programEntry, programItemId, programLive]
+  )
+  const deckHeld = useMemo(
+    (): DeckMark | null =>
+      programItemId && programHeld !== null ? { itemId: programItemId, index: programHeld, entry: programEntry } : null,
+    [programEntry, programItemId, programHeld]
+  )
 
   const groupColorOf = useCallback(
     (group: string | undefined): string | undefined => {
@@ -414,22 +486,29 @@ export const ServiceScreen: React.FC = () => {
     const what = deleteTarget.length === 1 ? `“${deleteTarget[0].name}” and its` : `${deleteTarget.length} items and their`
     return `Delete ${what} ${slides} slide${slides === 1 ? '' : 's'}?${also}`
   }, [deleteTarget, playlists])
-  const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
+  /** The slides a Delete is asking about, and the item they are in. */
+  const [deleteSlides, setDeleteSlides] = useState<{ itemId: string; indices: number[] } | null>(null)
+  const deletingFrom = deleteSlides ? itemById.get(deleteSlides.itemId) : undefined
   /** The slide whose name is being changed, by position in the item. */
   const [slideRename, setSlideRename] = useState<number | null>(null)
   const renamingSlide = slideRename !== null ? item?.slides[slideRename] : undefined
 
   /* ---------------------------------------------------- slide actions */
 
+  /*
+   * What the slide actions below act on: the open item, unless they are handed
+   * another — an item of a playlist's deck right-clicked, whose menu was made
+   * before it became the open one.
+   */
   const newSlide = useCallback(
-    async (at?: number): Promise<void> => {
-      if (!item) return
+    async (at?: number, target: ServiceItem | null = item): Promise<void> => {
+      if (!target) return
       // The preset only shows in an item with no theme; a themed item's own look replaces it.
       const slide = textSlide('New slide', {
-        background: gradientBg(PRESET_BACKGROUNDS[item.slides.length % PRESET_BACKGROUNDS.length])
+        background: gradientBg(PRESET_BACKGROUNDS[target.slides.length % PRESET_BACKGROUNDS.length])
       })
-      await addNewSlides(item.id, [slide], at)
-      const index = at ?? item.slides.length
+      await addNewSlides(target.id, [slide], at)
+      const index = at ?? target.slides.length
       setSelection([index])
       anchor.current = index
       selectSlide(index)
@@ -439,9 +518,9 @@ export const ServiceScreen: React.FC = () => {
   )
 
   const copySlides = useCallback(
-    (indices: number[]) => {
-      if (!item) return
-      const picked = indices.map((i) => item.slides[i]).filter(Boolean)
+    (indices: number[], target: ServiceItem | null = item) => {
+      if (!target) return
+      const picked = indices.map((i) => target.slides[i]).filter(Boolean)
       if (picked.length === 0) return
       copySlideObjects(picked)
       push('info', picked.length === 1 ? 'Slide copied.' : `${picked.length} slides copied.`)
@@ -450,8 +529,8 @@ export const ServiceScreen: React.FC = () => {
   )
 
   const pasteSlides = useCallback(
-    async (at?: number): Promise<void> => {
-      if (!item) return
+    async (at?: number, target: ServiceItem | null = item): Promise<void> => {
+      if (!target) return
       const text = clipboardText(await window.autosermon['system:clipboardRead']())
       /*
        * Copied slides win only while the clipboard still holds what they wrote.
@@ -459,7 +538,7 @@ export const ServiceScreen: React.FC = () => {
        * ignored for the slides copied minutes before.
        */
       if (slideClipboard.length && text === slideClipboardText) {
-        await addSlides(item.id, slideClipboard.map(cloneSlide), at)
+        await addSlides(target.id, slideClipboard.map(cloneSlide), at)
         push('success', `Pasted ${slideClipboard.length} slide${slideClipboard.length === 1 ? '' : 's'}.`)
         return
       }
@@ -468,7 +547,7 @@ export const ServiceScreen: React.FC = () => {
         return
       }
       // Copied slides keep their look; plain text becomes a new slide of this item.
-      await addNewSlides(item.id, [textSlide(text)], at)
+      await addNewSlides(target.id, [textSlide(text)], at)
       push('success', 'Pasted as a new slide.')
     },
     [addNewSlides, addSlides, item, push]
@@ -482,14 +561,14 @@ export const ServiceScreen: React.FC = () => {
    * index as it went, so the second copy would land in the wrong spot.
    */
   const duplicateSlides = useCallback(
-    async (indices: number[]): Promise<void> => {
-      if (!item) return
+    async (indices: number[], target: ServiceItem | null = item): Promise<void> => {
+      if (!target) return
       const ordered = [...new Set(indices)].sort((a, b) => a - b)
-      const copies = ordered.map((i) => item.slides[i]).filter(Boolean).map((sl) => cloneSlide(sl))
+      const copies = ordered.map((i) => target.slides[i]).filter(Boolean).map((sl) => cloneSlide(sl))
       if (copies.length === 0) return
 
       const at = ordered[ordered.length - 1] + 1
-      await addSlides(item.id, copies, at)
+      await addSlides(target.id, copies, at)
       setSelection(copies.map((_, n) => at + n))
       anchor.current = at
     },
@@ -503,13 +582,13 @@ export const ServiceScreen: React.FC = () => {
    * indices of the slides still to be handled.
    */
   const splitSlides = useCallback(
-    async (indices: number[]): Promise<void> => {
-      if (!item) return
+    async (indices: number[], target: ServiceItem | null = item): Promise<void> => {
+      if (!target) return
       const ordered = [...new Set(indices)].sort((a, b) => b - a)
       let split = 0
       let produced = 0
 
-      await updateItem(item.id, (it) => {
+      await updateItem(target.id, (it) => {
         const slides = it.slides.slice()
         for (const index of ordered) {
           const slide = slides[index]
@@ -549,8 +628,8 @@ export const ServiceScreen: React.FC = () => {
   )
 
   const addToQuickOutputs = useCallback(
-    async (index: number): Promise<void> => {
-      const slide = item?.slides[index]
+    async (index: number, from: ServiceItem | null = item): Promise<void> => {
+      const slide = from?.slides[index]
       if (!slide) return
       const existing = items.find((i) => i.name === QUICK_OUTPUTS)
       /*
@@ -572,25 +651,26 @@ export const ServiceScreen: React.FC = () => {
   )
 
   const confirmDeleteSlides = useCallback(async (): Promise<void> => {
-    if (!item || !deleteSlides) return
-    const doomed = new Set(deleteSlides)
-    await updateItem(item.id, (it) => ({ ...it, slides: it.slides.filter((_, i) => !doomed.has(i)) }))
-    const next = Math.max(0, Math.min(...deleteSlides) - 1)
+    if (!deleteSlides) return
+    const { itemId, indices } = deleteSlides
+    const doomed = new Set(indices)
+    await updateItem(itemId, (it) => ({ ...it, slides: it.slides.filter((_, i) => !doomed.has(i)) }))
+    const next = Math.max(0, Math.min(...indices) - 1)
     setSelection([next])
     anchor.current = next
     selectSlide(next)
     push('success', `Deleted ${doomed.size} slide${doomed.size === 1 ? '' : 's'}.`)
-  }, [deleteSlides, item, push, selectSlide, updateItem])
+  }, [deleteSlides, push, selectSlide, updateItem])
 
   const askDelete = useCallback(
-    (index: number) => {
-      const indices = selection.length > 1 && selection.includes(index) ? selection : [index]
+    (index: number, target: ServiceItem | null = item, sel: number[] = selection) => {
+      if (!target) return
+      const indices = sel.length > 1 && sel.includes(index) ? sel : [index]
       if (indices.length === 1) {
-        if (!item) return
-        void removeSlide(item.id, indices[0])
+        void removeSlide(target.id, indices[0])
         return
       }
-      setDeleteSlides(indices)
+      setDeleteSlides({ itemId: target.id, indices })
     },
     [item, removeSlide, selection]
   )
@@ -692,13 +772,13 @@ export const ServiceScreen: React.FC = () => {
    */
   /** A slide per asset, in the order given: a dock tile, or the dock's selection. */
   const addMediaSlides = useCallback(
-    (assets: MediaAsset[]) => {
+    (assets: MediaAsset[], target: ServiceItem | null = item) => {
       if (assets.length === 0) return
-      if (!item) {
+      if (!target) {
         push('warn', 'Open a service item first.')
         return
       }
-      void addSlides(item.id, assets.map(slideForAsset))
+      void addSlides(target.id, assets.map(slideForAsset))
       push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
     },
     [addSlides, item, push]
@@ -966,7 +1046,8 @@ export const ServiceScreen: React.FC = () => {
    * section owns is left to it.
    */
   const isSectionKey = useCallback(
-    (key: string): boolean => sectionTarget(songs, item, { key, ctrlKey: false, metaKey: false, altKey: false }) !== null,
+    (key: string, target: ServiceItem | null = item): boolean =>
+      sectionTarget(songs, target, { key, ctrlKey: false, metaKey: false, altKey: false }) !== null,
     [item, songs]
   )
 
@@ -977,22 +1058,27 @@ export const ServiceScreen: React.FC = () => {
     [songs?.groups]
   )
 
+  /**
+   * A slide's menu. `target` is the item it is in and `sel` the slides
+   * selected in it, handed in rather than read from the render: a slide
+   * right-clicked in another item of a playlist's deck opens that item, and
+   * its menu is made before the screen has drawn it as the open one.
+   */
   const slideMenu = useCallback(
-    (index: number): MenuItemSpec[] => {
-      if (!item) return []
-      const slide = item.slides[index]
+    (target: ServiceItem, index: number, sel: number[]): MenuItemSpec[] => {
+      const slide = target.slides[index]
       if (!slide) return []
-      const many = selection.length > 1 && selection.includes(index)
+      const many = sel.length > 1 && sel.includes(index)
       /**
        * Every action below acts on the whole selection when the right-click
        * landed inside it. Operating on the clicked slide alone silently
        * ignored the other selected slides, which looked like the menu had
        * simply not worked.
        */
-      const targets = many ? selection : [index]
+      const targets = many ? sel : [index]
       const count = targets.length
       const forEach = (mutate: (s: Slide) => Slide): void => {
-        void updateSlides(item.id, targets, mutate)
+        void updateSlides(target.id, targets, mutate)
       }
       return [
         {
@@ -1000,18 +1086,18 @@ export const ServiceScreen: React.FC = () => {
           right: '↵',
           // Text only, in place. The full editor is a separate item below so
           // the fast path stays fast — see QuickEditModal.
-          onSelect: () => setOverlay({ quickEdit: { itemId: item.id, slideIndex: index } })
+          onSelect: () => setOverlay({ quickEdit: { itemId: target.id, slideIndex: index } })
         },
         // E belongs to a song's Ending while section keys are on; F2 always opens the editor.
-        { label: 'Edit slide', right: isSectionKey('e') ? 'F2' : 'E', onSelect: () => openEditor(item.id, index) },
-        { label: 'Reflow', right: keyLabel('Mod+R'), onSelect: () => openReflowEditor(item.id, index) },
-        { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(item.id, index) },
-        { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? selection : [index]) },
+        { label: 'Edit slide', right: isSectionKey('e', target) ? 'F2' : 'E', onSelect: () => openEditor(target.id, index) },
+        { label: 'Reflow', right: keyLabel('Mod+R'), onSelect: () => openReflowEditor(target.id, index) },
+        { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(target.id, index) },
+        { label: many ? `Copy ${sel.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? sel : [index], target) },
         { label: 'Rename…', onSelect: () => setSlideRename(index) },
-        { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
+        { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index, target) },
         { sep: true },
         // What the slides do as they go live, as ProPresenter's Add Action and Add Media Action.
-        ...slideActions.entries(item, targets),
+        ...slideActions.entries(target, targets),
         { sep: true },
         {
           label: many ? `Group ${count} slides` : 'Group',
@@ -1024,7 +1110,7 @@ export const ServiceScreen: React.FC = () => {
               label: g.name,
               dot: g.color,
               // With a mixed selection the tick means "all of them", not "one".
-              checked: targets.every((i) => item.slides[i]?.group === g.name),
+              checked: targets.every((i) => target.slides[i]?.group === g.name),
               onSelect: () => forEach((sl) => ({ ...sl, group: g.name }))
             }))
           ]
@@ -1036,22 +1122,22 @@ export const ServiceScreen: React.FC = () => {
          * nothing. Both looked like settings and did nothing on a Sunday.
          */
         // These slides only; the Theme button and the item's menu restyle the whole item.
-        { label: 'Theme', items: slideThemeItems(item, targets) },
+        { label: 'Theme', items: slideThemeItems(target, targets) },
         { sep: true },
         {
           label: many ? `Duplicate ${count} slides` : 'Duplicate',
           right: keyLabel('Mod+D'),
-          onSelect: () => void duplicateSlides(targets)
+          onSelect: () => void duplicateSlides(targets, target)
         },
         {
           label: many ? `Split ${count} slides` : 'Split',
-          onSelect: () => void splitSlides(targets)
+          onSelect: () => void splitSlides(targets, target)
         },
         {
-          label: many ? `Delete ${selection.length} slides` : 'Delete',
+          label: many ? `Delete ${sel.length} slides` : 'Delete',
           right: isMac ? keyLabel('Mod+Backspace') : 'Delete',
           danger: true,
-          onSelect: () => askDelete(index)
+          onSelect: () => askDelete(index, target, sel)
         }
       ]
     },
@@ -1063,10 +1149,8 @@ export const ServiceScreen: React.FC = () => {
       goLiveSlide,
       groupOptions,
       isSectionKey,
-      item,
       openEditor,
       openReflowEditor,
-      selection,
       setOverlay,
       slideActions,
       slideThemeItems,
@@ -1075,21 +1159,43 @@ export const ServiceScreen: React.FC = () => {
     ]
   )
 
+  /** The menu of the space around the slides: of the open item, or of the item of a playlist's deck right-clicked. */
   const gridMenu = useCallback(
-    (): MenuItemSpec[] => [
-      { label: 'New slide', onSelect: () => void newSlide() },
-      { label: 'Paste slide', right: keyLabel('Mod+V'), onSelect: () => void pasteSlides() },
+    (target: ServiceItem | null, shown: number[]): MenuItemSpec[] => [
+      { label: 'New slide', onSelect: () => void newSlide(undefined, target) },
+      { label: 'Paste slide', right: keyLabel('Mod+V'), onSelect: () => void pasteSlides(undefined, target) },
       { label: 'Insert media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
       { sep: true },
       {
         label: 'Select all',
         right: keyLabel('Mod+A'),
         // Only what the filter shows: the rest is not on screen to select.
-        onSelect: () => setSelection(entries.map((en) => en.index))
+        onSelect: () => setSelection(shown)
       }
     ],
-    [entries, item, newSlide, pasteSlides, setOverlay]
+    [newSlide, pasteSlides, setOverlay]
   )
+
+  /** Whether `entry` of the running order is the open item, as the store has it now. */
+  const isOpenEntry = (entry: number, target: ServiceItem): boolean => {
+    const st = useStore.getState()
+    const pl = st.playlists.find((p) => p.id === st.activePlaylistId)
+    return st.activeItemId === target.id && deckEntry(pl, st.activeItemId, st.activeEntry, st.shownAlone) === entry
+  }
+  /**
+   * Opens `entry` of a playlist's deck with slide `index` selected, unless it
+   * is open already, as a click or a key on a card of another item does. True
+   * when it was opened.
+   */
+  const openWithSlide = useStableCallback((entry: number, target: ServiceItem, index: number): boolean => {
+    if (isOpenEntry(entry, target)) return false
+    setActiveItem(target.id, entry, 'deck')
+    selectSlide(index)
+    anchor.current = index
+    setSelection([index])
+    handOver()
+    return true
+  })
 
   /* -------------------------------------------------------- keyboard */
 
@@ -1104,18 +1210,40 @@ export const ServiceScreen: React.FC = () => {
        * and Space sent the next slide live from a panel that has no slides.
        */
       if (el.closest('[data-media-dock]')) return
-      if (!item) return
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
+      /*
+       * The item the keys act on, and its selected slides: the open item's, or
+       * those of another item of a playlist's deck whose card has the focus.
+       * That item is opened first, with the card selected, as a click on the
+       * card would have done.
+       */
+      const away = deckKey(e) ? el.closest<HTMLElement>('[data-section-slide-index]') : null
+      const opened = ((): { item: ServiceItem; index: number } | null => {
+        if (!away || !playlist) return null
+        const entry = Number(away.closest<HTMLElement>('[data-section-entry]')?.dataset.sectionEntry)
+        const other = itemById.get(playlist.itemIds[entry] ?? '')
+        const index = Number(away.dataset.sectionSlideIndex)
+        if (!other || !Number.isInteger(index)) return null
+        openWithSlide(entry, other, index)
+        return { item: other, index }
+      })()
+      const on = opened?.item ?? item
+      if (!on) return
+      const sel = opened ? [opened.index] : selection
+      const q = slideFilter.trim().toLowerCase()
+      const shown = opened ? on.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : [])) : entries.map((en) => en.index)
+      // The song a section key puts up from (useHotkeys): the one chosen, not one the deck was only scrolled to.
+      const chosenSong = itemById.get(chosenPlace(useStore.getState()).itemId ?? '') ?? null
       /*
        * The slide Enter, E and F2 act on: the card with focus, else the one
        * selected. Every key is handled here and only here — the card used to
        * open the editor on Enter while the same key, bubbling on, opened Quick
        * edit, so both came up at once. A button inside a card keeps Enter.
        */
-      const card = el.closest<HTMLElement>('[data-slide-index]')
-      const focused = card ? Number(card.dataset.slideIndex) : NaN
-      const target = Number.isInteger(focused) ? focused : selection.length === 1 ? selection[0] : null
+      const card = el.closest<HTMLElement>('[data-slide-index]') ?? away
+      const focused = card ? Number(card.dataset.slideIndex ?? card.dataset.sectionSlideIndex) : NaN
+      const target = Number.isInteger(focused) ? focused : sel.length === 1 ? sel[0] : null
       const onButton = el !== card && el.closest('button, a, select') !== null
 
       /*
@@ -1123,68 +1251,85 @@ export const ServiceScreen: React.FC = () => {
        * which is the previous-slide key, and pressed to delete a selected
        * slide it put the slide before it on the screens instead.
        */
-      if ((e.key === 'Delete' || (isMac && e.metaKey && e.key === 'Backspace')) && selection.length > 0) {
+      if ((e.key === 'Delete' || (isMac && e.metaKey && e.key === 'Backspace')) && sel.length > 0) {
         /*
          * Only slides that still exist. A fresh, empty item starts with [0]
          * selected — there being nothing else to select — and Delete on it
          * used to show "Deleted 1 slide." without removing anything.
          */
-        const valid = selection.filter((i) => i < item.slides.length)
+        const valid = sel.filter((i) => i < on.slides.length)
         if (valid.length > 0) {
           e.preventDefault()
           e.stopPropagation()
           // One slide is removed at once, as the right-click menu's Delete
           // does; several ask first. The key used to always ask, which a
           // single Delete from the menu never did.
-          if (valid.length === 1) void removeSlide(item.id, valid[0])
-          else setDeleteSlides(valid)
+          if (valid.length === 1) void removeSlide(on.id, valid[0])
+          else setDeleteSlides({ itemId: on.id, indices: valid })
         }
       } else if (e.key === 'Enter' && !mod && target !== null && !onButton) {
         e.preventDefault()
         e.stopPropagation()
         // Enter matches the context menu: Shift+Enter goes live, Enter is the
         // quick text edit. F2, or E, opens the full editor.
-        if (e.shiftKey) void goLiveSlide(item.id, target)
-        else setOverlay({ quickEdit: { itemId: item.id, slideIndex: target } })
+        if (e.shiftKey) void goLiveSlide(on.id, target)
+        else setOverlay({ quickEdit: { itemId: on.id, slideIndex: target } })
       } else if (mod && key === 'a') {
         e.preventDefault()
         e.stopPropagation()
         // Only what the filter shows: the rest is not on screen to select.
-        setSelection(entries.map((en) => en.index))
-      } else if (mod && key === 'c' && selection.length > 0) {
+        setSelection(shown)
+      } else if (mod && key === 'c' && sel.length > 0) {
         e.stopPropagation()
-        copySlides(selection)
-      } else if (mod && key === 'd' && selection.length > 0) {
+        copySlides(sel, on)
+      } else if (mod && key === 'd' && sel.length > 0) {
         e.preventDefault()
         e.stopPropagation()
-        void duplicateSlides(selection)
-      } else if (mod && key === 'x' && selection.length > 0) {
+        void duplicateSlides(sel, on)
+      } else if (mod && key === 'x' && sel.length > 0) {
         // Edit ▸ Cut: copied, then deleted as Delete does, which asks first.
         e.preventDefault()
         e.stopPropagation()
-        copySlides(selection)
-        setDeleteSlides(selection)
+        copySlides(sel, on)
+        setDeleteSlides({ itemId: on.id, indices: sel })
       } else if (mod && key === 'v') {
         e.stopPropagation()
-        void pasteSlides()
+        void pasteSlides(undefined, on)
       } else if (mod && !e.shiftKey && !e.altKey && key === 'r') {
         // ProPresenter's key for Reflow; held here, so it never reaches the window's own Reload.
         e.preventDefault()
         e.stopPropagation()
-        openReflowEditor(item.id, target ?? selection[0] ?? 0)
+        openReflowEditor(on.id, target ?? sel[0] ?? 0)
       } else if (
         !mod &&
         !e.altKey &&
         target !== null &&
         // A section key is the song's: left to bubble to the app-wide handler.
-        (e.key === 'F2' || (key === 'e' && !isSectionKey('e')))
+        (e.key === 'F2' || (key === 'e' && !isSectionKey('e', chosenSong)))
       ) {
         e.preventDefault()
         e.stopPropagation()
-        openEditor(item.id, target)
+        openEditor(on.id, target)
       }
     },
-    [copySlides, duplicateSlides, entries, goLiveSlide, isSectionKey, item, openEditor, openReflowEditor, pasteSlides, removeSlide, selection, setOverlay]
+    [
+      copySlides,
+      duplicateSlides,
+      entries,
+      goLiveSlide,
+      isSectionKey,
+      item,
+      itemById,
+      openEditor,
+      openReflowEditor,
+      openWithSlide,
+      pasteSlides,
+      playlist,
+      removeSlide,
+      selection,
+      setOverlay,
+      slideFilter
+    ]
   )
 
   /* ---------------------------------------------------------- render */
@@ -1214,25 +1359,117 @@ export const ServiceScreen: React.FC = () => {
     if (item) openEditor(item.id, i)
   })
   const slideContext = useStableCallback((i: number, e: React.MouseEvent) => {
-    if (!selection.includes(i)) {
+    if (!item) return
+    const kept = selection.includes(i)
+    if (!kept) {
       anchor.current = i
       setSelection([i])
       selectSlide(i)
     }
-    openAt(e, slideMenu(i))
+    openAt(e, slideMenu(item, i, kept ? selection : [i]))
   })
-  const backgroundContext = useStableCallback((e: React.MouseEvent) => openAt(e, gridMenu()))
+  const backgroundContext = useStableCallback((e: React.MouseEvent) => openAt(e, gridMenu(item, entries.map((en) => en.index))))
   const newSlideAtEnd = useStableCallback(() => void newSlide())
   const moveSlideTo = useStableCallback((from: number, to: number) => {
     if (item) void moveSlide(item.id, from, to)
   })
   const clearFilter = useStableCallback(() => setSlideFilter(''))
   const addContentAt = useStableCallback((e: React.MouseEvent) => openAddContent(e))
-  const dropMedia = useStableCallback((assetIds: string[]) => {
+  /** Media dropped on the deck, or on an item of a playlist's deck, as slides of that item. */
+  const dropMediaOn = (assetIds: string[], target: ServiceItem | null): void => {
     // Read when dropped: the screen does not re-render for every media change.
     const byId = new Map(useStore.getState().media.map((a) => [a.id, a]))
-    addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []))
+    addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []), target)
+  }
+  const dropMedia = useStableCallback((assetIds: string[]) => dropMediaOn(assetIds, item))
+
+  /*
+   * A playlist's deck (PlaylistDeck): the same, for whichever item of the
+   * running order the card, bar or space is in. Acting on another item than
+   * the open one opens it first — the deck's own open, which leaves the scroll
+   * where it is — so the toolbar, the keys and the selection follow the
+   * operator to it.
+   */
+  const deckOpen = useStableCallback((entry: number, target: ServiceItem) => {
+    if (!isOpenEntry(entry, target)) setActiveItem(target.id, entry, 'deck')
   })
+  // Scrolled to, it is open for the toolbar and the library; what goes up stays with the item chosen (scrolledFrom).
+  const deckScrolledTo = useStableCallback((entry: number, target: ServiceItem) => {
+    if (!isOpenEntry(entry, target)) setActiveItem(target.id, entry, 'scroll')
+  })
+  const deckSelect = useStableCallback((entry: number, target: ServiceItem, index: number, e: React.MouseEvent) => {
+    // In another item a click picks that one slide, whatever is held: a selection does not reach across items.
+    if (!openWithSlide(entry, target, index)) onSelect(index, e)
+  })
+  const deckGoLive = useStableCallback((entry: number, target: ServiceItem, index: number) => {
+    void goLiveSlide(target.id, index, entry)
+  })
+  const deckEdit = useStableCallback((entry: number, target: ServiceItem, index: number) => {
+    openWithSlide(entry, target, index)
+    openEditor(target.id, index)
+  })
+  const deckSlideContext = useStableCallback((entry: number, target: ServiceItem, index: number, e: React.MouseEvent) => {
+    if (openWithSlide(entry, target, index)) {
+      openAt(e, slideMenu(target, index, [index]))
+      return
+    }
+    slideContext(index, e)
+  })
+  const deckSectionContext = useStableCallback((entry: number, target: ServiceItem, e: React.MouseEvent) => {
+    deckOpen(entry, target)
+    const q = slideFilter.trim().toLowerCase()
+    openAt(e, gridMenu(target, target.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : []))))
+  })
+  const deckItemMenu = useStableCallback((_entry: number, target: ServiceItem, e: React.MouseEvent) => {
+    // Inside a running order, as in the library's: no Delete from library here (see itemMenuFor).
+    const menuItems = itemMenuFor(target, { canDelete: false })
+    if (e.type === 'contextmenu') openAt(e, menuItems)
+    else openUnder(e, menuItems)
+  })
+  const deckMove = useStableCallback((_entry: number, target: ServiceItem, from: number, to: number) => {
+    void moveSlide(target.id, from, to)
+  })
+  const deckDropMedia = useStableCallback((_entry: number, target: ServiceItem, assetIds: string[]) =>
+    dropMediaOn(assetIds, target)
+  )
+  const deckNewSlide = useStableCallback((entry: number, target: ServiceItem) => {
+    deckOpen(entry, target)
+    void newSlide(undefined, target)
+  })
+  const deckAddContent = useStableCallback((entry: number, target: ServiceItem, e: React.MouseEvent) => {
+    deckOpen(entry, target)
+    openAddContent(e)
+  })
+  const deckHandlers = useMemo(
+    (): DeckHandlers => ({
+      onOpen: deckOpen,
+      onScrolledTo: deckScrolledTo,
+      onSelect: deckSelect,
+      onGoLive: deckGoLive,
+      onEdit: deckEdit,
+      onSlideContext: deckSlideContext,
+      onSectionContext: deckSectionContext,
+      onItemMenu: deckItemMenu,
+      onMove: deckMove,
+      onDropMedia: deckDropMedia,
+      onNewSlide: deckNewSlide,
+      onAddContent: deckAddContent
+    }),
+    [
+      deckAddContent,
+      deckDropMedia,
+      deckEdit,
+      deckGoLive,
+      deckItemMenu,
+      deckMove,
+      deckNewSlide,
+      deckOpen,
+      deckScrolledTo,
+      deckSectionContext,
+      deckSelect,
+      deckSlideContext
+    ]
+  )
   const selectAt = useStableCallback(onSelect)
   const addMedia = useStableCallback(addMediaSlides)
   const menuForItem = useStableCallback(itemMenuFor)
@@ -1367,7 +1604,28 @@ export const ServiceScreen: React.FC = () => {
         initialSizes={stagePanels.initialSizes}
         onSizes={stagePanels.onSizes}
       >
-        {item ? (
+        {item && continuous && playlist ? (
+          <PlaylistDeck
+            // Another running order is another deck, placed at its open item rather than scrolled there from this one.
+            key={playlist.id}
+            playlist={playlist}
+            itemById={itemById}
+            filter={slideFilter.trim().toLowerCase()}
+            view={view}
+            thumbWidth={thumbWidth}
+            openEntry={openEntry}
+            selection={selection}
+            live={deckLive}
+            held={deckHeld}
+            heldWhy={heldWhy}
+            groupColorOf={groupColorOf}
+            reveal={deckReveal}
+            handlers={deckHandlers}
+            onBackgroundContext={backgroundContext}
+            onClearFilter={clearFilter}
+            deckRef={deckRef}
+          />
+        ) : item ? (
           <SlideGrid
           item={item}
           entries={entries}
@@ -1493,8 +1751,8 @@ export const ServiceScreen: React.FC = () => {
         title="Delete slides"
         confirmLabel="Delete"
         message={
-          deleteSlides && item
-            ? `Delete ${deleteSlides.length} slide${deleteSlides.length === 1 ? '' : 's'} from “${item.name}”?`
+          deleteSlides && deletingFrom
+            ? `Delete ${deleteSlides.indices.length} slide${deleteSlides.indices.length === 1 ? '' : 's'} from “${deletingFrom.name}”?`
             : ''
         }
         onConfirm={() => void confirmDeleteSlides()}

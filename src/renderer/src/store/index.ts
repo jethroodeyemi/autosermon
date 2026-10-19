@@ -517,14 +517,41 @@ const withDetection = (detections: Detection[], detection: Detection): Detection
 }
 
 /**
- * The open item's selected slide, while the item has been opened and nothing
+ * The item and slide the operator chose: the open one, unless a playlist's
+ * deck was only scrolled to it, which leaves the choice where it was
+ * (`scrolledFrom`). Next with nothing up, Previous and the section keys go by
+ * this, so reading ahead in the deck never changes what goes up.
+ */
+export const chosenPlace = (st: AppState): ChosenPlace =>
+  st.scrolledFrom ?? { itemId: st.activeItemId, entry: st.activeEntry, index: st.selectedSlideIndex, cued: st.cued }
+
+/**
+ * The chosen item's selected slide, while the item has been opened and nothing
  * is up on the slide layer: Next puts that slide up, not the one after it. A
  * song just opened went up from its second slide, its first verse skipped.
  */
-const cuedSlide = (st: AppState): { itemId: Id; index: number } | null => {
-  if (!st.cued || !st.activeItemId || st.program.content?.type === 'slide') return null
-  const item = st.items.find((i) => i.id === st.activeItemId)
-  return item?.slides[st.selectedSlideIndex] ? { itemId: item.id, index: st.selectedSlideIndex } : null
+const cuedSlide = (st: AppState): { itemId: Id; index: number; entry: number | null } | null => {
+  const at = chosenPlace(st)
+  if (!at.cued || !at.itemId || st.program.content?.type === 'slide') return null
+  const item = st.items.find((i) => i.id === at.itemId)
+  return item?.slides[at.index] ? { itemId: item.id, index: at.index, entry: at.entry } : null
+}
+
+/**
+ * Which copy of `itemId` in the running order a slide of it is, when none is
+ * named: the copy on the screens while one of its slides is up there, else the
+ * copy chosen, else the copy open, else the copy last up, else the first
+ * (null). The copy up comes first: a playlist's deck opens the item scrolled
+ * to, and Next stepped on from that copy instead of the one the room was
+ * watching.
+ */
+const copyOf = (st: AppState, itemId: Id): number | null => {
+  const up = st.program.content?.type === 'slide' && st.program.content.itemId === itemId
+  if (up && st.liveCopy?.itemId === itemId) return st.liveCopy.entry
+  const at = chosenPlace(st)
+  if (at.itemId === itemId) return at.entry
+  if (st.activeItemId === itemId) return st.activeEntry
+  return st.liveCopy?.itemId === itemId ? st.liveCopy.entry : null
 }
 
 /**
@@ -537,7 +564,7 @@ const cuedSlide = (st: AppState): { itemId: Id; index: number } | null => {
 const besideInPlaylist = (st: AppState, itemId: Id, dir: 1 | -1): { item: ServiceItem; at: number } | null => {
   const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
   if (!playlist) return null
-  const at = entryAt(playlist, itemId, itemId === st.activeItemId ? st.activeEntry : null)
+  const at = entryAt(playlist, itemId, copyOf(st, itemId))
   return at < 0 ? null : stepEntry(playlist, itemLookup(st.items), at, dir)
 }
 
@@ -577,10 +604,14 @@ const withoutItems = (st: AppState, gone: ReadonlySet<Id>, before: AppState): Pa
   const playlists = st.playlists.map((p) =>
     p.itemIds.some((x) => gone.has(x)) ? { ...p, itemIds: p.itemIds.filter((x) => !gone.has(x)) } : p
   )
-  if (!st.activeItemId || !gone.has(st.activeItemId)) return { items, playlists }
+  if (!st.activeItemId || !gone.has(st.activeItemId)) {
+    // The item chosen before the deck was scrolled on, deleted: the one scrolled to is the choice now.
+    const chosenGone = st.scrolledFrom?.itemId ? gone.has(st.scrolledFrom.itemId) : false
+    return { items, playlists, ...(chosenGone ? { scrolledFrom: null } : {}) }
+  }
   const after = st.activeItemId === before.activeItemId ? openAfterDelete(before, gone) : null
   const open = after && items.some((i) => i.id === after) ? after : null
-  return { items, playlists, activeItemId: open, activeEntry: null, cued: true, selectedSlideIndex: 0 }
+  return { items, playlists, activeItemId: open, activeEntry: null, cued: true, selectedSlideIndex: 0, scrolledFrom: null }
 }
 
 /**
@@ -588,24 +619,47 @@ const withoutItems = (st: AppState, gone: ReadonlySet<Id>, before: AppState): Pa
  *
  * Auto moved the screens from one song to the next while the list and the
  * slides stayed on the first, outlined as if it were still up. An operator
- * who has opened something else — the next song, an item to fix — is left
- * where they are; one on the live song, or on nothing, goes with it.
+ * who has chosen something else — the next song, an item to fix — is left
+ * where they are; one on the live song, or on nothing, goes with it. One who
+ * has only scrolled a playlist's deck on from the live song is still on it,
+ * and goes with it too: the deck follows the voice and the director as it
+ * would have without the scroll.
  */
 const followLiveItem = (st: AppState, program: ProgramState): Partial<AppState> => {
   const content = program.content
   if (content?.type !== 'slide') return {}
   const before = liveSlideItemId
   liveSlideItemId = content.itemId
-  if (content.itemId === st.activeItemId) {
+  const at = chosenPlace(st)
+  /*
+   * Which copy is up, for a song the running order holds twice: the one it
+   * went up from here, kept while the song stays up; from elsewhere, the copy
+   * chosen when it is this song, else the first.
+   */
+  const copy: Partial<AppState> =
+    st.liveCopy?.itemId === content.itemId
+      ? {}
+      : { liveCopy: { itemId: content.itemId, entry: at.itemId === content.itemId ? at.entry : null } }
+  if (content.itemId === at.itemId) {
     // One of its slides went up, from here or from elsewhere: Next steps on from it now.
     const was = st.program.content
     const wentUp = was?.type !== 'slide' || was.itemId !== content.itemId || was.slideIndex !== content.slideIndex
-    return st.cued && wentUp ? { cued: false } : {}
+    if (!at.cued || !wentUp) return copy
+    return { ...copy, ...(st.scrolledFrom ? { scrolledFrom: { ...st.scrolledFrom, cued: false } } : { cued: false }) }
   }
-  if (content.itemId === before) return {}
-  if (st.activeItemId !== null && st.activeItemId !== before) return {}
+  // The item the deck was scrolled to went up, from elsewhere: it is the one being run now.
+  if (content.itemId === st.activeItemId) return { ...copy, cued: false, scrolledFrom: null }
+  if (content.itemId === before) return copy
+  if (at.itemId !== null && at.itemId !== before) return copy
   const slides = st.items.find((i) => i.id === content.itemId)?.slides
-  return { activeItemId: content.itemId, selectedSlideIndex: slideIndexIn(content, slides) ?? content.slideIndex, activeEntry: null, cued: false }
+  return {
+    ...copy,
+    activeItemId: content.itemId,
+    selectedSlideIndex: slideIndexIn(content, slides) ?? content.slideIndex,
+    activeEntry: st.liveCopy?.itemId === content.itemId ? st.liveCopy.entry : null,
+    cued: false,
+    scrolledFrom: null
+  }
 }
 
 /** What the current item itself says goes up on its own, or null where it says nothing. */
@@ -803,6 +857,17 @@ export interface ProPresenterRun {
   result: ProPresenterSyncResult | null
 }
 
+/** An item and slide the operator chose to run from (AppState scrolledFrom, chosenPlace). */
+export interface ChosenPlace {
+  itemId: Id | null
+  /** Its entry in the open running order; null for the first copy. */
+  entry: number | null
+  /** Its selected slide. */
+  index: number
+  /** Opened, and none of its slides up since (AppState cued). */
+  cued: boolean
+}
+
 export interface AppState {
   /* ---------------------------------------------------------- boot */
   /**
@@ -859,11 +924,43 @@ export interface AppState {
    */
   activeEntry: number | null
   /**
+   * The item opened from a library folder, which the deck shows on its own as
+   * ProPresenter shows a library presentation, though the open playlist holds
+   * it too. Opened any other way, an item in the open playlist is shown among
+   * the rest of it (PlaylistDeck). Gone as soon as another item is opened.
+   */
+  shownAlone: Id | null
+  /**
+   * Counts the times an item is opened by name — its row clicked, the
+   * assistant, search, an import — for a playlist's deck to scroll to it. The
+   * deck opening an item itself (scrolled to, clicked in) does not count:
+   * the operator is already looking at it.
+   */
+  deckReveal: number
+  /**
+   * Where the operator was when a playlist's deck, scrolled, opened another
+   * item (setActiveItem 'scroll'). The item scrolled to is open — the toolbar,
+   * the library and the selection are its — but scrolling only reads ahead or
+   * behind: Next with nothing up, Previous and the section keys still act on
+   * the item chosen here (`chosenPlace`). Null once an item is chosen again —
+   * its row clicked, a slide of it put up, a click in it from another — or
+   * the scroll comes back to this one.
+   */
+  scrolledFrom: ChosenPlace | null
+  /**
    * The open item was opened and none of its slides has gone up since: Next
    * puts its selected slide up rather than the one after (`cuedSlide`).
    */
   cued: boolean
   selectedSlideIndex: number
+  /**
+   * Which copy of the song on the screens it went up from: its entry in the
+   * open running order, for a song the order holds twice. Next and Previous
+   * step on from it, and the deck and the library mark it, whatever has been
+   * opened since. Null for the first copy, when it is not known (put up from
+   * elsewhere).
+   */
+  liveCopy: { itemId: Id; entry: number | null } | null
   view: 'grid' | 'list'
   thumbWidth: number
   slideFilter: string
@@ -1050,10 +1147,26 @@ export interface AppActions {
   setSettingsPage: (page: string, tab?: string | null) => void
   /** Opens Settings → Templates with that text import template in its editor. */
   openTemplateEditor: (id: Id) => void
-  /** `entry` is the row's place in the open playlist's running order, for an item it holds more than once. */
-  setActiveItem: (id: Id | null, entry?: number | null) => void
-  /** Opens an item on the Presentation screen with its row in view in the library: its folder, unless the open playlist holds it. */
-  revealItem: (id: Id, slideIndex?: number) => void
+  /**
+   * `entry` is the row's place in the open playlist's running order, for an
+   * item it holds more than once. `from` is where it was opened: a library
+   * folder's row shows it on its own (`shownAlone`); the deck itself, clicked
+   * in, leaves the deck where it is (`deckReveal`); the deck scrolled to it
+   * opens it without choosing it (`scrolledFrom`).
+   */
+  setActiveItem: (id: Id | null, entry?: number | null, from?: 'folder' | 'deck' | 'scroll') => void
+  /**
+   * The open item's row clicked again: on its own for a folder's row, else back
+   * in its place in the playlist's deck, scrolled to. The slide it is on stays,
+   * and an item the deck was only scrolled to is the one chosen now.
+   */
+  showOpenItem: (alone: boolean) => void
+  /**
+   * Opens an item on the Presentation screen with its row in view in the
+   * library: its folder, unless the open playlist holds it. `entry` names the
+   * copy, for an item the running order holds twice.
+   */
+  revealItem: (id: Id, slideIndex?: number, entry?: number | null) => void
   setActivePlaylist: (id: Id | null) => void
   selectSlide: (index: number) => void
   setView: (v: 'grid' | 'list') => void
@@ -1483,8 +1596,12 @@ export const useStore = create<Store>()(
     activePlaylistId: null,
     activeItemId: null,
     activeEntry: null,
+    shownAlone: null,
+    deckReveal: 0,
+    scrolledFrom: null,
     cued: false,
     selectedSlideIndex: 0,
+    liveCopy: null,
     view: 'grid',
     thumbWidth: 200,
     slideFilter: '',
@@ -2000,20 +2117,49 @@ export const useStore = create<Store>()(
     setProgramWatching: (programWatching) => set({ programWatching }),
     setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
     openTemplateEditor: (templateEditId) => set({ settingsPage: 'templates', settingsTab: null, screen: 'settings', templateEditId }),
-    setActiveItem: (activeItemId, entry = null) => set({ activeItemId, activeEntry: entry, cued: true, selectedSlideIndex: 0 }),
+    setActiveItem: (activeItemId, entry = null, from) =>
+      set((st) => {
+        if (from === 'scroll') {
+          const was = chosenPlace(st)
+          const pl = st.playlists.find((p) => p.id === st.activePlaylistId)
+          const home = pl && was.itemId ? entryAt(pl, was.itemId, was.entry) : -1
+          // Scrolled back into the item chosen: on the slide it was on, as it was left.
+          if (st.scrolledFrom && was.itemId === activeItemId && home === entry) {
+            return { activeItemId, activeEntry: was.entry, selectedSlideIndex: was.index, cued: was.cued, scrolledFrom: null, shownAlone: null }
+          }
+          return { activeItemId, activeEntry: entry, cued: true, selectedSlideIndex: 0, shownAlone: null, scrolledFrom: was }
+        }
+        return {
+          activeItemId,
+          activeEntry: entry,
+          cued: true,
+          selectedSlideIndex: 0,
+          shownAlone: from === 'folder' ? activeItemId : null,
+          scrolledFrom: null,
+          ...(from === 'deck' ? {} : { deckReveal: st.deckReveal + 1 })
+        }
+      }),
+    showOpenItem: (alone) =>
+      set((st) =>
+        st.activeItemId === null
+          ? {}
+          : alone
+            ? { shownAlone: st.activeItemId, scrolledFrom: null }
+            : { shownAlone: null, scrolledFrom: null, deckReveal: st.deckReveal + 1 }
+      ),
     /*
      * An item found by search was opened with its slides, and its row was
      * nowhere in the library: the list showed the open playlist or another
      * folder, so it could not be right-clicked to add it to a playlist (12 Oct).
      * The library now shows where it is, and LibrarySidebar scrolls to it.
      */
-    revealItem: (id, slideIndex = 0) => {
+    revealItem: (id, slideIndex = 0, entry = null) => {
       const st = get()
       const item = st.items.find((i) => i.id === id)
       if (!item) {
         // Found by search while the songs were still on their way: opened once they are in.
         const coming = itemsComing
-        if (coming) void coming.then(() => get().items.some((i) => i.id === id) && get().revealItem(id, slideIndex))
+        if (coming) void coming.then(() => get().items.some((i) => i.id === id) && get().revealItem(id, slideIndex, entry))
         return
       }
       const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
@@ -2022,7 +2168,11 @@ export const useStore = create<Store>()(
         screen: 'service',
         searchOpen: false,
         activeItemId: id,
-        activeEntry: null,
+        // Only a copy the running order really has there; any other is the first copy, as before.
+        activeEntry: entry !== null && playlist?.itemIds[entry] === id ? entry : null,
+        shownAlone: null,
+        deckReveal: st.deckReveal + 1,
+        scrolledFrom: null,
         cued: true,
         selectedSlideIndex: Math.max(0, Math.min(item.slides.length - 1, slideIndex)),
         ...leftTabFrom('library'),
@@ -2038,8 +2188,13 @@ export const useStore = create<Store>()(
         activePlaylistId,
         activeItemId: first?.id ?? null,
         activeEntry: first?.at ?? null,
+        shownAlone: null,
+        deckReveal: st.deckReveal + 1,
+        scrolledFrom: null,
         cued: true,
         selectedSlideIndex: 0,
+        // Another running order: the copy last up was a place in this one, not that.
+        liveCopy: st.liveCopy && { itemId: st.liveCopy.itemId, entry: null },
         // Opening a playlist lists its running order in the Library tab.
         ...(pl ? { libraryView: { kind: 'playlist' } as const } : {})
       })
@@ -2240,10 +2395,7 @@ export const useStore = create<Store>()(
        * never asked to see.
        */
       const activate = opts?.activate !== false
-      set((st) => ({
-        items: [...st.items, saved],
-        ...(activate ? { activeItemId: saved.id, selectedSlideIndex: 0 } : {})
-      }))
+      set((st) => ({ items: [...st.items, saved] }))
       /*
        * Into the active playlist unless the caller says otherwise.
        *
@@ -2254,7 +2406,25 @@ export const useStore = create<Store>()(
        */
       const pid = partial?.playlistId === undefined ? get().activePlaylistId : partial.playlistId
       const pl = pid ? get().playlists.find((p) => p.id === pid) : null
-      if (pl) await get().savePlaylist({ ...pl, itemIds: [...pl.itemIds, saved.id] })
+      try {
+        if (pl) await get().savePlaylist({ ...pl, itemIds: [...pl.itemIds, saved.id] })
+      } finally {
+        /*
+         * Opened once it is in the running order, at its place there. Opened
+         * first, the deck showed it on its own for a moment and then among
+         * the rest of the playlist.
+         */
+        if (activate) {
+          set((st) => ({
+            activeItemId: saved.id,
+            activeEntry: pl && pl.id === st.activePlaylistId ? pl.itemIds.length : null,
+            shownAlone: null,
+            deckReveal: st.deckReveal + 1,
+            scrolledFrom: null,
+            selectedSlideIndex: 0
+          }))
+        }
+      }
       return saved
     },
 
@@ -2557,14 +2727,22 @@ export const useStore = create<Store>()(
       const item = get().items.find((i) => i.id === itemId)
       const slide = item?.slides[index]
       if (!item || !slide) return
+      /*
+       * Which copy, read before it goes up: once it is up, the copy up is this
+       * one, whichever it was. Kept before the program answers, so the screens'
+       * news of it finds the copy already known and marks no other for a frame.
+       */
+      const copy = entry !== undefined ? entry : copyOf(get(), itemId)
+      set({ liveCopy: { itemId, entry: copy } })
       await get().goLive({ type: 'slide', itemId, slideIndex: index, slide }, `${itemId}:${index}`)
-      set((st) => ({
+      // A slide put up is chosen: the deck's scroll, if it had moved on, gives way to it.
+      set({
         activeItemId: itemId,
-        // The row stays the one it was for the open item; another item's is known only when given.
-        activeEntry: entry !== undefined ? entry : st.activeItemId === itemId ? st.activeEntry : null,
+        activeEntry: copy,
+        scrolledFrom: null,
         cued: false,
         selectedSlideIndex: index
-      }))
+      })
     },
 
     async clearLive() {
@@ -2616,7 +2794,8 @@ export const useStore = create<Store>()(
      * a slide they had already left. The live program content is the truth.
      */
     liveSlideAt() {
-      const { program, liveKey, activeItemId, selectedSlideIndex, items } = get()
+      const st = get()
+      const { program, liveKey, items } = st
       const content = program.content
       if (content?.type === 'slide') {
         // By the slide's id: a step from the remote or the voice is a place in the song's arrangement.
@@ -2627,14 +2806,16 @@ export const useStore = create<Store>()(
         const [itemId, index] = liveKey.split(':')
         return { itemId, index: Number(index) }
       }
-      return { itemId: activeItemId, index: selectedSlideIndex }
+      // Nothing up: from the slide chosen, not one the deck was only scrolled to.
+      const at = chosenPlace(st)
+      return { itemId: at.itemId, index: at.index }
     },
 
     async nextSlide() {
       const st = get()
       // An item just opened, with nothing up: its selected slide is the first to show.
       const cued = cuedSlide(st)
-      if (cued) return get().goLiveSlide(cued.itemId, cued.index)
+      if (cued) return get().goLiveSlide(cued.itemId, cued.index, cued.entry)
       const { itemId, index: cur } = st.liveSlideAt()
       const item = st.items.find((i) => i.id === itemId)
       if (!item) return
@@ -3080,6 +3261,19 @@ declare global {
 
 // The thumbnails the media list already has are what still slides draw from, with no request for them.
 useStore.subscribe((st) => st.media, (media) => primePosters(media))
+
+/*
+ * An item shown on its own stops being so once another item is opened,
+ * however that happens: Next rolling on, the director, a delete. Left set, the
+ * same item opened later from the running order came up on its own again.
+ */
+useStore.subscribe(
+  (st) => st.activeItemId,
+  (id) => {
+    const alone = useStore.getState().shownAlone
+    if (alone !== null && alone !== id) useStore.setState({ shownAlone: null })
+  }
+)
 
 /** What `window.__remoteRoll` does: whether anything went up. */
 export const remoteRoll = async (itemId: Id, delta: 1 | -1): Promise<boolean> => {

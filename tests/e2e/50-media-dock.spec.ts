@@ -52,6 +52,8 @@ test.afterAll(async () => {
 
 const dock = () => h.page.locator('[data-media-dock]')
 const cells = () => dock().locator('button[data-asset-id]')
+/** A card of the open item in the deck: only its cards carry data-slide-index. */
+const openCard = (index: number) => h.page.locator(`[data-tour="slides"] [data-slide-index="${index}"]`).first()
 
 /** The dock's shelf order, read from the store rather than the DOM. */
 const shelfOrder = async (): Promise<string[]> => {
@@ -213,7 +215,12 @@ test('dragging a media tile onto the deck makes a slide from it', async () => {
   await h.page.waitForTimeout(400)
 
   const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
-  await cells().nth(1).dragTo(h.page.locator('[data-tour="slides"]').first())
+  /*
+   * Onto the open item's first card: the sample playlist holds it, so the deck
+   * shows the rest of the running order around it, and a drop goes to the item
+   * it lands on (171-continuous-playlist.spec.ts).
+   */
+  await cells().nth(1).dragTo(openCard(0))
 
   await expect
     .poll(
@@ -222,6 +229,8 @@ test('dragging a media tile onto the deck makes a slide from it', async () => {
       { timeout: 8000 }
     )
     .toBe(before.slides.length + 1)
+  // Outlined while the tile was held over it, and not once it was dropped: the deck kept its outline after a drop on an item.
+  await expect(h.page.locator('[data-tour="slides"][class*="gridMediaDrop"], [data-tour="slides"] [class*="sectionMediaDrop"]')).toHaveCount(0)
 })
 
 /* ------------------------------------------------------------ selecting */
@@ -458,7 +467,8 @@ test('a drag carries the selection: onto the deck as slides, and to a new place 
   await cells().nth(0).click({ modifiers: ['ControlOrMeta'] })
   await cells().nth(1).click({ modifiers: ['ControlOrMeta'] })
   const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
-  await cells().nth(1).dragTo(h.page.locator('[data-tour="slides"]').first())
+  // Onto the open item, among the playlist's others: see the drop above.
+  await cells().nth(1).dragTo(openCard(0))
   await expect
     .poll(
       async () => (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,

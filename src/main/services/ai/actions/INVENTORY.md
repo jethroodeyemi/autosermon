@@ -362,7 +362,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | --- | --- | --- | --- | --- |
 | `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer, recorder, stream, settings. | store.setScreen, store.showPlaylist |
 | `open_settings` | read | renderer | Open a Settings page (and tab). | store.setSettingsPage |
-| `open_item` | read | renderer | Show an item’s slides on the Presentation screen, with a slide selected. | store.setActiveItem, store.selectSlide, store.setScreen |
+| `open_item` | read | renderer | Show an item’s slides on the Presentation screen, with a slide selected. | store.revealItem, store.showOpenItem, store.setScreen |
 | `select_slide` | read | renderer | Select a slide of the item that is open. | store.selectSlide |
 | `open_editor` | read | renderer | Open the slide editor on an item (at a slide). | store.openEditor |
 | `open_reflow_editor` | read | renderer | Open the reflow editor on an item: every slide’s words in one list, to retype, split and join (at a slide). | store.openReflowEditor |
@@ -451,7 +451,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `attachment_text` | main | The words of an attached text file (id). |
 | `undo` | main | What undo_last can put back, newest last. |
 | `devices` | renderer | Microphones, cameras and MIDI devices this computer has, with the ones chosen. |
-| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset). |
+| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item Next and the section keys still act on when the deck was only scrolled to the open one (chosenItem), editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset). |
 | `detections` | renderer | Verses the transcript raised (the Detected panel), newest first, each with its version; heldBack marks a chapter heard without its verse, which Auto live leaves for the operator. |
 | `notes` | renderer | AI notes from the sermon (the notes panel), newest first. |
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
@@ -740,6 +740,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setSettingsPage` | `open_settings`, `sign_in` | |
 | `openTemplateEditor` | `open_template_editor` | |
 | `setActiveItem` | `open_item` | |
+| `showOpenItem` | `open_item` | |
 | `revealItem` | `open_item` | |
 | `setActivePlaylist` | `open_playlist` | |
 | `selectSlide` | `select_slide`, `open_item` | |

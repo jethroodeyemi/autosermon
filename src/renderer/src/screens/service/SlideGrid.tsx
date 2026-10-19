@@ -5,8 +5,12 @@
  * The grid never owns slide data — it renders the entries the screen hands it
  * (already filtered) and reports every intent back up, so a filtered view and
  * the real slide order can never drift apart.
+ *
+ * The cards themselves, with their drag, are `SlideBody`: one item's slides.
+ * The deck of one item wraps it in its scroller here; a playlist's deck
+ * (PlaylistDeck) puts one under each item's bar.
  */
-import React, { useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
@@ -14,6 +18,7 @@ import { SlideCard, slideExcerpt } from './SlideCard'
 import { CARD_FRAME, deckSized } from './deckSize'
 import { SlideActionBadges } from './slideActions'
 import { MEDIA_DRAG, mediaDragIds } from '@/components/media/shared'
+import { useFollowLive, useOperatorScroll } from './deckScroll'
 import s from './service.module.css'
 
 const DRAG_TYPE = 'application/x-autosermon-slide'
@@ -49,8 +54,52 @@ export interface SlideGridProps {
   onDropMedia?: (assetIds: string[]) => void
   onAddContent: (e: React.MouseEvent) => void
   /** The deck's scroller, where the Size slider sets --deck-k while it is held (ServiceScreen SizeSlider). */
-  deckRef?: React.Ref<HTMLDivElement>
+  deckRef?: React.RefObject<HTMLDivElement>
 }
+
+/* ------------------------------------------------------- media drops */
+
+/**
+ * A media tile dragged in from the dock, onto a deck or one item of it.
+ *
+ * Every other drag in this app starts and ends inside one component, so it
+ * can mirror the payload into state. This one crosses components, and
+ * Chromium refuses to read dataTransfer.getData() during dragover — only
+ * the type list is readable — so the type list is what this tests.
+ */
+export interface MediaDrop {
+  /** A media tile is held over it: shown as a drop. */
+  over: boolean
+  onDragOver: (e: React.DragEvent) => void
+  onDragLeave: () => void
+  /** Takes the drop when it carries media; false when it does not. */
+  onDrop: (e: React.DragEvent) => boolean
+}
+
+export function useMediaDrop(onDropMedia?: (assetIds: string[]) => void): MediaDrop {
+  const [over, setOver] = useState(false)
+  const carriesMedia = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes(MEDIA_DRAG)
+  const onDragOver = useStableCallback((e: React.DragEvent): void => {
+    if (!onDropMedia || !carriesMedia(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    setOver(true)
+  })
+  const onDragLeave = useStableCallback(() => setOver(false))
+  const onDrop = useStableCallback((e: React.DragEvent): boolean => {
+    if (!onDropMedia) return false
+    const ids = mediaDragIds(e.dataTransfer.getData(MEDIA_DRAG))
+    setOver(false)
+    if (ids.length === 0) return false
+    e.preventDefault()
+    e.stopPropagation()
+    onDropMedia(ids)
+    return true
+  })
+  return { over, onDragOver, onDragLeave, onDrop }
+}
+
+/* -------------------------------------------------------------- rows */
 
 interface SlideRowProps {
   slide: Slide
@@ -64,6 +113,8 @@ interface SlideRowProps {
   draggable: boolean
   dragging: boolean
   drop: 'above' | 'below' | null
+  /** As on a card: false in another item of a playlist's deck. */
+  inOpenItem: boolean
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
   onEdit: (index: number) => void
@@ -85,6 +136,7 @@ const SlideRowView: React.FC<SlideRowProps> = ({
   draggable,
   dragging,
   drop,
+  inOpenItem,
   onSelect,
   onGoLive,
   onEdit,
@@ -100,7 +152,8 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     aria-pressed={selected}
     // Same hooks as the grid card: a slide should be addressable
     // the same way whichever view is showing it.
-    data-slide-index={index}
+    data-slide-index={inOpenItem ? index : undefined}
+    data-section-slide-index={inOpenItem ? undefined : index}
     data-slide-live={live || undefined}
     data-slide-held={held !== null || undefined}
     title={held !== null ? `Slide ${index + 1} · hidden while ${held}` : undefined}
@@ -170,6 +223,202 @@ const SlideRowView: React.FC<SlideRowProps> = ({
 /** Memoised like the grid's cards: a click redraws the rows whose marks change, not the whole list. */
 const SlideRow = React.memo(SlideRowView)
 
+/* -------------------------------------------------------------- body */
+
+export interface SlideBodyProps {
+  item: ServiceItem
+  entries: SlideEntry[]
+  view: 'grid' | 'list'
+  thumbWidth: number
+  selection: number[]
+  liveIndex: number | null
+  heldIndex: number | null
+  heldWhy: string
+  filtering: boolean
+  groupColorOf: (group: string | undefined) => string | undefined
+  /** False for another item of a playlist's deck: its places are named apart (SlideCard inOpenItem). */
+  inOpenItem: boolean
+  onSelect: (index: number, e: React.MouseEvent) => void
+  onGoLive: (index: number) => void
+  onEdit: (index: number) => void
+  onContext: (index: number, e: React.MouseEvent) => void
+  onMove: (from: number, to: number) => void
+  /** A slide picked up to move, before anything else hears of it: a playlist's deck opens its item. */
+  onDragStart?: (index: number) => void
+  /** A media tile held over a card, and dropped on one (MediaDrop). */
+  onMediaOver: MediaDrop['onDragOver']
+  onMediaDrop: MediaDrop['onDrop']
+  /** After the last card of the grid: the single item's "New slide" tile. */
+  tail?: React.ReactNode
+  /**
+   * Space standing in for rows of cards not drawn, above and below those that
+   * are: a long item of a playlist's deck, scrolled past (cardsToDraw).
+   */
+  padBefore?: number
+  padAfter?: number
+}
+
+/** The space for rows of cards not drawn: a line of the grid, or a stretch of the list, to itself. */
+const RowsSpacer: React.FC<{ height: number }> = ({ height }) =>
+  height > 0 ? <div className={s.rowsSpacer} data-deck-spacer="" aria-hidden style={{ height }} /> : null
+
+/**
+ * One item's slides, as cards or rows, reordered by dragging within it.
+ *
+ * Handlers are made once for the life of the body: the cards are memoised,
+ * and a new handler on every render re-rendered every one of them.
+ */
+const SlideBodyView: React.FC<SlideBodyProps> = ({
+  item,
+  entries,
+  view,
+  thumbWidth,
+  selection,
+  liveIndex,
+  heldIndex,
+  heldWhy,
+  filtering,
+  groupColorOf,
+  inOpenItem,
+  onSelect,
+  onGoLive,
+  onEdit,
+  onContext,
+  onMove,
+  onDragStart,
+  onMediaOver,
+  onMediaDrop,
+  tail,
+  padBefore = 0,
+  padAfter = 0
+}) => {
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null)
+
+  const startDrag = (index: number, e: React.DragEvent): void => {
+    if (filtering) {
+      e.preventDefault()
+      return
+    }
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData(DRAG_TYPE, String(index))
+    setDragFrom(index)
+    onDragStart?.(index)
+  }
+
+  const overDrag = (index: number, e: React.DragEvent, axis: 'x' | 'y'): void => {
+    if (dragFrom === null) {
+      // A tile from the media dock is a valid drop even though this body did
+      // not start the drag; without this branch it was refused outright. A
+      // slide from another item is not: it has nowhere to go here.
+      onMediaOver(e)
+      return
+    }
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const after = axis === 'x' ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2
+    setDropAt((prev) => (prev && prev.index === index && prev.after === after ? prev : { index, after }))
+  }
+
+  const finishDrag = (index: number, e: React.DragEvent): void => {
+    if (onMediaDrop(e)) return
+    e.preventDefault()
+    const from = dragFrom ?? Number(e.dataTransfer.getData(DRAG_TYPE))
+    setDragFrom(null)
+    setDropAt(null)
+    if (Number.isNaN(from)) return
+    const after = dropAt?.index === index ? dropAt.after : false
+    let to = after ? index + 1 : index
+    if (from < to) to -= 1
+    if (to !== from && to >= 0 && to < item.slides.length) onMove(from, to)
+  }
+
+  const endDrag = (): void => {
+    setDragFrom(null)
+    setDropAt(null)
+  }
+
+  const cardDragStart = useStableCallback(startDrag)
+  const cardDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'x'))
+  const rowDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'y'))
+  const cardDrop = useStableCallback(finishDrag)
+  const cardDragEnd = useStableCallback(endDrag)
+
+  const sideFor = (index: number): 'left' | 'right' | null => {
+    if (dragFrom === null || !dropAt || dropAt.index !== index) return null
+    return dropAt.after ? 'right' : 'left'
+  }
+
+  if (view === 'list') {
+    return (
+      <div className={s.list}>
+        <RowsSpacer height={padBefore} />
+        {entries.map(({ slide, index }) => (
+          <SlideRow
+            key={slide.id}
+            slide={slide}
+            index={index}
+            selected={selection.includes(index)}
+            live={liveIndex === index}
+            held={heldIndex === index ? heldWhy : null}
+            groupColor={groupColorOf(slide.group)}
+            draggable={!filtering}
+            dragging={dragFrom === index}
+            drop={dragFrom !== null && dropAt?.index === index ? (dropAt.after ? 'below' : 'above') : null}
+            inOpenItem={inOpenItem}
+            onSelect={onSelect}
+            onGoLive={onGoLive}
+            onEdit={onEdit}
+            onContext={onContext}
+            onDragStart={cardDragStart}
+            onDragOver={rowDragOver}
+            onDrop={cardDrop}
+            onDragEnd={cardDragEnd}
+          />
+        ))}
+        <RowsSpacer height={padAfter} />
+      </div>
+    )
+  }
+
+  return (
+    <div className={s.grid}>
+      <RowsSpacer height={padBefore} />
+      {entries.map(({ slide, index }) => (
+        <SlideCard
+          key={slide.id}
+          slide={slide}
+          index={index}
+          width={thumbWidth}
+          selected={selection.includes(index)}
+          live={liveIndex === index}
+          held={heldIndex === index ? heldWhy : null}
+          groupColor={groupColorOf(slide.group)}
+          draggable={!filtering}
+          dropSide={sideFor(index)}
+          inOpenItem={inOpenItem}
+          onSelect={onSelect}
+          onGoLive={onGoLive}
+          onEdit={onEdit}
+          onContext={onContext}
+          onDragStart={cardDragStart}
+          onDragOver={cardDragOver}
+          onDrop={cardDrop}
+          onDragEnd={cardDragEnd}
+        />
+      ))}
+      <RowsSpacer height={padAfter} />
+      {tail}
+    </div>
+  )
+}
+
+/** Memoised: a timer tick, or a click in another item of a playlist's deck, leaves these cards as they were. */
+export const SlideBody = React.memo(SlideBodyView)
+
+/* -------------------------------------------------------------- deck */
+
 const SlideGridView: React.FC<SlideGridProps> = ({
   item,
   entries,
@@ -193,79 +442,9 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   onDropMedia,
   deckRef
 }) => {
-  const [dragFrom, setDragFrom] = useState<number | null>(null)
-  const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null)
-  const [mediaOver, setMediaOver] = useState(false)
-
-  /*
-   * A media tile dragged in from the dock.
-   *
-   * Every other drag in this app starts and ends inside one component, so it
-   * can mirror the payload into state. This one crosses components, and
-   * Chromium refuses to read dataTransfer.getData() during dragover — only
-   * the type list is readable — so the type list is what this tests.
-   */
-  const carriesMedia = (e: React.DragEvent): boolean =>
-    Array.from(e.dataTransfer.types).includes(MEDIA_DRAG)
-
-  const overMedia = (e: React.DragEvent): void => {
-    if (!onDropMedia || !carriesMedia(e)) return
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'copy'
-    setMediaOver(true)
-  }
-
-  const dropMedia = (e: React.DragEvent): boolean => {
-    if (!onDropMedia) return false
-    const ids = mediaDragIds(e.dataTransfer.getData(MEDIA_DRAG))
-    setMediaOver(false)
-    if (ids.length === 0) return false
-    e.preventDefault()
-    e.stopPropagation()
-    onDropMedia(ids)
-    return true
-  }
-
-  const startDrag = (index: number, e: React.DragEvent): void => {
-    if (filtering) {
-      e.preventDefault()
-      return
-    }
-    e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData(DRAG_TYPE, String(index))
-    setDragFrom(index)
-  }
-
-  const overDrag = (index: number, e: React.DragEvent, axis: 'x' | 'y'): void => {
-    if (dragFrom === null) {
-      // A tile from the media dock is a valid drop even though this grid did
-      // not start the drag; without this branch it was refused outright.
-      overMedia(e)
-      return
-    }
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const after = axis === 'x' ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2
-    setDropAt((prev) => (prev && prev.index === index && prev.after === after ? prev : { index, after }))
-  }
-
-  const finishDrag = (index: number, e: React.DragEvent): void => {
-    if (dropMedia(e)) return
-    e.preventDefault()
-    const from = dragFrom ?? Number(e.dataTransfer.getData(DRAG_TYPE))
-    setDragFrom(null)
-    setDropAt(null)
-    if (Number.isNaN(from)) return
-    const after = dropAt?.index === index ? dropAt.after : false
-    let to = after ? index + 1 : index
-    if (from < to) to -= 1
-    if (to !== from && to >= 0 && to < item.slides.length) onMove(from, to)
-  }
-
-  const endDrag = (): void => {
-    setDragFrom(null)
-    setDropAt(null)
+  const media = useMediaDrop(onDropMedia)
+  const dropMedia = (e: React.DragEvent): void => {
+    media.onDrop(e)
   }
 
   /*
@@ -277,157 +456,18 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   const cardGoLive = useStableCallback(onGoLive)
   const cardEdit = useStableCallback(onEdit)
   const cardContext = useStableCallback(onSlideContext)
-  const cardDragStart = useStableCallback(startDrag)
-  const cardDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'x'))
-  const rowDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'y'))
-  const cardDrop = useStableCallback(finishDrag)
-  const cardDragEnd = useStableCallback(endDrag)
+  const cardMove = useStableCallback(onMove)
 
-  const sideFor = (index: number): 'left' | 'right' | null => {
-    if (dragFrom === null || !dropAt || dropAt.index !== index) return null
-    return dropAt.after ? 'right' : 'left'
-  }
+  // The live slide kept in view as it moves on, unless the operator is scrolling the deck themselves.
+  const ownRef = useRef<HTMLDivElement>(null)
+  const scroller = deckRef ?? ownRef
+  const operator = useOperatorScroll(scroller)
+  useFollowLive(scroller, liveIndex === null ? null : `[data-slide-index="${liveIndex}"]`, operator)
 
-  /* ------------------------------------------------------ empty states */
-
-  if (item.slides.length === 0) {
-    return (
-      <div
-        ref={deckRef}
-        className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
-        data-tour="slides"
-        onContextMenu={onBackgroundContext}
-        onDragOver={overMedia}
-        onDragLeave={() => setMediaOver(false)}
-        onDrop={dropMedia}
-      >
-        <Empty dashed>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-            <p style={{ margin: 0, maxWidth: 360, lineHeight: 1.6 }} className="pretty">
-              No slides yet
-            </p>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <Button variant="primary" size="md" onClick={onNewSlide}>
-                New slide
-              </Button>
-              <Button size="md" onClick={onAddContent}>
-                + Add content
-              </Button>
-            </div>
-          </div>
-        </Empty>
-      </div>
-    )
-  }
-
-  if (entries.length === 0) {
-    return (
-      <div
-        ref={deckRef}
-        className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
-        data-tour="slides"
-        onContextMenu={onBackgroundContext}
-        onDragOver={overMedia}
-        onDragLeave={() => setMediaOver(false)}
-        onDrop={dropMedia}
-      >
-        <Empty dashed>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-            <p style={{ margin: 0 }}>No matching slides</p>
-            <Button size="md" onClick={onClearFilter}>
-              Clear filter
-            </Button>
-          </div>
-        </Empty>
-      </div>
-    )
-  }
-
-  /* ------------------------------------------------------------- list */
-
-  if (view === 'list') {
-    return (
-      <div
-        ref={deckRef}
-        className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
-        data-tour="slides"
-        onContextMenu={onBackgroundContext}
-        onDragOver={overMedia}
-        onDragLeave={() => setMediaOver(false)}
-        onDrop={dropMedia}
-      >
-        <div className={s.list}>
-          {entries.map(({ slide, index }) => (
-            <SlideRow
-              key={slide.id}
-              slide={slide}
-              index={index}
-              selected={selection.includes(index)}
-              live={liveIndex === index}
-              held={heldIndex === index ? heldWhy : null}
-              groupColor={groupColorOf(slide.group)}
-              draggable={!filtering}
-              dragging={dragFrom === index}
-              drop={dragFrom !== null && dropAt?.index === index ? (dropAt.after ? 'below' : 'above') : null}
-              onSelect={cardSelect}
-              onGoLive={cardGoLive}
-              onEdit={cardEdit}
-              onContext={cardContext}
-              onDragStart={cardDragStart}
-              onDragOver={rowDragOver}
-              onDrop={cardDrop}
-              onDragEnd={cardDragEnd}
-            />
-          ))}
-        </div>
-
-        <div style={{ marginTop: 12 }}>
-          <Button size="md" onClick={onNewSlide}>
-            + New slide
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  /* ------------------------------------------------------------- grid */
-
-  return (
-    <div
-      ref={deckRef}
-      className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
-      data-tour="slides"
-      // The thumbnails fit their text as they near this scroller's view (SlideView deferFit).
-      data-fit-root=""
-      onContextMenu={onBackgroundContext}
-      onDragOver={overMedia}
-      onDragLeave={() => setMediaOver(false)}
-      onDrop={dropMedia}
-    >
-      <div className={s.grid}>
-        {entries.map(({ slide, index }) => (
-          <SlideCard
-            key={slide.id}
-            slide={slide}
-            index={index}
-            width={thumbWidth}
-            selected={selection.includes(index)}
-            live={liveIndex === index}
-            held={heldIndex === index ? heldWhy : null}
-            groupColor={groupColorOf(slide.group)}
-            draggable={!filtering}
-            dropSide={sideFor(index)}
-            onSelect={cardSelect}
-            onGoLive={cardGoLive}
-            onEdit={cardEdit}
-            onContext={cardContext}
-            onDragStart={cardDragStart}
-            onDragOver={cardDragOver}
-            onDrop={cardDrop}
-            onDragEnd={cardDragEnd}
-          />
-        ))}
-
+  // Made again only when what it shows changes, so the memoised body is not drawn again for it.
+  const newTile = useMemo(
+    () =>
+      view === 'grid' ? (
         <button
           type="button"
           className={s.newTile}
@@ -438,9 +478,103 @@ const SlideGridView: React.FC<SlideGridProps> = ({
           <span className={s.newTilePlus}>+</span>
           New slide
         </button>
-      </div>
+      ) : undefined,
+    [onNewSlide, thumbWidth, view]
+  )
+
+  const wrap = (children: React.ReactNode, fit = false): React.ReactElement => (
+    <div
+      ref={scroller}
+      className={cx(s.gridWrap, media.over && s.gridMediaDrop)}
+      data-tour="slides"
+      // The thumbnails fit their text as they near this scroller's view (SlideView deferFit).
+      data-fit-root={fit ? '' : undefined}
+      onContextMenu={onBackgroundContext}
+      onDragOver={media.onDragOver}
+      onDragLeave={media.onDragLeave}
+      onDrop={dropMedia}
+    >
+      {children}
     </div>
   )
+
+  /* ------------------------------------------------------ empty states */
+
+  if (item.slides.length === 0) {
+    return wrap(
+      <Empty dashed>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <p style={{ margin: 0, maxWidth: 360, lineHeight: 1.6 }} className="pretty">
+            No slides yet
+          </p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="primary" size="md" onClick={onNewSlide}>
+              New slide
+            </Button>
+            <Button size="md" onClick={onAddContent}>
+              + Add content
+            </Button>
+          </div>
+        </div>
+      </Empty>
+    )
+  }
+
+  if (entries.length === 0) {
+    return wrap(
+      <Empty dashed>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <p style={{ margin: 0 }}>No matching slides</p>
+          <Button size="md" onClick={onClearFilter}>
+            Clear filter
+          </Button>
+        </div>
+      </Empty>
+    )
+  }
+
+  const body = (
+    <SlideBody
+      item={item}
+      entries={entries}
+      view={view}
+      thumbWidth={thumbWidth}
+      selection={selection}
+      liveIndex={liveIndex}
+      heldIndex={heldIndex}
+      heldWhy={heldWhy}
+      filtering={filtering}
+      groupColorOf={groupColorOf}
+      inOpenItem
+      onSelect={cardSelect}
+      onGoLive={cardGoLive}
+      onEdit={cardEdit}
+      onContext={cardContext}
+      onMove={cardMove}
+      onMediaOver={media.onDragOver}
+      onMediaDrop={media.onDrop}
+      tail={newTile}
+    />
+  )
+
+  /* ------------------------------------------------------------- list */
+
+  if (view === 'list') {
+    return wrap(
+      <>
+        {body}
+        <div style={{ marginTop: 12 }}>
+          <Button size="md" onClick={onNewSlide}>
+            + New slide
+          </Button>
+        </div>
+      </>
+    )
+  }
+
+  /* ------------------------------------------------------------- grid */
+
+  return wrap(body, true)
 }
 
 /** Memoised: a timer tick or a push to the program leaves the deck as it was. */

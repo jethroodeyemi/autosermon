@@ -18,7 +18,7 @@ import { SCHEDULE_VERSION } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
-import { entryAt } from '@/lib/runningOrder'
+import { entryAt, liveEntryIn } from '@/lib/runningOrder'
 import { folderTree, indentedName } from '@/lib/folders'
 import { isMac } from '@/lib/chord'
 import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
@@ -306,7 +306,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const activeEntry = useStore((st) => st.activeEntry)
   // The song on the screens, marked apart from the one open: Auto moves the first without the second when the operator is elsewhere.
   const liveItemId = useStore((st) => (st.program.content?.type === 'slide' ? st.program.content.itemId : null))
+  const liveCopy = useStore((st) => st.liveCopy)
   const setActiveItem = useStore((st) => st.setActiveItem)
+  const showOpenItem = useStore((st) => st.showOpenItem)
   const createPlaylist = useStore((st) => st.createPlaylist)
   const savePlaylist = useStore((st) => st.savePlaylist)
   const deletePlaylist = useStore((st) => st.deletePlaylist)
@@ -511,6 +513,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
    * it was opened from (or Next rolled onto), not every copy of it.
    */
   const openEntry = shown.kind === 'playlist' && playlist && activeItemId ? entryAt(playlist, activeItemId, activeEntry) : -1
+  // The copy on the screens, which need not be the copy open: the deck's scroll opens the item it reaches.
+  const liveEntry = shown.kind === 'playlist' ? liveEntryIn(playlist, liveItemId, liveCopy) : -1
   const openKey =
     shown.kind === 'playlist'
       ? rowAt.get(openEntry)?.key ?? null
@@ -554,13 +558,20 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     setPicked((cur) => (cur.size ? new Set() : cur))
     anchor.current = key
     /*
-     * The open row clicked again leaves the deck where it is. Opening it again
-     * put the selection back on the first slide, so an operator on slide 7
-     * who clicked the song's row lost their place, and Enter acted on slide 1.
+     * The open row clicked again keeps the slide the operator is on. Opening
+     * it again put the selection back on the first slide, so an operator on
+     * slide 7 who clicked the song's row lost their place, and Enter acted on
+     * slide 1. The deck still goes to it: a playlist's row scrolls the deck
+     * back to the item, and a folder's shows it on its own, as a first click
+     * on either does (showOpenItem).
      */
     const entry = shown.kind === 'playlist' ? at : null
-    if (id === activeItemId && (entry === null || entry === openEntry)) return
-    setActiveItem(id, entry)
+    if (id === activeItemId && (entry === null || entry === openEntry)) {
+      showOpenItem(shown.kind === 'folder')
+      return
+    }
+    // From a folder an item is shown on its own, as ProPresenter shows a library's; from a playlist, among the rest of it.
+    setActiveItem(id, entry, shown.kind === 'folder' ? 'folder' : undefined)
   }
 
   /** Keys on the list: Ctrl+A picks every row, Esc lets them go, Delete takes them out. */
@@ -626,22 +637,46 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   /* --------------------------------------------------------- playlists */
 
   /**
-   * Saves a changed running order. The open copy of a song, and the picked
-   * rows, follow their entries to where the change put them: Next steps on
+   * Saves a changed running order. The open copy of a song, the copy on the
+   * screens, the copy chosen before the deck was scrolled on, and the picked
+   * rows follow their entries to where the change put them: Next steps on
    * from the copy the operator is on, wherever it now is.
    */
   const persistOrder = (edit: OrderEdit, patch: Partial<Playlist> = {}): Promise<void> => {
     if (!playlist) return Promise.resolve()
     const st = useStore.getState()
-    const open = st.activeItemId
+    const mine = st.activePlaylistId === playlist.id
     // Only a known entry is followed: an unknown one is the first copy, wherever that goes.
-    const was = open && st.activeEntry !== null && st.activePlaylistId === playlist.id ? entryAt(playlist, open, st.activeEntry) : -1
+    const placeOf = (id: Id | null | undefined, entry: number | null | undefined): number =>
+      mine && id && entry !== null && entry !== undefined ? entryAt(playlist, id, entry) : -1
+    const open = st.activeItemId
+    const was = placeOf(open, st.activeEntry)
     const now = was >= 0 ? edit.moved(was) : -1
+    const live = st.liveCopy
+    const liveWas = placeOf(live?.itemId, live?.entry)
+    const from = st.scrolledFrom
+    const fromWas = placeOf(from?.itemId, from?.entry)
     const atOf = new Map(listRows.map((r) => [r.key, r.at]))
     return savePlaylist({ ...playlist, ...patch, itemIds: edit.itemIds, updatedAt: Date.now() }).then(() => {
       if (was >= 0 && now !== was) {
         useStore.setState((cur) =>
           cur.activeItemId === open && cur.activePlaylistId === playlist.id ? { activeEntry: now >= 0 ? now : null } : cur
+        )
+      }
+      const liveNow = liveWas >= 0 ? edit.moved(liveWas) : -1
+      if (live && liveWas >= 0 && liveNow !== liveWas) {
+        useStore.setState((cur) =>
+          cur.liveCopy === live && cur.activePlaylistId === playlist.id
+            ? { liveCopy: { itemId: live.itemId, entry: liveNow >= 0 ? liveNow : null } }
+            : cur
+        )
+      }
+      const fromNow = fromWas >= 0 ? edit.moved(fromWas) : -1
+      if (from && fromWas >= 0 && fromNow !== fromWas) {
+        useStore.setState((cur) =>
+          cur.scrolledFrom === from && cur.activePlaylistId === playlist.id
+            ? { scrolledFrom: { ...from, entry: fromNow >= 0 ? fromNow : null } }
+            : cur
         )
       }
       /*
@@ -1495,9 +1530,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         name={it.name}
         title={it.name}
         count={it.slides.length}
-        // Of a song in the order twice, the copy that is open; it is the live one too when it went up from here.
+        // Of a song in the order twice, the copy that is open, and the copy that is up: not always the same one.
         on={row.at === openEntry}
-        live={it.id === liveItemId && (it.id !== activeItemId || row.at === openEntry)}
+        live={row.at === liveEntry}
         picked={picked.has(row.key)}
         dragging={dragging}
         drop={drop}

@@ -11,6 +11,7 @@
  */
 import type { AssistantTarget, AssistantUiCall, Id, Schedule } from '@shared/types'
 import { assistantWindowFacts, useStore, type Screen } from '@/store'
+import { deckEntry } from '@/lib/runningOrder'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 export interface UiOutcome {
@@ -96,12 +97,19 @@ const readUi = (): Record<string, unknown> => {
   const st = useStore.getState()
   const item = st.items.find((i) => i.id === st.activeItemId)
   const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
+  // Where the deck shows the open item: among the open playlist (its entry there), or on its own.
+  const openEntry = deckEntry(playlist, item?.id ?? null, st.activeEntry, st.shownAlone)
+  // The deck only scrolled to the open item: Next, the cued slide and the section keys still go by this one.
+  const chosen = st.scrolledFrom?.itemId ? st.items.find((i) => i.id === st.scrolledFrom?.itemId) : undefined
   return {
     screen: st.screen,
     ...(st.screen === 'settings' ? { settingsPage: st.settingsPage, settingsTab: st.settingsTab } : {}),
     activeItem: item ? { id: item.id, name: item.name, slides: item.slides.length } : null,
     selectedSlide: st.selectedSlideIndex,
     openPlaylist: playlist ? { id: playlist.id, name: playlist.name } : null,
+    deck: openEntry >= 0 ? 'playlist' : 'item',
+    ...(openEntry >= 0 ? { openEntry } : {}),
+    ...(chosen && st.scrolledFrom ? { chosenItem: { id: chosen.id, name: chosen.name, slide: st.scrolledFrom.index } } : {}),
     libraryView: st.libraryView,
     bibleTab: st.verseTab,
     chapter: st.bibleRef,
@@ -301,8 +309,14 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_item': {
         const item = st.items.find((i) => i.id === a.itemId)
         if (!item) return fail('That item is not in the library.')
-        st.revealItem(item.id, typeof a.slide === 'number' ? a.slide : 0)
-        return done(`Opened ${item.name}`)
+        const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
+        const entry = typeof a.entry === 'number' ? a.entry : null
+        if (entry !== null && playlist?.itemIds[entry] !== item.id) {
+          return fail(`${item.name} is not at entry ${entry} of the open playlist.`)
+        }
+        st.revealItem(item.id, typeof a.slide === 'number' ? a.slide : 0, entry)
+        if (a.alone === true) st.showOpenItem(true)
+        return done(`Opened ${item.name}${a.alone === true ? ' on its own' : ''}`)
       }
       case 'select_slide': {
         const item = st.items.find((i) => i.id === st.activeItemId)

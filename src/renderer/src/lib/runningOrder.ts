@@ -9,6 +9,7 @@
  * on, not the first one in the list.
  */
 import type { Id, Playlist, ServiceItem } from '@shared/types'
+import { entryAt } from '@shared/running-order'
 
 /** An item by id, or undefined for a heading or an id the library no longer has. */
 export type ItemLookup = (id: Id) => ServiceItem | undefined
@@ -28,6 +29,37 @@ export const firstItemOf = (playlist: Playlist | null | undefined, lookup: ItemL
 
 // Shared with the assistant, which places a copy after the entry the operator is on.
 export { entryAt } from '@shared/running-order'
+
+/**
+ * Where the deck shows the open item: its entry in the open playlist, with the
+ * rest of the running order above and below it as ProPresenter shows a
+ * playlist (PlaylistDeck), or -1 when the deck shows it on its own — the
+ * playlist does not hold it, or it was opened from a library folder.
+ */
+export const deckEntry = (
+  playlist: Playlist | null | undefined,
+  itemId: Id | null,
+  activeEntry: number | null,
+  shownAlone: Id | null
+): number => {
+  if (!playlist || !itemId || shownAlone === itemId) return -1
+  return entryAt(playlist, itemId, activeEntry)
+}
+
+/**
+ * Where the song on the screens is in the running order: the copy it went up
+ * from (the store's liveCopy), else its first copy; -1 when the playlist does
+ * not hold it. The deck and the library mark that copy, and Next steps on
+ * from it, whichever copy is open.
+ */
+export const liveEntryIn = (
+  playlist: Playlist | null | undefined,
+  itemId: Id | null,
+  copy: { itemId: Id; entry: number | null } | null
+): number => {
+  if (!playlist || !itemId) return -1
+  return entryAt(playlist, itemId, copy?.itemId === itemId ? copy.entry : null)
+}
 
 /**
  * The next entry from `at` in the direction given that is an item with

@@ -261,10 +261,15 @@ test('dragging a media tile to the deck still makes a slide, not a media layer',
   await h.page.waitForTimeout(400)
 
   const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  /*
+   * Onto the open item's first card: the sample playlist holds it, so the deck
+   * shows the rest of the running order around it, and a drop goes to the item
+   * it lands on (171-continuous-playlist.spec.ts).
+   */
   await h.page
     .locator('[data-media-dock] button[data-asset-id]')
     .first()
-    .dragTo(h.page.locator('[data-tour="slides"]').first())
+    .dragTo(h.page.locator('[data-tour="slides"] [data-slide-index="0"]').first())
 
   await expect
     .poll(
