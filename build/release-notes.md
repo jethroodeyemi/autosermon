@@ -1,12 +1,9 @@
-## Video inputs, an Audio tab, playlist folders and screens you can identify
-- Video inputs: show a camera or capture card live on the screens, beneath the media, from Video inputs in the media dock. Set them up in Settings → Inputs. A Video input layer puts one inside a slide or a theme.
-- The Audio tab plays audio files out of this computer, with Previous, Next, Repeat and volume. Clear audio is Shift+U.
-- Playlists can be kept in folders and dragged into any order.
-- Identify, in Settings → Outputs, shows each monitor its number and screen name, beside a map of the monitors.
-- In search, Ctrl+Enter (⌘Enter on a Mac) or Add to playlist adds the result to the open playlist. An item opened from search is shown in the library.
-- The output comes on as AutoSermon opens when a screen is on another monitor. Turn off Output on at launch to keep it off.
-- On the Bible screen, the arrow keys step through the verses. While a verse is up, the next one goes live without Enter.
-- Deleting a folder, built-in ones included, deletes what it holds; Settings → Recovery brings it all back. Folders are listed A–Z.
-- The session editor's lists are searchable and grouped by folder.
-- Songs are followed only from a playlist the order of service names. If yours names none, choose a playlist under Songs on its singing item in Timer.
-- On a Mac, the Dock and menu bar no longer hide while AutoSermon is open.
+## Playlists you scroll through, a Reflow editor, and a faster app
+- A playlist now scrolls through all its items, one after another, each under its own bar. Click a playlist row to jump to it.
+- Reflow edits every slide's words in one list, beside its slides: Insert slide break splits a slide, Backspace joins it to the one before. Open it with Reflow beside Edit slide, or Ctrl+R (⌘R).
+- Pick several library or playlist rows with Shift and Ctrl (⌘), then add, move or delete them together.
+- Pictures and videos added to a slide or a theme no longer fill the media dock. Deleting a file from the dock keeps it for the slides that use it.
+- A session follows only the playlist and presentation it names in Timer. To follow other songs, turn on Follow songs outside the session in Settings → Bible & AI.
+- Faster everywhere: opening the app, switching to Presentation, opening the slide editor on a long item, resizing thumbnails, searching, and saving songs in a large library.
+- Dialogs take the keyboard, so keys pressed in them never move the live slide, and Escape closes only the newest one.
+- Many fixes across the screens, the deck, the editors, the stream and the assistant.

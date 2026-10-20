@@ -12,7 +12,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides (or, with a playlist open, all its items one after another) with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Items and folders',
@@ -61,9 +61,15 @@ export const SERVICE: DocGroup = {
             'Click a playlist to list its items below, in running order.',
             'Add items with the + beside the item count, by dragging an item from a folder onto a playlist, or with Add to playlist on a library item’s right-click menu.',
             'Drag rows to reorder them.',
+            'Shift-click a row to pick a range and Ctrl-click (⌘-click on Mac) to add or take out one; Ctrl+A (⌘A) picks every row. Right-click or drag the picked rows to add them to a playlist, move them to a folder, take them out of the playlist, reorder, theme, export or delete them together. The same works in a library folder’s list.',
             'To divide the list, choose Section heading… from the + menu and drag the heading into place. Right-click a heading to rename or remove it.'
           ],
           note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Load into timer schedule, Move to a playlist folder or Delete it. Deleting a playlist leaves its items in the library.'
+        },
+        {
+          h: 'Scrolling through a playlist',
+          p: 'With a playlist open, the slides show every item of it one after another, as in ProPresenter: each under its own bar, with its name, + for a new slide and the item’s menu (also on right-click), and headings as dividers. Scroll to read ahead; the playlist highlights the item you are in. Click a row to jump to its item, and click a slide in any item to send it live. Next and Previous carry on from the slide on the screens, into the next item. An item opened from a library folder shows on its own.',
+          note: 'Scrolling only moves the highlight in the playlist: the toolbar, Next with nothing up and the section keys stay with the item you last clicked or sent live.'
         },
         {
           h: 'Playlist folders',
@@ -366,7 +372,8 @@ export const SERVICE: DocGroup = {
             'Filter, at the bottom, narrows the tiles by name. The Grid and List buttons and the size slider change the view.',
             'Drag a box across the empty space to select the tiles it touches. Ctrl-click (⌘-click on Mac) adds or removes a tile, Shift-click selects a range, and Ctrl+A (⌘A) selects the whole shelf. Esc, or a click on empty space, clears the selection.',
             'Drag a tile onto a shelf to move it there, onto the slides to add it, or along a shelf to reorder it. Dragging a selected tile takes the whole selection.'
-          ]
+          ],
+          note: 'The dock holds what you add to it. Pictures and videos added in the slide editor, with Insert media, for a slide’s action or as a theme’s background belong to what uses them and are not listed here. Deleting a file from the dock that slides or themes still use takes it out of the dock and keeps it for them.'
         },
         {
           h: 'Tile options',

@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.7'
+export const APP_VERSION = '1.0.8'
 
 export interface Download {
   os: string
@@ -363,6 +363,22 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.8',
+    date: 'October 19, 2026',
+    title: 'Playlists you scroll through, a Reflow editor, and a faster app',
+    items: [
+      { kind: 'NEW', text: 'A playlist scrolls through all its items, one after another, each under its own bar with its name, + for a new slide and its menu, as in ProPresenter. Click a playlist row to jump to its item. An item opened from a library folder still shows on its own.' },
+      { kind: 'NEW', text: 'Reflow edits every slide’s words in one list, under its number and group, beside the slides they make. Insert slide break (Alt+Enter) splits a slide at the cursor and Backspace at a slide’s start joins it to the one before, keeping a song’s arrangement in step. Open it with Reflow beside Edit slide, from the slide or item menu, or with Ctrl+R (⌘R).' },
+      { kind: 'NEW', text: 'Pick several rows in a library folder or a playlist with Shift and Ctrl (⌘), then add them to a playlist, move them to a folder, set their type or theme, export or delete them together.' },
+      { kind: 'CHANGE', text: 'Pictures and videos added in the slide editor, with Insert media, for a slide’s action or as a theme’s background stay with what uses them and no longer fill the media dock. Deleting a file from the dock that slides still use keeps it for them.' },
+      { kind: 'CHANGE', text: 'A session follows only the playlist and presentation it names in Timer: one that names none puts no song up. Turn on Follow songs outside the session, in Settings → Bible & AI → General, to follow the service’s other songs as before.' },
+      { kind: 'CHANGE', text: 'Faster: AutoSermon opens about a third sooner, switching back to Presentation takes half the time, the slide editor opens on a 300-slide item in about a fifth of the time, resizing thumbnails is several times smoother, search answers sooner, and saving a song in a large library no longer stalls the app.' },
+      { kind: 'CHANGE', text: 'Dialogs take the keyboard as they open, so keys pressed in them never move the live slide, and Escape closes only the newest menu or dialog.' },
+      { kind: 'FIX', text: 'A screen that could not draw a slide went blank for the rest of the service; it now leaves that slide out and shows the next. A screen added after a look was made is part of every look.' },
+      { kind: 'FIX', text: 'Many more fixes across the screens, the deck, the editors, the media dock, the stream, the phone remote and the assistant.' }
+    ]
+  },
   {
     v: '1.0.7',
     date: 'October 13, 2026',
