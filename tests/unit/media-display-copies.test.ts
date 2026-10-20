@@ -173,12 +173,19 @@ const until = async (done: () => boolean, ms = 3000): Promise<void> => {
   expect(done()).toBe(true)
 }
 
-/** Past the moment the copies made are handed out, with the file work that leads to it let run on the way. */
-const released = async (): Promise<void> => {
-  for (let i = 0; i < 60; i += 1) {
-    await new Promise((r) => setImmediate(r))
-    await vi.advanceTimersByTimeAsync(100)
-  }
+/**
+ * Past the moment the copies made are handed out, with the file work that
+ * leads to it let run on the way. With `done`, again until it holds, for a few
+ * real seconds: a busy runner's disk can show a copy before it says it wrote it.
+ */
+const released = async (done?: () => Promise<boolean>): Promise<void> => {
+  const deadline = Date.now() + 4000
+  do {
+    for (let i = 0; i < 60; i += 1) {
+      await new Promise((r) => setImmediate(r))
+      await vi.advanceTimersByTimeAsync(100)
+    }
+  } while (done && !(await done()) && Date.now() < deadline)
 }
 
 const register = async (): Promise<void> => {
@@ -407,7 +414,7 @@ describe('display copies of huge pictures', () => {
     await until(() => existsSync(display(`${pic.id}-2160.webp`)))
     // A PNG may have transparency, which a WebP keeps.
     expect(fake.scripts[0]).toContain('"image/webp"')
-    await released()
+    await released(async () => (await urls())[pic.id] === copied(pic.id, 'webp'))
     expect((await urls())[pic.id]).toBe(`asset://media/display/${pic.id}-2160.webp`)
 
     await call('media:delete', pic.id)
