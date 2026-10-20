@@ -115,9 +115,13 @@ test('picked rows dragged onto a playlist go in together, and onto a folder move
 })
 
 test('in a running order, picked rows move together and come out together', async () => {
+  // A short window (the Mac runner's) shows four of the five rows, and a drag that has to scroll the list misses: a taller one, put back after.
+  const bounds = await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds())
+  await h.app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0]!.setBounds({ ...b, y: 0, height: Math.max(b.height, 1000) }), bounds)
   await store('setActivePlaylist', `${P}-sunday`)
   await store('setLibraryView', { kind: 'playlist' })
   await expect(row(ids[4]!)).toBeVisible()
+  await row(ids[4]!).scrollIntoViewIfNeeded()
   // Four and Five, dragged above One.
   await row(ids[3]!).click()
   await row(ids[4]!).click({ modifiers: ['Shift'] })
@@ -133,6 +137,7 @@ test('in a running order, picked rows move together and come out together', asyn
   await expect.poll(() => playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4], ids[2]])
   // Out of the service, still in the library.
   expect((await snapshot()).items.filter((i) => ids.includes(i.id))).toHaveLength(5)
+  await h.app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0]!.setBounds(b), bounds)
 })
 
 test('Delete asks once for every picked item, and they go to Recovery', async () => {

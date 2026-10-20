@@ -175,7 +175,15 @@ test('a long shelf has every tile on screen in the page while it scrolls, and ch
 })
 
 test('Fit on a selection reaches every file, and the one on the media layer refits', async () => {
-  // The first three tiles on the shelf, as it shows them.
+  // The first three tiles on the shelf, as it shows them, once the shelf scrolled back to its top has drawn its top rows again.
+  await expect
+    .poll(() =>
+      h.page.locator(`${grid()} button[data-asset-id]`).first().evaluate((el) => {
+        const top = el.closest('[data-dock-grid]')!.getBoundingClientRect().top
+        return Math.round(el.getBoundingClientRect().top - top)
+      })
+    )
+    .toBeLessThan(40)
   const firstIds = await h.page
     .locator(`${grid()} button[data-asset-id]`)
     .evaluateAll((els) => els.slice(0, 3).map((el) => el.getAttribute('data-asset-id') ?? ''))

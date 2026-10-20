@@ -454,7 +454,7 @@ test('the clock answers the API: read it, set its length, start it, pause it, an
   }
 
   const started = await api('POST', '/timer/start', { seconds: '45' })
-  expect(started.body.timer).toMatchObject({ duration: 45, running: true })
+  expect(started.body.timer, `${started.status} ${JSON.stringify(started.body)}`).toMatchObject({ duration: 45, running: true })
   await expect.poll(async () => (await clock()).remaining, { timeout: 8000 }).toBeLessThan(45)
   const paused = await api('POST', '/timer/pause')
   expect((paused.body.timer as TimerState).running).toBe(false)

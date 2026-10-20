@@ -90,8 +90,10 @@ const orderShown = (): Promise<string[]> =>
     await frames()
     return [...seen].sort((a, b) => a[0] - b[0]).map(([at, id]) => `${at}:${id}`)
   })
-const reach = (entry: number): Promise<void> =>
-  deck().evaluate(async (el, at) => {
+const reach = async (entry: number): Promise<void> => {
+  // Not while the deck is still gliding to the live slide: that scroll would carry the item away again.
+  await settled()
+  await deck().evaluate(async (el, at) => {
     const frames = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
     const drawn = (): boolean => el.querySelector(`[data-section-entry="${at}"]`) !== null
     if (drawn()) return
@@ -102,6 +104,8 @@ const reach = (entry: number): Promise<void> =>
       await frames()
     }
   }, entry)
+  await settled()
+}
 const bar = (entry: number): Locator => section(entry).locator('[data-section-bar]')
 /** A card of entry `entry`, whether or not it is the open one. */
 const cardOf = (entry: number, index: number): Locator =>
