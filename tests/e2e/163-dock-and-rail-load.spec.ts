@@ -179,8 +179,9 @@ test('Fit on a selection reaches every file, and the one on the media layer refi
   await expect
     .poll(() =>
       h.page.locator(`${grid()} button[data-asset-id]`).first().evaluate((el) => {
-        const top = el.closest('[data-dock-grid]')!.getBoundingClientRect().top
-        return Math.round(el.getBoundingClientRect().top - top)
+        // A tile taken out as the shelf redraws has no shelf around it: not there yet.
+        const shelf = el.closest('[data-dock-grid]')
+        return shelf ? Math.round(el.getBoundingClientRect().top - shelf.getBoundingClientRect().top) : Infinity
       })
     )
     .toBeLessThan(40)
