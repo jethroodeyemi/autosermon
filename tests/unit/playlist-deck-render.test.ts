@@ -296,6 +296,7 @@ const deckProps = (over: Partial<PlaylistDeckProps> = {}): PlaylistDeckProps => 
   view: 'grid',
   thumbWidth: 200,
   openEntry: 0,
+  reading: null,
   selection: SEL_0,
   live: null,
   held: null,

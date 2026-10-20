@@ -304,6 +304,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const folders = useStore((st) => st.folders)
   const activeItemId = useStore((st) => st.activeItemId)
   const activeEntry = useStore((st) => st.activeEntry)
+  const deckReading = useStore((st) => st.deckReading)
   // The song on the screens, marked apart from the one open: Auto moves the first without the second when the operator is elsewhere.
   const liveItemId = useStore((st) => (st.program.content?.type === 'slide' ? st.program.content.itemId : null))
   const liveCopy = useStore((st) => st.liveCopy)
@@ -513,11 +514,17 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
    * it was opened from (or Next rolled onto), not every copy of it.
    */
   const openEntry = shown.kind === 'playlist' && playlist && activeItemId ? entryAt(playlist, activeItemId, activeEntry) : -1
-  // The copy on the screens, which need not be the copy open: the deck's scroll opens the item it reaches.
+  /*
+   * The row shown selected: the item the deck has been scrolled to, while the
+   * operator reads it there (the store's deckReading), else the open one. The
+   * list's own keys act on it, as on any selected row.
+   */
+  const onEntry = deckReading !== null && openEntry >= 0 && rowAt.has(deckReading) ? deckReading : openEntry
+  // The copy on the screens, which need not be the copy open: the song's other copy may have been opened since.
   const liveEntry = shown.kind === 'playlist' ? liveEntryIn(playlist, liveItemId, liveCopy) : -1
-  const openKey =
+  const onKey =
     shown.kind === 'playlist'
-      ? rowAt.get(openEntry)?.key ?? null
+      ? rowAt.get(onEntry)?.key ?? null
       : activeItemId && placeOf.has(activeItemId)
         ? activeItemId
         : null
@@ -538,7 +545,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     const key = rowAt.get(at)?.key ?? id
     const toggle = isMac ? e.metaKey : e.ctrlKey
     if (e.shiftKey) {
-      const from = placeOf.get(anchor.current ?? openKey ?? key) ?? -1
+      const from = placeOf.get(anchor.current ?? onKey ?? key) ?? -1
       const to = placeOf.get(key) ?? -1
       const range = from < 0 || to < 0 ? [key] : listRows.slice(Math.min(from, to), Math.max(from, to) + 1).map((r) => r.key)
       setPicked((cur) => new Set(toggle ? [...cur, ...range] : range))
@@ -546,8 +553,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     }
     if (toggle) {
       setPicked((cur) => {
-        // The open row is part of what is picked until something else is.
-        const next = new Set(cur.size ? cur : openKey ? [openKey] : [])
+        // The row shown selected is part of what is picked until something else is.
+        const next = new Set(cur.size ? cur : onKey ? [onKey] : [])
         if (next.has(key)) next.delete(key)
         else next.add(key)
         return next
@@ -590,7 +597,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       return
     }
     if (e.key === 'Delete' || (mod && e.key === 'Backspace')) {
-      const chosen = listRows.filter((r) => (picked.size ? picked.has(r.key) : r.key === openKey))
+      const chosen = listRows.filter((r) => (picked.size ? picked.has(r.key) : r.key === onKey))
       if (!chosen.length) return
       e.preventDefault()
       e.stopPropagation()
@@ -599,23 +606,24 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     }
   }
   /*
-   * The open item's row, found in the list rather than the page: a long list
-   * holds only the rows on screen, and the one to scroll to may not be one.
-   * In a running order that holds it twice, the copy that was opened.
+   * The row shown selected, found in the list rather than the page: a long
+   * list holds only the rows on screen, and the one to scroll to may not be
+   * one. In a running order that holds it twice, the copy that was opened, or
+   * the one the deck has been scrolled to: the list keeps up with the deck.
    */
   const listRef = useRef<WindowedListHandle>(null)
-  const openRow = useRef<() => number>(() => -1)
-  openRow.current = () => {
+  const onRow = useRef<() => number>(() => -1)
+  onRow.current = () => {
     if (!activeItemId) return -1
     if (shown.kind !== 'playlist') return folderItems.findIndex((i) => i.id === activeItemId)
-    return rows.findIndex((r) => r.at === openEntry)
+    return rows.findIndex((r) => r.at === onEntry)
   }
   /*
-   * By the open row's key, not its place: a drag or a remove above the open
-   * song moves it down or up a row, and snapping the list back to it took the
-   * operator away from where they were dropping. The last row revealed is kept
-   * too, as a save lands in two draws (the order, then the open entry) and the
-   * first can briefly name the other copy of a song held twice.
+   * By the selected row's key, not its place: a drag or a remove above the
+   * open song moves it down or up a row, and snapping the list back to it took
+   * the operator away from where they were dropping. The last row revealed is
+   * kept too, as a save lands in two draws (the order, then the open entry)
+   * and the first can briefly name the other copy of a song held twice.
    */
   const revealed = useRef('')
   useEffect(() => {
@@ -623,24 +631,24 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       revealed.current = ''
       return
     }
-    const target = `${shownKey}\n${openKey ?? activeItemId}`
+    const target = `${shownKey}\n${onKey ?? activeItemId}`
     const frame = requestAnimationFrame(() => {
       if (target === revealed.current) return
-      const index = openRow.current()
+      const index = onRow.current()
       if (index < 0) return
       revealed.current = target
       listRef.current?.reveal(index)
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeItemId, openKey, shownKey])
+  }, [activeItemId, onKey, shownKey])
 
   /* --------------------------------------------------------- playlists */
 
   /**
    * Saves a changed running order. The open copy of a song, the copy on the
-   * screens, the copy chosen before the deck was scrolled on, and the picked
-   * rows follow their entries to where the change put them: Next steps on
-   * from the copy the operator is on, wherever it now is.
+   * screens, the entry the deck has been scrolled to, and the picked rows
+   * follow their entries to where the change put them: Next steps on from the
+   * copy the operator is on, wherever it now is.
    */
   const persistOrder = (edit: OrderEdit, patch: Partial<Playlist> = {}): Promise<void> => {
     if (!playlist) return Promise.resolve()
@@ -654,8 +662,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     const now = was >= 0 ? edit.moved(was) : -1
     const live = st.liveCopy
     const liveWas = placeOf(live?.itemId, live?.entry)
-    const from = st.scrolledFrom
-    const fromWas = placeOf(from?.itemId, from?.entry)
+    const reading = st.deckReading
+    const readingWas = mine && reading !== null ? reading : -1
     const atOf = new Map(listRows.map((r) => [r.key, r.at]))
     return savePlaylist({ ...playlist, ...patch, itemIds: edit.itemIds, updatedAt: Date.now() }).then(() => {
       if (was >= 0 && now !== was) {
@@ -671,12 +679,11 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             : cur
         )
       }
-      const fromNow = fromWas >= 0 ? edit.moved(fromWas) : -1
-      if (from && fromWas >= 0 && fromNow !== fromWas) {
+      // Taken out of the order, the entry being read leaves the highlight to the open item's row.
+      const readingNow = readingWas >= 0 ? edit.moved(readingWas) : -1
+      if (readingWas >= 0 && readingNow !== readingWas) {
         useStore.setState((cur) =>
-          cur.scrolledFrom === from && cur.activePlaylistId === playlist.id
-            ? { scrolledFrom: { ...from, entry: fromNow >= 0 ? fromNow : null } }
-            : cur
+          cur.deckReading === reading && cur.activePlaylistId === playlist.id ? { deckReading: readingNow >= 0 ? readingNow : null } : cur
         )
       }
       /*
@@ -1530,8 +1537,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         name={it.name}
         title={it.name}
         count={it.slides.length}
-        // Of a song in the order twice, the copy that is open, and the copy that is up: not always the same one.
-        on={row.at === openEntry}
+        // Of a song in the order twice, the copy shown selected (open, or scrolled to) and the copy that is up: not always the same one.
+        on={row.at === onEntry}
         live={row.at === liveEntry}
         picked={picked.has(row.key)}
         dragging={dragging}

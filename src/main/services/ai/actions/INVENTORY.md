@@ -451,7 +451,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `attachment_text` | main | The words of an attached text file (id). |
 | `undo` | main | What undo_last can put back, newest last. |
 | `devices` | renderer | Microphones, cameras and MIDI devices this computer has, with the ones chosen. |
-| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item Next and the section keys still act on when the deck was only scrolled to the open one (chosenItem), editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset). |
+| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item the operator has scrolled the deck to and the library highlights, while the open item stays the one Next and the toolbar act on (scrolledTo), editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset). |
 | `detections` | renderer | Verses the transcript raised (the Detected panel), newest first, each with its version; heldBack marks a chapter heard without its verse, which Auto live leaves for the operator. |
 | `notes` | renderer | AI notes from the sermon (the notes panel), newest first. |
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
@@ -719,7 +719,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (114)
+## Store actions (116)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -741,6 +741,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `openTemplateEditor` | `open_template_editor` | |
 | `setActiveItem` | `open_item` | |
 | `showOpenItem` | `open_item` | |
+| `setDeckReading` | — | The library highlighting the item the deck has been scrolled to; it changes nothing else, and read scope ui gives it (scrolledTo). |
 | `revealItem` | `open_item` | |
 | `setActivePlaylist` | `open_playlist` | |
 | `selectSlide` | `select_slide`, `open_item` | |

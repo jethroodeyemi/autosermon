@@ -97,15 +97,23 @@ export interface FollowOptions {
   told?: number
   /** Drops a scroll of the deck's own still under way, before the live slide is followed. */
   cancel?: () => void
+  /**
+   * The operator has scrolled a playlist's deck into another item to read it
+   * (the store's deckReading). The live slide moving on in the song up does
+   * not take them back from it; it is followed again as it moves once they
+   * are back in the open item, or have chosen another.
+   */
+  away?: boolean
 }
 
 /**
  * Keeps the live slide in view as it changes: `selector` finds its card in
  * the deck, and null says none of the deck's slides is live. Brought into
  * view the least it can, so a slide already showing moves nothing — a click
- * on a card never scrolls — and not at all while the operator is scrolling.
- * The deck as it opens is left where it is. From far off it jumps to a view
- * away first, so a playlist's deck does not draw every item on the way past.
+ * on a card never scrolls — and not at all while the operator is scrolling,
+ * or reading another item (`away`). The deck as it opens is left where it
+ * is. From far off it jumps to a view away first, so a playlist's deck does
+ * not draw every item on the way past.
  */
 export function useFollowLive(
   ref: RefObject<HTMLElement>,
@@ -123,7 +131,7 @@ export function useFollowLive(
     if (selector === last.current) return
     last.current = selector
     const deck = ref.current
-    if (sent || !selector || !deck || deck.clientHeight === 0 || operator.busy()) return
+    if (sent || options.away || !selector || !deck || deck.clientHeight === 0 || operator.busy()) return
     const card = deck.querySelector<HTMLElement>(selector)
     if (!card) return
     const to = revealIn(deck, card)
@@ -133,5 +141,5 @@ export function useFollowLive(
       deck.scrollTop = to > deck.scrollTop ? to - deck.clientHeight : to + deck.clientHeight
     }
     deck.scrollTo({ top: to, behavior: 'smooth' })
-  }, [ref, selector, operator, options.told])
+  }, [ref, selector, operator, options.told, options.away])
 }

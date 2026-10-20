@@ -10,18 +10,21 @@
  *
  *  - every item of the order is there, in order, a heading between them;
  *  - scrolling on from an item's last slide reaches the next item's bar and
- *    slides, and the item scrolled into is marked open in the library;
- *  - a row clicked brings its item's bar to the top of the deck;
+ *    slides, and the item scrolled into is highlighted in the library, and
+ *    nothing else: the item open, the toolbar and its cards stay as they were;
+ *  - a row clicked opens its item, highlighted, its bar at the top of the deck;
  *  - a slide clicked in an item further down goes live as that item's;
  *  - Next from an item's last slide goes live on the next item's first, and
  *    the deck follows it;
  *  - an item the order holds twice is there twice, each copy its own;
  *  - scrolling to read another song changes nothing that goes up: Next steps
- *    on from the copy on the screens, and a slide cued by a row stays cued;
+ *    on from the copy on the screens, and a slide cued by a row and the
+ *    section keys stay with the song the row chose;
  *  - the live song's row clicked from further down scrolls to its bar once,
  *    not to its live slide as well;
  *  - a song put up from elsewhere is followed when the operator had only
- *    scrolled on from the one up;
+ *    scrolled on from the one up; the voice moving on in the song up is not,
+ *    while the operator reads another, and is again once they are back;
  *  - Ctrl+A on a card of another item selects all of that item, and an
  *    item's bar adds a slide to it;
  *  - an item opened from a library folder is shown on its own, as before;
@@ -63,8 +66,8 @@ const section = (entry: number): Locator => deck().locator(`[data-section-entry=
 
 /*
  * Only the items near the view are drawn. These scroll the deck the way the
- * app scrolls it, which opens nothing: through it, to read the whole order,
- * and down to an entry, to draw it before a test works on it.
+ * app scrolls it, which highlights nothing: through it, to read the whole
+ * order, and down to an entry, to draw it before a test works on it.
  */
 const orderShown = (): Promise<string[]> =>
   deck().evaluate(async (el) => {
@@ -121,28 +124,37 @@ const wheel = async (dy: number): Promise<void> => {
   await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2)
   await page.mouse.wheel(0, dy)
 }
-/** Whether entry `entry` is the deck's open item. */
-const isOpen = (entry: number): Promise<boolean> =>
-  deck().evaluate((el, at) => el.querySelector(`[data-section-entry="${at}"][data-section-open]`) !== null, entry)
-/** Turns the wheel a notch at a time, down (1) or up (-1), until entry `entry` has opened, as an operator reads on to it. */
-const wheelTo = async (entry: number, dir: 1 | -1): Promise<void> => {
+/** The entry the deck has been scrolled to, highlighted in the library; null while the operator is in the open item. */
+const reading = (): Promise<number | null> => state<number | null>('deckReading')
+/**
+ * Turns the wheel a notch at a time, down (1) or up (-1), until entry `entry`
+ * is highlighted, as an operator reads on to it; null, until they are back in
+ * the open item.
+ */
+const wheelTo = async (entry: number | null, dir: 1 | -1): Promise<void> => {
   for (let n = 0; n < 60; n++) {
-    if (await isOpen(entry)) return
+    if ((await reading()) === entry) return
     await wheel(dir * 120)
     await page.waitForTimeout(60)
   }
-  throw new Error(`the wheel never reached entry ${entry}`)
+  throw new Error(`the wheel never reached entry ${entry ?? 'open'}`)
 }
 /** The deck's stage, which has the keys when no card does. */
 const stage = (): Locator => page.locator('section[aria-label="Slide deck"]:visible')
+/** The open item's name over the deck, where the toolbar's buttons act on it. */
+const toolbarItem = (): Locator => stage().locator('[class*="itemName"]')
 
-/** Made-up words, a line a slide. */
-const song = (name: string, slides: number): ServiceItem => ({
+/** Made-up words, a line a slide; `chorus` is the slide the Chorus starts on, which the section key C puts up. */
+const song = (name: string, slides: number, chorus?: number): ServiceItem => ({
   id: `${P}-${name.toLowerCase().replace(/\W+/g, '-')}`,
   kind: 'song',
   name: `${P} ${name}`,
   color: '#e0407a',
-  slides: Array.from({ length: slides }, (_, i) => ({ ...textSlide(`${name} zib zab line ${i + 1}`), id: makeId() })),
+  slides: Array.from({ length: slides }, (_, i) => ({
+    ...textSlide(`${name} zib zab line ${i + 1}`),
+    id: makeId(),
+    ...(i === chorus ? { group: 'Chorus' } : {})
+  })),
   arrangement: null,
   folderId: FOLDER,
   themeId: null,
@@ -153,9 +165,9 @@ const song = (name: string, slides: number): ServiceItem => ({
 
 // Long enough that the deck can scroll any of them but the last to the top.
 const ALPHA = song('Alpha Glorp', 8)
-const BRAVO = song('Bravo Fwip', 12)
+const BRAVO = song('Bravo Fwip', 12, 5)
 const CHARLIE = song('Charlie Snorb', 8)
-const DELTA = song('Delta Quib', 24)
+const DELTA = song('Delta Quib', 24, 9)
 /** heading, Alpha, Bravo, Charlie, Alpha again, Delta. */
 const ORDER = [HEADING, ALPHA.id, BRAVO.id, CHARLIE.id, ALPHA.id, DELTA.id]
 
@@ -199,6 +211,7 @@ test.describe.configure({ mode: 'serial' })
 test.beforeAll(async () => {
   h = await launch()
   page = h.page
+  await invoke(page, 'settings:patch', { songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true } })
   await invoke(page, 'library:saveFolder', { id: FOLDER, name: `${P} Songs`, parentId: null })
   for (const item of [ALPHA, BRAVO, CHARLIE, DELTA]) await invoke(page, 'library:saveItem', item)
   await store('refreshLibrary')
@@ -232,7 +245,7 @@ test('every item of the running order is in the deck, in order, with its heading
   await expect(section(1).locator('[data-slide-index]')).toHaveCount(ALPHA.slides.length)
 })
 
-test('scrolling on from an item’s last slide reaches the next item’s bar and slides, and opens it', async () => {
+test('scrolling on from an item’s last slide reaches the next item’s bar and slides, and only highlights it', async () => {
   await openEntry(ALPHA.id, 1)
   const before = await live()
 
@@ -248,19 +261,38 @@ test('scrolling on from an item’s last slide reaches the next item’s bar and
   await expect(cardOf(2, 0)).toBeVisible()
   expect(await inView(cardOf(2, 0)), 'the next item’s first slide is in view').toBe(true)
 
-  // Scrolled into, Bravo is the open item, in the deck and in the library; nothing went up for it.
-  await expect.poll(() => state<string>('activeItemId')).toBe(BRAVO.id)
-  expect(await state<number>('activeEntry')).toBe(2)
-  await expect(section(2)).toHaveAttribute('data-section-open', 'true')
+  // Scrolled into, Bravo is highlighted in the library, and that is all.
+  await expect.poll(reading).toBe(2)
   await expect(row(BRAVO.id)).toHaveAttribute('aria-selected', 'true')
+  await expect(row(ALPHA.id).nth(0)).toHaveAttribute('aria-selected', 'false')
+  // Alpha is still the open item: the toolbar's, the one its cards answer to data-slide-index for.
+  expect(await state<string>('activeItemId')).toBe(ALPHA.id)
+  expect(await state<number>('activeEntry')).toBe(1)
+  await expect(toolbarItem()).toHaveText(ALPHA.name)
+  await expect(section(1)).toHaveAttribute('data-section-open', 'true')
+  await expect(section(2)).not.toHaveAttribute('data-section-open', 'true')
+  await expect(section(1).locator('[data-slide-index]')).toHaveCount(ALPHA.slides.length)
+  await expect(section(2).locator('[data-slide-index]')).toHaveCount(0)
   expect(await live(), 'scrolling moved the screens').toBe(before)
 })
 
-test('a row clicked brings its item’s bar to the top of the deck', async () => {
+test('a row clicked opens its item, highlighted, and brings its bar to the top of the deck', async () => {
   await settled()
+  // The row highlighted by the scroll, clicked: Bravo is open now, and highlighted as the open item.
+  await row(BRAVO.id).click()
+  await expect.poll(() => state<string>('activeItemId')).toBe(BRAVO.id)
+  expect(await state<number>('activeEntry')).toBe(2)
+  expect(await reading()).toBeNull()
+  await expect(section(2)).toHaveAttribute('data-section-open', 'true')
+  await expect(toolbarItem()).toHaveText(BRAVO.name)
+  await expect(row(BRAVO.id)).toHaveAttribute('aria-selected', 'true')
+  await settled()
+
   await row(DELTA.id).click()
   await expect.poll(() => state<string>('activeItemId')).toBe(DELTA.id)
   expect(await state<number>('activeEntry')).toBe(5)
+  await expect(row(DELTA.id)).toHaveAttribute('aria-selected', 'true')
+  await expect(row(BRAVO.id)).toHaveAttribute('aria-selected', 'false')
   // The last item of the order: as near the top as the deck can scroll it.
   await expect
     .poll(async () => {
@@ -338,30 +370,50 @@ test('reading another song leaves Next on the copy that is up, and that copy alo
   await expect.poll(live).toBe(`${ALPHA.id}:${ALPHA.slides.length - 1}`)
   await settled()
 
-  // The wheel, up into Bravo: open for the toolbar and the library; the screens and their copy as they were.
+  // The wheel, up into Bravo: highlighted in the library; the item open, the screens and their copy as they were.
   await wheelTo(2, -1)
-  expect(await state<string>('activeItemId')).toBe(BRAVO.id)
+  expect(await state<string>('activeItemId')).toBe(ALPHA.id)
+  expect(await state<number>('activeEntry')).toBe(4)
+  await expect(row(BRAVO.id)).toHaveAttribute('aria-selected', 'true')
   await expect(row(ALPHA.id).nth(1)).toHaveClass(/libRowLive/)
   await expect(row(ALPHA.id).nth(0)).not.toHaveClass(/libRowLive/)
   await expect(section(1).locator('[data-slide-live]')).toHaveCount(0)
 
-  // Next: on from the second copy, to Delta, not from Bravo or the first copy.
+  // Next, past the time the wheel counts as the operator's: on from the second copy, to Delta, not from Bravo or the first copy.
+  await page.waitForTimeout(1200)
   await page.keyboard.press('ArrowRight')
   await expect.poll(live).toBe(`${DELTA.id}:0`)
   expect(await state<number>('activeEntry')).toBe(5)
+  // A slide put up is a choice: the highlight is the open item's again, and the deck follows the slide.
+  expect(await reading()).toBeNull()
+  await expect(row(DELTA.id)).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(() => inView(section(5).locator('[data-slide-index="0"]')), { timeout: 5000 }).toBe(true)
 })
 
-test('reading ahead leaves the first slide cued on the song chosen', async () => {
+test('reading ahead leaves the first slide cued, and the section keys, on the song chosen', async () => {
   await invoke(page, 'program:clear')
   await row(BRAVO.id).click()
   await expect(section(2)).toHaveAttribute('data-section-open', 'true')
   await settled()
   await wheelTo(5, 1)
-  expect(await state<string>('activeItemId')).toBe(DELTA.id)
+  // Read on to Delta: Bravo is still the open item, in the toolbar and in its own cards.
+  expect(await state<string>('activeItemId')).toBe(BRAVO.id)
+  await expect(toolbarItem()).toHaveText(BRAVO.name)
+  await expect(section(2).locator('[data-slide-index]')).toHaveCount(BRAVO.slides.length)
+  await expect(section(5).locator('[data-slide-index]')).toHaveCount(0)
   // Next with nothing up puts up the song the row chose, from its first slide, not Delta's.
   await stage().focus()
   await page.keyboard.press('ArrowRight')
   await expect.poll(live).toBe(`${BRAVO.id}:0`)
+  expect(await state<string>('activeItemId')).toBe(BRAVO.id)
+
+  // Read on to Delta again: C is Bravo's chorus, the song the band is in, not Delta's.
+  await row(BRAVO.id).click()
+  await settled()
+  await wheelTo(5, 1)
+  await stage().focus()
+  await page.keyboard.press('c')
+  await expect.poll(live).toBe(`${BRAVO.id}:5`)
   expect(await state<string>('activeItemId')).toBe(BRAVO.id)
 })
 
@@ -405,6 +457,38 @@ test('a song put up from elsewhere is followed when the operator had only scroll
   await expect(section(5)).toHaveAttribute('data-section-open', 'true')
   await expect(section(5).locator('[data-slide-index="3"]')).toHaveAttribute('data-slide-live', 'true')
   await expect.poll(() => inView(section(5).locator('[data-slide-index="3"]')), { timeout: 5000 }).toBe(true)
+  // Charlie, only read, is no longer highlighted: Delta is.
+  expect(await reading()).toBeNull()
+  await expect(row(DELTA.id)).toHaveAttribute('aria-selected', 'true')
+})
+
+test('the voice moving on in the song up leaves the operator reading another where they are', async () => {
+  // Bravo's first slide up and chosen; the operator reads on into Charlie.
+  await openEntry(BRAVO.id, 2)
+  await cardOf(2, 0).click()
+  await expect.poll(live).toBe(`${BRAVO.id}:0`)
+  await settled()
+  await wheelTo(3, 1)
+  // Past the time the wheel counts as the operator's, the voice moves Bravo on to its last slide.
+  await page.waitForTimeout(1200)
+  const last = BRAVO.slides.length - 1
+  const at = await deck().evaluate((el) => el.scrollTop)
+  // Out of view, so the deck would have had to go back for it.
+  expect(await inView(cardOf(2, last))).toBe(false)
+  await invoke(page, 'program:show', { type: 'slide', itemId: BRAVO.id, slideIndex: last, slide: BRAVO.slides[last] })
+  await expect(section(2).locator(`[data-slide-index="${last}"]`)).toHaveAttribute('data-slide-live', 'true')
+  await page.waitForTimeout(600)
+  const now = await deck().evaluate((el) => el.scrollTop)
+  expect(Math.abs(now - at), 'the deck went back to the live slide from the song being read').toBeLessThanOrEqual(1)
+  expect(await reading()).toBe(3)
+  await expect(row(CHARLIE.id)).toHaveAttribute('aria-selected', 'true')
+
+  // Back in Bravo, the deck follows its live slide again as it moves.
+  await wheelTo(null, -1)
+  await page.waitForTimeout(1200)
+  expect(await inView(cardOf(2, 0)), 'Bravo’s first slide already showed: nothing to follow').toBe(false)
+  await invoke(page, 'program:show', { type: 'slide', itemId: BRAVO.id, slideIndex: 0, slide: BRAVO.slides[0] })
+  await expect.poll(() => inView(cardOf(2, 0)), { timeout: 5000 }).toBe(true)
 })
 
 test('Ctrl+A on a card of another item opens it with every slide of it selected', async () => {

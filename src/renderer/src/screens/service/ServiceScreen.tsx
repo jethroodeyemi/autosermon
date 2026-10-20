@@ -14,7 +14,7 @@ import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
 import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
 import { useAiProvider } from '@/hooks/useAiProvider'
-import { chosenPlace, useStore } from '@/store'
+import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { liveSlideIndex, programSlideIndex } from '@/lib/live'
 import { slideThemeId, themeItemSlide } from '@/lib/theme'
@@ -229,6 +229,8 @@ export const ServiceScreen: React.FC = () => {
   const activeEntry = useStore((st) => st.activeEntry)
   const shownAlone = useStore((st) => st.shownAlone)
   const deckReveal = useStore((st) => st.deckReveal)
+  const deckReading = useStore((st) => st.deckReading)
+  const setDeckReading = useStore((st) => st.setDeckReading)
   const selectedSlideIndex = useStore((st) => st.selectedSlideIndex)
   const selectSlide = useStore((st) => st.selectSlide)
   const view = useStore((st) => st.view)
@@ -422,7 +424,7 @@ export const ServiceScreen: React.FC = () => {
       ? programSlideIndex(st.program, programItemId, programSlides)
       : null
   )
-  // In the copy it went up from, which need not be the copy open: the deck's scroll opens the item it reaches.
+  // In the copy it went up from, which need not be the copy open: the song's other copy may have been opened since.
   const liveCopy = useStore((st) => st.liveCopy)
   const programEntry = liveEntryIn(playlist, programItemId, liveCopy)
   const deckLive = useMemo(
@@ -1185,10 +1187,14 @@ export const ServiceScreen: React.FC = () => {
   /**
    * Opens `entry` of a playlist's deck with slide `index` selected, unless it
    * is open already, as a click or a key on a card of another item does. True
-   * when it was opened.
+   * when it was opened. Either way the operator is working in it, and the
+   * library's highlight is its row again.
    */
   const openWithSlide = useStableCallback((entry: number, target: ServiceItem, index: number): boolean => {
-    if (isOpenEntry(entry, target)) return false
+    if (isOpenEntry(entry, target)) {
+      setDeckReading(null)
+      return false
+    }
     setActiveItem(target.id, entry, 'deck')
     selectSlide(index)
     anchor.current = index
@@ -1233,8 +1239,6 @@ export const ServiceScreen: React.FC = () => {
       const sel = opened ? [opened.index] : selection
       const q = slideFilter.trim().toLowerCase()
       const shown = opened ? on.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : [])) : entries.map((en) => en.index)
-      // The song a section key puts up from (useHotkeys): the one chosen, not one the deck was only scrolled to.
-      const chosenSong = itemById.get(chosenPlace(useStore.getState()).itemId ?? '') ?? null
       /*
        * The slide Enter, E and F2 act on: the card with focus, else the one
        * selected. Every key is handled here and only here — the card used to
@@ -1305,7 +1309,7 @@ export const ServiceScreen: React.FC = () => {
         !e.altKey &&
         target !== null &&
         // A section key is the song's: left to bubble to the app-wide handler.
-        (e.key === 'F2' || (key === 'e' && !isSectionKey('e', chosenSong)))
+        (e.key === 'F2' || (key === 'e' && !isSectionKey('e', on)))
       ) {
         e.preventDefault()
         e.stopPropagation()
@@ -1388,14 +1392,16 @@ export const ServiceScreen: React.FC = () => {
    * running order the card, bar or space is in. Acting on another item than
    * the open one opens it first — the deck's own open, which leaves the scroll
    * where it is — so the toolbar, the keys and the selection follow the
-   * operator to it.
+   * operator to it. Acting on the open one brings the library's highlight
+   * back to it, from an item the deck was only scrolled to.
    */
   const deckOpen = useStableCallback((entry: number, target: ServiceItem) => {
-    if (!isOpenEntry(entry, target)) setActiveItem(target.id, entry, 'deck')
+    if (isOpenEntry(entry, target)) setDeckReading(null)
+    else setActiveItem(target.id, entry, 'deck')
   })
-  // Scrolled to, it is open for the toolbar and the library; what goes up stays with the item chosen (scrolledFrom).
+  // Scrolled into, an item is highlighted in the library, and that is all: the open item stays the one the operator chose.
   const deckScrolledTo = useStableCallback((entry: number, target: ServiceItem) => {
-    if (!isOpenEntry(entry, target)) setActiveItem(target.id, entry, 'scroll')
+    setDeckReading(isOpenEntry(entry, target) ? null : entry)
   })
   const deckSelect = useStableCallback((entry: number, target: ServiceItem, index: number, e: React.MouseEvent) => {
     // In another item a click picks that one slide, whatever is held: a selection does not reach across items.
@@ -1420,7 +1426,9 @@ export const ServiceScreen: React.FC = () => {
     const q = slideFilter.trim().toLowerCase()
     openAt(e, gridMenu(target, target.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : []))))
   })
-  const deckItemMenu = useStableCallback((_entry: number, target: ServiceItem, e: React.MouseEvent) => {
+  const deckItemMenu = useStableCallback((entry: number, target: ServiceItem, e: React.MouseEvent) => {
+    // Its menu opened, the item is the one being worked in, as with a right-click beside its slides.
+    deckOpen(entry, target)
     // Inside a running order, as in the library's: no Delete from library here (see itemMenuFor).
     const menuItems = itemMenuFor(target, { canDelete: false })
     if (e.type === 'contextmenu') openAt(e, menuItems)
@@ -1614,6 +1622,7 @@ export const ServiceScreen: React.FC = () => {
             view={view}
             thumbWidth={thumbWidth}
             openEntry={openEntry}
+            reading={deckReading}
             selection={selection}
             live={deckLive}
             held={deckHeld}

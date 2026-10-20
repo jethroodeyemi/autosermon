@@ -99,8 +99,9 @@ const readUi = (): Record<string, unknown> => {
   const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
   // Where the deck shows the open item: among the open playlist (its entry there), or on its own.
   const openEntry = deckEntry(playlist, item?.id ?? null, st.activeEntry, st.shownAlone)
-  // The deck only scrolled to the open item: Next, the cued slide and the section keys still go by this one.
-  const chosen = st.scrolledFrom?.itemId ? st.items.find((i) => i.id === st.scrolledFrom?.itemId) : undefined
+  // The item the operator has scrolled the deck to, to read: highlighted in the library, though another is open.
+  const readId = openEntry >= 0 && st.deckReading !== null ? playlist?.itemIds[st.deckReading] : undefined
+  const read = readId ? st.items.find((i) => i.id === readId) : undefined
   return {
     screen: st.screen,
     ...(st.screen === 'settings' ? { settingsPage: st.settingsPage, settingsTab: st.settingsTab } : {}),
@@ -109,7 +110,7 @@ const readUi = (): Record<string, unknown> => {
     openPlaylist: playlist ? { id: playlist.id, name: playlist.name } : null,
     deck: openEntry >= 0 ? 'playlist' : 'item',
     ...(openEntry >= 0 ? { openEntry } : {}),
-    ...(chosen && st.scrolledFrom ? { chosenItem: { id: chosen.id, name: chosen.name, slide: st.scrolledFrom.index } } : {}),
+    ...(read ? { scrolledTo: { id: read.id, name: read.name, entry: st.deckReading } } : {}),
     libraryView: st.libraryView,
     bibleTab: st.verseTab,
     chapter: st.bibleRef,

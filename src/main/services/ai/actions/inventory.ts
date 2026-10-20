@@ -134,6 +134,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   openTemplateEditor: by('open_template_editor'),
   setActiveItem: by('open_item'),
   showOpenItem: by('open_item'),
+  setDeckReading: no('The library highlighting the item the deck has been scrolled to; it changes nothing else, and read scope ui gives it (scrolledTo).'),
   revealItem: by('open_item'),
   setActivePlaylist: by('open_playlist'),
   selectSlide: by('select_slide', 'open_item'),

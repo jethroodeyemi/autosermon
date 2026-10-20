@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { chosenPlace, useStore } from '@/store'
+import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
 import { dialogOpen, inModalDialog, isTypingTarget } from '@/lib/typing'
@@ -169,13 +169,8 @@ export function useHotkeys(): void {
           void s.stepVerse(-1)
         }
       } else if (s.screen === 'service' && !inDialog) {
-        /*
-         * Song-section hotkeys jump to the first slide of a named group, of the
-         * song chosen: not one a playlist's deck was only scrolled to, which put
-         * the next song's chorus up while the band went back to this one's.
-         */
-        const chosenId = chosenPlace(s).itemId
-        const item = s.items.find((i) => i.id === chosenId)
+        // Song-section hotkeys jump to the first slide of a named group.
+        const item = s.items.find((i) => i.id === s.activeItemId)
         const idx = sectionTarget(s.settings?.songs, item, e)
         if (item && idx !== null) {
           e.preventDefault()

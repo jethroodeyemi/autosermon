@@ -6,14 +6,15 @@
  * one item made the operator click each row in turn.
  *
  * The open item is still the one the toolbar, the deck's keys and the
- * selection act on. It is the item the operator is working in: opened from
- * its row, its bar or a slide clicked in it, or scrolled to (spySection says
- * which, and why). Scrolled to, it is open without being chosen: Next, the
- * section keys and the cued first slide stay with the item chosen before the
- * scroll (the store's scrolledFrom), so reading ahead never changes what goes
- * up. Only its cards carry data-slide-index; another item's carry
- * data-section-slide-index, so whatever finds "the open item's slide N" finds
- * that one card and not one of every item.
+ * selection act on. It is the item the operator chose to work in: opened
+ * from its row, its bar or a slide clicked in it, or put up. Scrolling
+ * chooses nothing. The item scrolled into (readingOnScroll says which, and
+ * when) is highlighted in the library, and that is all (the store's
+ * deckReading): the toolbar, Next, the section keys and the cued first slide
+ * stay with the open item, so reading ahead never changes what they act on
+ * or what goes up. Only the open item's cards carry data-slide-index; another
+ * item's carry data-section-slide-index, so whatever finds "the open item's
+ * slide N" finds that one card and not one of every item.
  *
  * Only the items near the view are drawn (deckSections.ts). The open item is
  * always drawn, wherever it is scrolled, so its cards are there to click,
@@ -36,21 +37,21 @@ import {
   drawnRuns,
   rowsHeight,
   guessUnits,
-  openOnScroll,
+  readingOnScroll,
   sectionHeight,
   sectionOffsets,
   sectionsToDraw,
   spySection,
   type DeckUnits
 } from './deckSections'
-import { SETTLE_MS, useFollowLive, useOperatorScroll } from './deckScroll'
+import { useFollowLive, useOperatorScroll } from './deckScroll'
 import s from './service.module.css'
 
 /** What a section hands back: which entry of the running order, its item, and the rest. */
 export interface DeckHandlers {
   /** The operator is working in this entry now: its bar clicked, a slide dragged. */
   onOpen: (entry: number, item: ServiceItem) => void
-  /** The operator has scrolled into this entry (openOnScroll): open it, choosing nothing. */
+  /** The operator has scrolled into this entry (readingOnScroll): highlight it in the library, and open nothing. */
   onScrolledTo: (entry: number, item: ServiceItem) => void
   onSelect: (entry: number, item: ServiceItem, index: number, e: React.MouseEvent) => void
   onGoLive: (entry: number, item: ServiceItem, index: number) => void
@@ -89,6 +90,11 @@ export interface PlaylistDeckProps {
   thumbWidth: number
   /** The open item's entry in the running order. */
   openEntry: number
+  /**
+   * The entry the operator has scrolled into to read, when it is not the open
+   * item's (the store's deckReading); null while they are in the open item.
+   */
+  reading: number | null
   /** The open item's selected slides. */
   selection: number[]
   live: DeckMark | null
@@ -308,6 +314,7 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   view,
   thumbWidth,
   openEntry,
+  reading,
   selection,
   live,
   held,
@@ -352,6 +359,12 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   }, [playlist, itemById, filter])
 
   const openAt = sections.findIndex((sec) => sec.entry === openEntry)
+  /*
+   * The item the operator is reading: the one they scrolled into, else the
+   * open one. Away in another, they are not taken back to the live slide.
+   */
+  const readAt = reading === null || reading === openEntry ? openAt : sections.findIndex((sec) => sec.entry === reading)
+  const away = readAt >= 0 && readAt !== openAt
 
   /* ------------------------------------------------------- the layout */
 
@@ -395,8 +408,8 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   const offsets = useMemo(() => sectionOffsets(heights), [heights])
 
   // Read by the scroll and resize handlers and the observer, which outlive the render that made them.
-  const now = useRef({ sections, offsets, heights, layout, view, thumbWidth, openAt, openEntry })
-  now.current = { sections, offsets, heights, layout, view, thumbWidth, openAt, openEntry }
+  const now = useRef({ sections, offsets, heights, layout, view, thumbWidth, openAt, readAt })
+  now.current = { sections, offsets, heights, layout, view, thumbWidth, openAt, readAt }
 
   /* --------------------------------------------- the items drawn */
 
@@ -597,58 +610,41 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   }, [reveal, openAt, scrollToSection])
 
   /*
-   * The item drawn whole: the open one, except while the operator scrolls.
-   * An item opened as its bar passes the top is not drawn whole in the middle
-   * of the scroll, which stuttered it for a sermon of three hundred slides,
-   * and the one it took over from keeps its cards until then. It changes once
-   * the scroll has settled.
-   */
-  const [scrolling, setScrolling] = useState(false)
-  const wholeKey = useRef<string | null>(null)
-  if (!scrolling) wholeKey.current = sections[openAt]?.key ?? null
-  const settled = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(settled.current), [])
-  const scrolled = (): void => {
-    setScrolling(true)
-    window.clearTimeout(settled.current)
-    settled.current = window.setTimeout(() => setScrolling(false), SETTLE_MS)
-  }
-
-  /*
-   * The operator's scroll opens the item they have scrolled into (openOnScroll
-   * says when), for the toolbar and the library; it chooses nothing to put up
-   * (onScrolledTo).
+   * The operator's scroll into another item highlights it in the library
+   * (readingOnScroll says when, onScrolledTo does it), and back into the open
+   * one puts the highlight back. It opens nothing and chooses nothing to put up.
    */
   const onScroll = (): void => {
     sync()
     const el = deckRef.current
     if (!el || el.clientHeight === 0) return
     leftAt.current = el.scrollTop
-    if (operator.busy()) scrolled()
-    const { offsets: offs, sections: secs, openAt: open } = now.current
-    const { spy, open: opens } = openOnScroll(offs, el.scrollTop - DECK_PAD, el.clientHeight, (i) => !!secs[i]?.item, {
+    const { offsets: offs, sections: secs, readAt: at } = now.current
+    const { spy, reading: into } = readingOnScroll(offs, el.scrollTop - DECK_PAD, el.clientHeight, (i) => !!secs[i]?.item, {
       spy: lastSpy.current,
-      open,
+      reading: at,
       byOperator: operator.busy()
     })
     lastSpy.current = spy
-    const sec = opens === null ? undefined : secs[opens]
+    const sec = into === null ? undefined : secs[into]
     if (sec?.item) handlers.onScrolledTo(sec.entry, sec.item)
   }
 
   /*
    * The live slide followed as it moves, while it is in the copy open here.
    * The store moves the open item with a song the voice, the remote or the
-   * director puts up, when the operator was on the one before or had only
-   * scrolled on from it (followLiveItem), so the deck follows those too; it
-   * stays on an item the operator chose to work in. Not in the draw that sends
-   * the deck to an item by name, and not while the operator scrolls.
+   * director puts up, when the operator was on the one before, though they
+   * had scrolled on from it to read another (followLiveItem), so the deck
+   * follows those too; it stays on an item the operator chose to work in. Not
+   * in the draw that sends the deck to an item by name, not while the
+   * operator scrolls, and not while they read another item: the voice moving
+   * on a slide in the song up does not take them back from the next one.
    */
   useFollowLive(
     deckRef,
     live && openAt >= 0 && live.entry === openEntry ? `[data-section-entry="${openEntry}"] [data-slide-index="${live.index}"]` : null,
     operator,
-    { told: reveal, cancel: () => landing.current?.() }
+    { told: reveal, cancel: () => landing.current?.(), away }
   )
 
   /* ------------------------------------------------------- drops */
@@ -678,10 +674,9 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
      * there to click, focus and follow, wherever the deck is scrolled. Another
      * item by the rows near the view.
      */
-    const cards =
-      sec.key === wholeKey.current
-        ? { start: 0, end: count }
-        : cardsToDraw(count, view, perRow, units, offsets[i]!, band.top, band.height, ahead + BAND_STEP)
+    const cards = open
+      ? { start: 0, end: count }
+      : cardsToDraw(count, view, perRow, units, offsets[i]!, band.top, band.height, ahead + BAND_STEP)
     // Whole rows either side: cardsToDraw starts a range at the start of a row.
     const per = view === 'grid' ? perRow : 1
     const rows = Math.ceil(count / per)

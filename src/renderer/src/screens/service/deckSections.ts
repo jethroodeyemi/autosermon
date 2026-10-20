@@ -12,8 +12,8 @@
  * and an item drawn is measured, so one that came out another height is
  * placed by what it really is.
  *
- * Which item the operator is working in, as they scroll, is decided here too
- * (`spySection`), so it can be tested.
+ * Which item the operator is reading, as they scroll, is decided here too
+ * (`spySection`, `readingOnScroll`), so it can be tested.
  */
 import { rowAt, type RowRange } from './listWindow'
 
@@ -202,35 +202,40 @@ export const rowsHeight = (rows: number, view: 'grid' | 'list', units: DeckUnits
 export interface ScrollState {
   /** spySection at the last scroll, whoever made it. */
   spy: number
-  /** The open item's place, or -1 when it is not in the deck. */
-  open: number
+  /**
+   * The place of the item the operator is reading: the one they last scrolled
+   * into, else the open item; -1 when it is not in the deck.
+   */
+  reading: number
   /** The operator is scrolling (deckScroll.ts useOperatorScroll), not the app. */
   byOperator: boolean
 }
 
 /**
- * What a scroll of the deck opens, as an entry's place, or null for nothing;
- * and spySection now, to keep for the next scroll.
+ * The item a scroll of the deck has carried the operator into, to read, as an
+ * entry's place, or null for no change; and spySection now, to keep for the
+ * next scroll. The library highlights that item; it opens nothing.
  *
- * Only the operator's own scroll opens anything, and then only when it has
- * carried them into another item — its bar has reached the top of the view —
- * or the item they had open has left the view altogether. Between those, the
- * item they clicked in stays open: one clicked low in the view, under the bar
- * of the item above, is not taken from them by the next turn of the wheel. A
- * scroll of the app's own (following the live slide, going to an item opened
- * from its row) opens nothing, so it never fights the item it went to.
+ * Only the operator's own scroll moves it, and then only when it has carried
+ * them into another item — its bar has reached the top of the view — or the
+ * item they were in has left the view altogether. Between those, the item
+ * they clicked in stays the one they are in: one clicked low in the view,
+ * under the bar of the item above, is not taken from them by the next turn of
+ * the wheel. A scroll of the app's own (following the live slide, going to an
+ * item opened from its row) moves nothing, so it never fights the item it
+ * went to.
  */
-export const openOnScroll = (
+export const readingOnScroll = (
   offsets: readonly number[],
   top: number,
   height: number,
   isItem: (index: number) => boolean,
   was: ScrollState
-): { spy: number; open: number | null } => {
+): { spy: number; reading: number | null } => {
   const spy = spySection(offsets, top, height, isItem)
-  if (spy < 0 || !was.byOperator || spy === was.open) return { spy, open: null }
-  const lost = was.open < 0 || !sectionInView(offsets, was.open, top, height)
-  return { spy, open: spy !== was.spy || lost ? spy : null }
+  if (spy < 0 || !was.byOperator || spy === was.reading) return { spy, reading: null }
+  const lost = was.reading < 0 || !sectionInView(offsets, was.reading, top, height)
+  return { spy, reading: spy !== was.spy || lost ? spy : null }
 }
 
 /** The room left between a card brought into view and the deck's edge: its padding. */

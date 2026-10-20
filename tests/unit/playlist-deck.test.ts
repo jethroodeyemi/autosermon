@@ -11,20 +11,21 @@
  *    hundred slides draws a few items, not all of them;
  *  - which item the operator is in as they scroll: the one whose bar has
  *    reached the top, headings passed over, the last at the very end;
- *  - a scroll opens an item only when it is the operator's, and only as it
- *    carries them into another item or loses the one open: a click low in
- *    the view is not taken back by the next turn of the wheel, and the app
- *    following the live slide opens nothing;
+ *  - a scroll moves the item being read only when it is the operator's, and
+ *    only as it carries them into another item or loses the one they were
+ *    in: a click low in the view is not taken back by the next turn of the
+ *    wheel, and the app following the live slide moves nothing;
  *  - where the deck shows the open item: among the playlist, or on its own
  *    when it was opened from a folder or the playlist does not hold it;
  *  - the store's side of it: a folder's row shows its item alone until
  *    another is opened, opening by name asks the deck to scroll and the
  *    deck's own opening does not, and a copy named by its entry is that copy;
- *  - an item opened by the deck's scroll is open but not chosen: Next, the
- *    first slide cued and the section keys stay with the item chosen before,
- *    the copy on the screens stays the one Next steps on from and the one
- *    marked, and the open item follows a song put up from elsewhere when the
- *    operator had only scrolled on from the one before.
+ *  - an item the deck was scrolled to is highlighted in the library and
+ *    nothing else: the open item, its slide, Next, the first slide cued and
+ *    the copy on the screens stay as they were; a choice — a row, a slide, a
+ *    slide put up — takes the highlight back, as do a delete and another
+ *    playlist; and the open item follows a song put up from elsewhere when
+ *    the operator had only scrolled on from the one before.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Playlist, ProgramContent, ServiceItem, Slide } from '../../src/shared/types'
@@ -42,7 +43,7 @@ import {
   rowsHeight,
   guessUnits,
   nearestScroll,
-  openOnScroll,
+  readingOnScroll,
   sectionHeight,
   sectionInView,
   sectionOffsets,
@@ -52,7 +53,7 @@ import {
   type SectionShape
 } from '../../src/renderer/src/screens/service/deckSections'
 import { deckEntry, liveEntryIn } from '../../src/renderer/src/lib/runningOrder'
-import { chosenPlace, useStore } from '../../src/renderer/src/store'
+import { useStore } from '../../src/renderer/src/store'
 
 const UNITS: DeckUnits = { card: 140, row: 33 }
 
@@ -255,38 +256,38 @@ describe('which item the operator is in', () => {
   })
 })
 
-describe('what a scroll opens', () => {
+describe('which item a scroll carries the operator into', () => {
   const offsets = sectionOffsets(heightsOf(SUNDAY))
   const isItem = isItemIn(SUNDAY)
   const height = 700
 
-  it('opens the item the operator scrolls into as its bar reaches the top', () => {
-    const was = { spy: 2, open: 2, byOperator: true }
-    expect(openOnScroll(offsets, offsets[3]!, height, isItem, was)).toEqual({ spy: 3, open: 3 })
+  it('is the item the operator scrolls into, as its bar reaches the top', () => {
+    const was = { spy: 2, reading: 2, byOperator: true }
+    expect(readingOnScroll(offsets, offsets[3]!, height, isItem, was)).toEqual({ spy: 3, reading: 3 })
   })
 
-  it('opens nothing for a scroll of the app’s own, and keeps where it is for the next', () => {
-    const was = { spy: 2, open: 5, byOperator: false }
-    expect(openOnScroll(offsets, offsets[3]!, height, isItem, was)).toEqual({ spy: 3, open: null })
+  it('is none for a scroll of the app’s own, which keeps where it is for the next', () => {
+    const was = { spy: 2, reading: 5, byOperator: false }
+    expect(readingOnScroll(offsets, offsets[3]!, height, isItem, was)).toEqual({ spy: 3, reading: null })
   })
 
-  it('leaves an item clicked low in the view open while the wheel turns within the item above it', () => {
+  it('stays the item clicked low in the view while the wheel turns within the item above it', () => {
     // The first song fills the top of the view; the operator clicked in the second, under it.
     const top = offsets[1]! + 100
-    const was = { spy: 1, open: 2, byOperator: true }
+    const was = { spy: 1, reading: 2, byOperator: true }
     expect(sectionInView(offsets, 2, top + 60, height)).toBe(true)
-    expect(openOnScroll(offsets, top + 60, height, isItem, was)).toEqual({ spy: 1, open: null })
+    expect(readingOnScroll(offsets, top + 60, height, isItem, was)).toEqual({ spy: 1, reading: null })
   })
 
-  it('opens the item in view once the one open has left it, though no bar crossed the top', () => {
-    // The sermon is open; the operator scrolls back up into song 7 until the sermon is gone below.
+  it('is the item in view once the one being read has left it, though no bar crossed the top', () => {
+    // The sermon is being read; the operator scrolls back up into song 7 until the sermon is gone below.
     const top = offsets[7]!
     expect(sectionInView(offsets, 9, top, height)).toBe(false)
-    expect(openOnScroll(offsets, top, height, isItem, { spy: 7, open: 9, byOperator: true })).toEqual({ spy: 7, open: 7 })
+    expect(readingOnScroll(offsets, top, height, isItem, { spy: 7, reading: 9, byOperator: true })).toEqual({ spy: 7, reading: 7 })
   })
 
-  it('opens nothing when the operator is already in the item open', () => {
-    expect(openOnScroll(offsets, offsets[4]!, height, isItem, { spy: 3, open: 4, byOperator: true })).toEqual({ spy: 4, open: null })
+  it('is none when the operator is already in the item being read', () => {
+    expect(readingOnScroll(offsets, offsets[4]!, height, isItem, { spy: 3, reading: 4, byOperator: true })).toEqual({ spy: 4, reading: null })
   })
 })
 
@@ -361,7 +362,7 @@ describe('opening items for the deck', () => {
       activeEntry: null,
       shownAlone: null,
       deckReveal: 0,
-      scrolledFrom: null,
+      deckReading: null,
       cued: false,
       selectedSlideIndex: 0,
       liveCopy: null,
@@ -437,20 +438,22 @@ describe('an item the deck was scrolled to', () => {
           if (content.type === 'slide') shown.push(`${content.itemId}:${content.slideIndex}`)
           report(content)
         },
-        'program:clearSlide': async () => report(null)
+        'program:clearSlide': async () => report(null),
+        'library:deleteItem': async () => undefined,
+        'library:deletePlaylist': async () => undefined
       }
     }
     report(null)
-    // heading, zop, wim, zop again, loose.
+    // The order open: heading, zop, wim, zop again, loose. Another, and an item neither holds.
     useStore.setState({
-      items: [item('zop', 3), item('wim', 2), item('loose', 2)],
-      playlists: [playlist('q', ['h1', 'zop', 'wim', 'zop', 'loose'])],
+      items: [item('zop', 3), item('wim', 2), item('loose', 2), item('stray', 1)],
+      playlists: [playlist('q', ['h1', 'zop', 'wim', 'zop', 'loose']), playlist('r', ['wim', 'loose'])],
       activePlaylistId: 'q',
       activeItemId: null,
       activeEntry: null,
       shownAlone: null,
       deckReveal: 0,
-      scrolledFrom: null,
+      deckReading: null,
       cued: false,
       selectedSlideIndex: 0,
       liveCopy: null,
@@ -463,84 +466,113 @@ describe('an item the deck was scrolled to', () => {
     delete (globalThis as unknown as { window?: unknown }).window
   })
 
-  it('is open for the toolbar and the library, and leaves the deck where the operator scrolled it', () => {
+  it('is highlighted in the library, and the item open, its slide and the deck stay as they were', () => {
     st().setActiveItem('zop', 1)
-    st().setActiveItem('wim', 2, 'scroll')
-    expect(st()).toMatchObject({ activeItemId: 'wim', activeEntry: 2, deckReveal: 1 })
-    expect(chosenPlace(st())).toMatchObject({ itemId: 'zop', entry: 1, cued: true })
+    st().selectSlide(2)
+    st().setDeckReading(2)
+    expect(st()).toMatchObject({ activeItemId: 'zop', activeEntry: 1, selectedSlideIndex: 2, cued: true, deckReveal: 1, deckReading: 2 })
+    // On to another, and back into the open item: the highlight is the open item's again, its slide as it was.
+    st().setDeckReading(4)
+    st().setDeckReading(null)
+    expect(st()).toMatchObject({ activeItemId: 'zop', activeEntry: 1, selectedSlideIndex: 2, cued: true, deckReveal: 1, deckReading: null })
   })
 
   it('leaves Next stepping on from the copy on the screens, not the copy scrolled to', async () => {
     // The second zop's last slide is up; the operator scrolls back up to read wim.
     await st().goLiveSlide('zop', 2, 3)
-    st().setActiveItem('wim', 2, 'scroll')
+    st().setDeckReading(2)
     // Marked in the copy it went up from, in the deck and the library.
     expect(liveEntryIn(st().playlists[0], 'zop', st().liveCopy)).toBe(3)
     await st().nextSlide()
     expect(shown).toEqual(['zop:2', 'loose:0'])
     // The same scrolled to the first copy of the song that is up.
     await st().goLiveSlide('zop', 2, 3)
-    st().setActiveItem('zop', 1, 'scroll')
+    st().setDeckReading(1)
     await st().nextSlide()
     expect(shown.slice(-2)).toEqual(['zop:2', 'loose:0'])
   })
 
-  it('leaves the slide cued on the item chosen: Next puts it up, not the first of the one scrolled to', async () => {
+  it('leaves the slide cued on the item open: Next puts it up, not the first of the one scrolled to', async () => {
     st().setActiveItem('wim', 2)
-    st().setActiveItem('loose', 4, 'scroll')
-    // The section keys go by the same place (useHotkeys).
-    expect(chosenPlace(st()).itemId).toBe('wim')
+    st().setDeckReading(4)
     await st().nextSlide()
     expect(shown).toEqual(['wim:0'])
-    expect(st()).toMatchObject({ activeItemId: 'wim', activeEntry: 2, scrolledFrom: null })
+    // The slide put up is a choice: the highlight is back on the open item.
+    expect(st()).toMatchObject({ activeItemId: 'wim', activeEntry: 2, deckReading: null })
   })
 
   it('goes on after Clear from the slide that was up, not from the item scrolled to', async () => {
     await st().goLiveSlide('zop', 1, 1)
     await st().clearSlide()
-    st().setActiveItem('wim', 2, 'scroll')
+    st().setDeckReading(2)
     await st().nextSlide()
     expect(shown).toEqual(['zop:1', 'zop:2'])
   })
 
-  it('puts the operator back on their slide when the scroll comes back to the item chosen', () => {
+  it('gives the highlight back to the open item once the operator chooses one', async () => {
+    const reads = (): number | null => st().deckReading
     st().setActiveItem('zop', 1)
-    st().selectSlide(2)
-    st().setActiveItem('wim', 2, 'scroll')
-    st().setActiveItem('loose', 4, 'scroll')
-    st().setActiveItem('zop', 1, 'scroll')
-    expect(st()).toMatchObject({ activeItemId: 'zop', activeEntry: 1, selectedSlideIndex: 2, cued: true, scrolledFrom: null })
+    // Its row clicked again.
+    st().setDeckReading(2)
+    st().showOpenItem(false)
+    expect(reads()).toBeNull()
+    // Another row, or a slide clicked in another item of the deck.
+    st().setDeckReading(2)
+    st().setActiveItem('wim', 2)
+    expect(reads()).toBeNull()
+    st().setDeckReading(4)
+    st().setActiveItem('loose', 4, 'deck')
+    expect(st()).toMatchObject({ activeItemId: 'loose', activeEntry: 4, deckReading: null })
+    // Found by search or the assistant.
+    st().setDeckReading(2)
+    st().revealItem('zop', 0, 3)
+    expect(reads()).toBeNull()
+    // A slide put up.
+    st().setDeckReading(2)
+    await st().goLiveSlide('zop', 0, 3)
+    expect(reads()).toBeNull()
   })
 
-  it('is chosen once its row is clicked again', () => {
+  it('gives the highlight back when the running order changes under it', async () => {
     st().setActiveItem('zop', 1)
-    st().setActiveItem('wim', 2, 'scroll')
-    st().showOpenItem(false)
-    expect(st().scrolledFrom).toBeNull()
-    expect(chosenPlace(st())).toMatchObject({ itemId: 'wim', entry: 2, cued: true })
+    // An item the open playlist does not hold, deleted: the entries are where they were.
+    st().setDeckReading(4)
+    await st().deleteItem('stray')
+    expect(st().deckReading).toBe(4)
+    // One it holds: the entries after it have moved.
+    await st().deleteItem('wim')
+    expect(st()).toMatchObject({ activeItemId: 'zop', deckReading: null })
+    // Another playlist opened, or this one deleted.
+    st().setDeckReading(3)
+    st().setActivePlaylist('r')
+    expect(st().deckReading).toBeNull()
+    st().setDeckReading(1)
+    await st().deletePlaylist('r')
+    expect(st().deckReading).toBeNull()
   })
 
   it('follows a song the voice puts up when the operator had only scrolled on from the one up', async () => {
     await st().goLiveSlide('zop', 0, 1)
-    st().setActiveItem('wim', 2, 'scroll')
+    st().setDeckReading(2)
     // Put up from elsewhere: the director, the voice, the remote.
     report(slideOf('loose', 0))
-    expect(st()).toMatchObject({ activeItemId: 'loose', activeEntry: null, scrolledFrom: null, cued: false })
+    expect(st()).toMatchObject({ activeItemId: 'loose', activeEntry: null, deckReading: null, cued: false })
     expect(liveEntryIn(st().playlists[0], 'loose', st().liveCopy)).toBe(4)
   })
 
   it('stays on an item the operator chose to work in when a song is put up from elsewhere', async () => {
     await st().goLiveSlide('zop', 0, 1)
     st().setActiveItem('wim', 2)
+    st().setDeckReading(4)
     report(slideOf('loose', 0))
-    expect(st()).toMatchObject({ activeItemId: 'wim', activeEntry: 2 })
+    expect(st()).toMatchObject({ activeItemId: 'wim', activeEntry: 2, deckReading: 4 })
   })
 
-  it('stays on the item scrolled to while the song chosen moves on, and Next is the chosen song’s', async () => {
+  it('stays on the item scrolled to while the song up moves on, and Next is that song’s', async () => {
     await st().goLiveSlide('zop', 0, 1)
-    st().setActiveItem('loose', 4, 'scroll')
+    st().setDeckReading(4)
     report(slideOf('zop', 1))
-    expect(st()).toMatchObject({ activeItemId: 'loose', activeEntry: 4 })
+    expect(st()).toMatchObject({ activeItemId: 'zop', activeEntry: 1, deckReading: 4 })
     await st().nextSlide()
     expect(shown).toEqual(['zop:0', 'zop:2'])
   })
