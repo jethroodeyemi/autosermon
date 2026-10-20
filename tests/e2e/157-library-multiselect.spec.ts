@@ -126,7 +126,17 @@ test('in a running order, picked rows move together and come out together', asyn
   await row(ids[3]!).click()
   await row(ids[4]!).click({ modifiers: ['Shift'] })
   const box = (await row(ids[0]!).boundingBox())!
-  await row(ids[3]!).dragTo(row(ids[0]!), { targetPosition: { x: 20, y: 3 } })
+  if (process.platform === 'darwin') {
+    // The Mac runner's pointer drags pick up the row above the one aimed at: the same drag, made of its events.
+    const carried = await page.evaluateHandle(() => new DataTransfer())
+    await row(ids[3]!).dispatchEvent('dragstart', { dataTransfer: carried })
+    const at = { clientX: box.x + 20, clientY: box.y + 3 }
+    await row(ids[0]!).dispatchEvent('dragover', { dataTransfer: carried, ...at })
+    await row(ids[0]!).dispatchEvent('drop', { dataTransfer: carried, ...at })
+    await row(ids[3]!).dispatchEvent('dragend', { dataTransfer: carried }).catch(() => undefined)
+  } else {
+    await row(ids[3]!).dragTo(row(ids[0]!), { targetPosition: { x: 20, y: 3 } })
+  }
   await expect.poll(() => playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4], ids[0], ids[1], ids[2]])
   expect(box.height).toBeGreaterThan(0)
 

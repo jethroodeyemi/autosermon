@@ -40,13 +40,22 @@ async function api(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'OPTIONS',
   path: string,
   payload?: unknown,
-  headers: Record<string, string> = { Authorization: `Bearer ${TOKEN}` }
+  headers: Record<string, string> = { Authorization: `Bearer ${TOKEN}` },
+  /** Off for the test of the limit itself: a 429 is waited out and asked again, as its Retry-After says. */
+  retry = true
 ): Promise<Reply> {
-  const res = await fetch(`${base}/api/v1${path}`, {
-    method,
-    headers: { ...(payload === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
-    body: payload === undefined ? undefined : JSON.stringify(payload)
-  })
+  let res: Response
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${base}/api/v1${path}`, {
+      method,
+      headers: { ...(payload === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+      body: payload === undefined ? undefined : JSON.stringify(payload)
+    })
+    // The calls before this one may have spent the limit (20 a second, 40 at once) on a fast runner.
+    if (res.status !== 429 || !retry || attempt >= 5) break
+    await res.text()
+    await new Promise((done) => setTimeout(done, 1000))
+  }
   const text = await res.text()
   let body: Record<string, unknown> = {}
   try {
@@ -798,7 +807,7 @@ test('the live socket answers an upgrade it will not take, and takes the page op
 })
 
 test('a burst of calls is slowed, then served again', async () => {
-  const burst = await Promise.all(Array.from({ length: 80 }, () => api('GET', '/status')))
+  const burst = await Promise.all(Array.from({ length: 80 }, () => api('GET', '/status', undefined, undefined, false)))
   const slowed = burst.filter((r) => r.status === 429)
   expect(slowed.length, 'some of eighty at once').toBeGreaterThan(0)
   expect(slowed[0].headers.get('retry-after')).toBe('1')

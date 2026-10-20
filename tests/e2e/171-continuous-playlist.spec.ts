@@ -512,6 +512,7 @@ test('Ctrl+A on a card of another item opens it with every slide of it selected'
 test('an item’s bar adds a slide to it, and opens it', async () => {
   await openEntry(ALPHA.id, 1)
   // On the bar, where ProPresenter keeps an item's tools: no tile between one item's slides and the next bar.
+  await reach(3)
   await bar(3).getByRole('button', { name: 'New slide', exact: true }).click()
   await expect
     .poll(async () => (await state<ServiceItem[]>('items')).find((i) => i.id === CHARLIE.id)?.slides.length)
