@@ -214,9 +214,7 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
     }
   })
 
-  win.once('ready-to-show', () => {
-    if (!win.isDestroyed()) win.show()
-  })
+  revealWhenReady(win, 'main window', () => win.show())
   // A crashed desk comes back on its own, with the service as the main process holds it.
   reviveOnCrash(win, 'main window')
   // Edits an editor holds are asked about before the window goes (closeGuard.ts).
@@ -333,6 +331,33 @@ export function closeStreamWindow(): void {
 /* ------------------------------------------------------ projection window */
 
 let quitting = false
+
+/** How long after its page loads a window that has drawn nothing is shown anyway. */
+const SHOW_UNDRAWN_MS = 1000
+
+/**
+ * Runs `reveal` once: when the window has drawn its first frame, or a moment
+ * after its page has loaded if no frame comes. Windows does not always draw a
+ * window made hidden, so 'ready-to-show' alone may never fire: on 21 Oct two
+ * launches in three on a Ryzen laptop left the desk running with no window,
+ * which drew at once when shown.
+ */
+function revealWhenReady(win: BrowserWindow, label: string, reveal: () => void): void {
+  let shown = false
+  const once = (): void => {
+    if (shown || win.isDestroyed()) return
+    shown = true
+    reveal()
+  }
+  win.once('ready-to-show', once)
+  win.webContents.once('did-finish-load', () => {
+    setTimeout(() => {
+      if (shown || win.isDestroyed()) return
+      log.warn(`windows: ${label} drew nothing after loading; shown anyway`)
+      once()
+    }, SHOW_UNDRAWN_MS)
+  })
+}
 
 /**
  * Brings back a screen whose page died.
@@ -458,8 +483,7 @@ export function createProjectionWindow(
   // the page it shows.
   win.on('page-title-updated', (e) => e.preventDefault())
 
-  win.once('ready-to-show', () => {
-    if (win.isDestroyed()) return
+  revealWhenReady(win, `output ${outputId}`, () => {
     if (!windowed) {
       win.setBounds(display.bounds)
       /*
@@ -628,8 +652,7 @@ export function identifyDisplays(cards: IdentifyCard[], ms = 5000): number {
     })
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
-    win.once('ready-to-show', () => {
-      if (win.isDestroyed()) return
+    revealWhenReady(win, `identify ${card.number}`, () => {
       win.setBounds(display.bounds)
       win.showInactive()
     })
