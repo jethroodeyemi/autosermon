@@ -249,7 +249,7 @@ describe('display copies of huge pictures', () => {
     expect(fake.scripts[0]).toContain('"image/jpeg"')
     expect(readFileSync(display(`${BIG}-2160.jpg`), 'utf8')).toBe('copy')
 
-    await released()
+    await released(async () => (await urls())[BIG] === copied(BIG))
     expect((await urls())[BIG]).toBe(copied(BIG))
     expect(await call('media:url', BIG)).toBe(copied(BIG))
     expect(store().playbackFile(store().get(BIG)!)).toBe(`display/${BIG}-2160.jpg`)
@@ -331,7 +331,7 @@ describe('display copies of huge pictures', () => {
     expect(changes).toEqual([])
 
     program = { ...program, media: null }
-    await released()
+    await released(async () => (await urls())[BIG] === copied(BIG))
     expect((await urls())[BIG]).toBe(copied(BIG))
     expect(changes).toEqual([['media']])
   })
@@ -347,7 +347,7 @@ describe('display copies of huge pictures', () => {
     expect((await urls())[THEMED]).toBe(original(THEMED))
 
     program = { ...program, content: null }
-    await released()
+    await released(async () => (await urls())[THEMED] === copied(THEMED))
     expect((await urls())[THEMED]).toBe(copied(THEMED))
   })
 

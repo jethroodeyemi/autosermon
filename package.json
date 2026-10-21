@@ -1,6 +1,6 @@
 {
   "name": "autosermon",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "AutoSermon — live scripture, slides, timers and transcription for church services",
   "main": "./out/main/index.js",
   "author": "AutoSermon",

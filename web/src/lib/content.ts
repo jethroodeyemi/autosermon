@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.8'
+export const APP_VERSION = '1.0.9'
 
 export interface Download {
   os: string
@@ -363,6 +363,14 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.9',
+    date: 'October 21, 2026',
+    title: 'AutoSermon opens reliably on Windows',
+    items: [
+      { kind: 'FIX', text: 'On some Windows computers AutoSermon started without its window: it showed in Task Manager but never on screen. It now opens every time, and output screens and Identify appear reliably on those computers too.' }
+    ]
+  },
   {
     v: '1.0.8',
     date: 'October 19, 2026',
