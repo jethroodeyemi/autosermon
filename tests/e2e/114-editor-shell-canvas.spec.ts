@@ -397,6 +397,9 @@ test.describe('Picking on the stage', () => {
 test.describe('Moving a layer', () => {
   test('a drag moves the layer and snaps its corner to the grid, as one undo step', async () => {
     const scope = await openItemEditor()
+    // The grid alone: on a small canvas (the Mac runner's window) six pixels reach the words' left edge, 20 units from 140.
+    await panelTab(scope, 'Canvas').click()
+    await rightPane(scope).getByLabel('Snap to slide and objects').click({ force: true })
     await clickLayer(A)
     expect(await boxOf(scope)).toEqual({ x: 100, y: 500, w: 300, h: 200 })
 
@@ -443,13 +446,16 @@ test.describe('Moving a layer', () => {
     await expect(scope.locator('[data-editor-guide]')).toHaveCount(0)
 
     // Box A is 300 by 200: its centre is on the vertical axis at x 810, on the horizontal at y 440.
+    // Only the slide's own centre lines are looked for: on a small canvas A's middle also reaches B's, 20 units off.
+    const middleV = scope.locator('[data-editor-guide="v"][data-at="960"]')
+    const middleH = scope.locator('[data-editor-guide="h"][data-at="540"]')
     await dragDoc(CENTRE[A], { x: CENTRE[A].x + 715, y: CENTRE[A].y }, true)
-    await expect(scope.locator('[data-editor-guide="v"]'), 'no vertical guide near the middle').toBeVisible()
-    await expect(scope.locator('[data-editor-guide="h"]'), 'a horizontal guide with the box far from it').toHaveCount(0)
+    await expect(middleV, 'no vertical guide near the middle').toBeVisible()
+    await expect(middleH, 'a horizontal guide on the middle with the box far from it').toHaveCount(0)
     const to = await onScreen(CENTRE[A].x + 715, CENTRE[A].y - 57)
     await h.page.mouse.move(to.x, to.y, { steps: 6 })
-    await expect(scope.locator('[data-editor-guide="h"]'), 'no horizontal guide near the middle').toBeVisible()
-    await expect(scope.locator('[data-editor-guide="v"]')).toBeVisible()
+    await expect(middleH, 'no horizontal guide near the middle').toBeVisible()
+    await expect(middleV).toBeVisible()
     await h.page.mouse.up()
     await expect(scope.locator('[data-editor-guide]'), 'the guides stayed after the drop').toHaveCount(0)
 
