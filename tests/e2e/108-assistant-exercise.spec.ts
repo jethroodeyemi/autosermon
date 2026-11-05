@@ -507,7 +507,9 @@ test.describe('what the screens show', () => {
     // Live on the screens, beneath the media: the camera itself, playing.
     await d.exercise('show_video_input', { input: 'Ex pulpit camera' }, { explicit: true })
     expect((await program()).videoInput?.inputId).toBe(made.result.inputId)
-    const screen = h.app.windows().find((w) => w.url().includes('projection.html'))!
+    // An audience screen's window: the windows open in no fixed order, and a stage screen shows no camera.
+    const audience = new Set((await outputs()).filter((o) => o.role !== 'stage').map((o) => o.id))
+    const screen = h.app.windows().find((w) => audience.has(new URL(w.url()).searchParams.get('output') ?? ''))!
     await expect.poll(() => screen.evaluate(() => (document.querySelector('[data-program-video-input] video') as HTMLVideoElement | null)?.readyState ?? 0), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
 
     // A track on the audio layer, played in the operator's window only.
