@@ -430,16 +430,23 @@ export class OffscreenRenderer {
       }
       if (shot.isEmpty()) return { ok: false, reason: 'timeout' }
       // Black all over: most often nothing drawn yet. The last frame painted, else a moment longer.
+      // Only at the size of the first: a frame from after the window was resized (a Linux window
+      // manager fitting it to the screen) made a slide export the wrong size.
+      const first = shot.getSize()
+      const sameSize = (img: NativeImage): boolean => {
+        const at = img.getSize()
+        return at.width === first.width && at.height === first.height
+      }
       for (const wait of [150, 400]) {
         if (!blankFrame(shot)) break
         const painted = this.takePaint()
-        if (painted && !blankFrame(painted)) {
+        if (painted && sameSize(painted) && !blankFrame(painted)) {
           shot = painted
           break
         }
         await delay(wait)
         const again = await wc.capturePage()
-        if (!again.isEmpty()) shot = again
+        if (!again.isEmpty() && sameSize(again)) shot = again
       }
       const image = said.area ? cropTo(shot, said.area, width) : shot
       return { ok: true, image, duration: said.duration, blank: blankFrame(image) }
