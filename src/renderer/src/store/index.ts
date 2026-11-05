@@ -392,6 +392,44 @@ const heardLastChapter = (ref: string, before: string | undefined): void => {
   if (lastChapterPending !== null && ref !== before && ref !== lastChapterWritten) dropLastChapter()
 }
 
+/**
+ * A typed reference with its book written out: "ez 3:5" read as Ezra is
+ * "Ezra 3:5". The chapter and verse stay as typed.
+ */
+export const withBookName = (typed: string, book: string): string => {
+  const m = /^\s*((?:[1-3]\s*)?[A-Za-z][A-Za-z\s.']*?)\s*(\d[\s\S]*)?$/.exec(typed)
+  if (!m) return typed.trim()
+  return m[2] ? `${book} ${m[2].trim()}` : book
+}
+
+/** The pages the desk opens on again. Settings is not one: it is visited, not worked in. */
+const REOPENED_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['verses', 'service', 'timer'])
+
+/** The page open at the last close, if it is one the desk opens on and its feature is on. */
+const lastScreenOf = (settings: Settings): Screen => {
+  const page = settings.ui.lastOpen?.screen as Screen | undefined
+  if (!page || !REOPENED_SCREENS.has(page)) return 'verses'
+  if (page === 'timer' && settings.features?.timer === false) return 'verses'
+  return page
+}
+
+/** The item open at the last close, where it still is: in that playlist at that place, else anywhere in it. */
+const lastItemOf = (
+  playlist: Playlist | undefined,
+  items: readonly ServiceItem[],
+  last: Settings['ui']['lastOpen'] | undefined
+): { id: Id; at: number | undefined } | null => {
+  const id = last?.itemId
+  if (!id || !items.some((i) => i.id === id)) return null
+  if (playlist) {
+    if (typeof last.entry === 'number' && playlist.itemIds[last.entry] === id) return { id, at: last.entry }
+    const at = playlist.itemIds.indexOf(id)
+    if (at >= 0) return { id, at }
+  }
+  // Opened from a library folder: it opens again on its own.
+  return { id, at: undefined }
+}
+
 const keepLastChapter = (ref: string): void => {
   lastChapterPending = ref
   if (lastChapterTimer) clearTimeout(lastChapterTimer)
@@ -1467,11 +1505,15 @@ const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>
       timer,
       server,
       account,
-      schedule: schedules[0] ?? null,
-      activePlaylistId: shell.playlists?.[0]?.id ?? null,
+      // The order of service the timer has loaded, which is the one being run: the first in the library was shown instead.
+      schedule: schedules.find((sc) => sc.id === directorNow?.scheduleId) ?? schedules[0] ?? null,
+      // The playlist and page open at the last close, as ProPresenter reopens them.
+      activePlaylistId: (shell.playlists ?? []).find((p) => p.id === settings.ui.lastOpen?.playlistId)?.id ?? shell.playlists?.[0]?.id ?? null,
+      screen: lastScreenOf(settings),
       translation: settings.bible.defaultTranslation,
       thumbWidth: settings.ui.thumbWidth,
       view: settings.ui.view,
+      programWatching: settings.ui.programWatching || 'all',
       bibleSearchLocal: settings.bible.searchMode === 'offline',
       updateHistory: settings.bible.updateHistory,
       bibleRef: settings.bible.lastChapter || 'Genesis 1',
@@ -1510,8 +1552,10 @@ const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>
   try {
     const [media, items] = await coming
     const st = get()
-    // The first song of the running order, past any heading above it, unless one was opened meanwhile.
-    const first = firstItemOf(st.playlists.find((p) => p.id === st.activePlaylistId), itemLookup(items))
+    // The item open at the last close, else the first song of the running order past any heading, unless one was opened meanwhile.
+    const first =
+      lastItemOf(st.playlists.find((p) => p.id === st.activePlaylistId), items, st.settings?.ui.lastOpen) ??
+      firstItemOf(st.playlists.find((p) => p.id === st.activePlaylistId), itemLookup(items))
     set({
       items,
       media: media.media ?? [],
@@ -2087,7 +2131,11 @@ export const useStore = create<Store>()(
       set({ leftTab: 'library', libraryView: { kind: 'playlist' } })
     },
     setVerseTab: (verseTab) => set({ verseTab }),
-    setProgramWatching: (programWatching) => set({ programWatching }),
+    setProgramWatching: (programWatching) => {
+      set({ programWatching })
+      // Kept for the next launch, as the look beside it is.
+      if (get().settings?.ui.programWatching !== programWatching) void get().patchSettings({ ui: { programWatching } })
+    },
     setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
     openTemplateEditor: (templateEditId) => set({ settingsPage: 'templates', settingsTab: null, screen: 'settings', templateEditId }),
     setActiveItem: (activeItemId, entry = null, from) =>
@@ -2932,13 +2980,15 @@ export const useStore = create<Store>()(
       }
     },
 
-    async loadChapter(ref, opts) {
+    async loadChapter(typed, opts) {
       const load = ++chapterLoads
-      chapterWanted = { ref, opts }
+      chapterWanted = { ref: typed, opts }
       try {
-        const refs = await api()['bible:parseRef'](ref)
+        const refs = await api()['bible:parseRef'](typed)
         const parsed = refs[0]
         if (!parsed) return
+        // "ez 3" was read as Ezra 3: the box, the browse columns and the next launch say so.
+        const ref = withBookName(typed, parsed.book)
         const verses = await api()['bible:chapter'](get().translation, parsed.book, parsed.chapter)
         // A later chapter was asked for while this one was read: that one is shown.
         if (load !== chapterLoads) return
@@ -3225,6 +3275,30 @@ declare global {
 
 // The thumbnails the media list already has are what still slides draw from, with no request for them.
 useStore.subscribe((st) => st.media, (media) => primePosters(media))
+
+/*
+ * What the desk has open, kept for the next launch a moment after it changes
+ * (Settings ui.lastOpen): it opened on the first playlist's first item and on
+ * the Bible page every time (user, Nov 2026: "as much to persist as possible").
+ */
+let lastOpenTimer: ReturnType<typeof setTimeout> | null = null
+useStore.subscribe(
+  (st) => [st.ready, st.activePlaylistId, st.activeItemId, st.activeEntry, st.screen] as const,
+  ([ready, playlistId, itemId, entry, screen]) => {
+    if (!ready) return
+    if (lastOpenTimer) clearTimeout(lastOpenTimer)
+    lastOpenTimer = setTimeout(() => {
+      lastOpenTimer = null
+      const st = useStore.getState()
+      const was = st.settings?.ui.lastOpen
+      // Settings is a place to visit, not the page to open on.
+      const page = REOPENED_SCREENS.has(screen) ? screen : (was?.screen ?? 'verses')
+      if (was && was.playlistId === playlistId && was.itemId === itemId && was.entry === entry && was.screen === page) return
+      void st.patchSettings({ ui: { lastOpen: { playlistId, itemId, entry, screen: page } } })
+    }, 800)
+  },
+  { equalityFn: (a, b) => a.every((v, i) => v === b[i]) }
+)
 
 /*
  * An item shown on its own stops being so once another item is opened,

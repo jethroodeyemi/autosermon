@@ -82,6 +82,12 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'display.web.outputId': g('display', 'The screen whose look the web display copies (null: the first that is on).'),
   'display.timer.show': g('display', 'Show the timer on the audience screens.'),
   'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 24, max: 600 }),
+  'display.mediaSound.muted': g('display', 'Videos from the media library go up with their sound off (the media controls set it).'),
+  'display.mediaSound.volume': g('display', 'Volume videos from the media library go up with, 0–1.', { min: 0, max: 1 }),
+  'display.stageMessage.auto.show': g('display', 'Show a stage message by itself near the end of the running timer, an auto service included.'),
+  'display.stageMessage.auto.text': g('display', 'The stage message shown near the end of the timer.'),
+  'display.stageMessage.auto.seconds': g('display', 'Seconds before the timer ends that the stage message shows.', { min: 5, max: 3600 }),
+  'display.stageMessage.auto.hide': g('display', 'Take that stage message down when the timer is reset or the next session starts.'),
   'display.autoClearSeconds': g('display', 'Seconds before something the app put up by itself clears (0: never).', { min: 0, max: 3600 }),
   'display.outputOnLaunch': g('display', 'Turn the output on when AutoSermon opens, when a switched-on screen is on another monitor or is a placeholder.'),
   'display.videoPlayback': g('display', 'Largest video the screens play: auto (1080p copies of larger videos), 720 (720p copies, for a slower computer) or original (every file as it is). Huge pictures also show from a lighter copy, except with original.', { values: ['auto', '720', 'original'] }),
@@ -166,7 +172,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   /* Account, version, look */
   'account.checkIn': g('account', 'The daily anonymous check-in.'),
   'ui.theme': g('account', 'The app’s colours: dark or light.', { values: ['dark', 'light'] }),
-  'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels.', { min: 80, max: 600 }),
+  'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels (the cards widen to fill each row).', { min: 120, max: 1200 }),
   'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] }),
   'ui.reflowTextSize': g('account', 'The reflow editor’s Text size: its words’ size in pixels.', { min: REFLOW_SIZES.textSize.min, max: REFLOW_SIZES.textSize.max }),
   'ui.reflowThumbWidth': g('account', 'The reflow editor’s Size: its thumbnails’ width in pixels.', { min: REFLOW_SIZES.thumbWidth.min, max: REFLOW_SIZES.thumbWidth.max })
@@ -220,7 +226,7 @@ export const SECRET_SETTINGS: Array<{ pattern: RegExp; page: string; what: strin
 ]
 
 /** Never set by anyone but the app. */
-export const INTERNAL_SETTINGS: RegExp[] = [/^version$/, /^panels\b/, /^account\.deviceId$/, /^transcription\.modelSpeed\b/, /^bible\.lastChapter$/, /^ui\.(onboardingDone|tourDone)$/]
+export const INTERNAL_SETTINGS: RegExp[] = [/^version$/, /^panels\b/, /^account\.deviceId$/, /^transcription\.modelSpeed\b/, /^bible\.lastChapter$/, /^ui\.(onboardingDone|tourDone|programWatching)$/, /^ui\.lastOpen\b/, /^display\.stageMessage\.text$/]
 
 /** Strips what must never reach the model from a settings object (a copy). */
 export const redactSettings = (settings: unknown): unknown => {

@@ -40,6 +40,7 @@ import {
   cardsPerRow,
   cardsToDraw,
   drawnRuns,
+  fittedCardWidth,
   rowsHeight,
   guessUnits,
   nearestScroll,
@@ -575,5 +576,34 @@ describe('an item the deck was scrolled to', () => {
     expect(st()).toMatchObject({ activeItemId: 'zop', activeEntry: 1, deckReading: 4 })
     await st().nextSlide()
     expect(shown).toEqual(['zop:0', 'zop:2'])
+  })
+})
+
+/*
+ * Cards were drawn at the Size slider's width, so a row left what did not fit
+ * another card empty at its right (user, Nov 2026). They share the row now.
+ */
+describe('cards fill their row', () => {
+  it('draws as many as fit at the size asked for, wide enough to fill the row', () => {
+    // 1000 across at 300 asked: three fit, and share 1000 less two gaps.
+    expect(cardsPerRow(1000, 300)).toBe(3)
+    expect(fittedCardWidth(1000, 300)).toBe(326)
+    const n = cardsPerRow(1000, 300)
+    expect(n * fittedCardWidth(1000, 300) + (n - 1) * 10).toBeLessThanOrEqual(1000)
+  })
+
+  it('never fewer in a row than at the size asked for, and never wider than the deck', () => {
+    for (const width of [400, 777, 1280, 1919]) {
+      for (const asked of [180, 260, 420, 800, 1200]) {
+        const fitted = fittedCardWidth(width, asked)
+        expect(cardsPerRow(width, fitted), `${width} at ${asked}`).toBe(cardsPerRow(width, asked))
+        expect(fitted).toBeLessThanOrEqual(width)
+      }
+    }
+  })
+
+  it('draws a card at the deck’s width when the deck is narrower than one', () => {
+    expect(fittedCardWidth(500, 800)).toBe(500)
+    expect(fittedCardWidth(0, 300), 'not measured yet').toBe(300)
   })
 })

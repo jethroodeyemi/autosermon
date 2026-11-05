@@ -12,6 +12,7 @@ import type { BibleBook, VerseRef } from '../../../shared/types'
 import {
   AMBIGUOUS_ALIASES,
   bookByIndex,
+  bookByPrefix,
   bookNamePattern,
   findBook,
   normaliseBookKey,
@@ -644,6 +645,26 @@ export function parseReferences(text: string): VerseRef[] {
   }
 
   return out
+}
+
+/** A typed reference split at its first digit: the book as typed, then the rest. */
+const TYPED_BOOK = /^\s*((?:[1-3]\s*)?[a-z][a-z\s.']*?)\s*(\d[\s\S]*)$/i
+
+/**
+ * A reference someone typed: the chapter browser, the command palette, the
+ * assistant. The whole input is the reference, so the book may be written any
+ * way a person types it, not only the ways a heard sentence is trusted with.
+ * "Songs 2" is an alias that is also a word, which a sentence has to earn with
+ * a colon; "ez 3" is the start of a name, read as the first book it starts
+ * (Ezra before Ezekiel). Anything parseReferences reads is read the same.
+ */
+export function parseTypedReference(text: string): VerseRef[] {
+  const refs = parseReferences(text)
+  if (refs.length > 0 || !text) return refs
+  const m = TYPED_BOOK.exec(prepare(text))
+  if (!m) return []
+  const book = findBook(m[1]) ?? bookByPrefix(m[1])
+  return book ? parseReferences(`${book.name} ${m[2]}`) : []
 }
 
 /** Human form of a reference: "John 3:16", "Romans 8:1-4", "Psalm 23". */

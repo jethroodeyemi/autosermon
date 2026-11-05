@@ -18,8 +18,11 @@ import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** What was typed and not shown, kept while the tab is switched away and back. */
-let draft = ''
+/** What was typed and not shown, kept while the tab is switched away and back; null until read from Settings. */
+let draft: string | null = null
+/** The words written to Settings a moment after the last key, so they are there after a restart. */
+let keepTimer: ReturnType<typeof setTimeout> | null = null
+const KEEP_MS = 600
 
 const THUMB_WIDTH = 96
 
@@ -225,10 +228,19 @@ const StageMessageBox: React.FC = () => {
    * over an edit not yet shown each time the slide changed.
    */
   const upText = useStore((st) => st.program.stageMessage?.text ?? null)
+  const kept = useStore((st) => st.settings?.display.stageMessage?.text ?? null)
+  const patchSettings = useStore((st) => st.patchSettings)
   const up = upText !== null
   const { push } = useToast()
-  const [text, setText] = useState(() => upText ?? draft)
+  const [text, setText] = useState(() => upText ?? draft ?? kept ?? '')
   const field = useRef<HTMLTextAreaElement>(null)
+
+  // The words from the last session, once Settings has been read, if nothing has been typed since.
+  useEffect(() => {
+    if (draft !== null || kept === null) return
+    draft = kept
+    if (upText === null) setText(kept)
+  }, [kept, upText])
 
   // Changed from elsewhere (a slide action, another desk): the box follows, unless it is being typed in.
   useEffect(() => {
@@ -238,6 +250,11 @@ const StageMessageBox: React.FC = () => {
   const edit = (value: string): void => {
     draft = value
     setText(value)
+    if (keepTimer) clearTimeout(keepTimer)
+    keepTimer = setTimeout(() => {
+      keepTimer = null
+      void patchSettings({ display: { stageMessage: { text: value } } })
+    }, KEEP_MS)
   }
 
   const send = (words: string | null): void => {
@@ -281,6 +298,64 @@ const StageMessageBox: React.FC = () => {
           Show
         </Button>
       </span>
+      <StageMessageAuto />
+    </div>
+  )
+}
+
+/**
+ * The message the timer shows by itself: "Time up" a minute and a half before
+ * the end, say, and down again when the timer is reset or the next session
+ * starts, auto service included (user, Nov 2026).
+ */
+const StageMessageAuto: React.FC = () => {
+  const auto = useStore((st) => st.settings?.display.stageMessage?.auto)
+  const patchSettings = useStore((st) => st.patchSettings)
+  const [words, setWords] = useState(auto?.text ?? '')
+  const [minutes, setMinutes] = useState(auto ? String(auto.seconds / 60) : '')
+  useEffect(() => setWords(auto?.text ?? ''), [auto?.text])
+  useEffect(() => setMinutes(auto ? String(auto.seconds / 60) : ''), [auto?.seconds])
+  if (!auto) return null
+  const set = (patch: Partial<typeof auto>): void => void patchSettings({ display: { stageMessage: { auto: patch } } })
+  const saveMinutes = (): void => {
+    const n = Number(minutes)
+    if (Number.isFinite(n) && n > 0) set({ seconds: Math.round(Math.min(60, Math.max(5 / 60, n)) * 60) })
+    else setMinutes(String(auto.seconds / 60))
+  }
+  return (
+    <div className={r.stageAuto} data-stage-message-auto="">
+      <label className={r.inline}>
+        <input type="checkbox" checked={auto.show} onChange={(e) => set({ show: e.target.checked })} />
+        Show automatically
+      </label>
+      <span className={r.inline}>
+        <input
+          className={r.stageAutoText}
+          aria-label="Words shown automatically"
+          value={words}
+          maxLength={500}
+          disabled={!auto.show}
+          onChange={(e) => setWords(e.target.value)}
+          onBlur={() => words.trim() !== auto.text && set({ text: words.trim() || 'Time up' })}
+        />
+        <input
+          className={r.seconds}
+          aria-label="Minutes before the timer ends"
+          type="number"
+          min={0.1}
+          max={60}
+          step={0.5}
+          value={minutes}
+          disabled={!auto.show}
+          onChange={(e) => setMinutes(e.target.value)}
+          onBlur={saveMinutes}
+        />
+        <span className={r.hint}>min before the timer ends</span>
+      </span>
+      <label className={r.inline}>
+        <input type="checkbox" checked={auto.hide} disabled={!auto.show} onChange={(e) => set({ hide: e.target.checked })} />
+        Hide when the timer is reset
+      </label>
     </div>
   )
 }

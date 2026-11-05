@@ -1748,6 +1748,9 @@ test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to 
   // Off: no grid, single steps, and the layer lands where it is dropped.
   await rig.tab('Canvas')
   await snap.uncheck()
+  // And no guides: dropped near the slide's middle, it would land on it.
+  const objects = rig.pane.getByLabel('Snap to slide and objects')
+  await objects.uncheck()
   await expect.poll(async () => (await guides()).grid).toBe(0)
   await rig.select(CVS)
   const free = await place()
@@ -1768,8 +1771,10 @@ test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to 
   await rig.openEditor(CV_ITEM)
   await rig.tab('Canvas')
   await expect(snap).not.toBeChecked()
+  await expect(objects).not.toBeChecked()
   await expect(safe).toBeChecked()
   await snap.check()
+  await objects.check()
   await expect.poll(async () => (await guides()).grid).toBe(1)
 })
 

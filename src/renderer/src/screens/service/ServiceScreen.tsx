@@ -43,6 +43,7 @@ import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { PlaylistDeck, type DeckHandlers, type DeckMark } from './PlaylistDeck'
 import { cloneSlide, slideMatches, slideText } from './SlideCard'
 import { deckScale } from './deckSize'
+import { DECK_PAD, fittedCardWidth } from './deckSections'
 import { shiftRange, shownSelection, toggleSlide } from './deckSelection'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { useSlideActionMenu } from './slideActions'
@@ -145,10 +146,15 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
  * its words fitted again, once. Set at every step, a long deck drew and
  * refitted every card dozens of times a drag and the thumb lagged behind.
  */
+/** The Size slider's ends: big enough for two or three slides across a wide deck, or one (user, Nov 2026). */
+const THUMB_MIN = 180
+const THUMB_MAX = 1200
+
 const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck }) => {
   const thumbWidth = useStore((st) => st.thumbWidth)
   const setThumbWidth = useStore((st) => st.setThumbWidth)
   const saveThumbWidth = useStore((st) => st.saveThumbWidth)
+  const view = useStore((st) => st.view)
   // Where the thumb is while it is held, and null when it is not. The ref is read by
   // the native change listener, which can run before React has drawn the state.
   const [held, setHeld] = useState<number | null>(null)
@@ -189,8 +195,8 @@ const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck 
     <input
       ref={input}
       type="range"
-      min={180}
-      max={420}
+      min={THUMB_MIN}
+      max={THUMB_MAX}
       value={held ?? thumbWidth}
       aria-label="Thumbnail size"
       onChange={(e) => {
@@ -199,7 +205,10 @@ const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck 
         setHeld(to)
         const el = deck.current
         if (!el) return
-        el.style.setProperty('--deck-k', String(deckScale(to, thumbWidth)))
+        // The cards are drawn at what fills the row for a size, so the preview scales between those.
+        const width = el.clientWidth - 2 * DECK_PAD
+        const drawn = (asked: number): number => (view === 'grid' ? fittedCardWidth(width, asked) : asked)
+        el.style.setProperty('--deck-k', String(deckScale(drawn(to), drawn(thumbWidth))))
         el.setAttribute('data-sizing', '')
       }}
       onPointerUp={letGo}

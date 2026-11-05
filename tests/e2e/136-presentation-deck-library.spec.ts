@@ -306,26 +306,32 @@ test.describe('deck toolbar', () => {
     const width = (): Promise<number> => card(0).evaluate((el) => Math.round(el.getBoundingClientRect().width))
     const sizing = (): Promise<boolean> =>
       h.page.locator('[data-tour="slides"]').first().evaluate((el) => el.hasAttribute('data-sizing'))
+    // The cards share the row (deckSections fittedCardWidth): as many as fit at the size asked, widened to fill it.
+    const across = await h.page.locator('[data-tour="slides"]').first().evaluate((el) => el.clientWidth - 24)
+    const fitted = (asked: number): number => {
+      const n = Math.max(1, Math.floor((across + 10) / (asked + 10)))
+      return Math.max(80, Math.floor((across - (n - 1) * 10) / n))
+    }
     await slider.evaluate((el: HTMLInputElement, v) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, String(v))
       el.dispatchEvent(new Event('input', { bubbles: true }))
     }, to)
     // Held: the card is already the new width, scaled, but the size is not set or saved yet.
-    await expect.poll(width).toBe(to)
+    await expect.poll(width).toBe(fitted(to))
     expect(await sizing()).toBe(true)
     expect(await storeState<number>(h.page, 'thumbWidth')).toBe(from)
     // The picture is drawn as it was and scaled; its own size is still the old one.
     const drawn = await card(0).evaluate((el) => (el.querySelector('[data-fit-cell] > div > div') as HTMLElement).style.width)
-    expect(parseFloat(drawn)).toBe(from - 2)
+    expect(parseFloat(drawn)).toBe(fitted(from) - 2)
 
     // Let go (the change event a released drag sends): set, saved, and drawn at its size, unscaled.
     await slider.evaluate((el: HTMLInputElement) => el.dispatchEvent(new Event('change', { bubbles: true })))
     await expect.poll(() => storeState<number>(h.page, 'thumbWidth')).toBe(to)
     expect(await sizing()).toBe(false)
-    expect(await width()).toBe(to)
+    expect(await width()).toBe(fitted(to))
     await expect.poll(async () => (await invoke<Settings>(h.page, 'settings:get')).ui.thumbWidth).toBe(to)
     const redrawn = await card(0).evaluate((el) => (el.querySelector('[data-fit-cell] > div > div') as HTMLElement).style.width)
-    expect(parseFloat(redrawn)).toBe(to - 2)
+    expect(parseFloat(redrawn)).toBe(fitted(to) - 2)
   })
 
   test('▶ Present sends slide 0 live and turns the screens on', async () => {

@@ -38,7 +38,9 @@ export const assetIdOf = (url: string): string | null => {
  *
  * One definition for the media dock's click and a slide's media action, so a
  * background put up either way is the same background. Fitted as the dock's
- * Fit menu says, and Scale to Fill when it says nothing.
+ * Fit menu says, and Scale to Fill when it says nothing. No sound of its own:
+ * the program gives a video the sound the media controls were last set to
+ * (Settings display.mediaSound), which every clip used to lose.
  */
 export const assetBackground = (asset: Pick<MediaAsset, 'id' | 'kind' | 'file' | 'fit' | 'crop'>): Background => ({
   type: asset.kind === 'video' ? 'video' : 'image',
@@ -46,8 +48,7 @@ export const assetBackground = (asset: Pick<MediaAsset, 'id' | 'kind' | 'file' |
   assetId: asset.id,
   ...assetFit(asset, 'cover'),
   loop: true,
-  autoplay: true,
-  muted: true
+  autoplay: true
 })
 
 /** False for a picture the app keeps for an item's slides; see MediaAsset.internal. */

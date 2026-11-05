@@ -331,6 +331,13 @@ function useTransport(
  */
 export const SilentMedia = createContext(false)
 
+/**
+ * The sound the media controls gave the slide that is up (ProgramState
+ * slideSound), over each of its videos' own. Only the program's slide lane
+ * provides one.
+ */
+export const SlideSound = createContext<{ muted: boolean; volume: number } | null>(null)
+
 /** What every element inside a layered frame shares: the frame's whole box. */
 const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
 
@@ -366,6 +373,11 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   const joined = useJoinedVideo(videoRef, src, startedAt, loop, !video || still)
   useReleasedVideo(videoRef, src, video)
   const silent = useContext(SilentMedia)
+  const over = useContext(SlideSound)
+  if (over) {
+    muted = over.muted
+    volume = over.volume
+  }
   useTransport(videoRef, video && !still, startedAt, pausedAt, loop, Boolean(still || silent || muted), volume)
   // The same three rules SlideView's thumbnails follow: a still never plays and never makes a sound.
   const videoProps = {

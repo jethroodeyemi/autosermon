@@ -187,9 +187,10 @@ describe('a media file’s own fit', () => {
       assetId: 'a1',
       fit: 'cover',
       loop: true,
-      autoplay: true,
-      muted: true
+      autoplay: true
     })
+    // No sound of its own: the program gives a video the one the media controls were last set to.
+    expect(assetBackground(file({ kind: 'video', file: 'a1.mp4' })).muted).toBeUndefined()
   })
 
   it('goes up with the one it was given, and Custom Fit with its crop', () => {

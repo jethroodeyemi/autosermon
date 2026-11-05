@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
 import { Button, Empty, cx, useMenu, useToast } from '@/components/ui'
-import { useStore } from '@/store'
+import { useStore, withBookName } from '@/store'
 import { BrowsePopover } from './BrowsePopover'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
 import { onScreen } from '@/lib/live'
@@ -84,13 +84,17 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     if (!wanted) return
     setRefError(null)
     try {
-      const parsed = await window.autosermon['bible:parseRef'](wanted)
+      // A book on its own opens at its first chapter.
+      const asked = /\d/.test(wanted) ? wanted : `${wanted} 1`
+      const parsed = await window.autosermon['bible:parseRef'](asked)
       if (!parsed[0]) {
         setRefError(`“${wanted}” is not a valid reference. Try “John 3” or “Psalm 23:1”.`)
         return
       }
       const keepVerse = verse ?? (parsed[0].verse > 0 ? parsed[0].verse : undefined)
-      await loadChapter(wanted, keepVerse === undefined ? undefined : { keepVerse })
+      await loadChapter(asked, keepVerse === undefined ? undefined : { keepVerse })
+      // The book written out, even when the chapter was already the one open.
+      setDraft(useStore.getState().bibleRef)
     } catch (err) {
       setRefError(err instanceof Error ? err.message : String(err))
     }
@@ -244,7 +248,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
               if (!text || text === bibleRef) return
               void window.autosermon['bible:parseRef'](text)
                 .then((refs) => {
-                  if (refs[0]) setBibleRef(text)
+                  if (refs[0]) setBibleRef(withBookName(text, refs[0].book))
                 })
                 .catch(() => undefined)
             }}

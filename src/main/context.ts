@@ -124,6 +124,8 @@ export interface Services {
   }
   bible?: {
     parse: (text: string) => import('../shared/types').VerseRef[]
+    /** A reference a person typed: books may be abbreviated ("ez 3", "Songs 2"). */
+    parseTyped: (text: string) => import('../shared/types').VerseRef[]
     verses: (translation: string, ref: import('../shared/types').VerseRef) => import('../shared/types').Verse[]
     /**
      * Whether the translation a request resolves to was bought under a

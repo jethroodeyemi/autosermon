@@ -25,7 +25,7 @@ import {
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
-import { RegionBox, type SnapState } from './layout/RegionBox'
+import { NO_SNAP, RegionBox, SnapLines, type SnapState } from './layout/RegionBox'
 import { LayoutInspector } from './layout/LayoutInspector'
 import s from './layout/layout.module.css'
 import { regionFontBase } from '@/lib/fit'
@@ -221,7 +221,7 @@ const Editor: React.FC = () => {
     scripture: 'scripture',
     notes: 'note'
   })
-  const [snap, setSnap] = useState<SnapState>({ v: false, h: false })
+  const [snap, setSnap] = useState<SnapState>(NO_SNAP)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** What waits on "Discard changes?": leaving the editor, opening another theme, switching to the other kind. */
@@ -875,6 +875,7 @@ const Editor: React.FC = () => {
                 onSelect={() => setRegionKind(r.kind)}
                 onChange={(rect) => setRect(r.kind, rect)}
                 onSnap={setSnap}
+                others={layout.regions.filter((o) => o.kind !== r.kind && o.visible !== false).map((o) => o.rect)}
                 onContextMenu={(e) => openAt(e, regionMenu(r))}
               >
                 <span
@@ -888,6 +889,7 @@ const Editor: React.FC = () => {
 
             {snap.v && <span className={s.guideV} />}
             {snap.h && <span className={s.guideH} />}
+            <SnapLines lines={snap.lines} />
           </div>
 
           <p className={s.caption}>

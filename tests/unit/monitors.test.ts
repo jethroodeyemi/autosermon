@@ -3,7 +3,7 @@
  * (shared/monitors.ts): by the monitor's name and size, never a stranger's.
  */
 import { describe, expect, it } from 'vitest'
-import { displayHolding, missingFor } from '../../src/shared/monitors'
+import { displayHolding, missingFor, monitorsFor } from '../../src/shared/monitors'
 import type { DisplayInfo, Output } from '../../src/shared/types'
 
 const screen = (id: string, monitor: Output['monitor']): Output =>
@@ -71,5 +71,56 @@ describe('the monitor a window is on', () => {
 
   it('is null when the centre is on no monitor', () => {
     expect(displayHolding({ x: 9000, y: 9000, width: 100, height: 100 }, [main, right])).toBeNull()
+  })
+})
+
+/*
+ * Four monitors, three plugged back in (user, Nov 2026): Windows can hand one
+ * of the three the id another had, and that screen's picture went to the
+ * wrong monitor. Each screen finds its own by what it remembers.
+ */
+describe('which monitor each screen is on', () => {
+  const at = (id: number, label: string, x: number, width = 1920, height = 1080): DisplayInfo => ({
+    id,
+    label,
+    bounds: { x, y: 0, width, height },
+    primary: x === 0,
+    scaleFactor: 1
+  })
+  const pinned = (id: string, displayId: number, monitor: Output['monitor']) => ({ id, displayId, monitor })
+
+  it('follows each monitor, not the id, when a missing one moves the ids along', () => {
+    const screens = [
+      pinned('projector', 11, { label: 'EPSON PJ', width: 1920, height: 1080, x: 1920, y: 0 }),
+      pinned('stage', 12, { label: 'LG TV', width: 1920, height: 1080, x: 3840, y: 0 }),
+      pinned('foyer', 13, { label: 'Samsung TV', width: 3840, height: 2160, x: 5760, y: 0 }),
+      pinned('back', 14, { label: 'Dell P2419H', width: 1920, height: 1080, x: 9600, y: 0 })
+    ]
+    // The stage TV is not plugged in: the foyer's TV now has the stage's id, the back monitor the foyer's.
+    const now = [at(11, 'EPSON PJ', 1920), at(12, 'Samsung TV', 3840, 3840, 2160), at(13, 'Dell P2419H', 7680)]
+    const on = monitorsFor(screens, now)
+    expect(Object.fromEntries(on)).toEqual({ projector: 11, stage: null, foyer: 12, back: 13 })
+  })
+
+  it('tells monitors of one make and size apart by where they sat', () => {
+    const tv = (x: number) => ({ label: 'Generic PnP Monitor', width: 1920, height: 1080, x, y: 0 })
+    const screens = [pinned('one', 21, tv(1920)), pinned('two', 22, tv(3840)), pinned('three', 23, tv(5760)), pinned('four', 24, tv(7680))]
+    // The second is unplugged; the third and fourth sit where they did but now have the ids 22 and 23.
+    const now = [at(21, 'Generic PnP Monitor', 1920), at(22, 'Generic PnP Monitor', 5760), at(23, 'Generic PnP Monitor', 7680)]
+    expect(Object.fromEntries(monitorsFor(screens, now))).toEqual({ one: 21, two: null, three: 22, four: 23 })
+  })
+
+  it('keeps the monitor its id names when that is still its monitor, at a new resolution too', () => {
+    const screens = [pinned('projector', 11, { label: 'EPSON PJ', width: 1920, height: 1080 })]
+    expect(monitorsFor(screens, [at(11, 'EPSON PJ', 0, 1280, 800)]).get('projector')).toBe(11)
+  })
+
+  it('does not keep an id that now names a stranger’s monitor', () => {
+    const screens = [pinned('projector', 11, { label: 'EPSON PJ', width: 1920, height: 1080 })]
+    expect(monitorsFor(screens, [at(11, 'Dell P2419H', 0, 2560, 1440)]).get('projector')).toBeNull()
+  })
+
+  it('a screen saved before screens remembered their monitor keeps its id', () => {
+    expect(monitorsFor([pinned('old', 5, null)], [at(5, 'Anything', 0)]).get('old')).toBe(5)
   })
 })

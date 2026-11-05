@@ -14,7 +14,7 @@ import { dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { parseReferences } from './parser'
+import { parseReferences, parseTypedReference } from './parser'
 import { BibleStore, normaliseId } from './store'
 import {
   MAX_RESIDENT as MAX_VERSIONS_WARM,
@@ -288,9 +288,10 @@ const mod: ServiceModule = {
       active.verses(translation, ref)
     )
 
+    // Only typed text comes here (chapter browser, palette, assistant), so books may be abbreviated.
     ctx.handle('bible:parseRef', async (text: string): Promise<VerseRef[]> => {
       try {
-        return parseReferences(text ?? '')
+        return parseTypedReference(text ?? '')
       } catch (err) {
         log.warn('bible: reference parse failed', err)
         return []
@@ -313,7 +314,7 @@ const mod: ServiceModule = {
       'bible:compare',
       async (ref: string, translations: string[]): Promise<Record<string, Verse[]>> => {
         const out: Record<string, Verse[]> = {}
-        const refs = parseReferences(ref ?? '')
+        const refs = parseTypedReference(ref ?? '')
         const wanted = Array.isArray(translations) ? translations : []
         if (refs.length === 0) {
           for (const raw of wanted) out[normaliseId(raw) || raw] = []
@@ -381,6 +382,13 @@ const mod: ServiceModule = {
       parse: (text: string): VerseRef[] => {
         try {
           return parseReferences(text ?? '')
+        } catch {
+          return []
+        }
+      },
+      parseTyped: (text: string): VerseRef[] => {
+        try {
+          return parseTypedReference(text ?? '')
         } catch {
           return []
         }

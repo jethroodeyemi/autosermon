@@ -16,6 +16,7 @@ import {
   type OverrunPolicy,
   type Schedule,
   type Session,
+  type Settings,
   type TimerMode,
   type TimerState
 } from '../../shared/types'
@@ -198,6 +199,8 @@ const load = async (): Promise<void> => {
     if (typeof p.allowOverrun === 'boolean') config.allowOverrun = p.allowOverrun
     if (typeof p.useDurations === 'boolean') config.useDurations = p.useDurations
     if (typeof p.triggerOnce === 'boolean') config.triggerOnce = p.triggerOnce
+    // Saved with the rest and never read back: a stage timer hidden on Sunday was showing again on Monday.
+    if (typeof p.hidden === 'boolean') config.hidden = p.hidden
     if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
       config.overrunPolicy = p.overrunPolicy
     }
@@ -514,6 +517,7 @@ const startSession = (sessionId: Id, elapsedSeconds = 0, options: SessionStart =
   const wasTriggered = session.triggered
   session.triggered = true
   config.currentSessionId = session.id
+  stageRearm()
   config.mode = 'countdown'
   config.duration = sessionDuration(index)
   frozen = config.duration
@@ -589,6 +593,7 @@ const pauseClock = (): void => {
 
 const resetClock = (): void => {
   running = false
+  stageRearm()
   if (config.mode === 'countto') {
     targetAt = resolveTarget(config.targetTime)
     frozen = (targetAt - Date.now()) / 1000
@@ -604,11 +609,50 @@ const nextOn = (options: SessionStart = {}): void => {
   advance(overrun, options)
 }
 
+/* -------------------------------------------------------- stage message */
+
+/*
+ * "Time up" on the stage screens near the end of the running timer, and down
+ * again when the clock is reset or the next session starts (Settings
+ * display.stageMessage.auto). An auto service starts its sessions here too.
+ */
+
+/** The words this put up, while they are still the ones up. */
+let stageShown: string | null = null
+/** Whether this run of the clock may still show it: once, until a reset or a new session. */
+let stageArmed = true
+
+const stageAuto = (): Settings['display']['stageMessage']['auto'] | undefined => ctx?.settings().display?.stageMessage?.auto
+
+/** Shows it once the time left is within the setting's, while the clock runs. */
+const stageNearEnd = (remaining: number): void => {
+  const auto = stageAuto()
+  if (!auto?.show || !stageArmed || !running) return
+  const words = auto.text.trim()
+  if (!words || remaining > auto.seconds) return
+  stageArmed = false
+  // An operator's own message already up is theirs: left as it is.
+  if (ctx?.services.program?.state().stageMessage) return
+  stageShown = words
+  ctx?.services.program?.setStageMessage(words)
+}
+
+/** A reset or a new session: armed again, and what this put up taken down if the setting says so. */
+const stageRearm = (): void => {
+  stageArmed = true
+  const shown = stageShown
+  stageShown = null
+  if (!shown || !stageAuto()?.hide) return
+  // Only the words it put up: a message typed over them since is the operator's.
+  if (ctx?.services.program?.state().stageMessage?.text === shown) ctx.services.program.setStageMessage(null)
+}
+
 /* ------------------------------------------------------------------ tick */
 
 const tick = (): void => {
   if (!running) return
   const remaining = liveRemaining()
+  stageNearEnd(remaining)
   if (remaining <= 0) {
     // autoPlay takes precedence: an ending session rolls straight into the next.
     if (config.autoPlay && config.currentSessionId !== null && nextSession()) {
@@ -818,6 +862,8 @@ const setTimer = (patch: Partial<TimerState> & Record<string, unknown>): TimerSt
    * auto play on.
    */
   const retimed = 'mode' in patch || 'duration' in patch || 'targetTime' in patch
+  // A clock set again is a new run of it.
+  if (retimed) stageRearm()
   if (!retimed) {
     // A paused clock already past zero reads zero once overrun is off.
     if (!config.allowOverrun && !running && frozen < 0) frozen = 0

@@ -339,6 +339,30 @@
   padding: 10px 12px;
   border-top: 1px solid var(--border);
 }
+.stageAuto {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.stageAutoText {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.stageAutoText:disabled {
+  opacity: 0.5;
+}
 .stageMessage[data-stage-message-up] .textarea {
   border-color: var(--danger);
 }

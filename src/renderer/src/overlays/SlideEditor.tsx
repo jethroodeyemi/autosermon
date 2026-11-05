@@ -62,7 +62,8 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
-import { EditorCanvas, ENTRANCES, SURFACE, type Entrance, type ZoomMode } from './editor/EditorCanvas'
+import { boundsOf as canvasBoundsOf, EditorCanvas, ENTRANCES, KEEP_ON_PAGE, PAGE, SURFACE, type Entrance, type ZoomMode } from './editor/EditorCanvas'
+import { keepOnPage } from '@shared/snap'
 import { SlideList } from './editor/SlideList'
 import { EntryList, type EntryRow } from './editor/EntryList'
 import { LAYER_GLYPH, LayerList } from './editor/LayerList'
@@ -137,6 +138,8 @@ const panelForKind = (kind: Layer['kind']): Panel =>
 interface Prefs {
   safeArea: boolean
   snap: boolean
+  /** Layers line up with the slide's edges and centre, and with each other, as they move. */
+  guides: boolean
   rulers: boolean
   /** Height of the notes under the canvas, in pixels. */
   notesHeight: number
@@ -145,7 +148,7 @@ interface Prefs {
 const PREFS_KEY = 'autosermon.editor.prefs'
 
 const readPrefs = (): Prefs => {
-  const fallback: Prefs = { safeArea: true, snap: true, rulers: false, notesHeight: 120 }
+  const fallback: Prefs = { safeArea: true, snap: true, guides: true, rulers: false, notesHeight: 120 }
   try {
     const raw = window.localStorage.getItem(PREFS_KEY)
     if (!raw) return fallback
@@ -153,6 +156,7 @@ const readPrefs = (): Prefs => {
     return {
       safeArea: parsed.safeArea ?? fallback.safeArea,
       snap: parsed.snap ?? fallback.snap,
+      guides: parsed.guides ?? fallback.guides,
       rulers: parsed.rulers ?? fallback.rulers,
       notesHeight:
         typeof parsed.notesHeight === 'number' && Number.isFinite(parsed.notesHeight)
@@ -468,7 +472,8 @@ const makeMedia = (kind: 'image' | 'video', assetId: string | null, url: string 
   fit: 'cover',
   loop: true,
   autoplay: true,
-  muted: true,
+  // Sound on: a video put on a slide is there to be played (user, Nov 2026); a background stays quiet.
+  muted: kind !== 'video',
   radius: 0
 })
 
@@ -1168,7 +1173,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const nudge = useCallback(
     (dx: number, dy: number) => {
       // Locked layers stay put, and nothing to move is no edit.
-      if (!layers.some((l) => selection.includes(l.id) && !l.locked)) return
+      const moving = layers.filter((l) => selection.includes(l.id) && !l.locked)
+      if (moving.length === 0) return
+      // As far as the slide's edge and no further: a layer off the slide cannot be clicked to bring it back.
+      const box = canvasBoundsOf(moving)
+      if (box) {
+        const kept = keepOnPage({ ...box, x: box.x + dx, y: box.y + dy }, PAGE, KEEP_ON_PAGE)
+        dx += kept.dx
+        dy += kept.dy
+        if (dx === 0 && dy === 0) return
+      }
       setLayers(
         layers.map((l) =>
           selection.includes(l.id) && !l.locked
@@ -2420,8 +2434,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       <InspectorCanvas
         safeArea={prefs.safeArea}
         snap={prefs.snap}
+        guides={prefs.guides}
         onSafeArea={(on) => setPrefs({ safeArea: on })}
         onSnap={(on) => setPrefs({ snap: on })}
+        onGuides={(on) => setPrefs({ guides: on })}
       />
     )
   })()
@@ -2791,6 +2807,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               selection={selection}
               editingLayerId={editingLayerId}
               snap={prefs.snap}
+              smartGuides={prefs.guides}
               safeArea={prefs.safeArea}
               rulers={prefs.rulers}
               hand={hand}

@@ -9,7 +9,7 @@
  * went up and where it was paused, so this reads it without asking a screen.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { MediaTransport as Command } from '@shared/types'
+import type { MediaTransport as Command, Slide } from '@shared/types'
 import { useStore } from '@/store'
 import { useAssetResolver } from '@/lib/assets'
 import { cx } from '@/components/ui'
@@ -24,6 +24,14 @@ export const clockOf = (seconds: number): string => {
   const m = Math.floor((s % 3600) / 60)
   const ss = String(s % 60).padStart(2, '0')
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+/** Whether the first video on a slide plays muted; null when it has none. Matches program.ts slideVideoOf. */
+const slideVideoMuted = (slide: Slide): boolean | null => {
+  const layer = slide.layers.find((l) => l.kind === 'video' && l.visible !== false)
+  if (layer && layer.kind === 'video') return layer.muted !== false
+  if (slide.background?.type === 'video') return slide.background.muted !== false
+  return null
 }
 
 const send = (command: Command): void => {
@@ -120,7 +128,15 @@ export const MediaTransport: React.FC = () => {
   const asset = useStore((st) => (assetId ? st.media.find((a) => a.id === assetId) : undefined))
   const length = useLength(video?.assetId ? resolveAsset(video.assetId) : video?.value || undefined, asset?.duration)
   const loop = video?.loop !== false
-  const soundOn = video ? video.muted === false : false
+  /*
+   * With no clip on the media layer, Sound and Volume are the slide's video's
+   * (ProgramState.slideSound): a video placed on a slide was silent unless its
+   * "Play sound" box had been ticked in the editor (user, Nov 2026).
+   */
+  const slideMuted = useStore((st) => (st.program.content?.type === 'slide' ? slideVideoMuted(st.program.content.slide) : null))
+  const slideSound = useStore((st) => st.program.slideSound)
+  const onSlide = !video && slideMuted !== null
+  const soundOn = video ? video.muted === false : onSlide ? !(slideSound?.muted ?? slideMuted) : false
   const paused = typeof pausedAt === 'number'
 
   /*
@@ -154,13 +170,15 @@ export const MediaTransport: React.FC = () => {
 
   const name = asset?.name.replace(/\.[^.]+$/, '') ?? (video ? 'Video' : '')
   const shown = drag ?? position
-  const volume = useSliderSend(Math.round((video?.volume ?? 1) * 100), (level) => send({ action: 'volume', level: level / 100 }))
+  const volume = useSliderSend(Math.round((video?.volume ?? (onSlide ? slideSound?.volume : undefined) ?? 1) * 100), (level) =>
+    send({ action: 'volume', level: level / 100 })
+  )
 
   return (
     <div className={r.transport} data-media-transport="" aria-label="Media controls">
       <div className={r.transportHead}>
         <span className={cx(r.transportName, !video && r.transportIdle)} title={asset?.name}>
-          {video ? name : 'No video playing'}
+          {video ? name : onSlide ? 'Video on the slide' : 'No video playing'}
         </span>
         {video && (
           <span className={r.transportTime} data-media-time="">
@@ -227,7 +245,7 @@ export const MediaTransport: React.FC = () => {
           title={soundOn ? 'Sound on the audience screens' : 'Sound off'}
           aria-label="Sound"
           aria-pressed={soundOn}
-          disabled={!video}
+          disabled={!video && !onSlide}
           onClick={() => send({ action: 'sound', on: !soundOn })}
         >
           <SoundIcon on={soundOn} />
@@ -241,7 +259,7 @@ export const MediaTransport: React.FC = () => {
           max={100}
           step={1}
           value={volume.shown}
-          disabled={!video || !soundOn}
+          disabled={(!video && !onSlide) || !soundOn}
           onChange={(e) => volume.change(Number(e.target.value))}
           onPointerUp={volume.commit}
           onKeyUp={volume.commit}

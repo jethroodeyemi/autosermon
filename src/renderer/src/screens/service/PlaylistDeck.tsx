@@ -35,6 +35,9 @@ import {
   cardsPerRow,
   cardsToDraw,
   drawnRuns,
+  fittedCardWidth,
+  keepDeckWidth,
+  lastDeckWidth,
   rowsHeight,
   guessUnits,
   readingOnScroll,
@@ -376,15 +379,20 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
     if (!el || el.clientHeight === 0) return
     const width = el.clientWidth - 2 * DECK_PAD
     const height = el.clientHeight
+    keepDeckWidth(width)
     setBox((was) => (was && Math.abs(was.width - width) < 0.5 && was.height === height ? was : { width, height }))
   }, [deckRef])
 
   // What a card and a list row measure, read from those drawn; guessed from the size until then.
   const [measuredUnits, setUnits] = useState<(DeckUnits & { thumbWidth: number }) | null>(null)
-  const guessed = useMemo(() => guessUnits(thumbWidth), [thumbWidth])
-  const units = measuredUnits && measuredUnits.thumbWidth === thumbWidth ? measuredUnits : guessed
   const perRow = box ? cardsPerRow(box.width, thumbWidth) : 1
-  const layout = `${view}:${thumbWidth}:${perRow}`
+  // As many as fit at the size asked for, filling the row (deckSections fittedCardWidth).
+  // Before the deck is measured, the width the last one was: the open item is drawn once, not again at the row's width.
+  const across = box?.width ?? lastDeckWidth()
+  const cardWidth = view === 'grid' && across > 0 ? fittedCardWidth(across, thumbWidth) : thumbWidth
+  const guessed = useMemo(() => guessUnits(cardWidth), [cardWidth])
+  const units = measuredUnits && measuredUnits.thumbWidth === cardWidth ? measuredUnits : guessed
+  const layout = `${view}:${cardWidth}:${perRow}`
 
   /*
    * Each drawn item's height as it came out, by its key, for the layout it was
@@ -408,8 +416,8 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   const offsets = useMemo(() => sectionOffsets(heights), [heights])
 
   // Read by the scroll and resize handlers and the observer, which outlive the render that made them.
-  const now = useRef({ sections, offsets, heights, layout, view, thumbWidth, openAt, readAt })
-  now.current = { sections, offsets, heights, layout, view, thumbWidth, openAt, readAt }
+  const now = useRef({ sections, offsets, heights, layout, view, thumbWidth: cardWidth, openAt, readAt })
+  now.current = { sections, offsets, heights, layout, view, thumbWidth: cardWidth, openAt, readAt }
 
   /* --------------------------------------------- the items drawn */
 
@@ -690,7 +698,7 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
         item={sec.item}
         entries={sec.entries}
         view={view}
-        thumbWidth={thumbWidth}
+        thumbWidth={cardWidth}
         open={open}
         selection={open ? selection : NONE}
         liveIndex={markIn(live, sec)}

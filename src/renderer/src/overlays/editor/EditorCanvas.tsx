@@ -18,6 +18,7 @@ import { VideoInputs } from '@/components/slide/LiveInput'
 import { useStore } from '@/store'
 import s from './editor.module.css'
 import { angleAbout, centreOf, hitsTurned, resizeTurned, snapAngle, turnedBounds, type Point } from './rotate'
+import { keepOnPage, snapBox, type SnapBox, type SnapGuide } from '@shared/snap'
 
 /* ------------------------------------------------------------ surfaces */
 
@@ -65,7 +66,12 @@ const mappingFor = (surface: Surface): Mapping => {
 /* ------------------------------------------------------------- geometry */
 
 export const GRID = 10
-const CENTER_SNAP = 8
+/** Screen pixels within which an edge or centre jumps onto a guide, at any zoom. */
+const SNAP_PX = 6
+/** Document units of a layer that stay on the slide however far it is dragged: off the edge it could not be got back. */
+export const KEEP_ON_PAGE = 40
+/** The slide, for the guides. */
+export const PAGE = { w: CANVAS.width, h: CANVAS.height }
 const MIN_SIZE = 24
 /** Screen pixels a press has to travel before it is a drag: a click with a hand that is not quite still moves nothing. */
 const DRAG_SLOP = 3
@@ -102,6 +108,14 @@ const intersects = (a: Rect, b: Rect): boolean =>
 
 const withRect = (layer: Layer, rect: Rect): Layer => ({ ...layer, rect } as Layer)
 
+/** The boxes guides line up with: the layers on the slide, as they are drawn. */
+const guideBoxes = (layers: Layer[], keep: (l: Layer) => boolean): SnapBox[] =>
+  layers.filter((l) => l.visible && keep(l)).map((l) => turnedBounds(l.rect, l.rotation ?? 0))
+
+const sameGuides = (a: SnapGuide[], b: SnapGuide[]): boolean =>
+  a.length === b.length &&
+  a.every((g, i) => g.axis === b[i].axis && g.at === b[i].at && g.from === b[i].from && g.to === b[i].to)
+
 /* ----------------------------------------------------------------- drag */
 
 type Drag =
@@ -112,6 +126,10 @@ type Drag =
       /** Where the pointer went down on the screen, for the slop. */
       origin: { x: number; y: number }
       rects: Record<string, Rect>
+      /** The box the moving layers fill as they are turned, where the press found them. */
+      bounds: SnapBox | null
+      /** Where the other layers are, for the guides: they do not move while this drag lasts. */
+      others: SnapBox[]
       moved: boolean
       /** A Shift, Command or Ctrl click on a picked layer: taken out of the selection if it is not dragged. */
       takeOut?: boolean
@@ -125,6 +143,7 @@ type Drag =
       start: { x: number; y: number }
       origin: { x: number; y: number }
       rect: Rect
+      others: SnapBox[]
       moved: boolean
     }
   | {
@@ -145,6 +164,8 @@ export interface EditorCanvasProps {
   selection: string[]
   editingLayerId: string | null
   snap: boolean
+  /** Edges and centres jump onto the slide's and the other layers' (not while Alt is held). */
+  smartGuides?: boolean
   safeArea: boolean
   rulers: boolean
   hand: boolean
@@ -170,6 +191,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   selection,
   editingLayerId,
   snap,
+  smartGuides = true,
   safeArea,
   rulers,
   hand,
@@ -193,10 +215,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const dragRef = useRef<Drag | null>(null)
   const [avail, setAvail] = useState({ w: 0, h: 0 })
   const [marquee, setMarquee] = useState<Rect | null>(null)
-  const [guides, setGuides] = useState<{ v: boolean; h: boolean }>({
-    v: false,
-    h: false
-  })
+  const [guides, setGuides] = useState<SnapGuide[]>([])
   const [playT, setPlayT] = useState<number | null>(null)
 
   /* ------------------------------------------------------- measurement */
@@ -271,7 +290,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const endDrag = useCallback(() => {
     dragRef.current = null
     setMarquee(null)
-    setGuides({ v: false, h: false })
+    setGuides([])
   }, [])
 
   useEffect(() => {
@@ -304,21 +323,29 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         d.moved = true
         let dx = pt.x - d.start.x
         let dy = pt.y - d.start.y
+        // Alt moves freely: no grid, no guides.
+        const free = e.altKey
         const anchor = d.rects[d.ids[0]]
-        if (anchor) {
+        if (anchor && !free) {
           const nx = snapTo(anchor.x + dx, snap)
           const ny = snapTo(anchor.y + dy, snap)
           dx = nx - anchor.x
           dy = ny - anchor.y
-          // Centre guides: pull the anchor onto the canvas axes when close.
-          const cx = anchor.x + dx + anchor.w / 2
-          const cy = anchor.y + dy + anchor.h / 2
-          const onV = Math.abs(cx - CANVAS.width / 2) <= CENTER_SNAP
-          const onH = Math.abs(cy - CANVAS.height / 2) <= CENTER_SNAP
-          if (onV) dx += CANVAS.width / 2 - cx
-          if (onH) dy += CANVAS.height / 2 - cy
-          setGuides((g) => (g.v === onV && g.h === onH ? g : { v: onV, h: onH }))
         }
+        let shown: SnapGuide[] = []
+        if (d.bounds) {
+          // The slide's edges and centre, and the other layers', win over the grid where one is near.
+          if (smartGuides && !free) {
+            const hit = snapBox({ ...d.bounds, x: d.bounds.x + dx, y: d.bounds.y + dy }, PAGE, d.others, SNAP_PX / scale)
+            dx += hit.dx
+            dy += hit.dy
+            shown = hit.guides
+          }
+          const kept = keepOnPage({ ...d.bounds, x: d.bounds.x + dx, y: d.bounds.y + dy }, PAGE, KEEP_ON_PAGE)
+          dx += kept.dx
+          dy += kept.dy
+        }
+        setGuides((g) => (sameGuides(g, shown) ? g : shown))
         // Only a layer that is somewhere new is a change: the same place is not an undo step, or unsaved work.
         let changed = false
         const next = layersRef.current.map((l) => {
@@ -353,25 +380,41 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       d.moved = true
       const r = d.rect
       const turned = layersRef.current.find((l) => l.id === d.id)?.rotation ?? 0
-      // The grid is the slide's: a turned layer's edges are not on it, so it is not snapped.
-      const grid = snap && !turned
+      // The grid and the guides are the slide's: a turned layer's edges are not on them, so it is not snapped.
+      const free = e.altKey || !!turned
+      const grid = snap && !free
+      const lined: SnapGuide[] = []
+      /** The dragged edge: onto a guide when one is near, else onto the grid. */
+      const edge = (v: number, axis: 'x' | 'y'): number => {
+        if (smartGuides && !free) {
+          const probe: SnapBox = axis === 'x' ? { x: v, y: r.y, w: 0, h: r.h } : { x: r.x, y: v, w: r.w, h: 0 }
+          const only = { left: axis === 'x', right: false, top: axis === 'y', bottom: false, centre: false }
+          const hit = snapBox(probe, PAGE, d.others, SNAP_PX / scale, only)
+          const met = hit.guides.filter((g) => g.axis === axis)
+          if (met.length > 0) {
+            lined.push(...met)
+            return round(v + (axis === 'x' ? hit.dx : hit.dy))
+          }
+        }
+        return snapTo(v, grid)
+      }
       const upright = (p: Point): Rect => {
         let { x, y, w, h } = r
         const right = r.x + r.w
         const bottom = r.y + r.h
         if (d.handle.includes('w')) {
-          x = Math.min(snapTo(p.x, grid), right - MIN_SIZE)
+          x = Math.min(edge(p.x, 'x'), right - MIN_SIZE)
           w = right - x
         }
         if (d.handle.includes('e')) {
-          w = Math.max(MIN_SIZE, snapTo(p.x, grid) - r.x)
+          w = Math.max(MIN_SIZE, edge(p.x, 'x') - r.x)
         }
         if (d.handle.includes('n')) {
-          y = Math.min(snapTo(p.y, grid), bottom - MIN_SIZE)
+          y = Math.min(edge(p.y, 'y'), bottom - MIN_SIZE)
           h = bottom - y
         }
         if (d.handle.includes('s')) {
-          h = Math.max(MIN_SIZE, snapTo(p.y, grid) - r.y)
+          h = Math.max(MIN_SIZE, edge(p.y, 'y') - r.y)
         }
         return { x, y, w, h }
       }
@@ -383,6 +426,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         w: round(sized.w),
         h: round(sized.h)
       }
+      setGuides((g) => (sameGuides(g, lined) ? g : lined))
       const now = layersRef.current.find((l) => l.id === d.id)?.rect
       if (now && now.x === rect.x && now.y === rect.y && now.w === rect.w && now.h === rect.h) return
       onLayersChange(
@@ -421,7 +465,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
     }
-  }, [toDoc, snap, onLayersChange, onSelect, endDrag])
+  }, [toDoc, snap, smartGuides, scale, onLayersChange, onSelect, endDrag])
 
   // The layer a press has just been handled for: the click that follows it must not select again (see onSelectLayer below).
   const pressed = useRef<string | null>(null)
@@ -456,6 +500,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         ids: [id, ...ids.filter((x) => x !== id)],
         start: toDoc(e.clientX, e.clientY),
         rects,
+        bounds: boundsOf(layersRef.current.filter((l) => rects[l.id])),
+        others: guideBoxes(layersRef.current, (l) => !rects[l.id]),
         moved: false,
         takeOut: adding && already,
         adding,
@@ -486,14 +532,22 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       handle,
       start: toDoc(e.clientX, e.clientY),
       rect: { ...rect },
+      others: guideBoxes(layersRef.current, (l) => l.id !== id),
       moved: false,
       origin: { x: e.clientX, y: e.clientY }
     }
   }
 
+  /*
+   * A press on the stage that no layer took, on the slide or around it.
+   * Around it matters: a slide's text box covers most of the slide, so a box
+   * dragged over several layers has to be able to start off the slide.
+   */
   const onFramePointerDown = (e: React.PointerEvent): void => {
     pressed.current = null
-    if (e.button !== 0) return
+    if (e.button !== 0 || !slide) return
+    // The stage's own controls (Add slide) keep their clicks.
+    if ((e.target as HTMLElement).closest('button')) return
     if (hand) {
       const el = scrollRef.current
       if (!el) return
@@ -615,7 +669,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     <div
       ref={scrollRef}
       className={s.stageScroll + (hand ? ` ${s.stageHand}` : '')}
-      onPointerDown={hand ? onFramePointerDown : undefined}
+      onPointerDown={onFramePointerDown}
     >
       {!slide ? (
         <div className={s.emptyStage}>
@@ -674,7 +728,6 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             ref={frameRef}
             className={s.frame}
             style={{ width: frameW, height: frameH }}
-            onPointerDown={onFramePointerDown}
             onDoubleClick={onFrameDoubleClick}
             onContextMenu={(e) => {
               e.preventDefault()
@@ -777,8 +830,25 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   />
                 )}
 
-                {guides.v && <span data-editor-guide="v" className={s.guideV} style={{ left: offX + docW / 2 }} />}
-                {guides.h && <span data-editor-guide="h" className={s.guideH} style={{ top: offY + docH / 2 }} />}
+                {guides.map((g) =>
+                  g.axis === 'x' ? (
+                    <span
+                      key={`x${g.at}`}
+                      data-editor-guide="v"
+                      data-at={g.at}
+                      className={s.guideV}
+                      style={{ left: offX + g.at * scale, top: offY + g.from * scale, bottom: 'auto', height: (g.to - g.from) * scale }}
+                    />
+                  ) : (
+                    <span
+                      key={`y${g.at}`}
+                      data-editor-guide="h"
+                      data-at={g.at}
+                      className={s.guideH}
+                      style={{ top: offY + g.at * scale, left: offX + g.from * scale, right: 'auto', width: (g.to - g.from) * scale }}
+                    />
+                  )
+                )}
 
                 {/* One picked: outlined as it is drawn, turned with it. Several: the box they all fit in. */}
                 {single ? (
@@ -857,21 +927,23 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   </div>
                 )}
 
-                {marquee && (marquee.w > 2 || marquee.h > 2) && (
-                  <div
-                    className={s.marquee}
-                    data-editor-marquee
-                    style={{
-                      left: offX + marquee.x * scale,
-                      top: offY + marquee.y * scale,
-                      width: marquee.w * scale,
-                      height: marquee.h * scale
-                    }}
-                  />
-                )}
               </div>
             </div>
           </div>
+
+          {/* Outside the slide's clip: a box started beside the slide is drawn where it is. */}
+          {marquee && (marquee.w > 2 || marquee.h > 2) && (
+            <div
+              className={s.marquee}
+              data-editor-marquee
+              style={{
+                left: offX + marquee.x * scale,
+                top: offY + marquee.y * scale,
+                width: marquee.w * scale,
+                height: marquee.h * scale
+              }}
+            />
+          )}
         </div>
       )}
     </div>

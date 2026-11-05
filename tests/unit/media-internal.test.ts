@@ -40,6 +40,8 @@ vi.mock('electron', () => ({
   nativeImage: {
     createFromBuffer: () => ({
       isEmpty: () => false,
+      getSize: () => ({ width: 1, height: 1 }),
+      toBitmap: () => Buffer.from([200, 200, 200, 255]),
       resize: () => ({ toJPEG: () => Buffer.from('thumb') }),
       toJPEG: () => Buffer.from('thumb')
     })
@@ -421,6 +423,8 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64'
 )
+// Opaque (RGB, colour type 2): a see-through PNG is left to the preview window, which a unit test has none of.
+PNG[25] = 2
 const bytesFor = (tag: string): Buffer => Buffer.concat([PNG, Buffer.from(tag)])
 
 let h: Harness

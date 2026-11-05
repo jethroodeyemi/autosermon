@@ -57,6 +57,29 @@ export const guessUnits = (thumbWidth: number): DeckUnits => ({
 export const cardsPerRow = (width: number, cardWidth: number, gap = GRID_GAP): number =>
   Math.max(1, Math.floor((width + gap) / (cardWidth + gap)))
 
+/** The width a deck last measured its cards' room at: the next deck starts there, and rarely draws twice. */
+let deckWidthSeen = 0
+export const lastDeckWidth = (): number => deckWidthSeen
+export const keepDeckWidth = (width: number): void => {
+  if (width > 0) deckWidthSeen = width
+}
+
+/** The narrowest a card is drawn, however narrow the deck. */
+const MIN_CARD = 80
+
+/**
+ * The width each card is drawn at: as many as fit at the size the slider asks
+ * for, sharing the row between them. Cards were drawn at exactly the slider's
+ * size, so a row left whatever did not fit another card empty at its right
+ * (user, Nov 2026: "why don't the slides on that row expand to fill the row").
+ * A deck narrower than one card draws that card at the deck's width.
+ */
+export const fittedCardWidth = (width: number, asked: number, gap = GRID_GAP): number => {
+  if (!(width > 0)) return asked
+  const n = cardsPerRow(width, asked, gap)
+  return Math.max(MIN_CARD, Math.floor((width - (n - 1) * gap) / n))
+}
+
 /**
  * How tall one entry is in the deck, the space after it included.
  *

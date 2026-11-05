@@ -174,3 +174,38 @@ test('sends a verse to the program output', async () => {
   expect(state.content?.type).toBe('scripture')
   expect(state.content?.ref).toBe('John 3:16')
 })
+
+/*
+ * The chapter browser would not open a book unless its name was typed in full
+ * (user, Nov 2026): "Songs" was not the Song of Solomon, "ez" not Ezra.
+ */
+test('the chapter browser opens a book from its short name or the start of it', async () => {
+  const { page } = h
+  await goTo(page, 'bible')
+  await page.evaluate(() =>
+    (window as unknown as { __STORE__: { getState: () => { setVerseTab: (t: string) => void } } }).__STORE__
+      .getState()
+      .setVerseTab('bible')
+  )
+  const box = page.getByLabel('Bible reference')
+  const opened = (): Promise<string> =>
+    page.evaluate(() => {
+      const st = (window as unknown as { __STORE__: { getState: () => { chapterVerses: Array<{ ref: string }> } } }).__STORE__.getState()
+      return st.chapterVerses[0]?.ref ?? ''
+    })
+  for (const [typed, first, shown] of [
+    ['ez 3', 'Ezra 3:1', 'Ezra 3'],
+    ['Songs 2', 'Song of Solomon 2:1', 'Song of Solomon 2'],
+    ['phili 4', 'Philippians 4:1', 'Philippians 4'],
+    ['Lamentations', 'Lamentations 1:1', 'Lamentations 1']
+  ] as const) {
+    await box.fill(typed)
+    await page.getByRole('button', { name: 'Load' }).click()
+    await expect.poll(opened, `"${typed}" did not open ${first}`).toBe(first)
+    await expect(box, 'the box does not write the book out').toHaveValue(shown)
+  }
+  // Still refused: a word that starts no book.
+  await box.fill('hello 3')
+  await page.getByRole('button', { name: 'Load' }).click()
+  await expect(page.getByText('is not a valid reference')).toBeVisible()
+})

@@ -514,10 +514,12 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['midi', 'note'], lo: 0, hi: 127 },
   { path: ['midi', 'velocity'], lo: 0, hi: 127 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
-  { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 },
+  { path: ['ui', 'thumbWidth'], lo: 120, hi: 1200 },
   // The reflow editor's sliders' own ends.
   { path: ['ui', 'reflowTextSize'], lo: REFLOW_SIZES.textSize.min, hi: REFLOW_SIZES.textSize.max },
-  { path: ['ui', 'reflowThumbWidth'], lo: REFLOW_SIZES.thumbWidth.min, hi: REFLOW_SIZES.thumbWidth.max }
+  { path: ['ui', 'reflowThumbWidth'], lo: REFLOW_SIZES.thumbWidth.min, hi: REFLOW_SIZES.thumbWidth.max },
+  { path: ['display', 'mediaSound', 'volume'], lo: 0, hi: 1 },
+  { path: ['display', 'stageMessage', 'auto', 'seconds'], lo: 5, hi: 3600 }
 ]
 
 /** String fields that may only hold one of a fixed set. */

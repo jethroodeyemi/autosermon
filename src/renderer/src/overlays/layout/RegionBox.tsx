@@ -12,13 +12,41 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LayoutRegion, Rect } from '@shared/types'
 import { cx } from '@/components/ui'
 import { fitFontSize } from '@/lib/fit'
+import { snapAxis, type SnapBox, type SnapGuide } from '@shared/snap'
 import s from './layout.module.css'
 
-/** Which centre lines the current gesture is snapped to. */
+/** Which centre lines the current gesture is snapped to, and the other boxes' lines it meets. */
 export interface SnapState {
   v: boolean
   h: boolean
+  /** Lines of the other boxes this one sits on, in percent of the stage. */
+  lines?: SnapGuide[]
 }
+
+export const NO_SNAP: SnapState = { v: false, h: false, lines: [] }
+
+/** The other boxes' lines a dragged box sits on, over the stage they are percentages of. */
+export const SnapLines: React.FC<{ lines?: SnapGuide[] }> = ({ lines }) => (
+  <>
+    {lines?.map((g) =>
+      g.axis === 'x' ? (
+        <span
+          key={`x${g.at}`}
+          className={s.lineV}
+          data-snap-line="v"
+          style={{ left: `${g.at}%`, top: `${g.from}%`, height: `${g.to - g.from}%` }}
+        />
+      ) : (
+        <span
+          key={`y${g.at}`}
+          className={s.lineH}
+          data-snap-line="h"
+          style={{ top: `${g.at}%`, left: `${g.from}%`, width: `${g.to - g.from}%` }}
+        />
+      )
+    )}
+  </>
+)
 
 type HandleId = 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se'
 
@@ -40,8 +68,15 @@ const MIN_H = 4
 const SNAP = 1.4
 /** How far the pointer has to travel before a press becomes a drag, so a click that wobbles moves nothing. */
 const DRAG_SLOP = 3
+/** Screen pixels within which an edge or centre meets another box's. */
+const SNAP_PX = 6
+const STAGE = { w: 100, h: 100 }
+/** The page's own lines are the centre guides and the edges the box is held inside: not drawn again. */
+const objectLines = (lines: SnapGuide[]): SnapGuide[] => lines.filter((g) => g.at !== 0 && g.at !== 50 && g.at !== 100)
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+const NONE: Rect[] = []
 
 /**
  * Sizes the sample text until it fits its region — by font size, exactly as
@@ -148,6 +183,8 @@ export interface RegionBoxProps {
   step?: number
   /** Keep the region's real (pixel) width:height ratio while a handle resizes it. */
   locked?: boolean
+  /** The other boxes on the stage, in percent: edges and centres line up with theirs. */
+  others?: Rect[]
   children: React.ReactNode
 }
 
@@ -164,6 +201,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
   onContextMenu,
   step = 1,
   locked = false,
+  others = NONE,
   children
 }) => {
   const gesture = useRef<{
@@ -178,8 +216,8 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
   const [busy, setBusy] = useState(false)
 
   // Keep the live callbacks in a ref so the window listeners stay stable.
-  const latest = useRef({ onChange, onSnap, stage, step, locked })
-  latest.current = { onChange, onSnap, stage, step, locked }
+  const latest = useRef({ onChange, onSnap, stage, step, locked, others })
+  latest.current = { onChange, onSnap, stage, step, locked, others }
 
   useEffect(() => {
     if (!busy) return
@@ -196,23 +234,51 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       }
       const dx = ((e.clientX - g.x) / box.width) * 100
       const dy = ((e.clientY - g.y) / box.height) * 100
-      const snap: SnapState = { v: false, h: false }
+      const snap: SnapState = { v: false, h: false, lines: [] }
+      // Alt moves freely, as in the slide editor: no grid, no centre lines, no other boxes.
+      const free = e.altKey
       const grid = (n: number): number => {
         const unit = latest.current.step
-        return unit > 0 ? Math.round(n / unit) * unit : n
+        return unit > 0 && !free ? Math.round(n / unit) * unit : n
+      }
+      const near = free ? NONE : latest.current.others
+      // Six screen pixels, in percent of each side: a 16:9 stage is shorter than it is wide.
+      const pull = { x: (SNAP_PX / box.width) * 100, y: (SNAP_PX / box.height) * 100 }
+      /** A dragged edge onto the nearest line of another box, when one is that close. */
+      const edgeTo = (v: number, axis: 'x' | 'y', at: SnapBox): number => {
+        if (near.length === 0) return v
+        const probe: SnapBox = axis === 'x' ? { x: v, y: at.y, w: 0, h: at.h } : { x: at.x, y: v, w: at.w, h: 0 }
+        const only = { left: axis === 'x', right: false, top: axis === 'y', bottom: false, centre: false }
+        const hit = snapAxis(probe, axis, STAGE, near, pull[axis], only)
+        snap.lines!.push(...objectLines(hit.guides))
+        return v + hit.delta
       }
 
       let next: Rect
       if (!g.handle) {
         let x = grid(g.rect.x + dx)
         let y = grid(g.rect.y + dy)
-        if (Math.abs(x + g.rect.w / 2 - 50) <= SNAP) {
+        if (!free && Math.abs(x + g.rect.w / 2 - 50) <= SNAP) {
           x = 50 - g.rect.w / 2
           snap.v = true
         }
-        if (Math.abs(y + g.rect.h / 2 - 50) <= SNAP) {
+        if (!free && Math.abs(y + g.rect.h / 2 - 50) <= SNAP) {
           y = 50 - g.rect.h / 2
           snap.h = true
+        }
+        // The other boxes' edges and centres, on an axis the centre line has not taken.
+        if (near.length > 0) {
+          const placed: SnapBox = { x, y, w: g.rect.w, h: g.rect.h }
+          if (!snap.v) {
+            const hit = snapAxis(placed, 'x', STAGE, near, pull.x)
+            x += hit.delta
+            snap.lines!.push(...objectLines(hit.guides))
+          }
+          if (!snap.h) {
+            const hit = snapAxis({ ...placed, x }, 'y', STAGE, near, pull.y)
+            y += hit.delta
+            snap.lines!.push(...objectLines(hit.guides))
+          }
         }
         next = {
           ...g.rect,
@@ -229,21 +295,21 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
 
         if (hx === -1) {
           const right = x + w
-          x = clamp(grid(x + dx), 0, right - MIN_W)
+          x = clamp(edgeTo(grid(x + dx), 'x', g.rect), 0, right - MIN_W)
           w = right - x
         } else if (hx === 1) {
-          w = clamp(grid(w + dx), MIN_W, 100 - x)
+          w = clamp(edgeTo(x + grid(w + dx), 'x', g.rect) - x, MIN_W, 100 - x)
         }
         if (hy === -1) {
           const bottom = y + h
-          y = clamp(grid(y + dy), 0, bottom - MIN_H)
+          y = clamp(edgeTo(grid(y + dy), 'y', g.rect), 0, bottom - MIN_H)
           h = bottom - y
         } else if (hy === 1) {
-          h = clamp(grid(h + dy), MIN_H, 100 - y)
+          h = clamp(edgeTo(y + grid(h + dy), 'y', g.rect) - y, MIN_H, 100 - y)
         }
 
         // Grab the centre lines by nudging only the edge being dragged.
-        if (hx !== 0 && Math.abs(x + w / 2 - 50) <= SNAP) {
+        if (!free && hx !== 0 && Math.abs(x + w / 2 - 50) <= SNAP) {
           if (hx === 1 && 2 * (50 - x) >= MIN_W) {
             w = 2 * (50 - x)
             snap.v = true
@@ -257,7 +323,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
             }
           }
         }
-        if (hy !== 0 && Math.abs(y + h / 2 - 50) <= SNAP) {
+        if (!free && hy !== 0 && Math.abs(y + h / 2 - 50) <= SNAP) {
           if (hy === 1 && 2 * (50 - y) >= MIN_H) {
             h = 2 * (50 - y)
             snap.h = true
@@ -311,7 +377,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
     const end = (): void => {
       gesture.current = null
       setBusy(false)
-      latest.current.onSnap({ v: false, h: false })
+      latest.current.onSnap(NO_SNAP)
       document.body.style.userSelect = ''
     }
 

@@ -118,7 +118,7 @@ describe('a launch', () => {
     await store.flush()
     const onDisk = JSON.parse(readFileSync(paths.settingsFile, 'utf8'))
     expect(onDisk.ui.thumbWidth).toBe(store.get().ui.thumbWidth)
-    expect(onDisk.ui.thumbWidth).toBeLessThanOrEqual(640)
+    expect(onDisk.ui.thumbWidth).toBeLessThanOrEqual(1200)
     expect(onDisk.bible).toBeTruthy()
     off()
   })

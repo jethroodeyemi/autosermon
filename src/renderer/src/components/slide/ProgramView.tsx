@@ -26,7 +26,7 @@ import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
 import { messageParts } from '@shared/messages'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle } from './SlideView'
-import { MediaFrame, SilentMedia, whenSeen } from './MediaFrame'
+import { MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
 import { LiveInput, VideoInputs } from './LiveInput'
 import { OverlayStack } from './OverlayStack'
 import type { MediaUp } from './handover'
@@ -706,6 +706,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       <SilentMedia.Provider value={silentOn('media')}>{mediaLayer()}</SilentMedia.Provider>
 
       <SilentMedia.Provider value={silentOn('slides')}>
+      {/* The media controls' sound for the slide's own video, while no clip is on the media layer. */}
+      <SlideSound.Provider value={state.slideSound ?? null}>
         {backdrop()}
 
         <Lane
@@ -718,6 +720,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         >
           {body()}
         </Lane>
+      </SlideSound.Provider>
       </SilentMedia.Provider>
 
       {/*

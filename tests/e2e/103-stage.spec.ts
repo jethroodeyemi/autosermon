@@ -232,6 +232,30 @@ test('the Stage tab shows the stage message on the stage screen and nowhere else
   await expect(field).toHaveValue(`${P} Two minutes`)
 })
 
+/*
+ * What is typed in the box was empty after every restart (user, Nov 2026): it
+ * is kept in Settings, and the automatic "Time up" is set beside it.
+ */
+test('the stage message box keeps its words for the next launch, and sets the automatic message', async () => {
+  await goTo(h.page, 'service')
+  await h.page.locator('[data-rail-pane] [role="tab"]', { hasText: 'Stage' }).click()
+  const box = h.page.locator('[data-stage-message-box]')
+  await box.getByLabel('Stage message').fill(`${P} Kept for Sunday`)
+  await expect
+    .poll(async () => (await invoke<{ display: { stageMessage: { text: string } } }>(h.page, 'settings:get')).display.stageMessage.text)
+    .toBe(`${P} Kept for Sunday`)
+
+  const auto = box.locator('[data-stage-message-auto]')
+  await auto.getByLabel('Show automatically').check()
+  await auto.getByLabel('Words shown automatically').fill(`${P} Time up`)
+  await auto.getByLabel('Minutes before the timer ends').fill('1.5')
+  await auto.getByLabel('Minutes before the timer ends').blur()
+  await expect
+    .poll(async () => (await invoke<{ display: { stageMessage: { auto: unknown } } }>(h.page, 'settings:get')).display.stageMessage.auto)
+    .toEqual({ show: true, text: `${P} Time up`, seconds: 90, hide: true })
+  await auto.getByLabel('Show automatically').uncheck()
+})
+
 test('the stage screen shows the slide now and the one coming', async () => {
   const stage = await awaitWindow(STAGE.id)
   const audience = await awaitWindow(AUDIENCE.id)

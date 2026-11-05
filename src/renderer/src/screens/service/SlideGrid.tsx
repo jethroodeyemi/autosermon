@@ -10,12 +10,13 @@
  * The deck of one item wraps it in its scroller here; a playlist's deck
  * (PlaylistDeck) puts one under each item's bar.
  */
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
 import { CARD_FRAME, deckSized } from './deckSize'
+import { DECK_PAD, fittedCardWidth, keepDeckWidth, lastDeckWidth } from './deckSections'
 import { SlideActionBadges } from './slideActions'
 import { MEDIA_DRAG, mediaDragIds } from '@/components/media/shared'
 import { useFollowLive, useOperatorScroll } from './deckScroll'
@@ -419,6 +420,44 @@ export const SlideBody = React.memo(SlideBodyView)
 
 /* -------------------------------------------------------------- deck */
 
+/**
+ * The width the deck's cards wrap in (its scroller less its padding), followed
+ * as it changes: null until it has been looked at, 0 when it cannot be (hidden
+ * with its page). Starts from the last one measured, so a deck opened again
+ * at the same size draws its cards once.
+ */
+const useDeckWidth = (ref: React.RefObject<HTMLDivElement>): number | null => {
+  const [width, setWidth] = useState<number | null>(() => lastDeckWidth() || null)
+  // The scroller is a new element when the grid goes between empty and full: the one there now is watched.
+  const watched = useRef<{ el: HTMLElement; ro: ResizeObserver } | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (watched.current?.el === el) return
+    watched.current?.ro.disconnect()
+    watched.current = null
+    if (!el || typeof ResizeObserver === 'undefined') {
+      setWidth((was) => was ?? 0)
+      return
+    }
+    const read = (): void => {
+      // Hidden with its page it measures nothing: the cards keep the size they had, or the slider's.
+      if (el.clientHeight === 0) {
+        setWidth((was) => was ?? 0)
+        return
+      }
+      const next = el.clientWidth - 2 * DECK_PAD
+      keepDeckWidth(next)
+      setWidth((was) => (was !== null && Math.abs(was - next) < 0.5 ? was : next))
+    }
+    read()
+    const ro = new ResizeObserver(read)
+    ro.observe(el)
+    watched.current = { el, ro }
+  })
+  useLayoutEffect(() => () => watched.current?.ro.disconnect(), [])
+  return width
+}
+
 const SlideGridView: React.FC<SlideGridProps> = ({
   item,
   entries,
@@ -461,6 +500,16 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   // The live slide kept in view as it moves on, unless the operator is scrolling the deck themselves.
   const ownRef = useRef<HTMLDivElement>(null)
   const scroller = deckRef ?? ownRef
+  // The cards share the row between them rather than leave its end empty (deckSections fittedCardWidth).
+  const deckWidth = useDeckWidth(scroller)
+  const asked = thumbWidth
+  thumbWidth = view === 'grid' && deckWidth ? fittedCardWidth(deckWidth, asked) : asked
+  /*
+   * Cards wait for the width, measured before the first paint: drawn at the
+   * slider's size and again at the row's, a three-hundred-slide sermon drew
+   * every thumbnail twice each time it was opened.
+   */
+  const widthKnown = view !== 'grid' || deckWidth !== null
   const operator = useOperatorScroll(scroller)
   useFollowLive(scroller, liveIndex === null ? null : `[data-slide-index="${liveIndex}"]`, operator)
 
@@ -574,7 +623,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
 
   /* ------------------------------------------------------------- grid */
 
-  return wrap(body, true)
+  return wrap(widthKnown ? body : null, true)
 }
 
 /** Memoised: a timer tick or a push to the program leaves the deck as it was. */

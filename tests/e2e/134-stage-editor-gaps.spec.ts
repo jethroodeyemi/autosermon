@@ -278,7 +278,10 @@ test('two objects picked with Ctrl drag together, by the same amount', async () 
   await region('Alpha').click()
   await region('Beta').click({ modifiers: ['ControlOrMeta'] })
   await expect(editor().locator('[data-stage-rect]')).toContainText('2 selected')
+  // Alt: freely, so the other boxes' edges do not pull them and the distance is the pointer's.
+  await h.page.keyboard.down('Alt')
   await drag(region('Alpha'), 96, 48)
+  await h.page.keyboard.up('Alt')
   await save()
   const [a, b] = [await savedObject('a'), await savedObject('b')]
   expect(a!.rect.x - 100).toBeGreaterThanOrEqual(93)
@@ -336,7 +339,10 @@ test('Lock ratio holds width to height while a handle is dragged', async () => {
   // Unlocked, a handle changes one side alone again.
   await inspector().getByLabel('Lock ratio', { exact: true }).uncheck()
   const before = await box()
+  // Alt: the edge goes where it is dragged, not onto another box's edge on the way.
+  await h.page.keyboard.down('Alt')
   await drag(editor().getByRole('button', { name: 'Resize right', exact: true }), 60, 0)
+  await h.page.keyboard.up('Alt')
   const after = await box()
   expect(after.h).toBe(before.h)
   expect(after.w).toBeGreaterThan(before.w + 50)
@@ -351,6 +357,35 @@ test('a box dragged near the middle shows the centre guide and lands on it', asy
   })
   await expect(canvas().locator('[data-snap-guide]')).toHaveCount(0)
   expect((await box()).x).toBe(810)
+})
+
+// Boxes were lined up with the middle of the screen and nothing else (user, Nov 2026).
+test('a box lines up with another box’s edge, with a line where they meet', async () => {
+  await reset()
+  await row('a').click()
+  // Alpha's right edge to 3 short of the clock's (500), below it.
+  await drag(region('Alpha'), 97, 0, async () => {
+    await expect(canvas().locator('[data-snap-line="v"]')).toHaveCount(1)
+  })
+  await expect(canvas().locator('[data-snap-line]')).toHaveCount(0)
+  expect((await box()).x).toBe(200)
+})
+
+test('a box swept over on the bare canvas picks the objects it touches', async () => {
+  await reset()
+  const at = async (x: number, y: number) => {
+    const b = (await canvas().boundingBox())!
+    return { x: b.x + (x / 1920) * b.width, y: b.y + (y / 1080) * b.height }
+  }
+  // From bare canvas left of Alpha, over its lower part and the top of the clock.
+  const from = await at(50, 200)
+  const to = await at(450, 450)
+  await h.page.mouse.move(from.x, from.y)
+  await h.page.mouse.down()
+  await h.page.mouse.move(to.x, to.y, { steps: 8 })
+  await expect(canvas().locator('[data-stage-sweep]')).toHaveCount(1)
+  await h.page.mouse.up()
+  await expect(editor().locator('[data-stage-rect]')).toContainText('2 selected')
 })
 
 /* ------------------------------------------------------------- shape tab */

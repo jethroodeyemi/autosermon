@@ -158,6 +158,9 @@ export const posterPage = (src: string): string =>
 export const picturePage = (src: string): string =>
   '<!doctype html><meta charset="utf-8">' +
   PAGE_STYLE +
+  // A see-through picture on a checkerboard, as editors show one: on black, a dark logo was a black tile.
+  '<style>#m{background-color:#4a4a4a;background-image:linear-gradient(45deg,#363636 25%,transparent 25%,transparent 75%,#363636 75%),' +
+  'linear-gradient(45deg,#363636 25%,transparent 25%,transparent 75%,#363636 75%);background-size:16px 16px;background-position:0 0,8px 8px}</style>' +
   '<img id="m" alt=""><script>(function(){' +
   'var p=document.getElementById("m"),told=false;' +
   `function tell(s){if(told)return;told=true;document.title=${scriptString(GRAB_TITLE)}+s}` +

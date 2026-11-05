@@ -37,7 +37,9 @@ const seen = vi.hoisted(() => ({
   drawing: 0,
   mostDrawing: 0,
   /** What the file dialog hands back; nothing is a cancel. */
-  picked: [] as string[]
+  picked: [] as string[],
+  /** The hidden window hands back black frames, as one that never drew. */
+  black: false
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -66,6 +68,8 @@ vi.mock('electron', async () => {
     const image: Record<string, unknown> = {
       isEmpty: () => false,
       getSize: () => ({ width, height }),
+      // Grey, or black all over while the window is made to hand back frames it never drew.
+      toBitmap: () => Buffer.alloc(width * height * 4, seen.black ? 0 : 200),
       crop: (r: { width: number; height: number }) => frame(label, r.width, r.height),
       resize: () => image,
       toJPEG: () => Buffer.from(`${label} ${width}x${height}`),
@@ -143,7 +147,13 @@ vi.mock('electron', async () => {
     nativeImage: {
       createFromBuffer: () => {
         seen.decodes += 1
-        return { isEmpty: () => false, resize: () => ({ toJPEG: () => Buffer.from('decoded') }), toJPEG: () => Buffer.from('decoded') }
+        return {
+          isEmpty: () => false,
+          getSize: () => ({ width: 1, height: 1 }),
+          toBitmap: () => Buffer.from([200, 200, 200, 255]),
+          resize: () => ({ toJPEG: () => Buffer.from('decoded') }),
+          toJPEG: () => Buffer.from('decoded')
+        }
       }
     },
     shell: { showItemInFolder: () => undefined }
@@ -214,6 +224,7 @@ beforeEach(() => {
   seen.drawing = 0
   seen.mostDrawing = 0
   seen.picked = []
+  seen.black = false
   toasts = []
 })
 
@@ -235,6 +246,31 @@ describe('pictures come in without being decoded on the main process', () => {
     // Drawn in a window the picture's shape (320 by 240), less the bars the page said it left.
     expect(thumbOf(large)).toBe(`${large.file} 320x220`)
     expect(seen.decodes, 'only the small picture was decoded here').toBe(1)
+  })
+
+  /*
+   * The hidden window on some computers hands back a black frame it never
+   * drew, and that frame was kept as the tile's picture for good (user, Nov
+   * 2026: black tiles that a restart did not always fix).
+   */
+  it('decodes a picture here when the window hands back a black frame, rather than keep it', async () => {
+    await register()
+    seen.black = true
+    const [large] = await store().importPaths([source('Photo.png', png(4000, 3000, 'photo'))])
+    const [made] = await call<MediaPreview[]>('media:previews', [large.id])
+    expect(made.thumb).toBe(`asset://media/thumbs/${large.id}.jpg`)
+    expect(thumbOf(large), 'the black frame was kept').toBe('decoded')
+  })
+
+  it('leaves a see-through PNG to the preview window, which draws it on a checkerboard', async () => {
+    await register()
+    const logo = png(400, 300, 'logo')
+    logo[25] = 6 // colour type 6: RGB with alpha
+    const [small] = await store().importPaths([source('Logo.png', logo)])
+    expect(small.thumb, 'decoded at import, where its transparent part turns black').toBeUndefined()
+    expect(seen.decodes).toBe(0)
+    await call<MediaPreview[]>('media:previews', [small.id])
+    expect(thumbOf(small)).toMatch(new RegExp(`^${small.file} `))
   })
 
   it('gives pictures imported at once each its own thumbnail, drawn one at a time', async () => {

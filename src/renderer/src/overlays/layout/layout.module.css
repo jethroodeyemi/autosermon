@@ -100,6 +100,28 @@
   right: 0;
   height: 1px;
 }
+/* Where a dragged box meets another box's edge or centre. */
+.lineV,
+.lineH {
+  position: absolute;
+  background: var(--warning);
+  pointer-events: none;
+  z-index: 3;
+}
+.lineV {
+  width: 1px;
+}
+.lineH {
+  height: 1px;
+}
+/* The box swept over objects to pick them. */
+.sweep {
+  position: absolute;
+  border: 1px solid var(--info);
+  background: rgba(139, 156, 245, 0.12);
+  pointer-events: none;
+  z-index: 4;
+}
 
 .caption {
   margin: 0;

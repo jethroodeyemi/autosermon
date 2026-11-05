@@ -10,7 +10,7 @@
  * It never puts a `<video>` on the page: a video shows its poster, made once
  * in the main process (media-previews.ts), and an icon until then.
  */
-import React, { useSyncExternalStore } from 'react'
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Id, MediaAsset } from '@shared/types'
 import { assetBackground } from '@shared/media'
 import { MEDIA_FIT_LABELS } from '@shared/media-fit'
@@ -121,10 +121,15 @@ const LoopIcon: React.FC<IconProps> = (p) => (
  * the screens show — the lighter copy of a huge one, else the original — and
  * a video never gets a decoder.
  */
-const NoPicture: React.FC<{ asset: MediaAsset; loading: 'lazy' | 'eager' }> = ({ asset, loading }) => {
+const NoPicture: React.FC<{ asset: MediaAsset; loading: 'lazy' | 'eager'; given?: boolean }> = ({
+  asset,
+  loading,
+  given = false
+}) => {
   const settled = useSyncExternalStore(subscribePreviews, () => previewSettled(asset.id))
   const resolveAsset = useAssetResolver()
-  if (asset.kind === 'image' && settled) {
+  // Settled with no thumbnail, or its thumbnail would not load: the file itself.
+  if (asset.kind === 'image' && (settled || given)) {
     return <img src={resolveAsset(asset.id) ?? assetUrl(asset)} alt="" draggable={false} loading={loading} decoding="async" />
   }
   return <span className={s.dockNoPicture}>{asset.kind === 'video' ? <FilmIcon size={16} /> : <PictureIcon size={16} />}</span>
@@ -137,12 +142,40 @@ const NoPicture: React.FC<{ asset: MediaAsset; loading: 'lazy' | 'eager' }> = ({
  */
 const TilePicture: React.FC<{ asset: MediaAsset; eager: boolean }> = ({ asset, eager }) => {
   const loading = eager ? 'eager' : 'lazy'
-  return asset.thumb ? (
-    <img src={asset.thumb} alt="" draggable={false} loading={loading} decoding="async" />
-  ) : (
-    <NoPicture asset={asset} loading={loading} />
+  /*
+   * A thumbnail that will not load is asked for again a few times, a little
+   * later each time, then left for the file itself. Its address never
+   * changes, so a tile that once got nothing stayed black until a restart.
+   */
+  const [retry, setRetry] = useState({ thumb: asset.thumb, failures: 0, attempt: 0 })
+  const r = retry.thumb === asset.thumb ? retry : { thumb: asset.thumb, failures: 0, attempt: 0 }
+  const waiting = r.failures > r.attempt && r.failures <= THUMB_RETRIES
+  useEffect(() => {
+    if (!waiting) return undefined
+    const t = setTimeout(() => setRetry({ ...r, attempt: r.failures }), 400 * r.failures)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, r.thumb, r.failures])
+  if (!asset.thumb || r.failures > THUMB_RETRIES) {
+    return <NoPicture asset={asset} loading={loading} given={r.failures > THUMB_RETRIES} />
+  }
+  const src = r.attempt > 0 ? `${asset.thumb}?try=${r.attempt}` : asset.thumb
+  return (
+    <img
+      key={src}
+      src={src}
+      alt=""
+      draggable={false}
+      loading={loading}
+      decoding="async"
+      // Only a file can be there next time; a picture held inline cannot.
+      onError={() => setRetry({ ...r, failures: asset.thumb?.startsWith('asset:') ? r.failures + 1 : THUMB_RETRIES + 1 })}
+    />
   )
 }
+
+/** Times a thumbnail that will not load is asked for again before the tile shows the file instead. */
+const THUMB_RETRIES = 3
 
 /* --------------------------------------------------------------- tile */
 

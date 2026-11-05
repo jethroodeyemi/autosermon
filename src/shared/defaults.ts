@@ -1118,7 +1118,10 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     outputs: [],
     // The first look is made from the screens as they are, the first time the program runs.
     looks: [],
-    liveLookId: null
+    liveLookId: null,
+    // Silent until the operator turns a clip's sound on; then every clip after it has sound too.
+    mediaSound: { muted: true, volume: 1 },
+    stageMessage: { text: '', auto: { show: false, text: 'Time up', seconds: 90, hide: true } }
   },
   inputs: { video: [], audio: [] },
   songs: {
@@ -1199,7 +1202,9 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     tourDone: false,
     defaultThemeId: null,
     reflowTextSize: REFLOW_SIZES.textSize.default,
-    reflowThumbWidth: REFLOW_SIZES.thumbWidth.default
+    reflowThumbWidth: REFLOW_SIZES.thumbWidth.default,
+    programWatching: 'all',
+    lastOpen: { playlistId: null, itemId: null, entry: null, screen: 'verses' }
   },
   ...over
 })

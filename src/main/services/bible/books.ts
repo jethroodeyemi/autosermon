@@ -234,6 +234,18 @@ export const findBook = (name: string): BibleBook | undefined => {
   return index === undefined ? undefined : canon.books[index - 1]
 }
 
+/**
+ * The first book, in canonical order, whose name starts with what was typed:
+ * "ez" is Ezra (before Ezekiel), "jo" Joshua, "1 jo" 1 John. For typed
+ * references only — a heard one never guesses at a book from its first letters.
+ */
+export const bookByPrefix = (typed: string): BibleBook | undefined => {
+  const key = normaliseBookKey(typed)
+  // Two letters at least: one letter is a guess, not an abbreviation.
+  if (key.replace(/^[1-3]/, '').length < 2) return undefined
+  return canon.books.find((b) => normaliseBookKey(b.name).startsWith(key))
+}
+
 /** Chapters in a book; 0 when the index is out of range. */
 export const chapterCount = (bookIndex: number): number => bookByIndex(bookIndex)?.chapters ?? 0
 

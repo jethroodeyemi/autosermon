@@ -416,6 +416,8 @@ test.describe('Moving a layer', () => {
     await panelTab(scope, 'Canvas').click()
     await rightPane(scope).getByLabel('Snap to grid').click({ force: true })
     await expect(scope.locator('[data-editor-grid]'), 'the grid stays drawn with snapping off').toHaveCount(0)
+    // A's middle would otherwise line up with B's, 3 units away.
+    await rightPane(scope).getByLabel('Snap to slide and objects').click({ force: true })
 
     await clickLayer(A)
     const k = await pixelsPerUnit()
@@ -453,6 +455,61 @@ test.describe('Moving a layer', () => {
 
     const box = await boxOf(scope)
     expect({ x: box.x + box.w / 2, y: box.y + box.h / 2 }, 'the box did not settle on the middle of the slide').toEqual({ x: 960, y: 540 })
+  })
+
+  /*
+   * Moving a layer gave no help lining it up with anything but the middle
+   * (user, Nov 2026): its edges and centre now meet the slide's and the other
+   * layers', with a guide drawn where they meet.
+   */
+  test('a layer lines up with another layer and shows the guide where they meet', async () => {
+    const scope = await openItemEditor()
+    await panelTab(scope, 'Canvas').click()
+    await rightPane(scope).getByLabel('Snap to grid').click({ force: true })
+    await clickLayer(A)
+    // A's left edge to 4 units right of B's (700); its middle stays 20 above B's.
+    await dragDoc(CENTRE[A], { x: CENTRE[A].x + 604, y: CENTRE[A].y }, true)
+    await expect(scope.locator('[data-editor-guide="v"][data-at="700"]'), 'no guide on the edge A met').toBeVisible()
+    await h.page.mouse.up()
+    await expect(scope.locator('[data-editor-guide]')).toHaveCount(0)
+    expect((await boxOf(scope)).x, 'A did not land on B\'s left edge').toBe(700)
+  })
+
+  test('a layer meets the edge of the slide', async () => {
+    const scope = await openItemEditor()
+    await panelTab(scope, 'Canvas').click()
+    await rightPane(scope).getByLabel('Snap to grid').click({ force: true })
+    await clickLayer(A)
+    // A's left edge to 4 units inside the slide's.
+    await dragDoc(CENTRE[A], { x: CENTRE[A].x - 96, y: CENTRE[A].y })
+    expect((await boxOf(scope)).x).toBe(0)
+  })
+
+  test('a layer dragged off the slide keeps part of itself on it', async () => {
+    const scope = await openItemEditor()
+    await clickLayer(A)
+    // 800 up would put A's bottom 100 above the slide.
+    await dragDoc(CENTRE[A], { x: CENTRE[A].x, y: CENTRE[A].y - 800 })
+    expect((await boxOf(scope)).y, 'A went off the top of the slide').toBe(40 - 200)
+  })
+
+  test('Alt held moves the layer freely: no grid and no guides', async () => {
+    const scope = await openItemEditor()
+    await clickLayer(A)
+    const k = await pixelsPerUnit()
+    const dx = Math.round(37 * k)
+    const dy = Math.round(23 * k)
+    const from = await onScreen(CENTRE[A].x, CENTRE[A].y)
+    await h.page.mouse.move(from.x, from.y)
+    await h.page.keyboard.down('Alt')
+    await h.page.mouse.down()
+    await h.page.mouse.move(from.x + dx, from.y + dy, { steps: 6 })
+    await expect(scope.locator('[data-editor-guide]'), 'a guide while Alt is held').toHaveCount(0)
+    await h.page.mouse.up()
+    await h.page.keyboard.up('Alt')
+    const box = await boxOf(scope)
+    expect(Math.abs(box.x - (100 + dx / k)), `x ${box.x}`).toBeLessThanOrEqual(1.5)
+    expect(Math.abs(box.y - (500 + dy / k)), `y ${box.y}`).toBeLessThanOrEqual(1.5)
   })
 
   test('a layer that is locked does not move, and the press does not pick it', async () => {
@@ -538,6 +595,20 @@ test.describe('The box that sweeps up layers', () => {
     expect((await pickedRows(scope)).sort(), 'the box picks what it touches and drops the earlier pick').toEqual([A, B])
     await expect(scope.getByText('2 layers selected')).toBeVisible()
     expect(await unsaved(scope).count()).toBe(0)
+  })
+
+  /*
+   * The words' box covers most of a slide, so a box that has to start on bare
+   * slide had nowhere to start (user, Nov 2026: "I cannot drag over multiple
+   * objects"). It starts beside the slide as well.
+   */
+  test('a box started beside the slide picks the layers it touches', async () => {
+    const scope = await openItemEditor()
+    await clickLayer(WORDS)
+    await dragDoc({ x: -40, y: 450 }, { x: 1150, y: 750 }, true)
+    await expect(scope.locator('[data-editor-marquee]'), 'no box while dragging from beside the slide').toBeVisible()
+    await h.page.mouse.up()
+    expect((await pickedRows(scope)).sort()).toEqual([A, B])
   })
 
   test('a box that touches nothing picks nothing', async () => {

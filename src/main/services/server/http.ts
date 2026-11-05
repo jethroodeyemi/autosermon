@@ -1129,7 +1129,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       const bible = ctx.services.bible
       if (!bible) return fail(res, 503, 'bible service not ready')
       const translation = str(payload.translation) ?? ctx.settings().bible.defaultTranslation
-      const parsed = bible.parse(ref)
+      const parsed = bible.parseTyped(ref)
       if (parsed.length === 0) return fail(res, 400, `could not read "${ref}" as a scripture reference`)
       const verses = bible.verses(translation, parsed[0])
       if (verses.length === 0) return fail(res, 404, `no verses for ${ref} in ${translation}`)
@@ -1453,7 +1453,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       const bible = ctx.services.bible
       if (!bible) return fail(res, 503, 'bible service not ready')
       const translation = query(req, 'translation') ?? ctx.settings().bible.defaultTranslation
-      const parsed = bible.parse(ref)
+      const parsed = bible.parseTyped(ref)
       if (parsed.length === 0) return fail(res, 400, `could not read "${ref}" as a scripture reference`)
       let verses = bible.verses(translation, parsed[0])
       let limited = false

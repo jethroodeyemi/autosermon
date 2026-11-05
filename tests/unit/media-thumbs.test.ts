@@ -32,8 +32,11 @@ vi.mock('electron', () => ({
   },
   dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
   nativeImage: {
-    createFromBuffer: () => ({
+    // A thumbnail file holding the word "black" decodes black all over.
+    createFromBuffer: (bytes: Buffer) => ({
       isEmpty: () => false,
+      getSize: () => ({ width: 1, height: 1 }),
+      toBitmap: () => Buffer.from(String(bytes) === 'black' ? [0, 0, 0, 255] : [200, 200, 200, 255]),
       resize: () => ({ toJPEG: () => Buffer.from('thumb') }),
       toJPEG: () => Buffer.from('thumb')
     })
@@ -65,6 +68,8 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64'
 )
+// Opaque (RGB, colour type 2): a see-through PNG is left to the preview window, which a unit test has none of.
+PNG[25] = 2
 const bytesFor = (tag: string): Buffer => Buffer.concat([PNG, Buffer.from(tag)])
 
 const asset = (id: string, extra: Partial<MediaAsset> = {}): MediaAsset => ({
@@ -201,6 +206,30 @@ describe('thumbnails as files', () => {
     expect(existsSync(thumbs('kept.jpg'))).toBe(true)
     expect(existsSync(thumbs('made-internal.jpg'))).toBe(false)
     expect(existsSync(thumbs('gone.jpg'))).toBe(false)
+  })
+
+  // Earlier versions kept a frame the hidden window had not drawn: those tiles were black on every launch.
+  it('makes a picture’s thumbnail again after load when the one on disk is black or will not load', async () => {
+    writeIndex([
+      asset('fine', { thumb: address('fine') }),
+      asset('black', { thumb: address('black') }),
+      asset('poster', { kind: 'video', file: 'poster.mp4', mime: 'video/mp4', thumb: address('poster') })
+    ])
+    mkdirSync(thumbs(), { recursive: true })
+    writeFileSync(thumbs('fine.jpg'), 'fine')
+    writeFileSync(thumbs('black.jpg'), 'black')
+    // A clip may open on black: a video's poster is left as it is.
+    writeFileSync(thumbs('poster.jpg'), 'black')
+    await register()
+    await settled()
+    // Made again in the background: waited for as a tile asking for it would.
+    await call('media:previews', ['black'])
+
+    expect(store().get('fine')?.thumb).toBe(address('fine'))
+    expect(store().get('poster')?.thumb).toBe(address('poster'))
+    // Decoded again here (the window is not available in a unit test): a real picture, not black.
+    expect(store().get('black')?.thumb).toBe(address('black'))
+    expect(readFileSync(thumbs('black.jpg'), 'utf8')).toBe('thumb')
   })
 
   it('deletes a file’s thumbnail with the file', async () => {

@@ -21,6 +21,7 @@ import type {
   ProgramState,
   Prop,
   Settings,
+  Slide,
   Transition,
   Verse,
   Id,
@@ -29,7 +30,7 @@ import type {
 import { MAX_LOOKS, applyLook, coerceLook, coerceLooks, freeLookName, lookFromOutputs, withScreen, withoutScreen } from '../../shared/looks'
 import { passageOf } from '../../shared/passage'
 import { nextScriptureOf, nextSlideOf } from '../../shared/stage'
-import { missingFor } from '../../shared/monitors'
+import { NOT_CONNECTED, missingFor, monitorsFor } from '../../shared/monitors'
 import {
   coerceProgramMessage,
   expiredMessages,
@@ -203,9 +204,14 @@ const readOutput = (raw: unknown, index: number): Output => {
 
 /** A remembered monitor, when it can be read. */
 const readMonitor = (raw: unknown): Output['monitor'] => {
-  const m = raw as { label?: unknown; width?: unknown; height?: unknown } | null | undefined
+  const m = raw as { label?: unknown; width?: unknown; height?: unknown; x?: unknown; y?: unknown } | null | undefined
   if (!m || typeof m.label !== 'string' || typeof m.width !== 'number' || typeof m.height !== 'number') return null
-  return { label: m.label.slice(0, 200), width: Math.round(m.width), height: Math.round(m.height) }
+  const out: NonNullable<Output['monitor']> = { label: m.label.slice(0, 200), width: Math.round(m.width), height: Math.round(m.height) }
+  if (typeof m.x === 'number' && Number.isFinite(m.x) && typeof m.y === 'number' && Number.isFinite(m.y)) {
+    out.x = Math.round(m.x)
+    out.y = Math.round(m.y)
+  }
+  return out
 }
 
 /**
@@ -526,17 +532,39 @@ const ensureOutputs = (): Output[] => {
    * output that lost its monitor to another one being moved onto it.
    */
   const unplaced: Output[] = []
+  /*
+   * Which monitor each pinned output is on, all matched at once by the
+   * monitor it remembers as well as by id (shared/monitors.ts). Among the
+   * monitors that are someone's by id or have just arrived: one an output was
+   * taken off by choice ("Movable window") is not anyone else's to take.
+   */
+  const pinned = state.outputs.filter((o) => !o.windowed && o.displayId !== null)
+  const pinnedIds = new Set(pinned.map((o) => o.displayId))
+  const on = monitorsFor(
+    pinned,
+    all.filter((d) => arrived.has(d.id) || pinnedIds.has(d.id))
+  )
   for (const o of state.outputs) {
     if (o.windowed) continue
     if (o.displayId === null) {
       unplaced.push(o)
-    } else if (!connected.has(o.displayId)) {
-      missing.push(o)
-    } else if (claimed.has(o.displayId)) {
-      unplaced.push(o)
-    } else {
-      claimed.add(o.displayId)
+      continue
     }
+    const at = on.get(o.id) ?? null
+    if (at === null) {
+      // Its monitor is not here; its id may now name a stranger's, which it does not keep.
+      if (connected.has(o.displayId)) {
+        o.displayId = NOT_CONNECTED
+        changed = true
+      }
+      missing.push(o)
+      continue
+    }
+    if (at !== o.displayId) {
+      o.displayId = at
+      changed = true
+    }
+    claimed.add(at)
   }
 
   const operator = operatorDisplayId()
@@ -625,8 +653,9 @@ const ensureOutputs = (): Output[] => {
     if (o.windowed || o.displayId === null) continue
     const display = all.find((d) => d.id === o.displayId)
     if (!display) continue
-    const seen = { label: display.label, width: display.bounds.width, height: display.bounds.height }
-    if (o.monitor?.label !== seen.label || o.monitor?.width !== seen.width || o.monitor?.height !== seen.height) {
+    const seen = { label: display.label, width: display.bounds.width, height: display.bounds.height, x: display.bounds.x, y: display.bounds.y }
+    const m = o.monitor
+    if (m?.label !== seen.label || m?.width !== seen.width || m?.height !== seen.height || m?.x !== seen.x || m?.y !== seen.y) {
       o.monitor = seen
       changed = true
     }
@@ -1241,7 +1270,11 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
    * again — a hold renewed, a peer re-applying it — keeps its clock, so a
    * ticker on it does not start over.
    */
-  if (!state.content || contentKey(state.content) !== contentKey(content)) state.contentAt = Date.now()
+  if (!state.content || contentKey(state.content) !== contentKey(content)) {
+    state.contentAt = Date.now()
+    // The sound the controls gave the last slide's video is that slide's.
+    state.slideSound = null
+  }
   state.content = content
   /*
    * Its trip from the room, when the app put it up from something it heard.
@@ -1570,8 +1603,21 @@ const showMedia = (raw: unknown): void => {
   if (raw !== null && !media) {
     throw new Error('That is not something the media layer can show.')
   }
+  // A clip sent without a sound of its own (the dock, a slide's media action) has the one the controls were last set to.
+  if (media?.type === 'video' && media.muted === undefined) {
+    const kept = ctx?.settings().display.mediaSound
+    media.muted = kept?.muted ?? true
+    if (media.volume === undefined && typeof kept?.volume === 'number') media.volume = kept.volume
+  }
   state.media = media
   publish()
+}
+
+/** What the media controls set the sound to, kept for the next clip. */
+const keepMediaSound = (sound: { muted: boolean; volume: number }): void => {
+  const kept = ctx?.settings().display.mediaSound
+  if (!ctx || (kept?.muted === sound.muted && kept?.volume === sound.volume)) return
+  void ctx.patchSettings({ display: { mediaSound: sound } }).catch((err) => log.warn('program: the media sound was not kept', err))
 }
 
 /** The media commands still being carried out, one after another. */
@@ -1601,7 +1647,10 @@ const mediaTransport = async (raw: unknown): Promise<void> => {
       : undefined
   // As it is now: something else may have gone up while the file was read.
   const media = state.media
-  if (!media || media.type !== 'video') return
+  if (!media || media.type !== 'video') {
+    slideTransport(cmd)
+    return
+  }
   const now = Date.now()
   const length = media.assetId
     ? (ctx?.services.media?.get(media.assetId)?.duration ?? (media.assetId === asked?.assetId ? fileLength : undefined))
@@ -1663,15 +1712,47 @@ const mediaTransport = async (raw: unknown): Promise<void> => {
     case 'sound':
       if (typeof cmd.on !== 'boolean') return
       state.media = { ...media, muted: !cmd.on }
+      keepMediaSound({ muted: !cmd.on, volume: media.volume ?? 1 })
       break
     case 'volume': {
       const v = num(cmd.level)
       if (v === null) return
       state.media = { ...media, volume: Math.max(0, Math.min(1, v)) }
+      keepMediaSound({ muted: media.muted !== false, volume: state.media.volume ?? 1 })
       break
     }
     default:
       return
+  }
+  publish()
+}
+
+/** The first video on a slide: a video layer above all, else a video background. */
+export const slideVideoOf = (slide: Slide | undefined): { muted: boolean; volume?: number } | null => {
+  if (!slide) return null
+  const layer = slide.layers.find((l) => l.kind === 'video' && l.visible !== false)
+  if (layer && layer.kind === 'video') return { muted: layer.muted !== false }
+  if (slide.background?.type === 'video') return { muted: slide.background.muted !== false, volume: slide.background.volume }
+  return null
+}
+
+/**
+ * With no clip on the media layer, the controls' Sound and Volume are the
+ * slide's video's, on every screen, until the slide changes. The rest
+ * (play, seek) belong to the media layer's clock, which a slide's video has
+ * not got.
+ */
+const slideTransport = (cmd: { action?: unknown; on?: unknown; level?: unknown }): void => {
+  const content = state.content
+  const own = slideVideoOf(content?.type === 'slide' ? content.slide : undefined)
+  if (!own) return
+  const now = state.slideSound ?? { muted: own.muted, volume: own.volume ?? 1 }
+  if (cmd.action === 'sound' && typeof cmd.on === 'boolean') {
+    state.slideSound = { ...now, muted: !cmd.on }
+  } else if (cmd.action === 'volume' && typeof cmd.level === 'number' && Number.isFinite(cmd.level)) {
+    state.slideSound = { ...now, volume: Math.max(0, Math.min(1, cmd.level)) }
+  } else {
+    return
   }
   publish()
 }

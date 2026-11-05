@@ -66,13 +66,14 @@ import { StageView } from '@/components/slide/StageView'
 import { useAssetResolver } from '@/lib/assets'
 import { keyLabel } from '@/lib/chord'
 import { clipFrom, clipStageObjects, copyStageObjects } from '@/lib/editorClipboard'
-import { RegionBox, type SnapState } from './layout/RegionBox'
+import { NO_SNAP, RegionBox, SnapLines, type SnapState } from './layout/RegionBox'
 import { HexField } from './layout/HexField'
 import { toHex, withAlpha } from './layout/LayoutInspector'
 import { InspectorText } from './editor/InspectorText'
 import { discardAndLeave } from './editor/leave'
 import s from './layout/layout.module.css'
 import st from './layout/stage.module.css'
+import { intersects } from '@shared/snap'
 import ed from './editor/editor.module.css'
 
 /** Objects that are pictures, with no words to style. */
@@ -301,7 +302,9 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   /** The one the inspector shows: the last picked. */
   const primary = objects.find((o) => o.id === selection[selection.length - 1]) ?? null
 
-  const [snap, setSnap] = useState<SnapState>({ v: false, h: false })
+  const [snap, setSnap] = useState<SnapState>(NO_SNAP)
+  /** A box being swept over the canvas, in percent of it, to pick the objects it touches. */
+  const [sweep, setSweep] = useState<{ from: { x: number; y: number }; to: { x: number; y: number }; adding: boolean } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** What waits on "Discard changes?": leaving, or opening another layout. */
@@ -354,6 +357,57 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     return () => ro.disconnect()
   }, [draft === null])
   const scale = stageWidth > 0 ? stageWidth / CANVAS.width : 0.5
+
+  /** Where a pointer is on the canvas, in percent of it (outside 0..100 beyond its edges). */
+  const pctOf = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
+    const box = stageRef.current?.getBoundingClientRect()
+    if (!box || box.width === 0 || box.height === 0) return null
+    return { x: ((e.clientX - box.left) / box.width) * 100, y: ((e.clientY - box.top) / box.height) * 100 }
+  }
+
+  /** The boxes a drag of `id` lines up with: every shown object it does not carry along. */
+  const snapTargets = (id: string): Rect[] => {
+    const carried = selection.includes(id) ? selection : [id]
+    return objects.filter((o) => o.visible !== false && !carried.includes(o.id)).map((o) => toPercent(o.rect))
+  }
+
+  const sweepRef = useRef(sweep)
+  sweepRef.current = sweep
+  const objectsRef = useRef(objects)
+  objectsRef.current = objects
+  const sweeping = sweep !== null
+  useEffect(() => {
+    if (!sweeping) return undefined
+    const move = (e: PointerEvent): void => {
+      const at = pctOf(e)
+      if (at) setSweep((cur) => (cur ? { ...cur, to: at } : cur))
+    }
+    const up = (): void => {
+      const cur = sweepRef.current
+      setSweep(null)
+      if (!cur) return
+      const box = {
+        x: Math.min(cur.from.x, cur.to.x),
+        y: Math.min(cur.from.y, cur.to.y),
+        w: Math.abs(cur.to.x - cur.from.x),
+        h: Math.abs(cur.to.y - cur.from.y)
+      }
+      // A click, not a sweep.
+      if (box.w < 0.4 && box.h < 0.4) return
+      const hits = objectsRef.current
+        .filter((o) => o.visible !== false && intersects(toPercent(o.rect), box))
+        .map((o) => o.id)
+      setSelection((sel) => (cur.adding ? Array.from(new Set([...sel, ...hits])) : hits))
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+  }, [sweeping])
 
   /* -------------------------------------------------------- editing */
 
@@ -928,9 +982,13 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 data-stage-canvas=""
                 style={{ background: draft.background || '#000' }}
                 onPointerDown={(e) => {
-                  if (e.target !== e.currentTarget) return
+                  if (e.target !== e.currentTarget || e.button !== 0) return
                   releaseField()
-                  setSelection([])
+                  // A press on bare canvas sweeps a box; Shift or Ctrl keeps what is picked and adds to it.
+                  const adding = e.shiftKey || e.ctrlKey || e.metaKey
+                  if (!adding) setSelection([])
+                  const at = pctOf(e)
+                  if (at) setSweep({ from: at, to: at, adding })
                 }}
                 onContextMenu={(e) => {
                   if (e.target === e.currentTarget) openAt(e, canvasMenu())
@@ -969,6 +1027,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     onSelect={(e) => pick(obj.id, Boolean(e && (e.shiftKey || e.ctrlKey || e.metaKey)), true)}
                     onChange={(rect) => moveFrom(obj.id, rect)}
                     onSnap={setSnap}
+                    // What moves with it is not a line to meet: the rest of a picked group goes along.
+                    others={snapTargets(obj.id)}
                     step={0}
                     locked={locked}
                     onContextMenu={(e) => menuOn(obj.id, e)}
@@ -978,6 +1038,19 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 ))}
                 {snap.v && <span className={s.guideV} data-snap-guide="v" />}
                 {snap.h && <span className={s.guideH} data-snap-guide="h" />}
+                <SnapLines lines={snap.lines} />
+                {sweep && (
+                  <span
+                    className={s.sweep}
+                    data-stage-sweep=""
+                    style={{
+                      left: `${Math.min(sweep.from.x, sweep.to.x)}%`,
+                      top: `${Math.min(sweep.from.y, sweep.to.y)}%`,
+                      width: `${Math.abs(sweep.to.x - sweep.from.x)}%`,
+                      height: `${Math.abs(sweep.to.y - sweep.from.y)}%`
+                    }}
+                  />
+                )}
               </div>
 
               <p className={s.caption}>

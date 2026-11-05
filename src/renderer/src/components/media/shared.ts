@@ -55,7 +55,8 @@ export const mediaSlide = (
     ...fitted,
     loop: true,
     autoplay: true,
-    muted: true
+    // A clip made into a slide of its own is played, so heard: it was silent until "Play sound" was found.
+    muted: kind !== 'video'
   },
   layers: [],
   transition: { kind: 'fade', duration: 220 }

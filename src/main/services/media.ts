@@ -293,8 +293,50 @@ const cropTo = (image: NativeImage, area: GrabArea, pageWidth: number): NativeIm
 
 /** One frame of a file, drawn in the hidden window: the frame and a video's length, or why there is none. */
 export type FrameGrab =
-  | { ok: true; image: NativeImage; duration?: number }
+  | { ok: true; image: NativeImage; duration?: number; /** Every pixel black: the window may not have drawn. */ blank?: boolean }
   | { ok: false; reason: 'error' | 'timeout' }
+
+/**
+ * A frame with nothing drawn in it: every pixel looked at is black.
+ *
+ * A hidden window on some computers hands back its empty surface before the
+ * page has painted (the windows that never drew a frame, 7831f8ad), and that
+ * black frame became the tile's picture for good (user, Nov 2026: "sometimes
+ * it's black even though clicking on it works"). An empty image counts too.
+ */
+export const blankFrame = (image: NativeImage): boolean => {
+  if (image.isEmpty()) return true
+  const { width, height } = image.getSize()
+  const bitmap = image.toBitmap()
+  const count = width * height
+  if (count === 0 || bitmap.length < count * 4) return true
+  const step = Math.max(1, Math.floor(count / 4000))
+  for (let i = 0; i < count; i += step) {
+    const o = i * 4
+    if (bitmap[o] > 12 || bitmap[o + 1] > 12 || bitmap[o + 2] > 12) return false
+  }
+  return true
+}
+
+/**
+ * Whether a PNG can be see-through: an alpha channel, or a transparent colour
+ * (tRNS) before its pixels. Its thumbnail is drawn over a checkerboard rather
+ * than decoded here, where the transparent part would come out black.
+ */
+export const pngHasAlpha = (head: Uint8Array): boolean => {
+  if (head.length < 33 || head[0] !== 0x89 || head[1] !== 0x50 || head[2] !== 0x4e || head[3] !== 0x47) return false
+  const colourType = head[25]
+  if (colourType === 4 || colourType === 6) return true
+  let at = 8
+  while (at + 8 <= head.length) {
+    const length = ((head[at] << 24) | (head[at + 1] << 16) | (head[at + 2] << 8) | head[at + 3]) >>> 0
+    const type = String.fromCharCode(head[at + 4], head[at + 5], head[at + 6], head[at + 7])
+    if (type === 'tRNS') return true
+    if (type === 'IDAT' || type === 'IEND') return false
+    at += 12 + length
+  }
+  return false
+}
 
 /**
  * A reusable hidden Chromium window. Offscreen rendering means it never shows
@@ -387,7 +429,20 @@ export class OffscreenRenderer {
         shot = await wc.capturePage()
       }
       if (shot.isEmpty()) return { ok: false, reason: 'timeout' }
-      return { ok: true, image: said.area ? cropTo(shot, said.area, width) : shot, duration: said.duration }
+      // Black all over: most often nothing drawn yet. The last frame painted, else a moment longer.
+      for (const wait of [150, 400]) {
+        if (!blankFrame(shot)) break
+        const painted = this.takePaint()
+        if (painted && !blankFrame(painted)) {
+          shot = painted
+          break
+        }
+        await delay(wait)
+        const again = await wc.capturePage()
+        if (!again.isEmpty()) shot = again
+      }
+      const image = said.area ? cropTo(shot, said.area, width) : shot
+      return { ok: true, image, duration: said.duration, blank: blankFrame(image) }
     } finally {
       clearTimeout(timer)
       wc.removeListener('page-title-updated', onTitle)
@@ -577,6 +632,10 @@ const THUMB_MAX_BYTES = 12_000_000
 
 /** How long the hidden window may take over one file's frame before it is given up on. */
 const PREVIEW_TIMEOUT_MS = 10_000
+/** How long after a failed or black preview it is tried once more. */
+const PREVIEW_AGAIN_MS = 4_000
+/** The most picture thumbnails looked at for black after one launch: a big library is covered over a few. */
+const BLANK_CHECK_LIMIT = 600
 /** The preview window is closed after this long with nothing to draw, to give its memory back. */
 const PREVIEW_IDLE_MS = 20_000
 /** Pictures' copies are handed to the screens this long after the first is made, a batch at a time. */
@@ -831,6 +890,10 @@ class MediaStoreImpl implements MediaStore {
    * imports at once from each capturing the other's page.
    */
   private previews = new PreviewJobs<MediaPreview>((id) => this.makePreview(id))
+  /** Previews tried a second time this session (see previewAgainLater). */
+  private triedAgain = new Set<Id>()
+  /** Thumbnail files written this session, which tidying after load must not take for leftovers. */
+  private writtenThumbs = new Set<string>()
   private previewRenderer: OffscreenRenderer | null = null
   private previewIdle: NodeJS.Timeout | null = null
   /** The file being drawn right now, whose deletion waits for it. */
@@ -941,6 +1004,7 @@ class MediaStoreImpl implements MediaStore {
     this.settling = this.tidyThumbs()
       .then(() => this.tidyImports())
       .then(() => this.moveInlineThumbs())
+      .then(() => this.redoBlankThumbs())
       .catch((err: unknown) => log.warn('media: could not tidy the thumbnails', err))
   }
 
@@ -954,6 +1018,8 @@ class MediaStoreImpl implements MediaStore {
     this.thumbsOnDisk = null
     if (!found) return
     const named = (name: string): boolean => {
+      // Written since load: a picture imported again while this ran has its new thumbnail here.
+      if (this.writtenThumbs.has(name)) return true
       const id = name.slice(0, name.lastIndexOf('.'))
       const owner = this.assets.get(id)
       // An inline one is about to be written here.
@@ -981,6 +1047,42 @@ class MediaStoreImpl implements MediaStore {
       if (this.closed) return
       const stray = (IMPORT_TEMP.test(name) && !this.staging.has(name)) || OLD_IMPORT_TEMP.test(name)
       if (stray) await rm(join(this.dir, name), { force: true }).catch(() => undefined)
+    }
+  }
+
+  /**
+   * Pictures whose thumbnail is black all over or will not load: made again.
+   * Earlier versions kept a frame the hidden window had not drawn yet, and
+   * that tile stayed black on every launch after (user, Nov 2026). Pictures
+   * only: a video's poster may really be black. One at a time, between other
+   * work, since each is decoded on this process.
+   */
+  private async redoBlankThumbs(): Promise<void> {
+    let looked = 0
+    for (const id of [...this.assets.keys()]) {
+      if (this.closed || looked >= BLANK_CHECK_LIMIT) return
+      const asset = this.assets.get(id)
+      const name = thumbFile(asset?.thumb)
+      if (!asset || !name || asset.kind !== 'image' || asset.internal) continue
+      looked += 1
+      let blank: boolean
+      try {
+        blank = blankFrame(nativeImage.createFromBuffer(await readFile(join(this.thumbDir, name))))
+      } catch {
+        blank = true
+      }
+      await new Promise((resolve) => setImmediate(resolve))
+      if (!blank) continue
+      const now = this.assets.get(id)
+      if (!now || now.thumb !== asset.thumb) continue
+      const next = { ...now }
+      delete next.thumb
+      this.assets.set(id, next)
+      this.schedule()
+      await rm(join(this.thumbDir, name), { force: true }).catch(() => undefined)
+      this.writtenThumbs.delete(name)
+      this.previews.again(id)
+      this.previewSoon(next)
     }
   }
 
@@ -1015,13 +1117,26 @@ class MediaStoreImpl implements MediaStore {
   private async saveThumb(id: Id, bytes: Buffer, ext = 'jpg'): Promise<string> {
     const name = thumbName(id, ext)
     const file = join(this.thumbDir, name)
+    this.writtenThumbs.add(name)
+    /*
+     * Written beside it and renamed over it, so a crash or a full disk leaves
+     * the old picture or none, never half a JPEG that loads as black.
+     */
+    const part = `${file}.part`
     try {
       try {
-        await writeFile(file, bytes)
+        await writeFile(part, bytes)
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
         await mkdir(this.thumbDir, { recursive: true })
+        await writeFile(part, bytes)
+      }
+      try {
+        await rename(part, file)
+      } catch {
+        // A window still reading the old one can hold it on Windows: written in place instead.
         await writeFile(file, bytes)
+        await rm(part, { force: true }).catch(() => undefined)
       }
       return `${THUMB_URL}${encodeURIComponent(name)}`
     } catch (err) {
@@ -1601,9 +1716,10 @@ class MediaStoreImpl implements MediaStore {
   }
 
   /** A thumbnail made here as the picture comes in, or nothing: the preview window makes the rest after. */
-  private async quickThumb(asset: MediaAsset): Promise<string | undefined> {
+  private async quickThumb(asset: MediaAsset, head?: Uint8Array | null): Promise<string | undefined> {
     const { width = 0, height = 0 } = asset
     if (asset.kind !== 'image' || asset.size > INLINE_THUMB_BYTES) return undefined
+    if (asset.mime === 'image/png' && head && pngHasAlpha(head)) return undefined
     if (!(width > 0 && height > 0 && width * height <= INLINE_THUMB_PIXELS)) return undefined
     const jpeg = await this.decodeThumb(this.absPath(asset), asset.mime, asset.size)
     return jpeg ? this.saveThumb(asset.id, jpeg) : undefined
@@ -1656,7 +1772,7 @@ class MediaStoreImpl implements MediaStore {
        * each. One is made if it is ever brought into the dock.
        */
       if (!internal) {
-        const thumb = await this.quickThumb(asset)
+        const thumb = await this.quickThumb(asset, head)
         if (thumb) asset.thumb = thumb
       }
     }
@@ -1684,7 +1800,7 @@ class MediaStoreImpl implements MediaStore {
     const next: MediaAsset = { ...asset, name: name || asset.name, order: this.nextOrder(), folderId: null }
     delete next.internal
     if (next.kind === 'image' && !next.thumb) {
-      const thumb = await this.quickThumb(next)
+      const thumb = await this.quickThumb(next, await this.readHead(this.absPath(next), 64 * 1024))
       if (thumb) next.thumb = thumb
       // Drawn already this session, before a deck took it and its thumbnail went: drawn again.
       else this.previews.again(next.id)
@@ -1767,13 +1883,27 @@ class MediaStoreImpl implements MediaStore {
       if (!asset.thumb || (isVideo && duration === undefined && !asset.duration)) {
         const grabbed = await this.grabFrame(asset)
         if (grabbed.ok) {
-          if (!asset.thumb) jpeg = jpegThumb(grabbed.image)
+          if (!asset.thumb && grabbed.blank && !isVideo) {
+            /*
+             * A picture that came out black is decoded here, which cannot miss
+             * a paint; one this cannot decode is drawn once more in a while,
+             * and else has no thumbnail, so its tile shows the file itself.
+             */
+            jpeg = await this.decodeThumb(abs, asset.mime, asset.size)
+            if (!jpeg) this.previewAgainLater(id)
+          } else if (!asset.thumb && grabbed.blank && isVideo && SHELL_THUMB_TYPES.has(asset.mime)) {
+            // A clip may open on black; the system's own thumbnail when it has one.
+            jpeg = (await this.shellThumb(abs)) ?? jpegThumb(grabbed.image)
+          } else if (!asset.thumb) {
+            jpeg = jpegThumb(grabbed.image)
+          }
           if (duration === undefined && !asset.duration) duration = grabbed.duration
         } else if (!asset.thumb && isVideo && grabbed.reason === 'timeout' && SHELL_THUMB_TYPES.has(asset.mime)) {
           jpeg = await this.shellThumb(abs)
         } else if (!asset.thumb && !isVideo && grabbed.reason === 'timeout') {
           // The window would not open or draw: decoded here, as every picture once was, rather than none.
           jpeg = await this.decodeThumb(abs, asset.mime, asset.size)
+          if (!jpeg) this.previewAgainLater(id)
         }
       }
       // Written while the file's deletion waits for this (see remove), which then deletes it too.
@@ -1788,6 +1918,8 @@ class MediaStoreImpl implements MediaStore {
       if (next.thumb !== current.thumb || next.duration !== current.duration) {
         this.assets.set(id, next)
         this.schedule()
+        // Made on a second try, after the tile was answered without it: the dock reads it again.
+        if (this.triedAgain.has(id)) this.ctx.emit({ type: 'library:changed', collections: ['media'] })
       }
       return previewOf(next)
     } catch (err) {
@@ -1827,6 +1959,23 @@ class MediaStoreImpl implements MediaStore {
     } catch {
       return undefined
     }
+  }
+
+  /**
+   * One more try at a picture whose preview failed or came out black, a few
+   * seconds on, once a session: the window that missed a paint at import
+   * mostly draws the next time. Before, the tile kept what it had until the
+   * app was started again.
+   */
+  private previewAgainLater(id: Id): void {
+    if (this.triedAgain.has(id) || this.closed) return
+    this.triedAgain.add(id)
+    setTimeout(() => {
+      const asset = this.assets.get(id)
+      if (!asset || this.closed || !needsPreview(asset)) return
+      this.previews.again(id)
+      this.previewSoon(asset)
+    }, PREVIEW_AGAIN_MS)
   }
 
   private holdPreviewWindow(): void {

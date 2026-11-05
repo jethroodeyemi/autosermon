@@ -1280,7 +1280,7 @@ export interface Output {
    * again when that monitor comes back, even under another display id. Null
    * for a placeholder, or a screen not yet on a monitor.
    */
-  monitor?: { label: string; width: number; height: number } | null
+  monitor?: { label: string; width: number; height: number; /** Where it sat in the system's arrangement of monitors. */ x?: number; y?: number } | null
 }
 
 export type OutputRole = 'audience' | 'stage'
@@ -1490,6 +1490,13 @@ export interface ProgramState {
    * that frame.
    */
   mediaPausedAt?: number
+  /**
+   * The sound of the videos on the slide that is up, as the media controls
+   * set it while no clip is on the media layer: a video placed on a slide
+   * was heard only if its "Play sound" box had been ticked in the editor.
+   * Cleared when the slide changes; absent, each video keeps its own.
+   */
+  slideSound?: { muted: boolean; volume: number } | null
   /** Audience output enabled (the header's "Output on" button). */
   live: boolean
   /**
@@ -1658,6 +1665,25 @@ export interface DirectorState {
    * as two distributions rather than one smeared one.
    */
   shownSettled?: boolean | null
+}
+
+/** The stage message's words kept between launches, and the one the timer shows by itself. */
+export interface StageMessageSettings {
+  /** What is typed in the Stage tab's box, shown or not: it was empty after every restart (user, Nov 2026). */
+  text: string
+  /**
+   * Shown by itself near the end of the running timer ("Time up" a minute and
+   * a half before, say), and taken down when the timer is reset or the next
+   * session starts. The same in an auto service, whose sessions are the
+   * timer's. Off, nothing happens by itself.
+   */
+  auto: {
+    show: boolean
+    text: string
+    /** Seconds before the timer reaches zero. */
+    seconds: number
+    hide: boolean
+  }
 }
 
 export type ProgramContent =
@@ -2505,6 +2531,14 @@ export interface Settings {
     looks: Look[]
     /** The look the screens are in; a change to a screen's layers or themes changes it too. */
     liveLookId: Id | null
+    /**
+     * The sound a video from the library goes up on the media layer with: what
+     * the media controls were last set to, so turning the sound on once is not
+     * undone by the next clip (user, Nov 2026).
+     */
+    mediaSound: { muted: boolean; volume: number }
+    /** The Stage tab's message box. */
+    stageMessage: StageMessageSettings
   }
   songs: {
     hotkeysEnabled: boolean
@@ -2614,6 +2648,17 @@ export interface Settings {
     reflowTextSize: number
     /** The reflow editor's Size: its thumbnails' width, in pixels. */
     reflowThumbWidth: number
+    /** The screen the desk's program preview shows: 'all', or one output's id. */
+    programWatching: string
+    /** What the desk had open, to open it again at the next launch. */
+    lastOpen: {
+      playlistId: Id | null
+      itemId: Id | null
+      /** The item's place in that playlist's running order: an item can be in it twice. */
+      entry: number | null
+      /** The desk's page: 'verses', 'service' or 'timer'. */
+      screen: string
+    }
   }
 }
 
