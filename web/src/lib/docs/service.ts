@@ -91,7 +91,7 @@ export const SERVICE: DocGroup = {
             'Shift+Enter: send the selected slide live.',
             'Enter: Quick edit the selected slide’s text. F2 or E: open it in the slide editor. In a song, E jumps to the Ending instead (see Section hotkeys).',
             'Ctrl+R (⌘R on Mac): open the item in the reflow editor at the selected slide.',
-            'Filter slides narrows the deck by text or section; Grid, List and Size change the view.',
+            'Filter slides narrows the deck by text or section; Grid, List and Size change the view. In Grid, the slides widen to fill each row.',
             'Add to quick outputs, on a slide’s right-click menu, copies the slide into an item named Quick outputs, for slides you show often.'
           ]
         },
@@ -167,6 +167,8 @@ export const SERVICE: DocGroup = {
           p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one, or the padlock to lock it in place: a locked layer cannot be moved, resized, turned or deleted until you unlock it. Right-click a layer to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back, Hide, Lock or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked. Text box background, also in the Text tab, puts a fill behind the words, with its Box colour, Box opacity and Corner radius.',
           list: [
             'Arrow keys nudge the selected layers; hold Shift to move ten times as far.',
+            'A layer being moved or resized snaps to the slide’s edges and centre, and to the edges and centres of other layers, with a guide line where they meet. Hold Alt (⌥ on Mac) while dragging to move freely, or turn off Snap to slide and objects in the Canvas tab. A layer cannot be dragged completely off the slide.',
+            'Drag a box from beside the slide, or from a part of it with no layer, to select every layer it touches; hold Shift or Ctrl (⌘) to add them to the selection.',
             'Ctrl+A (⌘A on Mac) selects every layer on the slide.',
             'Ctrl+D (⌘D on Mac) duplicates the selection; Delete or Backspace removes it.',
             'Ctrl+C and Ctrl+V (⌘C and ⌘V on Mac), or Copy and Paste on a layer’s right-click menu, copy layers into any other editor: another theme, a prop, a message theme or a slide. Text boxes also go between stage layouts and themes.',
@@ -388,7 +390,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'The media layer',
-          p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in red while it is on screen. Video on the media layer starts muted and looping; the media controls change that.',
+          p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in red while it is on screen. Video on the media layer loops, with the Sound and volume you last set; the media controls change them.',
           list: [
             'Clear media (Shift+M), beside Clear all above the Program preview, takes the media down and leaves the slide. Clear all (Shift+X) takes everything down.',
             'Or right-click the live tile and choose Clear media layer.',
@@ -402,7 +404,8 @@ export const SERVICE: DocGroup = {
             'Play and pause, Restart, and back or forward 10 seconds.',
             'Drag the position bar to go to any point in the video.',
             'Loop plays it again from the start when it ends; turn it off to play it once.',
-            'Sound plays its sound on the audience screens, at the volume beside it. Previews and stage screens stay silent.',
+            'Sound plays its sound on the audience screens, at the volume beside it. Previews and stage screens stay silent. The next video plays with the same Sound and volume.',
+            'With no video on the media layer, the controls show Video on the slide when the live slide has a video, and Sound and volume change its sound.',
             'The × takes the media down, as Clear media does.'
           ]
         },

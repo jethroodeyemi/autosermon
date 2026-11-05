@@ -100,7 +100,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Plugging and unplugging monitors',
           list: [
             'A screen whose monitor is unplugged stays in Settings → Outputs → Screens as a tile marked Disconnected. It keeps its name, themes, layers and place in every look, and opens nowhere else. The other screens carry on.',
-            'Plug the same monitor back in, even after a restart, and the screen picks up where it left off.',
+            'Plug the same monitor back in, even after a restart, and the screen picks up where it left off. Each screen knows its monitor by name, size and place in the computer’s display arrangement, so with one monitor missing the others still show their own screens.',
             'A different monitor gets a screen of its own. A monitor plugged in while the output is on arrives switched off, with a message saying so; switch it on under Enabled.',
             'To remove a screen whose monitor is gone for good, right-click its tile and choose Remove screen.'
           ]
@@ -226,7 +226,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Regions',
           p: 'A scripture theme has two regions, Scripture text and Reference. An AI notes theme has one, AI note. Click a region on the stage, or pick it under Editing, to select it.',
           list: [
-            'Drag a region to move it, or drag its handles to resize it. It snaps to the center lines.',
+            'Drag a region to move it, or drag its handles to resize it. It snaps to the edges and centre lines of the stage and of the other region, with a guide line where they meet; hold Alt (⌥ on Mac) to move it freely.',
             'Arrow keys nudge the selected region by 1%, and Shift+arrow by 5%.',
             'Show on output hides or shows the selected region.',
             'Layout preset offers Lower third or Full screen / center. Moving a region makes the layout Custom.',
@@ -338,7 +338,7 @@ export const OUTPUTS: DocGroup = {
             'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage, where + New layout makes one. Any layout can be renamed or deleted, the ones that come with AutoSermon too, except the last one.',
             'Add objects from the toolbar: Current slide (text, picture or notes), Next slide (text or picture), Clock, Timer, Stage message, Item, Group, Text and Output. With a verse up, next is the verse after it. An Output object shows another screen, live, as it shows.',
             'Current slide and Next slide pictures use an audience screen’s theme and look: the first screen that is on, or the one chosen under Screen.',
-            'Drag an object to move it and its handles to resize it. Shift-click or Ctrl-click selects several. Drag a row in Objects to put it in front of or behind another; the eye hides it.',
+            'Drag an object to move it and its handles to resize it. It snaps to the edges and centre of the stage and of the other objects; hold Alt (⌥ on Mac) to move it freely. Shift-click or Ctrl-click selects several, and so does dragging a box across them from an empty part of the stage. Drag a row in Objects to put it in front of or behind another; the eye hides it.',
             'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and the object’s own options: the Clock and Timer formats, the Timer’s Overrun colour and Show session name, the screen an Output object shows, and the Screen of a slide picture.',
             'Visibility, on the Shape tab, shows an object only when its conditions are met, such as the stage message having text or the timer running.',
             'The Text tab sets the font, size, colour, alignment, outline and shadow.',
@@ -352,6 +352,11 @@ export const OUTPUTS: DocGroup = {
             'Open the Stage tab beside Props and Messages.',
             'Type the message, up to 500 characters, and click Show or press Ctrl+Enter. Show again changes it while it is up.',
             'Click Hide to take it down.'
+          ],
+          list: [
+            'The words stay in the box after a restart, ready to show again.',
+            'Show automatically, under the box, puts Words shown automatically (Time up, unless you change it) on the stage screens a set number of minutes before the timer ends, whether you run the timer or Auto runs the service. Hide when the timer is reset takes it down at Reset or when the next session starts.',
+            'An automatic message never replaces one you typed and showed.'
           ],
           note: 'The message shows only on stage screens whose layout has a Stage message object. Its box flashes a few times when the message goes up or changes; turn this off, or change the colour, with Flash when shown in the stage layout editor.'
         },

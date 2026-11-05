@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.9'
+export const APP_VERSION = '1.0.10'
 
 export interface Download {
   os: string
@@ -363,6 +363,22 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.10',
+    date: 'November 5, 2026',
+    title: 'Snapping in the editors, sound for slide videos, and more remembered',
+    items: [
+      { kind: 'NEW', text: 'In the slide, theme, props and message editors, a layer being moved or resized snaps to the slide’s edges and centre and to the edges and centres of other layers, with a guide line where they meet. Hold Alt (⌥) to move freely, or turn off Snap to slide and objects in the Canvas tab. A layer can no longer be dragged completely off the slide. Stage layouts and scripture theme regions snap the same way.' },
+      { kind: 'NEW', text: 'Drag a box from beside the slide, or from an empty part of it, to select every layer it touches. Stage layouts can be selected the same way.' },
+      { kind: 'NEW', text: 'The stage message can show by itself: turn on Show automatically in the Stage tab, choose the words (Time up) and how many minutes before the timer ends, and Hide when the timer is reset takes it down at Reset or at the next session. It works when you run the timer and when Auto runs the service, and never replaces a message you typed.' },
+      { kind: 'CHANGE', text: 'Video on a slide plays its sound: new video layers, and videos dropped onto a presentation, have Play sound on. With no clip on the media layer, Sound and volume in the media controls change the live slide’s video.' },
+      { kind: 'CHANGE', text: 'Remembered after a restart: the media dock’s Sound and volume, the screen chosen under the Program preview, the stage message’s words, the open playlist, item and page, and the timer’s Hidden switch.' },
+      { kind: 'CHANGE', text: 'The chapter browser takes short forms and the start of a book’s name, such as Songs 2 or ez 3, and a book name alone opens its first chapter.' },
+      { kind: 'CHANGE', text: 'The Presentation size slider goes up to 1200 px, and slides widen to fill each row instead of leaving space at the right.' },
+      { kind: 'FIX', text: 'With one of several monitors unplugged, a screen could open on another screen’s monitor. Each screen now knows its monitor by name, size and place in the display arrangement.' },
+      { kind: 'FIX', text: 'A picture added to the media dock could get a black thumbnail until a restart, or for good. Its thumbnail is now drawn again, transparent pictures show on a checkerboard, and black thumbnails left from before are remade.' }
+    ]
+  },
   {
     v: '1.0.9',
     date: 'October 21, 2026',
