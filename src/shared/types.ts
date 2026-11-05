@@ -628,6 +628,12 @@ export interface VerseRef {
    * nobody said.
    */
   pastTheEnd?: boolean
+  /**
+   * The book was read from a short form or the start of its name ("ez 3",
+   * "Songs 2"), by parseTypedReference only. The chapter browser writes the
+   * book out then, and keeps a name it knows as it was typed ("Psalm 23").
+   */
+  shortForm?: boolean
 }
 
 export interface Verse {

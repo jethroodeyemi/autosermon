@@ -39,6 +39,18 @@ describe('parseTypedReference', () => {
   it('leaves heard text to the strict parser', () => {
     // A sentence still needs the colon: this is what keeps "that song 2" off the screens.
     expect(parseReferences('we sang songs 2 times')).toEqual([])
+    // Detection reads speech with parseReferences, where an alias that is also a word needs "chapter" or a colon.
+    expect(parseReferences('song 2')).toEqual([])
+    expect(parseReferences('song chapter 2').map(formatRef)).toEqual(['Song of Solomon 2'])
+    expect(parseReferences('we ru 1 mile every morning')).toEqual([])
+    expect(typed('we ru 1 mile every morning')).toEqual([])
+  })
+
+  it('marks only a book read from a short form, so a name the parser knows is kept as typed', () => {
+    expect(parseTypedReference('ez 3')[0].shortForm).toBe(true)
+    expect(parseTypedReference('Songs 2')[0].shortForm).toBe(true)
+    expect(parseTypedReference('Psalm 23')[0].shortForm).toBeUndefined()
+    expect(parseTypedReference('John 3:16')[0].shortForm).toBeUndefined()
   })
 })
 

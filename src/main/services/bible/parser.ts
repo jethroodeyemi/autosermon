@@ -664,7 +664,7 @@ export function parseTypedReference(text: string): VerseRef[] {
   const m = TYPED_BOOK.exec(prepare(text))
   if (!m) return []
   const book = findBook(m[1]) ?? bookByPrefix(m[1])
-  return book ? parseReferences(`${book.name} ${m[2]}`) : []
+  return book ? parseReferences(`${book.name} ${m[2]}`).map((ref) => ({ ...ref, shortForm: true })) : []
 }
 
 /** Human form of a reference: "John 3:16", "Romans 8:1-4", "Psalm 23". */

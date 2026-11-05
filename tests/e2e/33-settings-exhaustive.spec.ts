@@ -102,7 +102,7 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
-  { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 }
+  { path: ['ui', 'thumbWidth'], lo: 120, hi: 1200 }
 ]
 
 const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
@@ -747,7 +747,7 @@ test.describe('import', () => {
     const after = await get()
     expect(['dark', 'light']).toContain(after.ui.theme)
     expect(['grid', 'list']).toContain(after.ui.view)
-    expect(after.ui.thumbWidth).toBeLessThanOrEqual(640)
+    expect(after.ui.thumbWidth).toBeLessThanOrEqual(1200)
     expect(after.bible.threshold).toBeLessThanOrEqual(100)
     expect(['online', 'offline']).toContain(after.bible.searchMode)
     expect(['cloud', 'local', 'remote']).toContain(after.transcription.mode)

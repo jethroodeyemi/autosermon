@@ -153,7 +153,9 @@ test.describe('spoken references', () => {
     // 34 covers the separator route ("Song 2:1"). The other route into the
     // strictness gate is the word chapter, and it has to work on its own.
     expect((await parse('song chapter 2'))[0]).toMatchObject({ bookIndex: 22, chapter: 2 })
-    expect(await parse('song 2'), 'without it this is ordinary speech').toHaveLength(0)
+    // bible:parseRef reads what was typed, where "song 2" alone is the reference (Nov 2026); speech is
+    // read by parseReferences, where it stays ordinary speech (tests/unit/typed-reference.test.ts).
+    expect((await parse('song 2'))[0], 'typed alone, it is the Song of Solomon').toMatchObject({ bookIndex: 22, chapter: 2 })
 
     expect((await parse('Ru 1:16'))[0]).toMatchObject({ bookIndex: 8, chapter: 1, verse: 16 })
     expect(await parse('we ru 1 mile every morning')).toHaveLength(0)

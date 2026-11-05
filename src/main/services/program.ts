@@ -493,6 +493,26 @@ const openable = (o: Output, connected: ReadonlySet<number> = new Set(displays()
 /** Where, and whether, an output shows: when this changes its window is rebuilt. */
 const placement = (o: Output): string => `${o.enabled}|${o.windowed}|${o.displayId}`
 
+/** What a screen remembers of the monitor it is on, to know it again under another id. */
+const memoryOf = (d: DisplayInfo): NonNullable<Output['monitor']> => ({
+  label: d.label,
+  width: d.bounds.width,
+  height: d.bounds.height,
+  x: d.bounds.x,
+  y: d.bounds.y
+})
+
+/**
+ * A screen put on a monitor by hand (Settings, Choose Display, setup)
+ * remembers that monitor at once. Still remembering the one it left, the next
+ * match read the new monitor as a stranger's: the screen was marked not
+ * connected and the monitor it left got a screen of its own.
+ */
+const putOn = (o: Output, displayId: number | null): Output => {
+  const d = displayId === null ? undefined : displays().find((x) => x.id === displayId)
+  return { ...o, displayId, monitor: d ? memoryOf(d) : o.monitor }
+}
+
 const ensureOutputs = (): Output[] => {
   const all = displays()
   let changed = false
@@ -653,7 +673,7 @@ const ensureOutputs = (): Output[] => {
     if (o.windowed || o.displayId === null) continue
     const display = all.find((d) => d.id === o.displayId)
     if (!display) continue
-    const seen = { label: display.label, width: display.bounds.width, height: display.bounds.height, x: display.bounds.x, y: display.bounds.y }
+    const seen = memoryOf(display)
     const m = o.monitor
     if (m?.label !== seen.label || m?.width !== seen.width || m?.height !== seen.height || m?.x !== seen.x || m?.y !== seen.y) {
       o.monitor = seen
@@ -2350,8 +2370,9 @@ const mod: ServiceModule = {
         next.displayId !== null && !next.windowed
           ? outputs.find((o) => o.id !== id && !o.windowed && o.displayId === next.displayId)
           : undefined
+      const placed = next.displayId !== current.displayId && !next.windowed ? putOn(next, next.displayId) : next
       state.outputs = outputs.map((o) =>
-        o.id === id ? next : stolenFrom && o.id === stolenFrom.id ? { ...o, displayId: null } : o
+        o.id === id ? placed : stolenFrom && o.id === stolenFrom.id ? { ...o, displayId: null } : o
       )
 
       /*
@@ -2433,7 +2454,10 @@ const mod: ServiceModule = {
       if (first) {
         const before = new Map(outputs.map((o) => [o.id, placement(o)]))
         if (first.displayId !== displayId) {
-          state.outputs = outputs.map((o) => (o.id === first.id ? { ...o, displayId } : o))
+          // The screen on that monitor gives it up and takes a free one, as program:updateOutput does.
+          state.outputs = outputs.map((o) =>
+            o.id === first.id ? putOn(o, displayId) : !o.windowed && o.displayId === displayId ? { ...o, displayId: null } : o
+          )
         }
         ensureOutputs()
         const moved = state.outputs.filter((o) => before.has(o.id) && before.get(o.id) !== placement(o))

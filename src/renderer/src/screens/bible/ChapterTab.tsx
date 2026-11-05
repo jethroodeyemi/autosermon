@@ -248,7 +248,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
               if (!text || text === bibleRef) return
               void window.autosermon['bible:parseRef'](text)
                 .then((refs) => {
-                  if (refs[0]) setBibleRef(withBookName(text, refs[0].book))
+                  if (refs[0]) setBibleRef(refs[0].shortForm ? withBookName(text, refs[0].book) : text)
                 })
                 .catch(() => undefined)
             }}

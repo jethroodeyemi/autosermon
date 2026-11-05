@@ -1277,7 +1277,7 @@ test.describe('Pictures and videos from the media window', () => {
     expect(await slideLayers(0), 'the first slide changed').toHaveLength(3)
   })
 
-  test('a video picked with the Video tool becomes a layer that plays on a loop, muted', async () => {
+  test('a video picked with the Video tool becomes a layer that plays on a loop, with its sound', async () => {
     const scope = await openItemEditor()
     const before = await layerIds(scope)
     await tool(scope, 'Video').click()
@@ -1300,7 +1300,8 @@ test.describe('Pictures and videos from the media window', () => {
       url: null,
       loop: true,
       autoplay: true,
-      muted: true
+      // A video placed on a slide was silent unless Play sound was ticked (user, Nov 2026).
+      muted: false
     })
     expect((await savedItem()).slides.length, 'a slide was added for the video').toBe(2)
   })

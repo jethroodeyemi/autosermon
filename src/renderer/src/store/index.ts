@@ -2987,8 +2987,8 @@ export const useStore = create<Store>()(
         const refs = await api()['bible:parseRef'](typed)
         const parsed = refs[0]
         if (!parsed) return
-        // "ez 3" was read as Ezra 3: the box, the browse columns and the next launch say so.
-        const ref = withBookName(typed, parsed.book)
+        // "ez 3" was read as Ezra 3: the box, the browse columns and the next launch say so. "Psalm 23" stays as typed.
+        const ref = parsed.shortForm ? withBookName(typed, parsed.book) : typed
         const verses = await api()['bible:chapter'](get().translation, parsed.book, parsed.chapter)
         // A later chapter was asked for while this one was read: that one is shown.
         if (load !== chapterLoads) return
