@@ -107,7 +107,7 @@ export const GETTING_STARTED: DocGroup = {
           h: 'Output',
           p: 'Choose the screen the congregation sees. This screen marks the one AutoSermon is on.',
           list: [
-            'A screen: the output fills it when you turn the output on.',
+            'A screen: the output fills it when you turn Audience on.',
             'Web display: the output in a browser on another device on your network. Standard and above.',
             'Not now: the output opens in a movable window. Choose this on a computer with one screen, such as a laptop. Pick a screen later in Settings → Outputs.'
           ]

@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.10'
+export const APP_VERSION = '1.0.11'
 
 export interface Download {
   os: string
@@ -363,6 +363,30 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.11',
+    date: 'December 12, 2026',
+    title: 'A passage a verse at a time, Audience and Stage, and surer auto control',
+    items: [
+      { kind: 'NEW', text: 'A Bible passage goes up one verse at a time, from its first verse, so the words stay large. With Auto live on, the next verse goes up as it is read: as the reader reaches it, on “next verse” or “go on to verse 31”, or at a verse they skip to. To send a passage as one screen, turn off Show a passage one verse at a time in Settings → Bible & AI → Detection, under Reading.' },
+      { kind: 'NEW', text: 'Audience and Stage in the header turn the audience screens and the stage screens on and off separately, so the stage screen can stay up while the audience screens go off. The Output menu has Audience On, Audience Off, Stage On and Stage Off.' },
+      { kind: 'NEW', text: 'A message whose text has {Timer} shows the timer under it in the Messages tab, with Reset and Start, and its type and time under the arrow. Insert, beside the text, is now Add token.' },
+      { kind: 'NEW', text: 'Error reports, in Settings → Account: when turned on, AutoSermon sends the errors it logged within the hour, with the error message, where in the app, the code location, how often, the version and the operating system. Quoted words, paths, web and email addresses are taken out first. Off unless you turn it on.' },
+      { kind: 'NEW', text: 'PowerPoint import keeps the words of SmartArt diagrams, in the diagram’s place, and sermon slides with diagrams are followed by them.' },
+      { kind: 'CHANGE', text: 'Auto live leaves scripture quoted in passing, in a prayer or the notices with no chapter named shortly before, in Detected for you to send, marked Held back.' },
+      { kind: 'CHANGE', text: 'Songs put up fewer wrong lines and fewer slides while nobody is singing.' },
+      { kind: 'CHANGE', text: 'Sermon slides are followed by what the words mean as well as by the words themselves, and a slide headed Lesson 3 or Reason two goes up when that point is named. A 34 MB model downloads the first time a sermon deck is followed.' },
+      { kind: 'CHANGE', text: 'The Timer follows the parts of the service more closely: a 22 MB sound model, downloaded with the speech engine, tells singing from speech.' },
+      { kind: 'CHANGE', text: 'The Size slider on the Presentation screen draws slides at the size chosen, from the left of each row. At its right end one slide fills the width.' },
+      { kind: 'CHANGE', text: 'In the slide editor, the theme editors and screen looks, layers and backgrounds take a picture or a video as one choice, Media. The file chosen sets which.' },
+      { kind: 'CHANGE', text: 'Add content, new songs and imports offer the folder and playlist you chose last, after a restart too, with songs’ folder kept apart.' },
+      { kind: 'CHANGE', text: 'The live transcript is on the Bible screen only. The Presentation screen’s left column is the library.' },
+      { kind: 'CHANGE', text: 'Output on at launch, in Settings → Outputs, is now Screens on at launch.' },
+      { kind: 'FIX', text: 'Applying a theme with no place of its own for the words, such as Clean, after Lower third left the words at the bottom. They go back where a new slide has them.' },
+      { kind: 'FIX', text: 'A menu open as the page changed, such as the transcript’s, stayed on the screen until AutoSermon was restarted.' },
+      { kind: 'FIX', text: 'Computers signed in through the browser were all listed as Windows, with no version, in your account’s devices.' }
+    ]
+  },
   {
     v: '1.0.10',
     date: 'November 5, 2026',

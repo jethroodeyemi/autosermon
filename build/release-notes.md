@@ -1,10 +1,13 @@
-## Snapping in the editors, sound for slide videos, and more remembered
-- Layers snap to the slide's edges and centre and to other layers, with guide lines. Hold Alt (⌥) to move freely. Drag a box from beside the slide to select several layers.
-- Video on a slide plays its sound. With no clip on the media layer, Sound and volume in the media controls change the live slide's video.
-- The media dock remembers Sound and volume for the next video.
-- The stage message can show by itself before the timer ends, such as Time up 1.5 minutes before, and hide at Reset. Turn on Show automatically in the Stage tab.
-- AutoSermon now reopens with the stage message, playlist, item and page you had open, and the screen chosen under the Program preview.
-- Typing a short book name in the chapter browser works: Songs 2, ez 3.
-- Screens stay on their own monitors when one monitor is missing.
-- Presentation thumbnails go up to 1200 px wide and fill each row.
-- New pictures in the media dock no longer get a black thumbnail.
+## A passage a verse at a time, Audience and Stage, and surer auto control
+- A Bible passage goes up one verse at a time, so the words stay large. With Auto live on, the next verse goes up as it is read. Turn it off in Settings → Bible & AI, under Reading.
+- Auto control is surer. Scripture quoted in passing waits in Detected for you to send. Songs put up fewer wrong lines. Sermon slides follow what is said, including points headed Lesson 3 or Reason two. The timer follows the parts of the service more closely. Two small models download the first time they are needed.
+- Audience and Stage in the header turn the audience and stage screens on and off separately.
+- A message with {Timer} shows the timer under it, to set and start there. Insert is now Add token.
+- The Size slider draws slides at the size chosen, from the left. At its right end one slide fills the width.
+- Layers and backgrounds take a picture or a video as one choice, Media.
+- A theme with no place of its own for the words, such as Clean, puts them back in the middle.
+- Add content remembers the folder and playlist you chose last, after a restart too.
+- PowerPoint import keeps the words of SmartArt diagrams.
+- A menu open as the page changed no longer stays on the screen.
+- The live transcript is on the Bible screen only.
+- Error reports, off unless you turn them on in Settings → Account, send the app’s errors, with quoted words, paths and addresses taken out.

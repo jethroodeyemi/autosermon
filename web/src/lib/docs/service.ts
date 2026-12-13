@@ -12,7 +12,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides (or, with a playlist open, all its items one after another) with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open item’s slides (or, with a playlist open, all its items one after another) with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Items and folders',
@@ -84,14 +84,14 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Slides and going live',
-          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide also has Go live and Edit buttons, and ▶ Present sends the first slide and turns the output on. If the output is off or blacked out, the slide is marked as held; hover it to see why.',
+          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide also has Go live and Edit buttons, and ▶ Present sends the first slide and turns Audience on. If the audience screens are off or blacked out, the slide is marked as held; hover it to see why.',
           list: [
             'Space, → or Page Down: next slide, continuing into the next item in the playlist at the end.',
             'Backspace (⌫ on Mac), ← or Page Up: previous slide.',
             'Shift+Enter: send the selected slide live.',
             'Enter: Quick edit the selected slide’s text. F2 or E: open it in the slide editor. In a song, E jumps to the Ending instead (see Section hotkeys).',
             'Ctrl+R (⌘R on Mac): open the item in the reflow editor at the selected slide.',
-            'Filter slides narrows the deck by text or section; Grid, List and Size change the view. In Grid, the slides widen to fill each row.',
+            'Filter slides narrows the deck by text or section; Grid, List and Size change the view. In Grid, the slides are drawn at the size chosen, from the left of each row; at the slider’s right end one slide fills the width.',
             'Add to quick outputs, on a slide’s right-click menu, copies the slide into an item named Quick outputs, for slides you show often.'
           ]
         },

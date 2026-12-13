@@ -70,7 +70,7 @@ export const OUTPUTS: DocGroup = {
           list: [
             'The button at the bottom right chooses what the preview shows: All outputs tiles every screen, or pick one. Web display turns the web display on or off, and Output settings… opens Settings → Outputs.',
             'The button beside it switches looks (see Looks).',
-            'Right-click the preview to clear a layer, Edit scripture theme, Open on Display <n> (puts the first output on that monitor and turns the output on), or open Output settings….'
+            'Right-click the preview to clear a layer, Edit scripture theme, Open on Display <n> (puts the first output on that monitor and turns Audience on), or open Output settings….'
           ]
         },
         {
@@ -404,7 +404,7 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'What it shows',
-          p: 'The web display follows the program: slides as designed, verses, AI notes, the media layer, props and messages. It stays black while the output is off or blacked out, with a note in the corner saying why.',
+          p: 'The web display follows the program: slides as designed, verses, AI notes, the media layer, props and messages. It stays black while Audience is off or the screens are blacked out, with a note in the corner saying why.',
           list: [
             'Mirrors picks the screen whose layers and theme options it follows: verse numbers, translation name, note type, and whether verses and notes fade. First active screen by default.',
             'Verses and notes use the web display’s own layout; only the options above follow the theme.',

@@ -40,8 +40,9 @@ export const BIBLE: DocGroup = {
           list: [
             'A reference that was said goes live at once.',
             'A quoted passage goes live only when its confidence reaches the percentage beside Auto live, 85 by default. Below that, it waits in the panel.',
-            'The same reference is not sent again by itself within two minutes.',
+            'The same reference is not sent again by itself within two minutes, unless it is named again after another went up.',
             'A chapter heard without its verse (Held back) is never sent by itself.',
+            'A passage quoted in passing, with none of its chapter named in the last two minutes, as in a prayer or the notices, waits in the panel marked Held back.',
             'An item in the order of service can set what Auto live sends while it runs, such as only its songs, or nothing at all.',
             'Verses must be on under Auto live sends, in Settings → Bible & AI → General.',
             'A passage such as “Romans 8 verses 28 to 39” goes up as its first verse. As the reader reads, the next verse goes up, including past the end of the passage if they read on. See Scripture on screen.'
