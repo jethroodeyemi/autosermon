@@ -8,7 +8,7 @@
  * detector, Auto live in the window, the follower and the requests layer.
  */
 import { expect, test } from '@playwright/test'
-import { invoke, launch, startFakeAsr, type FakeAsr, type Harness } from './helpers'
+import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import { defaultSettings } from '../../src/shared/defaults'
 import type { ProgramState } from '../../src/shared/types'
 
@@ -131,7 +131,16 @@ test('"go on to verse 9" and "go back one verse" move inside the reading, one af
   expect(await up()).toBe('Psalms 146:9 [6-10]')
 
   asr.say('Go back one verse.', true)
-  await expect.poll(up, { timeout: 5000 }).toBe('Psalms 146:8 [6-10]')
+  try {
+    await expect.poll(up, { timeout: 5000 }).toBe('Psalms 146:8 [6-10]')
+  } catch (err) {
+    // What the requests layer made of the words, and why, for a machine where this goes otherwise.
+    const said = await storeState<Array<{ rule: string; decision: string; action: string; target: string; why?: string }>>(h.page, 'requests')
+    const director = await invoke<{ autoLive?: boolean; singingNow?: boolean }>(h.page, 'director:state')
+    console.log('[173] requests:', JSON.stringify(said.map((r) => [r.rule, r.decision, r.action, r.target, r.why ?? ''])))
+    console.log('[173] director:', JSON.stringify({ autoLive: director.autoLive, singingNow: director.singingNow }))
+    throw err
+  }
 })
 
 test('a reading that runs on into the next chapter is followed into it', async () => {

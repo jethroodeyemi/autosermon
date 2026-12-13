@@ -219,6 +219,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     const first = find(initialId)
     return { past: [], present: first ? clone(first) : null, future: [] }
   })
+  // The layout the editor landed on because the one asked for was not in the list yet (see the effect after `load`).
+  const fellBackTo = useRef<Id | null>(initialId && !stageLayouts.some((l) => l.id === initialId) ? (stageLayouts[0]?.id ?? null) : null)
   const draft = hist.present
   /*
    * The screen the editor was opened for, while the layout it was opened on is
@@ -282,12 +284,29 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     setSelection([])
   }
 
-  // The library arrives after the editor can open: land on the first layout once there is one.
+  // The library arrives after the editor can open: land on the layout asked for once there is one, else the first.
   useEffect(() => {
-    if (draft || stageLayouts.length === 0) return
-    load(find(initialId))
+    if (stageLayouts.length === 0) return
+    if (!draft) {
+      const layout = find(initialId)
+      if (initialId && layout?.id !== initialId) fellBackTo.current = layout?.id ?? null
+      load(layout)
+      return
+    }
+    /*
+     * A layout saved from the main process a moment before the editor is
+     * opened on it (the assistant, a peer, the LAN API) can reach the list
+     * after the editor, which had landed on the first layout and stayed there
+     * (12 Dec 2026, a slow Mac). It moves to the one asked for, unless a
+     * change has been made or another layout chosen since.
+     */
+    const fallback = fellBackTo.current
+    const asked = fallback === null ? undefined : stageLayouts.find((l) => l.id === initialId)
+    if (!asked) return
+    fellBackTo.current = null
+    if (draft.id === fallback && !dirty) load(asked)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageLayouts.length])
+  }, [stageLayouts])
 
   // An undo, a delete or another layout can take selected objects away.
   useEffect(() => {
