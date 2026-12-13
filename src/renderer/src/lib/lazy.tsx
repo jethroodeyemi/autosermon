@@ -1,4 +1,4 @@
-import React, { Suspense } from 'react'
+import React, { Suspense, useRef } from 'react'
 
 /**
  * A screen or editor whose code is fetched when it is first wanted, or sooner.
@@ -28,7 +28,16 @@ export function lazyWithPreload(load: () => Promise<{ default: React.FC }>): Laz
     }))
   const Lazy = React.lazy(preload)
   const Component = (): React.JSX.Element => {
-    const Loaded = loaded
+    /*
+     * The same element for as long as it is mounted. Opened before its code
+     * was in, it stays on the lazy path, which renders the screen itself once
+     * loaded; switching to `Loaded` as the code arrived made the next
+     * re-render from above a different element, and React built the screen
+     * again, dropping what was on it: on 12 Dec a MIDI mapping being taught
+     * was lost when a pedal plugged in re-rendered the app, and an editor's
+     * unsaved changes could go the same way.
+     */
+    const Loaded = useRef(loaded).current
     if (Loaded) return <Loaded />
     return (
       <Suspense fallback={null}>

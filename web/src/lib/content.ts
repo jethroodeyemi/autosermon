@@ -385,6 +385,7 @@ export const RELEASES: Release[] = [
       { kind: 'FIX', text: 'Installing the speech models stopped at “The download was incomplete” from 7 November, when one of the models was published again as a different file. Each model is now fetched from the exact version AutoSermon was tested with.' },
       { kind: 'FIX', text: 'Applying a theme with no place of its own for the words, such as Clean, after Lower third left the words at the bottom. They go back where a new slide has them.' },
       { kind: 'FIX', text: 'A menu open as the page changed, such as the transcript’s, stayed on the screen until AutoSermon was restarted.' },
+      { kind: 'FIX', text: 'Settings, a screen or an editor opened in the first seconds after AutoSermon started could start over a moment later and lose what was on it, such as a MIDI mapping being taught when a device was plugged in.' },
       { kind: 'FIX', text: 'Computers signed in through the browser were all listed as Windows, with no version, in your account’s devices.' }
     ]
   },
