@@ -416,6 +416,15 @@ test('a stage layout of Output objects is a multiview of the screens it names, o
   })
   await invoke(h.page, 'program:stageLayout', MULTI.id, `${P}-multiview`)
   await expect.poll(async () => (await outputNow(MULTI.id))?.stageLayoutId).toBe(`${P}-multiview`)
+  // And the window has both, the layout and the screen on it, before its menu is read: on a slow runner the news of a call made here can lag it.
+  const heard = (id: string): Promise<string | null> =>
+    h.page.evaluate((outputId) => {
+      type Seen = { program: { outputs: Array<{ id: string; stageLayoutId?: string | null }> }; stageLayouts: Array<{ id: string }> }
+      const st = (window as unknown as { __STORE__: { getState: () => Seen } }).__STORE__.getState()
+      const o = st.program.outputs.find((x) => x.id === outputId)
+      return o?.stageLayoutId && st.stageLayouts.some((l) => l.id === o.stageLayoutId) ? o.stageLayoutId : null
+    }, id)
+  await expect.poll(() => heard(MULTI.id)).toBe(`${P}-multiview`)
 
   // Designed in the editor, opened for the multiview screen from the Stage tab.
   await goTo(h.page, 'service')

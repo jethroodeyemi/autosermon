@@ -58,6 +58,27 @@
   border-right: 1px solid var(--border);
 }
 
+/* The Presentation screen's left column: the library, and under it the requests heard while there are any. */
+.libraryColumn {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  border-right: 1px solid var(--border);
+}
+.libraryColumn > .sidebar {
+  flex: 1;
+  height: auto;
+  border-right: 0;
+}
+.libraryColumn > .heardRail {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  border-bottom: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .tabsRow {
   flex: none;
   padding: 8px 10px 0;

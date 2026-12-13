@@ -420,15 +420,20 @@ test.describe('General', () => {
         await h.page.waitForTimeout(700)
       }
       await expect.poll(async () => (await cards()).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(refs.length - 1)
+      // The last one too: settled words that end on a verse wait up to four seconds for the words after them (detect.ts TAIL_HOLD_MS), so the card itself is waited for.
+      await expect.poll(cards, { timeout: 10_000 }).toContain('Hebrews 11:1')
       const body = h.page.locator('[class*="detBody"]').first()
       await body.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
       await h.page.waitForTimeout(300)
       expect(await body.evaluate((el) => el.scrollTop), 'the list is long enough to scroll').toBeGreaterThan(0)
       say('And now turn to Revelation 21 verse 4.')
-      await h.page.waitForTimeout(2500)
-      const after = await body.evaluate((el) => el.scrollTop)
-      if (follow) expect(after, 'it did not follow the new detection').toBe(0)
-      else expect(after, 'it scrolled with following off').toBeGreaterThan(0)
+      await expect.poll(cards, { timeout: 8_000 }).toContain('Revelation 21:4')
+      const scrolled = (): Promise<number> => body.evaluate((el) => el.scrollTop)
+      if (follow) await expect.poll(scrolled, { message: 'it did not follow the new detection' }).toBe(0)
+      else {
+        await h.page.waitForTimeout(1000)
+        expect(await scrolled(), 'it scrolled with following off').toBeGreaterThan(0)
+      }
     }
   })
 

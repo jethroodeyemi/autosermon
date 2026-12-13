@@ -29,7 +29,7 @@ import { NVIDIA_DEFAULT, nvidiaModel } from '../../src/main/services/transcripti
 import type { TranscriptLine, TranscriptionStatus } from '../../src/shared/types'
 
 const MODEL = nvidiaModel(NVIDIA_DEFAULT)!
-const CLIP = `https://huggingface.co/${MODEL.stream.repo}/resolve/main/test_wavs/1.wav`
+const CLIP = `https://huggingface.co/${MODEL.stream.repo}/resolve/${MODEL.stream.rev}/test_wavs/1.wav`
 const SAID =
   'God as a direct consequence of the sin which man thus punished had given her a lovely child whose place was on ' +
   'that same dishonoured bosom to connect her parent for ever with the race and descent of mortals and to be ' +

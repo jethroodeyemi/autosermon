@@ -185,7 +185,7 @@ export const TRANSCRIPTION: DocGroup = {
       sections: [
         {
           h: 'How it works',
-          p: 'While transcription runs, AutoSermon listens for someone asking the desk for something: a passage, the next verse, a slide, a version. Each request adds a line to the rail above the transcript. Set it up under Settings → Transcription → Advanced → Requests from the room.'
+          p: 'While transcription runs, AutoSermon listens for someone asking the desk for something: a passage, the next verse, a slide, a version. Each request adds a line to the rail: above the transcript on the Bible screen, and under the library on the Presentation screen. Set it up under Settings → Transcription → Advanced → Requests from the room.'
         },
         {
           h: 'Ignore, Suggest or Act',

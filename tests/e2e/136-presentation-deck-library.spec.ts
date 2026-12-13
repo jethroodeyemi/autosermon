@@ -11,7 +11,7 @@ import { expect, test, type Locator } from '@playwright/test'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { makeId, textSlide } from '../../src/shared/defaults'
+import { DECK_SIZES, makeId, textSlide } from '../../src/shared/defaults'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import type { Folder, LibrarySnapshot } from '../../src/shared/ipc'
 import type { Playlist, ServiceItem, Settings, Slide } from '../../src/shared/types'
@@ -381,16 +381,18 @@ test.describe('deck toolbar', () => {
     }
 
     // A row starts at the deck's left, its cards the grid's gap apart, and what is left is at its right.
-    const three = Math.floor((across - 20) / 3) - 40
-    await slide(three)
-    await expect.poll(async () => Math.round((await box(0)).width)).toBe(three)
+    // Three across, or two where the deck is too narrow for three at the slider's left end (a runner's small screen).
+    const n = Math.floor((across - 20) / 3) - 40 >= DECK_SIZES.min ? 3 : 2
+    const size = Math.floor((across - 10 * (n - 1)) / n) - 40
+    await slide(size)
+    await expect.poll(async () => Math.round((await box(0)).width)).toBe(size)
     const left = (await scroller.boundingBox())!.x + 12
-    const [a, b, c] = [await box(0), await box(1), await box(2)]
-    expect(Math.abs(a.y - c.y), 'three across').toBeLessThan(1)
+    const row = await Promise.all(Array.from({ length: n }, (_, i) => box(i)))
+    const [a, z] = [row[0]!, row[n - 1]!]
+    expect(Math.abs(a.y - z.y), `${n} across`).toBeLessThan(1)
     expect(Math.abs(a.x - left)).toBeLessThan(1.5)
-    expect(Math.round(b.x - (a.x + a.width)), 'the grid’s gap').toBe(10)
-    expect(Math.round(c.x - (b.x + b.width)), 'the grid’s gap').toBe(10)
-    expect(left + across - (c.x + c.width), 'the spare room at the right').toBeGreaterThan(100)
+    for (let i = 1; i < n; i++) expect(Math.round(row[i]!.x - (row[i - 1]!.x + row[i - 1]!.width)), 'the grid’s gap').toBe(10)
+    expect(left + across - (z.x + z.width), 'the spare room at the right').toBeGreaterThan(30 * n)
 
     // The right end: one slide the deck's width, saved as one across for a deck made wider later.
     await slide(across)

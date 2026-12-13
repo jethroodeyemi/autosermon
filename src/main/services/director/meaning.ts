@@ -31,6 +31,8 @@ import type { MeaningWorkerConfig } from './meaning-worker'
 export const MEANING_MODEL = {
   dir: 'e5-small-v2',
   repo: 'Xenova/e5-small-v2',
+  /** The commit fetched from, never `main`, which can move (see nvidia/install.ts NvidiaComponent.rev). */
+  rev: '02af79985278377e65c724a76275707cb0333c70',
   prefix: 'query: ',
   files: [
     ['onnx/model_quantized.onnx', 34_014_367],
@@ -87,7 +89,7 @@ export const ensureMeaningModel = (ctx: ServiceContext): Promise<boolean> => {
       for (const [name, bytes] of MEANING_MODEL.files) {
         const dest = fileOf(ctx, name)
         if ((await sizeOf(dest)) === bytes) continue
-        await fetchFile(`https://huggingface.co/${MEANING_MODEL.repo}/resolve/main/${name}`, dest)
+        await fetchFile(`https://huggingface.co/${MEANING_MODEL.repo}/resolve/${MEANING_MODEL.rev}/${name}`, dest)
       }
       return await meaningInstalled(ctx)
     } catch (err) {

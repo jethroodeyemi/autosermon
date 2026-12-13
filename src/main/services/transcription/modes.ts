@@ -1179,7 +1179,8 @@ export const LOCAL_MODELS: LocalModelDef[] = [
     tag: 'fast',
     file: 'ggml-base.bin',
     size: 147_951_465,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin'
+    // A commit, not `main`, which can move (see nvidia/install.ts NvidiaComponent.rev).
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin'
   },
   {
     id: 'whisper-small',
@@ -1187,7 +1188,7 @@ export const LOCAL_MODELS: LocalModelDef[] = [
     tag: 'accurate',
     file: 'ggml-small.bin',
     size: 487_601_967,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin'
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin'
   }
 ]
 

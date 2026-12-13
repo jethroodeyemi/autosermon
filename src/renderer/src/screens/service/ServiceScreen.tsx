@@ -36,6 +36,7 @@ import {
 import { DestinationDialog, type Destination } from '@/overlays/DestinationDialog'
 import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from './MediaDock'
+import { HeardRail } from './HeardRail'
 import { LibrarySidebar } from './LibrarySidebar'
 import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
@@ -1710,8 +1711,16 @@ export const ServiceScreen: React.FC = () => {
         onSizes={onSizes}
         className={s.screen}
       >
-        {/* The library and playlists, with the items under them. The transcript is on the Bible screen. */}
-        {sidebar}
+        {/*
+          The library and playlists, with the items under them. The transcript
+          is on the Bible screen; what the room asks the desk for stays here
+          too, under the library, while there is any (HeardRail). It was in the
+          transcript, and went with it.
+        */}
+        <div className={s.libraryColumn}>
+          {sidebar}
+          <HeardRail />
+        </div>
         {stage}
         <RightRail className={s.rail} />
       </PanelGroup>

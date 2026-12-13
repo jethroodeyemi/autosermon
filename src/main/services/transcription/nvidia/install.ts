@@ -130,12 +130,23 @@ export interface NvidiaComponent {
   /** Directory under models/nvidia, and the name the export was published under. */
   dir: string
   repo: string
+  /**
+   * The commit its files are fetched from, never `main`, which moves: on
+   * 7 Nov 2026 the Parakeet export was published again with an encoder of
+   * 652,282,309 bytes, not the 652,184,296 measured here, and from then every
+   * new install of the pair stopped at "The download was incomplete".
+   */
+  rev: string
   files: Array<[string, number]>
 }
+
+/** Where one of a component's files is fetched from: its pinned commit. */
+export const componentUrl = (c: NvidiaComponent, name: string): string => `https://huggingface.co/${c.repo}/resolve/${c.rev}/${name}`
 
 export const NEMOTRON_560: NvidiaComponent = {
   dir: 'sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25',
   repo: 'csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25',
+  rev: '52056fdc070914a48dcd68b31b44d6a6f5b85902',
   files: [
     ['encoder.int8.onnx', 652_916_849],
     ['decoder.int8.onnx', 7_257_753],
@@ -146,6 +157,8 @@ export const NEMOTRON_560: NvidiaComponent = {
 export const PARAKEET_V2: NvidiaComponent = {
   dir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
   repo: 'csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
+  // 16 Aug 2025: the export measured and shipped; the one of 7 Nov 2026 is another file (see `rev`).
+  rev: '1ab9323565ddb038682214b292f588070a538ce2',
   files: [
     ['encoder.int8.onnx', 652_184_296],
     ['decoder.int8.onnx', 7_257_753],
@@ -164,6 +177,7 @@ export const PARAKEET_V2: NvidiaComponent = {
 export const SPEAKER: NvidiaComponent = {
   dir: 'speaker-embedding-models',
   repo: 'csukuangfj/speaker-embedding-models',
+  rev: '7829dca2f727a909e19d85983779c16db91a8f98',
   files: [['3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx', 29_596_979]]
 }
 
@@ -177,6 +191,7 @@ export const SPEAKER: NvidiaComponent = {
 export const TAGGER: NvidiaComponent = {
   dir: 'sherpa-onnx-ced-small-audio-tagging-2024-04-19',
   repo: 'k2-fsa/sherpa-onnx-ced-small-audio-tagging-2024-04-19',
+  rev: 'afbf166bdf847d68f2adfe0c358be20d704c2289',
   files: [
     ['model.int8.onnx', 22_626_947],
     ['class_labels_indices.csv', 14_675]
@@ -418,7 +433,7 @@ export const installNvidiaModel = async (
           continue
         }
         const label = `${def.name} (part ${part} of ${parts})`
-        await fetchTo(ctx, { label, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest, progress)
+        await fetchTo(ctx, { label, url: componentUrl(c, name), bytes }, dest, progress)
         const got = await sizeOf(dest)
         if (got !== bytes) throw new Error(`The ${def.name} download was incomplete. Try again.`)
       }
@@ -442,7 +457,7 @@ const fetchExtra = async (ctx: ServiceContext, c: NvidiaComponent, label: string
         progress.onBytes?.(bytes)
         continue
       }
-      await fetchTo(ctx, { label, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest, { ...progress, quiet: true })
+      await fetchTo(ctx, { label, url: componentUrl(c, name), bytes }, dest, { ...progress, quiet: true })
     }
     return await componentInstalled(ctx, c)
   } catch (err) {

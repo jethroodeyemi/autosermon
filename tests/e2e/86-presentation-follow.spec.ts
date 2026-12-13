@@ -154,6 +154,11 @@ test('preaching what the next slide says moves the deck there', async () => {
 })
 
 test('a request moves the deck once, as it is heard, and not again when it settles', async () => {
+  // Just after the words took the deck on, "next slide" asks for the slide they took it to, and it stays (deck.ts requests).
+  asr.say('Next slide.', true)
+  await h.page.waitForTimeout(1_500)
+  expect(await shownSlide(), 'the screens caught up with the sermon, and went past it').toBe(1)
+
   asr.say('Okay, next slide', false)
   await expect.poll(shownSlide, { timeout: 5_000 }).toBe(2)
   asr.say('Okay, next slide please.', true)

@@ -366,9 +366,9 @@ test('a passage is a passage, and a chapter is its first verse', async () => {
   expect(await detect('Judges 4')).toEqual(['Judges 4:1'])
   expect(await detect('please turn to John 2')).toEqual(['John 2:1'])
   expect(await detect('Psalm 23')).toEqual(['Psalms 23:1'])
-  // Including one written out as the whole chapter.
-  expect(await detect('Exodus 3:1-22')).toEqual(['Exodus 3:1'])
-  expect(await detect('Genesis 1:1-31')).toEqual(['Genesis 1:1'])
+  // A whole chapter with its verses given, first to last, is the passage asked for, and goes up a verse at a time (detect.ts versesSaidWhole).
+  expect(await detect('Exodus 3:1-22')).toEqual(['Exodus 3:1-22'])
+  expect(await detect('Genesis 1:1-31')).toEqual(['Genesis 1:1-31'])
 
   // A passage inside a chapter is left exactly as it was asked for.
   expect(await detect('Genesis 1:1-5')).toEqual(['Genesis 1:1-5'])

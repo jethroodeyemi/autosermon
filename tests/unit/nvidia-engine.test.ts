@@ -10,7 +10,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { gzipSync } from 'fflate'
-import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { MEANING_MODEL } from '../../src/main/services/director/meaning'
 import { LOCAL_MODELS, recommendedLocalModel, resolveModelId } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
@@ -263,5 +264,26 @@ describe('when a paragraph ends', () => {
     expect(endsParagraph(facts({ ahead: true, final: true, overlong: true }))).toBe(true)
     expect(endsParagraph(facts({ ahead: true, final: true, gap: 9, committed: '' }))).toBe(false)
     expect(endsParagraph(facts({ ahead: true, final: true, open: false }))).toBe(true)
+  })
+})
+
+/*
+ * On 7 Nov 2026 the Parakeet export was published again, with another
+ * encoder, and every new install fetched from `main` stopped at "The download
+ * was incomplete". Each file is fetched from the commit it was measured at.
+ */
+describe('every model downloaded comes from a fixed commit', () => {
+  const COMMIT = /^[0-9a-f]{40}$/
+  it('the speech models, the speaker model and the tagger', () => {
+    const parts = [...NVIDIA_MODELS.flatMap((m) => [m.stream, m.settle]), SPEAKER, TAGGER]
+    for (const c of parts) {
+      expect(c.rev, c.repo).toMatch(COMMIT)
+      for (const [name] of c.files) expect(componentUrl(c, name)).toBe(`https://huggingface.co/${c.repo}/resolve/${c.rev}/${name}`)
+    }
+    expect(PARAKEET_V2.rev).toBe('1ab9323565ddb038682214b292f588070a538ce2')
+  })
+  it('the meaning model and the whisper models', () => {
+    expect(MEANING_MODEL.rev).toMatch(COMMIT)
+    for (const m of LOCAL_MODELS) if ('url' in m && typeof m.url === 'string' && m.url.includes('huggingface.co')) expect(m.url).toMatch(/\/resolve\/[0-9a-f]{40}\//)
   })
 })

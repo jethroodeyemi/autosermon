@@ -1,13 +1,14 @@
 ## A passage a verse at a time, Audience and Stage, and surer auto control
+- Installing the speech models works again. Since 7 November it stopped at “The download was incomplete”.
 - A Bible passage goes up one verse at a time, so the words stay large. With Auto live on, the next verse goes up as it is read. Turn it off in Settings → Bible & AI, under Reading.
-- Auto control is surer. Scripture quoted in passing waits in Detected for you to send. Songs put up fewer wrong lines. Sermon slides follow what is said, including points headed Lesson 3 or Reason two. The timer follows the parts of the service more closely. Two small models download the first time they are needed.
+- Auto control is surer. Scripture quoted in passing waits in Detected for you to send. Songs put up fewer wrong lines. Sermon slides follow what is said, including points headed Lesson 3 or Reason two. The timer follows the parts of the service more closely. Two small models download when first needed.
 - Audience and Stage in the header turn the audience and stage screens on and off separately.
-- A message with {Timer} shows the timer under it, to set and start there. Insert is now Add token.
+- A message with {Timer} shows the timer under it, to set and start there.
 - The Size slider draws slides at the size chosen, from the left. At its right end one slide fills the width.
 - Layers and backgrounds take a picture or a video as one choice, Media.
-- A theme with no place of its own for the words, such as Clean, puts them back in the middle.
+- A theme with no place for the words, such as Clean, puts them back in the middle.
 - Add content remembers the folder and playlist you chose last, after a restart too.
 - PowerPoint import keeps the words of SmartArt diagrams.
 - A menu open as the page changed no longer stays on the screen.
 - The live transcript is on the Bible screen only.
-- Error reports, off unless you turn them on in Settings → Account, send the app’s errors, with quoted words, paths and addresses taken out.
+- Error reports, off unless turned on in Settings → Account, send the app’s errors with quoted words, paths and addresses taken out.

@@ -380,8 +380,9 @@ export const RELEASES: Release[] = [
       { kind: 'CHANGE', text: 'The Size slider on the Presentation screen draws slides at the size chosen, from the left of each row. At its right end one slide fills the width.' },
       { kind: 'CHANGE', text: 'In the slide editor, the theme editors and screen looks, layers and backgrounds take a picture or a video as one choice, Media. The file chosen sets which.' },
       { kind: 'CHANGE', text: 'Add content, new songs and imports offer the folder and playlist you chose last, after a restart too, with songs’ folder kept apart.' },
-      { kind: 'CHANGE', text: 'The live transcript is on the Bible screen only. The Presentation screen’s left column is the library.' },
+      { kind: 'CHANGE', text: 'The live transcript is on the Bible screen only. The Presentation screen’s left column is the library, with requests from the room under it when there are any.' },
       { kind: 'CHANGE', text: 'Output on at launch, in Settings → Outputs, is now Screens on at launch.' },
+      { kind: 'FIX', text: 'Installing the speech models stopped at “The download was incomplete” from 7 November, when one of the models was published again as a different file. Each model is now fetched from the exact version AutoSermon was tested with.' },
       { kind: 'FIX', text: 'Applying a theme with no place of its own for the words, such as Clean, after Lower third left the words at the bottom. They go back where a new slide has them.' },
       { kind: 'FIX', text: 'A menu open as the page changed, such as the transcript’s, stayed on the screen until AutoSermon was restarted.' },
       { kind: 'FIX', text: 'Computers signed in through the browser were all listed as Windows, with no version, in your account’s devices.' }
