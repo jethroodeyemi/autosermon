@@ -721,6 +721,17 @@ export interface Detection {
    * chapter named shortly before.
    */
   outsidePassage?: boolean
+  /**
+   * Held for the words after it, a verse number they might have grown, and
+   * the screens moved while it waited: a request from the room, the reading
+   * followed on, a voice command, each on words as new as its own or newer.
+   *
+   * Shown in the panel, and never sent by Auto live. On 12 Dec "Go on to
+   * verse 9" was done at once by the room's request, the 9 held for the words
+   * after it was let go by "Go back one verse", and it went up over the verse
+   * 8 those words had just put up (spec 173).
+   */
+  overtaken?: boolean
 }
 
 export interface AiNote {

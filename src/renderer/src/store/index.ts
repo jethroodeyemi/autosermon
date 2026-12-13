@@ -1911,6 +1911,8 @@ export const useStore = create<Store>()(
             !e.detection.chapterOpening &&
             // So is scripture quoted in passing, outside the passage in hand (Detection.outsidePassage).
             !e.detection.outsidePassage &&
+            // And a verse held for the words after it while the screens moved on them (Detection.overtaken).
+            !e.detection.overtaken &&
             autoLives(get().settings, 'verse', overNothing ? null : sessionAutoLive(get())) &&
             // Nor one the presentation being followed quotes: that goes up as its slide.
             !quotedByDeck(get().director, e.detection) &&

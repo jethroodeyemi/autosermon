@@ -2625,7 +2625,8 @@ const onDetection = (detection: Detection): void => {
    * itself off the screens for the same reason; see DirectorState.presentation.
    */
   const quoting = deck?.slideQuoting(detection.verses)
-  if (quoting !== undefined && quoting !== null && quoting !== deck?.slide) showDeckSlide(quoting, 'verse')
+  // Not one the screens moved past while it waited (Detection.overtaken).
+  if (quoting !== undefined && quoting !== null && quoting !== deck?.slide && !detection.overtaken) showDeckSlide(quoting, 'verse')
   /*
    * And while it is read, words do not move the deck (deck.ts `reading`): the
    * verse named and the few after it, which a preacher reads on into — "1

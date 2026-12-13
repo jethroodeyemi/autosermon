@@ -2045,6 +2045,13 @@ export interface Detector {
   onProvisionalLine: (text: string, heardAt?: number, quiet?: number) => void
   /** On-demand run over arbitrary text; emits nothing. */
   detectNow: (text: string) => Promise<Detection[]>
+  /**
+   * The screens moved on the words just handed over, by another path: a
+   * request from the room, the reading followed on, a voice command. A verse
+   * held for the words after it (see onFinalLine) is then older than what is
+   * up, and is let go to the panel only (Detection.overtaken).
+   */
+  screensMoved: () => void
   /** Clears the rolling window and the dedupe ring (new session). */
   reset: () => void
 }
@@ -2876,7 +2883,7 @@ export const createDetector = (
    * A verse the settled words ended on, held for the words after it (see
    * onFinalLine): the number may be the front of the one said next.
    */
-  let tailHeld: { detections: Detection[]; line: string; seq: number; emit: (found: Detection[]) => void } | null = null
+  let tailHeld: { detections: Detection[]; line: string; seq: number; emit: (found: Detection[]) => void; overtaken?: boolean } | null = null
   let tailTimer: NodeJS.Timeout | null = null
   /** The number the newest provisional words ended on, if they did (see onFinalLine). */
   let endedOn: string | undefined
@@ -2886,7 +2893,7 @@ export const createDetector = (
     tailTimer = null
     const held = tailHeld
     tailHeld = null
-    if (send && held && versesRaised === held.seq) held.emit(held.detections)
+    if (send && held && versesRaised === held.seq) held.emit(held.overtaken ? held.detections.map((d) => ({ ...d, overtaken: true })) : held.detections)
   }
   /** A verse whose tens may still be growing, let go if no update follows (see onProvisionalLine). */
   let unfinishedTimer: NodeJS.Timeout | null = null
@@ -4978,6 +4985,10 @@ export const createDetector = (
       const taken = new Set(direct.map((d) => dedupeKey(d.ref)))
       const paraphrase = await tier2([line], line)
       return [...direct, ...paraphrase.filter((d) => !taken.has(dedupeKey(d.ref)))]
+    },
+
+    screensMoved(): void {
+      if (tailHeld) tailHeld.overtaken = true
     },
 
     reset(): void {

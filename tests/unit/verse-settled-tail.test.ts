@@ -109,3 +109,41 @@ describe('a verse the settled words end on', () => {
     expect(raisedAt.get(found[0]!)).toBe(0)
   })
 })
+
+describe('a verse held while the screens move on', () => {
+  // "Go on to verse 9" is done at once by the room's request; the 9 held for the words after it must not take back the "go back one verse" (12 Dec, spec 173).
+  const asked = (moved: boolean): ReturnType<typeof detectionsOf> =>
+    detectionsOf((d, wait) => {
+      d.onFinalLine('Psalm 146 verses 6 to 10.')
+      wait(2_000)
+      d.onFinalLine('Psalm 146 verses 6 to 10. Go on to verse 9.')
+      if (moved) d.screensMoved()
+      wait(1_800)
+      d.onFinalLine('Psalm 146 verses 6 to 10. Go on to verse 9. Go back one verse.')
+    })
+
+  it('goes to the panel only, overtaken', () => {
+    const found = asked(true)
+    expect(show(found)).toEqual(['Psalms 146:6-10', 'Psalms 146:9'])
+    expect(found.map((d) => d.overtaken === true)).toEqual([false, true])
+    expect(raisedAt.get(found[1]!)).toBe(3_800)
+  })
+
+  it('goes to the screens as before when nothing else moved them', () => {
+    const found = asked(false)
+    expect(show(found)).toEqual(['Psalms 146:6-10', 'Psalms 146:9'])
+    expect(found.some((d) => d.overtaken)).toBe(false)
+  })
+
+  it('is not marked by a move made before it was held', () => {
+    const found = detectionsOf((d, wait) => {
+      d.onFinalLine('Psalm 146 verses 6 to 10.')
+      d.screensMoved()
+      wait(2_000)
+      d.onFinalLine('Psalm 146 verses 6 to 10. Go on to verse 9.')
+      wait(1_800)
+      d.onFinalLine('Psalm 146 verses 6 to 10. Go on to verse 9. And the Lord.')
+    })
+    expect(found.some((d) => d.overtaken)).toBe(false)
+  })
+})

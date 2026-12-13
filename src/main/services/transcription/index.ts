@@ -283,6 +283,7 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
   if (fresh) versions?.observe(text, fresh)
   trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
   detector?.onFinalLine(forDetector, heardAt)
+  const shows = showsNow()
   // The reading up followed on, before the requests read "next verse" out of the same words.
   reading?.hear(id, text, true, heardAt)
   /*
@@ -293,7 +294,22 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
    * twice moves the screens twice. See requests/grammar.ts.
    */
   if (requests?.observe(id, forDetector, fresh, heardAt)) requestLine = id
+  movedOn(shows)
   if (fresh) notes?.push(fresh)
+}
+
+/** What the screens last showed, by its number (program lastShow). */
+const showsNow = (): number | undefined => ctxRef?.services.program?.lastShow?.().seq
+
+/**
+ * The screens moved since `shows` on the words just heard, by the reading
+ * followed on, a request or a voice command: a verse the detector holds for
+ * the words after it is older than what is up (Detector.screensMoved). Only
+ * these, which act on the words at once in this process; Auto live acts on
+ * the detector's own verses, a moment later, in the window.
+ */
+const movedOn = (shows: number | undefined): void => {
+  if (shows !== undefined && showsNow() !== shows) detector?.screensMoved()
 }
 
 /**
@@ -468,7 +484,11 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
      * seconds, and waiting for them to settle put each one up as the reader
      * finished it.
      */
-    if (clean) reading?.hear(line.id, line.text, false, line.heardAt)
+    if (clean) {
+      const shows = showsNow()
+      reading?.hear(line.id, line.text, false, line.heardAt)
+      movedOn(shows)
+    }
     return
   }
   /*
@@ -476,7 +496,11 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    * unless the request layer has already acted on this paragraph, in which
    * case the room has been answered once and must not be answered twice.
    */
-  if (requestLine !== line.id && voice?.handle(clean)) return
+  const shows = showsNow()
+  if (requestLine !== line.id && voice?.handle(clean)) {
+    movedOn(shows)
+    return
+  }
   /*
    * The paragraph so far, not the words this pass happened to add.
    *

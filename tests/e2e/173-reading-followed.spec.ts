@@ -126,7 +126,7 @@ test('"go on to verse 9" and "go back one verse" move inside the reading, one af
 
   asr.say('Go on to verse 9.', true)
   await expect.poll(up, { timeout: 5000 }).toBe('Psalms 146:9 [6-10]')
-  // A pause, as a reader makes between asks: the request moved the screens at once, and the same words reach them again through Auto live a moment later.
+  // A pause, as a reader makes between asks. The request moved the screens at once; the 9 the detector holds for the words after it is let go by the next ask, and must not take the screens back from it (Detection.overtaken).
   await h.page.waitForTimeout(1500)
   expect(await up()).toBe('Psalms 146:9 [6-10]')
 
