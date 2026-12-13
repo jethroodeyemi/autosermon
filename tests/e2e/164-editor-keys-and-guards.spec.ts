@@ -171,7 +171,7 @@ test.describe('in one app', () => {
   test('one Ctrl+Z undoes a whole run of the Dim slider, with the slider still in focus', async () => {
     const page = rig.page
     await openThemeEditor(page)
-    await themeEditor(page).getByRole('tab', { name: 'Image', exact: true }).click()
+    await themeEditor(page).getByRole('tab', { name: 'Media', exact: true }).click()
     const dim = themeEditor(page).locator('input[type="range"][title="Background dim"]')
     await expect(dim).toHaveValue('0')
     await dim.focus()
@@ -181,7 +181,7 @@ test.describe('in one app', () => {
     await page.keyboard.press('ControlOrMeta+z')
     await expect(dim, 'Ctrl+Z took back one step of the slider, or nothing').toHaveValue('0')
     // The picture background before it is one step further back.
-    await expect(themeEditor(page).getByRole('tab', { name: 'Image', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(themeEditor(page).getByRole('tab', { name: 'Media', exact: true })).toHaveAttribute('aria-selected', 'true')
     await leaveThemeEditor(page)
   })
 

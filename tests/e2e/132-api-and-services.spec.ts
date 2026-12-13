@@ -328,7 +328,12 @@ test('Next and Previous say why they cannot move instead of moving something els
 })
 
 test('Next and Previous step a reading verse by verse, into the next chapter, as the Bible screen’s keys do', async () => {
+  // A passage goes up a verse at a time (Settings → Bible & AI → Detection → Reading).
   expect((await api('POST', '/output/scripture', { ref: 'John 3:35-36' })).status).toBe(200)
+  expect((await program()).content).toMatchObject({ type: 'scripture', ref: 'John 3:35', reading: { chapter: 3, verse: 35, endVerse: 36 } })
+  const inside = await api('POST', '/output/next')
+  expect(inside.status).toBe(200)
+  expect(inside.body.ref).toBe('John 3:36')
   const next = await api('POST', '/output/next')
   expect(next.status).toBe(200)
   expect(next.body.ref).toBe('John 4:1')

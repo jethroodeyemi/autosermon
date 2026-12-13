@@ -46,6 +46,8 @@ export function useMainEvents(): void {
             if (!isTypingTarget(document.activeElement) && !dialogOpen()) void s.setAudience(true)
             break
           case 'output:off': void s.setAudience(false); break
+          case 'stage:on': void s.setStage(true); break
+          case 'stage:off': void s.setStage(false); break
           case 'output:layouts': setOverlay({ layoutOpen: true }); break
           case 'settings:open': s.setSettingsPage('account'); break
           case 'help:about': s.setSettingsPage('version'); break

@@ -157,6 +157,7 @@ test.beforeAll(async () => {
 
   await invoke(h.page, 'library:saveItem', song())
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await awaitWindow(ON.id)
 })
 
@@ -165,6 +166,7 @@ test.afterAll(async () => {
     await invoke(h.page, 'program:clear').catch(() => undefined)
     await invoke(h.page, 'program:clearMedia').catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     for (const o of await invoke<Output[]>(h.page, 'program:outputs').catch(() => [] as Output[])) {
       if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }

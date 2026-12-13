@@ -28,8 +28,8 @@ import type {
   Look
 } from '../../shared/types'
 import { MAX_LOOKS, applyLook, coerceLook, coerceLooks, freeLookName, lookFromOutputs, withScreen, withoutScreen } from '../../shared/looks'
-import { passageOf } from '../../shared/passage'
-import { nextScriptureOf, nextSlideOf } from '../../shared/stage'
+import { keepReading, oneVerseAtATime, passageOf } from '../../shared/passage'
+import { isStageOutput, nextScriptureOf, nextSlideOf } from '../../shared/stage'
 import { NOT_CONNECTED, missingFor, monitorsFor } from '../../shared/monitors'
 import {
   coerceProgramMessage,
@@ -132,6 +132,7 @@ const state: ProgramState = {
   videoInput: null,
   audio: null,
   live: false,
+  stageLive: false,
   outputs: [],
   displayId: null,
   scriptureLayoutId: null,
@@ -650,12 +651,12 @@ const ensureOutputs = (): Output[] => {
      * went full-screen at the next go-live.
      */
     const freedByChoice = !firstLook && !arrived.has(display.id)
-    const enabled = !(state.live && !firstLook) && !onOperatorScreen && !freedByChoice
+    const enabled = !(anyOn() && !firstLook) && !onOperatorScreen && !freedByChoice
     const output = newOutput(first ? 'Main screen' : display.label, display.id, false, enabled)
     state.outputs = [...state.outputs, output]
     claimed.add(display.id)
     changed = true
-    if (!enabled && state.live && !firstLook && !freedByChoice) {
+    if (!enabled && anyOn() && !firstLook && !freedByChoice) {
       ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs.`)
     }
   }
@@ -870,10 +871,17 @@ const attach = (win: BrowserWindow | null, outputId: string): void => {
     attached.delete(win)
     // A clip's sound moves to a screen still open.
     if (state.soundOutputs && Object.values(state.soundOutputs).includes(outputId)) publish()
-    // Off air only once nothing is left showing, and never mid-rebuild.
+    // Off air only once nothing of its kind is left showing, and never mid-rebuild.
     // Closing one of several outputs is an edit to the setup, not the end of
     // the service; closing all of them to move them is not the end either.
-    if (!state.live || rebuilding || projectionWindowList().length > 0) return
+    const closed = state.outputs.find((o) => o.id === outputId)
+    const stage = isStageOutput(closed)
+    if (!(stage ? state.stageLive : state.live) || rebuilding) return
+    const sameKindOpen = projectionOutputIds().some((id) => {
+      const o = state.outputs.find((x) => x.id === id)
+      return o ? isStageOutput(o) === stage : !stage
+    })
+    if (sameKindOpen) return
     /*
      * Nor is a monitor being unplugged. Its window closes because the screen
      * has gone (windows.ts closes it before this service hears of the change),
@@ -881,9 +889,11 @@ const attach = (win: BrowserWindow | null, outputId: string): void => {
      * back as it was — which it cannot do from off air — while the browser
      * display and the livestream carry on meanwhile.
      */
-    const output = state.outputs.find((o) => o.id === outputId)
-    if (output && !output.windowed && !openable(output)) return
-    state.live = false
+    if (closed && !closed.windowed && !openable(closed)) return
+    // The browser display still shows the audience what is up.
+    if (!stage && browserDisplayOn()) return
+    if (stage) state.stageLive = false
+    else state.live = false
     publish()
   })
 }
@@ -903,9 +913,28 @@ const closeWindows = (ids: Iterable<string>): void => {
  * that should not be open. Called whenever the set of outputs changes, so
  * adding a screen mid-service does not require going off air.
  */
+/** Whether a screen's own kind is switched on: the header's Audience for audience screens, Stage for stage screens. */
+const kindOn = (o: Output): boolean => (isStageOutput(o) ? state.stageLive : state.live)
+
+/** Either kind on: some screen may be open. */
+const anyOn = (): boolean => state.live || state.stageLive
+
+/**
+ * The browser display paints the program for the audience (server/index.ts
+ * mirrors an audience screen), so with it on, Audience has somewhere to show
+ * with no audience screen on this computer: a stage screen here and a
+ * television or a stream on the network.
+ */
+const browserDisplayOn = (): boolean =>
+  ctx?.settings().display.web.enabled === true && (ctx.services.account?.gate('webOutput').allowed ?? true)
+
+/** Whether Audience has anywhere to show: an audience screen that can open, or the browser display. */
+const audienceHasScreen = (): boolean =>
+  state.outputs.some((o) => !isStageOutput(o) && o.enabled && openable(o)) || browserDisplayOn()
+
 const syncOutputs = (): void => {
   const connected = new Set(displays().map((d) => d.id))
-  const wanted = ensureOutputs().filter((o) => o.enabled && openable(o, connected))
+  const wanted = ensureOutputs().filter((o) => o.enabled && kindOn(o) && openable(o, connected))
   const wantedIds = new Set(wanted.map((o) => o.id))
 
   closeWindows(projectionOutputIds().filter((id) => !wantedIds.has(id)))
@@ -930,17 +959,65 @@ const closeOutput = async (): Promise<void> => {
   attached.clear()
 }
 
-const setLive = async (live: boolean): Promise<void> => {
+/**
+ * The screens of one kind on or off: the header's Audience and Stage buttons,
+ * as ProPresenter's. Each kind has its own switch, so the platform's stage
+ * screen can stay up while the audience screens go off, and the other way
+ * round. The program (what is up) is the same for both.
+ */
+const setLive = async (live: boolean): Promise<void> => setKindLive('audience', live)
+
+const setStageLive = async (on: boolean): Promise<void> => setKindLive('stage', on)
+
+const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<void> => {
   if (!ctx) return
-  if (!live) {
-    await closeOutput()
-    state.live = false
+  const stage = kind === 'stage'
+  const set = (value: boolean): void => {
+    if (stage) state.stageLive = value
+    else state.live = value
+  }
+  const ofKind = (o: Output): boolean => isStageOutput(o) === stage
+  if (!on) {
+    closeWindows(ensureOutputs().filter(ofKind).map((o) => o.id))
+    // A screen of this kind may still be open with no output behind it (a list replaced meanwhile).
+    if (!stage && !state.stageLive) await closeOutput()
+    set(false)
     publish()
     return
   }
   if (displays().length === 0) {
-    state.live = false
+    set(false)
     ctx.toast('error', 'No display is available for audience output.')
+    publish()
+    return
+  }
+  const outputs = ensureOutputs().filter(ofKind)
+  if (stage) {
+    if (outputs.length === 0) {
+      set(false)
+      ctx.toast('warn', 'There is no stage screen. Add one in Settings → Outputs.')
+      publish()
+      return
+    }
+    if (!outputs.some((o) => o.enabled)) {
+      set(false)
+      ctx.toast('warn', 'All stage screens are switched off. Turn one on in Settings → Outputs.')
+      publish()
+      return
+    }
+    if (!outputs.some((o) => o.enabled && openable(o))) {
+      set(false)
+      ctx.toast('warn', 'No switched-on stage screen has a display connected. Check Settings → Outputs.')
+      publish()
+      return
+    }
+    try {
+      set(true)
+      syncOutputs()
+    } catch (err) {
+      set(false)
+      ctx.toast('error', `Could not open the stage screen: ${errorText(err)}`)
+    }
     publish()
     return
   }
@@ -951,26 +1028,34 @@ const setLive = async (live: boolean): Promise<void> => {
    * opened nothing while `live` still went true: the On air pill lit, the
    * operator's preview painted the slide from state, and the congregation saw
    * a blank wall with nothing on any screen to say why. The same holds for an
-   * output that is on but whose monitor is unplugged.
+   * output that is on but whose monitor is unplugged. The browser display is
+   * a screen too: with it on there is somewhere to show.
    */
-  const outputs = ensureOutputs()
-  if (!outputs.some((o) => o.enabled)) {
-    state.live = false
-    ctx.toast('warn', 'All outputs are switched off. Turn one on in Settings → Outputs.')
-    publish()
-    return
-  }
-  if (!outputs.some((o) => o.enabled && openable(o))) {
-    state.live = false
-    ctx.toast('warn', 'No switched-on output has a display connected. Check Settings → Outputs.')
-    publish()
-    return
+  if (!browserDisplayOn()) {
+    if (outputs.length === 0) {
+      set(false)
+      ctx.toast('warn', 'There is no audience screen. Add one in Settings → Outputs.')
+      publish()
+      return
+    }
+    if (!outputs.some((o) => o.enabled)) {
+      set(false)
+      ctx.toast('warn', 'All audience screens are switched off. Turn one on in Settings → Outputs.')
+      publish()
+      return
+    }
+    if (!outputs.some((o) => o.enabled && openable(o))) {
+      set(false)
+      ctx.toast('warn', 'No switched-on audience screen has a display connected. Check Settings → Outputs.')
+      publish()
+      return
+    }
   }
   try {
+    set(true)
     syncOutputs()
-    state.live = true
   } catch (err) {
-    state.live = false
+    set(false)
     ctx.toast('error', `Could not open the audience output: ${errorText(err)}`)
   }
   publish()
@@ -986,12 +1071,15 @@ const setLive = async (live: boolean): Promise<void> => {
  * turns it on itself (AUTOSERMON_E2E_OUTPUT_ON_LAUNCH) or not at all.
  */
 const outputOnLaunch = async (): Promise<void> => {
-  if (!ctx || state.live || ctx.settings().display.outputOnLaunch === false) return
+  if (!ctx || anyOn() || ctx.settings().display.outputOnLaunch === false) return
   if (process.env.AUTOSERMON_E2E === '1' && process.env.AUTOSERMON_E2E_OUTPUT_ON_LAUNCH !== '1') return
   const operator = operatorDisplayId()
   const opening = ensureOutputs().filter((o) => o.enabled && openable(o))
   if (opening.some((o) => !o.windowed && o.displayId === operator)) return
-  if (opening.some((o) => o.windowed || o.displayId !== operator)) await setLive(true)
+  const away = opening.filter((o) => o.windowed || o.displayId !== operator)
+  // Both kinds, as the single Output button opened every screen before they were split.
+  if (away.some((o) => !isStageOutput(o))) await setLive(true)
+  if (away.some((o) => isStageOutput(o))) await setStageLive(true)
 }
 
 /**
@@ -1011,12 +1099,13 @@ const outputOnLaunch = async (): Promise<void> => {
  * going off air.
  */
 const relocate = async (): Promise<void> => {
-  if (!state.live) {
+  if (!anyOn()) {
     publish()
     return
   }
   if (displays().length === 0) {
     state.live = false
+    state.stageLive = false
     ctx?.toast('error', 'No display is available for audience output.')
     publish()
     return
@@ -1025,6 +1114,7 @@ const relocate = async (): Promise<void> => {
     syncOutputs()
   } catch (err) {
     state.live = false
+    state.stageLive = false
     ctx?.toast('error', `Could not move the audience output: ${errorText(err)}`)
   }
   publish()
@@ -1064,7 +1154,7 @@ const onDisplaysChanged = (): void => {
 
   ensureOutputs()
 
-  if (!state.live) {
+  if (!anyOn()) {
     publish()
     return
   }
@@ -1113,6 +1203,14 @@ let holdTimer: ReturnType<typeof setTimeout> | null = null
  * next thing shown simply replaces it.
  */
 let holding: ShowRank | null = null
+
+/**
+ * The last show that went up: counted, and whether the operator asked for it
+ * (no rank: a click, a key, the phone remote) or the app did. The reading
+ * follower leaves a reading alone once the operator has moved its verse
+ * themselves (transcription/reading.ts).
+ */
+const lastShown = { seq: 0, byOperator: false }
 
 const holdFor = (ms: number | undefined, rank: ShowRank | undefined): void => {
   if (holdTimer) clearTimeout(holdTimer)
@@ -1270,6 +1368,16 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
    * attribution on a computer that does not have the translation itself.
    */
   if (content.type === 'scripture') {
+    /*
+     * A passage goes up a verse at a time (Settings → Bible → Reading): a
+     * range used to go up whole, and twelve verses in one box were too small
+     * to read from the back of the room (8 Dec 2026). The passage is kept with
+     * it as the reading, and a verse stepped to inside it keeps that too, so
+     * the reading is followed on from there (transcription/reading.ts). Here,
+     * so every way a passage goes up does the same: Auto live, a card, an
+     * arrow, a request from the room, the assistant, the LAN API.
+     */
+    content = keepReading(oneVerseAtATime(content, ctx?.settings().bible.general.followReading !== false), state.content)
     const licensed = content.licensed === true || ctx?.services.bible?.isLicensed?.(content.translation) === true
     content = { ...content, licensed }
     if (!licensed) delete content.licensed
@@ -1296,6 +1404,8 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
     state.slideSound = null
   }
   state.content = content
+  lastShown.seq += 1
+  lastShown.byOperator = rank === undefined
   /*
    * Its trip from the room, when the app put it up from something it heard.
    * Anything else — an operator's click, a sync peer — has no such trip, and a
@@ -1987,7 +2097,7 @@ const mod: ServiceModule = {
         // screens should land on the monitors that are here.
         knownDisplays = null
         ensureOutputs()
-        if (state.live) syncOutputs()
+        if (anyOn()) syncOutputs()
         adopted = true
       }
 
@@ -1997,8 +2107,15 @@ const mod: ServiceModule = {
         persistOutputs()
       }
       lastTimerShow = wanted
+      /*
+       * The browser display turned off while it was the only audience screen:
+       * Audience is off with it. A screen whose monitor is unplugged still
+       * counts (it comes back as it was), so this asks only for a switched-on one.
+       */
+      const stranded = state.live && !browserDisplayOn() && !state.outputs.some((o) => !isStageOutput(o) && o.enabled)
+      if (stranded) state.live = false
       const seen = publishedSettings(next)
-      if (!adopted && seen === lastPublished) return
+      if (!adopted && !stranded && seen === lastPublished) return
       lastPublished = seen
       publish()
     })
@@ -2171,6 +2288,10 @@ const mod: ServiceModule = {
       await setLive(live)
     })
 
+    context.handle('program:setStageLive', async (on) => {
+      await setStageLive(on)
+    })
+
     context.handle('program:blackout', async (on) => {
       state.blackout = on
       publish()
@@ -2209,7 +2330,7 @@ const mod: ServiceModule = {
       if (typeof options?.id === 'string' && options.id && !outputs.some((o) => o.id === options.id)) output.id = options.id
       state.outputs = [...outputs, output]
       // Adding a screen mid-service must not require going off air.
-      if (state.live) syncOutputs()
+      if (anyOn()) syncOutputs()
       persistOutputs()
       joinLooks([output])
       publish()
@@ -2280,7 +2401,7 @@ const mod: ServiceModule = {
       }
 
       state.outputs = [...outputs.filter((o) => !made.includes(o)), ...made]
-      if (state.live) syncOutputs()
+      if (anyOn()) syncOutputs()
       persistOutputs()
       // The sample screens as set up are the live look's from here.
       {
@@ -2391,8 +2512,23 @@ const mod: ServiceModule = {
          * this the On air pill and the status line stayed lit with no window
          * open anywhere — the same lie setLive() already refuses to tell.
          */
-        if (state.live && !state.outputs.some((o) => o.enabled && openable(o))) state.live = false
-        if (state.live) syncOutputs()
+        if (state.live && !audienceHasScreen()) state.live = false
+        if (state.stageLive && !state.outputs.some((o) => isStageOutput(o) && o.enabled && openable(o))) state.stageLive = false
+        if (anyOn()) syncOutputs()
+      }
+      /*
+       * A screen changing kind stays up: Audience and Stage switch each kind,
+       * so a screen made a stage screen while only Audience was on would
+       * otherwise vanish. Its new kind goes on when its old kind was on.
+       */
+      if (isStageOutput(current) !== isStageOutput(next)) {
+        if (isStageOutput(current) ? state.stageLive : state.live) {
+          if (isStageOutput(next)) state.stageLive = true
+          else state.live = true
+        }
+        if (state.live && !audienceHasScreen()) state.live = false
+        if (state.stageLive && !state.outputs.some((o) => isStageOutput(o) && o.enabled && openable(o))) state.stageLive = false
+        if (anyOn()) syncOutputs()
       }
       persistOutputs()
       // Its layers or themes changed by hand: the live look takes the change, as editing it would.
@@ -2514,6 +2650,7 @@ const mod: ServiceModule = {
       refreshMessage,
       setMessages,
       releaseHold,
+      lastShow: () => ({ ...lastShown }),
       state: cloneState,
       blackout: (on: boolean) => {
         state.blackout = on

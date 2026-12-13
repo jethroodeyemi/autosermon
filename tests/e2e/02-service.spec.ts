@@ -112,7 +112,7 @@ test('sends a slide live and clears it again', async () => {
  * operator could not find the slide being projected. Green still means the
  * wall; the program's slide gets a mark of its own while nobody can see it.
  */
-test('marks the program slide while the output is off', async () => {
+test('marks the program slide while the audience screens are off', async () => {
   const { page } = h
   const wasLive = (await invoke<{ live: boolean }>(page, 'program:state')).live
 
@@ -130,7 +130,7 @@ test('marks the program slide while the output is off', async () => {
   await invoke(page, 'program:setLive', false)
   await expect(page.locator('[data-slide-live]')).toHaveCount(0)
   await expect(page.locator('[data-slide-index="1"][data-slide-held]')).toHaveCount(1)
-  await expect(page.locator('[data-slide-index="1"]')).toHaveAttribute('title', /hidden while the output is off/)
+  await expect(page.locator('[data-slide-index="1"]')).toHaveAttribute('title', /hidden while the audience screens are off/)
 
   await invoke(page, 'program:setLive', true)
   await expect(page.locator('[data-slide-held]')).toHaveCount(0)

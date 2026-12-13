@@ -47,14 +47,20 @@ const PAUSE = 'M7 4h3v16H7zM14 4h3v16h-3z'
 const RESET = 'M6 5v14M19 5L9 12l10 7z'
 const CHEVRON = 'M6 9l6 6 6-6'
 
-export const TimerTab: React.FC = () => {
+/**
+ * The timer itself: its name, what it is set to and the time left, with
+ * Reset and Start, and its settings under the arrow.
+ *
+ * In the Timer tab, and in a message whose words show {Timer}: ProPresenter
+ * shows a message's timer in the message, so "The service begins in {Timer}"
+ * is set and started where it is written, not from another tab.
+ */
+export const TimerCard: React.FC<{ startOpen?: boolean; where?: 'rail' | 'message' }> = ({ startOpen = true, where = 'rail' }) => {
   const timer = useStore((st) => st.timer)
-  const schedule = useStore((st) => st.schedule)
   const refreshTimer = useStore((st) => st.refreshTimer)
-  const setScreen = useStore((st) => st.setScreen)
   const { push } = useToast()
   const api = window.autosermon
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(startOpen)
   /** The length as it is being typed; null while it is not. */
   const [typed, setTyped] = useState<string | null>(null)
   const live = useLiveRemaining(timer.remaining, timer.running, timer.allowOverrun)
@@ -82,19 +88,9 @@ export const TimerTab: React.FC = () => {
   }
 
   const summary = timer.mode === 'countto' ? `Countdown to ${clockTime(timer.targetTime)}` : `Countdown · ${timerDisplay(timer.duration)}`
-  const sessions = schedule?.sessions ?? []
 
   return (
-    <>
-      <div className={r.toolbar}>
-        <span className={r.toolbarLabel}>Timer</span>
-        <button type="button" className={r.iconBtn} title="Open the Timer screen" onClick={() => setScreen('timer')}>
-          Timer screen
-        </button>
-      </div>
-
-      <div className={r.body}>
-        <div className={r.timerCard} data-rail-timer="">
+        <div className={r.timerCard} data-rail-timer={where === 'rail' ? '' : undefined} data-message-timer={where === 'message' ? '' : undefined}>
           <div className={r.timerHead}>
             <button
               type="button"
@@ -199,6 +195,34 @@ export const TimerTab: React.FC = () => {
             </div>
           )}
         </div>
+  )
+}
+
+export const TimerTab: React.FC = () => {
+  const schedule = useStore((st) => st.schedule)
+  const refreshTimer = useStore((st) => st.refreshTimer)
+  const setScreen = useStore((st) => st.setScreen)
+  const timer = useStore((st) => st.timer)
+  const { push } = useToast()
+  const api = window.autosermon
+  const act = (what: string, work: () => Promise<unknown>): void => {
+    void work()
+      .then(() => refreshTimer())
+      .catch((err: unknown) => push('error', `Could not ${what}. ${errorText(err)}`))
+  }
+  const sessions = schedule?.sessions ?? []
+
+  return (
+    <>
+      <div className={r.toolbar}>
+        <span className={r.toolbarLabel}>Timer</span>
+        <button type="button" className={r.iconBtn} title="Open the Timer screen" onClick={() => setScreen('timer')}>
+          Timer screen
+        </button>
+      </div>
+
+      <div className={r.body}>
+        <TimerCard />
 
         <div className={r.timerSchedule}>
           <span className={r.toolbarLabel}>{schedule?.name ?? 'Schedule'}</span>

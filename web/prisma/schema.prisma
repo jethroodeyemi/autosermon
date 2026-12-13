@@ -304,6 +304,36 @@ model Install {
   @@index([firstSeenAt])
 }
 
+/// One kind of error a copy of the app hit, from its error report (api/v1/errors).
+///
+/// Sent only by a copy whose operator turned error reports on. The message is
+/// scrubbed by the app before it leaves (shared/error-report.ts: no paths,
+/// titles, addresses or URLs) and the stack holds only the app's own file
+/// names and lines. Rows are deleted a year after they arrive, as the privacy
+/// notice says.
+model ErrorReport {
+  id          String          @id @default(cuid())
+  /// The same random id the copy's check-in carries.
+  installId   String
+  appVersion  String
+  platform    DevicePlatform?
+  arch        String?
+  /// website, store or portable.
+  source      String
+  /// main, operator, output, stream, engine or crash.
+  where       String
+  message     String
+  stack       String
+  /// How many times it happened between the copy's first and last sight of it.
+  count       Int
+  firstAt     DateTime
+  lastAt      DateTime
+  receivedAt  DateTime        @default(now())
+
+  @@index([receivedAt])
+  @@index([installId])
+}
+
 /// Long-lived token the desktop app uses to report usage and call cloud AI.
 model ApiKey {
   id             String    @id @default(cuid())

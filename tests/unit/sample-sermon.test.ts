@@ -40,7 +40,7 @@ describe('the sample sermon', () => {
     expect(
       deck.hear(
         'yea though I walk through the valley of the shadow of death I will fear no evil for thou art with me',
-        10_000
+        20_000
       )
     ).toEqual({ to: 4, why: 'words' })
   })

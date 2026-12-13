@@ -108,6 +108,12 @@ const SPEED = Number(process.env.SPEED ?? (ONLINE ? '1' : '3'))
 const TIMED = timedBlocks(process.env.SERVICE ?? 's01')
 const FROM = Number(process.env.FROM ?? TIMED?.from ?? 0)
 const SECONDS = Number(process.env.SECONDS ?? '0')
+/**
+ * SCREENS=off: no audience or stage windows, for a run on a machine someone
+ * is using. What went up is read from the program's state and its lag is
+ * stamped when the program takes it, so neither needs a window to be open.
+ */
+const SCREENS = process.env.SCREENS !== 'off'
 const TRUTH = `.cache/runs/truth-${SERVICE}.json`
 /** The audio played, when an experiment swaps it for another take of the same service: WAV=<file>. */
 const WAV = process.env.WAV ?? `.cache/services/${SERVICE}.wav`
@@ -494,8 +500,10 @@ test('the app runs this whole service', async () => {
   })
   await invoke(h.page, 'ai:providers').catch(() => undefined)
   await goTo(h.page, 'service')
-  await invoke(h.page, 'program:setupScreens').catch(() => undefined)
-  await invoke(h.page, 'program:setLive', true)
+  if (SCREENS) {
+    await invoke(h.page, 'program:setupScreens').catch(() => undefined)
+    await invoke(h.page, 'program:setLive', true)
+  }
   await h.page.evaluate(() => {
     ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
       .getState()

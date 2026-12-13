@@ -193,17 +193,33 @@ export async function documentFromAsbible(file: string): Promise<ParsedTranslati
  * file that declares nothing and is not valid UTF-8 is read as Windows-1252,
  * which ISO-8859-1 files are in practice.
  */
+/*
+ * Windows-1252's 0x80-0x9F, where it differs from Latin-1: curly quotes,
+ * dashes, the euro sign. Decoded here, because TextDecoder('windows-1252')
+ * in the Node that Electron 33 runs (20.18) reads these bytes as Latin-1's
+ * control characters, and the quotes were dropped from imported verses.
+ */
+const CP1252_HIGH =
+  '\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f' +
+  '\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178'
+
+const windows1252 = (bytes: Uint8Array): string => {
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192))
+  return text.replace(/[\u0080-\u009f]/g, (c) => CP1252_HIGH[c.charCodeAt(0) - 0x80])
+}
+
 export const decodeTranslation = (bytes: Uint8Array): string => {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2))
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2))
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder('utf-8').decode(bytes.subarray(3))
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 512))
   const declared = /encoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1]?.toLowerCase() ?? ''
-  if (/^(iso-?8859-1|latin-?1|windows-1252|cp-?1252)$/.test(declared)) return new TextDecoder('windows-1252').decode(bytes)
+  if (/^(iso-?8859-1|latin-?1|windows-1252|cp-?1252)$/.test(declared)) return windows1252(bytes)
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
-    return new TextDecoder('windows-1252').decode(bytes)
+    return windows1252(bytes)
   }
 }
 

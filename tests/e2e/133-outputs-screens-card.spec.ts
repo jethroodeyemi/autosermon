@@ -22,6 +22,7 @@ test.describe.configure({ mode: 'serial' })
 test.beforeAll(async () => {
   h = await launch()
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await h.page.evaluate(() => {
     const S = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
     S.getState().setSettingsPage('display')
@@ -31,6 +32,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (h) {
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     const outputs = await invoke<Output[]>(h.page, 'program:outputs').catch(() => [])
     for (const o of outputs.filter((x) => x.windowed)) {
       await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
@@ -114,6 +116,7 @@ test('Default themes: the Scripture select changes what an output with no theme 
   await expect(select).toHaveValue(base.id)
 
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   const win = await awaitWindow(out.id, 'the fallback screen')
 
   await select.selectOption(alt.id)
@@ -137,6 +140,7 @@ test('Default themes: the Scripture select changes what an output with no theme 
 
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await invoke(h.page, 'program:removeOutput', out.id)
   await invoke(h.page, 'library:deleteLayout', alt.id)
 })
@@ -154,6 +158,7 @@ test('Default themes: the AI notes select changes what an output with no notes t
   await expect(select).toHaveValue(base.id)
 
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   const win = await awaitWindow(out.id, 'the notes screen')
   const note = { id: `${P}-note`, text: `${P} grace is not earned`, type: 'point', at: Date.now(), starred: false, shared: false }
 
@@ -169,6 +174,7 @@ test('Default themes: the AI notes select changes what an output with no notes t
 
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await invoke(h.page, 'program:removeOutput', out.id)
   await invoke(h.page, 'library:deleteLayout', alt.id)
 })
@@ -327,6 +333,7 @@ test('a Stage output: the Type switch, the Stage layout select, and "Edit stage 
 
   await invoke(h.page, 'program:updateOutput', out.id, { enabled: true })
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   const win = await awaitWindow(out.id, 'the stage screen')
   await until(
     () => win.evaluate(() => document.querySelector('[data-stage-view]')?.getAttribute('data-stage-view')),
@@ -352,6 +359,7 @@ test('a Stage output: the Type switch, the Stage layout select, and "Edit stage 
   await expect(block(out.id).locator('select[title="Stage layout"]')).toHaveCount(0)
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await block(out.id).getByRole('tab', { name: 'Stage', exact: true }).click()
   await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.role), (r) => r === 'stage', 'the Type switch never made it a stage screen again')
 

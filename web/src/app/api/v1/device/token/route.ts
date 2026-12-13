@@ -69,7 +69,7 @@ export async function POST(req: Request): Promise<Response> {
     userId: grant.userId,
     installId: grant.installId,
     deviceName: grant.deviceName,
-    platform: grant.platform ?? 'WINDOWS',
+    platform: grant.platform ?? '',
     appVersion: grant.appVersion ?? ''
   })
 

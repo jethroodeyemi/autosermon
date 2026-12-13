@@ -30,6 +30,7 @@ import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
 import { keepDrawn } from './previewSlides'
+import { rememberAddTo, rememberedFolder, rememberedPlaylist } from '@/lib/addTo'
 import s from './overlays.module.css'
 
 type Destination = 'active' | 'new'
@@ -154,10 +155,15 @@ export const QuickImportModal: React.FC = () => {
     setKind(opened === 'song' ? 'song' : 'presentation')
     setDest(opened === 'song' || !activeItemId ? 'new' : 'active')
     const songs = st.folders.find((f) => f.parentId === null && f.name.toLowerCase() === 'songs')
+    // The folder and playlist chosen last time come first, kept in Settings across restarts.
     setFolderId(
-      (opened === 'song' ? songs?.id : st.items.find((i) => i.id === activeItemId)?.folderId) ?? st.folders[0]?.id ?? ''
+      rememberedFolder(opened === 'song') ??
+        (opened === 'song' ? songs?.id : st.items.find((i) => i.id === activeItemId)?.folderId) ??
+        st.folders[0]?.id ??
+        ''
     )
-    setPlaylistId(st.activePlaylistId ?? '')
+    const playlist = rememberedPlaylist()
+    setPlaylistId(playlist ?? st.activePlaylistId ?? '')
     // Each way in starts on its own template: the AI one for the builder, none otherwise.
     setTemplateId(opened === 'ai' ? (st.templates.find((t) => t.processing === 'ai')?.id ?? '') : '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -266,6 +272,7 @@ export const QuickImportModal: React.FC = () => {
       }
       const st = useStore.getState()
       const itemName = name.trim() || firstLine(body) || 'Imported text'
+      if (dest !== 'active' || !st.activeItemId) rememberAddTo(kind === 'song', folderId || null, playlistId || null)
       const targetId =
         dest === 'active' && st.activeItemId
           ? st.activeItemId

@@ -76,6 +76,8 @@ beforeEach(() => {
   hoisted.focus.length = 0
   hoisted.warn.length = 0
   process.env.AUTOSERMON_GATEWAY = GATEWAY
+  // Baked in at build time (src/main/version.ts); the sign-in sends it.
+  vi.stubGlobal('__APP_VERSION__', '9.9.9')
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit): Promise<Response> => {
     const path = new URL(url).pathname
     if (path === '/api/v1/device/refresh') return respond(200, { accessToken: 'access', expiresIn: 3600 })

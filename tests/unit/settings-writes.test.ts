@@ -118,27 +118,28 @@ describe('a launch', () => {
     await store.flush()
     const onDisk = JSON.parse(readFileSync(paths.settingsFile, 'utf8'))
     expect(onDisk.ui.thumbWidth).toBe(store.get().ui.thumbWidth)
-    expect(onDisk.ui.thumbWidth).toBeLessThanOrEqual(1200)
+    // Clamped to the Size slider's right end, one slide across (DECK_SIZES.fill).
+    expect(onDisk.ui.thumbWidth).toBeLessThanOrEqual(4000)
     expect(onDisk.bible).toBeTruthy()
     off()
   })
 })
 
 describe('this machine', () => {
-  it('keeps its name, id and check-in choice through an imported file and a reset', async () => {
+  it('keeps its name, id, check-in and error report choices through an imported file and a reset', async () => {
     const { store, off } = await opened(newProfile())
-    await store.patch({ account: { deviceName: 'Sound desk A', checkIn: false } })
+    await store.patch({ account: { deviceName: 'Sound desk A', checkIn: false, errorReports: true } })
     const id = store.get().account.deviceId
     expect(id).toBeTruthy()
 
-    const elsewhere = { ...store.get(), account: { deviceName: 'Other desk B', deviceId: 'someone-else', checkIn: true }, ui: { ...store.get().ui, thumbWidth: 300 } }
+    const elsewhere = { ...store.get(), account: { deviceName: 'Other desk B', deviceId: 'someone-else', checkIn: true, errorReports: false }, ui: { ...store.get().ui, thumbWidth: 300 } }
     const imported = await store.replace(elsewhere)
     expect(imported.ui.thumbWidth).toBe(300)
-    expect(imported.account).toEqual({ deviceName: 'Sound desk A', deviceId: id, checkIn: false })
+    expect(imported.account).toEqual({ deviceName: 'Sound desk A', deviceId: id, checkIn: false, errorReports: true })
 
     const reset = await store.reset()
     expect(reset.ui.thumbWidth).not.toBe(300)
-    expect(reset.account).toEqual({ deviceName: 'Sound desk A', deviceId: id, checkIn: false })
+    expect(reset.account).toEqual({ deviceName: 'Sound desk A', deviceId: id, checkIn: false, errorReports: true })
     await store.flush()
     off()
   })

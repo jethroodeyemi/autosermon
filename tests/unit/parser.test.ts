@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatRef, normaliseNumberWords, parseReferences } from '../../src/main/services/bible/parser'
+import { canonicaliseRefs } from '../../src/main/services/transcription/detect'
 
 const first = (text: string): ReturnType<typeof parseReferences>[number] | undefined => parseReferences(text)[0]
 
@@ -249,6 +250,37 @@ describe('a full stop between a chapter and a number', () => {
 })
 
 /*
+ * 30 Aug: "Psalm 127 verses 3 to the end" went up as 127:3 alone, and the
+ * reading's last two verses were past the end of the passage.
+ */
+describe('a range to the end of the chapter', () => {
+  it('reads "to the end", "to the end of the chapter" and "to the last verse"', () => {
+    for (const [text, expected] of [
+      ['Psalm 127 Verses 3 to the end very quickly.', ['Psalms 127:3-5']],
+      ['Psalm 127:3 to the end of the chapter', ['Psalms 127:3-5']],
+      ['Psalm 127 verse 3 to the end of chapter', ['Psalms 127:3-5']],
+      ['Romans 8:28 till the end', ['Romans 8:28-39']],
+      ['Romans 8:28 through the last verse', ['Romans 8:28-39']],
+      ['Psalm 127 verse 3, to the end.', ['Psalms 127:3-5']],
+      // The last verse to the end is the last verse.
+      ['Psalm 127:5 to the end', ['Psalms 127:5']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('and as the detector hands it over: "chapter 8 from verse 28 to the end"', () => {
+    expect(parseReferences(canonicaliseRefs('Romans chapter 8 from verse 28 to the end')).map(formatRef)).toEqual(['Romans 8:28-39'])
+    expect(parseReferences(canonicaliseRefs('Psalm 127 Verses 3 to the end very quickly.')).map(formatRef)).toEqual(['Psalms 127:3-5'])
+  })
+
+  it('leaves "to the end" that is not the range alone', () => {
+    expect(parseReferences('Psalm 127:3 to the endless praise').map(formatRef)).toEqual(['Psalms 127:3'])
+    expect(parseReferences('Psalm 127:3 to the Ephesians').map(formatRef)).toEqual(['Psalms 127:3'])
+  })
+})
+
+/*
  * s01, 2 October: "Exodus 33, verse 12 to verse 14", settled by NVIDIA as
  * "Exodus 33, verse 12. to verse 14." The range stopped at 12, or with the
  * comma the verse went too and the whole chapter came back.
@@ -292,6 +324,32 @@ describe('a range whose end is given with "verse"', () => {
       // "till" and "until" only with the word.
       ['John 3:16 until 18 people came', ['John 3:16']],
       ['John 3:16 till 18', ['John 3:16']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('into a later chapter, said aloud', () => {
+    // A passage read a verse at a time is followed into the next chapter (8 Dec), so it has to be heard as one.
+    for (const [text, expected] of [
+      ['Genesis 1 verse 1 to chapter 2 verse 3', ['Genesis 1:1-2:3']],
+      ['Genesis chapter 1 verse 26 to 2 verse 3', ['Genesis 1:26-2:3']],
+      ['Genesis 1 verse 1 to chapter 2', ['Genesis 1:1-2:25']],
+      ['Psalm 146 verse 10 to Psalm 147 verse 2', ['Psalms 146:10-147:2']],
+      ['Matthew 5 verse 1 to Matthew 7 verse 29', ['Matthew 5:1-7:29']],
+      ['Romans 8:28 to Romans 8:39', ['Romans 8:28-39']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('does not run a range far into the book on a number the next sentence began with', () => {
+    for (const [text, expected] of [
+      // The recogniser dropped the full stop: "to 18. Verse 17 says".
+      ['John 3 verse 16 to 18 verse 17 says', ['John 3:16-18']],
+      // Two references a preacher spans with "to" are two references.
+      ['John 3:16 to John 14:6 Jesus tells us', ['John 3:16', 'John 14:6']],
+      ['Genesis 1:1 and Genesis 2:3', ['Genesis 1:1', 'Genesis 2:3']]
     ] as const) {
       expect(parseReferences(text).map(formatRef), text).toEqual(expected)
     }
@@ -362,6 +420,37 @@ describe('two verses joined by "and"', () => {
       ['Genesis 1:1 and 2 Timothy 3:16', ['Genesis 1:1', '2 Timothy 3:16']],
       ['John 3:16 and 3 things to remember', ['John 3:16']],
       ['John 3:16 and 200 people came', ['John 3:16']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+})
+
+describe('a list that runs into a numbered book', () => {
+  /*
+   * 11 Oct: "1 John chapter 1, the ninth verse, 1 John chapter 1, verse 9" read
+   * the second "1" as verse 1 of the list and put John 1:9 on the screens. The
+   * number of a book's name ends the list after a comma or a semicolon, as
+   * it does after "and".
+   */
+  it('reads the book, not a verse and a different book', () => {
+    for (const [text, expected] of [
+      ['1 John 1:9, 1 John 1:9', ['1 John 1:9']],
+      ['John 3:16, 1 John 3:16', ['John 3:16', '1 John 3:16']],
+      ['John 3:16, 2 Corinthians 5:17', ['John 3:16', '2 Corinthians 5:17']],
+      ['Psalm 1:1, 2 Samuel 7:1, 3', ['Psalms 1:1', '2 Samuel 7:1', '2 Samuel 7:3']],
+      ['John 3:16; 1 John 4:8', ['John 3:16', '1 John 4:8']],
+      ['John 3:16; 2 Corinthians 5:17', ['John 3:16', '2 Corinthians 5:17']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('still lists the verses and chapters that are not a book', () => {
+    for (const [text, expected] of [
+      ['Romans 8:28, 2, 3', ['Romans 8:28', 'Romans 8:2', 'Romans 8:3']],
+      ['1 John 1:9, 10', ['1 John 1:9', '1 John 1:10']],
+      ['John 3:16; 4:2', ['John 3:16', 'John 4:2']]
     ] as const) {
       expect(parseReferences(text).map(formatRef), text).toEqual(expected)
     }

@@ -147,8 +147,8 @@ test('a verse its slide carries stays the slide, even with Auto live on', async 
 })
 
 test('preaching what the next slide says moves the deck there', async () => {
-  // The words before a move belong to the slide it left; give them time to go.
-  await h.page.waitForTimeout(6_500)
+  // A sermon slide stays up fifteen seconds before preached words move it on.
+  await h.page.waitForTimeout(15_500)
   asr.say('Have faith in God. Jesus spoke to the fig tree, and the disciples saw it withered away from the roots.')
   await expect.poll(shownSlide, { timeout: 8_000 }).toBe(1)
 })
@@ -187,7 +187,7 @@ test('carries on from wherever the operator puts it, and says where it is', asyn
  * twenty seconds before the recogniser settles it.
  */
 test('preached words move the deck as they are heard, before their paragraph settles', async () => {
-  await h.page.waitForTimeout(6_500)
+  await h.page.waitForTimeout(15_500)
   asr.say('What things soever ye desire, when ye pray, believe that ye receive them', false)
   await expect.poll(shownSlide, { timeout: 5_000 }).toBe(3)
   asr.say('What things soever ye desire, when ye pray, believe that ye receive them, and ye shall have them.', true)

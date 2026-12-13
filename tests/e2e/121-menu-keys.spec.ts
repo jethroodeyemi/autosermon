@@ -231,7 +231,7 @@ test.describe('Only when a song is open', () => {
   })
 })
 
-test.describe('Ctrl+Enter is Output On', () => {
+test.describe('Ctrl+Enter is Audience On', () => {
   const live = async (): Promise<boolean> => (await program()).live
   /** Puts the focus in a field of this kind, made for the purpose. */
   const focusField = (kind: 'input' | 'editable'): Promise<void> =>
@@ -256,13 +256,13 @@ test.describe('Ctrl+Enter is Output On', () => {
    * the entry run as its accelerator runs it; what the window does with it is
    * the same either way.
    */
-  const pressOutputOn = async (): Promise<void> => {
+  const pressAudienceOn = async (): Promise<void> => {
     if (process.platform !== 'darwin') return nativeKey(h, 'Return', [MOD])
-    expect(await menuItem<string>(['Output', 'Output On'], 'accelerator')).toBe('CmdOrCtrl+Return')
+    expect(await menuItem<string>(['Output', 'Audience On'], 'accelerator')).toBe('CmdOrCtrl+Return')
     await h.app.evaluate(({ Menu, BrowserWindow }) => {
       const item = Menu.getApplicationMenu()
         ?.items.find((m) => m.label.replace(/&/g, '') === 'Output')
-        ?.submenu?.items.find((m) => m.label === 'Output On')
+        ?.submenu?.items.find((m) => m.label === 'Audience On')
       const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon') ?? BrowserWindow.getAllWindows()[0]
       setImmediate(() => item?.click({ triggeredByAccelerator: true } as never, win, win.webContents))
     })
@@ -280,14 +280,14 @@ test.describe('Ctrl+Enter is Output On', () => {
   })
 
   test('turns every screen on from the deck', async () => {
-    await pressOutputOn()
+    await pressAudienceOn()
     await expect.poll(live).toBe(true)
   })
 
   test('does not turn them on from a text box or editable text', async () => {
     for (const kind of ['input', 'editable'] as const) {
       await focusField(kind)
-      await pressOutputOn()
+      await pressAudienceOn()
       await h.page.waitForTimeout(500)
       expect(await live(), `Ctrl+Enter in ${kind === 'input' ? 'a text box' : 'editable text'} turned the output on`).toBe(false)
     }
@@ -297,7 +297,7 @@ test.describe('Ctrl+Enter is Output On', () => {
     await store('setOverlay', { shortcutsOpen: true })
     await expect(h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
     await h.page.getByRole('dialog', { name: 'Keyboard shortcuts' }).getByRole('button', { name: 'Close' }).first().focus()
-    await pressOutputOn()
+    await pressAudienceOn()
     await h.page.waitForTimeout(500)
     expect(await live(), 'Ctrl+Enter in a dialog turned the output on').toBe(false)
   })
@@ -306,7 +306,7 @@ test.describe('Ctrl+Enter is Output On', () => {
     await focusField('input')
     await h.app.evaluate(({ Menu }) => {
       const output = Menu.getApplicationMenu()?.items.find((m) => m.label.replace(/&/g, '') === 'Output')
-      const item = output?.submenu?.items.find((m) => m.label === 'Output On')
+      const item = output?.submenu?.items.find((m) => m.label === 'Audience On')
       setImmediate(() => item?.click())
     })
     await expect.poll(live).toBe(true)
@@ -809,7 +809,7 @@ test.describe('Settings → Hotkeys records a key', () => {
     expect(await actions(), 'the menu ran New Item while its key was being recorded').toEqual([])
     await row('Blackout').getByRole('button', { name: 'Set' }).click()
     await nativeKey(h, 'Return', [MOD])
-    await expect(toast(/is already used by Output On/)).toBeVisible()
+    await expect(toast(/is already used by Audience On/)).toBeVisible()
     expect(await actions()).toEqual([])
   })
 
@@ -1294,7 +1294,7 @@ test.describe('the shortcut sheet', () => {
       ['Export…', ['File', 'Export…']],
       // Ctrl+Alt is AltGr on Windows and Linux, so Back Up has a key on a Mac alone.
       ...(process.platform === 'darwin' ? ([['Back up…', ['File', 'Back Up…']]] as Array<[string, string[]]>) : []),
-      ['Output on', ['Output', 'Output On']],
+      ['Audience on', ['Output', 'Audience On']],
       ['Clear output', ['Output', 'Clear Output']],
       ['Blackout', ['Output', 'Blackout']]
     ]

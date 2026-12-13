@@ -53,7 +53,9 @@ describe('the director in a watchnight service', () => {
 
   it('knows before midnight that it is still praise', () => {
     const tracker = new SegmentTracker(watchnight())
-    tracker.advance(1_000_000, at(31, '23:55'))
+    // Opened before the praise's printed time (opened inside it, the screens wait for the room: segments.ts beganInside).
+    tracker.advance(1_000_000, at(31, '23:45'))
+    tracker.advance(1_600_000, at(31, '23:55'))
     expect(tracker.state.kind).toBe('praise')
   })
 })

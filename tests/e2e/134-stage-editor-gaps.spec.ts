@@ -172,6 +172,7 @@ test.beforeAll(async () => {
   await invoke(h.page, 'library:saveStageLayout', fixture())
   await invoke(h.page, 'program:stageLayout', STAGE.id, LAYOUT)
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await awaitWindow(STAGE.id)
   await awaitWindow(AUDIENCE.id)
 })
@@ -181,6 +182,7 @@ test.afterAll(async () => {
     await invoke(h.page, 'program:clear').catch(() => undefined)
     await invoke(h.page, 'program:stageMessage', null).catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     for (const o of await invoke<Output[]>(h.page, 'program:outputs').catch(() => [] as Output[])) {
       if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }

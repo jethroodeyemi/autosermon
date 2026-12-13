@@ -67,8 +67,9 @@ import type {
   ServerStatus,
   WindowResume
 } from '@shared/ipc'
-import { passageOf } from '@shared/passage'
+import { passageOf, takesReadingBack } from '@shared/passage'
 import { newId } from '@/lib/id'
+import { leavingPage } from '@/lib/leavingPage'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
 import { leftTabFrom, shownList, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
 import { entryAt, firstItemOf, itemLookup, stepEntry } from '@/lib/runningOrder'
@@ -153,6 +154,11 @@ const REPEAT_DETECTION_MS = 120_000
 const autoLivedAt = new Map<string, number>()
 /** How long the app's own decision to show a reference stands for. */
 export const AUTO_LIVE_AGAIN_MS = 120_000
+/** How soon after a verse another verse of its chapter must replace it for that to be a revised number (see autoLiveIsNew). */
+export const AUTO_LIVE_REVISED_MS = 5_000
+/** The app's latest decision, and the verses that have already come back once, per set of decisions. */
+const decisionOrder = new WeakMap<Map<string, number>, { last: { ref: string; at: number } | null; returned: Set<string> }>()
+const refChapter = (ref: string): string => (ref.split(':')[0] ?? '').trim().toLowerCase()
 
 /**
  * Whether the app may put this reference up on its own account now.
@@ -160,10 +166,55 @@ export const AUTO_LIVE_AGAIN_MS = 120_000
  * Exported for the test: everything else about auto live is decided inside a
  * subscription that needs a running app around it.
  */
-export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt): boolean => {
+export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt, saidAgain = false): boolean => {
+  const order = decisionOrder.get(decided) ?? { last: null, returned: new Set<string>() }
+  decisionOrder.set(decided, order)
   const before = decided.get(ref)
-  if (before !== undefined && at - before < AUTO_LIVE_AGAIN_MS) return false
+  /*
+   * Except a reference the words just heard name again, after the app has put
+   * up another since: the preacher has gone back to it.
+   *
+   * `saidAgain` is the unsettled words' detection, which is raised only for
+   * what the newest words name, never for a reference the settled paragraphs
+   * still hold. On 8 Dec (verse audit) "we will go first to Matthew 17, 20",
+   * "today our focus is going to be on Daniel chapter three verse twenty
+   * five" and "Isaiah chapter 1, verse 19, like I said" were each refused as
+   * decided already, and the screens kept the verse that had followed them.
+   * The settled words' re-raise of a passage being read stays refused, which
+   * is what this rule was made for (Matthew 14:29-30 below).
+   *
+   * Or a settled one named in the words that just settled (Detection.saidNow).
+   * On 19 Jul (verse audit, 9 Dec) the texts were listed, "1 Corinthians 3:11,
+   * Psalm 11:3, Matthew 7:24 to 27", and then read one by one under their
+   * names; the second naming of each came only in the settled words, and was
+   * refused while Matthew 7 stood on the screens.
+   */
+  const returnedTo = saidAgain && order.last !== null && order.last.ref !== ref
+  if (before !== undefined && at - before < AUTO_LIVE_AGAIN_MS && !returnedTo) {
+    /*
+     * Except a verse another verse of its chapter replaced within seconds,
+     * said again: its number was being revised, not the sermon moving on.
+     *
+     * On 29 Nov the preacher said "Psalm eighteen from verse four. Psalm 18
+     * from verse 44." The unsettled words heard forty four and put 18:44 up,
+     * the settled words read four a second later and put 18:4 up, and when he
+     * said 44 again it was refused as decided already: the screens kept 18:4
+     * while the church read 18:44. Once: the verse it displaced cannot come
+     * back the same way, so two readings of one number cannot take turns.
+     */
+    const last = order.last
+    const revised =
+      last !== null &&
+      last.ref !== ref &&
+      !order.returned.has(ref) &&
+      refChapter(last.ref) === refChapter(ref) &&
+      last.at - before <= AUTO_LIVE_REVISED_MS
+    if (!revised) return false
+    order.returned.add(ref)
+    order.returned.add(last.ref)
+  }
   decided.set(ref, at)
+  order.last = { ref, at }
   // Nothing outside the window can matter again; a sermon raises hundreds.
   if (decided.size > 200) {
     for (const [key, when] of decided) if (at - when >= AUTO_LIVE_AGAIN_MS) decided.delete(key)
@@ -1289,6 +1340,8 @@ export interface AppActions {
   /** The track from the Audio tab. */
   clearAudio: () => Promise<void>
   setAudience: (live: boolean) => Promise<void>
+  /** The stage screens on or off, apart from the audience screens (the header's Stage button). */
+  setStage: (on: boolean) => Promise<void>
   /** The slide the congregation is on, from the program rather than this window. */
   liveSlideAt: () => { itemId: Id | null; index: number }
   nextSlide: () => Promise<void>
@@ -1384,6 +1437,7 @@ const emptyProgram: ProgramState = {
   videoInput: null,
   audio: null,
   live: false,
+  stageLive: false,
   outputs: [],
   displayId: null,
   scriptureLayoutId: null,
@@ -1855,11 +1909,15 @@ export const useStore = create<Store>()(
             e.detection.verses.length &&
             // A chapter heard without its verse is held for the operator (Detection.chapterOpening).
             !e.detection.chapterOpening &&
+            // So is scripture quoted in passing, outside the passage in hand (Detection.outsidePassage).
+            !e.detection.outsidePassage &&
             autoLives(get().settings, 'verse', overNothing ? null : sessionAutoLive(get())) &&
             // Nor one the presentation being followed quotes: that goes up as its slide.
             !quotedByDeck(get().director, e.detection) &&
-            // And not one the app has already put up on its own. See above.
-            autoLiveIsNew(e.detection.ref, e.detection.at)
+            // Nor the passage being read raised again, back from the verse the reader was followed to (takesReadingBack).
+            !takesReadingBack(e.detection, get().program.content) &&
+            // And not one the app has already put up on its own, unless the words just heard went back to it. See above.
+            autoLiveIsNew(e.detection.ref, e.detection.at, undefined, e.detection.settled === false || e.detection.saidNow === true)
           ) {
             /*
              * Auto live is the app deciding, so the verse comes down again on
@@ -2121,7 +2179,10 @@ export const useStore = create<Store>()(
 
     /* --------------------------------------------------- navigation */
 
-    setScreen: (screen) => set({ screen, searchOpen: false }),
+    setScreen: (screen) => {
+      if (screen !== get().screen) leavingPage()
+      set({ screen, searchOpen: false })
+    },
     setLeftTab: (tab) => set(leftTabFrom(tab)),
     setLibraryView: (libraryView) => set({ libraryView }),
     showPlaylist: (id) => {
@@ -2136,8 +2197,14 @@ export const useStore = create<Store>()(
       // Kept for the next launch, as the look beside it is.
       if (get().settings?.ui.programWatching !== programWatching) void get().patchSettings({ ui: { programWatching } })
     },
-    setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
-    openTemplateEditor: (templateEditId) => set({ settingsPage: 'templates', settingsTab: null, screen: 'settings', templateEditId }),
+    setSettingsPage: (settingsPage, settingsTab = null) => {
+      if (get().screen !== 'settings') leavingPage()
+      set({ settingsPage, settingsTab, screen: 'settings' })
+    },
+    openTemplateEditor: (templateEditId) => {
+      if (get().screen !== 'settings') leavingPage()
+      set({ settingsPage: 'templates', settingsTab: null, screen: 'settings', templateEditId })
+    },
     setActiveItem: (activeItemId, entry = null, from) =>
       set((st) => ({
         activeItemId,
@@ -2797,6 +2864,10 @@ export const useStore = create<Store>()(
 
     async setAudience(live) {
       await api()['program:setLive'](live)
+    },
+
+    async setStage(on) {
+      await api()['program:setStageLive'](on)
     },
 
     /*

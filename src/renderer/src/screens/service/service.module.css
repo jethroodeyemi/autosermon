@@ -525,9 +525,9 @@
   padding: 12px;
   min-height: 0;
   /*
-   * The cards are sized to fill the row (fittedCardWidth): a scroll bar that
-   * came and went with their height would size them again, which could come
-   * and go for ever. Its room is kept whether it is there or not.
+   * The cards are no wider than the row (deckSections fittedCardWidth): a
+   * scroll bar that came and went with their height would size them again,
+   * which could come and go for ever. Its room is kept whether it is there or not.
    */
   scrollbar-gutter: stable;
 }

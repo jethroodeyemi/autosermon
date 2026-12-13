@@ -14,6 +14,7 @@ import { createSessionStore, type SessionStore } from './sessions'
 import { e2eOpenDialog, openDialogRequest } from '../library'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { createRequests, type Requests } from './requests'
+import { createReadingFollower, type ReadingFollower } from './reading'
 import { createVersionFollower, type VersionFollower } from './version-named'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
@@ -44,6 +45,8 @@ let detector: Detector | null = null
 let notes: NotesEngine | null = null
 let voice: VoiceCommands | null = null
 let requests: Requests | null = null
+/** The reading followed on the screens a verse at a time (reading.ts). */
+let reading: ReadingFollower | null = null
 let versions: VersionFollower | null = null
 /** The paragraph the request layer answered, so voice.ts leaves it alone. */
 let requestLine: string | null = null
@@ -280,6 +283,8 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
   if (fresh) versions?.observe(text, fresh)
   trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
   detector?.onFinalLine(forDetector, heardAt)
+  // The reading up followed on, before the requests read "next verse" out of the same words.
+  reading?.hear(id, text, true, heardAt)
   /*
    * And what the room asked the desk for, out of the same window.
    *
@@ -312,7 +317,7 @@ const finaliseActiveLine = (): void => {
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
-const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?: number, ahead = false): void => {
+const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?: number, ahead = false, quiet?: number): void => {
   const ctx = ctxRef
   if (!ctx) return
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -457,7 +462,13 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
      * the dedupe ring means the settled reading of the same words a few
      * seconds later says nothing new.
      */
-    if (clean) detector?.onProvisionalLine(line.text, line.heardAt)
+    if (clean) detector?.onProvisionalLine(line.text, line.heardAt, quiet)
+    /*
+     * And the reading up followed on the same words: a verse is read in a few
+     * seconds, and waiting for them to settle put each one up as the reader
+     * finished it.
+     */
+    if (clean) reading?.hear(line.id, line.text, false, line.heardAt)
     return
   }
   /*
@@ -546,7 +557,11 @@ const driverHost = (): DriverHost => ({
    * screen; it exists so the service director can tell a room that is singing
    * from a room that is talking without having to guess it from the words.
    */
-  onSound: (sound) => ctxRef?.services.director?.onSound(sound)
+  onSound: (sound) => ctxRef?.services.director?.onSound(sound),
+  // Likewise: the song follower's timed words, and who is at the microphone.
+  onWords: (words, settled) => ctxRef?.services.director?.onWords?.(words, settled),
+  onVoice: (atSeconds, embedding) => ctxRef?.services.director?.onVoice?.(atSeconds, embedding),
+  onTags: (atSeconds, probs) => ctxRef?.services.director?.onTags?.(atSeconds, probs)
 })
 
 const stopDriver = async (opts?: { quitting?: boolean }): Promise<void> => {
@@ -700,7 +715,8 @@ const mod: ServiceModule = {
     detector = createDetector(ctx, onDetection)
     notes = createNotes(ctx, noteSink)
     voice = createVoiceCommands(ctx)
-    requests = createRequests(ctx)
+    reading = createReadingFollower(ctx)
+    requests = createRequests(ctx, reading)
     versions = createVersionFollower(ctx)
     modelSetup = createModelSetup(ctx, publishStatus)
     status = { state: 'idle', mode: ctx.settings().transcription.mode, elapsed: 0, level: 0 }

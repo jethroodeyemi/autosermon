@@ -30,6 +30,7 @@ test.afterAll(async () => {
     const outputs = await invoke<Output[]>(h.page, 'program:outputs').catch(() => [])
     for (const o of outputs.filter((x) => x.windowed)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
   }
   await h?.close()
 })
@@ -100,6 +101,8 @@ test('a clip with its sound on is silent in the previews and the stage screen, a
   const stage = made.find((o) => o.name === 'Stage')!
   // The layout with the current slide as a picture: that is where a clip is drawn on a stage screen.
   await invoke(h.page, 'program:updateOutput', stage.id, { stageLayoutId: 'stage-pictures' })
+  // Stage screens have their own switch, as the header's Stage button.
+  await invoke(h.page, 'program:setStageLive', true)
   const room = await awaitWindow(audience.id)
   const band = await awaitWindow(stage.id)
 

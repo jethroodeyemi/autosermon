@@ -38,7 +38,10 @@ export async function POST(req: Request): Promise<Response> {
     return fail('This device was signed out from the workspace.', 401)
   }
 
-  await prisma.device.update({ where: { id: device.id }, data: { lastSeenAt: new Date() } })
+  // The version the app is on now (sent since 1.0.11), so the device list follows its updates.
+  const appVersion = typeof body.appVersion === 'string' ? body.appVersion.trim() : ''
+  const versioned = /^\d{1,4}\.\d{1,4}\.\d{1,6}(?:[-+][0-9A-Za-z.-]{1,40})?$/.test(appVersion)
+  await prisma.device.update({ where: { id: device.id }, data: { lastSeenAt: new Date(), ...(versioned ? { appVersion } : {}) } })
   const access = await issueAccess(session.id)
   return json({ ok: true, accessToken: access.token, expiresIn: access.expiresIn })
 }

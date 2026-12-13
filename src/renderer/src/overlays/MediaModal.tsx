@@ -363,7 +363,8 @@ export const MediaModal: React.FC = () => {
   const forSlides = target !== null && target !== 'library'
 
   // Image and video are only ever asked for by the slide editor, where the pick goes on the slide.
-  const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : picking ? 'Choose media' : 'Add media'
+  const inEditor = useStore((st) => st.editorOpen || st.overlayEditor !== null)
+  const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : picking || inEditor ? 'Choose media' : 'Add media'
 
   /* ------------------------------------------------------------ apply */
 

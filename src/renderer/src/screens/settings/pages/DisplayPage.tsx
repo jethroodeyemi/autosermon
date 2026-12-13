@@ -75,7 +75,7 @@ const ScreensTab: React.FC = () => {
       */}
       <Card title="Output">
         <SwitchRow
-          label="Output on at launch"
+          label="Screens on at launch"
           desc="When a screen is on another monitor or is a placeholder"
           checked={settings.display.outputOnLaunch !== false}
           onChange={(outputOnLaunch) => void patchSettings({ display: { outputOnLaunch } })}

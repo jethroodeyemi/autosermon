@@ -28,6 +28,7 @@ test.afterAll(async () => {
     const outputs = await invoke<Output[]>(h.page, 'program:outputs').catch(() => [])
     for (const o of outputs.filter((x) => x.windowed)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
   }
   await h?.close()
 })
@@ -130,8 +131,11 @@ test('the picture of the output is the audience screen, even when a stage screen
   const stage = made.find((o) => o.name === 'Stage')!
   // The first of them, which is the one the picture is taken of.
   const audience = made.find((o) => o.name === 'Livestream')!
-  await invoke(h.page, 'program:setLive', true)
+  // Stage first, as the header's Stage button, so its window is the first one open.
+  await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', true)
   await awaitWindow(stage.id)
+  await invoke(h.page, 'program:setLive', true)
   const audienceWin = await awaitWindow(audience.id)
   await expect.poll(() => painted(audienceWin), { timeout: 15_000 }).toContain('What the room sees')
   await h.page.waitForTimeout(1500)

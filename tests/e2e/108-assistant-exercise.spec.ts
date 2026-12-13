@@ -568,6 +568,19 @@ test.describe('what the screens show', () => {
 /* ------------------------------------- stage, props and messages, live */
 
 test.describe('the stage, props and messages on the screens', () => {
+  test('set_stage_live turns the stage screens on and off, apart from the audience screens', async () => {
+    const stage = (await outputs()).find((o) => o.role === 'stage') as Output
+    if (!stage.enabled) await invoke(h.page, 'program:updateOutput', stage.id, { enabled: true })
+    const before = projections()
+    await d.exercise('set_stage_live', { on: true }, { explicit: true })
+    expect(await program()).toMatchObject({ stageLive: true, live: false })
+    await expect.poll(projections, { timeout: 15_000 }).toBeGreaterThan(before)
+
+    await d.exercise('set_stage_live', { on: false }, { explicit: true })
+    expect((await program()).stageLive).toBe(false)
+    await expect.poll(projections, { timeout: 15_000 }).toBe(before)
+  })
+
   test('set_stage_layout, show_stage_message, clear_stage_message', async () => {
     const stage = (await outputs()).find((o) => o.role === 'stage') as Output
     const layout = (await parts<StageLayout>('stageLayouts')).find((l) => l.id !== stage.stageLayoutId) as StageLayout

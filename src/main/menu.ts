@@ -219,15 +219,17 @@ export function buildMenu(ctx: ServiceContext): void {
   const outputMenu: MenuItemConstructorOptions = {
     label: '&Output',
     submenu: [
-      // The header's Output on / off button: every screen on, or every screen off.
+      // The header's Audience and Stage buttons: each kind of screen on or off, as ProPresenter's.
       {
-        label: 'Output On',
+        label: 'Audience On',
         accelerator: 'CmdOrCtrl+Return',
         // Ctrl+Enter also saves a dialog or a text box: the window decides whether this key is for it.
         click: (_item, _win, event) =>
           ctx.emit({ type: 'menu:action', action: event?.triggeredByAccelerator ? 'output:on:key' : 'output:on' })
       },
-      { label: 'Output Off', click: send('output:off') },
+      { label: 'Audience Off', click: send('output:off') },
+      { label: 'Stage On', click: send('stage:on') },
+      { label: 'Stage Off', click: send('stage:off') },
       { type: 'separator' },
       { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
       {

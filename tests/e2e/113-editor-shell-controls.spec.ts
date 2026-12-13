@@ -1159,7 +1159,7 @@ async function bringIn(name: string, bytes: Buffer): Promise<MediaAsset> {
   return asset
 }
 
-const mediaWindow = (title: 'Choose image' | 'Choose video'): Locator => h.page.getByRole('dialog', { name: title })
+const mediaWindow = (title: 'Choose media'): Locator => h.page.getByRole('dialog', { name: title })
 const cellOf = (modal: Locator, asset: MediaAsset): Locator => modal.locator(`button[title^="${asset.name} ·"]`)
 /** How many times these words were toasted: the same words said again count up on one toast (data-count). */
 const toastCount = (text: string): Promise<number> =>
@@ -1169,7 +1169,7 @@ const toastCount = (text: string): Promise<number> =>
     .evaluateAll((els) => els.reduce((n, el) => n + Number(el.getAttribute('data-count') ?? 1), 0))
 
 /** Opens the library of a media window that is already up, and takes the file in the cell. */
-async function takeFromLibrary(title: 'Choose image' | 'Choose video', asset: MediaAsset): Promise<void> {
+async function takeFromLibrary(title: 'Choose media', asset: MediaAsset): Promise<void> {
   const modal = mediaWindow(title)
   await expect(modal).toBeVisible()
   await modal.getByRole('button', { name: 'Media library' }).click()
@@ -1210,15 +1210,16 @@ test.describe('Pictures and videos from the media window', () => {
     for (const a of [pictureA, pictureB, clip]) if (a) await invoke(h.page, 'media:delete', a.id).catch(() => undefined)
   })
 
-  test('the Image tool lists pictures only, and Add stays off until a file is picked', async () => {
+  test('the Media tool lists pictures and videos, and Add stays off until a file is picked', async () => {
     const scope = await openItemEditor()
-    await tool(scope, 'Image').click()
-    const modal = mediaWindow('Choose image')
+    await tool(scope, 'Media').click()
+    const modal = mediaWindow('Choose media')
     await expect(modal).toBeVisible()
     await modal.getByRole('button', { name: 'Media library' }).click()
     await expect(cellOf(modal, pictureA)).toBeVisible()
     await expect(cellOf(modal, pictureB)).toBeVisible()
-    await expect(cellOf(modal, clip), 'a video was offered as a picture').toHaveCount(0)
+    // One Media layer, as ProPresenter's: pictures and videos are both offered.
+    await expect(cellOf(modal, clip), 'a video was not offered').toBeVisible()
     await expect(modal.getByRole('button', { name: 'Add', exact: true })).toBeDisabled()
     await cellOf(modal, pictureA).click()
     await expect(cellOf(modal, pictureA)).toHaveAttribute('aria-pressed', 'true')
@@ -1232,14 +1233,14 @@ test.describe('Pictures and videos from the media window', () => {
     expect(await unsaved(scope).count(), 'Cancel made unsaved work').toBe(0)
   })
 
-  test('a picture picked with the Image tool becomes a layer of the slide, and not a slide or an item', async () => {
+  test('a picture picked with the Media tool becomes a picture layer of the slide, and not a slide or an item', async () => {
     const scope = await openItemEditor()
     const before = await layerIds(scope)
     const itemsBefore = (await snapshot()).items.length
     const told = await toastCount(`Added ${pictureA.name}.`)
 
-    await tool(scope, 'Image').click()
-    await takeFromLibrary('Choose image', pictureA)
+    await tool(scope, 'Media').click()
+    await takeFromLibrary('Choose media', pictureA)
 
     await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 1)
     await expect.poll(() => toastCount(`Added ${pictureA.name}.`), 'the pick was not announced').toBeGreaterThan(told)
@@ -1264,8 +1265,8 @@ test.describe('Pictures and videos from the media window', () => {
     await slideRows(scope).nth(1).click()
     await expect(slideRows(scope).nth(1)).toHaveAttribute('data-selected', 'true')
 
-    await tool(scope, 'Image').click()
-    const modal = mediaWindow('Choose image')
+    await tool(scope, 'Media').click()
+    const modal = mediaWindow('Choose media')
     await modal.getByRole('button', { name: 'Media library' }).click()
     await cellOf(modal, pictureB).dblclick()
     await expect(modal).toHaveCount(0)
@@ -1277,15 +1278,15 @@ test.describe('Pictures and videos from the media window', () => {
     expect(await slideLayers(0), 'the first slide changed').toHaveLength(3)
   })
 
-  test('a video picked with the Video tool becomes a layer that plays on a loop, with its sound', async () => {
+  test('a video picked with the Media tool becomes a video layer that plays on a loop, with its sound', async () => {
     const scope = await openItemEditor()
     const before = await layerIds(scope)
-    await tool(scope, 'Video').click()
-    const modal = mediaWindow('Choose video')
+    await tool(scope, 'Media').click()
+    const modal = mediaWindow('Choose media')
     await expect(modal).toBeVisible()
     await modal.getByRole('button', { name: 'Media library' }).click()
     await expect(cellOf(modal, clip)).toBeVisible()
-    await expect(cellOf(modal, pictureA), 'a picture was offered as a video').toHaveCount(0)
+    await expect(cellOf(modal, pictureA), 'a picture was not offered').toBeVisible()
     await cellOf(modal, clip).click()
     await modal.getByRole('button', { name: 'Add', exact: true }).click()
     await expect(modal).toHaveCount(0)
@@ -1308,8 +1309,8 @@ test.describe('Pictures and videos from the media window', () => {
 
   test('Choose media… on a picture layer swaps its file and adds no layer', async () => {
     const scope = await openItemEditor()
-    await tool(scope, 'Image').click()
-    await takeFromLibrary('Choose image', pictureA)
+    await tool(scope, 'Media').click()
+    await takeFromLibrary('Choose media', pictureA)
     await expect.poll(() => layerIds(scope)).toHaveLength(4)
     const picture = (await layerIds(scope))[3]
     await expect(row(scope, picture)).toHaveAttribute('data-selected', 'true')
@@ -1317,7 +1318,7 @@ test.describe('Pictures and videos from the media window', () => {
 
     const replacedBefore = await toastCount(`Replaced with ${pictureB.name}.`)
     await chooseMedia(scope).click()
-    await takeFromLibrary('Choose image', pictureB)
+    await takeFromLibrary('Choose media', pictureB)
 
     await expect(scope.locator('select[title="Media library asset"]'), 'the Layer tab still names the old file').toHaveValue(pictureB.id)
     expect(await layerIds(scope), 'the swap added a layer').toHaveLength(4)
@@ -1334,14 +1335,14 @@ test.describe('Pictures and videos from the media window', () => {
     const other = await bringIn('113-clip-two.mp4', Buffer.from('113 second clip, not a real film either'))
     try {
       const scope = await openItemEditor()
-      await tool(scope, 'Video').click()
-      await takeFromLibrary('Choose video', clip)
+      await tool(scope, 'Media').click()
+      await takeFromLibrary('Choose media', clip)
       await expect.poll(() => layerIds(scope)).toHaveLength(4)
       const video = (await layerIds(scope))[3]
       await expect(scope.locator('select[title="Media library asset"]')).toHaveValue(clip.id)
 
       await chooseMedia(scope).click()
-      await takeFromLibrary('Choose video', other)
+      await takeFromLibrary('Choose media', other)
       await expect(scope.locator('select[title="Media library asset"]')).toHaveValue(other.id)
       expect(await layerIds(scope)).toHaveLength(4)
       await saveButton(scope).click()
@@ -1353,18 +1354,42 @@ test.describe('Pictures and videos from the media window', () => {
     }
   })
 
+  test('Choose media… on a picture layer takes a video, and the layer becomes a video in the same place', async () => {
+    const scope = await openItemEditor()
+    await tool(scope, 'Media').click()
+    await takeFromLibrary('Choose media', pictureA)
+    await expect.poll(() => layerIds(scope)).toHaveLength(4)
+    const layer = (await layerIds(scope))[3]
+
+    await chooseMedia(scope).click()
+    await takeFromLibrary('Choose media', clip)
+    await expect(scope.locator('select[title="Media library asset"]')).toHaveValue(clip.id)
+    expect(await layerIds(scope), 'the swap added a layer').toHaveLength(4)
+    await saveButton(scope).click()
+    await expect
+      .poll(async () => (await slideLayers()).find((l) => l.id === layer), 'the layer did not become a video')
+      .toMatchObject({ kind: 'video', assetId: clip.id, name: 'Video', muted: false })
+
+    // And back from the Layer tab's list: a picture chosen there makes it a picture again.
+    await scope.locator('select[title="Media library asset"]').selectOption(pictureA.id)
+    await saveButton(scope).click()
+    await expect
+      .poll(async () => (await slideLayers()).find((l) => l.id === layer), 'the list did not make it a picture again')
+      .toMatchObject({ kind: 'image', assetId: pictureA.id, name: 'Image', muted: true })
+  })
+
   test('Choose media… under Slide sets the background to the file, and no layer is added', async () => {
     const scope = await openItemWithBackground()
-    await rightPane(scope).getByRole('button', { name: 'Image', exact: true }).click()
-    const library = scope.locator('select[title="Image from the media library"]')
-    // A kind with files in the library starts on the first of them; the pick is for another.
+    // One Media choice, as on a layer: it starts on the library's first picture or video; the pick is for another.
+    await rightPane(scope).getByRole('button', { name: 'Media', exact: true }).click()
+    const library = scope.locator('select[title="Background from the media library"]')
     const first = await library.inputValue()
-    expect([pictureA.id, pictureB.id]).toContain(first)
+    expect(first, 'Media started on no file').not.toBe('')
     const wanted = first === pictureA.id ? pictureB : pictureA
 
     const setBefore = await toastCount(`Background set to ${wanted.name}.`)
     await chooseMedia(scope).click()
-    await takeFromLibrary('Choose image', wanted)
+    await takeFromLibrary('Choose media', wanted)
 
     await expect(library, 'the background still names the old file').toHaveValue(wanted.id)
     expect(await layerIds(scope), 'the background pick added a layer').toHaveLength(3)
@@ -1377,12 +1402,12 @@ test.describe('Pictures and videos from the media window', () => {
     expect((await savedItem()).slides[1].background.type, 'the other slide changed').not.toBe('image')
   })
 
-  test('Choose media… under Slide with Video set takes a clip as a muted loop that starts on its own', async () => {
+  test('Choose media… under Slide takes a clip as a muted loop that starts on its own', async () => {
     const scope = await openItemWithBackground()
-    await rightPane(scope).getByRole('button', { name: 'Video', exact: true }).click()
-    await expect(scope.locator('select[title="Video from the media library"]')).toHaveValue(clip.id)
+    await rightPane(scope).getByRole('button', { name: 'Media', exact: true }).click()
     await chooseMedia(scope).click()
-    await takeFromLibrary('Choose video', clip)
+    await takeFromLibrary('Choose media', clip)
+    await expect(scope.locator('select[title="Background from the media library"]')).toHaveValue(clip.id)
     await saveButton(scope).click()
     await expect
       .poll(async () => (await savedItem()).slides[0].background)
@@ -1396,8 +1421,8 @@ test.describe('Pictures and videos from the media window', () => {
    */
   test('no media window offers a Web source', async () => {
     const scope = await openItemEditor()
-    await tool(scope, 'Video').click()
-    const modal = mediaWindow('Choose video')
+    await tool(scope, 'Media').click()
+    const modal = mediaWindow('Choose media')
     await expect(modal).toBeVisible()
     await expect(modal.getByRole('button', { name: 'Upload' })).toBeVisible()
     await expect(modal.getByRole('button', { name: /^Web/ })).toHaveCount(0)
@@ -1406,7 +1431,8 @@ test.describe('Pictures and videos from the media window', () => {
     await expect(modal).toHaveCount(0)
 
     await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ mediaModal: 'media' }))
-    const add = h.page.getByRole('dialog', { name: 'Add media' })
+    // Inside the editor a pick goes on the slide, so the window says Choose.
+    const add = h.page.getByRole('dialog', { name: 'Choose media' })
     await expect(add.getByRole('button', { name: 'Network' })).toBeVisible()
     await expect(add.getByRole('button', { name: /^Web/ })).toHaveCount(0)
     await add.getByRole('button', { name: 'Cancel' }).click()
@@ -1416,8 +1442,8 @@ test.describe('Pictures and videos from the media window', () => {
   test('a file dropped on the media window goes on the slide, and stays out of the media dock', async () => {
     const scope = await openItemEditor()
     const before = await layerIds(scope)
-    await tool(scope, 'Image').click()
-    const modal = mediaWindow('Choose image')
+    await tool(scope, 'Media').click()
+    const modal = mediaWindow('Choose media')
     await modal.getByRole('button', { name: 'Media library' }).click()
     const search = '113 nothing is called this'
     await modal.getByLabel('Search the media library').fill(search)
@@ -1469,8 +1495,8 @@ test.describe('Pictures and videos from the media window', () => {
     const scope = await openMessageEditor()
     const before = await layerIds(scope)
     const itemBefore = await savedItem()
-    await tool(scope, 'Image').click()
-    await takeFromLibrary('Choose image', pictureB)
+    await tool(scope, 'Media').click()
+    await takeFromLibrary('Choose media', pictureB)
     await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 1)
     await expect(unsaved(scope)).toBeVisible()
     await scope.getByRole('button', { name: 'Save', exact: true }).click()

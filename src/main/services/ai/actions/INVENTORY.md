@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (270)
+## Actions (271)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -136,7 +136,8 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `show_detection` | live | renderer | Put a verse the transcript raised (Detected panel) on the screens. | store.goLive |
 | `clear` | live | main | Clear the screens: everything, or one layer (slide, media, props, messages, video input, audio). | `program:clear`, `program:clearSlide`, `program:clearMedia`, `program:clearProps`, `program:clearMessages`, `program:clearVideoInput`, `program:clearAudio`, store.clearLive, store.clearSlide, store.clearMedia, store.clearProps, store.clearMessages, store.clearVideoInput, store.clearAudio |
 | `blackout` | live | main | Cut every screen to black (on), or bring them back (off). | `program:blackout` |
-| `set_output_live` | live | main | Turn the output on (open the screens) or off — the header’s Output button. | `program:setLive`, store.setAudience |
+| `set_output_live` | live | main | Turn the audience screens on (open them) or off — the header’s Audience button. The stage screens are set_stage_live. | `program:setLive`, store.setAudience |
+| `set_stage_live` | live | main | Turn the stage screens (the ones facing the platform) on or off — the header’s Stage button, apart from the audience screens. | `program:setStageLive`, store.setStage |
 | `retranslate_live` | live | main | Show the verse on the screens in another installed translation. | `program:retranslate` |
 | `identify_screens` | live | main | Show each monitor its number, colour and screen name for a few seconds, to tell which connection is which (Identify in Settings → Outputs). | `program:identifyScreens` |
 | `setup_screens` | live | main | Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience. | `program:setupScreens` |
@@ -464,6 +465,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `app:info` | `open_app_folder`, read `app` |  |
 | `app:quit` | `quit_app` |  |
 | `app:setUnsaved` | — | An editor saying it holds unsaved edits, so closing the window asks first; not an operator act. |
+| `app:reportError` | — | A window passing on an error it caught, for the error report; not an operator act. |
 | `editor:keepDraft` | — | The editor keeping its own unsaved draft on disk as it changes, so a crash does not lose it; not an operator act. |
 | `editor:dropDraft` | — | The editor letting its kept draft go once it is saved or discarded; not an operator act. |
 | `editor:drafts` | — | The drafts kept for the next start to offer back (the editor and the recovery window read them); not an operator act. |
@@ -615,6 +617,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:mediaTransport` | `media_controls` |  |
 | `program:clearSlide` | `clear` |  |
 | `program:setLive` | `set_output_live` |  |
+| `program:setStageLive` | `set_stage_live` |  |
 | `program:blackout` | `blackout` |  |
 | `program:setDisplay` | `set_output_display` |  |
 | `program:stageMessage` | `show_stage_message`, `clear_stage_message` |  |
@@ -801,6 +804,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `clearVideoInput` | `clear` | |
 | `clearAudio` | `clear` | |
 | `setAudience` | `set_output_live` | |
+| `setStage` | `set_stage_live` | |
 | `liveSlideAt` | — | Where the screens are, for Next and Back; read scope program says it. |
 | `nextSlide` | `next_slide` | |
 | `stepVerse` | `step_verse` | |

@@ -2,14 +2,14 @@
  * Service — the live-production workspace.
  *
  * Three resizable panes: the running order on the left, the slide deck in the
- * middle, and the program preview plus live transcription on the right. This
+ * middle, and the program preview on the right. This
  * file owns the stage chrome (header, toolbar, footer), multi-selection, the
  * clipboard and every menu the design specifies for slides and service items;
  * the panes themselves live in their own components.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ItemKind, LibraryCollection, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
-import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
+import { DECK_SIZES, PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
 import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
@@ -37,13 +37,12 @@ import { DestinationDialog, type Destination } from '@/overlays/DestinationDialo
 import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from './MediaDock'
 import { LibrarySidebar } from './LibrarySidebar'
-import { TranscriptColumn } from './TranscriptColumn'
 import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { PlaylistDeck, type DeckHandlers, type DeckMark } from './PlaylistDeck'
 import { cloneSlide, slideMatches, slideText } from './SlideCard'
 import { deckScale } from './deckSize'
-import { DECK_PAD, fittedCardWidth } from './deckSections'
+import { DECK_PAD, fittedCardWidth, lastDeckWidth, subscribeDeckWidth } from './deckSections'
 import { shiftRange, shownSelection, toggleSlide } from './deckSelection'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { useSlideActionMenu } from './slideActions'
@@ -145,16 +144,25 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
  * set when the thumb is let go, and only then is every thumbnail drawn and
  * its words fitted again, once. Set at every step, a long deck drew and
  * refitted every card dozens of times a drag and the thumb lagged behind.
+ *
+ * Its right end is the deck's width, one slide across, and it saves
+ * DECK_SIZES.fill there so the slide still fills a deck made wider later. It
+ * ran to a fixed 1200 px, and with the cards filling their rows one slide was
+ * across a quarter of the way along, the rest of the slider doing nothing
+ * (user, 9 Dec 2026).
  */
-/** The Size slider's ends: big enough for two or three slides across a wide deck, or one (user, Nov 2026). */
-const THUMB_MIN = 180
-const THUMB_MAX = 1200
+/** The slider's right end before any deck has been measured. */
+const THUMB_MAX_UNMEASURED = 1200
 
 const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck }) => {
   const thumbWidth = useStore((st) => st.thumbWidth)
   const setThumbWidth = useStore((st) => st.setThumbWidth)
   const saveThumbWidth = useStore((st) => st.saveThumbWidth)
   const view = useStore((st) => st.view)
+  const room = useSyncExternalStore(subscribeDeckWidth, lastDeckWidth)
+  const max = room > 0 ? Math.max(DECK_SIZES.min + 1, Math.floor(room)) : THUMB_MAX_UNMEASURED
+  const maxRef = useRef(max)
+  maxRef.current = max
   // Where the thumb is while it is held, and null when it is not. The ref is read by
   // the native change listener, which can run before React has drawn the state.
   const [held, setHeld] = useState<number | null>(null)
@@ -177,7 +185,7 @@ const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck 
     // Unscaled in the same task as the size is set: no frame shows the cards scaled twice,
     // and they are fitted again at their new size, unscaled.
     unscale()
-    setThumbWidth(to, false)
+    setThumbWidth(to >= maxRef.current ? DECK_SIZES.fill : to, false)
     // Saved once, when it is let go: saving at every step wrote settings and
     // re-sent them to every window dozens of times a drag.
     saveThumbWidth()
@@ -195,9 +203,9 @@ const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck 
     <input
       ref={input}
       type="range"
-      min={THUMB_MIN}
-      max={THUMB_MAX}
-      value={held ?? thumbWidth}
+      min={DECK_SIZES.min}
+      max={max}
+      value={Math.min(held ?? thumbWidth, max)}
       aria-label="Thumbnail size"
       onChange={(e) => {
         const to = Number(e.target.value)
@@ -205,7 +213,7 @@ const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck 
         setHeld(to)
         const el = deck.current
         if (!el) return
-        // The cards are drawn at what fills the row for a size, so the preview scales between those.
+        // A card is drawn at the size asked for, no wider than the deck.
         const width = el.clientWidth - 2 * DECK_PAD
         const drawn = (asked: number): number => (view === 'grid' ? fittedCardWidth(width, asked) : asked)
         el.style.setProperty('--deck-k', String(deckScale(drawn(to), drawn(thumbWidth))))
@@ -420,7 +428,7 @@ export const ServiceScreen: React.FC = () => {
   const heldIndex = useStore((st) =>
     liveSlideIndex(st.program, itemId, itemSlides) === null ? programSlideIndex(st.program, itemId, itemSlides) : null
   )
-  const heldWhy = useStore((st) => (st.program.blackout ? 'blacked out' : 'the output is off'))
+  const heldWhy = useStore((st) => (st.program.blackout ? 'blacked out' : 'the audience screens are off'))
   /*
    * The same, for a playlist's deck, which shows the slide on the program
    * wherever it is in the running order and not only in the open item.
@@ -1498,8 +1506,7 @@ export const ServiceScreen: React.FC = () => {
 
   /*
    * The left column as one element for as long as nothing it is given
-   * changes, so the transcript beside the library (TranscriptColumn) does not
-   * re-render with the deck.
+   * changes, so the library does not re-render with the deck.
    */
   const sidebar = useMemo(
     () => (
@@ -1703,8 +1710,8 @@ export const ServiceScreen: React.FC = () => {
         onSizes={onSizes}
         className={s.screen}
       >
-        {/* The library, above the transcript of the service it is being shown in. */}
-        <TranscriptColumn>{sidebar}</TranscriptColumn>
+        {/* The library and playlists, with the items under them. The transcript is on the Bible screen. */}
+        {sidebar}
         {stage}
         <RightRail className={s.rail} />
       </PanelGroup>

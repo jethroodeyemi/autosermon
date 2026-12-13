@@ -10,7 +10,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { Message } from '@shared/types'
-import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageTextLayerId, missingFields } from '@shared/messages'
+import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageParts, messageTextLayerId, missingFields } from '@shared/messages'
 import { useStore } from '@/store'
 import {
   Button,
@@ -28,6 +28,7 @@ import { SlideViewAuto } from '@/components/slide/SlideView'
 import { blankMessage, copyMessage } from '@/lib/overlays'
 import { useAssetResolver } from './SlideCard'
 import { TransitionSlider } from './TransitionSlider'
+import { TimerCard } from './TimerTab'
 import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -87,7 +88,7 @@ export const MessagesTab: React.FC = () => {
     : messages
   const up = useMemo(() => new Set(upIds), [upIds])
   const onWall = programLive && !programBlackout
-  const heldWhy = programBlackout ? 'blacked out' : 'the output is off'
+  const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
   const selected = messages.find((m) => m.id === selectedId) ?? null
 
   const open = useRef<OpenMessage | null>(null)
@@ -339,6 +340,7 @@ const MessageDetail: React.FC<{
   }, [message.dismiss])
 
   const fields = useMemo(() => messageFields(text), [text])
+  const showsTimer = useMemo(() => messageParts(text).some((p) => p.kind === 'live' && p.token === 'timer'), [text])
   const theme = messageThemes.find((t) => t.id === message.themeId) ?? messageThemes[0] ?? null
 
   /*
@@ -436,7 +438,7 @@ const MessageDetail: React.FC<{
         />
       </label>
 
-      {/* A div, not a label: a label wrapping the Insert button labels the button, and a click on the caption opened the menu. */}
+      {/* A div, not a label: a label wrapping the Add token button labels the button, and a click on the caption opened the menu. */}
       <div className={r.field}>
         <span className={r.inline} style={{ justifyContent: 'space-between' }}>
           <label htmlFor={textId}>Text</label>
@@ -456,7 +458,7 @@ const MessageDetail: React.FC<{
               )
             }
           >
-            Insert
+            Add token
           </button>
         </span>
         <textarea
@@ -473,6 +475,9 @@ const MessageDetail: React.FC<{
           }}
         />
       </div>
+
+      {/* The timer {Timer} shows, set and started here, as ProPresenter shows a message's timer in the message. */}
+      {showsTimer && <TimerCard startOpen={false} where="message" />}
 
       {fields.map((field) => (
         <label key={field} className={r.field}>

@@ -51,17 +51,18 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'Going live',
-          p: 'You can send slides and verses while the output is off. The Program preview shows them, but the screens stay dark until you go live.',
+          p: 'You can send slides and verses while the screens are off. The Program preview shows them, but the screens stay dark until you turn them on. The header has a switch for each kind of screen: Audience and Stage.',
           steps: [
-            'Click Output off in the header, or press Ctrl+Enter (Cmd+Enter on a Mac). The button changes to Output on. Each enabled screen opens full screen on its monitor, and each placeholder opens in its window.',
-            'Click Output on to turn every screen off.'
+            'Click Audience in the header, or press Ctrl+Enter (Cmd+Enter on a Mac). The button fills in. Each audience screen that is switched on opens full screen on its monitor, and each placeholder opens in its window.',
+            'Click Stage to turn the stage screens on. It works on its own, so the platform can see the clock before the congregation sees anything.',
+            'Click a filled-in button to turn those screens off.'
           ],
-          note: 'Output → Output On and Output Off in the menu bar do the same. To switch off one screen from the screen itself, move the mouse over it and press Esc, or click the ✕ that appears.'
+          note: 'Output → Audience On, Audience Off, Stage On and Stage Off in the menu bar do the same. To switch off one screen from the screen itself, move the mouse over it and press Esc, or click the ✕ that appears.'
         },
         {
-          h: 'Output on at launch',
-          p: 'The output comes on as AutoSermon opens when a screen that is switched on is on another monitor or is a placeholder, so the screens are ready before the service. It never comes on over the only monitor there is.',
-          list: ['To open with the output off, turn off Output on at launch on the Output card in Settings → Outputs → Screens.']
+          h: 'Screens on at launch',
+          p: 'The audience and stage screens come on as AutoSermon opens when a screen that is switched on is on another monitor or is a placeholder, so they are ready before the service. They never come on over the only monitor there is.',
+          list: ['To open with the screens off, turn off Screens on at launch on the Output card in Settings → Outputs → Screens.']
         },
         {
           h: 'The Program preview',
@@ -242,7 +243,7 @@ export const OUTPUTS: DocGroup = {
             'Fade when content changes fades each new verse or note in. Turn it off to cut instead. Verses the app shows by itself always cut.',
             'Effects: Stroke / outline, with a width and color, and Text shadow, with X, Y, Blur and a color.',
             'Text box: Box background puts a color behind the text, with its own Opacity.',
-            'Background: None, Solid, Gradient, Image or Video. None lets the media layer show behind the verse. An image or video has a Fit (Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur, or Custom Fit with Scale, X and Y) and a Dim. A video has Loop and Muted, and keeps playing from one verse to the next.'
+            'Background: None, Solid, Gradient or Media. None lets the media layer show behind the verse. Media is a picture or a video, with a Fit (Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur, or Custom Fit with Scale, X and Y) and a Dim. A video has Loop and Muted, and keeps playing from one verse to the next.'
           ]
         },
         {
@@ -304,7 +305,8 @@ export const OUTPUTS: DocGroup = {
           list: [
             'Click a message to show it, and again to take it down. Several can be up at once, above the props.',
             'The pencil opens the message below the list: name, text, theme, a field for each fill-in, and Dismiss. Hide takes it down.',
-            'Insert puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
+            'Add token puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
+            'A message with {Timer} shows the timer under its text, with Reset and Start, and its type and time under the arrow. Set it there, for example Countdown to time 10:00 for “The service begins in {Timer}”.',
             'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
             'Update shows new values on a message that is already up.',
             'Right-click a message to show or hide, edit, edit its theme, duplicate, rename or delete it. + makes a new one, Filter finds one by name or text, and Clear takes every message down.',
@@ -327,7 +329,8 @@ export const OUTPUTS: DocGroup = {
           steps: [
             'Open Settings → Outputs → Screens.',
             'Under the screen that faces the platform, set Type to Stage.',
-            'Choose its Stage layout.'
+            'Choose its Stage layout.',
+            'Click Stage in the header to turn the stage screens on.'
           ],
           note: 'Blackout leaves stage screens showing. Blackout this screen, on the stage screen itself, still blacks it out.'
         },

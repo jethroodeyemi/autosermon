@@ -62,8 +62,50 @@ describe('what asking for a slide sounds like', () => {
     expect(kinds('the Israelites wanted to go back to Egypt')).toEqual([])
   })
 
+  /*
+   * Words still arriving end wherever the recogniser has got to, mid-sentence
+   * as often as not: "after service they go back" is about to be "…into their
+   * old ways". A request is a sentence that has ended, and a short one.
+   */
+  it('takes "go back" and "move on" only as a short sentence that has ended', () => {
+    expect(kinds('How many people go to church, and after service they go back')).toEqual([])
+    expect(kinds('In the things you have failed before, God is telling you to go back.')).toEqual([])
+    expect(kinds('Okay. Go back.')).toEqual(['back'])
+    expect(kinds('Pastor, can you go back?')).toEqual(['back'])
+    expect(kinds('In the interest of time, let us move on.')).toEqual(['next'])
+  })
+
   it('counts two requests in one breath as two', () => {
     expect(kinds('next slide. Next slide again please.')).toEqual(['next', 'next'])
+  })
+
+  /*
+   * "The next slide" in a sentence that goes on is the sermon talking about
+   * a slide, not asking for one. On 2 Sep, with the third slide up, "we're
+   * going to go into that the next slide. Work is good." came a minute and a
+   * half before the fourth was asked for and begun; on 12 Jul "now the next
+   * slide needs for foundation to be strong" read out the heading of the
+   * slide asked for a moment before. Each took the deck a slide further on.
+   */
+  it('takes "the next slide" as a request only on its own or where the preacher goes', () => {
+    expect(kinds("We're going to go into that the next slide. Work is good.")).toEqual([])
+    expect(kinds('Now the next slide needs for foundation to be strong.')).toEqual([])
+    expect(kinds('Now the next slide')).toEqual([])
+    expect(kinds('Like I said earlier, if you look at this next slide, the first')).toEqual([])
+    expect(kinds("That's the next slide.")).toEqual(['next'])
+    expect(kinds('So on the next slide.')).toEqual(['next'])
+    expect(kinds('Praise God. The Lord, the next slide, please')).toEqual(['next'])
+    expect(kinds('Okay, next slide')).toEqual(['next'])
+    expect(kinds('Let me quickly move to our next slide and then')).toEqual(['next'])
+    expect(kinds('Give me the next slide and I read it out.')).toEqual(['next'])
+    // The slides again after a verse, on 2 Sep: not the next one.
+    expect(kinds("Sir, let's go back to the slide, please, quickly")).toEqual(['again'])
+  })
+
+  // On 20 May "minimum two hour, twenty two point four hours" took the deck to the fourth point.
+  it('does not take a number with a decimal point for a point', () => {
+    expect(kinds('Minimum two hour twenty two point four hours')).toEqual([])
+    expect(kinds('Point number three, very quickly')).toEqual(['point'])
   })
 })
 
@@ -76,9 +118,26 @@ describe('following what is asked for', () => {
     const deck = new DeckFollower(sermon())
     deck.sync(0, 0)
     expect(deck.requests('p1', 'Okay, next slide')).toEqual([{ to: 1, why: 'next' }])
-    deck.moved(1, 1_000)
+    deck.moved(1, 1_000, 'next')
     expect(deck.requests('p1', 'Okay, next slide please.')).toEqual([])
     expect(deck.requests('p1', 'Okay, next slide please. And next slide.')).toEqual([{ to: 2, why: 'next' }])
+  })
+
+  /*
+   * A request the recogniser moves into the next paragraph as it settles is
+   * the one already acted on. On 2 Sep "…in the mighty name of Jesus. Praise
+   * God. The Lord, the next slide, please" settled as "…Praise God." and a
+   * paragraph of its own, "Praise the Lord. The next slide, please.", and the
+   * deck went on twice.
+   */
+  it('moves once for a request the recogniser carries into the next paragraph', () => {
+    const deck = new DeckFollower(sermon())
+    deck.sync(0, 0)
+    expect(deck.requests('p58', 'In the mighty name of Jesus. Praise God. The Lord, the next slide, please', 1_000)).toEqual([{ to: 1, why: 'next' }])
+    deck.moved(1, 1_000, 'next')
+    expect(deck.requests('p58', 'In the mighty name of Jesus. Praise God.', 3_000)).toEqual([])
+    expect(deck.requests('p59', 'Praise the Lord. The next slide, please. Now we go into the topic.', 3_000)).toEqual([])
+    expect(deck.requests('p60', 'Next slide.', 60_000)).toEqual([{ to: 2, why: 'next' }])
   })
 
   it('starts the deck when nothing of it is up, and stops at its ends', () => {
@@ -97,29 +156,81 @@ describe('following what is preached', () => {
   it('goes on to the next slide when its words are being preached', () => {
     const deck = new DeckFollower(sermon())
     deck.sync(1, 0)
-    expect(deck.hear('Jesus said, if you speak to this mountain', 10_000)).toBeNull()
-    expect(deck.hear('and say be thou removed and be thou cast into the sea', 12_000)).toEqual({ to: 2, why: 'words' })
+    expect(deck.hear('Jesus said, if you speak to this mountain', 20_000)).toBeNull()
+    expect(deck.hear('and say be thou removed and be thou cast into the sea', 22_000)).toEqual({ to: 2, why: 'words' })
   })
 
   it('stays where it is while that slide is still being preached', () => {
     const deck = new DeckFollower(sermon())
     deck.sync(1, 0)
     expect(
-      deck.hear('The disciples saw the fig tree, and it had withered away from the roots. Have faith in God', 10_000)
+      deck.hear('The disciples saw the fig tree, and it had withered away from the roots. Have faith in God', 20_000)
     ).toBeNull()
+  })
+
+  /*
+   * Still being preached means in the last few seconds. Over the whole window
+   * the slide just finished outweighs the one the preacher has gone on to.
+   */
+  it('goes on once the slide up is no longer being preached, though its words are recent', () => {
+    const deck = new DeckFollower(sermon())
+    deck.sync(1, 0)
+    expect(
+      deck.hear('The disciples saw the fig tree, and it had withered away from the roots. Have faith in God', 16_000)
+    ).toBeNull()
+    expect(deck.hear('speak to this mountain, be thou removed, be thou cast into the sea', 28_000)).toEqual({
+      to: 2,
+      why: 'words'
+    })
+  })
+
+  /*
+   * A sermon slide, once up, stays up a while: the words that carried the deck
+   * to a slide are the ones most likely to carry it on again seconds later.
+   */
+  it('leaves a slide up fifteen seconds before the words move it again', () => {
+    const deck = new DeckFollower(sermon())
+    deck.sync(1, 0)
+    expect(deck.hear('speak to this mountain, be thou removed and be thou cast into the sea', 10_000)).toBeNull()
+    expect(deck.hear('whosoever shall say unto this mountain be thou removed', 16_000)).toEqual({ to: 2, why: 'words' })
   })
 
   /*
    * Anywhere but the next slide takes much more: the speaker quoting a verse
    * that a later slide also carries is not the speaker having skipped there.
+   * Nor is it the next slide: a later slide's words are as often the slide up
+   * preached in words the later one says again (see deck-following.test.ts).
    */
-  it('jumps ahead only on a clear run of another slide, and never on a passing phrase', () => {
+  it('goes no further than the next slide, and not even there on a clear run of a later one', () => {
     const deck = new DeckFollower(sermon())
     deck.sync(0, 0)
-    expect(deck.hear('we need to believe God', 10_000)).toBeNull()
+    expect(deck.hear('we need to believe God', 20_000)).toBeNull()
     expect(
-      deck.hear('what things soever ye desire when ye pray believe that ye receive them and ye shall have them', 12_000)
-    ).toEqual({ to: 3, why: 'words' })
+      deck.hear('what things soever ye desire when ye pray believe that ye receive them and ye shall have them', 22_000)
+    ).toBeNull()
+    expect(deck.hear('Jesus spoke to the fig tree. Have faith in God', 30_000)).toEqual({ to: 1, why: 'words' })
+  })
+
+  // Back, as far as the words say, to where the deck was lately: a wrong move is put right in one.
+  it('goes back as far as a clear run of an earlier slide that was up lately', () => {
+    const deck = new DeckFollower(sermon())
+    deck.sync(1, 0)
+    deck.moved(2, 20_000)
+    deck.moved(3, 40_000)
+    expect(
+      deck.hear('Jesus spoke to the fig tree and the disciples saw it withered away from the roots. Have faith in God', 60_000)
+    ).toEqual({ to: 1, why: 'words' })
+  })
+
+  // Not to one left minutes ago: that is the sermon looking back (see deck-services.test.ts).
+  it('does not go back to a slide that was left long ago', () => {
+    const deck = new DeckFollower(sermon())
+    deck.sync(1, 0)
+    deck.moved(2, 20_000)
+    deck.moved(3, 400_000)
+    expect(
+      deck.hear('Jesus spoke to the fig tree and the disciples saw it withered away from the roots. Have faith in God', 420_000)
+    ).toBeNull()
   })
 
   it('lets the words before a move stay with the slide they were said over', () => {

@@ -104,6 +104,9 @@ export const makeId = (): string =>
  * (shared/text-slots.ts): it used to be named after its own first line, so no
  * two slides' boxes shared a name a theme could style them by.
  */
+/** Where a new slide's words sit: the frame less a margin, centred. */
+export const DEFAULT_TEXT_RECT: Readonly<Rect> = { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 }
+
 export const textSlide = (text: string, over: Partial<Slide> = {}): Slide => ({
   id: makeId(),
   kind: 'text',
@@ -114,7 +117,7 @@ export const textSlide = (text: string, over: Partial<Slide> = {}): Slide => ({
       id: makeId(),
       kind: 'text',
       name: 'Text',
-      rect: { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 },
+      rect: { ...DEFAULT_TEXT_RECT },
       rotation: 0,
       opacity: 1,
       visible: true,
@@ -225,7 +228,9 @@ export const builtInThemes = (): Theme[] => {
      *
      * No fill, so whatever is on the media layer shows; white, bold and
      * centred, with a soft shadow that keeps them legible over a bright
-     * picture. No placement either: the words stay where each slide has them.
+     * picture. It names no place of its own: applied to slides, the words go
+     * where a new slide has them (theming placingTheme); as a screen's look,
+     * they stay where each slide has them.
      */
     mk(
       'Clean',
@@ -971,6 +976,14 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
   openSettings: { key: 'Mod+,', enabled: true }
 }
 
+/**
+ * The Presentation deck's Size slider (Settings ui.thumbWidth): its left end,
+ * and the width it saves at its right end, which is one slide across however
+ * wide the deck is. Between them a card is drawn at the width asked for, no
+ * wider than the deck (deckSections fittedCardWidth).
+ */
+export const DECK_SIZES = { min: 180, fill: 4000 } as const
+
 /** The reflow editor's two sizes (Settings ui.reflowTextSize and ui.reflowThumbWidth): their sliders' ends, and where they start. */
 export const REFLOW_SIZES = {
   textSize: { min: 12, max: 36, default: 16 },
@@ -982,7 +995,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   account: {
     deviceName: 'This computer',
     deviceId: makeId(),
-    checkIn: true
+    checkIn: true,
+    errorReports: false
   },
   transcription: {
     mode: 'local',
@@ -1070,6 +1084,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     },
     general: {
       followNamedVersion: true,
+      followReading: true,
       followNewDetections: false,
       addDetectedToHistory: true,
       addDetectedToChatOnGoLive: true,
@@ -1204,7 +1219,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     reflowTextSize: REFLOW_SIZES.textSize.default,
     reflowThumbWidth: REFLOW_SIZES.thumbWidth.default,
     programWatching: 'all',
-    lastOpen: { playlistId: null, itemId: null, entry: null, screen: 'verses' }
+    lastOpen: { playlistId: null, itemId: null, entry: null, screen: 'verses' },
+    addTo: { folderId: null, songFolderId: null, playlistId: null, openPlaylistId: null }
   },
   ...over
 })

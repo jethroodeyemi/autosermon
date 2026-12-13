@@ -10,7 +10,7 @@
  */
 import { makeId } from '../../../shared/defaults'
 import { booksHeardAs, repairHeardBooks } from './books-heard'
-import { AMBIGUOUS_ALIASES, bookByIndex, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
+import { AMBIGUOUS_ALIASES, BOOKS, bookByIndex, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -95,6 +95,8 @@ const ORDINALS: Record<string, number> = {
 
 /** The cardinal number words, as a regex alternation. */
 const CARDINAL_WORDS = [...Object.keys(ONES), ...Object.keys(TENS)].filter((w) => w !== 'zero').join('|')
+/** The number words, for a word the recogniser cut off on its way to one ("sevent"). */
+const NUMBER_WORD_LIST = [...Object.keys(ONES), ...Object.keys(TENS)].filter((w) => w !== 'zero')
 /** The ordinals, longest first so the alternation cannot stop at "eight" inside "eighteenth". */
 const ORDINAL_WORDS = Object.keys(ORDINALS)
   .sort((a, b) => b.length - a.length)
@@ -187,6 +189,21 @@ const BOOK_WORDS = new Set([
 ])
 
 /**
+ * Whether some words name a book in any form the parser knows, an everyday
+ * word among them; not the two-letter forms, words in every sentence ("is").
+ *
+ * For a chapter said with no book (see chapterNamedAgain), which is the book
+ * in hand's only if no other book was named. On 8 Dec "How do I know? Act of
+ * the apostle. Chapter one verse eight" (Acts 1:8) put up 2 Timothy 1:8, the
+ * book in hand: "act" is no number-word cue, so it was not looked for.
+ */
+const namesAnyBook = (words: string): boolean =>
+  words
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .some((word) => BOOK_WORDS.has(word) || (word.length >= 3 && findBook(word) !== undefined))
+
+/**
  * The words that announce a chapter or a verse.
  *
  * "versus" is one of them. It is what the recogniser writes when a preacher
@@ -268,8 +285,18 @@ export const normaliseNumberWords = (text: string): string => {
         current = value
         continue
       }
-      // 20 + 3, or 100 + 19; otherwise the numbers are separate (3, then 16).
-      if ((current % 100 === 0 && value < 100) || (current % 10 === 0 && current < 100 && value < 10)) {
+      /*
+       * 20 + 3, or 100 + 19, or 120 + 5; otherwise the numbers are separate
+       * (3, then 16). The units after a hundred and a tens are part of it:
+       * "Psalm one hundred twenty five" was "120 5", and Psalm 120:5 went up
+       * for four seconds before 125:2 (8 Dec audit). "One hundred ten five"
+       * is still two numbers, as "ten five" is.
+       */
+      if (
+        (current % 100 === 0 && value < 100) ||
+        (current % 10 === 0 && current < 100 && value < 10) ||
+        (current > 100 && current % 100 >= 20 && current % 10 === 0 && value < 10)
+      ) {
         current += value
         continue
       }
@@ -333,7 +360,8 @@ export const normaliseNumberWords = (text: string): string => {
     parts.push(token.word + token.tail)
 
     if (BOOK_WORDS.has(lower) || CUE_WORDS.has(lower) || isDigits) armed = true
-    else if (armed && JOIN_WORDS.has(lower)) armed = true
+    // "Matthew 22 from thirty seven to forty" too (see chapterFromTo).
+    else if (armed && (JOIN_WORDS.has(lower) || lower === 'from')) armed = true
     else armed = false
 
     if (BREAKS_CONTEXT.test(token.tail) && !CUE_WORDS.has(lower)) armed = false
@@ -393,14 +421,93 @@ const threeNumbers = (whole: string, name: string, a: string, b: string, c: stri
   return whole
 }
 
+/**
+ * "Psalm 1 1 4" is Psalm 114, as threeNumbers reads it, for the readings that
+ * see the number words as digits before canonicaliseRefs has run: the verse
+ * named a few words after the chapter (verseLaterInLine). On 9 Aug (verse
+ * audit, 8 Dec night) "Psalm one one four, if you get home you can read
+ * verses one to eight" was read there as chapter 1, and nothing went up until
+ * the words settled, five seconds on.
+ */
+const DIGIT_BY_DIGIT = /\b([A-Za-z][A-Za-z.']{1,14})\s+(\d)\s+(\d)\s+(\d)\b/g
+const chapterByDigits = (text: string): string =>
+  text.replace(DIGIT_BY_DIGIT, (whole: string, name: string, a: string, b: string, c: string) => {
+    if (!BOOK_WORDS.has(name.toLowerCase().replace(/\./g, ''))) return whole
+    const book = findBook(name)
+    const chapter = Number(`${a}${b}${c}`)
+    return book && chapter >= 100 && chapter <= book.chapters ? `${name} ${chapter}` : whole
+  })
+
+/**
+ * Whether the words give a whole chapter as its verses, first to last ("Psalm
+ * 114:1-8", "Psalm 114:1 to eight"), rather than the chapter alone, which
+ * parses to the same verses. Only that one range: another verse of the
+ * chapter named elsewhere in the words says nothing about this reference.
+ */
+const versesSaidWhole = (text: string, ref: VerseRef): boolean => {
+  if (ref.endChapter !== undefined || ref.endVerse === undefined) return false
+  const range = new RegExp(String.raw`\b${ref.chapter}\s*:\s*1\s*(?:-|–|to|through|thru|until)\s*(${NUMBER_RUN})`, 'gi')
+  for (const m of text.matchAll(range)) if (spokenNumber(m[1] ?? '') === ref.endVerse) return true
+  return false
+}
+
+/**
+ * "Psalm one fifteen" is Psalm 115.
+ *
+ * A psalm over a hundred is said as "one" and the rest: "Psalm one fifteen
+ * verse one", "Psalm one forty six verses seven to eight" (8 Dec audit). The
+ * number reader keeps "one" and "fifteen" apart, as it must ("three sixteen"
+ * is 3:16), so they came out as Psalm 1 and a stray 15, and nothing went up
+ * from the unsettled words; the settled ones wrote the digits 4 and 8.5 s
+ * later. Psalm 1 has six verses, so "Psalm 1" followed by a number from ten to
+ * fifty can only be the psalm a hundred more.
+ */
+const PSALM_ONE_HUNDRED = /\b(psalms?|ps\.?)\s+1\s+([1-4]\d|50)\b/gi
+
+/**
+ * "Proverbs 18 8 17 8 17" is Proverbs 8:17: a chapter and verse said twice at
+ * the end of a run of numbers is the citation, and what came before it the
+ * speaker stumbling into it (8 Dec audit; see spokenRefInWords for the words).
+ */
+const PAIR_SAID_TWICE = /\b([A-Za-z][A-Za-z.']{1,14})((?:\s+\d{1,3}){4,})\b(?!\s*[:.]\s*\d)/g
+const pairSaidTwice = (whole: string, name: string, run: string): string => {
+  if (!BOOK_WORDS.has(name.toLowerCase().replace(/\./g, ''))) return whole
+  const book = findBook(name)
+  if (!book) return whole
+  const [p, q, r, s] = run.trim().split(/\s+/).map(Number).slice(-4)
+  if (p === undefined || q === undefined || p !== r || q !== s) return whole
+  if (!(p >= 1 && p <= book.chapters && q >= 1 && q <= verseCount(book.index, p))) return whole
+  return `${name} ${p}:${q}`
+}
+
+/**
+ * "Proverbs 18:7, 8:17, 8:17" is Proverbs 8:17 too, as the settled words write
+ * it: the citation said twice in a row puts right the one in front of it.
+ */
+const CITATION_SAID_TWICE =
+  /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+\d{1,3}:\d{1,3}(?:\s*,\s*\d{1,3}:\d{1,3})*?\s*,\s*(\d{1,3}):(\d{1,3})\s*,\s*(\d{1,3}):(\d{1,3})\b(?!\s*[-–]\s*\d)/gi
+const citationSaidTwice = (text: string): string =>
+  text.replace(CITATION_SAID_TWICE, (whole: string, name: string, c1: string, v1: string, c2: string, v2: string) => {
+    if (c1 !== c2 || v1 !== v2) return whole
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const chapter = Number(c1)
+    const verse = Number(v1)
+    if (!(chapter >= 1 && chapter <= book.chapters && verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+    return `${name} ${chapter}:${verse}`
+  })
+
 export const canonicaliseRefs = (text: string): string =>
   text
+    // "Chapter 3 in verse 13" as well (8 Dec audit: "1 Corinthians chapter 3 in the 13th verse").
     .replace(
-      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+|in\s+)?(?:verses?|versus)\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
       '$1:$2-$3'
     )
-    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
+    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+|in\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
     .replace(/\bchapters?\s+(\d+)/gi, '$1')
+    .replace(PSALM_ONE_HUNDRED, '$1 1$2')
+    .replace(PAIR_SAID_TWICE, pairSaidTwice)
     .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\b/g, threeNumbers)
     /*
      * And not onto a reference already built, which is how a preacher saying
@@ -559,8 +666,13 @@ const chaptersListed = (text: string): Set<string> => {
 
 /** What a number can be counting instead of naming: "first three verses", "two thousand years ago". */
 const COUNTED_NOUNS = String.raw`verses?|versus|chapters?|days?|things?|words?|times?|years?|months?|weeks?|hours?|people|men|women|points?|commandments?|thousand|million|of`
+/*
+ * Nor a second number with "verse" said after it, across a pause: that one is
+ * the chapter, the first begun and left. "I love Deuteronomy chapter 2, 28,
+ * verse 1 to 2" (12 Apr) is 28:1-2 (see chapterRestarted), not 2:28.
+ */
 const SPOKEN_REF = new RegExp(
-  String.raw`((?:the\s+)?(?:book|gospel|letter|epistle)\s+of\s+)?\b(${bookNamePattern()})\b[,\s]+(?:chapters?[,\s]+)?(${NUMBER_RUN})([,\s]+(?:verses?[,\s]+|first\s+)?)(${NUMBER_RUN})(?!\s*(?:${COUNTED_NOUNS}|${NUMBER_TOKEN}|${ORDINAL_WORDS}|\d)\b)`,
+  String.raw`((?:the\s+)?(?:book|gospel|letter|epistle)\s+of\s+)?\b(${bookNamePattern()})\b[,\s]+(?:chapters?[,\s]+)?(${NUMBER_RUN})([,\s]+(?:verses?[,\s]+|first\s+)?)(${NUMBER_RUN})(?!\s*(?:${COUNTED_NOUNS}|${NUMBER_TOKEN}|${ORDINAL_WORDS}|\d)\b)(?!\s*,\s*(?:verses?|versus)\b)`,
   'gi'
 )
 const spokenRefInWords = (text: string, provisional = false): string =>
@@ -578,8 +690,19 @@ const spokenRefInWords = (text: string, provisional = false): string =>
     ) => {
       const book = findBook(name.trim())
       if (!book) return whole
-      // An everyday word for a name needs the phrase in front of it.
-      if (!BOOK_WORDS.has(normaliseBookKey(name.trim())) && !lead) return whole
+      /*
+       * An everyday word for a name needs the phrase in front of it, or the
+       * capital the recogniser gives a name. Without it "Second Kings four
+       * four", "James four three says" and "Numbers twenty three nineteen"
+       * could not go up from the unsettled words, and waited 3 to 9 seconds
+       * for the settled ones to write the digits (8 Dec audit). "He acts
+       * three times" is lower case; "twenty four seven" is never a verse.
+       */
+      const key = normaliseBookKey(name.trim())
+      const everyday = !BOOK_WORDS.has(key)
+      // A name, not an abbreviation that is a word too: "Is 5 first 3 better than one?"
+      const capitalised = /^[A-Z1-3]/.test(name.trim()) && !AMBIGUOUS_ALIASES.has(key) && key.replace(/^(?:[1-3]|first|second|third)/, '').length >= 4
+      if (everyday && !lead && !capitalised) return whole
       /*
        * Never off the end of words still arriving.
        *
@@ -591,7 +714,7 @@ const spokenRefInWords = (text: string, provisional = false): string =>
        */
       if (provisional && /^[\s.,;:!?"'”’)\]]*$/.test(all.slice(offset + whole.length))) return whole
       let chapter = spokenNumber(chapterText)
-      const verse = spokenNumber(verseText)
+      let verse = spokenNumber(verseText)
       /*
        * "Psalm chapter one three eight verse eight" is Psalm 138:8.
        *
@@ -620,21 +743,83 @@ const spokenRefInWords = (text: string, provisional = false): string =>
        * made here either. "Philippians four, four nineteen" still divides,
        * because a four cannot swallow a nineteen.
        */
+      let tensAndOnes = false
       if (!/[,;:]|verses?|first/i.test(gap)) {
-        const last = spokenNumbers(chapterText).slice(-1)[0] ?? Number.NaN
-        if ((last % 10 === 0 && last < 100 && verse < 10) || (last % 100 === 0 && verse < 100)) return whole
+        const said = spokenNumbers(chapterText)
+        const last = said.slice(-1)[0] ?? Number.NaN
+        /*
+         * So where a number comes before that tens, the tens and its ones are
+         * the verse: "Mark eleven twenty three says" is Mark 11:23, not 11:20
+         * and a stray 3. It went up only once the settled words wrote the
+         * digits, three seconds after it was said (8 Dec verse audit).
+         */
+        if (said.length === 2 && last >= 20 && last < 100 && last % 10 === 0 && verse < 10) {
+          chapter = said[0] ?? Number.NaN
+          verse = last + verse
+          tensAndOnes = true
+        } else if (
+          // Nor "one hundred twenty five", which is 125 to the number pass too (8 Dec audit).
+          (last % 10 === 0 && last < 100 && verse < 10) ||
+          (last % 100 === 0 && verse < 100) ||
+          (last > 100 && last % 100 >= 20 && last % 10 === 0 && verse < 10)
+        )
+          return whole
+      }
+      /*
+       * More numbers than a chapter and its verse.
+       *
+       * The run is read as one: on 8 Dec "Proverbs eighteen eight seventeen
+       * eight seventeen" — the speaker stumbling into 8:17 and saying it twice —
+       * came out as its first number and its last, 18:17, and "John three
+       * sixteen seventeen" as 3:17 (verse audit). A pair said twice at the end
+       * is the citation; "four four nineteen" is a chapter said twice and its
+       * verse; any other run is its first two, with the rest left as numbers.
+       */
+      let rest = ''
+      if (!/verses?/i.test(gap) && !tensAndOnes) {
+        const run = [...spokenNumbers(chapterText), ...spokenNumbers(verseText)]
+        /*
+         * Three digits that make a chapter of the book are that chapter, as
+         * threeNumbers reads them once they are digits: "Psalm one one four
+         * particularly" is Psalm 114, not Psalm 1 said twice and verse 4. On
+         * 9 Aug (verse audit, 8 Dec night) Psalm 1:4 went up from the
+         * unsettled words on the way to "Psalm 114, ... verses 1 to 8". Its
+         * verse is still to come.
+         */
+        if (run.length === 3 && run.every((n) => n >= 0 && n <= 9)) {
+          const digits = Number(run.join(''))
+          if (digits >= 100 && digits <= book.chapters) return `${lead ?? ''}${name} ${digits}`
+        }
+        const [p, q, r, s] = run.slice(-4)
+        if (run.length >= 4 && p === r && q === s && p !== undefined && q !== undefined) {
+          chapter = p
+          verse = q
+        } else if (run.length === 3 && run[0] === run[1]) {
+          chapter = run[0] ?? Number.NaN
+          verse = run[2] ?? Number.NaN
+        } else if (run.length > 2) {
+          chapter = run[0] ?? Number.NaN
+          verse = run[1] ?? Number.NaN
+          rest = ` ${run.slice(2).join(' ')}`
+        }
       }
       if (!(chapter >= 1 && chapter <= book.chapters)) return whole
       if (!(verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+      if (everyday && !lead && chapter === 24 && verse === 7) return whole
       // Nor the front of a list of chapters (see countsOnFrom).
       if (!/verses?|first/i.test(gap) && countsOnFrom(book, chapter, verse, all.slice(offset + whole.length))) return whole
-      return `${lead ?? ''}${name} ${chapter}:${verse}`
+      return `${lead ?? ''}${name} ${chapter}:${verse}${rest}`
     }
   )
 
+/*
+ * A whole number only: without the boundary the end of a range, "to 18. Verse
+ * 17 says", was joined from its last digit, "8. Verse 17", past the guard
+ * that keeps a range's end out of it, and John 3:16-18:17 was the passage.
+ */
 const joinSpokenVerse = (text: string): string =>
   text.replace(
-    /(?<!(?:to|through|thru|until|[-–:])\s*)(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?vv?ss?\.?|(?<!(?:to|through|thru|until|[-–:])\s*)(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?(?:verses?|versus)\b\.?\s*(\d{1,3})/gi,
+    /(?<!(?:to|through|thru|until|[-–:])\s*)\b(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?vv?ss?\.?|(?<!(?:to|through|thru|until|[-–:])\s*)\b(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?(?:verses?|versus)\b\.?\s*(\d{1,3})/gi,
     (whole, _a, chapter, verse) => (chapter && verse ? `${chapter}:${verse}` : whole)
   )
 
@@ -660,11 +845,28 @@ const joinSpokenVerse = (text: string): string =>
 const splitRunTogetherRefs = (text: string): string =>
   text.replace(
     /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{2,4})\b(?!\s*[:.]\s*\d)/gi,
-    (whole: string, name: string, digits: string) => {
+    (whole: string, name: string, digits: string, offset: number, all: string) => {
       const book = findBook(name.trim())
       if (!book) return whole
       const asChapter = Number(digits)
       if (asChapter >= 1 && asChapter <= book.chapters) return whole
+      /*
+       * Nor the front of a range of verses whose chapter was lost: "Mark 21 to
+       * 24 and 35 to 43" (6 Dec) was Mark 5:21-24, the 5 never heard, and cut
+       * into 2:1 it put twenty-four verses of Mark 2 up for Jairus's daughter.
+       * A range that runs on from the whole number is the whole number's.
+       */
+      const range = /^\s*(?:-|–|to|through|thru|until)\s*(\d{1,3})\b/i.exec(all.slice(offset + whole.length))
+      if (range && Number(range[1]) > asChapter) return whole
+      /*
+       * Nor ten to nineteen: each is one word said ("fourteen"), not a chapter
+       * and a verse said a digit at a time. On 14 Jun (verse audit, 8 Dec
+       * night) "The book of Hebrews 14. Fourteen uh four four four sixteen
+       * says, Let us therefore come boldly" was Hebrews 4:14 and 4:16 with a
+       * four lost, and cut into 1:4 it went up. Over the settled words of 30
+       * services no two-digit run past a book's end was a chapter and verse.
+       */
+      if (digits.length === 2 && digits[0] === '1') return whole
       const cuts: Array<[number, number]> = []
       for (let at = 1; at < digits.length; at += 1) {
         // "108" is not chapter 1 verse 8: nobody says the nought.
@@ -723,6 +925,142 @@ const repairRefSeparators = (text: string): string =>
  * verse in the second, and the second too large to be a verse of the first —
  * "John 3. 16" is still John 3:16.
  */
+/**
+ * "Philippians 4:4:13" is Philippians 4:13.
+ *
+ * The chapter said twice, the second time with its verse: on 8 Dec the
+ * settled words wrote it so, and 4:4 replaced the 4:13 the unsettled words
+ * had right, for 54 seconds. And "Matthew 40 | Fourteen verse thirty" came
+ * out "Matthew 40:14:30", a chapter Matthew does not have in front of 14:30,
+ * and nothing went up. Read as the last two numbers where the first is the
+ * second again or no chapter of the book; otherwise left to the parser, which
+ * reads the first two.
+ */
+const CHAPTER_TWICE = /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3}):(\d{1,3}):(\d{1,3})\b/gi
+/**
+ * A chapter begun and then said whole: "Psalms 1 121 verses 1 to 2" is Psalm
+ * 121:1-2, the "one" of "one twenty-one" written down on its own (8 Dec
+ * audit: the settled words put Psalm 1:1-2 over the 121:1-2 the unsettled
+ * words had right). Only when the second number carries the first's digits,
+ * the book has that chapter, and the first chapter has no such verse.
+ *
+ * Or a pause between them, and "chapter" before the first: on 12 Apr "I love
+ * Deuteronomy chapter 2, 28, verse 1 to 2" was Deuteronomy 28:1-2, its
+ * blessings read straight after, and Deuteronomy 2:1-2 went up from "Verse 1
+ * to 2" carried onto 2 (verse audit, 8 Dec night). A verse of the first
+ * chapter has no "verse" said after it.
+ */
+const CHAPTER_RESTARTED =
+  /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(chapters?\s+)?(\d{1,2})(\s*,\s*|\s+)(\d{2,3})(?=\s*,?\s*(?:verses?|versus)\b)/gi
+/**
+ * "Titus chapter 2, from verse. From verse 11 to 12" is Titus 2:11-12: the
+ * word begun with no number, and said again with it. On 11 Oct the settled
+ * words read only the chapter from it, and "verse 11 to 12" in the next
+ * paragraph went to the chapter named a minute and a half before, Ephesians
+ * 2, over the Titus being read (verse audit, 8 Dec night). The first is
+ * dropped, and only in front of "verse" and its number.
+ */
+const VERSE_RESTARTED = /\b(?:from\s+)?(?:verses?|versus)\s*[.,;]?\s+(?=(?:from\s+)?(?:verses?|versus)\s+\d)/gi
+const verseRestarted = (text: string): string => text.replace(VERSE_RESTARTED, '')
+
+const chapterRestarted = (text: string): string =>
+  text.replace(CHAPTER_RESTARTED, (whole: string, name: string, word: string | undefined, begunText: string, gap: string, chapterText: string) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const begun = Number(begunText)
+    const chapter = Number(chapterText)
+    if (!chapterText.startsWith(begunText) || chapter > book.chapters || begun < 1 || begun > book.chapters) return whole
+    const paused = Boolean(word) && gap.includes(',')
+    if (!paused && (word || chapter <= verseCount(book.index, begun))) return whole
+    // "Psalm 1 15" is "one fifteen", Psalm 115 (see flushRun): the two together are a chapter.
+    if (Number(`${begunText}${chapterText}`) <= book.chapters) return whole
+    return `${name} ${chapter}`
+  })
+
+const chapterSaidTwice = (text: string): string =>
+  text.replace(CHAPTER_TWICE, (whole: string, name: string, firstText: string, chapterText: string, verseText: string) => {
+    const book = findBook(name.trim())
+    if (!book) return whole
+    const first = Number(firstText)
+    const chapter = Number(chapterText)
+    const verse = Number(verseText)
+    /*
+     * Or the verse said again, the first one being none the chapter has:
+     * "Isaiah chapter one verse fifty nine verse nineteen, like I said" is
+     * Isaiah 1:19 (8 Dec audit), and nothing went up for it.
+     */
+    if (first >= 1 && first <= book.chapters && first !== chapter) {
+      const count = verseCount(book.index, first)
+      if (chapter > count && verse >= 1 && verse <= count) return `${name} ${first}:${verse}`
+    }
+    if (first !== chapter && first <= book.chapters) return whole
+    if (!(chapter >= 1 && chapter <= book.chapters && verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+    return `${name} ${chapter}:${verse}`
+  })
+
+/**
+ * "Matthew 14 to 30" is Matthew 14:30.
+ *
+ * Matthew has 28 chapters, so the range cannot be chapters 14 to 30, and the
+ * parser read the chapter alone (8 Dec audit: "The first one is in Matthew 14
+ * to 30. God intervenes when you are sinking", Peter's "Lord, save me"). A
+ * range of chapters the book has is still a range of chapters.
+ */
+const RANGE_PAST_THE_BOOK = /(?<![:\d]\s*)\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\s*(?:-|–|to)\s*(\d{1,3})\b(?!\s*[:.]\s*\d)/gi
+const rangePastTheBook = (text: string): string =>
+  text.replace(RANGE_PAST_THE_BOOK, (whole: string, name: string, chapterText: string, verseText: string) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const chapter = Number(chapterText)
+    const verse = Number(verseText)
+    if (verse <= book.chapters || !(chapter >= 1 && chapter <= book.chapters)) return whole
+    if (!(verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+    return `${name} ${chapter}:${verse}`
+  })
+
+/**
+ * "Matthew 22 from 37 to 40" is Matthew 22:37-40: a range said straight after
+ * a chapter is its verses. Both have to be verses of it.
+ */
+const CHAPTER_FROM_TO =
+  /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\s*,?\s+from\s+(\d{1,3})\s*(?:-|–|to|through|thru|until)\s*(\d{1,3})\b(?!\s*[:.]\s*\d)/gi
+const chapterFromTo = (text: string): string =>
+  text.replace(CHAPTER_FROM_TO, (whole: string, name: string, chapterText: string, fromText: string, toText: string) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const chapter = Number(chapterText)
+    const first = Number(fromText)
+    const last = Number(toText)
+    if (!(chapter >= 1 && chapter <= book.chapters)) return whole
+    if (!(first >= 1 && last > first && last <= verseCount(book.index, chapter))) return whole
+    return `${name} ${chapter}:${first}-${last}`
+  })
+
+/**
+ * "from verse 20 of that same Daniel 6" is Daniel 6:20.
+ *
+ * The verse first, then the chapter it is in (8 Dec audit): nothing went up,
+ * and the reading follower reached 6:20 46 seconds after it was named.
+ * `versesBeforeBook` reads a range given first; this is the single verse, or
+ * the range, followed by "of" or "in" and the book and chapter. The book has
+ * to have the chapter and the chapter the verse.
+ */
+const VERSE_OF_BOOK =
+  /\bverses?\s+(\d{1,3})(?:\s*(?:-|–|to|through)\s*(\d{1,3}))?\s+(?:of|in)\s+(?:(?:that|the|this)\s+)?(?:same\s+)?(?:book\s+of\s+)?((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(?:chapters?\s+)?(\d{1,3})\b(?!\s*[:.]\s*\d)/gi
+const verseOfBook = (text: string): string =>
+  text.replace(VERSE_OF_BOOK, (whole: string, verseText: string, endText: string | undefined, name: string, chapterText: string) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const chapter = Number(chapterText)
+    const verse = Number(verseText)
+    const end = endText === undefined ? undefined : Number(endText)
+    if (!(chapter >= 1 && chapter <= book.chapters)) return whole
+    const count = verseCount(book.index, chapter)
+    if (!(verse >= 1 && verse <= count)) return whole
+    if (end !== undefined && !(end > verse && end <= count)) return whole
+    return `${name} ${chapter}:${verse}${end !== undefined ? ` to ${end}` : ''}`
+  })
+
 const restatedChapter = (text: string): string =>
   text.replace(
     /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\s*[.,;]\s*(\d{1,3}):(\d{1,3})\b/gi,
@@ -786,6 +1124,63 @@ const versesBeforeBook = (text: string): string =>
  */
 const ordinalVerses = (text: string): string =>
   text.replace(/\b(\d{1,3})(?:st|nd|rd|th)\s+verse\b/gi, 'verse $1')
+
+/**
+ * "the tenth verse" is verse 10, and "the twenty-fifth chapter" chapter 25.
+ *
+ * The verse audit of 8 Dec found nine readings named this way over three
+ * services and none put up as named. `ordinalVerses` read only the digit form
+ * and only straight after the chapter, so "Psalm 51 the 10th verse" (a "the"
+ * between them), "Isaiah chapter sixty, the third verse" (the word),
+ * "Jeremiah chapter 17, the 10th verse", "from verse 1 to the 10th verse" and
+ * "Second Chronicles. The twenty-fifth chapter" were each the top of the
+ * chapter or nothing; and "the twenty-third and the twenty-fourth word" after
+ * "John chapter 4" was John 4:23-24 read out.
+ *
+ * Only where a reference is being given: a number, a book or the word
+ * "chapter" or "verse" in the few words before it. "Let us sing the first
+ * verse again" and "the second chapter of my life" stay words. A pair only
+ * counts up ("the twenty-third and the twenty-fourth"), and "word" is taken
+ * for "verse" only in a pair: a single "first word" is a word.
+ */
+const ORDINAL_NUMBER = String.raw`(?:(?:twenty|thirty|forty|fourty|fifty|sixty|seventy|eighty|ninety)[\s-]+)?(?:${ORDINAL_WORDS})|\d{1,3}(?:st|nd|rd|th)`
+const ORDINAL_REF = new RegExp(
+  String.raw`\b(?:the\s+)?(${ORDINAL_NUMBER})(?:\s+(?:and|to|through)\s+(?:the\s+)?(${ORDINAL_NUMBER}))?\s+(verses?|chapters?|word)\b`,
+  'gi'
+)
+/**
+ * The same at the very start of some words, which is how the rest of a reference cut off after its chapter begins:
+ * "And the first verse" too, after "Isaiah the 60th chapter." (8 Dec audit).
+ */
+const OPENS_WITH_ORDINAL = new RegExp(
+  String.raw`^[^\w]*(?:and\s+)?(?:the\s+)?(?:${ORDINAL_NUMBER})(?:\s+(?:and|to|through)\s+(?:the\s+)?(?:${ORDINAL_NUMBER}))?\s+(?:verses?|word)\b`,
+  'i'
+)
+const ordinalValue = (text: string): number => {
+  const digits = /^(\d{1,3})/.exec(text)
+  if (digits) return Number(digits[1])
+  const parts = text.toLowerCase().split(/[\s-]+/).filter(Boolean)
+  const unit = ORDINALS[parts[parts.length - 1] ?? ''] ?? Number.NaN
+  return parts.length > 1 ? (TENS[parts[0] ?? ''] ?? Number.NaN) + unit : unit
+}
+/** Words that say a reference is being given: a digit, "chapter" or "verse", or a book. */
+const CITING = new RegExp(String.raw`\d|\b(?:chapters?|verses?|versus|${[...BOOK_WORDS].join('|')})\b`, 'i')
+const ORDINAL_CONTEXT_WORDS = 8
+/** `cited`: the words are already known to follow a reference (see verseAfterChapter), however many words back. */
+const ordinalRefs = (text: string, cited = false): string =>
+  text.replace(ORDINAL_REF, (whole: string, first: string, second: string | undefined, noun: string, offset: number, all: string) => {
+    if (/^word$/i.test(noun) && second === undefined) return whole
+    // At the very start of the words nothing says this is a reference; `opensWithBareNumber` reads it there.
+    const before = all.slice(0, offset).split(/\s+/).filter(Boolean).slice(-ORDINAL_CONTEXT_WORDS).join(' ')
+    if (!cited && !CITING.test(before)) return whole
+    const a = ordinalValue(first)
+    if (!(a >= 1)) return whole
+    const kind = /^chapter/i.test(noun) ? 'chapter' : 'verse'
+    if (second === undefined) return `${kind} ${a}`
+    const b = ordinalValue(second)
+    if (kind !== 'verse' || !(b > a)) return whole
+    return `verses ${a} to ${b}`
+  })
 
 /**
  * "Jeremiah 33 first three says" is Jeremiah 33:3.
@@ -897,6 +1292,56 @@ const RENAMED_CHAPTER = new RegExp(
   String.raw`\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)(\s+)(?:chapters?\s+)?\d{1,3}(?:${CORRECTION_GAP}|[\s.,;:!?]+)chapters?\s+(\d{1,3})\b(?!\s*(?:[-–]|to\b|through\b|thru\b|and\b)\s*\d|[\s.,;]*(?:and\s+)?chapters?\s+\d)`,
   'gi'
 )
+/**
+ * "2 Kings, chapter 1" is 2 Kings 1.
+ *
+ * The recogniser writes the breath after a book as a comma, and with "chapter"
+ * dropped the parser read "2 Kings, 1" as no reference at all. On 29 Nov "In
+ * the book of 2 Kings, chapter 1. Chapter 4 from verse 8 to 37." put nothing
+ * up for the Shunammite woman. Only with "chapter" said after the comma, which
+ * nothing but a reference does.
+ *
+ * And "in" there too: "Second Timothy in chapter 1, verse 7" (6 Dec) put
+ * nothing up either.
+ */
+const BOOK_COMMA_CHAPTER = new RegExp(
+  String.raw`\b((?:[1-3]\s*|first\s+|second\s+|third\s+)?(?:${bookNamePattern()}))(?:\s*,\s*(?:in\s+)?|\s+in\s+)(?=chapters?\s+(?:\d|${CARDINAL_WORDS}))`,
+  'gi'
+)
+/**
+ * And a full stop for that breath, before a chapter given with its verse:
+ * "Zachariah. Four verse seven" in a list of texts (8 Dec verse audit) is
+ * Zechariah 4:7, and the number pass leaves a chapter in words after a stop
+ * alone, so it went up only once the settled words wrote the digits. Only
+ * with "verse" and its number after the chapter, which nothing but a
+ * reference says.
+ */
+const BOOK_STOP_CHAPTER = new RegExp(
+  String.raw`\b((?:[1-3]\s*|first\s+|second\s+|third\s+)?(?:${bookNamePattern()}))\.\s+(?=(?:\d{1,3}|${WORD_RUN})\s*,?\s+(?:verses?|versus)\s+(?:\d|${CARDINAL_WORDS}))`,
+  'gi'
+)
+const bookCommaChapter = (text: string): string =>
+  text
+    .replace(BOOK_COMMA_CHAPTER, (whole: string, name: string) => (findBook(name.trim()) ? `${name} ` : whole))
+    .replace(BOOK_STOP_CHAPTER, (whole: string, name: string) =>
+      findBook(name.trim()) && !AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim())) ? `${name} ` : whole
+    )
+
+/**
+ * "Daniel's chapter five" is Daniel 5.
+ *
+ * On 8 Dec "in the book of Daniel's chapter five twenty five to twenty eight"
+ * named no book, and Daniel 5:25-28 went up 8 to 10 seconds late, from the
+ * settled words (verse audit). Only before "chapter" or a chapter and its
+ * verse: "John's three children" is still John's.
+ */
+const POSSESSIVE_BOOK = new RegExp(
+  String.raw`\b((?:[1-3]\s*|first\s+|second\s+|third\s+)?(?:${bookNamePattern()}))['’]s(?=\s+(?:chapters?\b|(?:\d{1,3}|${CARDINAL_WORDS})[\s,]+(?:verses?\b|\d|${CARDINAL_WORDS})))`,
+  'gi'
+)
+const possessiveBook = (text: string): string =>
+  text.replace(POSSESSIVE_BOOK, (whole: string, name: string) => (findBook(name.trim()) ? name : whole))
+
 const renamedChapter = (text: string): string =>
   text.replace(RENAMED_CHAPTER, (whole: string, name: string, space: string, chapterText: string) => {
     const book = findBook(name.trim())
@@ -906,32 +1351,193 @@ const renamedChapter = (text: string): string =>
     return `${name}${space}chapter ${chapter}`
   })
 
-export const normaliseForDetection = (text: string, provisional = false): string =>
-  splitRunTogetherRefs(
-    correctedCitations(
-      /*
-       * Read for a reversed reference twice: once on the words as they arrived,
-       * and once after the number words have become digits.
-       *
-       * The tokeniser splits on the hyphen so that "twenty-three" is two number
-       * words, which is right and costs the range marker in "39-44 John 11". So
-       * the digit form is caught before that happens and the spoken form —
-       * "thirty nine to forty four, John eleven" — after. The rewrite does not
-       * match its own output, so running it twice changes nothing else.
-       */
-      restatedChapter(
-        canonicaliseRefs(
-          repairRefSeparators(
-            renamedChapter(
-              versesBeforeBook(
-                ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(misheardVerse(spokenRefInWords(text, provisional), provisional)))))
-              )
-            )
-          )
-        )
-      )
-    )
+/**
+ * "Psalm 18:4. Eighteen from verse 44" is Psalm 18:44.
+ *
+ * A speaker who puts the verse right says the chapter again and leaves the
+ * book out, and the chapter in words after a full stop is no reference to the
+ * parser. On 29 Nov "Psalm eighteen from verse four. Psalm 18 from verse 44."
+ * reached the unsettled words as "...verse four. Eighteen from verse forty
+ * four", and nothing but the first verse could go up from them. Only the
+ * chapter just named, straight after it, and a verse it has.
+ */
+const RESTATED_VERSE = new RegExp(
+  String.raw`\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3}):(\d{1,3}(?:-\d{1,3})?)([.,;!?]\s+)(?:(${NUMBER_RUN})\s*,?\s*(?:from\s+|and\s+)?(?:verses?|versus)\s+(\d{1,3})|(\d{1,3}):(\d{1,3}))\b`,
+  'gi'
+)
+const restatedVerse = (text: string): string =>
+  text.replace(
+    RESTATED_VERSE,
+    (whole: string, name: string, chapterText: string, firstVerse: string, gap: string, againText?: string, verseText?: string, againDigits?: string, verseDigits?: string) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      const chapter = Number(chapterText)
+      const verse = Number(verseText ?? verseDigits)
+      if ((againText !== undefined ? spokenNumber(againText) : Number(againDigits)) !== chapter) return whole
+      if (!(verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+      return `${name} ${chapter}:${firstVerse}${gap}${name.trim()} ${chapter}:${verse}`
+    }
   )
+
+/**
+ * "Job 3:20. Twenty five" is Job 3:25, and "Leviticus chapter 6, verse 2.
+ * Twelve and Thirteen" is 6:12-13.
+ *
+ * The settled words cut a verse in two at a full stop: the tens of
+ * "twenty-five", or the front of "twelve", ends one paragraph and the whole
+ * number opens the next (8 Dec audit). Job 3:20 stood five seconds and
+ * Leviticus 6:2 two minutes over the verses read. Only a round tens followed
+ * by a number of that ten, or a units followed by its teen, straight after
+ * the stop and counting nothing; and verses the chapter has.
+ */
+const VERSE_CUT_AT_THE_STOP = new RegExp(
+  String.raw`\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3}):(\d{1,3})[.,;]\s+(${NUMBER_RUN})(?:\s*(and|to|through|thru|-|–)\s*(${NUMBER_RUN}))?(?!\s*(?:[:.]\s*\d|(?:${COUNTED_NOUNS})\b))`,
+  'gi'
+)
+/**
+ * "Isaiah 40 verse 3 Verse 31." is Isaiah 40:31: the verse begun, and said
+ * again whole after the word. On 30 Aug (verse audit, 9 Dec) the settled words
+ * cut "thirty-one" so, and Isaiah 40:3 went up in a list of texts. The second
+ * number carries the first's digits, or is its teen ("8. Verse 18"), or is a
+ * number of its tens ("20. Verse 24"); and the chapter has it.
+ */
+const VERSE_SAID_LONGER = /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3}):(\d{1,2})[.,;]?\s+(?:verses?|versus)\s+(\d{2,3})\b(?!\s*[:.]\s*\d)/gi
+const verseSaidLonger = (text: string): string =>
+  text.replace(VERSE_SAID_LONGER, (whole: string, name: string, chapterText: string, cutText: string, verseText: string) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const chapter = Number(chapterText)
+    const cut = Number(cutText)
+    const verse = Number(verseText)
+    const longer = verseText.startsWith(cutText) || (cut >= 1 && cut <= 9 && verse === cut + 10) || (cut >= 20 && cut % 10 === 0 && verse > cut && verse < cut + 10)
+    if (!longer || !(verse > cut && verse <= verseCount(book.index, chapter))) return whole
+    return `${name} ${chapter}:${verse}`
+  })
+
+const verseCutAtTheStop = (text: string): string =>
+  text.replace(
+    VERSE_CUT_AT_THE_STOP,
+    (whole: string, name: string, chapterText: string, cutText: string, verseText: string, join?: string, endText?: string) => {
+      const book = findBook(name.trim())
+      if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+      const chapter = Number(chapterText)
+      const cut = Number(cutText)
+      const verse = spokenNumber(verseText)
+      const tensAgain = cut >= 20 && cut % 10 === 0 && verse > cut && verse < cut + 10
+      const teen = cut >= 1 && cut <= 9 && verse === cut + 10
+      if (!tensAgain && !teen) return whole
+      const count = verseCount(book.index, chapter)
+      if (!(verse >= 1 && verse <= count)) return whole
+      if (endText === undefined) return `${name} ${chapter}:${verse}`
+      const end = spokenNumber(endText)
+      if (!(end > verse && end <= count) || (join?.toLowerCase() === 'and' && end !== verse + 1)) return whole
+      return `${name} ${chapter}:${verse}-${end}`
+    }
+  )
+
+/**
+ * "Matthew 40:30" is Matthew 14:30: a tens the book has no chapter for, heard
+ * for the teen it has.
+ *
+ * "Fourteen" and "forty" are a sound apart. On 8 Dec the unsettled words had
+ * "one of the texts in Matthew 40 Verse thirty says that", and Matthew 14:30
+ * went up only when the settled words put the chapter right six seconds later
+ * (verse audit). Matthew has 28 chapters, so 40 names nothing. Only a round
+ * tens past the book's last chapter, for a teen with the verse.
+ */
+const TENS_PAST_THE_BOOK = /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+([3-9]0):(\d{1,3})\b/gi
+const teenHeardAsTens = (text: string): string =>
+  text.replace(TENS_PAST_THE_BOOK, (whole: string, name: string, tensText: string, verseText: string) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const tens = Number(tensText)
+    const teen = tens / 10 + 10
+    const verse = Number(verseText)
+    if (tens <= book.chapters || teen > book.chapters) return whole
+    if (!(verse >= 1 && verse <= verseCount(book.index, teen))) return whole
+    return `${name} ${teen}:${verse}`
+  })
+
+/**
+ * "1st Corinthians" is 1 Corinthians. The parser reads it, but the rewrites
+ * here know a book's number only as "1" or "first". On 28 Jun "1st
+ * Corinthians chapter 9 verse 20. 24 to 27" (9:24-27, its tens cut off at
+ * the stop; see verseCutAtTheStop) left 9:20 up through the reading (verse
+ * audit, 8 Dec night).
+ */
+const NUMBERED_ORDINAL = /\b([1-3])(?:st|nd|rd)\s+([A-Za-z]{2,})\b/gi
+const numberedOrdinal = (text: string): string =>
+  text.replace(NUMBERED_ORDINAL, (whole: string, digit: string, name: string) => {
+    const book = findBook(`${digit} ${name}`)
+    return book && findBook(whole)?.index === book.index ? `${digit} ${name}` : whole
+  })
+
+/**
+ * "2 Chronicles chapter 7, the 14th." is 2 Chronicles 7:14, the word "verse"
+ * left unsaid. On 5 Jul (verse audit, 8 Dec night) one preacher gave three
+ * so: "chapter 7, the 14th.", "Proverbs chapter 3, the fifth." and "James
+ * chapter four, the sixth to seven."; the first and the last never went up,
+ * and the second put Proverbs 6:6 up. Only an ordinal the sentence stops at,
+ * or a range of them: "the third day" and "the first time" go on with what
+ * they count.
+ */
+const ORDINAL_AFTER_CHAPTER = new RegExp(
+  String.raw`\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(?:chapters?\s+)?(\d{1,3})\s*,?\s*(?:and\s+)?the\s+(${ORDINAL_NUMBER})(?:\s*(?:to|through|-|and)\s*(?:the\s+)?(${ORDINAL_NUMBER}|\d{1,3}|${CARDINAL_WORDS}))?(?=\s*(?:[.,;:!?]|$))`,
+  'gi'
+)
+const ordinalAfterChapter = (text: string): string =>
+  text.replace(ORDINAL_AFTER_CHAPTER, (whole: string, name: string, chapterText: string, firstText: string, endText: string | undefined) => {
+    const book = findBook(name.trim())
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    const chapter = Number(chapterText)
+    if (!(chapter >= 1 && chapter <= book.chapters)) return whole
+    const count = verseCount(book.index, chapter)
+    const verse = ordinalValue(firstText)
+    if (!(verse >= 1 && verse <= count)) return whole
+    const end = endText === undefined ? Number.NaN : ordinalValue(endText) || spokenNumber(endText)
+    return end > verse && end <= count ? `${name} ${chapter}:${verse}-${end}` : `${name} ${chapter}:${verse}`
+  })
+
+export const normaliseForDetection = (text: string, provisional = false): string => {
+  let said = ordinalRefs(numberedOrdinal(text))
+  said = possessiveBook(said)
+  said = bookCommaChapter(said)
+  said = spokenRefInWords(said, provisional)
+  said = misheardVerse(said, provisional)
+  /*
+   * Read for a reversed reference twice: once on the words as they arrived,
+   * and once after the number words have become digits.
+   *
+   * The tokeniser splits on the hyphen so that "twenty-three" is two number
+   * words, which is right and costs the range marker in "39-44 John 11". So
+   * the digit form is caught before that happens and the spoken form —
+   * "thirty nine to forty four, John eleven" — after. The rewrite does not
+   * match its own output, so running it twice changes nothing else.
+   */
+  said = versesBeforeBook(said)
+  said = normaliseNumberWords(said)
+  said = verseRestarted(said)
+  said = ordinalAfterChapter(said)
+  said = chapterRestarted(said)
+  said = joinSpokenVerse(said)
+  said = ordinalVerses(said)
+  said = versesBeforeBook(said)
+  said = verseOfBook(said)
+  said = renamedChapter(said)
+  said = repairRefSeparators(said)
+  said = canonicaliseRefs(said)
+  said = chapterSaidTwice(said)
+  said = citationSaidTwice(said)
+  said = chapterFromTo(said)
+  said = rangePastTheBook(said)
+  said = restatedChapter(said)
+  said = correctedCitations(said)
+  said = restatedVerse(said)
+  said = verseCutAtTheStop(said)
+  said = verseSaidLonger(said)
+  said = teenHeardAsTens(said)
+  return splitRunTogetherRefs(said)
+}
 
 /** Every book's name, with the number in front of it: "2 Kings", "First John". */
 const BOOK_NAMES = new RegExp(String.raw`\b(?:[1-3]\s*|first\s+|second\s+|third\s+)?(?:${bookNamePattern()})\b`, 'gi')
@@ -943,6 +1549,15 @@ const digitEdits = (n: number): number[] => {
   for (let i = 0; i < s.length; i++) out.add(Number(s.slice(0, i) + s.slice(i + 1)))
   for (let i = 0; i <= s.length; i++) for (const d of '0123456789') out.add(Number(s.slice(0, i) + d + s.slice(i)))
   for (let i = 0; i + 1 < s.length; i++) out.add(Number(s.slice(0, i) + s[i + 1] + s[i] + s.slice(i + 2)))
+  out.delete(n)
+  return [...out].filter((x) => Number.isFinite(x) && x >= 1)
+}
+
+/** The numbers with one digit of `n` heard as another: 61 gives 11, 21 … 60, 62 …. */
+const digitsHeardAsOthers = (n: number): number[] => {
+  const s = String(n)
+  const out = new Set<number>()
+  for (let i = 0; i < s.length; i++) for (const d of '0123456789') out.add(Number(s.slice(0, i) + d + s.slice(i + 1)))
   out.delete(n)
   return [...out].filter((x) => Number.isFinite(x) && x >= 1)
 }
@@ -1422,8 +2037,12 @@ export interface Detector {
    * correct it; a reference carrying its own verse is one the speaker has
    * finished saying. Tier 2 is not run at all here — a paraphrase is a guess
    * about wording, and wording is exactly what is still changing.
+   *
+   * `quiet` is how many seconds of audio the recogniser had heard after the
+   * newest word began, where it says: a number the words end on with enough
+   * quiet after it is whole, and goes up without waiting for the next update.
    */
-  onProvisionalLine: (text: string, heardAt?: number) => void
+  onProvisionalLine: (text: string, heardAt?: number, quiet?: number) => void
   /** On-demand run over arbitrary text; emits nothing. */
   detectNow: (text: string) => Promise<Detection[]>
   /** Clears the rolling window and the dedupe ring (new session). */
@@ -1447,6 +2066,25 @@ const RECENT_LIMIT = 20
  * 1:1 got nothing the second time.
  */
 const RECENT_MS = 10_000
+/** How long a round tens at the end of the unsettled words waits for its units before it counts as the number. */
+const UNFINISHED_MS = 700
+/** Units heard as the front of their teen and tens ("four" of "fourteen" and "forty"), which wait the same way. */
+const GROWING_UNITS = new Set([4, 6, 7, 8, 9])
+/**
+ * Seconds of audio heard after a units word began with nothing after it, by
+ * which it is the whole number: a teen's "teen" is part of the same word.
+ *
+ * Waiting for the next update cost a quarter of the references named over
+ * five services 0.6 s (12 Dec: the 560 ms stream's partials through this
+ * detector, p75 1.70 s against 1.10 s for the raw parse); a number that came
+ * early in its chunk is known whole when it arrives. With the stream's own
+ * word times (zz-stream-detect.test.ts, QUIET=1): up within 1.5 s 41 -> 45%
+ * of 132 references on those five services, 45 -> 45% of 84 on six others,
+ * and no reference raised that was not named on either.
+ */
+const UNITS_WHOLE_QUIET = 0.4
+/** The same for a round tens, which may be followed by its units as a word of their own ("forty | four"). */
+const TENS_WHOLE_QUIET = 0.7
 /** How long unsettled words that raised a verse may take to settle. */
 const SETTLE_MS = 30_000
 /** How long a citation whose book could not be read waits for its reading. */
@@ -1459,6 +2097,65 @@ const HEARD_CITATION_MS = 45_000
  * more.
  */
 const ANCHOR_MS = 180_000
+/** How many words before a bare verse are read for another chapter named just before it (see carriedVerse). */
+const EARLIER_WORDS = 10
+/** How much of the end of the settled line finds it in the unsettled words that go on from it (see onProvisionalLine). */
+const SETTLED_TAIL_CHARS = 40
+/**
+ * Whether `words` name the book and chapter of a misheard verse (see
+ * VerseRef.pastTheEnd, VerseRef.backwards) again after naming it: the parser
+ * keeps the misheard one at the chapter's last verse, so it is found as the
+ * naming whose verse the chapter lacks, or the one a backwards range opens at.
+ */
+const namedAgain = (words: string, wrong: VerseRef): boolean => {
+  const book = wrong.book.replace(/s$/i, '').split(/\s+/).join(String.raw`\s+`)
+  const naming = new RegExp(String.raw`\b${book}s?\s+(?:chapter\s+)?${wrong.chapter}\b(?::(\d+))?`, 'gi')
+  let found = false
+  for (const m of words.matchAll(naming)) {
+    if (found) return true
+    const verse = Number(m[1] ?? 0)
+    found = wrong.pastTheEnd ? verse > verseCount(wrong.bookIndex, wrong.chapter) : verse === wrong.verse
+  }
+  return false
+}
+/** How long a verse the settled words end on waits for the words after it (see onFinalLine). */
+const TAIL_HOLD_MS = 4_000
+/**
+ * The words of a provisional line after the settled words it repeats: after
+ * the longest end of `settled` (SETTLED_TAIL_CHARS at most, TAIL_MATCH_MIN at
+ * least) the line holds. The settled line is the whole window and the
+ * provisional one can hold only the paragraph the window ended with: on one
+ * Sunday (verse audit, 9 Dec) the settled words ended "… 6, verse 2." and the
+ * next came as "… 6, verse 2. Twelve", which holds none of the window's last
+ * forty characters, so the held verse went up as if the words were new.
+ */
+const wordsAfter = (settled: string, line: string): string => {
+  for (let n = Math.min(SETTLED_TAIL_CHARS, settled.length); n >= TAIL_MATCH_MIN; n -= 1) {
+    const at = line.lastIndexOf(settled.slice(-n))
+    if (at >= 0) return line.slice(at + n).trim()
+  }
+  return line.trim()
+}
+const TAIL_MATCH_MIN = 8
+/**
+ * Whether the words open with the held verse's number said again, whole:
+ * "verse 2. Verse two or three" is the speaker repeating it, not the front of
+ * another number (verse audit, 9 Dec: Psalm 125:2 waited four seconds for it).
+ */
+const saysAgain = (rest: string, held: Detection[]): boolean => {
+  const said = /^[^\w]*(?:(?:verses?|versus)\W+)?(\d{1,3})\b[^\w]*([A-Za-z]+)/i.exec(normaliseNumberWords(rest))
+  if (!said || new RegExp(String.raw`^(?:${CARDINAL_WORDS}|hundred)$`, 'i').test(said[2] ?? '')) return false
+  return held.some((d) => d.verses[d.verses.length - 1]?.verse === Number(said[1]))
+}
+/**
+ * The number words end on, as a verse is read from them ("verse seven" and
+ * "verse 7." both end on 7), from their `last` words: spelled out, a number is
+ * read as one only near the word verse ("verse one to two").
+ */
+const endNumber = (words: string, last = 3): string | undefined =>
+  /(\d{1,3})[^\w]*$/.exec(normaliseNumberWords(words.split(/\s+/).filter(Boolean).slice(-last).join(' ')))?.[1]
+/** Words that open with a number, said as words or digits, after "verse" or "and" or not. */
+const STARTS_WITH_NUMBER = new RegExp(String.raw`^[^\w]*(?:(?:and|to|from|yes)\W+)*(?:(?:verses?|versus)\W+)?(?:\d{1,3}|${CARDINAL_WORDS})\b`, 'i')
 
 /**
  * A verse named on its own, with the end of its range if one is given: "verse
@@ -1468,6 +2165,28 @@ const VERSE_NAMED = /\bverses?\s+(\d{1,3})(?:\s*(?:[-–]|\s+(?:to|through|thru|
 /** The same, "versus" counted as the word too. */
 const VERSE_NAMED_OR_VERSUS =
   /\b(?:verses?|versus)\s+(\d{1,3})(?:\s*(?:[-–]|\s+(?:to|through|thru|till|until)\s+(?:verses?\s+)?|\s+and\s+)\s*(\d{1,3}))?/i
+/**
+ * "From verse, let's take it from 15 to 18": the word said without its
+ * number, and the range a few words on with only "from" in front of it. On
+ * 28 Jun "2 Kings chapter 6 from verse, let's take it from 15 to 18" held the
+ * chapter for the operator, and none of the four verses read went up (verse
+ * audit, 8 Dec night). A match shaped as VERSE_NAMED_OR_VERSUS's, for
+ * verseAfterChapter; only a range, which counts nothing after it.
+ */
+const FROM_RANGE = new RegExp(
+  String.raw`\bfrom\s+(\d{1,3})\s*(?:-|–|to|through|thru|till|until)\s*(\d{1,3})\b(?!\s*(?:[:.]\s*\d|(?:${COUNTED_NOUNS})\b))`,
+  'i'
+)
+const rangeAfterVerseWord = (stretch: string): RegExpExecArray | null => {
+  const word = /\b(?:verses?|versus)\b/i.exec(stretch)
+  if (!word) return null
+  const range = FROM_RANGE.exec(stretch.slice(word.index))
+  if (!range || Number(range[2]) <= Number(range[1])) return null
+  range.index += word.index
+  return range
+}
+/** A verse named by its place: "the first verse", "the 10th verse" (see verseAfterChapter). */
+const ORDINAL_VERSE = new RegExp(String.raw`\b(?:${ORDINAL_NUMBER})\s+verses?\b`, 'i')
 
 /**
  * Whether one reference is the other with the units of a number lost: "Luke
@@ -1584,6 +2303,8 @@ const opensWithBareNumber = (line: string): boolean => {
   // Numbers are spoken, so "verse one" reaches here as words. The same
   // normalisation the parser uses turns them back into digits.
   const text = normaliseNumberWords(line).trim()
+  // "The second verse." after "2 Chronicles chapter 25." (8 Dec audit; see ordinalRefs).
+  if (OPENS_WITH_ORDINAL.test(text)) return true
   /*
    * A leading "verse" or "chapter" is the strongest possible evidence that
    * this line is the rest of a reference, so it is allowed to introduce the
@@ -1803,7 +2524,19 @@ export const createDetector = (
           at: now
         }
       ].slice(-12)
-      if (detection.verses.length === 1 && !isChapterOpener(detection)) lastCited = { verse: detection.verses[0], at: now, reading: '' }
+      /*
+       * The same verse raised again inside the slip window is the citation it
+       * already is, not a new one, and its reading runs on from the first. On
+       * 14 Jun (verse audit, 8 Dec night) "A love that reflects 1 John 4:18. No
+       * fear in love" was a long paragraph; its unsettled words raised 4:18
+       * again eighteen seconds on, the reading started over from "and gray
+       * together baby ... who love and serve the Lord ... with all of my love",
+       * and that put 1 John 4:8 ("God is love") up as the verse the citation
+       * was a slip for.
+       */
+      const first = detection.verses[0]
+      const again = lastCited !== null && first !== undefined && lastCited.verse.ref === first.ref && now - lastCited.at < SLIP_MS
+      if (first && detection.verses.length === 1 && !isChapterOpener(detection) && !again) lastCited = { verse: first, at: now, reading: '' }
     }
     deliver(detection)
   }
@@ -1880,10 +2613,19 @@ export const createDetector = (
       (Number.isInteger(cited.verse.bookIndex) ? bookByIndex(cited.verse.bookIndex) : undefined) ??
       (typeof cited.verse.book === 'string' ? findBook(cited.verse.book) : undefined)
     if (!book || !Number.isInteger(cited.verse.chapter) || !Number.isInteger(cited.verse.verse)) return []
+    /*
+     * And, for a verse its chapter does not have (see citedPastTheEnd), a digit
+     * heard as another: one of the numbers is wrong for certain then, and "61"
+     * for 60 is one way it is wrong (8 Dec verse audit: Psalm 61:11 for 60:11).
+     * Only there: a verse that exists keeps the edits measured above.
+     */
+    const past = cited.verse.text === ''
     const places: Array<[number, number]> = [
       ...digitEdits(cited.verse.chapter).map((c): [number, number] => [c, cited.verse.verse]),
       ...digitEdits(cited.verse.verse).map((v): [number, number] => [cited.verse.chapter, v]),
-      [cited.verse.verse, cited.verse.chapter]
+      [cited.verse.verse, cited.verse.chapter],
+      ...(past ? digitsHeardAsOthers(cited.verse.chapter).map((c): [number, number] => [c, cited.verse.verse]) : []),
+      ...(past ? digitsHeardAsOthers(cited.verse.verse).map((v): [number, number] => [cited.verse.chapter, v]) : [])
     ]
     const read: Verse[] = []
     const tried = new Set<string>()
@@ -1905,10 +2647,46 @@ export const createDetector = (
     lastCited = null
     return [build('direct', read[0].ref, read, 100, words)]
   }
+  /**
+   * A single verse these words cite past the end of its chapter, as said: the
+   * citation the reading after it places (see slipCorrected), with no words
+   * of its own. Null where there is none.
+   *
+   * On 8 Dec (verse audit) "the book of Jeremiah chapter 11 and verse 29" was
+   * Jeremiah 29:11, read straight after it ("I know the thoughts I have for
+   * you … to give you an expected end"), and "Psalm 61, verse 11 and 12" was
+   * Psalm 60:11 ("give us help from trouble"). A verse the chapter does not
+   * have is dropped as misheard (VerseRef.pastTheEnd), so nothing went up for
+   * either while the church read them.
+   */
+  const citedPastTheEnd = (text: string): Verse | null => {
+    const bible = ctx.services.bible
+    if (!bible) return null
+    const said = normaliseForDetection(text)
+    let refs: VerseRef[] = []
+    try {
+      refs = bible.parse(said)
+    } catch {
+      return null
+    }
+    for (const r of refs) {
+      if (!r.pastTheEnd || r.endChapter !== undefined) continue
+      const book = (Number.isInteger(r.bookIndex) ? bookByIndex(r.bookIndex as number) : undefined) ?? findBook(r.book)
+      if (!book) continue
+      const verse = Number(new RegExp(String.raw`\b${r.chapter}\s*:\s*(\d{1,3})\b`).exec(said)?.[1])
+      if (!(verse > verseCount(book.index, r.chapter))) continue
+      return { ref: `${book.name} ${r.chapter}:${verse}`, book: book.name, bookIndex: book.index, chapter: r.chapter, verse, text: '', translation: translation() }
+    }
+    return null
+  }
   /** Arrivals: what each line added to the one before it. */
   let window: string[] = []
   /** The last line whole, to tell what the next one adds. */
   let lastLine = ''
+  /** What the last line read, for the unsettled words that go on from it (see the end of onProvisionalLine). */
+  let lastLineRefs = new Set<string>()
+  /** A reference as a line read it: verse 1 said outright is not the chapter held for its verse, though both are "Ezekiel 37:1". */
+  const readAs = (d: Detection): string => `${d.ref}|${isChapterOpener(d) && d.chapterOpening !== false ? 'opening' : 'verse'}`
   /** The last provisional line, what it named and when, for the same question there. */
   let lastProvisional: { line: string; found: Detection[]; at: number } = { line: '', found: [], at: 0 }
   /**
@@ -1927,6 +2705,86 @@ export const createDetector = (
     return false
   }
   /**
+   * Psalms over a hundred the unsettled words gave a digit at a time, and when.
+   *
+   * On 8 Dec the unsettled words were "turn to Psalm one three six" and the
+   * settled ones wrote "Psalm 13:6", which went up and stayed on the screens
+   * for two minutes; the preacher said "Psalm 136" again twenty seconds later
+   * and read it. The settled words' chapter and verse, read as the digits they
+   * are, are the psalm the unsettled words made of them, and go up as that
+   * chapter's opening.
+   */
+  const psalmsByDigits = new Map<number, number>()
+  const PSALM_DIGITS = /\bpsalms?\s+(?:chapter\s+)?one\s+(one|two|three|four|five)\s+(zero|one|two|three|four|five|six|seven|eight|nine)\b/gi
+  const hearPsalmDigits = (line: string): void => {
+    for (const m of line.matchAll(PSALM_DIGITS)) {
+      const chapter = 100 + 10 * (ONES[(m[1] ?? '').toLowerCase()] ?? 0) + (ONES[(m[2] ?? '').toLowerCase()] ?? 0)
+      if (chapter <= 150) psalmsByDigits.set(chapter, Date.now())
+    }
+  }
+  const asPsalmByDigits = (detection: Detection): Detection | null => {
+    const first = detection.verses[0]
+    const bible = ctx.services.bible
+    if (!bible || !first || detection.verses.length !== 1 || !psalmsByDigits.size) return null
+    const psalms = findBook('Psalms')
+    if (!psalms || first.bookIndex !== psalms.index) return null
+    const chapter = Number(`${first.chapter}${first.verse}`)
+    const at = psalmsByDigits.get(chapter)
+    if (at === undefined || Date.now() - at > SETTLE_MS) return null
+    const ref: VerseRef = { book: psalms.name, bookIndex: psalms.index, chapter, verse: 1 }
+    let verses: Verse[] = []
+    try {
+      verses = bible.verses(translation(), ref)
+    } catch {
+      return null
+    }
+    return verses.length ? { ...build('direct', formatRef(ref), verses, 100, detection.sourceText), chapterOpening: true } : null
+  }
+  /**
+   * The chapter the words gave first, when words a moment later give the same
+   * verse of the same book in a chapter that sounds like it.
+   *
+   * On 8 Dec (verse audit) the unsettled words heard "Isaiah sixty verse one"
+   * and the settled ones wrote "Isaiah 16, verse 1", which stayed up two
+   * minutes; "Genesis forty nine verse twenty five" was followed by "Twenty
+   * nine, twenty five to twenty six", and 29:25-26 stood 44 seconds where
+   * 49:25-26 was read. Every such pair in the fourteen services had the first
+   * one right. A teen for its tens, or another tens before the same units,
+   * inside twenty seconds and with no "sorry" or "I mean" in the words, is
+   * the chapter heard first.
+   */
+  const CHAPTER_KEPT_MS = 20_000
+  const CORRECTED_WORDS = new RegExp(String.raw`\b${CORRECTION}`, 'i')
+  const soundsLike = (a: number, b: number): boolean =>
+    (a >= 13 && a <= 19 && b === (a - 10) * 10) ||
+    (b >= 13 && b <= 19 && a === (b - 10) * 10) ||
+    (a > 20 && a < 100 && b > 20 && b < 100 && a % 10 === b % 10 && a % 10 !== 0)
+  const chapterHeardFirst = (detection: Detection, words: string): Detection | null => {
+    const first = detection.verses[0]
+    const last = detection.verses[detection.verses.length - 1]
+    const bible = ctx.services.bible
+    if (detection.kind !== 'direct' || !bible || !first || !last || last.chapter !== first.chapter || CORRECTED_WORDS.test(words)) return null
+    const mine = REF_PARTS.exec(dedupeKey(detection.ref))
+    if (!mine) return null
+    const now = Date.now()
+    for (const [key, at] of raisedAt) {
+      if (now - at > CHAPTER_KEPT_MS) continue
+      const was = REF_PARTS.exec(key)
+      if (!was || was[1] !== mine[1] || was[3] !== mine[3] || !soundsLike(Number(was[2]), Number(mine[2]))) continue
+      const ref: VerseRef = { book: first.book, bookIndex: first.bookIndex, chapter: Number(was[2]), verse: first.verse }
+      if (last.verse !== first.verse) ref.endVerse = last.verse
+      let verses: Verse[] = []
+      try {
+        verses = bible.verses(translation(), ref)
+      } catch {
+        return null
+      }
+      if (verses.length !== detection.verses.length) return null
+      return build('direct', formatRef(ref), verses, detection.confidence, detection.sourceText)
+    }
+    return null
+  }
+  /**
    * Citations whose chapter and verse were heard and whose book was not.
    *
    * On 27 Sep the preacher put Genesis 33:7 up, then said "No — Deuteronomy
@@ -1942,7 +2800,42 @@ export const createDetector = (
    * The paraphrase matcher found the same verse a minute later at 75 — which
    * is under the bar for the screens, and would have needed it to be on.
    */
-  let heardCitations: Array<{ at: number; candidates: Verse[]; reading: string }> = []
+  /*
+   * And two more that only the reading can confirm (8 Dec audit), each with
+   * the one verse it can be: a chapter held for the operator whose first verse
+   * is then read ("in that Psalm 136. He said, oh, give thanks unto the Lord"),
+   * and a citation with no book whose chapter only Psalms has ("114 verse 4
+   * says, The mountains…", "103, verse 1 and 2 says, Blessed…"). `passage` is
+   * what goes up when it is: the range named, where one was.
+   */
+  let heardCitations: Array<{ at: number; candidates: Verse[]; reading: string; passage?: Detection; opening?: boolean; seq?: number }> = []
+  /** Chapters held as openings lately, so their first verse may still go up once it is read. */
+  const openingsHeld = new Map<string, number>()
+  /**
+   * While the reading of a held chapter's first verse is going up: only that
+   * may pass the echo of the opening. Not anything else with the chapter's
+   * first verse in it, such as the same chapter waiting for its verse and let
+   * go after the line ("Number twenty-five" and then "In Numbers chapter 25,
+   * the people sinned against God" put Numbers 25:1 up, 8 Dec).
+   */
+  let confirmingOpening = false
+  /** A chapter held for the operator: its first verse goes up once that verse is read (see heardCitations). */
+  /** Or that first verse said outright, "from the first verse": the verse now, not the held chapter's echo (see verseAfterChapter). */
+  const saidOutright = (detection: Detection): boolean => {
+    const heldAt = openingsHeld.get(dedupeKey(detection.ref))
+    return detection.chapterOpening === false && heldAt !== undefined && Date.now() - heldAt < HEARD_CITATION_MS
+  }
+  /** What chapterHeardFirst or asPsalmByDigits made of a detection, still said outright if it was. */
+  const keepOutright = (said: Detection, detection: Detection): Detection =>
+    said.chapterOpening === false && detection.chapterOpening !== false ? { ...detection, chapterOpening: false } : detection
+  const armOpening = (detection: Detection): void => {
+    const first = detection.verses[0]
+    if (!detection.chapterOpening || !first) return
+    const now = Date.now()
+    for (const [held, at] of openingsHeld) if (now - at >= HEARD_CITATION_MS) openingsHeld.delete(held)
+    openingsHeld.set(dedupeKey(detection.ref), now)
+    heardCitations.push({ at: now, candidates: [first], reading: '', opening: true, seq: versesRaised })
+  }
   /** When each unreadable citation was last taken up, by its words and numbers. */
   const citationsHeard = new Map<string, number>()
   let generation = 0
@@ -1979,6 +2872,24 @@ export const createDetector = (
    */
   let versesRaised = 0
   let pendingTimer: NodeJS.Timeout | null = null
+  /**
+   * A verse the settled words ended on, held for the words after it (see
+   * onFinalLine): the number may be the front of the one said next.
+   */
+  let tailHeld: { detections: Detection[]; line: string; seq: number; emit: (found: Detection[]) => void } | null = null
+  let tailTimer: NodeJS.Timeout | null = null
+  /** The number the newest provisional words ended on, if they did (see onFinalLine). */
+  let endedOn: string | undefined
+  /** Lets the held verse go (`send`, unless a verse went up meanwhile, which put it right) or drops it. */
+  const releaseTail = (send: boolean): void => {
+    if (tailTimer) clearTimeout(tailTimer)
+    tailTimer = null
+    const held = tailHeld
+    tailHeld = null
+    if (send && held && versesRaised === held.seq) held.emit(held.detections)
+  }
+  /** A verse whose tens may still be growing, let go if no update follows (see onProvisionalLine). */
+  let unfinishedTimer: NodeJS.Timeout | null = null
   /**
    * The chapter last named out loud, so a bare verse can be placed in it.
    *
@@ -2055,7 +2966,81 @@ export const createDetector = (
       }
     }
   }
-  const remember = (ref: string): void => keep(recent, ref)
+  /*
+   * The order references were raised in, for `revisedAway`.
+   */
+  let raisedLast: { key: string; chapter: string; at: number } | null = null
+  const raisedAt = new Map<string, number>()
+  const returned = new Set<string>()
+  const chapterKey = (ref: string): string => dedupeKey(ref).split(':')[0] ?? ''
+  const remember = (ref: string): void => {
+    keep(recent, ref)
+    const key = dedupeKey(ref)
+    raisedLast = { key, chapter: chapterKey(ref), at: Date.now() }
+    raisedAt.set(key, raisedLast.at)
+    if (raisedAt.size > RECENT_LIMIT) raisedAt.delete(raisedAt.keys().next().value as string)
+  }
+  /**
+   * A verse that another verse of its chapter replaced within seconds, said
+   * again: its number was being revised, not the sermon moving on.
+   *
+   * On 29 Nov the preacher said "Psalm eighteen from verse four. Psalm 18 from
+   * verse 44." The unsettled words heard "verse forty four" and raised 18:44;
+   * the settled words a second later read "verse four" and raised 18:4; and
+   * when he said 44 again the echo guard held it as the verse just raised. The
+   * screens kept 18:4 while the church read 18:44. Once per verse, so two
+   * readings of one number cannot take turns.
+   */
+  const REVISED_MS = 5_000
+  const revisedAway = (ref: string): boolean => {
+    const key = dedupeKey(ref)
+    const mine = raisedAt.get(key)
+    const last = raisedLast
+    if (mine === undefined || !last || last.key === key || returned.has(key)) return false
+    if (last.chapter !== chapterKey(ref) || last.at - mine > REVISED_MS) return false
+    returned.add(key)
+    // And the verse it displaces cannot come back the same way: one return per wobble.
+    returned.add(last.key)
+    return true
+  }
+
+  /**
+   * The verse raised lately whose numbers a citation with an unreadable book
+   * may be correcting the book of (see readHeardCitations): the same verse,
+   * and a chapter carrying the digits heard, since "thirty three" can come
+   * out as "3".
+   */
+  const CORRECTING_MS = 60_000
+  const verseCorrected = (chapter: number, verse: number): { bookIndex: number; chapter: number } | null => {
+    const now = Date.now()
+    let best: { bookIndex: number; chapter: number; at: number } | null = null
+    for (const [key, at] of raisedAt) {
+      if (now - at > CORRECTING_MS) continue
+      const was = REF_PARTS.exec(key)
+      const book = was ? findBook(was[1] ?? '') : undefined
+      if (!was || !book || Number(was[3]) !== verse || !String(was[2]).includes(String(chapter))) continue
+      if (!best || at > best.at) best = { bookIndex: book.index, chapter: Number(was[2]), at }
+    }
+    return best
+  }
+  /** Raised a moment ago, so not to be raised again (see `revisedAway` for the one exception). */
+  /*
+   * And the first verse of a passage just raised, said again on its own: the
+   * same words settling. On 8 Dec (verse audit) "In Psalm 146, verses 7 to 8"
+   * went up as the passage, the reading moved on to verse 8, and the settled
+   * words' "Psalms 146:7" took the screens back to verse 7 for five seconds.
+   */
+  const opensPassageSeen = (ref: string): boolean => {
+    const key = dedupeKey(ref)
+    const now = Date.now()
+    for (const [was, at] of recent) {
+      if (now - at >= RECENT_MS) continue
+      const parts = REF_PARTS.exec(was)
+      if (parts?.[4] !== undefined && `${parts[1]} ${parts[2]}:${parts[3]}` === key) return true
+    }
+    return false
+  }
+  const echo = (ref: string): boolean => (seen(ref) || opensPassageSeen(ref)) && !revisedAway(ref)
   const rememberParaphrase = (ref: string): void => keep(recentParaphrases, ref)
 
   const translation = (): string => ctx.settings().bible.defaultTranslation || 'KJV'
@@ -2088,14 +3073,22 @@ export const createDetector = (
    * 8:28-30" is a passage somebody asked for and is left alone, so the test is
    * that it starts at the first verse and there is nothing after its last.
    */
+  /*
+   * Whole chapters too: "The book of Numbers | Thirteen to fourteen … we will
+   * not go through it" (8 Dec audit) put Numbers 13:1-14:45 on the screens for
+   * two minutes. Chapters named are a place to start, as one chapter is.
+   */
   const coversWholeChapter = (ref: VerseRef): boolean => {
     const bible = ctx.services.bible
     if (!bible) return false
-    if (ref.verse !== 1 || ref.endVerse === undefined || ref.endVerse <= 1) return false
-    if (ref.endChapter !== undefined && ref.endChapter !== ref.chapter) return false
+    if (ref.verse !== 1 || ref.endVerse === undefined) return false
+    if (ref.endChapter !== undefined && ref.endChapter < ref.chapter) return false
+    const lastChapter = ref.endChapter ?? ref.chapter
+    if (lastChapter === ref.chapter && ref.endVerse <= 1) return false
     try {
       const past = bible.verses(translation(), {
         ...ref,
+        chapter: lastChapter,
         verse: ref.endVerse + 1,
         endVerse: undefined,
         endChapter: undefined
@@ -2114,7 +3107,126 @@ export const createDetector = (
    * three ways: the line must name no book of its own, the chapter must have
    * been given recently, and the verse must exist in it.
    */
-  const carriedVerse = (text: string, lead = ''): Detection[] => {
+  /**
+   * "In chapter 25. Verse 1" in a sermon comparing two chapters of one book.
+   *
+   * On 8 Dec (verse audit) the preacher set 2 Chronicles 25 beside 2
+   * Chronicles 29 — "Second Chronicles, the twenty-fifth chapter … with Second
+   * Chronicles 29" — and then went between them by chapter alone: "The Bible
+   * says in chapter 25. Verse 1", "And if you go to verse 2 | In chapter 25".
+   * A chapter named here carries nothing (see carriedVerse), so 29:1-2 stayed
+   * up through 25:1, and "verse 2" was read in 29. A chapter given with its
+   * verse and no book is the book in hand's when that book and chapter were
+   * named together lately; and "in chapter 25" straight after a verse carried
+   * puts that verse in it.
+   */
+  const CHAPTERS_NAMED_MS = 10 * 60_000
+  /*
+   * How lately a chapter has to have been named for a paraphrase of one of its
+   * verses to be the passage in hand (see Detection.outsidePassage). Over 19
+   * services checked by hand (8 Dec night) the paraphrases that were being read
+   * came 10 to 116 s after their chapter was named, and of the 60 that nobody
+   * had asked for, one did.
+   */
+  const PASSAGE_IN_HAND_MS = 120_000
+  /**
+   * Each chapter said aloud in the settled words with a book named in the few
+   * words before it, whether or not the reference could be read: "Zachariah
+   * from chap chapter four from the sixth verse" (2 Aug) names Zechariah 4 to
+   * anyone listening, and the parser finds nothing in it. For the passage in
+   * hand (see Detection.outsidePassage) and the chapter a bare verse belongs
+   * to (see carriedVerse).
+   */
+  let chaptersSaid: Array<{ bookIndex: number; chapter: number; at: number }> = []
+  const CHAPTER_SAID_WORDS = 4
+  const noteChaptersSaid = (text: string): void => {
+    const now = Date.now()
+    chaptersSaid = chaptersSaid.filter((c) => now - c.at < CHAPTERS_NAMED_MS)
+    const said = normaliseNumberWords(text)
+    for (const m of said.matchAll(/\bchapters?\s+(\d{1,3})\b/gi)) {
+      const words = said.slice(0, m.index ?? 0).split(/\s+/).filter(Boolean).slice(-CHAPTER_SAID_WORDS)
+      let book: ReturnType<typeof findBook> = undefined
+      for (let k = words.length - 1; k >= 0 && !book; k -= 1) {
+        const word = (words[k] ?? '').replace(/[^A-Za-z]/g, '')
+        const numbered = k > 0 ? `${words[k - 1]} ${word}` : ''
+        const found = (numbered && findBook(numbered)) || (word.length >= 3 && !AMBIGUOUS_ALIASES.has(normaliseBookKey(word)) ? findBook(word) : undefined)
+        if (found) book = found
+      }
+      const chapter = Number(m[1])
+      if (book && chapter >= 1 && chapter <= book.chapters) chaptersSaid.push({ bookIndex: book.index, chapter, at: now })
+    }
+  }
+  const chaptersNamed = new Map<string, number>()
+  const noteChapters = (detection: Detection): void => {
+    const now = Date.now()
+    for (const v of detection.verses) chaptersNamed.set(`${v.bookIndex}|${v.chapter}`, now)
+    for (const [key, at] of chaptersNamed) if (now - at > CHAPTERS_NAMED_MS) chaptersNamed.delete(key)
+  }
+  let lastCarried: { bookIndex: number; verse: number; endVerse?: number; at: number } | null = null
+  const CARRY_PLACED_MS = 15_000
+  const CHAPTER_THEN_VERSE = /\bchapters?\s+(\d{1,3})\s*[,.;]?\s*(?:and\s+|in\s+)?(?:verses?|versus)\s+(\d{1,3})(?:\s*(?:-|–|to|and)\s*(\d{1,3}))?/i
+  // "Verse 2 in chapter 29", "verse 2 of chapter 29", and "the verse, 2 of 29".
+  // The chapter may still be in words: the number pass reads "of twenty nine" as no reference's.
+  // And "verse 22 of that same chapter 28" (21 Jun, verse audit, 8 Dec night): held as a quotation, six minutes after Genesis 28 was named.
+  const VERSE_IN_CHAPTER = new RegExp(
+    String.raw`\b(?:verses?|versus)\s*,?\s+(\d{1,3})\s*[,.;]?\s*(?:in\s+chapters?|of(?:\s+(?:that|the|this))?(?:\s+same)?(?:\s+chapters?)?)\s+(${NUMBER_RUN})`,
+    'i'
+  )
+  const CHAPTER_ALONE = /^\W*(?:and\s+)?(?:in\s+)?chapters?\s+(\d{1,3})\b(?!\s*[,.;]?\s*(?:and\s+|in\s+)?(?:verses?|versus)\b)/i
+  const chapterNamedAgain = (text: string, lead = ''): Detection[] => {
+    const bible = ctx.services.bible
+    const held = anchor
+    if (!bible || !held || Date.now() - held.at > CHAPTERS_NAMED_MS) return []
+    // "Verse 4, I mean, verse 14" is verse 14 (see correctedCitations).
+    const normalised = correctedCitations(normaliseNumberWords(text))
+    if (namesAnyBook(normalised)) return []
+    let chapter: number
+    let verse: number
+    let endVerse: number | undefined
+    /*
+     * Or the chapter closing the words before these, its verse opening them:
+     * "The Bible says in chapter 25." settled, and the next words were "Verse
+     * one he said" (8 Dec verse audit).
+     */
+    const before = lead ? correctedCitations(normaliseNumberWords(lead)) : ''
+    const across = before && !namesAnyBook(before) && /\bchapters?\s+\d{1,3}\s*[,.;]?\s*$/i.test(before) ? CHAPTER_THEN_VERSE.exec(`${before} ${normalised}`) : null
+    const given = CHAPTER_THEN_VERSE.exec(normalised) ?? (across && across.index < before.length ? across : null)
+    const after = VERSE_IN_CHAPTER.exec(normalised)
+    const alone = CHAPTER_ALONE.exec(normalised)
+    if (given) {
+      chapter = Number(given[1])
+      verse = Number(given[2])
+      endVerse = given[3] === undefined ? undefined : Number(given[3])
+    } else if (after) {
+      chapter = spokenNumber(after[2] ?? '')
+      verse = Number(after[1])
+    } else if (alone && lastCarried && lastCarried.bookIndex === held.bookIndex && Date.now() - lastCarried.at < CARRY_PLACED_MS) {
+      chapter = Number(alone[1])
+      verse = lastCarried.verse
+      endVerse = lastCarried.endVerse
+    } else return []
+    const named = chaptersNamed.get(`${held.bookIndex}|${chapter}`)
+    if (named === undefined || Date.now() - named > CHAPTERS_NAMED_MS) return []
+    const count = verseCount(held.bookIndex, chapter)
+    if (!(verse >= 1 && verse <= count)) return []
+    if (endVerse !== undefined && !(endVerse > verse && endVerse <= count)) endVerse = undefined
+    const ref: VerseRef = { book: held.book, bookIndex: held.bookIndex, chapter, verse }
+    if (endVerse !== undefined) ref.endVerse = endVerse
+    let verses: Verse[] = []
+    try {
+      verses = bible.verses(translation(), ref)
+    } catch {
+      return []
+    }
+    // A verse said outright, so not the top of its chapter even when it is verse 1 (see versesUp).
+    return verses.length ? [{ ...build('direct', formatRef(ref), verses, 100, text), chapterOpening: false }] : []
+  }
+
+  /**
+   * `moved`: only a verse the second number takes to another chapter (see below), as the unsettled words read it.
+   * `earlier`: the words before these, a sentence or so (see the chapter named just before, below).
+   */
+  const carriedVerse = (text: string, lead = '', moved = false, earlier = lead): Detection[] => {
     const bible = ctx.services.bible
     const held = anchor
     if (!bible || !held) return []
@@ -2131,7 +3243,8 @@ export const createDetector = (
 
     const verse = Number(match[1])
     const endVerse = match[2] ? Number(match[2]) : undefined
-    if (!Number.isFinite(verse) || verse < 1) return []
+    // Nor a range that runs backwards (see VerseRef.backwards).
+    if (!Number.isFinite(verse) || verse < 1 || (endVerse !== undefined && endVerse < verse)) return []
 
     /*
      * A chapter named here means the speaker has moved, so nothing is carried.
@@ -2149,6 +3262,21 @@ export const createDetector = (
      */
     if (/\bchapters?\s+\d{1,3}/i.test(normalised)) return []
     /*
+     * Nor when the words just before named another chapter, or a chapter with
+     * another book, whether or not it could be read. On 7 Jun "Galatians in
+     * chapter 12 in verse 1" settled (the Revelation 12:11 about to be named,
+     * misheard), then "verse 11.", and Exodus 33:11 went up, carried onto the
+     * chapter preached on two minutes before (verse audit, 8 Dec night).
+     */
+    const chapterBefore = /(?:\b([A-Za-z]{2,})[\s,]+(?:in\s+)?(?:the\s+)?)?\bchapters?\s+(\d{1,3})\b(?![\s\S]*\bchapters?\s+\d)/i.exec(
+      normaliseNumberWords(earlier)
+    )
+    const nameBefore = chapterBefore?.[1]
+    const bookBefore = nameBefore && !AMBIGUOUS_ALIASES.has(normaliseBookKey(nameBefore)) ? findBook(nameBefore) : undefined
+    if (chapterBefore && (Number(chapterBefore[2]) !== held.chapter || (bookBefore && bookBefore.index !== held.bookIndex))) return []
+    // Nor past a chapter said with its book since this one was placed, read or not (see chaptersSaid).
+    if (chaptersSaid.some((c) => c.at > held.at && (c.bookIndex !== held.bookIndex || c.chapter !== held.chapter))) return []
+    /*
      * Nor when a bare number stands in front of the verse: that is a chapter
      * too, given with a book the recogniser misheard. On the GPU run of s14 the
      * settled words read "Some's 23 verse 4" where the unsettled words a second
@@ -2156,7 +3284,8 @@ export const createDetector = (
      * it put Mark 10:4 on the screens while the congregation read Psalm 23.
      * "Verse 4, verse 5" is a walk through the passage, not a chapter.
      */
-    if (/(?<!verses?\s+)\b\d{1,3}\s*[,.]?\s*verses?\s+\d/i.test(normalised)) return []
+    // "12 and verse 1" too: on 29 Nov "Ruman is to platform. 12 and verse 1" (Romans 12:1) put up Luke 18:1.
+    if (/(?<!verses?\s+)\b\d{1,3}\s*[,.]?\s*(?:and\s+)?verses?\s+\d/i.test(normalised)) return []
     /*
      * The same, when the number is still in words, or came in the words
      * before these. On s12 "One One Nine verse 11" — Psalm 119, the book not
@@ -2177,13 +3306,64 @@ export const createDetector = (
     }
     // Nor the end of the range just cited (see endsCitedRange).
     if (endsCitedRange(`${lead} ${normalised.slice(0, match.index)}`)) return []
-    const chapter = held.chapter
+    let chapter = held.chapter
+    let first = verse
+    /*
+     * "Verse 17, 28" where the chapter has no verse 28 is chapter 17, verse
+     * 28: on 8 Dec, after 1 Samuel 16:7, "And in verse 17, 28, we see the
+     * reason why God rejected him" was Eliab's anger in 1 Samuel 17:28, and
+     * 16:17 went up for 66 seconds (verse audit). A chapter that has the
+     * second number keeps the walk on: "verse 17, 18" is still 16:17.
+     *
+     * And "verse 2 25", where 25 is a chapter of the book in hand named
+     * lately, is verse 2 of chapter 25, as "verse 2 of 25" is (see
+     * chapterNamedAgain). On 8 Dec, in 2 Chronicles 29 beside 25, "But what
+     * happened in the second stage? Of verse two twenty five" put 29:2 up, and
+     * 25:2 came only from its reading four seconds on (verse audit). A chapter
+     * named lately says more than a verse the chapter lacks, so the unsettled
+     * words do not wait for the word after it; only a round tens at their end,
+     * which may grow ("twenty", and then "twenty five").
+     */
+    let followed = false
+    if (endVerse === undefined) {
+      const after = normalised.slice(match.index + match[0].length)
+      const second = new RegExp(String.raw`^\s*,?\s*(\d{1,3})\b(?!\s*(?:[:.]\s*\d|${COUNTED_NOUNS})\b)`, 'i').exec(after)
+      const book = bookByIndex(held.bookIndex)
+      const other = second ? Number(second[1]) : Number.NaN
+      const rest = after.slice(second?.[0].length ?? 0)
+      const named = chaptersNamed.get(`${held.bookIndex}|${other}`)
+      // Not the next number up, which is the walk on: "verse 24, 25" is two verses.
+      const walk = other === verse + 1
+      if (book && !walk && other !== held.chapter && named !== undefined && Date.now() - named <= CHAPTERS_NAMED_MS && verse <= verseCount(held.bookIndex, other)) {
+        chapter = other
+        first = verse
+        followed = /\S/.test(rest) || other % 10 !== 0
+      } else if (
+        book &&
+        other > verseCount(held.bookIndex, held.chapter) &&
+        verse <= book.chapters &&
+        other >= 1 &&
+        other <= verseCount(held.bookIndex, verse)
+      ) {
+        chapter = verse
+        first = other
+        followed = /[a-z]/i.test(rest)
+      }
+    }
+    /*
+     * The unsettled words take only these two, and "verse 17, 28" once a word
+     * has come after the second number, which may yet count something ("verse
+     * 17, 28 people"). On 8 Dec "And in Verse seventeen twenty eight we see"
+     * was in them 2.7 s before it settled (verse audit). A bare verse they
+     * leave to the settled words, as they always have.
+     */
+    if (moved && (chapter === held.chapter || !followed)) return []
 
     const ref: VerseRef = {
       book: held.book,
       bookIndex: held.bookIndex,
       chapter,
-      verse,
+      verse: first,
       ...(endVerse && endVerse > verse ? { endVerse } : {})
     }
     let verses: Verse[] = []
@@ -2212,60 +3392,148 @@ export const createDetector = (
    * of its own — which this one does, three words before the verse. So John 6
    * went up at its first verse while the preacher read 53.
    *
-   * Narrow on purpose. Only when the line yielded exactly one reference and
-   * that reference is a bare chapter: a line that already found a verse has
-   * been understood, and a line naming two books gives no way to say which of
-   * them the loose verse belongs to. The chapter has to contain the verse,
-   * which is the same canon check `carriedVerse` makes.
+   * Narrow on purpose. Only for a reference that is a bare chapter: one that
+   * already found a verse has been understood. The chapter has to contain the
+   * verse, which is the same canon check `carriedVerse` makes.
+   *
+   * A line naming another reference as well used to give up, for want of a
+   * way to say which of them a loose verse belongs to. It belongs to the
+   * chapter it follows, up to the next reference: on 8 Dec "In Daniel 3:15,
+   * Nebuchadnezzar asked … In Matthew 27, and I think verse 43, it says, He
+   * trusted in God" held Matthew 27 as a chapter, and "Matthew chapter 18 …
+   * sorry Luke chapter 18 the Bible is speaking from verse 11" never raised
+   * Luke 18:11 (verse audit).
    */
   const verseLaterInLine = (text: string, found: Detection[]): Detection[] => {
     const bible = ctx.services.bible
-    if (!bible || found.length !== 1) return found
-    const [chapterOnly] = found
-    if (!isChapterOpener(chapterOnly)) return found
+    if (!bible || !found.some(isChapterOpener)) return found
+    const normalised = chapterByDigits(normaliseNumberWords(ordinalRefs(text)))
+    const out: Detection[] = []
+    for (const detection of found) {
+      const placed = isChapterOpener(detection) ? verseAfterChapter(normalised, text, detection, found.length === 1) : null
+      if (placed && !out.some((d) => d.ref === placed.ref)) out.push(placed)
+      else if (!placed) out.push(detection)
+    }
+    return out
+  }
+
+  /** Where each book is named with a number after it: the references of a line, in order, for `verseAfterChapter`. */
+  const namedReferences = (normalised: string): Array<{ bookIndex: number; chapter: number; colon: boolean; start: number; end: number }> => {
+    const out: Array<{ bookIndex: number; chapter: number; colon: boolean; start: number; end: number }> = []
+    for (const m of normalised.matchAll(BOOK_NAMES)) {
+      const name = m[0]
+      const book = findBook(name.trim())
+      if (!book) continue
+      const start = m.index ?? 0
+      const rest = normalised.slice(start + name.length)
+      const chapter = /^\.?\s*,?\s*(?:in\s+)?(?:chapters?\s+)?(\d{1,3})\b(\s*[:.]\s*\d)?/i.exec(rest)
+      if (!chapter) continue
+      // An everyday word for a book is a reference only with its verse: "the answer is 3" names nothing.
+      if (AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim())) && !chapter[2]) continue
+      out.push({
+        bookIndex: book.index,
+        chapter: Number(chapter[1]),
+        colon: Boolean(chapter[2]),
+        start,
+        end: start + name.length + chapter[0].length - (chapter[2]?.length ?? 0)
+      })
+    }
+    return out
+  }
+
+  /**
+   * The verse named after a bare chapter, before the next reference begins, as
+   * a detection of its own; null where there is none.
+   *
+   * After the chapter, not anywhere in the line. Searching the whole line read
+   * the verse the speaker had just finished with: "We finished at verse 12 last
+   * week, open your Bibles to John chapter 6" put John 6:12 on the screens —
+   * verse 12 of the chapter before, stapled to the chapter he was opening.
+   */
+  const verseAfterChapter = (normalised: string, text: string, chapterOnly: Detection, alone: boolean): Detection | null => {
+    const bible = ctx.services.bible
     // The book off the reference itself, not off the verse behind it: what is
     // wanted is what the line named, and that is what the label holds.
     const named = /^(.+)\s+(\d{1,3}):/.exec(chapterOnly.ref)
     const book = named ? findBook(named[1]) : undefined
-    if (!named || !book) return found
-
+    if (!bible || !named || !book) return null
+    const chapter = Number(named[2])
+    const refs = namedReferences(normalised)
+    /* Each place this chapter is named, from the last back: the stretch after it, up to the next reference. */
+    const stretches: Array<[number, number]> = []
+    refs.forEach((r, k) => {
+      if (r.bookIndex !== book.index || r.chapter !== chapter || r.colon) return
+      // Not the last of a list of chapters, "Genesis 1 and John 6, reading from verse 53": nothing says whose verse it is.
+      const before = refs[k - 1]
+      if (before && !before.colon && /^[\s,]*(?:and|&)?[\s,]*$/i.test(normalised.slice(before.end, r.start))) return
+      stretches.unshift([r.end, refs[k + 1]?.start ?? normalised.length])
+    })
     /*
-     * After the chapter, not anywhere in the line.
-     *
-     * Searching the whole line read the verse the speaker had just finished
-     * with. "We finished at verse 12 last week, open your Bibles to John
-     * chapter 6" put John 6:12 on the screens — verse 12 of the chapter
-     * before, stapled to the chapter he was opening.
+     * The book named in a way this cannot find (a name the repair gave back):
+     * the one reference of the line, and the first place its number is said.
      */
-    const normalised = normaliseNumberWords(text)
-    const chapterAt = new RegExp(`\\b${named[2]}\\b`).exec(normalised)
-    if (!chapterAt) return found
-    const afterChapter = chapterAt.index + chapterAt[0].length
-    const match = VERSE_NAMED_OR_VERSUS.exec(normalised.slice(afterChapter))
-    if (!match) return found
-    // "Exodus 33 to verse 14" ends a range at 14; it does not name 14 (see endsCitedRange).
-    if (endsCitedRange(normalised.slice(0, afterChapter + match.index))) return found
-    const verse = Number(match[1])
-    const endVerse = match[2] ? Number(match[2]) : undefined
-    if (!Number.isFinite(verse) || verse < 1) return found
-
-    const ref: VerseRef = {
-      book: book.name,
-      bookIndex: book.index,
-      chapter: Number(named[2]),
-      verse,
-      ...(endVerse && endVerse > verse ? { endVerse } : {})
+    if (!stretches.length && alone) {
+      const chapterAt = new RegExp(`\\b${chapter}\\b`).exec(normalised)
+      if (chapterAt) stretches.push([chapterAt.index + chapterAt[0].length, normalised.length])
     }
-    const label = formatRef(ref)
-    if (label === chapterOnly.ref) return found
-    let verses: Verse[] = []
-    try {
-      verses = bible.verses(translation(), ref)
-    } catch {
-      return found
+    for (const [from, to] of stretches) {
+      /*
+       * Or by its place, however far after the chapter: "Ezekiel the 37th
+       * chapter. And technical, if you can help us from the first verse"
+       * (8 Dec verse audit). The ordinal pass reads one only with a reference
+       * in the eight words before it; here the chapter is the reference.
+       */
+      const stretch = ordinalRefs(normalised.slice(from, to), true)
+      const match = VERSE_NAMED_OR_VERSUS.exec(stretch) ?? rangeAfterVerseWord(stretch)
+      if (!match) continue
+      // "Exodus 33 to verse 14" ends a range at 14; it does not name 14 (see endsCitedRange).
+      if (endsCitedRange(normalised.slice(0, from) + stretch.slice(0, match.index))) continue
+      const verse = Number(match[1])
+      const endVerse = match[2] ? Number(match[2]) : undefined
+      if (!Number.isFinite(verse) || verse < 1) continue
+      /*
+       * A number said just before the verse is its chapter, said again — the
+       * one named first was misheard. On 8 Dec (verse audit) the unsettled
+       * words read "2 Kings, chapter 1. Four from verse eight to thirty seven"
+       * (2 Kings 4:8-37), and 2 Kings 1:8-30 went up, a chapter of 18 verses;
+       * "Romans 2. Twelve verse two" (Romans 12:2) put up Romans 2:2; and on
+       * s13 of 2 October "In Genesis chapter 8, now it says. Eighteen verse
+       * twelve" was Genesis 18:12. A number anywhere else between them, or a
+       * verse past the end of the chapter, says nothing certain: no verse.
+       */
+      const between = stretch.slice(0, match.index)
+      const restated = new RegExp(String.raw`(?:^|[^\w-])(${NUMBER_RUN})\W*(?:(?:from|in|at|and)\W+)*$`, 'i').exec(between)
+      const said = restated ? spokenNumber(restated[1] ?? '') : chapter
+      if (!restated && /\d/.test(between)) continue
+      if (!(said >= 1 && said <= book.chapters)) continue
+      const count = verseCount(book.index, said)
+      // Nor a range that runs backwards (see VerseRef.backwards).
+      if (verse > count || (endVerse !== undefined && (endVerse > count || endVerse < verse))) continue
+      const ref: VerseRef = {
+        book: book.name,
+        bookIndex: book.index,
+        chapter: said,
+        verse,
+        ...(endVerse && endVerse > verse ? { endVerse } : {})
+      }
+      const label = formatRef(ref)
+      let verses: Verse[] = []
+      try {
+        verses = bible.verses(translation(), ref)
+      } catch {
+        return null
+      }
+      /*
+       * Verse 1 too, though it is the reference a bare chapter reads as: said
+       * outright, it is the verse asked for, not the chapter held for the
+       * operator. On 8 Dec "Ezekiel the 37th chapter … if you can help us
+       * from the first verse" held the chapter until the reading confirmed
+       * it, eight seconds after the verse was asked for (verse audit).
+       */
+      if (label === chapterOnly.ref) return verses.length ? { ...build('direct', label, verses, 100, text), chapterOpening: false } : null
+      return verses.length ? build('direct', label, verses, 100, text) : null
     }
-    if (!verses.length) return found
-    return [build('direct', label, verses, 100, text)]
+    return null
   }
 
   const tier1 = (text: string, provisional = false): Detection[] => {
@@ -2331,9 +3599,23 @@ export const createDetector = (
         continue
       }
       const listed = chaptersListed(candidate)
+      /*
+       * And the list that follows one in its chapter. On 13 Sep (verse audit,
+       * 9 Dec) Isaiah 58:8-9 was up from the unsettled words, and the settled
+       * words wrote "Isaiah 8:58, 8 to 9": 8:58 is no verse, and the 8 to 9
+       * after it went up as Isaiah 8:8-9 for seven seconds. Until the book and
+       * chapter are named again: "Isaiah chapter 26, verse 23, Isaiah, Isaiah
+       * chapter 26 verse 3" is the speaker putting it right.
+       */
+      const misheard = new Map<string, VerseRef>()
       for (const raw of refs) {
-        // A verse the chapter does not have was misheard — see VerseRef.pastTheEnd.
-        if (raw.pastTheEnd) continue
+        // A verse the chapter does not have was misheard — see VerseRef.pastTheEnd; so was one of a range that runs backwards (VerseRef.backwards).
+        if (raw.pastTheEnd || raw.backwards) {
+          misheard.set(`${raw.bookIndex}|${raw.chapter}`, raw)
+          continue
+        }
+        const wrong = misheard.get(`${raw.bookIndex}|${raw.chapter}`)
+        if (wrong !== undefined && !namedAgain(candidate, wrong)) continue
         // A chapter named in a list of chapters (see chaptersListed): nothing to put up.
         if (
           listed.has(`${raw.bookIndex}|${raw.chapter}`) &&
@@ -2357,8 +3639,15 @@ export const createDetector = (
          * from it is the place to start, and the next-verse control takes them
          * on from there.
          */
-        const opening = coversWholeChapter(raw)
-        const ref: VerseRef = opening ? { ...raw, endVerse: undefined } : raw
+        /*
+         * Unless its verses were said, first to last. "Psalm one one four
+         * verses one to eight" asks for all eight verses of Psalm 114, and a
+         * colon is in the words only where a verse was said or written; held
+         * as the chapter alone it waited for the settled words, which put it
+         * up as verse 1 of 1-8 (9 Aug, verse audit of 8 Dec night).
+         */
+        const opening = coversWholeChapter(raw) && !versesSaidWhole(candidate, raw)
+        const ref: VerseRef = opening ? { ...raw, endVerse: undefined, endChapter: undefined } : raw
         const label = formatRef(ref)
         const key = dedupeKey(label)
         if (local.has(key)) continue
@@ -2386,6 +3675,48 @@ export const createDetector = (
 
   /** Tier 1 over one line, including a verse it names away from its chapter. */
   const readLine = (text: string): Detection[] => verseLaterInLine(text, preferVerses(tier1(text)))
+
+  /**
+   * The verse unsettled words give a chapter left waiting (see `pending`), or
+   * nothing: read with the end of the words that named the chapter.
+   *
+   * Three ways the next words finish it. After "verse", whatever number comes
+   * first ("Acts chapter 1 in verse." and "Eight he said"). A units word in
+   * front of "from" or "verse" after a chapter in round tens is the rest of
+   * that chapter ("Matthew 20." and "Two from thirty seven to forty" is
+   * Matthew 22:37-40). Otherwise only what finishes it on the settled path: a
+   * bare number, or "verse" and a number (see opensWithBareNumber) — "Twelve
+   * men were chosen" is counting. Never off a number at the very end, which
+   * may still grow and has not yet said what it counts.
+   */
+  const FINISHED_PENDING_TAIL = 12
+  const ENDS_ON_NUMBER = new RegExp(String.raw`(?:\d|\b(?:${NUMBER_TOKEN}))[^\w]*$`, 'i')
+  const finishedPending = (held: { detections: Detection[]; line: string }, line: string): Detection[] => {
+    const after = newWordsOf(held.line, line).trim()
+    if (!after || ENDS_ON_NUMBER.test(after)) return []
+    const tail = held.line.trim().split(/\s+/).slice(-FINISHED_PENDING_TAIL).join(' ')
+    let joined: string | null = null
+    let chapter: number | null = null
+    const tens = /\b(\d*[1-9]0)\s*[.,]?\s*$/.exec(tail)
+    const units = /^[^\w]*(one|two|three|four|five|six|seven|eight|nine|[1-9])\s+(?=from\b|verses?\b)/i.exec(after)
+    if (/\b(?:verses?|versus)\s*[.,:;]?\s*$/i.test(tail)) joined = `${tail.replace(/[.,:;]\s*$/, '')} ${after}`
+    else if (tens && units) {
+      chapter = Number(tens[1]) + (ONES[(units[1] ?? '').toLowerCase()] ?? Number(units[1]))
+      joined = `${tail.slice(0, tens.index)}${chapter} ${after.slice(units[0].length)}`
+    } else if (opensWithBareNumber(after)) joined = `${tail} ${after}`
+    if (!joined) return []
+    /*
+     * Read as a verse named after its chapter is (see verseLaterInLine), so
+     * verse 1 named by its place goes up as said: "Isaiah the 60th chapter."
+     * and then "And the first verse" (8 Dec audit), which the settled words
+     * heard as "And the first was".
+     */
+    return verseLaterInLine(joined, preferVerses(tier1(joined, true))).filter((c) => {
+      const v = c.verses[0]
+      if (!v || (isChapterOpener(c) && c.chapterOpening !== false)) return false
+      return held.detections.some((h) => h.verses[0]?.bookIndex === v.bookIndex && (chapter ?? h.verses[0]?.chapter) === v.chapter)
+    })
+  }
 
   /**
    * Whether the speaker is still giving a chapter that is waiting for its
@@ -2670,7 +4001,14 @@ export const createDetector = (
       const key = dedupeKey(label)
       if (local.has(key)) continue
       local.add(key)
-      out.push(build('paraphrase', label, [best.hit.verse], best.percent, sourceText))
+      const found = build('paraphrase', label, [best.hit.verse], best.percent, sourceText)
+      // In the panel, and not for Auto live, unless its chapter was named lately (see Detection.outsidePassage).
+      const named = chaptersNamed.get(`${best.hit.verse.bookIndex}|${best.hit.verse.chapter}`)
+      const v = best.hit.verse
+      const inHand =
+        (named !== undefined && Date.now() - named < PASSAGE_IN_HAND_MS) ||
+        chaptersSaid.some((c) => c.bookIndex === v.bookIndex && c.chapter === v.chapter && Date.now() - c.at < PASSAGE_IN_HAND_MS)
+      out.push(inHand ? found : { ...found, outsidePassage: true })
     }
     return out
   }
@@ -2720,6 +4058,25 @@ export const createDetector = (
             }
           }
         }
+        /*
+         * And the verse just raised, in every other book, when the word is no
+         * book's name: the book corrected aloud over the numbers of the verse
+         * up can come out as a word that sounds like none of them. On 8 Dec
+         * (verse audit) "Ditanometer 3 verse 7" was Deuteronomy 33:7, said
+         * over Genesis 33:7, and Genesis stayed up for two minutes of the
+         * blessing of Judah being read. Only the reading says which book.
+         */
+        const corrected = findBook(word) ? null : verseCorrected(chapter, verse)
+        for (const book of corrected ? BOOKS : []) {
+          if (!corrected || book.index === corrected.bookIndex || corrected.chapter > book.chapters) continue
+          if (verse > verseCount(book.index, corrected.chapter)) continue
+          if (candidates.some((v) => v.bookIndex === book.index && v.chapter === corrected.chapter)) continue
+          try {
+            candidates.push(...bible.verses(translation(), { book: book.name, bookIndex: book.index, chapter: corrected.chapter, verse }))
+          } catch {
+            /* the bible has not loaded; nothing to compare against */
+          }
+        }
         // Once each: the same words handed over again are not a second citation.
         const key = `${word.toLowerCase()} ${chapter}:${verse}`
         const lastHeard = citationsHeard.get(key)
@@ -2728,15 +4085,70 @@ export const createDetector = (
           heardCitations.push({ at: now, candidates, reading: said.slice((m.index ?? 0) + m[0].length) })
         }
       }
+      /*
+       * A chapter only Psalms has, given with no book (see heardCitations). At
+       * the start of the words or of a sentence, so "hymn 114 verse 4" is not
+       * one; and only once its reading matches.
+       */
+      const psalms = findBook('Psalms')
+      for (const m of psalms ? said.matchAll(/(?:^\s*|[.!?;,]\s*)(\d{2,3}):(\d{1,3})(?:\s*(?:-|–|to|and)\s*(\d{1,3}))?\b/g) : []) {
+        if (!psalms) break
+        const chapter = Number(m[1])
+        const verse = Number(m[2])
+        if (chapter <= 66 || chapter > psalms.chapters || verse < 1 || verse > verseCount(psalms.index, chapter)) continue
+        if (understood.some((d) => d.verses.some((v) => v.bookIndex === psalms.index && v.chapter === chapter && v.verse === verse))) continue
+        const key = `psalms ${chapter}:${verse}`
+        const lastHeard = citationsHeard.get(key)
+        if (lastHeard !== undefined && now - lastHeard < HEARD_CITATION_MS) continue
+        let verses: Verse[] = []
+        let passage: Detection | undefined
+        try {
+          verses = bible.verses(translation(), { book: psalms.name, bookIndex: psalms.index, chapter, verse })
+          const end = m[3] === undefined ? Number.NaN : Number(m[3])
+          if (end > verse && end <= verseCount(psalms.index, chapter)) {
+            const range: VerseRef = { book: psalms.name, bookIndex: psalms.index, chapter, verse, endVerse: end }
+            const all = bible.verses(translation(), range)
+            if (all.length) passage = build('direct', formatRef(range), all, 100, arrived)
+          }
+        } catch {
+          continue
+        }
+        if (!verses.length) continue
+        citationsHeard.set(key, now)
+        heardCitations.push({ at: now, candidates: verses, reading: said.slice((m.index ?? 0) + m[0].length), passage })
+      }
     }
 
     heardCitations = heardCitations.filter((c) => {
+      /*
+       * Not a chapter held as an opening once another verse has gone up: the
+       * speaker moved on from it. On 13 Sep (verse audit, 9 Dec) Isaiah 60 was
+       * mentioned in passing, Isaiah 58:8-9 went up and was read, and its
+       * "glory of the Lord" and "arise" confirmed Isaiah 60:1 over it for a
+       * minute and three quarters.
+       */
+      if (c.opening && c.seq !== undefined && versesRaised > c.seq) return false
       const scored = c.candidates
         .map((v) => ({ v, score: overlapScore(c.reading, v.text) }))
         .sort((a, b) => b.score - a.score)
       const best = scored[0]
       if (!best || best.score < READ_ALONG || (scored[1]?.score ?? 0) >= READ_ALONG) return true
-      emit([build('direct', best.v.ref, [best.v], 100, c.reading.trim())])
+      /*
+       * A chapter's first verse is often a formula, the Lord and his prophet
+       * speaking, so the words that named the chapter and a sermon's own "Lord"
+       * and "says" can match it. On 23wua (8 Dec) "the book of Jeremiah chapter
+       * 11 and verse 29. He says…" and 45 s of preaching put Jeremiah 11:1 up
+       * ("The word that came to Jeremiah from the LORD, saying") on
+       * "Jeremiah", "says" and "Lord". It goes up on the words that tell it,
+       * as the paraphrase pass's verses do.
+       */
+      if (c.opening && !tells(c.reading, best.v.text)) return true
+      confirmingOpening = c.opening === true
+      try {
+        emit([c.passage ?? build('direct', best.v.ref, [best.v], 100, c.reading.trim())])
+      } finally {
+        confirmingOpening = false
+      }
       return false
     })
   }
@@ -2751,9 +4163,16 @@ export const createDetector = (
      * book propagating into the next reference is how "1 Samuel 24:3-4" was
      * followed by "1 Samuel 24:4" on a morning the preacher read Psalm 24.
      */
-    onProvisionalLine(text: string, heardAt?: number): void {
+    onProvisionalLine(text: string, heardAt?: number, quiet?: number): void {
       const line = text.trim()
       if (!line) return
+      hearPsalmDigits(line)
+      // The settled words' last verse, held for these (see onFinalLine): let go once they open with anything but a number.
+      if (tailHeld) {
+        const rest = wordsAfter(tailHeld.line, line)
+        if (rest && (!STARTS_WITH_NUMBER.test(rest) || saysAgain(rest, tailHeld.detections))) releaseTail(true)
+      }
+      endedOn = endNumber(line, 6)
       /*
        * Only where the speaker actually named a verse.
        *
@@ -2796,27 +4215,230 @@ export const createDetector = (
        * arrived yet is not one this line said, so it is new on the update that
        * completes it.
        */
-      const inLine = /\d{1,3}\s*:\s*\d{1,3}/.test(said) ? preferVerses(tier1(line, true)).filter(ownVerse) : []
+      /*
+       * Nor a verse whose number is still being said. "Psalm eighteen from
+       * verse forty" is the front of "forty four", and the update that ended
+       * there put 18:40 up for a beat before 18:44. A round tens at the very
+       * end of the words, with nothing closing it, waits one update.
+       *
+       * So does a units word on its own that a teen or a tens may grow from.
+       * On 27 Sep the unsettled words read "Matthew five four" half a second
+       * before "Matthew five fourteen says", and 5:4 went up for that half
+       * second. "Three", "five" and "two" are not the front of their teens and
+       * tens as heard; after a tens ("forty four") the number is whole.
+       */
+      const growing = ((): number | null => {
+        if (/[.!?,;:]["')\]]*\s*$/.test(line)) return null
+        const words = line.split(/\s+/)
+        const last = (words.pop() ?? '').toLowerCase()
+        /*
+         * And the start of a range, or a run of numbers still going (8 Dec
+         * audit). "Proverbs chapter three from verses five" is the front of
+         * "five to six", and 3:5 went up between 3:6 and 3:5-6; "Proverbs
+         * eighteen eight seventeen", and then "eight sevent", is a speaker
+         * stumbling into 8:17, and 18:8 went up on the way. A number after a
+         * chapter and verse, or a number word cut off, waits one update.
+         */
+        // "Verses", which says more than one; "from verse forty four" is the whole verse at once.
+        const range = new RegExp(String.raw`\bverses\s+(${NUMBER_RUN})\s*$`, 'i').exec(line)
+        const start = range ? spokenNumber(range[1] ?? '') : Number.NaN
+        if (start >= 1) return start
+        const cut = /^[a-z]{3,}$/.test(last) && ONES[last] === undefined && TENS[last] === undefined && NUMBER_WORD_LIST.some((w) => w.startsWith(last))
+        const body = cut ? said.replace(/\s*\S+\s*$/, '') : said
+        const run = (cut ? /(\d{1,3}):(\d{1,3})(?:\s+\d{1,3})*\s*$/ : /(\d{1,3}):(\d{1,3})(?:\s+\d{1,3})+\s*$/).exec(body)
+        if (run) return Number(run[2])
+        // A verse in digits, alone or after its chapter: "40", "18:40".
+        const digits = /^(?:\d{1,3}:)?(\d{1,2})$/.exec(last)?.[1]
+        const value = TENS[last] ?? (digits !== undefined ? Number(digits) : Number.NaN)
+        // Whole once quiet has followed it long enough (UNITS_WHOLE_QUIET, TENS_WHOLE_QUIET).
+        const heardWhole = (enough: number): boolean => quiet !== undefined && quiet >= enough
+        if (value >= 20 && value < 100 && value % 10 === 0) return heardWhole(TENS_WHOLE_QUIET) ? null : value
+        const units = ONES[last] ?? (digits?.length === 1 ? Number(digits) : Number.NaN)
+        /*
+         * And a digit after "Psalm one": on 8 Dec "Psalm one three" went up as
+         * Psalm 1:3 half a second before "six" made it Psalm 136.
+         */
+        const [third, second, first] = words.slice(-3).map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+        const psalm = second === 'chapter' ? third : second
+        if (units >= 1 && units <= 9 && (first === 'one' || first === '1') && /^(?:psalms?|ps)$/.test(psalm ?? '')) return units
+        const afterTens = TENS[(words.pop() ?? '').toLowerCase()] !== undefined
+        return GROWING_UNITS.has(units) && !afterTens && !heardWhole(UNITS_WHOLE_QUIET) ? units : null
+      })()
+      /*
+       * Not one the update before had already: its number was said whole
+       * before these words, and the one at the end that may still grow is
+       * another. On 14 Jun (verse audit, 8 Dec night) "In Genesis chapter 4,
+       * verse 4. Verse 2 to 7. ... Genesis chapter four" ended on a "four"
+       * that was the chapter named again; 4:4 dropped out of what that update
+       * had found, came back new with "two to seven", and went up over the
+       * passage being read.
+       */
+      const unfinished = (d: Detection): boolean =>
+        growing !== null && d.verses[d.verses.length - 1]?.verse === growing && !before.found.some((b) => b.ref === d.ref)
+      const colon = /\d{1,3}\s*:\s*\d{1,3}/.test(said)
+      /*
+       * And a verse named a few words after its chapter, as the settled path
+       * reads it (see verseLaterInLine).
+       *
+       * On 8 Dec the unsettled words had "Matthew twenty seven, and I think
+       * verse forty three it says" and "Luke chapter eighteen the Bible is
+       * speaking from verse eleven that two people" two and three seconds
+       * before they settled; no colon comes of words between the chapter and
+       * the verse, so nothing went up until they did (verse audit). The verse
+       * is the chapter's own by construction: the one named after it, before
+       * the next reference.
+       */
+      const verseWord = VERSE_NAMED_OR_VERSUS.test(said) || ORDINAL_VERSE.test(said) || rangeAfterVerseWord(said) !== null
+      const tiered = colon || verseWord ? preferVerses(tier1(line, true)) : []
+      const ownColon = colon ? tiered.filter(ownVerse) : []
+      // Verse 1 said outright is the bare chapter's reference, and new all the same (see verseAfterChapter).
+      const outright = (d: Detection): boolean => d.chapterOpening === false && !tiered.includes(d) && !ownColon.some((t) => t.ref === d.ref)
+      const later = verseWord
+        ? verseLaterInLine(line, tiered).filter((d) => outright(d) || (!isChapterOpener(d) && ![...tiered, ...ownColon].some((t) => t.ref === d.ref)))
+        : []
+      const named = [...ownColon, ...later]
+      /*
+       * Or a chapter of the book in hand named again with its verse (see
+       * chapterNamedAgain), in the sentence still being said or across the stop
+       * before it: "Chapter Twenty Nine Verse Two", "If you look at the verse,
+       * Two of twenty nine", "in chapter 25. | Verse one he said" (8 Dec verse
+       * audit, each up only once settled, or not at all).
+       */
+      {
+        const sentences = line.split(/(?<=[.!?])\s+/)
+        const before = sentences[sentences.length - 2] ?? ''
+        // Not after a sentence that names a book: "Let's go to Romans. Chapter 8 verse 1" is Romans.
+        const bookBefore = namesAnyBook(before)
+        const again = bookBefore ? [] : chapterNamedAgain(sentences[sentences.length - 1] ?? '', before.split(/\s+/).slice(-3).join(' '))
+        named.push(...again.filter((d) => !named.some((n) => n.ref === d.ref)))
+        /*
+         * And "verse 17, 28" where the chapter in hand has no verse 28, or
+         * "verse 2 25" where chapter 25 was named lately (see carriedVerse).
+         * Not while a verse these words raised in another book has yet to
+         * settle: the book in hand is the settled words', and may be behind.
+         */
+        const last = sentences[sentences.length - 1] ?? ''
+        const inHand = anchor?.book.toLowerCase()
+        const unsettledUp = [...awaitingSettle].some(([key, at]) => Date.now() - at < SETTLE_MS && REF_PARTS.exec(key)?.[1] !== inHand)
+        const moved =
+          bookBefore || again.length || unsettledUp || namesAnyBook(last)
+            ? []
+            : carriedVerse(last, before.split(/\s+/).slice(-3).join(' '), true, before.split(/\s+/).slice(-EARLIER_WORDS).join(' '))
+        named.push(...moved.filter((d) => !named.some((n) => n.ref === d.ref)))
+      }
+      const inLine = named.filter((d) => !unfinished(d))
       lastProvisional = { line, found: inLine, at: Date.now() }
+      const raise = (found: Detection[]): void => {
+        for (const said of found) {
+          /*
+           * The chapter heard first, when these words change only how it
+           * sounded (see chapterHeardFirst). And a psalm heard a digit at a
+           * time, as on the settled path (see asPsalmByDigits): the settled
+           * "Psalm 13:6?" goes on as the paragraph grows, and was raised again
+           * from it as Psalm 13:6 (8 Dec audit).
+           */
+          const detection = keepOutright(said, asPsalmByDigits(said) ?? chapterHeardFirst(said, arrived) ?? said)
+          if (echo(detection.ref) && !saidOutright(detection)) continue
+          // Nor once the settled words have lost its units, and the words after them carry that on (see unitsLost).
+          if (unitsLostFromUnsettled(detection.ref)) continue
+          openingsHeld.delete(dedupeKey(detection.ref))
+          remember(detection.ref)
+          awaitingSettle.set(dedupeKey(detection.ref), Date.now())
+          if (detection.kind === 'direct') noteChapters(detection)
+          onDetection({ ...detection, heardAt, settled: false })
+          armOpening(detection)
+        }
+      }
+      /*
+       * A tens that nothing follows for a moment was the whole number: the
+       * speaker drew breath after "verse twenty", and no update came to say so.
+       */
+      if (unfinishedTimer) clearTimeout(unfinishedTimer)
+      unfinishedTimer = null
+      const waiting = named.filter(unfinished)
+      if (waiting.length) {
+        unfinishedTimer = setTimeout(() => {
+          unfinishedTimer = null
+          if (lastProvisional.line !== line) return
+          lastProvisional = { ...lastProvisional, found: [...lastProvisional.found, ...waiting] }
+          raise(waiting)
+        }, UNFINISHED_MS)
+        unfinishedTimer.unref?.()
+      }
+      /*
+       * A chapter the settled words left waiting for its verse, finished by
+       * the unsettled words of the next paragraph.
+       *
+       * On 8 Dec "Acts chapter 1 in verse." settled and the next words were
+       * "Eight he said, and you will receive"; Acts 1:8 waited 3.6 s for them
+       * to settle. "Matthew 20." and then "Two from thirty seven to forty" was
+       * Matthew 22:37-40, its twenty-two cut in half, and waited 7 s (verse
+       * audit). The book and chapter are the settled words', so the chapter
+       * is what a bare verse after it belongs to, as on the settled path.
+       */
+      if (!inLine.length && pending) {
+        const held = pending
+        const finished = finishedPending(held, line).filter((d) => !unfinished(d))
+        if (finished.length) {
+          if (pendingTimer) clearTimeout(pendingTimer)
+          pendingTimer = null
+          pending = null
+          lastProvisional = { ...lastProvisional, found: finished }
+          raise(finished)
+          const first = finished[0]?.verses[0]
+          if (first) anchor = { book: first.book, bookIndex: first.bookIndex, chapter: first.chapter, at: Date.now() }
+          return
+        }
+      }
       if (!inLine.length) return
       const namedNow = new Set(arrived ? preferVerses(tier1(arrived, true)).map((d) => d.ref) : [])
-      const fresh = [
-        ...newlySaid(inLine, before.found),
-        ...inLine.filter((d) => namedNow.has(d.ref) && before.found.some((b) => b.ref === d.ref))
-      ]
-      for (const detection of fresh) {
-        if (seen(detection.ref)) continue
-        // Nor once the settled words have lost its units, and the words after them carry that on (see unitsLost).
-        if (unitsLostFromUnsettled(detection.ref)) continue
-        remember(detection.ref)
-        awaitingSettle.set(dedupeKey(detection.ref), Date.now())
-        onDetection({ ...detection, heardAt, settled: false })
+      /*
+       * Nor one the settled words these go on from read, and these do not
+       * read again: the settled path has had it, and put it up, held it or
+       * passed it over. On 12 Apr (verse audit, 8 Dec night) the unsettled
+       * words had "Philippians chapter two verse five" and 2:5 went up; the
+       * paragraph settled as "Philippians chapter 2, verse 3:5 says,
+       * Philippians 2:5 says", and the next words to arrive, "And it was",
+       * raised 2:3 from it over the verse being read.
+       */
+      const settledEnd = lastLine ? line.lastIndexOf(lastLine.slice(-SETTLED_TAIL_CHARS)) : -1
+      const tail = settledEnd >= 0 ? line.slice(settledEnd + Math.min(SETTLED_TAIL_CHARS, lastLine.length)) : ''
+      let tailRead: Set<string> | null = null
+      const readBefore = (d: Detection): boolean => {
+        if (settledEnd < 0 || !lastLineRefs.has(readAs(d))) return false
+        tailRead ??= new Set(tail.trim() ? preferVerses(tier1(tail, true)).map((t) => t.ref) : [])
+        return !tailRead.has(d.ref)
       }
+      raise([
+        ...newlySaid(inLine, before.found).filter((d) => !readBefore(d)),
+        ...inLine.filter((d) => namedNow.has(d.ref) && before.found.some((b) => b.ref === d.ref))
+      ])
     },
 
     onFinalLine(text: string, heardAt?: number): void {
       const line = text.trim()
       if (!line) return
+
+      /*
+       * The verse the last settled words ended on, now the words after it
+       * have settled: put right by them (another verse of its chapter, its
+       * number in these words), or let go before what they say.
+       */
+      if (tailHeld) {
+        const held = tailHeld
+        const first = held.detections[0]?.verses[0]
+        const said = normaliseNumberWords(newWordsOf(lastLine, line))
+        const putRight =
+          first !== undefined &&
+          readLine(line).some(
+            (d) =>
+              d.ref !== held.detections[0]?.ref &&
+              d.verses[0]?.bookIndex === first.bookIndex &&
+              d.verses[0]?.chapter === first.chapter &&
+              new RegExp(`\\b${d.verses[0]?.verse}\\b`).test(said)
+          )
+        releaseTail(!putRight)
+      }
 
       /*
        * Everything raised from this line carries when it was heard. A chapter
@@ -2836,16 +4458,37 @@ export const createDetector = (
           }
         }
       }
+      /** References these words name again in their own words, not the settling of an unsettled raise (see Detection.saidNow). */
+      let saidNowHere = new Set<string>()
       const emit = (found: Detection[]): void => {
-        for (const detection of found) {
-          if (seen(detection.ref)) continue
+        for (const said of found) {
+          // A psalm the unsettled words gave a digit at a time (see psalmsByDigits), or the chapter heard first (see chapterHeardFirst).
+          const kept = chapterHeardFirst(said, newWordsOf(lastLine, line))
+          const detection = keepOutright(said, asPsalmByDigits(said) ?? kept ?? said)
+          const key = dedupeKey(detection.ref)
+          // The first verse of a chapter held for the operator is not its echo: it is the verse now (see heardCitations).
+          const heldAt = openingsHeld.get(key)
+          const opened = (confirmingOpening && !detection.chapterOpening && heldAt !== undefined && Date.now() - heldAt < HEARD_CITATION_MS) || saidOutright(detection)
+          if (echo(detection.ref) && !opened) {
+            // Still the chapter a bare verse after it belongs to, as a settled echo is (see settling).
+            if (kept) anchorOn(kept)
+            continue
+          }
           // The top of a chapter one of whose verses is already up — see versesUp.
-          if (isChapterOpener(detection) && verseOfChapterUp(detection)) continue
+          if (isChapterOpener(detection) && detection.chapterOpening !== false && verseOfChapterUp(detection)) continue
           // The unsettled words' reference with its units lost — see unitsLost.
           if (unitsLostFromUnsettled(detection.ref)) continue
+          openingsHeld.delete(key)
           remember(detection.ref)
           anchorOn(detection)
-          onDetection({ ...detection, heardAt, settled: true })
+          if (detection.kind === 'direct') noteChapters(detection)
+          onDetection({ ...detection, heardAt, settled: true, ...(saidNowHere.has(detection.ref) ? { saidNow: true } : {}) })
+          /*
+           * A chapter held for the operator goes up as its first verse once that
+           * verse is read (8 Dec audit: "in that Psalm 136. He said, oh, give
+           * thanks unto the Lord" was held and never went up).
+           */
+          armOpening(detection)
         }
       }
 
@@ -2881,7 +4524,8 @@ export const createDetector = (
 
       /* A chapter that waited goes up, unless a verse went up while it waited (see versesRaised). */
       const letGo = (held: NonNullable<typeof pending>): void => {
-        if (versesRaised > held.seq) return
+        // Nor while a verse these words ended on is held a moment (see the hold below): it is what the chapter waited for.
+        if (versesRaised > held.seq || tailHeld !== null) return
         held.emit(held.detections)
       }
 
@@ -2974,12 +4618,15 @@ export const createDetector = (
        * before did not, which is a reference the cut had split in two.
        */
       const arrived = newWordsOf(lastLine, line)
+      if (arrived) noteChaptersSaid(arrived)
       const inWindow = readLine(line)
       const before = lastLine ? readLine(lastLine) : []
       const namedNow = new Set(arrived ? readLine(arrived).map((d) => d.ref) : [])
       const saidNow = [
         ...newlySaid(inWindow, before),
-        ...inWindow.filter((d) => namedNow.has(d.ref) && before.some((b) => b.ref === d.ref))
+        ...inWindow.filter((d) => namedNow.has(d.ref) && before.some((b) => b.ref === d.ref)),
+        // Verse 1 said outright where the line before held only its chapter (see verseAfterChapter).
+        ...inWindow.filter((d) => d.chapterOpening === false && before.some((b) => b.ref === d.ref && b.chapterOpening !== false))
       ]
       /*
        * Or it is being read out now.
@@ -3016,6 +4663,20 @@ export const createDetector = (
       })
       for (const detection of settling) anchorOn(detection)
       /*
+       * Named in the words that just settled, and not the settling of the
+       * unsettled words' own raise: said again. On 19 Jul (verse audit, 9 Dec)
+       * the texts were listed, "1 Corinthians 3:11, Psalm 11:3, Matthew 7:24 to
+       * 27", and then each read under its name; the unsettled words had
+       * nothing new for the second naming (the first was ten seconds before),
+       * and Auto live refused the settled one as a repeat while Matthew 7 was
+       * on the screens. Marked, it may go up again (see Detection.saidNow).
+       */
+      {
+        const firstOf = (ref: string): string => ref.replace(/-\d+$/, '')
+        const settled = new Set(settling.map((d) => firstOf(d.ref)))
+        saidNowHere = new Set([...namedNow].filter((ref) => !settled.has(firstOf(ref))))
+      }
+      /*
        * A verse cited a moment ago whose reading names another verse of the
        * same number (see slipCorrected) — in place of the passage it belongs
        * to coming round again, which says less.
@@ -3041,8 +4702,49 @@ export const createDetector = (
       const lineWords = line.split(/\s+/).filter(Boolean)
       const fresh = arrived.split(/\s+/).filter(Boolean).length
       const lead = lineWords.slice(Math.max(0, lineWords.length - fresh - 3), lineWords.length - fresh).join(' ')
-      const carried = arrived && !readLine(arrived).length ? carriedVerse(arrived, lead) : []
-      const direct = [...parsed, ...carried.filter((c) => !parsed.some((p) => p.ref === c.ref))]
+      const earlier = lineWords.slice(Math.max(0, lineWords.length - fresh - EARLIER_WORDS), lineWords.length - fresh).join(' ')
+      // Or a chapter of the book in hand named again with its verse (see chapterNamedAgain).
+      const placed = arrived && !readLine(arrived).length && !saidNow.length ? chapterNamedAgain(arrived, lead) : []
+      /*
+       * Not the verses of a reference these words finished. On 11 Oct "Titus
+       * chapter 2, from verse." settled, and then "From verse 11 to 12": the
+       * line read Titus 2:11-12, and the same numbers carried onto the chapter
+       * last placed put Ephesians 2:11-12 up after it (verse audit, 8 Dec
+       * night).
+       */
+      const numbers = (d: Detection): string => `${d.verses[0]?.verse}-${d.verses[d.verses.length - 1]?.verse}`
+      const carried = (placed.length ? placed : arrived && !readLine(arrived).length ? carriedVerse(arrived, lead, false, earlier) : []).filter(
+        (c) => !saidNow.some((d) => !isChapterOpener(d) && numbers(d) === numbers(c))
+      )
+      if (carried.length && !placed.length) {
+        const first = carried[0]?.verses[0]
+        const last = carried[0]?.verses[carried[0].verses.length - 1]
+        if (first) lastCarried = { bookIndex: first.bookIndex, verse: first.verse, endVerse: last && last.verse !== first.verse ? last.verse : undefined, at: Date.now() }
+      }
+      /*
+       * Never a reference said before one the unsettled words already put up.
+       *
+       * On 29 Nov the preacher said "Psalm eighteen from verse four. Psalm 18
+       * from verse 44.", putting himself right in one breath. The unsettled
+       * words raised 18:44; when the paragraph settled, 18:4 was new in it and
+       * went up over the verse he was reading, and Auto live then kept 18:44
+       * off as a repeat. A reference the unsettled words raised marks where
+       * the speaker is in the settled ones, and what they name before it he
+       * has moved past.
+       */
+      const passed = ((): Set<string> => {
+        const raised = new Set(settling.map((d) => d.ref))
+        if (!raised.size || !arrived || !parsed.some((d) => !raised.has(d.ref))) return new Set()
+        const words = arrived.split(/\s+/).filter(Boolean)
+        let from = -1
+        for (let k = words.length - 1; k > 0 && from < 0; k -= 1) {
+          if (readLine(words.slice(k).join(' ')).some((d) => raised.has(d.ref))) from = k
+        }
+        if (from <= 0) return new Set()
+        const after = new Set(readLine(words.slice(from).join(' ')).map((d) => d.ref))
+        return new Set(readLine(words.slice(0, from).join(' ')).map((d) => d.ref).filter((ref) => !after.has(ref) && !raised.has(ref)))
+      })()
+      const direct = [...parsed, ...carried.filter((c) => !parsed.some((p) => p.ref === c.ref))].filter((d) => !passed.has(d.ref))
       /*
        * A chapter-only reference at the very end of a line is provisional; one
        * in the middle is not, because the speaker moved on without giving a
@@ -3086,8 +4788,48 @@ export const createDetector = (
         const tail = line.split(/\s+/).filter(Boolean).slice(-CHAPTER_TAIL_WORDS).join(' ')
         return new RegExp(`\\b${first.chapter}\\s*:\\s*${first.verse}\\b`).test(normaliseForDetection(tail))
       }
-      const provisional = direct.filter((d) => isChapterOpener(d) && !verseSaid(d) && (trailing || nearEnd(d)))
-      emit(direct.filter((d) => !provisional.includes(d)))
+      const provisional = direct.filter((d) => isChapterOpener(d) && d.chapterOpening !== false && !verseSaid(d) && (trailing || nearEnd(d)))
+      /*
+       * Held for its verse, a chapter is still the one last named out loud,
+       * as it is once it goes up. On 11 Oct "Titus chapter 2, from verse."
+       * was held, a verse went up from the unsettled words meanwhile so it
+       * never did, and the next "verse 11 to 12" went to Ephesians 2, named a
+       * minute and a half before (verse audit, 8 Dec night).
+       */
+      for (const d of provisional) anchorOn(d)
+      /*
+       * Nor, for a moment, a verse new in these words that they end on: the
+       * number may be the front of the one said next. On 19 Jul, 28 Jun and
+       * 27 Sep (verse audit, 9 Dec) "verse 8." was the front of eighteen,
+       * "verse 20." of twenty-four and "verse 2." of twelve, and each went up
+       * for half a second to a second and a half. Held until the words after
+       * it open with anything but a number, or settle (see the top of this
+       * function), or TAIL_HOLD_MS.
+       */
+      // The words as said, not as the rewrites order them: "verse 3 to 4, Psalm 114." ends on the chapter said again.
+      const tailNumber = endNumber(line)
+      /*
+       * Unless the words before these already ended on it: the number stood
+       * through an update, so the speaker stopped there. "Isaiah 41, verse 7"
+       * and "to verse 9" each ended the unsettled words a second before they
+       * settled, and holding them only made them late (verse audit, 9 Dec).
+       */
+      const stood = tailNumber !== undefined && endedOn === tailNumber
+      // Only a number another may grow from: a units ("8", "eighteen"; "3", "thirty-one") or a round tens ("20", "twenty-four").
+      const mayGrow = (n: number): boolean => (n >= 1 && n <= 9) || (n >= 20 && n % 10 === 0)
+      const endsOn = (d: Detection): boolean => {
+        const last = d.verses[d.verses.length - 1]
+        return tailNumber !== undefined && !stood && d.kind === 'direct' && !isChapterOpener(d) && last !== undefined && last.verse === Number(tailNumber) && mayGrow(last.verse)
+      }
+      const toSend = direct.filter((d) => !provisional.includes(d))
+      const tail = toSend.filter(endsOn)
+      emit(toSend.filter((d) => !tail.includes(d)))
+      if (tail.length) {
+        releaseTail(true)
+        tailHeld = { detections: tail, line, seq: versesRaised, emit }
+        tailTimer = setTimeout(() => releaseTail(true), TAIL_HOLD_MS)
+        tailTimer.unref?.()
+      }
       if (arrived) readHeardCitations(arrived, [...inWindow, ...direct], emit)
 
       /*
@@ -3139,6 +4881,11 @@ export const createDetector = (
         emit(joined.filter((d) => !waits(d)))
       }
 
+      // Or one it cited past the end of its chapter, when no verse went up from it (see citedPastTheEnd).
+      if (arrived && lastCited === citedBefore) {
+        const slipped = citedPastTheEnd(arrived)
+        if (slipped) lastCited = { verse: slipped, at: Date.now(), reading: '' }
+      }
       // A verse this line cited, read in the words it was cited in (see slipCorrected).
       if (lastCited && lastCited !== citedBefore && arrived) {
         lastCited.reading = afterCitation(arrived, lastCited.verse)
@@ -3170,6 +4917,7 @@ export const createDetector = (
        */
       const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
       lastLine = line
+      lastLineRefs = new Set(inWindow.map(readAs))
       if (arrived) window.push(arrived)
       if (window.length > priors + 1) window = window.slice(-(priors + 1))
 
@@ -3235,16 +4983,27 @@ export const createDetector = (
     reset(): void {
       recent.clear()
       recentParaphrases.clear()
+      raisedLast = null
+      raisedAt.clear()
+      returned.clear()
       window = []
       lastLine = ''
+      lastLineRefs = new Set()
       lastProvisional = { line: '', found: [], at: 0 }
       awaitingSettle.clear()
       heardCitations = []
       citationsHeard.clear()
+      openingsHeld.clear()
+      chaptersNamed.clear()
+      chaptersSaid = []
+      lastCarried = null
       generation++
       if (pendingTimer) clearTimeout(pendingTimer)
       pendingTimer = null
       pending = null
+      if (unfinishedTimer) clearTimeout(unfinishedTimer)
+      unfinishedTimer = null
+      releaseTail(false)
       anchor = null
       unresolved = []
       versesUp = []

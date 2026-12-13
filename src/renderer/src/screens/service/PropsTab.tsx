@@ -109,7 +109,7 @@ export const PropsTab: React.FC = () => {
   const up = useMemo(() => new Set(upIds), [upIds])
   // Held rather than live: up, but nobody can see it. The slide grid's rule.
   const onWall = programLive && !programBlackout
-  const heldWhy = programBlackout ? 'blacked out' : 'the output is off'
+  const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
   const query = filter.trim().toLowerCase()
   const shown = query ? props.filter((p) => p.name.toLowerCase().includes(query)) : props
 

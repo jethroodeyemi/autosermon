@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { Layer, ServiceItem, Slide, Theme } from '../../src/shared/types'
-import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg, textSlide } from '../../src/shared/defaults'
+import { DEFAULT_TEXT_RECT, PRESET_BACKGROUNDS, builtInThemes, defaultTextStyle, gradientBg, textSlide } from '../../src/shared/defaults'
+import { themedSlide } from '../../src/main/services/server/display'
 import {
   isThemeLayer,
   slideThemeId,
@@ -236,5 +237,41 @@ describe('importing a file that is only words', () => {
     const slides = await importForeignFile(file('slides.json', JSON.stringify({ slides: [whole] })), gold)
     expect(slides.items[0].themeId).toBeNull()
     expect(slides.items[0].slides[0].background).toMatchObject({ type: 'solid', value: '#123456' })
+  })
+})
+
+/*
+ * User, 9 Dec 2026: a centred slide given Lower third and then Clean kept its
+ * words at the bottom. "The positioning should come from the theme": applied
+ * to slides, a theme puts the words in its place, and one that names none
+ * (Clean) where a new slide has them.
+ */
+describe('a theme applied to slides places their words', () => {
+  const themes = builtInThemes()
+  const clean = themes.find((t) => t.name === 'Clean')!
+  const lower = themes.find((t) => t.name === 'Lower third')!
+  const mainRect = (slide: Slide) => (slide.layers.find((l) => l.kind === 'text') as Layer).rect
+
+  it('puts the words back in the centre when Clean follows Lower third', () => {
+    const lowered = themeItemSlide(textSlide('Amazing grace'), lower)
+    expect(mainRect(lowered)).toEqual(lower.textRect)
+    expect(mainRect(themeItemSlide(lowered, clean))).toEqual(DEFAULT_TEXT_RECT)
+  })
+
+  it('takes the theme’s place over wherever the slide had its words', () => {
+    const moved = textSlide('At the top')
+    ;(moved.layers[0] as Layer).rect = { x: 96, y: 20, w: 1728, h: 200 }
+    expect(mainRect(themeItemSlide(moved, clean))).toEqual(DEFAULT_TEXT_RECT)
+    expect(mainRect(themeItemSlide(moved, lower))).toEqual(lower.textRect)
+  })
+
+  it('knows a slide made Clean is wearing Clean', () => {
+    const lowered = themeItemSlide(textSlide('Amazing grace'), lower)
+    expect(slideThemeId(themeItemSlide(lowered, clean), themes)).toBe(clean.id)
+  })
+
+  it('leaves the words where the slide has them when Clean is a screen’s look', () => {
+    const lowered = themeItemSlide(textSlide('Amazing grace'), lower)
+    expect(mainRect(themedSlide(lowered, clean))).toEqual(lower.textRect)
   })
 })

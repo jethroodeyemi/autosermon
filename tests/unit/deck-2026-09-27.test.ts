@@ -122,13 +122,21 @@ describe('the sermon, preached through in order', () => {
     }
   })
 
-  it('puts each slide up when the operator did: ten within fifteen seconds, the rest within forty', () => {
+  /*
+   * The producer's first cut to a slide is the latest the operator can have
+   * put it up, the camera being on the preacher before: a move after the cut
+   * is late by that much, and one before it is early by no more. Slide 13 goes
+   * up 18 s before its cut, as its story begins: "As we close today, another
+   * story. A pastor was driving…"
+   */
+  it('puts each slide up when the operator did: ten within fifteen seconds of the cut, none later than forty', () => {
     const late: number[] = []
     for (const [slide, at] of truth) {
       const move = moves.find((m) => m.slide === slide)
       expect(move, `slide ${slide} never went up`).toBeDefined()
-      const off = Math.abs(move!.at - at)
+      const off = move!.at - at
       expect(off, `slide ${slide}`).toBeLessThanOrEqual(40)
+      expect(off, `slide ${slide}`).toBeGreaterThanOrEqual(-20)
       if (off > 15) late.push(slide)
     }
     expect(late.length, `late: ${late.join(', ')}`).toBeLessThanOrEqual(2)

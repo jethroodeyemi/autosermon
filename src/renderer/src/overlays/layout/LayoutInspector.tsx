@@ -261,16 +261,22 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
   const setBackground = (patch: Partial<Background>, coalesce?: string): void =>
     onLayout((l) => ({ ...l, background: { ...l.background, ...patch } }), coalesce)
 
-  const mediaKind = bg.type === 'video' ? 'video' : 'image'
-  const pool = media.filter((m) => m.kind === mediaKind && (isBrowsable(m) || m.id === bg.assetId))
+  // Pictures and videos are one choice, Media, as in the slide editor: the file chosen sets which.
+  const isMedia = bg.type === 'image' || bg.type === 'video'
+  const pool = media.filter((m) => (m.kind === 'image' || m.kind === 'video') && (isBrowsable(m) || m.id === bg.assetId))
   const chosen = pool.find((m) => m.id === bg.assetId) ?? null
   const mediaItems: MenuItemSpec[] = [
     ...(pool.length === 0
-      ? [{ label: `No ${mediaKind}s in the media library`, header: true } as MenuItemSpec]
+      ? [{ label: 'No pictures or videos in the media library', header: true } as MenuItemSpec]
       : pool.slice(0, 40).map<MenuItemSpec>((m) => ({
           label: m.name,
           checked: m.id === bg.assetId,
-          onSelect: () => setBackground({ assetId: m.id })
+          onSelect: () =>
+            setBackground({
+              assetId: m.id,
+              type: m.kind === 'video' ? 'video' : 'image',
+              ...(m.kind === 'video' && bg.type !== 'video' ? { loop: true, autoplay: true, muted: true } : {})
+            })
         }))),
     { sep: true },
     { label: 'Import media…', onSelect: onImportMedia }
@@ -693,25 +699,28 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
         <Label>Background</Label>
         <Segmented
           fill
-          value={bg.type}
+          value={isMedia ? 'media' : bg.type}
           options={[
             {
-              value: 'none' as Background['type'],
+              value: 'none' as Background['type'] | 'media',
               label: 'None',
               // Without this the media layer can never be seen behind
               // scripture: every other option paints edge to edge.
               title: 'No fill'
             },
-            { value: 'solid' as Background['type'], label: 'Solid' },
-            { value: 'gradient' as Background['type'], label: 'Gradient' },
-            { value: 'image' as Background['type'], label: 'Image' },
-            { value: 'video' as Background['type'], label: 'Video' }
+            { value: 'solid', label: 'Solid' },
+            { value: 'gradient', label: 'Gradient' },
+            { value: 'media', label: 'Media' }
           ]}
           onChange={(type) => {
             if (type === 'none') setBackground({ type, value: '' })
             else if (type === 'solid') setBackground({ type, value: grad.depth })
             else if (type === 'gradient') setBackground({ type, value: GRADIENT(grad.accent, grad.depth) })
-            else setBackground({ type, fit: bg.fit ?? 'cover', loop: true, autoplay: true, muted: true })
+            else if (!isMedia) {
+              // The picture or video kept from before, else none yet: the list below chooses one.
+              const kept = media.find((m) => m.id === bg.assetId)
+              setBackground({ type: kept?.kind === 'video' ? 'video' : 'image', fit: bg.fit ?? 'cover', loop: true, autoplay: true, muted: true })
+            }
           }}
         />
         {bg.type === 'none' && (
@@ -767,7 +776,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           </div>
         )}
 
-        {(bg.type === 'image' || bg.type === 'video') && (
+        {isMedia && (
           <div className={s.stack}>
             <button
               type="button"
@@ -777,12 +786,12 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               {importing ? <Spinner /> : <span style={{ color: 'var(--fg-subtle)' }}>▣</span>}
               {/* A background imported for this look alone is not in the media library's list. */}
               <span className={s.mediaName}>
-                {chosen ? chosen.name : bg.assetId ? `Own ${mediaKind === 'video' ? 'video' : 'picture'}` : `Choose ${mediaKind}…`}
+                {chosen ? chosen.name : bg.assetId ? `Own ${bg.type === 'video' ? 'video' : 'picture'}` : 'Choose media…'}
               </span>
               <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
             </button>
             {pool.length === 0 && (
-              <p className={s.hint}>No {mediaKind}s in the media library</p>
+              <p className={s.hint}>No pictures or videos in the media library</p>
             )}
             <FitControls fit={bg.fit ?? 'cover'} crop={bg.crop} onChange={(patch) => setBackground(patch, 'bg:fit')} />
             {bg.type === 'video' && (

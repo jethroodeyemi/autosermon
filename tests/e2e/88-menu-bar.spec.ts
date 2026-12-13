@@ -109,15 +109,15 @@ test('Scripture Theme opens the theme editor', async () => {
   await closeOverlays()
 })
 
-test('Output On, Output Off, Blackout and Clear Output drive the program', async () => {
+test('Audience On, Audience Off, Blackout and Clear Output drive the program', async () => {
   await invoke(h.page, 'program:setLive', false)
-  await clickMenu('Output', 'Output On')
+  await clickMenu('Output', 'Audience On')
   await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(true)
-  await expect(h.page.locator('[data-tour="audience"]')).toHaveText('Output on')
-  await clickMenu('Output', 'Output Off')
+  await expect(h.page.locator('[data-tour="audience"]')).toHaveAttribute('aria-pressed', 'true')
+  await clickMenu('Output', 'Audience Off')
   await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(false)
-  await expect(h.page.locator('[data-tour="audience"]')).toHaveText('Output off')
-  await clickMenu('Output', 'Output On')
+  await expect(h.page.locator('[data-tour="audience"]')).toHaveAttribute('aria-pressed', 'false')
+  await clickMenu('Output', 'Audience On')
   await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(true)
 
   const before = (await invoke<ProgramState>(h.page, 'program:state')).blackout

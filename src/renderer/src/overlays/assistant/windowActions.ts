@@ -154,7 +154,7 @@ const read = async (scope: string): Promise<UiOutcome> => {
       return {
         ok: true,
         result: {
-          detections: st.detections.slice(0, 20).map((d) => ({ id: d.id, ref: d.ref, version: d.verses[0]?.translation, kind: d.kind, confidence: d.confidence, starred: d.starred, wentLive: d.wentLive, ...(d.chapterOpening ? { heldBack: 'only the chapter was heard; its first verse, not sent by Auto live' } : {}), heard: d.sourceText.slice(0, 160) }))
+          detections: st.detections.slice(0, 20).map((d) => ({ id: d.id, ref: d.ref, version: d.verses[0]?.translation, kind: d.kind, confidence: d.confidence, starred: d.starred, wentLive: d.wentLive, ...(d.chapterOpening ? { heldBack: 'only the chapter was heard; its first verse, not sent by Auto live' } : d.outsidePassage ? { heldBack: 'quoted in passing, outside the passage being read; not sent by Auto live' } : {}), heard: d.sourceText.slice(0, 160) }))
         }
       }
     case 'notes':

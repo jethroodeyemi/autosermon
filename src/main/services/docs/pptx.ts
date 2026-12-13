@@ -65,6 +65,8 @@ export type PptxShape =
     }
   | { kind: 'picture'; name: string; box: PptxBox | null; media: string }
   | { kind: 'table'; name: string; box: PptxBox | null; rows: string[][] }
+  /** SmartArt: its words, a line for each of its boxes, in the order the diagram lists them. */
+  | { kind: 'diagram'; name: string; box: PptxBox | null; lines: string[] }
 
 export interface PptxBackground {
   color?: string
@@ -78,7 +80,7 @@ export interface PptxSlide {
   hidden: boolean
   title: string
   shapes: PptxShape[]
-  /** Every word on the slide, in reading order, a line per paragraph. */
+  /** Every word of its text boxes, tables and diagrams, in reading order, a line per paragraph. */
   text: string
   /** The speaker notes. */
   notes: string
@@ -505,6 +507,34 @@ export const readPptx = (bytes: Uint8Array): PptxDeck => {
           })
         } else if (node.name === 'p:graphicFrame') {
           const table = findFirst(node, 'a:tbl')
+          /*
+           * SmartArt keeps its words in a part of its own, the diagram's data,
+           * which the slide names by relationship. Left out, a slide built
+           * without PowerPoint to draw it lost the diagram altogether: on
+           * 6 May one of six numbered steps and one of Saul's old heart against
+           * Paul's new were each their title alone.
+           */
+          const diagram = table ? null : findFirst(node, 'dgm:relIds')
+          if (diagram) {
+            const rel = slideRels.get(diagram.attrs['r:dm'] ?? '')
+            const data = rel ? tree(resolvePart(part, rel.target)) : null
+            const lines = data
+              ? findAll(data, 'dgm:pt')
+                  // The boxes' own text: not the connectors between them, nor the layout's placeholders.
+                  .filter((pt) => (pt.attrs.type ?? 'node') === 'node' || pt.attrs.type === 'asst')
+                  .flatMap((pt) => kids(kid(pt, 'dgm:t'), 'a:p').map((p) => tidy(readParagraph(p, scheme).text)))
+                  .filter(Boolean)
+              : []
+            if (lines.length) {
+              shapes.push({
+                kind: 'diagram',
+                name: path(node, 'p:nvGraphicFramePr', 'p:cNvPr')?.attrs.name ?? 'Diagram',
+                box: boxOf(node, frame),
+                lines
+              })
+            }
+            continue
+          }
           if (!table) continue
           const rows = kids(table, 'a:tr').map((tr) =>
             kids(tr, 'a:tc').map((tc) => tidy(findAll(tc, 'a:p').map((p) => readParagraph(p, scheme).text).join('\n')))
@@ -532,6 +562,17 @@ export const readPptx = (bytes: Uint8Array): PptxDeck => {
       const [by, bx] = place(b)
       return Math.abs(ay - by) > height * 0.02 ? ay - by : ax - bx
     })
+    /*
+     * A diagram's words too. On 13 May the third slide was its title over a
+     * SmartArt diagram of the six steps of Paul's journey, and without the
+     * diagram it said nothing the recap before it did not: "last week we
+     * looked at six areas in the life of Paul ... the old heart" never took
+     * the deck there. Over the four recorded sermons whose decks have
+     * diagrams, their words put two more slides up on time, missed four
+     * fewer and had a wrong slide up three times fewer. (On 6 May, with a
+     * follower that went on to any slide the words led to, the same words had
+     * the comparison or the summary up while the six steps were preached.)
+     */
     const words = tidy(
       reading
         .map((s) =>
@@ -539,7 +580,9 @@ export const readPptx = (bytes: Uint8Array): PptxDeck => {
             ? s.paragraphs.map((p) => p.text).join('\n')
             : s.kind === 'table'
               ? s.rows.map((r) => r.filter(Boolean).join(' · ')).join('\n')
-              : ''
+              : s.kind === 'diagram'
+                ? s.lines.join('\n')
+                : ''
         )
         .filter(Boolean)
         .join('\n')

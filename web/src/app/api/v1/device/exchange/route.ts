@@ -83,7 +83,7 @@ export async function POST(req: Request): Promise<Response> {
     userId: user.id,
     installId,
     deviceName: String(body.deviceName ?? 'AutoSermon'),
-    platform: String(body.platform ?? 'WINDOWS'),
+    platform: String(body.platform ?? ''),
     appVersion: String(body.appVersion ?? '')
   })
 

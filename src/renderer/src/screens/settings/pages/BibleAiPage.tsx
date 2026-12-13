@@ -141,6 +141,15 @@ const DetectionTab: React.FC = () => {
           onCommit={(priorChunks) => void patchSettings({ bible: { paraphrase: { priorChunks } } })}
         />
       </Card>
+      {/* A passage put up a verse at a time and followed as it is read (bible/read-along.ts). */}
+      <Card title="Reading">
+        <SwitchRow
+          label="Show a passage one verse at a time"
+          desc="With Auto live on, the next verse goes up as it is read"
+          checked={settings.bible.general.followReading !== false}
+          onChange={(followReading) => void patchSettings({ bible: { general: { followReading } } })}
+        />
+      </Card>
       {/* The version the preacher reads from, when they name one that is installed (version-named.ts). */}
       <Card title="Versions">
         <SwitchRow

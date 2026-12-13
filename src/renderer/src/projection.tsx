@@ -16,9 +16,11 @@ import { useAssetResolver } from './lib/assets'
 import { defaultLayouts, defaultStageLayouts } from '@shared/defaults'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { preloadSlideFonts } from './lib/fonts'
+import { reportErrors } from './lib/reportErrors'
 import './theme/global.css'
 
 preloadSlideFonts()
+reportErrors('output')
 
 /**
  * Which surface this window is.
@@ -323,6 +325,8 @@ class ScreenGuard extends React.Component<React.PropsWithChildren<{ resetKey: nu
   componentDidCatch(err: unknown): void {
     this.setState({ failedAt: this.props.resetKey })
     console.error('This screen could not draw what is up:', err)
+    // Caught here, so the window's own listeners never hear it: passed on for the error report.
+    if (err instanceof Error) void window.autosermon['app:reportError']({ where: 'output', message: `screen could not draw: ${err.name}: ${err.message}`, stack: err.stack }).catch(() => undefined)
   }
 
   componentDidUpdate(prev: { resetKey: number }): void {

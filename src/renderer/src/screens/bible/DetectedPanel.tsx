@@ -626,6 +626,11 @@ const DetectionRow = React.memo(function DetectionRow({
             {HELD_BACK}
           </span>
         )}
+        {d.outsidePassage && !d.chapterOpening && !d.wentLive && (
+          <span className={s.detHeld} title="Quoted in passing: send it yourself">
+            {HELD_BACK}
+          </span>
+        )}
         <span style={{ flex: 1 }} />
         <span className={s.detTime}>{feedTime(d.at)}</span>
         <button

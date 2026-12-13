@@ -256,7 +256,9 @@ test('sets up the sample screens', async () => {
   expect(outputs.map((o) => o.name)).toEqual(
     expect.arrayContaining(['Stage', 'Confidence monitor', 'Livestream', 'Audience'])
   )
+  // Audience and Stage are switched on apart, as ProPresenter's: the platform's screens need their own.
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
 })
 
 test('hands the service over from the order of service alone', async () => {

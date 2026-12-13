@@ -793,6 +793,7 @@ test.describe('the display layout drives the output', () => {
 
   test.afterEach(async () => {
     await invoke(h.page, 'library:saveLayout', shipped)
+    await invoke(h.page, 'settings:patch', { bible: { general: { followReading: true } } })
   })
 
   /**
@@ -903,6 +904,8 @@ test.describe('the display layout drives the output', () => {
     const refs = await invoke<VerseRef[]>(h.page, 'bible:parseRef', 'John 3:16-17')
     const verses = await invoke<Verse[]>(h.page, 'bible:verses', 'KJV', refs[0])
     expect(verses.length).toBe(2)
+    // Two verses on the screen at once: a passage goes up whole only with one verse at a time off.
+    await invoke(h.page, 'settings:patch', { bible: { general: { followReading: false } } })
 
     /** Superscript numbers get their own element; inline ones do not. */
     const marks = (): Promise<{ sup: number; text: string }> =>

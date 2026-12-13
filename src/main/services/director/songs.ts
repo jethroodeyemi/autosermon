@@ -1309,6 +1309,45 @@ export const songUpHolds = (match: SongMatch, songUp: Id | null): boolean =>
  */
 export const pulpitOnly = (match: SongMatch): boolean => match.pairs > 0 && match.stock >= match.pairs
 
+/** A song's runs: three of its words in their order on one of its slides. */
+export const songRuns = (item: ServiceItem): Set<string> => {
+  const runs = new Set<string>()
+  for (const slide of item.slides) {
+    const keys = lyricKeys(slideText(slide))
+    for (let i = 0; i + 3 <= keys.length; i += 1) runs.add(keys.slice(i, i + 3).join(' '))
+  }
+  return runs
+}
+
+/** More words than this in the half minute a match was read over is talk: sung, a half minute rarely holds 70. */
+export const TALK_WORDS = 70
+
+/**
+ * Whether a line that would put a song up (an entry, or a switch from the song
+ * up) names it on common words while the room talks: the line holds none of
+ * the song's runs (`songRuns`), and the half minute the match was read over
+ * holds more than TALK_WORDS words, or the gate called under
+ * SWITCH_VOICED_SHARE of its last ten seconds voiced (`voicedShare`, undefined
+ * when no gate reports).
+ *
+ * Word pairs are what preaching and prayer make of a song: "you are holy",
+ * "praise the Lord" are in a hundred songs and in every sermon. Replayed with
+ * the worship team's lists on 19 services (12 Dec 2026, judged by the sung
+ * lines and the church operator's own screens), the matcher put up 86 songs,
+ * 31 of them nobody sang, 11 of those in the sermon, a prayer or the close.
+ * The line that entered held no run of the song for 14 of the 31 and 12 of
+ * the 55 right ones, and the right ones of those came while the room sang:
+ * the half minute holds 54 words at the median while a song is entered right
+ * (67 at the 75th), 53 for a wrong one but 91 at its 75th. This holds 7 of
+ * the 31 and none of the 55.
+ */
+export const talkedEntry = (runs: Set<string>, line: string, heard: string, voicedShare?: number): boolean => {
+  const keys = lyricKeys(line)
+  for (let i = 0; i + 3 <= keys.length; i += 1) if (runs.has(keys.slice(i, i + 3).join(' '))) return false
+  const words = heard.split(/\s+/).filter(Boolean).length
+  return words > TALK_WORDS || (voicedShare !== undefined && voicedShare < SWITCH_VOICED_SHARE)
+}
+
 /**
  * Whether a song the model named is taken, by what the gate heard as it was
  * asked: outside an item the sheet calls singing, only while it heard music.

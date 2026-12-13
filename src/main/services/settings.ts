@@ -13,7 +13,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
-import { REFLOW_SIZES, defaultSettings } from '../../shared/defaults'
+import { DECK_SIZES, REFLOW_SIZES, defaultSettings } from '../../shared/defaults'
 import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
 import { coerceInputs } from '../../shared/inputs'
@@ -514,7 +514,8 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['midi', 'note'], lo: 0, hi: 127 },
   { path: ['midi', 'velocity'], lo: 0, hi: 127 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
-  { path: ['ui', 'thumbWidth'], lo: 120, hi: 1200 },
+  // Up to the Size slider's right end, which saves one slide across (DECK_SIZES.fill).
+  { path: ['ui', 'thumbWidth'], lo: 120, hi: DECK_SIZES.fill },
   // The reflow editor's sliders' own ends.
   { path: ['ui', 'reflowTextSize'], lo: REFLOW_SIZES.textSize.min, hi: REFLOW_SIZES.textSize.max },
   { path: ['ui', 'reflowThumbWidth'], lo: REFLOW_SIZES.thumbWidth.min, hi: REFLOW_SIZES.thumbWidth.max },

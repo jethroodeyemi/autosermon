@@ -60,6 +60,19 @@ describe('reading a check-in', () => {
     expect(countryOf(new Headers({ 'x-forwarded-for': '203.0.113.9' }))).toBeNull()
   })
 
+  it('looks up the address the App Platform passes when no edge names the country', () => {
+    expect(countryOf(new Headers({ 'do-connecting-ip': '24.72.0.1' }))).toBe('CA')
+    expect(countryOf(new Headers({ 'do-connecting-ip': '102.89.0.1' }))).toBe('NG')
+    expect(countryOf(new Headers({ 'do-connecting-ip': '2c0f:f5c0::1' }))).toBe('NG')
+    // The edge's own answer wins, and a private, reserved or junk address is unknown.
+    expect(countryOf(new Headers({ 'cf-ipcountry': 'GB', 'do-connecting-ip': '24.72.0.1' }))).toBe('GB')
+    expect(countryOf(new Headers({ 'do-connecting-ip': '10.0.0.1' }))).toBeNull()
+    expect(countryOf(new Headers({ 'do-connecting-ip': '100.127.28.248' }))).toBeNull()
+    expect(countryOf(new Headers({ 'do-connecting-ip': 'not an address' }))).toBeNull()
+    // The platform's ingress is in X-Forwarded-For: never read as the church's country.
+    expect(countryOf(new Headers({ 'x-forwarded-for': '8.8.8.8' }))).toBeNull()
+  })
+
   it('is what the privacy notice says is sent', () => {
     const section = PRIVACY.sections.find((s) => s.heading === 'The daily check-in')
     expect(section, 'the privacy notice must describe the check-in').toBeTruthy()

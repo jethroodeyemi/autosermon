@@ -13,7 +13,7 @@
  *
  * Messages in:  { type: 'audio', samples: Float32Array } | { type: 'finish' }
  *               | { type: 'abandon' } | { type: 'sung', from } | { type: 'spoken', from }
- * Messages out: ready | partial | closed | settled | finished | error
+ * Messages out: ready | partial | closed | settled | finished | error, and voice from the voice thread (VoiceWorkerConfig)
  * — see driver.ts for what each means to the transcript.
  */
 import { parentPort, workerData } from 'node:worker_threads'
@@ -22,6 +22,9 @@ import path from 'node:path'
 const RATE = 16000
 /** Audio kept for the settling pass: a sentence at its longest, and the context before it. */
 const KEEP_SECONDS = 90
+/** Of the time while the room sings, the most the re-reads (`glimpse`) take; and the longest they wait. */
+const GLIMPSE_DUTY = 0.6
+const GLIMPSE_SLOWEST = 4
 /** The shortest stretch heard as nothing that is still worth reading for words. */
 const SILENT_READ_MIN_SECONDS = 1
 
@@ -41,6 +44,13 @@ export interface WorkerConfig {
   singingContext: number
   /** Seconds before a sentence the settling pass keeps, for a first word cut at the pause. */
   pad: number
+  /** Each settled word with the second it began: the song follower places the room by them. */
+  wordTimes?: boolean
+  /**
+   * While the room sings, the last `window` seconds read again every `every`
+   * seconds, between sentences: see `glimpse` below.
+   */
+  glimpse?: { every: number; window: number }
   /**
    * Shared with the driver: 1 once a stop has stopped waiting for the audio
    * still queued here, which is then let go unread. A message would wait
@@ -49,13 +59,49 @@ export interface WorkerConfig {
   skip?: Int32Array
 }
 
+/**
+ * The same file started a second time, to tell voices apart (driver.ts
+ * startVoice): a speaker embedding of every two seconds of sound, from the
+ * first, which the session model compares to hear a new voice take the
+ * microphone. A thread of its own, so the words are never kept waiting on it.
+ */
+export interface VoiceWorkerConfig {
+  addonDir: string
+  voice: { model: string; threads: number }
+  /**
+   * And what an AudioSet tagger hears in the same two seconds (sound-tags.ts):
+   * its model and labels file, and the labels whose probabilities to report.
+   */
+  tags?: { model: string; labels: string; names: readonly string[]; threads: number }
+  skip?: Int32Array
+}
+
 export type WorkerOut =
   | { type: 'ready'; loadMs: number }
-  | { type: 'partial'; seq: number; text: string; from: number; to: number }
+  /** quiet: seconds of audio heard since the newest word began (see DetectorHandle.onProvisionalLine). */
+  | { type: 'partial'; seq: number; text: string; from: number; to: number; quiet?: number }
   | { type: 'closed'; seq: number; text: string; from: number; to: number }
-  | { type: 'settled'; seq: number; text: string; from: number; to: number; ms: number; sung: boolean }
+  | {
+      type: 'settled'
+      seq: number
+      text: string
+      from: number
+      to: number
+      ms: number
+      sung: boolean
+      /** With `wordTimes`: each word and the second it began, on the audio's timeline. */
+      words?: Array<[string, number]>
+    }
+  /** The newest seconds read again while the room sings: each word and the second it began, up to `to`. */
+  | { type: 'glimpse'; to: number; ms: number; words: Array<[string, number]> }
   | { type: 'finished' }
   | { type: 'error'; message: string; fatal: boolean }
+  /** Everything sent before the matching mark has been read: an offline pass keeps in step by it (tests/asr/engine-pass.mjs). */
+  | { type: 'mark'; id: number }
+  /** The voice thread: the speaker embedding of the two seconds from `from`. None for two seconds too quiet to tell. */
+  | { type: 'voice'; from: number; e: Float32Array }
+  /** The voice thread with a tagger: the probabilities of VoiceWorkerConfig.tags.names in the two seconds from `from`, quiet or not. */
+  | { type: 'tags'; from: number; p: Float32Array }
 
 /** The addon ships JSDoc, not declarations. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -81,25 +127,34 @@ const transducer = (dir: string): Record<string, string> => ({
  * pause, had mostly dropped the cut word.
  */
 export const wordsFrom = (result: { text?: string; tokens?: string[]; timestamps?: number[] }, keepFrom: number): string => {
+  const words = timedWords(result, keepFrom)
+  if (!words) return (result.text ?? '').trim()
+  return words
+    .map((w) => w.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** The kept words of an offline result with the second each began in its audio; null without timestamps. */
+export const timedWords = (
+  result: { tokens?: string[]; timestamps?: number[] },
+  keepFrom: number
+): Array<{ text: string; first: number; last: number }> | null => {
   const tokens = result.tokens ?? []
   const times = result.timestamps ?? []
-  if (!tokens.length || tokens.length !== times.length) return (result.text ?? '').trim()
-  const words: Array<{ text: string; last: number }> = []
+  if (!tokens.length || tokens.length !== times.length) return null
+  const words: Array<{ text: string; first: number; last: number }> = []
   tokens.forEach((token, i) => {
     const word = words[words.length - 1]
     if (token.startsWith(' ') || !word) {
-      words.push({ text: token.trim(), last: times[i] })
+      words.push({ text: token.trim(), first: times[i], last: times[i] })
     } else {
       word.text += token
       word.last = times[i]
     }
   })
-  return words
-    .filter((w) => w.last >= keepFrom)
-    .map((w) => w.text)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return words.filter((w) => w.last >= keepFrom && w.text)
 }
 
 /**
@@ -178,8 +233,12 @@ const main = async (): Promise<void> => {
   let previous = ''
   let settling = false
   let finishing = false
+  /** A glimpse read is under way: settling and glimpses share the offline model, one read at a time. */
+  let glimpsing = false
+  let lastGlimpseAt = -Infinity
+  let glimpseEvery = cfg.glimpse?.every ?? 1
   const settleNext = async (): Promise<void> => {
-    if (settling) return
+    if (settling || glimpsing) return
     settling = true
     try {
       while (queue.length) {
@@ -188,6 +247,7 @@ const main = async (): Promise<void> => {
         const heardFrom = Math.max(bufferFrom, job.from - cfg.pad - (sungLine ? cfg.singingContext : cfg.context))
         const started = Date.now()
         let text = job.text
+        let words: Array<[string, number]> | undefined
         try {
           const s = offline.createStream()
           s.acceptWaveform({ samples: audioBetween(heardFrom, job.to), sampleRate: RATE })
@@ -197,17 +257,70 @@ const main = async (): Promise<void> => {
           const firstAt = (result.timestamps as number[] | undefined)?.[0]
           if (read && previous && firstAt !== undefined && firstAt < job.from - heardFrom + 0.1) read = withoutRepeat(previous, read)
           if (read) text = read
+          if (cfg.wordTimes) {
+            const timed = timedWords(result, job.from - cfg.pad - heardFrom) ?? []
+            // The repeat withoutRepeat dropped is dropped here too, so the words are the text's.
+            const dropped = timed.length - (read ? read.split(/\s+/).length : 0)
+            words = timed.slice(Math.max(0, dropped)).map((w) => [w.text, Math.round((heardFrom + w.first) * 100) / 100])
+          }
         } catch (err) {
           post({ type: 'error', message: `settling failed: ${err instanceof Error ? err.message : String(err)}`, fatal: false })
         }
         queue.shift()
         previous = text
-        post({ type: 'settled', seq: job.seq, text, from: job.from, to: job.to, ms: Date.now() - started, sung: sungLine })
+        post({ type: 'settled', seq: job.seq, text, from: job.from, to: job.to, ms: Date.now() - started, sung: sungLine, ...(words ? { words } : {}) })
       }
     } finally {
       settling = false
     }
     if (finishing && !queue.length) post({ type: 'finished' })
+  }
+
+  /*
+   * The newest seconds of singing, read again every second.
+   *
+   * A sung word reached the song follower a median 3.3 s after it was sung (29
+   * Nov 2026 worship): the streaming model hears little of a choir, so the
+   * words wait for a sentence to close, about 2.8 s in singing, and then for
+   * its settling read. A song's lines last about as long, so the follower
+   * learnt the room was on a slide's last line when the line was over. Read
+   * again every second, the last four seconds give the same words a median
+   * 1.8 s after they were sung, at about half a second of reading each.
+   *
+   * Only while the room sings, never ahead of a sentence waiting to settle,
+   * and less often on a computer that cannot keep up: the next read waits until
+   * reading has taken at most GLIMPSE_DUTY of the time, and never longer than
+   * GLIMPSE_SLOWEST. A read that took more than half its interval used to double
+   * it; on this laptop most reads take 0.5-0.9 s, so a service was read every 2-4
+   * s, and on 8 services' songs (8 Dec 2026) the sung line was up 47% of the
+   * time against 51% read every second. Read by the duty: 50%, with 58 slides up
+   * on other words (66 every second, 55 doubling).
+   */
+  const glimpse = (): void => {
+    const g = cfg.glimpse
+    if (!g || glimpsing || settling || queue.length || finishing) return
+    if (fed - lastGlimpseAt < glimpseEvery || !sungDuring(fed - 0.5, fed)) return
+    lastGlimpseAt = fed
+    glimpsing = true
+    const to = fed
+    const from = Math.max(bufferFrom, to - g.window)
+    const started = Date.now()
+    void (async () => {
+      try {
+        const s = offline.createStream()
+        s.acceptWaveform({ samples: audioBetween(from, to), sampleRate: RATE })
+        await offline.decodeAsync(s)
+        const words = (timedWords(offline.getResult(s), 0) ?? []).map((w): [string, number] => [w.text, Math.round((from + w.first) * 100) / 100])
+        const ms = Date.now() - started
+        glimpseEvery = Math.min(GLIMPSE_SLOWEST, Math.max(g.every, ms / 1000 / GLIMPSE_DUTY))
+        post({ type: 'glimpse', to, ms, words })
+      } catch (err) {
+        post({ type: 'error', message: `re-reading failed: ${err instanceof Error ? err.message : String(err)}`, fatal: false })
+      } finally {
+        glimpsing = false
+        void settleNext()
+      }
+    })()
   }
 
   /*
@@ -234,9 +347,14 @@ const main = async (): Promise<void> => {
 
   const decode = (): void => {
     while (online.isReady(stream)) online.decode(stream)
-    const text = String(online.getResult(stream).text ?? '').trim()
+    const result = online.getResult(stream)
+    const text = String(result.text ?? '').trim()
     if (text && text !== last) {
-      post({ type: 'partial', seq, text, from: lineFrom, to: fed })
+      // The stream's word times count from its last reset, which is where this line began.
+      const times = (result.timestamps as number[] | undefined) ?? []
+      const newest = times[times.length - 1]
+      const quiet = newest === undefined ? undefined : Math.max(0, Math.round((fed - lineFrom - newest) * 100) / 100)
+      post({ type: 'partial', seq, text, from: lineFrom, to: fed, quiet })
       last = text
     }
     if (online.isEndpoint(stream)) {
@@ -245,9 +363,11 @@ const main = async (): Promise<void> => {
     }
   }
 
-  port?.on('message', (m: { type: string; samples?: Float32Array; from?: number }) => {
+  port?.on('message', (m: { type: string; samples?: Float32Array; from?: number; id?: number }) => {
     try {
-      if (m.type === 'sung' && m.from !== undefined) {
+      if (m.type === 'mark') {
+        post({ type: 'mark', id: m.id ?? 0 })
+      } else if (m.type === 'sung' && m.from !== undefined) {
         // Stretches over before the audio kept are no use to settling any more.
         sung = [...sung.filter((s) => s.to > bufferFrom), { from: m.from, to: Infinity }]
       } else if (m.type === 'spoken' && m.from !== undefined) {
@@ -270,13 +390,15 @@ const main = async (): Promise<void> => {
           chunks = chunks.slice(1)
         }
         decode()
+        glimpse()
       } else if (m.type === 'finish') {
         finishing = true
         stream.inputFinished()
         while (online.isReady(stream)) online.decode(stream)
         close(String(online.getResult(stream).text ?? '').trim())
         stream = online.createStream()
-        if (!queue.length && !settling) post({ type: 'finished' })
+        // A read under way posts 'finished' itself once it is back (settleNext), whichever kind it is.
+        if (!queue.length && !settling && !glimpsing) post({ type: 'finished' })
       } else if (m.type === 'abandon') {
         /*
          * Stopping, with settling behind: the sentences not yet started are
@@ -287,6 +409,7 @@ const main = async (): Promise<void> => {
          */
         finishing = true
         if (settling) queue.splice(1)
+        else if (glimpsing) queue.length = 0
         else {
           queue.length = 0
           post({ type: 'finished' })
@@ -299,7 +422,101 @@ const main = async (): Promise<void> => {
   post({ type: 'ready', loadMs: Date.now() - t0 })
 }
 
+/** Two seconds a speaker embedding, from second 0, as the session study measured them (tests/asr/speaker-pass.mjs). */
+const VOICE_BLOCK_SECONDS = 2
+/** Quieter than this over the two seconds, there is nobody to tell apart. */
+const VOICE_MIN_RMS = 0.003
+/** Embeddings that failed in a row before the thread stops trying: the model is not usable here. */
+const VOICE_MAX_FAILURES = 3
+
+const voiceMain = (vc: VoiceWorkerConfig): void => {
+  const t0 = Date.now()
+  const sherpa: Sherpa = require(vc.addonDir)
+  const extractor: Sherpa = new sherpa.SpeakerEmbeddingExtractor({ model: vc.voice.model, numThreads: vc.voice.threads, debug: 0, provider: 'cpu' })
+  const size = VOICE_BLOCK_SECONDS * RATE
+  const block = new Float32Array(size)
+  let filled = 0
+  let from = 0
+  let failures = 0
+  const embed = (): void => {
+    if (failures >= VOICE_MAX_FAILURES) return
+    let sq = 0
+    for (let i = 0; i < size; i += 1) sq += block[i] * block[i]
+    if (Math.sqrt(sq / size) < VOICE_MIN_RMS) return
+    try {
+      const s = extractor.createStream()
+      s.acceptWaveform({ sampleRate: RATE, samples: block.slice() })
+      s.inputFinished()
+      const e = Float32Array.from(extractor.compute(s) as ArrayLike<number>)
+      failures = 0
+      port?.postMessage({ type: 'voice', from, e } satisfies WorkerOut, [e.buffer])
+    } catch (err) {
+      failures += 1
+      post({ type: 'error', message: `voice: ${err instanceof Error ? err.message : String(err)}`, fatal: false })
+    }
+  }
+  /*
+   * The tagger, when there is one: about 40 ms of one core for each two
+   * seconds (CED-small, int8, this laptop), every block, a quiet one too
+   * (its silence is something heard). Without it the voices go on alone.
+   */
+  const tags = vc.tags
+  let tagger: Sherpa = null
+  if (tags) {
+    try {
+      // topK past the 527 classes: every class comes back, by name.
+      tagger = new sherpa.AudioTagging({ model: { ced: tags.model, numThreads: tags.threads, debug: 0, provider: 'cpu' }, labels: tags.labels, topK: 1000 })
+    } catch (err) {
+      post({ type: 'error', message: `tags: ${err instanceof Error ? err.message : String(err)}`, fatal: false })
+    }
+  }
+  let tagFailures = 0
+  const tag = (): void => {
+    if (!tags || !tagger || tagFailures >= VOICE_MAX_FAILURES) return
+    try {
+      const s = tagger.createStream()
+      s.acceptWaveform({ sampleRate: RATE, samples: block.slice() })
+      const heard = new Map((tagger.compute(s) as Array<{ name: string; prob: number }>).map((e) => [e.name, e.prob]))
+      const p = Float32Array.from(tags.names, (name) => heard.get(name) ?? 0)
+      tagFailures = 0
+      port?.postMessage({ type: 'tags', from, p } satisfies WorkerOut, [p.buffer])
+    } catch (err) {
+      tagFailures += 1
+      post({ type: 'error', message: `tags: ${err instanceof Error ? err.message : String(err)}`, fatal: false })
+    }
+  }
+  port?.on('message', (m: { type: string; samples?: Float32Array; id?: number }) => {
+    if (m.type === 'audio' && m.samples) {
+      // Stopping: the audio still queued goes by unread.
+      if (vc.skip && Atomics.load(vc.skip, 0) === 1) return
+      let i = 0
+      while (i < m.samples.length) {
+        const n = Math.min(size - filled, m.samples.length - i)
+        block.set(m.samples.subarray(i, i + n), filled)
+        filled += n
+        i += n
+        if (filled === size) {
+          embed()
+          tag()
+          from += VOICE_BLOCK_SECONDS
+          filled = 0
+        }
+      }
+    } else if (m.type === 'mark') post({ type: 'mark', id: m.id ?? 0 })
+    // Each embedding is done before the next message is read, so there is never a read under way to wait for.
+    else if (m.type === 'finish' || m.type === 'abandon') post({ type: 'finished' })
+  })
+  post({ type: 'ready', loadMs: Date.now() - t0 })
+}
+
 // Only when the driver started this thread: a test that imports wordsFrom runs in a worker too.
 if (port && cfg && typeof cfg.addonDir === 'string') {
-  main().catch((err) => post({ type: 'error', message: err instanceof Error ? err.message : String(err), fatal: true }))
+  const vc = workerData as Partial<VoiceWorkerConfig>
+  if (vc.voice) {
+    try {
+      voiceMain(vc as VoiceWorkerConfig)
+    } catch (err) {
+      post({ type: 'error', message: err instanceof Error ? err.message : String(err), fatal: true })
+    }
+  } else main().catch((err) => post({ type: 'error', message: err instanceof Error ? err.message : String(err), fatal: true }))
 }

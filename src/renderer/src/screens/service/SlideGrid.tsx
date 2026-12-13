@@ -500,7 +500,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   // The live slide kept in view as it moves on, unless the operator is scrolling the deck themselves.
   const ownRef = useRef<HTMLDivElement>(null)
   const scroller = deckRef ?? ownRef
-  // The cards share the row between them rather than leave its end empty (deckSections fittedCardWidth).
+  // The cards at the slider's size, no wider than the deck (deckSections fittedCardWidth).
   const deckWidth = useDeckWidth(scroller)
   const asked = thumbWidth
   thumbWidth = view === 'grid' && deckWidth ? fittedCardWidth(deckWidth, asked) : asked

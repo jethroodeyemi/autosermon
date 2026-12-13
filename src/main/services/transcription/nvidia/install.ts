@@ -21,6 +21,7 @@ import { once } from 'node:events'
 import os from 'node:os'
 import { gunzipSync } from 'fflate'
 import type { ServiceContext } from '../../../context'
+import { log } from '../../../log'
 
 /** Pinned: a binary distribution, and 1.13.8 is what was measured. */
 const ENGINE_VERSION = '1.13.8'
@@ -153,6 +154,35 @@ export const PARAKEET_V2: NvidiaComponent = {
   ]
 }
 
+/**
+ * Who is at the microphone: a speaker-verification model (3D-Speaker's CAM++,
+ * 512 numbers for each two seconds), from which the session model hears a new
+ * voice take over (session-model.ts). Fetched with the speech models; an
+ * install from before it fetches it by itself when the engine starts
+ * (ensureSpeakerModel), and until then the engine runs without it.
+ */
+export const SPEAKER: NvidiaComponent = {
+  dir: 'speaker-embedding-models',
+  repo: 'csukuangfj/speaker-embedding-models',
+  files: [['3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx', 29_596_979]]
+}
+
+/**
+ * What the room sounds like: an AudioSet tagger (CED-small in int8), whose
+ * speech, singing and music in each two seconds the session model reads
+ * (sound-tags.ts). Fetched with the speech models; an install from before it
+ * fetches it by itself when the engine starts (ensureTaggerModel), and until
+ * then the engine runs without it.
+ */
+export const TAGGER: NvidiaComponent = {
+  dir: 'sherpa-onnx-ced-small-audio-tagging-2024-04-19',
+  repo: 'k2-fsa/sherpa-onnx-ced-small-audio-tagging-2024-04-19',
+  files: [
+    ['model.int8.onnx', 22_626_947],
+    ['class_labels_indices.csv', 14_675]
+  ]
+}
+
 export interface NvidiaModelDef {
   id: string
   name: string
@@ -205,8 +235,9 @@ export const componentDir = (ctx: ServiceContext, c: NvidiaComponent): string =>
 export const addonDir = (ctx: ServiceContext): string => path.join(engineDir(ctx), 'sherpa-onnx-node')
 
 const componentBytes = (c: NvidiaComponent): number => c.files.reduce((sum, [, size]) => sum + size, 0)
-/** Both halves; a pair shares the settling model, which is only fetched once. */
-export const modelBytes = (def: NvidiaModelDef): number => componentBytes(def.stream) + componentBytes(def.settle)
+/** Both halves, the speaker model and the tagger; a pair shares the settling model, which is only fetched once. */
+export const modelBytes = (def: NvidiaModelDef): number =>
+  componentBytes(def.stream) + componentBytes(def.settle) + componentBytes(SPEAKER) + componentBytes(TAGGER)
 
 const sizeOf = async (file: string): Promise<number> => {
   try {
@@ -236,6 +267,15 @@ const componentInstalled = async (ctx: ServiceContext, c: NvidiaComponent): Prom
 
 export const modelInstalled = async (ctx: ServiceContext, def: NvidiaModelDef): Promise<boolean> =>
   (await componentInstalled(ctx, def.stream)) && (await componentInstalled(ctx, def.settle))
+
+export const speakerModelFile = (ctx: ServiceContext): string => path.join(componentDir(ctx, SPEAKER), SPEAKER.files[0][0])
+export const speakerInstalled = (ctx: ServiceContext): Promise<boolean> => componentInstalled(ctx, SPEAKER)
+/** The tagger's model and its labels file. */
+export const taggerFiles = (ctx: ServiceContext): { model: string; labels: string } => ({
+  model: path.join(componentDir(ctx, TAGGER), TAGGER.files[0][0]),
+  labels: path.join(componentDir(ctx, TAGGER), TAGGER.files[1][0])
+})
+export const taggerInstalled = (ctx: ServiceContext): Promise<boolean> => componentInstalled(ctx, TAGGER)
 
 /**
  * How an install reports itself when something other than toasts shows it.
@@ -383,9 +423,59 @@ export const installNvidiaModel = async (
         if (got !== bytes) throw new Error(`The ${def.name} download was incomplete. Try again.`)
       }
     }
+    // The speech model works without them: a failure here is fetched again when the engine starts.
+    if (!(await fetchSpeaker(ctx, progress))) log.warn('nvidia: the speaker model was not fetched; the engine will try again when it starts')
+    if (!(await fetchExtra(ctx, TAGGER, 'Sound tagger', progress))) log.warn('nvidia: the sound tagger was not fetched; the engine will try again when it starts')
     if (!progress.quiet) ctx.toast('success', `${def.name} installed.`)
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/** A small model that goes with the speech models (the speaker model, the tagger): its files, any not already there; false when one could not be fetched whole. */
+const fetchExtra = async (ctx: ServiceContext, c: NvidiaComponent, label: string, progress: InstallProgress = {}): Promise<boolean> => {
+  try {
+    for (const [name, bytes] of c.files) {
+      const dest = path.join(componentDir(ctx, c), name)
+      if ((await sizeOf(dest)) === bytes) {
+        progress.onBytes?.(bytes)
+        continue
+      }
+      await fetchTo(ctx, { label, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest, { ...progress, quiet: true })
+    }
+    return await componentInstalled(ctx, c)
+  } catch (err) {
+    log.warn(`nvidia: the ${label.toLowerCase()} could not be fetched`, err)
+    return false
+  }
+}
+
+/** The speaker model's files, any not already there; false when one could not be fetched whole. */
+const fetchSpeaker = (ctx: ServiceContext, progress: InstallProgress = {}): Promise<boolean> => fetchExtra(ctx, SPEAKER, 'Speaker model', progress)
+
+let speakerFetch: Promise<boolean> | null = null
+
+/**
+ * The speaker model for an install from before it, fetched in the background
+ * once per run of the app (again after a failure); nothing waits on it and
+ * nothing is shown. True once it is there.
+ */
+export const ensureSpeakerModel = (ctx: ServiceContext): Promise<boolean> => {
+  speakerFetch ??= (async () => (await componentInstalled(ctx, SPEAKER)) || ((await engineInstalled(ctx)) && (await fetchSpeaker(ctx))))().then((ok) => {
+    if (!ok) speakerFetch = null
+    return ok
+  })
+  return speakerFetch
+}
+
+let taggerFetch: Promise<boolean> | null = null
+
+/** The tagger for an install from before it, as ensureSpeakerModel: in the background, once per run (again after a failure). */
+export const ensureTaggerModel = (ctx: ServiceContext): Promise<boolean> => {
+  taggerFetch ??= (async () => (await componentInstalled(ctx, TAGGER)) || ((await engineInstalled(ctx)) && (await fetchExtra(ctx, TAGGER, 'Sound tagger'))))().then((ok) => {
+    if (!ok) taggerFetch = null
+    return ok
+  })
+  return taggerFetch
 }

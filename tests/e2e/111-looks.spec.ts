@@ -404,6 +404,7 @@ test('looks, the live one and the slides’ Look actions survive a restart', asy
 
   const before = await looks()
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await h.page.waitForTimeout(600)
   await h.app.close()
   h = await launch({ userData })

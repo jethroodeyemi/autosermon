@@ -37,7 +37,7 @@ export interface InspectorSlideProps {
   /** `coalesce` keys a run of edits into one undo step. */
   onBackground: (bg: Background, coalesce?: string) => void
   onHighlight: (color: string) => void
-  onPickMedia: (kind: 'image' | 'video') => void
+  onPickMedia: (kind: 'image' | 'video' | 'media') => void
   /** The slide's actions; only an item's slides have them, so a theme, prop or message theme passes nothing. */
   onActions?: (actions: SlideAction[]) => void
 }
@@ -95,7 +95,13 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   const bg = slide?.background
   // What the Fill box turns back on: the fill it turned off, on this slide, else the first preset.
   const [stash, setStash] = useState<{ slide: string; bg: Background } | null>(null)
-  const pickAsset = useStableCallback((assetId: string) => onBackground({ ...(bg as Background), assetId }))
+  // One Media background: a video chosen from the list makes it a video, and back.
+  const pickAsset = useStableCallback((assetId: string) => {
+    const was = bg as Background
+    const file = media.find((m) => m.id === assetId)
+    const type = file?.kind === 'image' || file?.kind === 'video' ? file.kind : was.type
+    onBackground({ ...was, type, assetId, ...(type === 'video' && was.type !== 'video' ? { loop: true, autoplay: true, muted: true } : {}) })
+  })
 
   if (!slide) {
     return (
@@ -110,25 +116,29 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   const filled = !(bg?.type === 'none' || (bg?.type === 'solid' && bg.value === 'transparent'))
   // An unfilled slide shows no kind as chosen; the buttons are off until Fill is.
   const kind = bg?.type ?? 'solid'
+  // Pictures and videos are one choice, Media, as on a layer.
+  const choice = kind === 'image' || kind === 'video' ? 'media' : kind
   const restore: Background =
     stash && stash.slide === slide.id ? stash.bg : { type: 'gradient', value: PRESET_BACKGROUNDS[0] }
 
-  const setKind = (next: Background['type']): void => {
+  const setKind = (next: 'solid' | 'gradient' | 'media'): void => {
     // Pressing the kind already chosen changes nothing: it used to reset the gradient and the picture.
-    if (next === kind && filled) return
+    if (next === choice && filled) return
     if (next === 'solid') onBackground({ type: 'solid', value: bg?.type === 'solid' && bg.value !== 'transparent' ? bg.value : '#000000' })
     else if (next === 'gradient') onBackground({ type: 'gradient', value: PRESET_BACKGROUNDS[0] })
     else {
-      const first = media.find((m) => m.kind === (next === 'video' ? 'video' : 'image') && isBrowsable(m))
+      // The library's first picture, else its first video (one that plays unasked is a surprise); with neither, the media window.
+      const first = media.find((m) => m.kind === 'image' && isBrowsable(m)) ?? media.find((m) => m.kind === 'video' && isBrowsable(m))
+      const type = first?.kind === 'video' ? 'video' : 'image'
       onBackground({
-        type: next,
+        type,
         value: '',
         assetId: first?.id,
         fit: 'cover',
         dim: bg?.dim ?? 0,
-        ...(next === 'video' ? { loop: true, autoplay: true, muted: true } : {})
+        ...(type === 'video' ? { loop: true, autoplay: true, muted: true } : {})
       })
-      if (!first) onPickMedia(next === 'video' ? 'video' : 'image')
+      if (!first) onPickMedia('media')
     }
   }
 
@@ -204,15 +214,14 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
             [
               ['solid', 'Solid'],
               ['gradient', 'Gradient'],
-              ['image', 'Image'],
-              ['video', 'Video']
-            ] as Array<[Background['type'], string]>
+              ['media', 'Media']
+            ] as const
           ).map(([value, label]) => (
             <button
               key={value}
               type="button"
-              className={cx(s.groupBtn, kind === value && filled && s.groupBtnOn)}
-              aria-pressed={kind === value}
+              className={cx(s.groupBtn, choice === value && filled && s.groupBtnOn)}
+              aria-pressed={choice === value}
               disabled={!filled}
               onClick={() => setKind(value)}
             >
@@ -242,17 +251,17 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
             {/* What a person browses, and the picture this slide already has even when it is a deck's own. */}
             <AssetSelect
               media={media}
-              kind={kind === 'video' ? 'video' : 'image'}
+              kind="media"
               value={bg?.assetId ?? null}
-              title={`${kind === 'video' ? 'Video' : 'Image'} from the media library`}
-              empty={`No ${kind === 'video' ? 'videos' : 'images'} in the media library`}
+              title="Background from the media library"
+              empty="No pictures or videos in the media library"
               onPick={pickAsset}
             />
             <button
               type="button"
               className={s.textBtn}
               style={{ alignSelf: 'flex-start', height: 28 }}
-              onClick={() => onPickMedia(kind === 'video' ? 'video' : 'image')}
+              onClick={() => onPickMedia('media')}
             >
               Choose media…
             </button>

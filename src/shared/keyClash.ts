@@ -55,7 +55,7 @@ export const FIXED_CHORDS: FixedChord[] = [
   { chord: 'Mod+Shift++', use: 'Zoom In' },
   { chord: 'Mod+-', use: 'Zoom Out' },
   { chord: 'F11', use: 'Toggle Full Screen', platforms: NOT_MAC },
-  { chord: 'Mod+Enter', use: 'Output On' },
+  { chord: 'Mod+Enter', use: 'Audience On' },
   { chord: 'Mod+Shift+X', use: 'Clear Output' },
   { chord: 'Mod+Shift+B', use: 'Blackout' },
   { chord: 'Mod+/', use: 'Keyboard Shortcuts' },

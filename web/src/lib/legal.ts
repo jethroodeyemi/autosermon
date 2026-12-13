@@ -10,9 +10,9 @@
  * Two rules were followed while writing it. Nothing claims a legal entity that
  * does not exist — AutoSermon is an independent product, not a registered
  * company, and it says so. And nothing describes data collection that does not
- * happen: there is no analytics and no crash reporting, only the daily
- * check-in it lists field by field, so the notice says exactly that rather
- * than reserving the right to add more quietly.
+ * happen: there is no analytics, only the daily check-in and the error
+ * reports (off unless turned on), each listed field by field, so the notice
+ * says exactly that rather than reserving the right to add more quietly.
  *
  * This is an honest description of the product's behaviour. It has not been
  * reviewed by a lawyer, and it is not legal advice.
@@ -21,7 +21,7 @@
 export const CONTACT = 'hello@autosermon.app'
 
 /** Reviewed whenever the behaviour it describes changes. */
-export const LEGAL_UPDATED = '3 October 2026'
+export const LEGAL_UPDATED = '7 December 2026'
 
 export interface LegalSection {
   heading: string
@@ -68,10 +68,24 @@ export const PRIVACY: LegalDoc = {
         'A random id the app made on its first run. It is the same installation id a signed-in computer is listed by, and it is not made from anything about you or the machine.',
         'The app version, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
         'Whether someone is signed in on it, but not who.',
-        'The country the check-in came from, worked out from the connection when it arrives. The IP address is not stored.'
+        'The country the check-in came from, looked up from the connection’s address when it arrives, in DB-IP’s country database (IP Geolocation by DB-IP, db-ip.com). The IP address is not stored.'
       ],
       after: [
         'Nothing from your library, services, transcripts, recordings or settings is included. Turn it off in Settings → Account → Anonymous check-in.'
+      ]
+    },
+    {
+      heading: 'Error reports',
+      body: [
+        'Error reports are off unless you turn them on in Settings → Account → Error reports. While they are on, a copy that hits an error sends us a report within the hour. A report holds exactly this:'
+      ],
+      points: [
+        'The same random id the daily check-in carries, the app version, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
+        'For each error: the error message, where in the app it happened (the main program, one of its windows, the speech engine), how many times it happened, and when it was first and last seen.',
+        'The places in AutoSermon’s own code the error passed through, as file names and line numbers.'
+      ],
+      after: [
+        'Before a report leaves your computer, whatever an error message quoted is taken out: file paths, titles, web addresses, email addresses and long numbers. Nothing from your library, services, transcripts, recordings or settings is included. The IP address is not stored. Reports are deleted one year after they arrive.'
       ]
     },
     {
@@ -107,20 +121,20 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'What we do not do',
       body: [
-        'Apart from the daily check-in above, there is no analytics in AutoSermon. Nothing records what you do in the app, and there are no crash reports, no session recording, no advertising identifiers and no third-party trackers in the desktop app. Nothing is sold or shared for marketing, by us or by anyone.',
-        'The app once offered switches for crash and usage reporting. Nothing was ever sent, so the switches were removed rather than left implying that something was.'
+        'Apart from the daily check-in and the error reports above, there is no analytics in AutoSermon. Nothing records what you do in the app, and there is no session recording, no advertising identifiers and no third-party trackers in the desktop app. Nothing is sold or shared for marketing, by us or by anyone.',
+        'The app once offered switches for crash and usage reporting that sent nothing, and they were removed rather than left implying that something was. The error reports above are the only reporting there is, and they are off unless you turn them on.'
       ]
     },
     {
       heading: 'Why we are allowed to hold it',
       body: [
-        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, answering your emails, and counting the copies of AutoSermon in use through the daily check-in, which you can turn off. Your consent: where you choose to send audio, text or camera stills to a cloud provider, or to stream, which you give by selecting that mode or provider, by going live, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another or ending the stream.'
+        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, answering your emails, and counting the copies of AutoSermon in use through the daily check-in, which you can turn off. Your consent: where you choose to send audio, text or camera stills to a cloud provider, or to stream, which you give by selecting that mode or provider, by going live, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another or ending the stream; and for error reports, which you give by turning them on and withdraw by turning them off.'
       ]
     },
     {
       heading: 'How long it is kept',
       body: [
-        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account. A copy’s check-in record is deleted two years after its last check-in. Records of Bible translation purchases are financial records: they are kept after an account is deleted, for as long as tax and the publishers’ licences require.',
+        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account. A copy’s check-in record is deleted two years after its last check-in, and an error report one year after it arrives. Records of Bible translation purchases are financial records: they are kept after an account is deleted, for as long as tax and the publishers’ licences require.',
         'What sits on your own computer is yours to keep or delete. Uninstalling AutoSermon does not remove your library; the app has a setting that shows you exactly where it lives so you can remove it yourself.'
       ]
     },
@@ -144,7 +158,8 @@ export const PRIVACY: LegalDoc = {
         'Later on 29 September 2026 AutoSermon Cloud’s AI became available. This notice now says where its requests go (our gateway, then DigitalOcean’s inference service), when the app uses it, and what is kept: a credit count per request, not the text. Cloud transcription is still not available.',
         'On 30 September 2026 this notice added what is kept when a church buys a Bible translation, and how long.',
         'On 1 October 2026 the app began a daily anonymous check-in, so the copies in use can be counted whether or not anyone signs in. The notice now says what it holds, why, how long it is kept and how to turn it off (see The daily check-in).',
-        'On 3 October 2026 the app began streaming and switching cameras. This notice now says where a stream goes, that the stream key is kept like an API key, and that automatic switching set to Online sends camera stills to the AI provider in use.'
+        'On 3 October 2026 the app began streaming and switching cameras. This notice now says where a stream goes, that the stream key is kept like an API key, and that automatic switching set to Online sends camera stills to the AI provider in use.',
+        'On 7 December 2026 the app gained error reports, off unless you turn them on. The notice now says what a report holds and how long it is kept (see Error reports). The country of a check-in is now looked up from the connection’s address, because the service hosting the site does not pass the country on; the address is still not stored.'
       ]
     }
   ]

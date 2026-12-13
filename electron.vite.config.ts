@@ -23,12 +23,31 @@ const visionRuntime = (): Plugin => ({
   }
 })
 
+/**
+ * The meaning model's runtime (director/meaning-worker.ts): onnxruntime-web's
+ * WebAssembly, and the script that loads it, beside the worker, which bundles
+ * the rest. One build of it, the SIMD one with threads, which it runs with
+ * one; not the package's others.
+ */
+const meaningRuntime = (): Plugin => ({
+  name: 'autosermon-meaning-runtime',
+  generateBundle() {
+    for (const file of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `meaning/${file}`,
+        source: readFileSync(resolve('node_modules/onnxruntime-web/dist', file))
+      })
+    }
+  }
+})
+
 /** Source maps only for a coverage build, so scripts/e2e-coverage-report.mjs can map the run back onto src. */
 const sourcemap = Boolean(process.env.COVERAGE)
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), visionRuntime()],
+    plugins: [externalizeDepsPlugin(), visionRuntime(), meaningRuntime()],
     resolve: { alias: { '@shared': resolve('src/shared') } },
     /*
      * The renderer has always been built with the real version; the main
@@ -43,7 +62,9 @@ export default defineConfig({
         input: {
           index: resolve('src/main/index.ts'),
           // The NVIDIA engine's thread: its own file, started by path (see nvidia/driver.ts).
-          'nvidia-worker': resolve('src/main/services/transcription/nvidia/worker.ts')
+          'nvidia-worker': resolve('src/main/services/transcription/nvidia/worker.ts'),
+          // The meaning model's thread, as the engine's (see director/meaning.ts).
+          'meaning-worker': resolve('src/main/services/director/meaning-worker.ts')
         }
       }
     }

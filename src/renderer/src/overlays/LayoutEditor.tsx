@@ -617,11 +617,21 @@ const Editor: React.FC = () => {
       await refreshLibrary(['media'])
       const own = added.filter((a) => a.internal)
       if (own.length) setOwnMedia((was) => [...was, ...own])
-      const want = layout.background.type === 'video' ? 'video' : 'image'
-      const first = added.find((a) => a.kind === want)
-      if (first) setLayout((l) => ({ ...l, background: { ...l.background, assetId: first.id } }))
-      else if (added.length === 0) toast.push('info', 'Nothing was imported')
-      else toast.push('warn', `The imported file is not ${want === 'video' ? 'a video' : 'an image'}`)
+      // A picture or a video, either: the file sets which the background is.
+      const first = added.find((a) => a.kind === 'image' || a.kind === 'video')
+      if (first) {
+        const type = first.kind === 'video' ? 'video' : 'image'
+        setLayout((l) => ({
+          ...l,
+          background: {
+            ...l.background,
+            type,
+            assetId: first.id,
+            ...(type === 'video' && l.background.type !== 'video' ? { loop: true, autoplay: true, muted: true } : {})
+          }
+        }))
+      } else if (added.length === 0) toast.push('info', 'Nothing was imported')
+      else toast.push('warn', 'That file is not a picture or a video')
     } catch (err) {
       toast.push('error', `Could not import media. ${err instanceof Error ? err.message : ''}`.trim())
     } finally {

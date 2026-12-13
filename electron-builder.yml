@@ -85,6 +85,8 @@ asarUnpack:
   - resources/**
   # A worker thread cannot be started from inside the archive.
   - out/main/nvidia-worker.js
+  - out/main/meaning-worker.js
+  - out/main/meaning/**
 
 # ---------------------------------------------------------------- macOS
 mac:

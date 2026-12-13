@@ -27,14 +27,37 @@ const para = (text: string, extra = ''): string => `<a:p>${extra}<a:r><a:rPr lan
 const deck = (): Uint8Array => {
   const files: Record<string, string> = {
     'ppt/presentation.xml': `<?xml version="1.0"?><p:presentation ${NS}>
-      <p:sldIdLst><p:sldId id="256" r:id="rId3"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId4"/></p:sldIdLst>
+      <p:sldIdLst><p:sldId id="256" r:id="rId3"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId4"/><p:sldId id="259" r:id="rId5"/></p:sldIdLst>
       <p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
     // The zip names are not the order: slide2.xml is shown first.
     'ppt/_rels/presentation.xml.rels': rels([
       ['rId2', 'slide', 'slides/slide1.xml'],
       ['rId3', 'slide', 'slides/slide2.xml'],
-      ['rId4', 'slide', 'slides/slide3.xml']
+      ['rId4', 'slide', 'slides/slide3.xml'],
+      ['rId5', 'slide', 'slides/slide4.xml']
     ]),
+    // SmartArt, as the 6 May deck had it: the slide names the diagram's data, which holds the words.
+    'ppt/slides/slide4.xml': `<?xml version="1.0"?><p:sld ${NS}><p:cSld><p:spTree>
+      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr/><p:txBody><a:bodyPr/>${para('Paul’s Journey to a New Heart and New Desires')}</p:txBody></p:sp>
+      <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Diagram 3"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="1000000" y="1700000"/><a:ext cx="10000000" cy="4500000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram">
+          <dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId3" r:lo="rId4" r:qs="rId5" r:cs="rId6"/>
+        </a:graphicData></a:graphic></p:graphicFrame>
+    </p:spTree></p:cSld></p:sld>`,
+    'ppt/slides/_rels/slide4.xml.rels': rels([
+      ['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'],
+      ['rId3', 'diagramData', '../diagrams/data1.xml']
+    ]),
+    // The boxes' words, and the points that are not boxes: the document, a connector, the layout's own.
+    'ppt/diagrams/data1.xml': `<?xml version="1.0"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" ${NS}><dgm:ptLst>
+      <dgm:pt modelId="{0}" type="doc"><dgm:prSet/><dgm:spPr/><dgm:t><a:bodyPr/><a:p><a:endParaRPr lang="en-US"/></a:p></dgm:t></dgm:pt>
+      <dgm:pt modelId="{1}"><dgm:prSet/><dgm:spPr/><dgm:t><a:bodyPr/>${para('1. Zeal Without True Transformation (Old Heart Orientation)')}</dgm:t></dgm:pt>
+      <dgm:pt modelId="{2}" type="parTrans" cxnId="{9}"><dgm:prSet/><dgm:spPr/><dgm:t><a:bodyPr/>${para('connector')}</dgm:t></dgm:pt>
+      <dgm:pt modelId="{3}"><dgm:prSet/><dgm:spPr/><dgm:t><a:bodyPr/>${para('2. Divine Interruption (Encounter with Christ)')}</dgm:t></dgm:pt>
+      <dgm:pt modelId="{4}" type="pres"><dgm:prSet presName="node"/><dgm:spPr/></dgm:pt>
+    </dgm:ptLst></dgm:dataModel>`,
     'ppt/slides/slide2.xml': `<?xml version="1.0"?><p:sld ${NS}><p:cSld><p:spTree>
       <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
         <p:spPr/><p:txBody><a:bodyPr/>${para('Faith that moves mountains')}</p:txBody></p:sp>
@@ -105,8 +128,13 @@ describe('reading a PowerPoint file', () => {
   const read = readPptx(deck())
 
   it('keeps the order the deck shows, not the order of the files', () => {
-    expect(read.slides.map((s) => s.title)).toEqual(['Faith that moves mountains', 'Backup slide', 'Faith · Hebrews 11:1'])
-    expect(read.slides.map((s) => s.hidden)).toEqual([false, true, false])
+    expect(read.slides.map((s) => s.title)).toEqual([
+      'Faith that moves mountains',
+      'Backup slide',
+      'Faith · Hebrews 11:1',
+      'Paul’s Journey to a New Heart and New Desires'
+    ])
+    expect(read.slides.map((s) => s.hidden)).toEqual([false, true, false, false])
     expect([read.width, read.height]).toEqual([12192000, 6858000])
   })
 
@@ -135,6 +163,24 @@ describe('reading a PowerPoint file', () => {
     const run = point?.kind === 'text' ? point.paragraphs[0] : undefined
     expect(run).toMatchObject({ align: 'center', bullet: true })
     expect(run?.runs[0]).toMatchObject({ size: 32, bold: true, color: '#c0392b', font: 'Georgia' })
+  })
+
+  /*
+   * SmartArt's words are in the diagram's own part. They are read for the
+   * slide to be built from when PowerPoint cannot draw it, and they are among
+   * the slide's words the deck is followed by (see readPptx).
+   */
+  it("reads a SmartArt diagram's boxes, and follows the deck by them", () => {
+    const smartArt = read.slides[3]!
+    expect(smartArt.shapes[1]).toEqual({
+      kind: 'diagram',
+      name: 'Diagram 3',
+      box: { x: 1000000, y: 1700000, w: 10000000, h: 4500000 },
+      lines: ['1. Zeal Without True Transformation (Old Heart Orientation)', '2. Divine Interruption (Encounter with Christ)']
+    })
+    expect(smartArt.text).toBe(
+      'Paul’s Journey to a New Heart and New Desires\n1. Zeal Without True Transformation (Old Heart Orientation)\n2. Divine Interruption (Encounter with Christ)'
+    )
   })
 
   it('finds the background on the slide, or through the master to the theme', () => {

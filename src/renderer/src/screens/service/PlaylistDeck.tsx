@@ -386,10 +386,10 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   // What a card and a list row measure, read from those drawn; guessed from the size until then.
   const [measuredUnits, setUnits] = useState<(DeckUnits & { thumbWidth: number }) | null>(null)
   const perRow = box ? cardsPerRow(box.width, thumbWidth) : 1
-  // As many as fit at the size asked for, filling the row (deckSections fittedCardWidth).
+  // At the size asked for, no wider than the deck (deckSections fittedCardWidth).
   // Before the deck is measured, the width the last one was: the open item is drawn once, not again at the row's width.
   const across = box?.width ?? lastDeckWidth()
-  const cardWidth = view === 'grid' && across > 0 ? fittedCardWidth(across, thumbWidth) : thumbWidth
+  const cardWidth = view === 'grid' ? fittedCardWidth(across, thumbWidth) : thumbWidth
   const guessed = useMemo(() => guessUnits(cardWidth), [cardWidth])
   const units = measuredUnits && measuredUnits.thumbWidth === cardWidth ? measuredUnits : guessed
   const layout = `${view}:${cardWidth}:${perRow}`

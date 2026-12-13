@@ -118,7 +118,7 @@ export const TRANSCRIPTION: DocGroup = {
       sections: [
         {
           h: 'Start and stop',
-          p: 'The Live transcription panel is at the bottom left of the Presentation and Bible screens; drag the line above it to resize it. Press Start (Shift+T) to listen, and Stop to end. The clock beside it shows how long it has been listening. Transcription carries on while you work on other screens.',
+          p: 'The Live transcription panel is at the bottom left of the Bible screen; drag the line above it to resize it. Press Start (Shift+T) to listen, and Stop to end. The clock beside it shows how long it has been listening. Transcription carries on while you work on other screens.',
           note: 'While Auto runs the service, the button is disabled and transcription stays on.'
         },
         {

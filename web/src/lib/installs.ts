@@ -8,6 +8,7 @@
  * notice lists (lib/legal.ts), so anything else in the body is ignored.
  */
 import type { DevicePlatform } from '@prisma/client'
+import { countryOfAddress } from './geo'
 
 export interface CheckIn {
   installId: string
@@ -56,12 +57,18 @@ export function readCheckIn(body: unknown): CheckIn | { error: string } {
 }
 
 /**
- * The two-letter country the request came from, from the edge's header.
+ * The two-letter country the request came from.
  *
- * Cloudflare (in front of the App Platform) sends CF-IPCountry; XX and T1
- * (unknown, Tor) are not countries.
+ * An edge that names the country (CF-IPCountry) is believed; XX and T1
+ * (unknown, Tor) are not countries. The App Platform's Cloudflare edge does
+ * not pass that header on (every check-in to 5 Dec 2026 had none), so the
+ * client's address, which it does pass as do-connecting-ip, is looked up
+ * instead and not kept. X-Forwarded-For is never read: there it holds the
+ * platform's own ingress, which would make every church American.
  */
 export function countryOf(headers: Headers): string | null {
   const raw = (headers.get('cf-ipcountry') ?? headers.get('x-country-code') ?? '').trim().toUpperCase()
-  return /^[A-Z]{2}$/.test(raw) && raw !== 'XX' && raw !== 'T1' ? raw : null
+  if (/^[A-Z]{2}$/.test(raw) && raw !== 'XX' && raw !== 'T1') return raw
+  const address = headers.get('do-connecting-ip') ?? headers.get('cf-connecting-ip') ?? headers.get('true-client-ip')
+  return address ? countryOfAddress(address) : null
 }

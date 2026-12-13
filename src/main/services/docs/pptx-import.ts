@@ -170,8 +170,9 @@ const buildSlide = async (
   for (const shape of source.shapes) {
     if (shape.kind === 'text') {
       layers.push(textLayer(shape, deck, at))
-    } else if (shape.kind === 'table') {
-      const text = shape.rows.map((r) => r.filter(Boolean).join('   ')).join('\n')
+    } else if (shape.kind === 'table' || shape.kind === 'diagram') {
+      // SmartArt is PowerPoint's own to draw; its words in its place are closer than leaving it out.
+      const text = shape.kind === 'table' ? shape.rows.map((r) => r.filter(Boolean).join('   ')).join('\n') : shape.lines.join('\n')
       layers.push({
         ...baseLayer(shape.name, shape.box ?? BODY_BOX(deck), at),
         kind: 'text',

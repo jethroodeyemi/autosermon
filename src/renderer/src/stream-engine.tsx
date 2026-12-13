@@ -23,6 +23,7 @@ import { ProgramView } from './components/slide/ProgramView'
 import { keepSame, looksChanged } from './components/slide/outputLooks'
 import { useAssetResolver } from './lib/assets'
 import { preloadSlideFonts } from './lib/fonts'
+import { reportErrors } from './lib/reportErrors'
 import { deviceName } from './stream/devices'
 import { FeedKeeper, type FeedSize, type WantedFeed } from './stream/feeds'
 import { StreamRecorder, canRecordH264, type RecordRun } from './stream/recorder'
@@ -360,4 +361,5 @@ const Engine: React.FC = () => {
   )
 }
 
+reportErrors('stream')
 createRoot(document.getElementById('root')!).render(<Engine />)

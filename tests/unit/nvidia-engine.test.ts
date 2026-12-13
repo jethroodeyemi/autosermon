@@ -184,6 +184,23 @@ describe('what the transcript is told', () => {
     expect(lines.idle).toBe(true)
   })
 
+  it('passes on the quiet after the newest word only while the text ends on the sentence still being spoken', () => {
+    const said: Array<[string, number | undefined]> = []
+    const lines = new TwoPassLines((text, _final, _from, quiet) => said.push([text, quiet]))
+    lines.onPartial(0, 'Matthew five four', 10, 0.5)
+    lines.onClosed(0, 'Matthew five four', 10)
+    lines.onPartial(1, 'blessed are', 14, 0.1)
+    lines.onSettled(0, 'Matthew 5:4.')
+    lines.onClosed(1, 'blessed are they', 14)
+    expect(said).toEqual([
+      ['Matthew five four', 0.5],
+      ['Matthew five four blessed are', 0.1],
+      ['Matthew 5:4.', undefined],
+      ['blessed are', 0.1],
+      ['blessed are they', undefined]
+    ])
+  })
+
   it('commits in the order the sentences were said, whichever settles first', () => {
     const { said, lines } = record()
     lines.onClosed(0, 'first sentence', 0)

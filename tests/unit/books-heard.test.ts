@@ -71,7 +71,10 @@ describe('ordinary preaching', () => {
     'today 3 people were baptised',
     'forty 2 days',
     'people 7 of them',
-    'the number 8 bus'
+    'the number 8 bus',
+    // 13 Sep (verse audit, 8 Dec night): "Look at" is a pair one edit from Luke; Isaiah 59:20 was being read.
+    'Look at 15 verse 20',
+    'Look at 15 versus Twenty fifteen of verse twenty'
   ]
   for (const said of innocent) {
     it(`leaves ${JSON.stringify(said)} alone`, () => {

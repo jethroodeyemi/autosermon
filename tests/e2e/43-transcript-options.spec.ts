@@ -25,7 +25,7 @@ test.beforeAll(async () => {
     // model provider, not these switches.
     bible: { paraphrase: { mode: 'offline' } }
   })
-  await goTo(h.page, 'service')
+  await goTo(h.page, 'bible')
 
   // One session for the whole file: every display option needs lines on
   // screen to have anything to act on.
@@ -76,19 +76,21 @@ test('Noise reduction is a setting the capture actually reads', async () => {
 })
 
 test('Transcript hides the transcript and offers the way back', async () => {
+  // In the transcript: the Bible screen shows a verse's words in other places too.
+  const line = h.page.locator('[data-left-transcript]:visible').getByText('In the beginning God created')
   asr.say('In the beginning God created the heaven and the earth.', true)
-  await h.page.waitForSelector('text=In the beginning God created', { timeout: 15_000 })
+  await expect(line.first()).toBeVisible({ timeout: 15_000 })
 
   await pick('Transcript')
   await expect(
     h.page.locator('text=Transcript hidden'),
     'hiding the transcript left the lines on screen'
   ).toBeVisible({ timeout: 4000 })
-  await expect(h.page.locator('text=In the beginning God created')).toHaveCount(0)
+  await expect(line).toHaveCount(0)
 
   // The empty state's own button is the way back, and it works.
   await h.page.click('button:has-text("Show transcript")')
-  await expect(h.page.locator('text=In the beginning God created').first()).toBeVisible({ timeout: 4000 })
+  await expect(line.first()).toBeVisible({ timeout: 4000 })
 })
 
 test('Highlight detected verses marks references in the transcript, and unmarks them', async () => {
@@ -142,7 +144,7 @@ test('the display options survive a restart, because they are meant to stick', a
   const profile = h.userData
   await h.app.close()
   h = await launch({ userData: profile, env: { AUTOSERMON_SKIP_ONBOARDING: '1' } })
-  await goTo(h.page, 'service')
+  await goTo(h.page, 'bible')
 
   expect(await ticked('Highlight AI notes'), 'a display option the operator set did not survive a restart').toBe(true)
   await pick('Highlight AI notes')

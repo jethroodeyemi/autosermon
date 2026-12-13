@@ -16,6 +16,7 @@ import type { Id, ItemKind } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, Input, Modal } from '@/components/ui'
 import { folderTree, indentedName } from '@/lib/folders'
+import { rememberAddTo, rememberedFolder, rememberedPlaylist } from '@/lib/addTo'
 
 export interface Destination {
   folderId: Id
@@ -46,10 +47,6 @@ export interface DestinationDialogProps {
 
 const NEW_ITEM = ' new'
 const NO_PLAYLIST = ' none'
-
-/** Last choice, so a second verse in the same sermon is one Enter away. */
-let lastFolder: Id | null = null
-let lastPlaylist: Id | null = null
 
 const row: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
 const label: React.CSSProperties = { fontSize: 12, color: 'var(--fg-muted)' }
@@ -104,14 +101,15 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
 
     const st = useStore.getState()
     const current = st.items.find((i) => i.id === st.activeItemId)
-    const remembered = lastFolder && st.folders.some((f) => f.id === lastFolder) ? lastFolder : null
+    // The last choice, kept in Settings: a second verse in the same sermon is one Enter away, after a restart too.
+    const remembered = rememberedFolder(kind === 'song')
     const working = pickItem && current?.folderId && st.folders.some((f) => f.id === current.folderId) ? current.folderId : null
     setFolderId(remembered ?? working ?? st.folders[0]?.id ?? '')
-    const playlist = lastPlaylist && st.playlists.some((p) => p.id === lastPlaylist) ? lastPlaylist : null
-    setPlaylistId(playlist ?? st.activePlaylistId ?? NO_PLAYLIST)
+    const playlist = rememberedPlaylist()
+    setPlaylistId(playlist === '' ? NO_PLAYLIST : (playlist ?? st.activePlaylistId ?? NO_PLAYLIST))
     setItemId(pickItem && current ? current.id : NEW_ITEM)
     setNewName(what)
-  }, [open, pickItem, what])
+  }, [open, pickItem, what, kind])
 
   /** Items already in the chosen folder — the only ones this can land in. */
   const inFolder = useMemo(
@@ -131,8 +129,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
 
   const submit = (): void => {
     if (!ready || folderId === '') return
-    lastFolder = folderId
-    lastPlaylist = playlistId === NO_PLAYLIST ? null : playlistId
+    rememberAddTo(kind === 'song', folderId, playlistId === NO_PLAYLIST ? null : playlistId)
     onConfirm({
       folderId,
       playlistId: playlistId === NO_PLAYLIST ? null : playlistId,

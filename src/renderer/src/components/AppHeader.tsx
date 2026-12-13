@@ -1,6 +1,6 @@
 /**
  * The 48px application header: brand, primary nav, command palette trigger,
- * output on/off control, upgrade and the account menu.
+ * the Audience and Stage switches, upgrade and the account menu.
  */
 import React from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -34,6 +34,40 @@ const Themes = React.memo(ThemesButton)
 /** A tip with its shortcut after it, where the shortcut is on. */
 const withKey = (tip: string, key: string | null): string => (key ? `${tip} (${key})` : tip)
 
+/** One kind of screen's switch in the header: filled while that kind is on. */
+const ScreensSwitch: React.FC<{ tour: string; label: string; on: boolean; title: string; onToggle: () => void }> = ({
+  tour,
+  label,
+  on,
+  title,
+  onToggle
+}) => (
+  <button
+    type="button"
+    className="no-drag"
+    data-tour={tour}
+    data-screens-switch={tour}
+    aria-pressed={on}
+    title={title}
+    onClick={onToggle}
+    style={{
+      height: 32,
+      display: 'flex',
+      alignItems: 'center',
+      padding: '0 12px',
+      border: `1px solid ${on ? 'var(--inverted)' : 'var(--border-strong)'}`,
+      borderRadius: 6,
+      background: on ? 'var(--inverted)' : 'transparent',
+      color: on ? 'var(--inverted-fg)' : 'var(--fg-muted)',
+      fontSize: 13,
+      fontWeight: 500,
+      cursor: 'pointer'
+    }}
+  >
+    {label}
+  </button>
+)
+
 /*
  * What the header draws from, and no more. It took the whole program, the
  * settings and the account, so every slide click, every settings write and
@@ -46,10 +80,12 @@ export const AppHeader: React.FC = () => {
   const setOverlay = useStore((s) => s.setOverlay)
   const setSettingsPage = useStore((s) => s.setSettingsPage)
   const live = useStore((s) => s.program.live)
+  const stageLive = useStore((s) => s.program.stageLive)
   const blackout = useStore((s) => s.program.blackout)
   // Screens cut by a blackout of their own, by name; the program's own blackout cuts every lit one.
   const cutScreens = useStore(useShallow((s) => s.program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)))
   const setAudience = useStore((s) => s.setAudience)
+  const setStage = useStore((s) => s.setStage)
   // Kept as the same object while no feature is switched (shareSettings).
   const features = useStore((s) => s.settings?.features)
   const theme = useStore((s) => s.settings?.ui.theme)
@@ -259,33 +295,28 @@ export const AppHeader: React.FC = () => {
         </button>
       )}
 
-      <button
-        type="button"
-        className="no-drag"
-        data-tour="audience"
-        aria-pressed={live}
-        title={live ? 'Turn the screens off' : 'Turn the screens on'}
-        // One button, one job: everything on, or everything off. Choosing an
-        // individual screen belongs with the screens, in Settings › Outputs.
-        // Filled when on, like a switch that is on. No red dot: that is the
-        // Auto button's, where it means the app is running the service.
-        onClick={() => void setAudience(!live)}
-        style={{
-          height: 32,
-          display: 'flex',
-          alignItems: 'center',
-          padding: '0 12px',
-          border: `1px solid ${live ? 'var(--inverted)' : 'var(--border-strong)'}`,
-          borderRadius: 6,
-          background: live ? 'var(--inverted)' : 'transparent',
-          color: live ? 'var(--inverted-fg)' : 'var(--fg-muted)',
-          fontSize: 13,
-          fontWeight: 500,
-          cursor: 'pointer'
-        }}
-      >
-        {live ? 'Output on' : 'Output off'}
-      </button>
+      {/*
+        Audience and Stage, as ProPresenter's: each kind of screen on or off,
+        so the platform's stage screen can stay up while the audience screens
+        go off. Choosing an individual screen belongs with the screens, in
+        Settings → Outputs. Filled when on, like a switch that is on. No red
+        dot: that is the Auto button's, where it means the app is running the
+        service.
+      */}
+      <ScreensSwitch
+        tour="audience"
+        label="Audience"
+        on={live}
+        title={live ? 'Turn the audience screens off' : 'Turn the audience screens on'}
+        onToggle={() => void setAudience(!live)}
+      />
+      <ScreensSwitch
+        tour="stage"
+        label="Stage"
+        on={stageLive}
+        title={stageLive ? 'Turn the stage screens off' : 'Turn the stage screens on'}
+        onToggle={() => void setStage(!stageLive)}
+      />
 
       {planId === 'free' && (
         <Button

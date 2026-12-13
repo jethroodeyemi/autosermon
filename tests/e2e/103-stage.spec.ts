@@ -101,6 +101,7 @@ test.beforeAll(async () => {
   AUDIENCE = await invoke<Output>(h.page, 'program:addOutput', `${P} Audience`, null, { windowed: true })
   await invoke(h.page, 'library:saveItem', song)
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await awaitWindow(STAGE.id)
   await awaitWindow(AUDIENCE.id)
 })
@@ -110,6 +111,7 @@ test.afterAll(async () => {
     await invoke(h.page, 'program:clear').catch(() => undefined)
     await invoke(h.page, 'program:stageMessage', null).catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     for (const o of await invoke<Output[]>(h.page, 'program:outputs').catch(() => [] as Output[])) {
       if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }
@@ -388,6 +390,7 @@ test('Cancel throws the editor’s changes away', async () => {
 
 test('a stage screen and its layout come back after a restart', async () => {
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await h.page.waitForTimeout(600)
   await h.app.close()
   h = await launch({ userData })
@@ -451,6 +454,7 @@ test('a stage layout of Output objects is a multiview of the screens it names, o
 
   // Live, with a slide up.
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'program:show', { type: 'slide', itemId: song.id, slideIndex: 0, slide: song.slides[0] })
   const multi = await awaitWindow(MULTI.id)
   await awaitWindow(STAGE.id)

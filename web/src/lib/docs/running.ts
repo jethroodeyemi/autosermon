@@ -328,7 +328,7 @@ export const RUNNING: DocGroup = {
             'File: New Playlist (Ctrl+Shift+N), New Item (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (⌥⌘B on a Mac), Restore from Backup…, Settings… (Ctrl+,), Exit.',
             'Edit: Undo, Redo, Cut, Copy, Paste, Delete, Select All, Find Slide… (Ctrl+K).',
             'View: Actual Size, Zoom In, Zoom Out, Toggle Full Screen.',
-            'Output: Output On (Ctrl+Enter), Output Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display (Pick Automatically or a monitor), Looks (each saved look, then Edit Looks…), Scripture Theme….',
+            'Output: Audience On (Ctrl+Enter), Audience Off, Stage On, Stage Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display (Pick Automatically or a monitor), Looks (each saved look, then Edit Looks…), Scripture Theme….',
             'Help: Keyboard Shortcuts (Ctrl+/), Documentation, Report an Issue, Check for Updates…, Open Log Folder, About AutoSermon.'
           ],
           note: 'On a Mac, use ⌘ for Ctrl and ⌥ for Alt. About AutoSermon, Check for Updates… and Settings… are in the AutoSermon menu there, and there is a Window menu.'

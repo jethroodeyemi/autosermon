@@ -1832,7 +1832,7 @@ function paint(){
     c.box.setAttribute('data-up',e?'true':'false');
     if(!c.busy){c.show.textContent=e?'Update':'Show';c.hide.disabled=!e}
     if(!e){c.stt.textContent='';continue}
-    if(!onWall){c.stt.textContent=prog&&prog.blackout?'Blacked out':'Output off';continue}
+    if(!onWall){c.stt.textContent=prog&&prog.blackout?'Blacked out':'Audience off';continue}
     var left=typeof e.until==='number'?Math.max(0,Math.ceil((e.until-(Date.now()+skew))/1000)):null;
     c.stt.textContent='On screen'+(left===null?'':' · '+left+'s');
   }

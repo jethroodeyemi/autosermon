@@ -54,6 +54,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.aiNotes.enabled': g('bible', 'Write AI notes (points, quotes, applications) from the sermon.'),
   'bible.aiNotes.guidance': g('bible', 'Guidance for how AI notes are written.'),
   'bible.general.followNamedVersion': g('bible', 'Switch to a version the preacher names, if installed.'),
+  'bible.general.followReading': g('bible', 'Show a passage one verse at a time and follow the reader through it (with Auto live on).'),
   'bible.general.followNewDetections': g('bible', 'Jump the Detected panel to each new verse.'),
   'bible.general.addDetectedToHistory': g('bible', 'Add detected verses to the search history.'),
   'bible.general.addDetectedToChatOnGoLive': g('bible', 'Add a detected verse to the search history when it is sent live.'),
@@ -171,6 +172,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
 
   /* Account, version, look */
   'account.checkIn': g('account', 'The daily anonymous check-in.'),
+  'account.errorReports': g('account', 'Error reports: the app’s errors, scrubbed of names and paths, sent to the developers. Off unless the operator turns them on.'),
   'ui.theme': g('account', 'The app’s colours: dark or light.', { values: ['dark', 'light'] }),
   'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels (the cards widen to fill each row).', { min: 120, max: 1200 }),
   'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] }),

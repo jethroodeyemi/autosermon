@@ -157,7 +157,7 @@ test('Enter and Space choose the highlighted entry', async () => {
   await expect.poll(blackout).toBe(false)
 
   await press('Alt+o')
-  for (let i = 0; i < 3; i += 1) await press('ArrowDown')
+  for (let i = 0; i < 5; i += 1) await press('ArrowDown')
   await expect(highlighted('Output')).toContainText('Blackout')
   await press('Enter')
   await expect(dropdown('Output')).toBeHidden()
@@ -165,7 +165,7 @@ test('Enter and Space choose the highlighted entry', async () => {
 
   await press('Alt+o')
   await expect(dropdown('Output').getByRole('menuitemcheckbox', { name: /Blackout/ })).toHaveAttribute('aria-checked', 'true')
-  for (let i = 0; i < 3; i += 1) await press('ArrowDown')
+  for (let i = 0; i < 5; i += 1) await press('ArrowDown')
   await expect(highlighted('Output')).toContainText('Blackout')
   await press(' ')
   await expect(dropdown('Output')).toBeHidden()
@@ -174,7 +174,7 @@ test('Enter and Space choose the highlighted entry', async () => {
 
 test('Right opens a submenu and Left closes it; Escape closes the submenu, then the menu', async () => {
   await press('Alt+o')
-  for (let i = 0; i < 4; i += 1) await press('ArrowDown')
+  for (let i = 0; i < 6; i += 1) await press('ArrowDown')
   await expect(highlighted('Output')).toContainText('Choose Display')
   await press('ArrowRight')
   await expect(dropdown('Choose Display')).toBeVisible()
@@ -270,7 +270,7 @@ test.describe('while an editor is open', () => {
     await press('Alt+o')
     await expect(dropdown('Output')).toBeVisible()
     await press('ArrowDown')
-    await expect(highlighted('Output')).toContainText('Output Off')
+    await expect(highlighted('Output')).toContainText('Audience Off')
     await press('Escape')
     await expect(dropdown('Output')).toBeHidden()
     await expect(editor, 'Escape closed the theme editor behind the menu').toBeVisible()

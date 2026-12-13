@@ -22,6 +22,7 @@ import { overlapScore } from '../detect'
 import { read, type Intent, type Reading, type World } from './grammar'
 import { log } from '../../../log'
 import type { ServiceContext } from '../../../context'
+import type { ReadingFollower } from '../reading'
 import type {
   HeardRequest,
   Id,
@@ -113,7 +114,7 @@ const changesScreen = (intent: Intent): boolean =>
 const sameContent = (a: ProgramContent | null, b: ProgramContent | null): boolean =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-export const createRequests = (ctx: ServiceContext): Requests => {
+export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower): Requests => {
   /** Phrases already acted on, per paragraph: the fix for a growing window. */
   let ledger = new Map<string, Set<string>>()
   let history: Array<{ content: ProgramContent; at: number }> = []
@@ -189,7 +190,8 @@ export const createRequests = (ctx: ServiceContext): Requests => {
     if (shown === false) return false
     undoRing = [{ id, content: before, at: Date.now(), until: Date.now() + UNDO_MS }, ...undoRing].slice(0, HISTORY)
     if (before) history = [{ content: before, at: Date.now() }, ...history].slice(0, HISTORY)
-    ours = content
+    // What went up, which for a passage is its first verse (program.ts): the screen is ours while that is up.
+    ours = ctx.services.program?.state().content ?? content
     heldContent = null
     holdsUsed = 0
     return true
@@ -231,7 +233,8 @@ export const createRequests = (ctx: ServiceContext): Requests => {
               verse: content.verses[0].verse
             },
             verses: content.verses,
-            translation: content.translation
+            translation: content.translation,
+            ...(content.reading && { reading: content.reading })
           }
         : content.type === 'slide'
           ? {
@@ -555,12 +558,38 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       }
       if (spent(lineId, reading.span)) return false
 
+      /*
+       * A reading being followed (reading.ts): "next verse" and "verse 12" are
+       * the reader's, who is waiting on them, so they are done rather than
+       * offered. "Go to verse 12" may come as fast as it is said; "next verse"
+       * keeps the six seconds, since said twice it is asked once. And one the
+       * follower has already moved for is not stepped again: said as the
+       * reader finished a verse, the next went up with the words, and a step
+       * from there put up the one after.
+       */
+      const followed =
+        !quietened && (reading.intent.do === 'verse-step' || reading.intent.do === 'verse-goto') && follower?.following() === true
+      if (followed && reading.intent.do === 'verse-step' && reading.intent.delta > 0 && follower?.answered()) {
+        say({
+          id: makeId(),
+          at: Date.now(),
+          heard: reading.heard,
+          rule: reading.rule,
+          decision: 'declined',
+          action: 'nothing',
+          target: '',
+          why: 'the next verse is already up'
+        })
+        return false
+      }
       const screenward = changesScreen(reading.intent)
-      if (screenward && reading.rule !== 'correction' && Date.now() - lastActAt < ACT_EVERY_MS) {
+      // Inside a reading being followed, each "next verse" or "verse 9" is its own ask: short verses go by in seconds.
+      const paced = !followed
+      if (screenward && paced && reading.rule !== 'correction' && Date.now() - lastActAt < ACT_EVERY_MS) {
         offer(reading, heardAt)
         return false
       }
-      if (mode() === 'suggest' && screenward) {
+      if (mode() === 'suggest' && screenward && !followed) {
         offer(reading, heardAt)
         return false
       }

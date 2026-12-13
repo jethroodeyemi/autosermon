@@ -155,7 +155,7 @@ export const GETTING_STARTED: DocGroup = {
           h: '3. Put a verse on the screen',
           steps: [
             'Open Bible in the header.',
-            'If the header reads Output off, click it. It changes to Output on and the output screen opens. With a second monitor connected, the output is already on as AutoSermon opens.',
+            'If Audience in the header is not filled in, click it. The output screen opens. With a second monitor connected, the screens are already on as AutoSermon opens.',
             'In the Live transcription panel at the bottom left, press Start (Shift+T).',
             'Say a reference out loud, such as “John 3:16”.',
             'The verse appears in the Detected panel on the left. Click it to send it to the screen. The Program panel shows what the congregation sees.',
@@ -177,7 +177,7 @@ export const GETTING_STARTED: DocGroup = {
           steps: [
             'Click Auto and choose Stop running the service.',
             'Press Stop in the Live transcription panel.',
-            'Click Output on to turn the screens off.'
+            'Click Audience, and Stage if it is on, to turn the screens off.'
           ]
         }
       ]
@@ -286,7 +286,8 @@ export const GETTING_STARTED: DocGroup = {
           list: [
             'Name: the name this computer signs in under, shown in the workspace and on network pages. Type a new one, such as Sound desk, and press Enter.',
             'Device ID: this computer’s ID. Copy puts it on the clipboard.',
-            'Anonymous check-in: once a day, tells us this copy is in use. The privacy notice lists what it sends. On by default.'
+            'Anonymous check-in: once a day, tells us this copy is in use. The privacy notice lists what it sends. On by default.',
+            'Error reports: after an error, sends the error message, where in the app it happened, the version and the operating system, so we can fix it. Off by default.'
           ]
         },
         {

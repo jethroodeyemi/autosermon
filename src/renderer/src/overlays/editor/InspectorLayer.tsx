@@ -33,7 +33,7 @@ export interface InspectorLayerProps {
     patch: { assetId?: string; fit?: MediaFit; crop?: MediaCrop; loop?: boolean; autoplay?: boolean; muted?: boolean },
     coalesce?: string
   ) => void
-  onPickMedia: (kind: 'image' | 'video') => void
+  onPickMedia: (kind: 'image' | 'video' | 'media') => void
   /** A Video input layer's input and fit. */
   onVideoInput?: (patch: { inputId?: string | null; fit?: 'contain' | 'cover' | 'fill' }) => void
   onDuplicate: () => void
@@ -269,17 +269,18 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           {/* What a person browses, and the file this layer already shows even when it is a deck's own picture. */}
           <AssetSelect
             media={media}
-            kind={layer.kind === 'video' ? 'video' : 'image'}
+            kind="media"
             value={layer.assetId}
             title="Media library asset"
-            empty="The media library is empty"
+            empty="No pictures or videos in the media library"
             onPick={pickAsset}
           />
           <div className={s.inline}>
             <button
               type="button"
               className={s.textBtn}
-              onClick={() => onPickMedia(layer.kind === 'video' ? 'video' : 'image')}
+              // Either kind: a Media layer takes a picture or a video.
+              onClick={() => onPickMedia('media')}
             >
               Choose media…
             </button>

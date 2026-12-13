@@ -90,6 +90,15 @@ describe('a full stop between the chapter and "from verse"', () => {
   it('reads the four verses that were asked for', () => {
     expect(detected(said)).toEqual(['Deuteronomy 6:6-9'])
   })
+
+  it('does not join the end of a range to the verse the next sentence names', () => {
+    // "to 18. Verse 17 says": joined from the 8 of 18, it was John 3:16-18:17, fifteen chapters.
+    expect(normaliseForDetection('John 3 verse 16 to 18. Verse 17 says')).toContain('John 3:16-18.')
+    expect(parseReferences(normaliseForDetection('John 3 verse 16 to 18. Verse 17 says'))).toMatchObject([{ chapter: 3, verse: 16, endVerse: 18 }])
+    expect(parseReferences(normaliseForDetection('John 3 verse 16 to 18. Verse 17 says'))[0]).not.toHaveProperty('endChapter')
+    // A chapter and its verse across the full stop still join.
+    expect(normaliseForDetection('Psalm 18. Verse 44')).toContain('18:44')
+  })
 })
 
 describe('a verse named later in the same line as its book and chapter', () => {

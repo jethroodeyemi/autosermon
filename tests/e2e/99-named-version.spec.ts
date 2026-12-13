@@ -111,8 +111,10 @@ test('with Auto live on, the verse on screen follows the version named, in place
     .toBe('WEB')
   const after = (await program()).content
   if (after?.type !== 'scripture') throw new Error('the verse came down')
-  expect(after.ref).toBe('John 3:16-17')
-  expect(after.verses.map((v) => v.text)).toEqual([WEB_316, WEB_317])
+  // The passage is up a verse at a time: the verse up changes version, and the reading stays.
+  expect(after.ref).toBe('John 3:16')
+  expect(after.verses.map((v) => v.text)).toEqual([WEB_316])
+  expect(after.reading).toMatchObject({ chapter: 3, verse: 16, endVerse: 17 })
   // The same verse, changed in place: it keeps the clock it went up with.
   expect((await program()).contentAt).toBe(before.contentAt)
   await setAutoLive(false)

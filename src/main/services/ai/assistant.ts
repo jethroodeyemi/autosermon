@@ -424,6 +424,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
                 : 'a message'
         facts.output = {
           on: program.live,
+          stageOn: program.stageLive,
           blackout: program.blackout,
           showing,
           ...(program.media ? { media: program.media.type } : {}),

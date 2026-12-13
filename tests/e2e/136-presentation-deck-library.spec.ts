@@ -84,7 +84,25 @@ test.describe('"+ Add content"', () => {
     await goTo(h.page, 'service')
     await addContent('Bible verse')
     await expect.poll(() => storeState<string>(h.page, 'screen')).toBe('verses')
+    /*
+     * The menu goes with the click. Presentation is kept, frozen, while
+     * another page shows, and a menu it had open stayed on the screen over
+     * the next page with nothing to close it (user, on a MacBook, 9 Dec 2026).
+     */
+    await expect(h.page.getByRole('menu')).toHaveCount(0)
     await h.page.evaluate(() => window.__STORE__.getState().setScreen('service'))
+    await expect(h.page.getByRole('menu')).toHaveCount(0)
+  })
+
+  test('a menu open as the page changes by a key is put away, not left over the next page', async () => {
+    await goTo(h.page, 'service')
+    await h.page.getByRole('button', { name: /Add content/ }).first().click()
+    await expect(h.page.getByRole('menu')).toHaveCount(1)
+    await h.page.evaluate(() => window.__STORE__.getState().setSettingsPage('transcription'))
+    await expect.poll(() => storeState<string>(h.page, 'screen')).toBe('settings')
+    await expect(h.page.getByRole('menu')).toHaveCount(0)
+    await h.page.evaluate(() => window.__STORE__.getState().setScreen('service'))
+    await expect(h.page.getByRole('menu')).toHaveCount(0)
   })
 
   test('Quick import opens the quick-import dialog', async () => {
@@ -306,12 +324,9 @@ test.describe('deck toolbar', () => {
     const width = (): Promise<number> => card(0).evaluate((el) => Math.round(el.getBoundingClientRect().width))
     const sizing = (): Promise<boolean> =>
       h.page.locator('[data-tour="slides"]').first().evaluate((el) => el.hasAttribute('data-sizing'))
-    // The cards share the row (deckSections fittedCardWidth): as many as fit at the size asked, widened to fill it.
+    // A card is the size asked for, no wider than the deck (deckSections fittedCardWidth).
     const across = await h.page.locator('[data-tour="slides"]').first().evaluate((el) => el.clientWidth - 24)
-    const fitted = (asked: number): number => {
-      const n = Math.max(1, Math.floor((across + 10) / (asked + 10)))
-      return Math.max(80, Math.floor((across - (n - 1) * 10) / n))
-    }
+    const fitted = (asked: number): number => Math.max(80, Math.min(asked, across))
     await slider.evaluate((el: HTMLInputElement, v) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, String(v))
       el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -332,6 +347,58 @@ test.describe('deck toolbar', () => {
     await expect.poll(async () => (await invoke<Settings>(h.page, 'settings:get')).ui.thumbWidth).toBe(to)
     const redrawn = await card(0).evaluate((el) => (el.querySelector('[data-fit-cell] > div > div') as HTMLElement).style.width)
     expect(parseFloat(redrawn)).toBe(fitted(to) - 2)
+  })
+
+  /*
+   * User, 9 Dec 2026: the cards snapped from size to size, and one slide filled
+   * the deck less than half way along the slider, the rest doing nothing; and
+   * the spare room in a row belongs at its right, not between the cards.
+   */
+  test('the size slider sizes the cards smoothly along its whole length, one slide across at its right end', async () => {
+    const it = await saveItem(item('136 Size Range', [textSlide('A'), textSlide('B'), textSlide('C'), textSlide('D')]))
+    await open(it)
+    const slider = deck().getByLabel('Thumbnail size')
+    const from = await storeState<number>(h.page, 'thumbWidth')
+    const scroller = h.page.locator('[data-tour="slides"]').first()
+    const across = await scroller.evaluate((el) => el.clientWidth - 24)
+    const box = async (i: number) => (await card(i).boundingBox())!
+    const slide = async (v: number): Promise<void> => {
+      await slider.evaluate((el: HTMLInputElement, to) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, String(to))
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      }, v)
+    }
+
+    // Its right end is the deck's width.
+    expect(Number(await slider.getAttribute('max'))).toBe(across)
+
+    // Steps a few pixels apart are cards a few pixels apart: no snapping to the number across.
+    const steps = [200, 207, 214, Math.round(across * 0.4), Math.round(across * 0.4) + 9, Math.round(across * 0.7)]
+    for (const v of steps) {
+      await slide(v)
+      await expect.poll(async () => Math.round((await box(0)).width), `${v} asked`).toBe(v)
+    }
+
+    // A row starts at the deck's left, its cards the grid's gap apart, and what is left is at its right.
+    const three = Math.floor((across - 20) / 3) - 40
+    await slide(three)
+    await expect.poll(async () => Math.round((await box(0)).width)).toBe(three)
+    const left = (await scroller.boundingBox())!.x + 12
+    const [a, b, c] = [await box(0), await box(1), await box(2)]
+    expect(Math.abs(a.y - c.y), 'three across').toBeLessThan(1)
+    expect(Math.abs(a.x - left)).toBeLessThan(1.5)
+    expect(Math.round(b.x - (a.x + a.width)), 'the grid’s gap').toBe(10)
+    expect(Math.round(c.x - (b.x + b.width)), 'the grid’s gap').toBe(10)
+    expect(left + across - (c.x + c.width), 'the spare room at the right').toBeGreaterThan(100)
+
+    // The right end: one slide the deck's width, saved as one across for a deck made wider later.
+    await slide(across)
+    await expect.poll(() => storeState<number>(h.page, 'thumbWidth')).toBe(4000)
+    await expect.poll(async () => Math.round((await box(0)).width)).toBe(across)
+    expect((await box(1)).y, 'the second slide under the first').toBeGreaterThan((await box(0)).y + 10)
+
+    await h.page.evaluate((w) => window.__STORE__.getState().setThumbWidth(w), from)
   })
 
   test('▶ Present sends slide 0 live and turns the screens on', async () => {

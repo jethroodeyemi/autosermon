@@ -2,8 +2,8 @@
  * The right-hand column of the Presentation and Bible screens.
  *
  * The program preview above, the Props, Messages and Stage pane below, split
- * by a handle the operator drags; the live transcript is in the left column
- * (TranscriptColumn.tsx). It is the same column on both screens, so it is one
+ * by a handle the operator drags; the live transcript is in the Bible screen's
+ * left column (TranscriptColumn.tsx). It is the same column on both screens, so it is one
  * component, and its sizes are one set: its width and its split are shared,
  * and dragging either on one screen moves it on the other. So are the left
  * column's width and the media dock's height: with sizes of their own, the

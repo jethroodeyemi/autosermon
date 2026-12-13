@@ -195,6 +195,8 @@ const verseMarks = (): Promise<{ sup: number; inline: number; translation: strin
 test('the browser numbers the verses, names the translation and paints a fill as the screen’s scripture theme says', async () => {
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:clear')
+  // Two verses on the screen at once: a passage goes up whole only with one verse at a time off.
+  await invoke(h.page, 'settings:patch', { bible: { general: { followReading: false } } })
   await invoke(h.page, 'program:show', twoVerses)
   // The shipped theme has no fill, so the media layer shows through.
   await expect.poll(verseMarks, { timeout: 10_000 }).toEqual({ sup: 2, inline: 0, translation: 'KJV', fill: 0 })
@@ -220,6 +222,7 @@ test('the browser numbers the verses, names the translation and paints a fill as
 
   await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
   await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'settings:patch', { bible: { general: { followReading: true } } })
   for (const id of ['132-verses-inline', '132-verses-hidden', '132-verses-off', '132-no-name', '132-fill', '132-no-fill']) {
     await invoke(h.page, 'library:deleteLayout', id).catch(() => undefined)
   }

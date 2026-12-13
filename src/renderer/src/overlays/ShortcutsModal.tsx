@@ -110,7 +110,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
         label: 'Undo, redo',
         fixed: [chips('Mod+Z'), chips(keyPlatform === 'win32' ? 'Mod+Y' : 'Mod+Shift+Z')]
       },
-      { label: 'Output on', fixed: [chips('Mod+Enter')] },
+      { label: 'Audience on', fixed: [chips('Mod+Enter')] },
       { label: 'Clear output', fixed: [chips('Mod+Shift+X')] },
       { label: 'Blackout', fixed: [chips('Mod+Shift+B')] },
       { label: 'Zoom in, out, actual size', fixed: [chips('Mod+='), chips('Mod+-'), chips('Mod+0')] },

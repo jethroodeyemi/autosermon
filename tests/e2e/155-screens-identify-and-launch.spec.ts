@@ -87,12 +87,12 @@ test('the output comes on as the app opens with a placeholder switched on, and n
   h = await launch({ userData, env })
   try {
     await expect.poll(async () => (await program()).live, { timeout: 15_000 }).toBe(true)
-    // Settings → Outputs → Output on at launch, off.
+    // Settings → Outputs → Screens on at launch, off.
     await h.page.evaluate(() => {
       ;(window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__.getState().setSettingsPage('display')
     })
-    const toggle = h.page.locator('[title^="Output on at launch — currently"]')
-    await expect(toggle).toHaveAttribute('title', 'Output on at launch — currently on')
+    const toggle = h.page.locator('[title^="Screens on at launch — currently"]')
+    await expect(toggle).toHaveAttribute('title', 'Screens on at launch — currently on')
     await toggle.click()
     await expect.poll(async () => (await invoke<Settings>(h.page, 'settings:get')).display.outputOnLaunch).toBe(false)
 
@@ -116,7 +116,7 @@ test('the output comes on as the app opens with a placeholder switched on, and n
   h = await launch({ userData, env })
   try {
     await h.page.waitForTimeout(2500)
-    expect((await program()).live, 'the output came on with Output on at launch off').toBe(false)
+    expect((await program()).live, 'the output came on with Screens on at launch off').toBe(false)
   } finally {
     await h.close()
   }

@@ -629,6 +629,14 @@ export interface VerseRef {
    */
   pastTheEnd?: boolean
   /**
+   * The range given ended before it began, "verse 23 to 21", and `verse` is
+   * its first number alone. One of the two was misheard and nothing says
+   * which: on 28 Jun the woman with the issue of blood, Matthew 9:20-21, came
+   * back as "verse 23 to 21", and 9:23 went up over the 9:20 the unsettled
+   * words had right. The detector puts up nothing from it.
+   */
+  backwards?: boolean
+  /**
    * The book was read from a short form or the start of its name ("ez 3",
    * "Songs 2"), by parseTypedReference only. The chapter browser writes the
    * book out then, and keeps a name it knows as it was typed ("Psalm 23").
@@ -675,6 +683,13 @@ export interface Detection {
   /** False when it was raised from words the recogniser had not yet settled. */
   settled?: boolean
   /**
+   * Settled, and named in the words that just settled: said now, not the
+   * settling of a reference the unsettled words raised already, nor the
+   * window's earlier paragraphs read again. Auto live lets it go back up over
+   * the verses shown since, as it does an unsettled naming (see autoLiveIsNew).
+   */
+  saidNow?: boolean
+  /**
    * The operator starred this verse from a search; the transcript never
    * raised it.
    *
@@ -693,6 +708,19 @@ export interface Detection {
    * of the chapter going up first was the wrong verse on the screens (8 Oct).
    */
   chapterOpening?: boolean
+  /**
+   * A paraphrase or quotation of a verse in no chapter named aloud in the last
+   * two minutes: scripture said in passing, in a prayer, a testimony or the
+   * notices, which nobody asked to see.
+   *
+   * Shown in the panel for the operator to send, and never sent by Auto live.
+   * Over 19 services checked by hand (8 Dec night), 60 of the 71 paraphrases
+   * Auto live put up were of this kind ("he that winneth souls is wise" in the
+   * notices, "let the words of my mouth" in a prayer) and the operators' own
+   * screens showed none of them; the 11 that were being read were all in a
+   * chapter named shortly before.
+   */
+  outsidePassage?: boolean
 }
 
 export interface AiNote {
@@ -980,6 +1008,13 @@ const KINDS: Array<[RegExp, SegmentKind]> = [
   // "Ministration" on its own is a choir or a soloist; ministering the word is
   // preaching, and has to be tested before the singing rule claims the word.
   [/\bministration of the word\b|\bword ministration\b/i, 'word'],
+  /*
+   * A fundraiser, a sale or a report is somebody talking, whatever it is for:
+   * "Festival of Praise Clothing Fundraiser" (1 Nov 2026) is a presenter
+   * selling the festival's merchandise, and read as singing it pulled the
+   * order of service into it on the first song of the family specials.
+   */
+  [/\bfundrais\w*\b|\bsales?\b|\bmerch\w*\b|\bclothing\b|\breports?\b|\bupdates?\b/i, 'other'],
   /* Singing, however the sheet names it. */
   [
     /\bpraise\s*(?:&|and)?\s*worship\b|\bworship\b|\bpraise\b|\bsongs?\b|\bhymns?\b|\bchoir\b|\bministration\b|\bcongregational\b|\bsinging\b|\bchoruses?\b/i,
@@ -1503,8 +1538,10 @@ export interface ProgramState {
    * Cleared when the slide changes; absent, each video keeps its own.
    */
   slideSound?: { muted: boolean; volume: number } | null
-  /** Audience output enabled (the header's "Output on" button). */
+  /** The audience screens on (the header's Audience button). */
   live: boolean
+  /** The stage screens on (the header's Stage button), apart from the audience screens, as in ProPresenter. */
+  stageLive: boolean
   /**
    * Every configured surface.
    *
@@ -1705,6 +1742,18 @@ export type ProgramContent =
        * whatever the layout's "Show translation name" says.
        */
       licensed?: boolean
+      /**
+       * The passage being read, when it is shown a verse at a time (Bible →
+       * Follow the reading): "Romans 8:28-39" while 8:29 is up. The verses
+       * are where the reader is in it.
+       */
+      reading?: VerseRef
+      /**
+       * The verse up is where the reading follower took the screens, the
+       * reader heard reading it (transcription/reading.ts), not a verse put up
+       * for a reference named. See `takesReadingBack`.
+       */
+      followed?: boolean
     }
   | { type: 'note'; note: AiNote }
   | { type: 'message'; text: string }
@@ -2375,6 +2424,12 @@ export interface Settings {
      * turned off in Settings › Account.
      */
     checkIn: boolean
+    /**
+     * Error reports (services/error-report.ts): the errors the app logged, cut
+     * down to their messages and code locations, sent within the hour. Off
+     * unless turned on in Settings › Account.
+     */
+    errorReports: boolean
   }
   transcription: {
     mode: TranscriptionMode
@@ -2442,6 +2497,17 @@ export interface Settings {
        * on screen follows it.
        */
       followNamedVersion: boolean
+      /**
+       * A passage goes up a verse at a time and moves on as it is read.
+       *
+       * "Romans 8 from verse 28 to 39" put twelve verses in one box, in type
+       * too small to read from the back (8 Dec 2026). On, the first verse goes
+       * up and the app follows the reader — the next verse as they reach it,
+       * "next verse", "go on to verse 31", a verse they skip to, a verse or
+       * two read past the end — while Auto live is on (bible/read-along.ts).
+       * Off, a passage goes up whole, as an operator's own choice always does.
+       */
+      followReading: boolean
       followNewDetections: boolean
       addDetectedToHistory: boolean
       addDetectedToChatOnGoLive: boolean
@@ -2664,6 +2730,19 @@ export interface Settings {
       entry: number | null
       /** The desk's page: 'verses', 'service' or 'timer'. */
       screen: string
+    }
+    /**
+     * Where Add content filed things last, offered again the next time and
+     * after a restart: the folder (a song's apart from the rest) and the
+     * playlist. '' is "No playlist" chosen; null, never chosen. The playlist
+     * is offered only while the same playlist is open as when it was chosen:
+     * opening next week's playlist offers that one instead.
+     */
+    addTo: {
+      folderId: Id | null
+      songFolderId: Id | null
+      playlistId: Id | '' | null
+      openPlaylistId: Id | null
     }
   }
 }

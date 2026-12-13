@@ -111,6 +111,7 @@ test.afterAll(async () => {
     await invoke(h.page, 'program:clear').catch(() => undefined)
     await invoke(h.page, 'program:clearMedia').catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     for (const o of await invoke<Output[]>(h.page, 'program:outputs').catch(() => [] as Output[])) {
       if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }
@@ -276,6 +277,7 @@ test('a stage screen’s picture in the Stage tab draws a video from its poster'
   }
   await invoke(h.page, 'library:saveItem', song)
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'program:show', { type: 'slide', itemId: song.id, slideIndex: 0, slide: song.slides[0] })
   await h.page.evaluate(() => {
     ;(window as unknown as { __STORE__: { getState: () => { setRailTab: (t: string) => void } } }).__STORE__.getState().setRailTab('stage')

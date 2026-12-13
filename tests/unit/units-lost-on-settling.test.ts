@@ -102,7 +102,8 @@ describe('a settled reference with the units of a number lost', () => {
       wait(3_000)
       d.onFinalLine('The word is like a seed, according to James chapter 1, verse 21.')
     })
-    expect(found).toEqual(['James 1:20', 'James 1:21'])
+    // The unsettled "twenty" waits for its units now (see UNFINISHED_MS), so 1:20 never goes up on the way.
+    expect(found).toEqual(['James 1:21'])
     const settledOnly = raised((d, wait) => {
       d.onProvisionalLine('In Luke chapter ten verse thirty')
       wait(2_000)

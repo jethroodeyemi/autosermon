@@ -393,6 +393,8 @@ export interface ApiSchema {
   /** Downloads a found update without installing it, so the operator picks the restart. */
   'app:downloadUpdate': () => Promise<void>
   'app:installUpdate': () => Promise<void>
+  /** An error a window caught, for the error report (services/error-report.ts); kept only as its scrubbed message and code locations. */
+  'app:reportError': (report: { where: 'operator' | 'output' | 'stream'; message: string; stack?: string }) => Promise<void>
 
   /* ----- account ----- */
   'account:state': () => Promise<import('./entitlements').AccountState>
@@ -792,7 +794,10 @@ export interface ApiSchema {
   /** Shows the message, or hides it if it is up; resolves to whether it is up now. */
   'program:toggleMessage': (id: Id, values?: Record<string, string>) => Promise<boolean>
   'program:clearMessages': () => Promise<void>
+  /** The audience screens on or off: the header's Audience button. */
   'program:setLive': (live: boolean) => Promise<void>
+  /** The stage screens on or off: the header's Stage button. */
+  'program:setStageLive': (on: boolean) => Promise<void>
   'program:blackout': (on: boolean) => Promise<void>
   /** The stage message on every stage screen; null takes it down. */
   'program:stageMessage': (text: string | null) => Promise<void>
@@ -1026,7 +1031,7 @@ export const IPC_EVENT = 'autosermon:event'
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
   'app:info', 'app:quit', 'app:setUnsaved', 'editor:keepDraft', 'editor:dropDraft', 'editor:drafts', 'app:resume', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
-  'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
+  'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate', 'app:reportError',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',
   'account:formAvailable', 'account:formSignIn', 'account:formSendCode', 'account:formSubmitCode',
@@ -1062,7 +1067,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
-  'program:show', 'program:clear', 'program:showVideoInput', 'program:clearVideoInput', 'program:playAudio', 'program:audioTransport', 'program:clearAudio', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:mediaTransport', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:show', 'program:clear', 'program:showVideoInput', 'program:clearVideoInput', 'program:playAudio', 'program:audioTransport', 'program:clearAudio', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:mediaTransport', 'program:clearSlide', 'program:setLive', 'program:setStageLive', 'program:blackout', 'program:setDisplay',
   'program:stageMessage', 'program:stageLayout',
   'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',

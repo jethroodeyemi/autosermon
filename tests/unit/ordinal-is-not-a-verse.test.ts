@@ -16,7 +16,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BibleDocument, Detection, Verse, VerseRef } from '../../src/shared/types'
 import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
 import { createDetector } from '../../src/main/services/transcription/detect'
@@ -158,7 +158,18 @@ describe('the forms around it', () => {
   })
 
   it('still reads an ordinal in front of a book', () => {
-    expect(raised((d) => d.onProvisionalLine('first John four eight'))).toEqual(['1 John 4:8'])
+    // An unsettled "eight" may be the front of "eighteen", so it waits a moment first (detect.ts GROWING_UNITS).
+    vi.useFakeTimers()
+    try {
+      expect(
+        raised((d) => {
+          d.onProvisionalLine('first John four eight')
+          vi.advanceTimersByTime(700)
+        })
+      ).toEqual(['1 John 4:8'])
+    } finally {
+      vi.useRealTimers()
+    }
     expect(raised((d) => d.onFinalLine('from 3 to 5 second Corinthians 10'))).toEqual(['2 Corinthians 10:3-5'])
     expect(raised((d) => d.onFinalLine('verses 20 to 26 first Corinthians 15'))).toEqual(['1 Corinthians 15:20-26'])
   })

@@ -63,13 +63,18 @@ const SEEDS: Seed[] = [
   { n: 'Habakkuk', a: 'Hab', t: 'OT', x: ['hb', 'habak'], v: [17,20,19] },
   { n: 'Zephaniah', a: 'Zeph', t: 'OT', x: ['zep', 'zph'], v: [18,15,20] },
   { n: 'Haggai', a: 'Hag', t: 'OT', x: ['hg', 'agg'], v: [15,23] },
-  { n: 'Zechariah', a: 'Zech', t: 'OT', x: ['zec', 'zc'], v: [21,13,10,14,11,15,14,23,17,12,17,14,9,21] },
+  /*
+   * "Zachariah", the spelling of the name the recogniser knows: on 8 Dec
+   * "Zachariah. 4 verse 7" in a list of texts reached no book (verse audit).
+   * A name only becomes a reference with a chapter after it.
+   */
+  { n: 'Zechariah', a: 'Zech', t: 'OT', x: ['zec', 'zc', 'zachariah'], v: [21,13,10,14,11,15,14,23,17,12,17,14,9,21] },
   { n: 'Malachi', a: 'Mal', t: 'OT', x: ['ml', 'mla'], v: [14,17,18,6] },
   { n: 'Matthew', a: 'Matt', t: 'NT', x: ['mat', 'mt', 'matth'], v: [25,23,17,25,48,34,29,34,38,42,30,50,58,36,39,28,27,35,30,34,46,46,39,51,46,75,66,20] },
   { n: 'Mark', a: 'Mark', t: 'NT', x: ['mrk', 'mk', 'mar', 'mr'], v: [45,28,35,41,43,56,37,38,50,52,33,44,37,72,47,20] },
   { n: 'Luke', a: 'Luke', t: 'NT', x: ['luk', 'lk', 'lu'], v: [80,52,38,44,39,49,50,56,62,42,54,59,35,35,32,31,37,43,48,47,38,71,56,53] },
   { n: 'John', a: 'John', t: 'NT', x: ['jhn', 'jn', 'joh'], v: [51,25,36,54,47,71,53,59,41,42,57,50,38,31,27,33,26,40,42,31,25] },
-  { n: 'Acts', a: 'Acts', t: 'NT', x: ['act', 'ac', 'acts of the apostles'], v: [26,47,26,37,42,15,60,40,43,48,30,25,52,28,41,40,34,28,41,38,40,30,35,27,27,32,44,31] },
+  { n: 'Acts', a: 'Acts', t: 'NT', x: ['act', 'ac', 'acts of the apostles', 'apostles'], v: [26,47,26,37,42,15,60,40,43,48,30,25,52,28,41,40,34,28,41,38,40,30,35,27,27,32,44,31] },
   { n: 'Romans', a: 'Rom', t: 'NT', x: ['ro', 'rm', 'roms'], v: [32,29,31,25,21,23,25,39,33,21,36,21,14,23,33,27] },
   { n: '1 Corinthians', a: '1 Cor', t: 'NT', x: ['corinthians', 'corin', 'cor', 'co'], v: [31,16,23,21,13,20,40,13,27,33,34,31,13,40,58,24] },
   { n: '2 Corinthians', a: '2 Cor', t: 'NT', x: ['corinthians', 'corin', 'cor', 'co'], v: [24,17,18,18,21,18,16,24,15,18,33,21,14] },
@@ -126,7 +131,13 @@ export const AMBIGUOUS_ALIASES: ReadonlySet<string> = new Set([
    * in this list is a book abbreviation that is also an ordinary word, and
    * ordinary words arrive in the middle of sentences all morning.
    */
-  'act', 'tit', 'pet'
+  'act', 'tit', 'pet',
+  /*
+   * "Act of the apostle. Apostles chapter 1, verse 8." (6 Dec): the recogniser
+   * split the name, and the half that came with the numbers is "Apostles".
+   * Only with a verse or the word "chapter", so "the apostles 12" is nothing.
+   */
+  'apostles'
 ])
 
 /** Lowercase, drop punctuation, collapse whitespace away entirely. */

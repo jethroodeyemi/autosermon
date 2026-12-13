@@ -275,18 +275,24 @@ export async function withinAllowance(
 /* ------------------------------------------------------ device activation */
 
 /** Maps whatever the app reports onto the schema's enum. */
-const devicePlatform = (raw: string): 'MACOS' | 'WINDOWS' | 'LINUX' => {
-  const v = raw.trim().toUpperCase()
+/** A platform as an app sent it, or null when it sent none the site knows. */
+const devicePlatform = (raw: string | null | undefined): 'MACOS' | 'WINDOWS' | 'LINUX' | null => {
+  const v = (raw ?? '').trim().toUpperCase()
   if (v === 'MACOS' || v === 'MAC' || v === 'DARWIN') return 'MACOS'
   if (v === 'LINUX') return 'LINUX'
-  return 'WINDOWS'
+  if (v === 'WINDOWS' || v === 'WIN32') return 'WINDOWS'
+  return null
 }
+
+/** What a version string must look like to be kept. */
+const APP_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}(?:[-+][0-9A-Za-z.-]{1,40})?$/
 
 export interface ActivateInput {
   organizationId: string
   userId: string
   installId: string
   deviceName: string
+  /** As the app sent it; empty when it sent none (the browser sign-in before 1.0.11). */
   platform: string
   appVersion: string
 }
@@ -337,11 +343,27 @@ export async function activateDevice(
     }
   }
 
+  /*
+   * The platform and version, from the app or else from the copy's check-in.
+   *
+   * The browser sign-in sent neither before 1.0.11, so every computer signed
+   * in that way was listed as Windows with no version: a MacBook among them.
+   * The check-in has carried both since 1.0.2, under the same install id.
+   */
+  let platform = devicePlatform(input.platform)
+  let appVersion = APP_VERSION.test(input.appVersion.trim()) ? input.appVersion.trim() : ''
+  if (!platform || !appVersion) {
+    const seen = await prisma.install.findUnique({ where: { id: installId }, select: { platform: true, appVersion: true } }).catch(() => null)
+    platform = platform ?? seen?.platform ?? null
+    appVersion = appVersion || seen?.appVersion || ''
+  }
+
   const device = await prisma.device.upsert({
     where: { organizationId_installId: { organizationId, installId } },
     update: {
       name: input.deviceName,
-      appVersion: input.appVersion,
+      ...(platform ? { platform } : {}),
+      ...(appVersion ? { appVersion } : {}),
       lastSeenAt: new Date(),
       revokedAt: null
     },
@@ -350,8 +372,8 @@ export async function activateDevice(
       userId,
       installId,
       name: input.deviceName,
-      platform: devicePlatform(input.platform),
-      appVersion: input.appVersion
+      platform: platform ?? 'WINDOWS',
+      appVersion
     }
   })
 

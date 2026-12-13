@@ -10,7 +10,7 @@
  * lives in the renderer; see `applyThemeToSlide` in lib/theme.
  */
 import type { Id, Layer, ServiceItem, Slide, Theme } from './types'
-import { textSlide } from './defaults'
+import { DEFAULT_TEXT_RECT, textSlide } from './defaults'
 import { MAIN_SLOT_ID, matchSlots, themedLayers } from './text-slots'
 
 /**
@@ -36,6 +36,20 @@ export const primaryTextId = (slide: Slide): string | null =>
   slide.layers.find((l) => l.kind === 'text')?.id ?? null
 
 /**
+ * A theme as it is applied to slides: its words where it puts them, or, for
+ * a theme that names no place (Clean), where a new slide has them.
+ *
+ * Applying a theme to an item left the words wherever the slide had them when
+ * the theme named no place, so Lower third and then Clean left a centred
+ * slide's words in the bar's place at the bottom (user, 9 Dec 2026: "the
+ * positioning should come from the theme"). A screen's theme, put on each
+ * slide as it is drawn (lib/theme applyThemeToSlide), still leaves them be:
+ * there it restyles every slide shown, whatever its layout.
+ */
+export const placingTheme = (theme: Theme): Theme =>
+  theme.textRect ? theme : { ...theme, textRect: { ...DEFAULT_TEXT_RECT } }
+
+/**
  * An item's slide as a theme makes it.
  *
  * Everything the theme card promises: the background, each text box styled
@@ -43,7 +57,8 @@ export const primaryTextId = (slide: Slide): string | null =>
  * theme's own layers on top. The layers used to be left off, so a logo shown
  * as "added to every slide" was added to none.
  */
-export function themeItemSlide(slide: Slide, theme: Theme): Slide {
+export function themeItemSlide(slide: Slide, applied: Theme): Slide {
+  const theme = placingTheme(applied)
   const own = slide.layers.filter((l) => !isThemeLayer(l))
   return {
     ...slide,
@@ -136,7 +151,7 @@ const wears = (slide: Slide, theme: Theme): boolean => {
   const main = own.find((l) => match.get(l.id)?.place === true && match.get(l.id)?.slot.id === MAIN_SLOT_ID)
   if (!main || main.kind !== 'text') return false
   if (!same(main.style, theme.textStyle)) return false
-  return !theme.textRect || same(main.rect, theme.textRect)
+  return same(main.rect, placingTheme(theme).textRect)
 }
 
 /**

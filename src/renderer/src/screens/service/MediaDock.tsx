@@ -337,7 +337,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
    * what will appear the moment the output goes on.
    */
   const heldMediaId = !liveMediaId ? layerAssetId : null
-  const heldWhy = programBlackout ? 'blacked out' : 'the output is off'
+  const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
 
   /* -------------------------------------------------------- layout */
 

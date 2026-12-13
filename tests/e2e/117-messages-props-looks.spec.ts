@@ -304,27 +304,31 @@ test.describe('messages', () => {
     await invoke(h.page, 'program:clear')
   })
 
-  test('Insert adds Timer, Clock and a named fill-in at the caret', async () => {
+  test('Add token puts Timer, Clock and a named fill-in at the caret, and {Timer} brings the timer into the message', async () => {
     await invoke(h.page, 'messages:save', banner({ id: `${P}-insert`, name: `${P} Insert`, text: 'Welcome' }))
     await pencil(`${P}-insert`).click()
     const box = detail(`${P}-insert`)
     const text = box.getByLabel('Message text')
-    // The caption is the text box's label, not the Insert button's.
+    await expect(box.locator('[data-message-timer]'), 'a message without {Timer} shows the timer').toHaveCount(0)
+    // The caption is the text box's label, not the Add token button's.
     await box.getByText('Text', { exact: true }).click()
     await expect(text).toBeFocused()
     await expect(h.page.getByRole('menuitem', { name: /^Timer/ })).toHaveCount(0)
     // The end of the text: End on Windows and Linux; a Mac's End only scrolls, Cmd+Down moves the caret.
     await text.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'End')
-    await box.getByRole('button', { name: 'Insert', exact: true }).click()
+    await box.getByRole('button', { name: 'Add token', exact: true }).click()
     await h.page.getByRole('menuitem', { name: /^Timer/ }).click()
     await expect(text).toHaveValue('Welcome{Timer}')
     await expect.poll(async () => (await saved(`${P}-insert`))?.text).toBe('Welcome{Timer}')
+    // The timer the words show, with its Start, in the message: as ProPresenter's message panel.
+    await expect(box.locator('[data-message-timer]')).toBeVisible()
+    await expect(box.locator('[data-message-timer]').getByRole('button', { name: /Start the timer|Pause the timer/ })).toBeVisible()
 
-    await box.getByRole('button', { name: 'Insert', exact: true }).click()
+    await box.getByRole('button', { name: 'Add token', exact: true }).click()
     await h.page.getByRole('menuitem', { name: /^Clock/ }).click()
     await expect(text).toHaveValue('Welcome{Timer}{Clock}')
 
-    await box.getByRole('button', { name: 'Insert', exact: true }).click()
+    await box.getByRole('button', { name: 'Add token', exact: true }).click()
     await h.page.getByRole('menuitem', { name: 'Fill-in…', exact: true }).click()
     await expect(h.page.getByRole('dialog')).toBeVisible()
     await h.page.getByRole('dialog').getByRole('textbox').fill('Who')

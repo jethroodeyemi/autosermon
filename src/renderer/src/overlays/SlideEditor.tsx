@@ -477,6 +477,20 @@ const makeMedia = (kind: 'image' | 'video', assetId: string | null, url: string 
   radius: 0
 })
 
+/**
+ * One Media layer: a file of the other kind makes a picture a video, and
+ * back, keeping its place and look. A name the editor gave follows the kind.
+ */
+const asKind = (l: MediaLayer, kind: 'image' | 'video'): MediaLayer =>
+  l.kind === kind
+    ? l
+    : ({
+        ...l,
+        kind,
+        ...(l.name === 'Image' || l.name === 'Video' ? { name: kind === 'image' ? 'Image' : 'Video' } : {}),
+        muted: kind !== 'video'
+      } as MediaLayer)
+
 /** A live camera or capture card in a box (Settings → Inputs): the first input, or none yet. */
 const makeVideoInput = (inputId: string | null): VideoInputLayer => ({
   id: newId(),
@@ -932,7 +946,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const mediaFor = useRef<MediaPurpose>('layer')
   const takePick = useRef<(pick: EditorMediaPick) => PickOutcome>(() => 'added')
   useEffect(() => receiveEditorMedia((pick) => takePick.current(pick)), [])
-  const pickMedia = (kind: 'image' | 'video', purpose: MediaPurpose): void => {
+  const pickMedia = (kind: 'image' | 'video' | 'media', purpose: MediaPurpose): void => {
     mediaFor.current = purpose
     setOverlay({ mediaModal: kind })
   }
@@ -1043,7 +1057,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!pick.embed && purpose === 'layerFile' && picture && (picture.kind === 'image' || picture.kind === 'video')) {
       updateLayer(
         picture.id,
-        (l) => ({ ...l, assetId: pick.assetId ?? null, url: pick.assetId ? null : (pick.url ?? null) }) as Layer
+        (l) =>
+          ({
+            ...asKind(l as MediaLayer, pick.kind),
+            assetId: pick.assetId ?? null,
+            url: pick.assetId ? null : (pick.url ?? null)
+          }) as Layer
       )
       return 'replaced'
     }
@@ -2217,9 +2236,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const tools: Array<{ glyph: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
     { glyph: 'T', title: 'Text box', onClick: () => insertLayer(newTextBox()) },
     { glyph: '◷', title: 'Timer', onClick: () => insertLayer(makeTimer()) },
-    // A picture or a video as a layer on this slide, which is what these do; not a slide of their own.
-    { glyph: '▣', title: 'Image', onClick: () => pickMedia('image', 'layer') },
-    { glyph: '▶', title: 'Video', onClick: () => pickMedia('video', 'layer') },
+    // A picture or a video as a layer on this slide, not a slide of its own: one Media layer, as ProPresenter's, whichever file is picked.
+    { glyph: '▣', title: 'Media', onClick: () => pickMedia('media', 'layer') },
     { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
     { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
     { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) },
@@ -2381,7 +2399,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             primaryLayer &&
             updateLayer(
               primaryLayer.id,
-              (l) => (l.kind === 'image' || l.kind === 'video' ? ({ ...l, ...patch } as Layer) : l),
+              (l) => {
+                if (l.kind !== 'image' && l.kind !== 'video') return l
+                // A video chosen from the list for a picture makes it a video, and back.
+                const file = patch.assetId ? media.find((m) => m.id === patch.assetId) : undefined
+                const kind = file?.kind === 'image' || file?.kind === 'video' ? file.kind : l.kind
+                return { ...asKind(l, kind), ...patch } as Layer
+              },
               coalesce
             )
           }
@@ -2421,7 +2445,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               )
             }), 'highlight')
           }
-          onPickMedia={(kind: 'image' | 'video') => pickMedia(kind, 'background')}
+          onPickMedia={(kind) => pickMedia(kind, 'background')}
           // Only an item's slides go live, so only they have actions.
           onActions={
             item && !themeMode && !overlayMode

@@ -218,6 +218,16 @@ const DASH = /[ \t]*(?:-|through\b|thru\b|to\b)[ \t]*/iy
  * else.
  */
 const RANGE_WORD = /[ \t]*[.,]?[ \t]*(?:-|through\b|thru\b|to\b|till\b|until\b)[ \t]*/iy
+/*
+ * "Verses 3 to the end": the rest of the chapter. On 30 Aug "Psalm 127 verses
+ * 3 to the end" went up as 127:3 alone, and the last two verses read were past
+ * its end. "To the end of the chapter" and "to the last verse" as well.
+ */
+const TO_END =
+  /[ \t]*[.,]?[ \t]*(?:to|till|until|through)[ \t]+the[ \t]+(?:end\b(?:[ \t]+of[ \t]+(?:the[ \t]+)?chapter\b)?|last(?:[ \t]+verse)?\b)/iy
+/** How many chapters on a range said aloud may end: with the word "chapter" (or the book said again), and without. */
+const CROSS_NAMED = 3
+const CROSS_UNNAMED = 2
 const COMMA = /[ \t]*,[ \t]*/y
 /*
  * Between a chapter and its "verse": a space, or a comma. "Exodus 33, verse
@@ -306,12 +316,35 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
     } else if (endVerse !== undefined) {
       const clamped = Math.min(Math.max(endVerse, 1), max)
       if (clamped > v) ref.endVerse = clamped
+      // Ended before it began — see VerseRef.backwards.
+      else if (endVerse < verse) ref.backwards = true
     }
     refs.push(ref)
   }
 
   const wholeChapter = (chapter: number): void => {
     push(chapter, 1, undefined, verseCount(book.index, chapter))
+  }
+
+  /**
+   * "Genesis 1 verse 1 to chapter 2 verse 3", "to 2 verse 3", "to chapter 2":
+   * a range said aloud into a later chapter, which DASH reads only as "1:1 to
+   * 2:3". A number without the word is a chapter only close by: "John 3 verse
+   * 16 to 18 verse 17 says" is a range and the next sentence run together.
+   */
+  const toChapterVerse = (chapter: number): { endChapter: number; endVerse?: number; end: number } | null => {
+    const word = at(RANGE_WORD, s, i)
+    if (word < 0) return null
+    const chapterWord = at(CHAPTER_WORD, s, word)
+    const a = intAt(s, chapterWord >= 0 ? at(WS, s, chapterWord) : word)
+    if (a < 0) return null
+    const afterA = INT.lastIndex
+    if (a <= chapter || a > book.chapters || a > chapter + (chapterWord >= 0 ? CROSS_NAMED : CROSS_UNNAMED)) return null
+    const gap = at(BEFORE_VERSE_WORD, s, afterA)
+    const verseWord = gap < 0 ? -1 : at(VERSE_WORD, s, gap)
+    const b = verseWord < 0 ? -1 : intAt(s, at(WS, s, verseWord))
+    if (b >= 0) return { endChapter: a, endVerse: b, end: INT.lastIndex }
+    return chapterWord >= 0 ? { endChapter: a, end: afterA } : null
   }
 
   /** Verse list for `chapter`, continuing from an already-read first verse. */
@@ -325,12 +358,23 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
       let endVerse: number | undefined = joined
       joined = undefined
 
+      // "to chapter 2 verse 3" (see toChapterVerse): into a later chapter.
+      const cross = toChapterVerse(chapter)
+      // "to the end" (see TO_END): the chapter's last verse.
+      const toEnd = cross ? -1 : at(TO_END, s, i)
       // "to verse 14" (see RANGE_WORD): a verse, whatever follows it.
-      const rangeWordEnd = at(RANGE_WORD, s, i)
+      const rangeWordEnd = cross || toEnd >= 0 ? -1 : at(RANGE_WORD, s, i)
       const toVerseWord = rangeWordEnd < 0 ? -1 : at(VERSE_WORD, s, rangeWordEnd)
       const toVerse = toVerseWord < 0 ? -1 : intAt(s, at(WS, s, toVerseWord))
-      const dashEnd = toVerse >= 0 ? -1 : at(DASH, s, i)
-      if (toVerse >= 0) {
+      const dashEnd = cross || toVerse >= 0 || toEnd >= 0 ? -1 : at(DASH, s, i)
+      if (cross) {
+        endChapter = cross.endChapter
+        endVerse = cross.endVerse
+        i = cross.end
+      } else if (toEnd >= 0) {
+        endVerse = verseCount(book.index, chapter)
+        i = toEnd
+      } else if (toVerse >= 0) {
         endVerse = toVerse
         i = INT.lastIndex
       } else if (dashEnd >= 0) {
@@ -382,6 +426,13 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
       if (refs.length >= MAX_REFS) return
 
       const commaEnd = at(COMMA, s, i)
+      /*
+       * Not the number of a book's name. "1 John chapter 1 verse 9, 1 John
+       * chapter 1 verse 9", said twice on 11 Oct, read the second "1" as
+       * verse 1 and the rest as John 1:9, and John 1:9 went up; "John 3:16,
+       * 2 Corinthians 5:17" lost 2 Corinthians. As after "and", below.
+       */
+      if (commaEnd >= 0 && bookStartsAt(s, commaEnd)) return
       const next = commaEnd < 0 ? -1 : intAt(s, commaEnd)
       if (next < 0) {
         /*
@@ -500,7 +551,14 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
         Number(restated[1]) <= verseCount(book.index, v)
       // The speaker said the reference again, the book left off: read it from there.
       if (v >= 0 && ownReference) return parseBody(s, colonEnd, book)
-      if (v >= 0 && !opensSentence(s, i, colonEnd, INT.lastIndex)) {
+      /*
+       * Nor the number in front of a book's name. "2 Kings chapter 7. 2 Kings
+       * chapter 7 is a situation…" (8 Dec audit) read the full stop as the
+       * colon and the 2 of the second "2 Kings" as the verse, and 2 Kings 7:2
+       * was on the screens for thirteen seconds before a word of it was read.
+       */
+      const nextBook = /^[ \t]*\.[ \t]*$/.test(s.slice(i, colonEnd)) && bookStartsAt(s, colonEnd)
+      if (v >= 0 && !nextBook && !opensSentence(s, i, colonEnd, INT.lastIndex)) {
         verse = v
         i = INT.lastIndex
         strict = true
@@ -558,7 +616,8 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
   for (;;) {
     if (refs.length >= MAX_REFS) break
     const semiEnd = at(SEMI, s, i)
-    if (semiEnd < 0) break
+    // "John 3:16; 1 John 4:8" is another book, not John 1 (see the comma, above).
+    if (semiEnd < 0 || bookStartsAt(s, semiEnd)) break
     const chapter = intAt(s, semiEnd)
     if (chapter < 0) break
     const afterChapter = INT.lastIndex
@@ -634,6 +693,7 @@ export function parseReferences(text: string): VerseRef[] {
       if (!body.strict || !(writtenAsAName || isWholeInput)) continue
     }
 
+    const end = rangeOnToSameBook(s, body, book)
     for (const ref of body.refs) {
       const id = refKey(ref)
       if (seen.has(id)) continue
@@ -641,10 +701,39 @@ export function parseReferences(text: string): VerseRef[] {
       out.push(ref)
       if (out.length >= MAX_REFS) break
     }
-    if (body.end > re.lastIndex) re.lastIndex = body.end
+    if (end > re.lastIndex) re.lastIndex = end
   }
 
   return out
+}
+
+let sameBookRe: RegExp | null = null
+
+/**
+ * "Psalm 146 verse 10 to Psalm 147 verse 2": the book said again for the end
+ * of a range. The last reference read runs on to it, and the scan resumes
+ * after it; the end of the body otherwise. Only a later verse of the same
+ * book, a few chapters on at most.
+ */
+const rangeOnToSameBook = (s: string, body: Body, book: BibleBook): number => {
+  const last = body.refs[body.refs.length - 1]
+  const word = last && last.endChapter === undefined ? at(RANGE_WORD, s, body.end) : -1
+  if (word < 0) return body.end
+  if (!sameBookRe) sameBookRe = new RegExp(`(${bookNamePattern()})\\b`, 'iy')
+  sameBookRe.lastIndex = word
+  const m = sameBookRe.exec(s)
+  if (!m || findBook(normaliseBookKey(m[1] ?? ''))?.index !== book.index) return body.end
+  const then = parseBody(s, sameBookRe.lastIndex, book)
+  const to = then?.refs.length === 1 ? then.refs[0]! : null
+  if (!then || !to) return body.end
+  const upTo = last.endVerse ?? last.verse
+  if (to.chapter > last.chapter && to.chapter <= last.chapter + CROSS_NAMED) {
+    last.endChapter = to.endChapter ?? to.chapter
+    last.endVerse = to.endVerse ?? to.verse
+  } else if (to.chapter === last.chapter && to.endChapter === undefined && to.verse > upTo) {
+    last.endVerse = to.endVerse ?? to.verse
+  } else return body.end
+  return then.end
 }
 
 /** A typed reference split at its first digit: the book as typed, then the rest. */

@@ -359,7 +359,7 @@ export const outputActions: ActionSpec[] = [
   {
     name: 'set_output_live',
     domain: 'output',
-    summary: 'Turn the output on (open the screens) or off — the header’s Output button.',
+    summary: 'Turn the audience screens on (open them) or off — the header’s Audience button. The stage screens are set_stage_live.',
     risk: 'live',
     runs: 'main',
     ipc: ['program:setLive'],
@@ -368,7 +368,22 @@ export const outputActions: ActionSpec[] = [
     async run(a, env) {
       await env.ctx.invoke('program:setLive', a.live === true)
       const state = await env.ctx.invoke('program:state')
-      return { summary: state.live ? 'Turned the output on' : 'Turned the output off', data: { live: state.live } }
+      return { summary: state.live ? 'Turned the audience screens on' : 'Turned the audience screens off', data: { live: state.live } }
+    }
+  },
+  {
+    name: 'set_stage_live',
+    domain: 'output',
+    summary: 'Turn the stage screens (the ones facing the platform) on or off — the header’s Stage button, apart from the audience screens.',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['program:setStageLive'],
+    store: ['setStage'],
+    args: object({ on: bool('true: on; false: off.') }),
+    async run(a, env) {
+      await env.ctx.invoke('program:setStageLive', a.on === true)
+      const state = await env.ctx.invoke('program:state')
+      return { summary: state.stageLive ? 'Turned the stage screens on' : 'Turned the stage screens off', data: { stageLive: state.stageLive } }
     }
   },
   {

@@ -296,6 +296,8 @@ export interface Services {
      * sermon that has not timed out yet.
      */
     releaseHold: () => void
+    /** The last show that went up, counted, and whether the operator asked for it (no rank) or the app did. */
+    lastShow?: () => { seq: number; byOperator: boolean }
     state: () => import('../shared/types').ProgramState
     /** Cut the audience display to black without losing what is loaded. */
     blackout: (on: boolean) => void
@@ -363,7 +365,13 @@ export interface Services {
     onLine: (line: import('../shared/types').TranscriptLine) => void
     onDetection: (detection: import('../shared/types').Detection) => void
     /** Whether the last window of audio was sung or spoken, from the voice gate. */
-    onSound: (sound: { voiced: boolean; speech: boolean; atSeconds?: number }) => void
+    onSound: (sound: import('./services/transcription/sound-shape').SoundReport) => void
+    /** Heard words with the second (engine clock) each began; settled or a newer unsettled reading. */
+    onWords?: (words: Array<[string, number]>, settled: boolean) => void
+    /** The speaker embedding of the two seconds of sound from `atSeconds` (engine clock): who is at the microphone. */
+    onVoice?: (atSeconds: number, embedding: Float32Array) => void
+    /** What an AudioSet tagger heard in the same two seconds: the probabilities of sound-tags.ts TAG_LABELS. */
+    onTags?: (atSeconds: number, probs: Float32Array) => void
   }
   account?: {
     state: () => import('../shared/entitlements').AccountState

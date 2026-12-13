@@ -130,7 +130,9 @@ describe('a list of chapters', () => {
   })
 
   it('still opens a chapter named on its own', () => {
+    // The opening, and then its first verse, which the words after it read (8 Dec verse audit: a held chapter whose first verse is read goes up).
     expect(raised((d) => d.onFinalLine('Turn with me to Revelation chapter 2. Unto the angel of the church of Ephesus write.'))).toEqual([
+      'Revelation 2:1',
       'Revelation 2:1'
     ])
   })

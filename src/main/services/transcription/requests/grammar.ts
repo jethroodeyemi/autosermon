@@ -40,7 +40,8 @@ import type { Id, ProgramContent, RequestSettings, Verse, VerseRef } from '../..
 /** What is on the screens, and everything else a rule may resolve against. */
 export interface World {
   live:
-    | { kind: 'scripture'; ref: VerseRef; verses: Verse[]; translation: string }
+    /** `reading`: the passage a verse up a verse at a time belongs to (shared/passage.ts). */
+    | { kind: 'scripture'; ref: VerseRef; verses: Verse[]; translation: string; reading?: VerseRef }
     | { kind: 'slide'; itemId: Id; index: number; count: number }
     | { kind: 'other' }
     | null
@@ -496,7 +497,10 @@ const restore: Rule = ({ window, fresh, clauses, world }) => {
  */
 const verseStep: Rule = ({ window, fresh, clauses, world }) => {
   if (!world.settings.scripture) return null
-  const hit = /\b(?:the\s+)?(?:next|previous|preceding|following)\s+verse\b/.exec(window)
+  const hit =
+    /\b(?:the\s+)?(?:next|previous|preceding|following)\s+verse\b/.exec(window) ??
+    /\b(?:go\s+)?back\s+(?:one|a)\s+verse\b/.exec(window) ??
+    /\bthe\s+verse\s+before\b/.exec(window)
   if (!hit || !isFresh(hit[0], fresh)) return null
   const clause = clauses.find((c) => c.includes(hit[0])) ?? ''
   const after = clause.slice(clause.indexOf(hit[0]) + hit[0].length).trim()
@@ -506,14 +510,38 @@ const verseStep: Rule = ({ window, fresh, clauses, world }) => {
   if (world.live?.kind !== 'scripture') {
     return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'verse-step', span: hit[0], heard: clause }
   }
-  const back = /previous|preceding/.test(hit[0])
+  const back = /previous|preceding|back|before/.test(hit[0])
   const verses = world.live.verses
   const from = back ? (verses[0]?.verse ?? 1) : (verses[verses.length - 1]?.verse ?? 1)
   return { intent: { do: 'verse-step', delta: back ? -1 : 1, from }, rule: 'verse-step', span: hit[0], heard: clause }
 }
 
-/** The words that make a bare number an instruction rather than a reading. */
-const MARKERS = /\b(?:please|sir|ma'am|ma|brother|let'?s|let us|we should|start|go to|take|read)\b/
+/**
+ * The verses of the chapter up that the passage being read covers: the
+ * reading a verse up a verse at a time belongs to, or the verses on the
+ * screen. `last` is null where the reading runs on to the chapter's end.
+ */
+const passageSpan = (live: Extract<NonNullable<World['live']>, { kind: 'scripture' }>): { first: number; last: number | null } => {
+  const onScreen = { first: live.verses[0]?.verse ?? 1, last: live.verses[live.verses.length - 1]?.verse ?? live.verses[0]?.verse ?? 1 }
+  const reading = live.reading
+  if (!reading || reading.bookIndex !== live.ref.bookIndex) return onScreen
+  const chapter = live.ref.chapter
+  const lastChapter = reading.endChapter ?? reading.chapter
+  if (chapter < reading.chapter || chapter > lastChapter) return onScreen
+  const first = Math.min(chapter === reading.chapter ? reading.verse : 1, onScreen.first)
+  if (chapter < lastChapter || (reading.endVerse === undefined && reading.endChapter !== undefined)) return { first, last: null }
+  return { first, last: Math.max(reading.endVerse ?? reading.verse, onScreen.last) }
+}
+
+/**
+ * The words that make a bare number an instruction rather than a reading: the
+ * desk addressed, or a move asked for ("go on to verse 20", "skip down to",
+ * "back to"). Not "look at verse 2", which in fifteen services is a preacher
+ * pointing the room at a verse three times and never a request; the reading
+ * follower (bible/read-along.ts) puts it up if it is then read.
+ */
+const MARKERS =
+  /\b(?:please|sir|ma'am|ma|brother|let'?s|let us|we should|start|go to|take|read|on to|onto|move to|skip to|skip down to|jump to|down to|back to|turn to|show|put up)\b/
 const NUMBER_IS_READ = /\bverse\s+\d{1,3}\s+(?:says|said|reads|tells|is|was|talks|there)\b/
 
 /**
@@ -564,10 +592,9 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
    * belongs to something else entirely — and when somebody plainly asked for
    * it, saying so is better than moving the screens or staying silent.
    */
-  const first = world.live.verses[0]?.verse ?? 1
-  const last = world.live.verses[world.live.verses.length - 1]?.verse ?? first
+  const span = passageSpan(world.live)
   const chapter = world.live.ref.chapter
-  if (verse < first - 3 || verse > last + 6) {
+  if (verse < span.first - 3 || (span.last !== null && verse > span.last + 6)) {
     return {
       intent: { do: 'notice', why: `verse ${verse} is outside the passage that is up` },
       rule: 'verse-goto',

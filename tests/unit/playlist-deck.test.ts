@@ -29,6 +29,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Playlist, ProgramContent, ServiceItem, Slide } from '../../src/shared/types'
+import { DECK_SIZES } from '../../src/shared/defaults'
 import {
   BAR_HEIGHT,
   DRAW_AHEAD,
@@ -580,30 +581,39 @@ describe('an item the deck was scrolled to', () => {
 })
 
 /*
- * Cards were drawn at the Size slider's width, so a row left what did not fit
- * another card empty at its right (user, Nov 2026). They share the row now.
+ * Cards were drawn at the Size slider's width and left a row's spare room at
+ * its right (user, Nov 2026). Widened to share the row, their size moved only
+ * when the number across did, and one card filled the deck a quarter of the
+ * way along the slider (user, 9 Dec 2026). They are drawn at the slider's size
+ * now, a row starting at the left, its spare room at its right (the same day).
  */
-describe('cards fill their row', () => {
-  it('draws as many as fit at the size asked for, wide enough to fill the row', () => {
-    // 1000 across at 300 asked: three fit, and share 1000 less two gaps.
-    expect(cardsPerRow(1000, 300)).toBe(3)
-    expect(fittedCardWidth(1000, 300)).toBe(326)
-    const n = cardsPerRow(1000, 300)
-    expect(n * fittedCardWidth(1000, 300) + (n - 1) * 10).toBeLessThanOrEqual(1000)
+describe('cards follow the slider, a row starting at the left', () => {
+  it('draws a card at every size the slider asks for, no wider than the deck', () => {
+    const sizes = new Set<number>()
+    for (let asked = DECK_SIZES.min; asked <= 1000; asked++) sizes.add(fittedCardWidth(1000, asked))
+    expect(sizes.size, 'a size for every step of the slider, not one for each number across').toBe(1000 - DECK_SIZES.min + 1)
+    expect(fittedCardWidth(1000, 300)).toBe(300)
+    expect(fittedCardWidth(500, 800)).toBe(500)
   })
 
-  it('never fewer in a row than at the size asked for, and never wider than the deck', () => {
-    for (const width of [400, 777, 1280, 1919]) {
-      for (const asked of [180, 260, 420, 800, 1200]) {
-        const fitted = fittedCardWidth(width, asked)
-        expect(cardsPerRow(width, fitted), `${width} at ${asked}`).toBe(cardsPerRow(width, asked))
-        expect(fitted).toBeLessThanOrEqual(width)
+  it('draws one card the deck’s width at the slider’s right end, however wide the deck', () => {
+    for (const width of [400, 1280, 2400]) expect(fittedCardWidth(width, DECK_SIZES.fill)).toBe(width)
+  })
+
+  it('draws a card a size it could be before the deck is measured', () => {
+    expect(fittedCardWidth(0, 300)).toBe(300)
+    expect(fittedCardWidth(0, DECK_SIZES.fill)).toBeLessThanOrEqual(1200)
+  })
+
+  it('fits as many in a row as the size allows at the grid’s gap, the rest of the row left empty at its right', () => {
+    for (const width of [400, 777, 1000, 1280, 1919]) {
+      for (const asked of [180, 233, 260, 333, 420, 800]) {
+        const card = fittedCardWidth(width, asked)
+        const n = cardsPerRow(width, card)
+        expect(n * card + (n - 1) * GRID_GAP, `${width} at ${asked}`).toBeLessThanOrEqual(width)
+        // One more would not fit: what is left at the right is less than a card.
+        expect(width - (n * card + (n - 1) * GRID_GAP), `${width} at ${asked}`).toBeLessThan(card + GRID_GAP)
       }
     }
-  })
-
-  it('draws a card at the deck’s width when the deck is narrower than one', () => {
-    expect(fittedCardWidth(500, 800)).toBe(500)
-    expect(fittedCardWidth(0, 300), 'not measured yet').toBe(300)
   })
 })

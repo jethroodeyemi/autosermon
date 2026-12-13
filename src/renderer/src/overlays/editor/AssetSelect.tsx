@@ -13,7 +13,8 @@ import s from './editor.module.css'
 
 export interface AssetSelectProps {
   media: MediaAsset[]
-  kind: 'image' | 'video'
+  /** 'media' offers pictures and videos together, as one Media layer or background takes either. */
+  kind: 'image' | 'video' | 'media'
   /** The file chosen now. It is offered even when it is a deck's own picture, which the library does not list. */
   value: string | null
   title: string
@@ -27,7 +28,7 @@ const AssetSelectView: React.FC<AssetSelectProps> = ({ media, kind, value, title
   const options = useMemo(
     () =>
       media
-        .filter((m) => m.kind === kind && (isBrowsable(m) || m.id === value))
+        .filter((m) => (kind === 'media' ? m.kind === 'image' || m.kind === 'video' : m.kind === kind) && (isBrowsable(m) || m.id === value))
         .map((a) => ({ value: a.id, label: a.name })),
     [media, kind, value]
   )

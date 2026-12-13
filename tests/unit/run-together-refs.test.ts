@@ -34,6 +34,18 @@ describe('a reference written without its colon', () => {
     // passage on the screens, so it stays a number.
     expect(normaliseForDetection('Matthew 111')).toBe('Matthew 111')
   })
+
+  /*
+   * 14 Jun (verse audit, 8 Dec night): "The book of Hebrews 14. Fourteen uh
+   * four four four sixteen says, Let us therefore come" was Hebrews 4:14 and
+   * 4:16, a four lost. Fourteen is one word said, not a one and a four.
+   */
+  it('leaves ten to nineteen whole', () => {
+    expect(normaliseForDetection('The book of Hebrews 14.')).not.toContain('1:4')
+    expect(normaliseForDetection('in Philippians 11 he says')).not.toContain('1:1')
+    // A chapter and verse a digit each is still cut.
+    expect(normaliseForDetection('The book of Philippians 46.')).toContain('Philippians 4:6')
+  })
 })
 
 describe('the marks a recogniser puts between chapter and verse', () => {

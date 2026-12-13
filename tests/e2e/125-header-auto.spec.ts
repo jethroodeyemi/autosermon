@@ -88,20 +88,28 @@ test.describe('nav tabs and search', () => {
   })
 })
 
-test.describe('Output on/off', () => {
-  test('turns every screen on, then off', async () => {
+test.describe('Audience and Stage', () => {
+  test('Audience turns the audience screens on, then off', async () => {
     const audience = h.page.locator('[data-tour="audience"]')
-    await expect(audience).toHaveText('Output off')
+    await expect(audience).toHaveText('Audience')
     await expect(audience).toHaveAttribute('aria-pressed', 'false')
 
     await audience.click()
     await expect.poll(async () => (await program()).live).toBe(true)
     await expect(audience).toHaveAttribute('aria-pressed', 'true')
-    await expect(audience).toHaveText('Output on')
 
     await audience.click()
     await expect.poll(async () => (await program()).live).toBe(false)
-    await expect(audience).toHaveText('Output off')
+    await expect(audience).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('Stage with no stage screen stays off and says how to add one', async () => {
+    const stage = h.page.locator('[data-tour="stage"]')
+    await expect(stage).toHaveText('Stage')
+    await stage.click()
+    await expect(h.page.getByText('There is no stage screen. Add one in Settings → Outputs.')).toBeVisible()
+    expect((await program()).stageLive).toBe(false)
+    await expect(stage).toHaveAttribute('aria-pressed', 'false')
   })
 })
 

@@ -28,10 +28,12 @@ import { appendFileSync, existsSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { DriverStartError, TARGET_RATE, type DriverHost, type TranscriptionDriver } from '../modes'
 import { examineWindow } from '../voice-gate'
+import { soundReport } from '../sound-shape'
 import { log } from '../../../log'
-import { addonDir, componentDir, engineInstalled, modelInstalled, nvidiaModel } from './install'
+import { addonDir, componentDir, engineInstalled, ensureSpeakerModel, ensureTaggerModel, modelInstalled, nvidiaModel, speakerInstalled, speakerModelFile, taggerFiles, taggerInstalled } from './install'
+import { TAG_LABELS } from '../sound-tags'
 import { trackEngine } from './engines'
-import type { WorkerConfig, WorkerOut } from './worker'
+import type { VoiceWorkerConfig, WorkerConfig, WorkerOut } from './worker'
 import { SINGING_BACKFILL, SingingSwitch } from '../singing-switch'
 import type { TranscriptionMode } from '../../../../shared/types'
 
@@ -58,13 +60,14 @@ const SETTLE_LOG = process.env.AUTOSERMON_SETTLE_LOG ?? ''
  */
 export class TwoPassLines {
   private pending: Array<{ seq: number; text: string; from: number; settled?: string }> = []
-  private partial: { seq: number; text: string; from: number } | null = null
+  private partial: { seq: number; text: string; from: number; quiet?: number } | null = null
   private shown = ''
 
-  constructor(private readonly emit: (text: string, final: boolean, fromSeconds: number) => void) {}
+  /** quiet: seconds heard after the newest word, when the text ends on the sentence still being spoken. */
+  constructor(private readonly emit: (text: string, final: boolean, fromSeconds: number, quiet?: number) => void) {}
 
-  onPartial(seq: number, text: string, from: number): void {
-    this.partial = { seq, text, from }
+  onPartial(seq: number, text: string, from: number, quiet?: number): void {
+    this.partial = { seq, text, from, quiet }
     this.flush()
   }
 
@@ -102,7 +105,7 @@ export class TwoPassLines {
       .trim()
     if (!text || text === this.shown) return
     this.shown = text
-    this.emit(text, false, this.pending[0]?.from ?? this.partial?.from ?? 0)
+    this.emit(text, false, this.pending[0]?.from ?? this.partial?.from ?? 0, this.partial?.text ? this.partial.quiet : undefined)
   }
 }
 
@@ -133,6 +136,9 @@ export class NvidiaDriver implements TranscriptionDriver {
   private worker: Worker | null = null
   /** Shared with the worker: set once a stop lets the audio still queued there go unread. */
   private skip: Int32Array | null = null
+  /** The voice thread (startVoice), and its own skip flag. */
+  private voice: Worker | null = null
+  private voiceSkip: Int32Array | null = null
   private running = false
   private lines: TwoPassLines
   private heardAt = 0
@@ -146,7 +152,7 @@ export class NvidiaDriver implements TranscriptionDriver {
     private readonly host: DriverHost,
     readonly modelId: string
   ) {
-    this.lines = new TwoPassLines((text, final, from) => this.host.emitLine(text, final, from, this.heardAt, true))
+    this.lines = new TwoPassLines((text, final, from, quiet) => this.host.emitLine(text, final, from, this.heardAt, true, quiet))
   }
 
   async start(): Promise<void> {
@@ -199,9 +205,12 @@ export class NvidiaDriver implements TranscriptionDriver {
        * lines carrying two or more words of the song sheet went from 85 to 92.
        */
       singingContext: 1,
-      pad: 0.3
+      pad: 0.3,
+      // The song follower places the room by when each word was sung, and while it sings by the newest words read again.
+      wordTimes: true,
+      glimpse: { every: 1, window: 4 }
     }
-    this.lines = new TwoPassLines((text, final, from) => this.host.emitLine(text, final, from, this.heardAt, true))
+    this.lines = new TwoPassLines((text, final, from, quiet) => this.host.emitLine(text, final, from, this.heardAt, true, quiet))
     this.gated = 0
     this.gateTail = Buffer.alloc(0)
     this.singing = new SingingSwitch()
@@ -241,14 +250,100 @@ export class NvidiaDriver implements TranscriptionDriver {
       log.warn('nvidia: the engine stopped', err)
       if (this.running) this.host.setState('error', 'The speech engine stopped.')
     })
+    // Before the first audio, so the voice thread's two-second blocks start where the gate's seconds do.
+    if (this.host.onVoice) {
+      // The tagger rides in the voice thread, on the same blocks.
+      const tagging = Boolean(this.host.onTags) && (await taggerInstalled(ctx))
+      if (await speakerInstalled(ctx)) this.startVoice(speakerModelFile(ctx), tagging ? taggerFiles(ctx) : null)
+      else void ensureSpeakerModel(ctx)
+      if (this.host.onTags && !tagging) void ensureTaggerModel(ctx)
+    }
     this.running = true
     this.host.setState('listening')
+  }
+
+  /**
+   * The voice thread: a speaker embedding of every two seconds, for the
+   * session model's "a new voice took the microphone". Never holds the words
+   * up — it has a thread of its own — and if it cannot start or stops, the
+   * service goes on without it.
+   */
+  private startVoice(model: string, tagger: { model: string; labels: string } | null): void {
+    const skip = new Int32Array(new SharedArrayBuffer(4))
+    const config: VoiceWorkerConfig = {
+      addonDir: addonDir(this.host.ctx),
+      voice: { model, threads: 1 },
+      ...(tagger && { tags: { ...tagger, names: TAG_LABELS, threads: 1 } }),
+      skip
+    }
+    let voice: Worker
+    try {
+      voice = new Worker(workerFile(), { workerData: config })
+    } catch (err) {
+      log.warn('nvidia: the voice thread could not start', err)
+      return
+    }
+    this.voice = voice
+    this.voiceSkip = skip
+    trackEngine(voice, skip)
+    let warned = false
+    const drop = (why: unknown): void => {
+      log.warn('nvidia: the voice thread stopped', why)
+      if (this.voice === voice) {
+        this.voice = null
+        this.voiceSkip = null
+      }
+      void voice.terminate()
+    }
+    voice.on('message', (m: WorkerOut) => {
+      if (m.type === 'voice') this.host.onVoice?.(m.from, m.e)
+      else if (m.type === 'tags') this.host.onTags?.(m.from, m.p)
+      else if (m.type === 'ready') log.info(`nvidia: voice thread ready in ${m.loadMs} ms${tagger ? ', with the tagger' : ''}`)
+      else if (m.type === 'error' && m.fatal) drop(m.message)
+      else if (m.type === 'error' && !warned) {
+        warned = true
+        log.warn(`nvidia: ${m.message}`)
+      }
+    })
+    voice.on('error', drop)
+  }
+
+  /** Lets the voice thread go: what it has queued goes by unread, and it ends once it says so (it is never mid-read when it answers). */
+  private async stopVoice(quitting: boolean): Promise<void> {
+    const voice = this.voice
+    const skip = this.voiceSkip
+    this.voice = null
+    this.voiceSkip = null
+    if (!voice) return
+    if (skip) Atomics.store(skip, 0, 1)
+    // Quitting: endEngines ends it with the others.
+    if (quitting) return
+    const answered = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), FINISH_TIMEOUT_MS)
+      const onMessage = (m: WorkerOut): void => {
+        if (m.type !== 'finished') return
+        clearTimeout(timer)
+        voice.off('message', onMessage)
+        resolve(true)
+      }
+      voice.on('message', onMessage)
+      voice.postMessage({ type: 'finish' })
+    })
+    if (answered) await voice.terminate()
+    else {
+      // Still in an embedding: ended when it answers, as the engine is (see stop).
+      voice.unref()
+      voice.on('message', (m: WorkerOut) => {
+        if (m.type === 'finished') void voice.terminate()
+      })
+    }
   }
 
   async stop(opts: { quitting?: boolean } = {}): Promise<void> {
     const worker = this.worker
     const skip = this.skip
     this.running = false
+    const voiceStopped = this.stopVoice(Boolean(opts.quitting))
     if (worker && opts.quitting) {
       // Quitting: nothing more is read, and endEngines ends this thread with any others once its read under way is back.
       if (skip) Atomics.store(skip, 0, 1)
@@ -290,6 +385,7 @@ export class NvidiaDriver implements TranscriptionDriver {
         worker.on('message', late)
       }
     }
+    await voiceStopped
     this.worker = null
     this.skip = null
     this.gateTail = Buffer.alloc(0)
@@ -300,6 +396,10 @@ export class NvidiaDriver implements TranscriptionDriver {
     if (!this.running || !this.worker || !pcm.length) return
     this.heardAt = Date.now()
     const samples = toFloat32(pcm)
+    if (this.voice) {
+      const copy = samples.slice()
+      this.voice.postMessage({ type: 'audio', samples: copy }, [copy.buffer as ArrayBuffer])
+    }
     this.worker.postMessage({ type: 'audio', samples }, [samples.buffer as ArrayBuffer])
     this.gate(pcm)
     void final
@@ -312,13 +412,17 @@ export class NvidiaDriver implements TranscriptionDriver {
   private onWorker(m: WorkerOut): void {
     switch (m.type) {
       case 'partial':
-        this.lines.onPartial(m.seq, m.text, m.from)
+        this.lines.onPartial(m.seq, m.text, m.from, m.quiet)
         break
       case 'closed':
         this.lines.onClosed(m.seq, m.text, m.from)
         break
+      case 'glimpse':
+        this.host.onWords?.(m.words, false)
+        break
       case 'settled':
         this.lines.onSettled(m.seq, m.text)
+        if (m.words?.length) this.host.onWords?.(m.words, true)
         if (SETTLE_LOG) {
           try {
             appendFileSync(SETTLE_LOG, `${JSON.stringify({ k: 'settled', seq: m.seq, from: m.from, to: m.to, ms: m.ms, sung: m.sung, wall: Date.now() })}
@@ -348,7 +452,7 @@ export class NvidiaDriver implements TranscriptionDriver {
       const slice = this.gateTail.subarray(0, sliceBytes)
       this.gateTail = this.gateTail.subarray(sliceBytes)
       const verdict = examineWindow(slice)
-      this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech', atSeconds: this.gated })
+      this.host.onSound?.(soundReport(verdict, slice, this.gated))
       const change = this.singing.observe(verdict.reason === 'voiced')
       const at = this.gated + GATE_SLICE_SECONDS
       if (change === 'start') this.worker?.postMessage({ type: 'sung', from: Math.max(0, at - SINGING_BACKFILL) })

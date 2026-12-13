@@ -91,6 +91,7 @@ test.beforeAll(async () => {
   })
   await invoke(h.page, 'program:stageLayout', STAGE.id, LAYOUT)
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   const { items } = await invoke<{ items: ServiceItem[] }>(h.page, 'library:snapshot')
   const item = items.find((i) => i.slides.length > 0)!
   await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: item.slides[0] })
@@ -100,6 +101,7 @@ test.afterAll(async () => {
   if (h) {
     await invoke(h.page, 'program:clear').catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     for (const o of await invoke<Output[]>(h.page, 'program:outputs').catch(() => [] as Output[])) {
       if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }

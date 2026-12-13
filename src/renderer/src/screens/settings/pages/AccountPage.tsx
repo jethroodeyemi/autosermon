@@ -15,6 +15,7 @@ import React, { useCallback, useState } from 'react'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
 import { checkInDescription } from '@shared/checkin-fields'
+import { errorReportDescription } from '@shared/error-report'
 import { CLOUD_AI_LIVE } from '@shared/cloud'
 import {
   effectivePlan,
@@ -280,6 +281,12 @@ export const AccountPage: React.FC = () => {
             desc={checkInDescription()}
             checked={device.checkIn !== false}
             onChange={(checkIn) => void patchSettings({ account: { checkIn } })}
+          />
+          <SwitchRow
+            label="Error reports"
+            desc={errorReportDescription()}
+            checked={device.errorReports === true}
+            onChange={(errorReports) => void patchSettings({ account: { errorReports } })}
           />
         </Card>
       </Stack>

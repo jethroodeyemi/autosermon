@@ -421,10 +421,11 @@ const mediaLayer = (id: string, kind: 'image' | 'video', asset: MediaAsset, over
 })
 
 /** The editor's Choose media… dialog: the library tile, the file, Add. The dialog closes with the pick. */
-const chooseMedia = async (asset: MediaAsset, title: 'Choose image' | 'Choose video'): Promise<void> => {
+const chooseMedia = async (asset: MediaAsset): Promise<void> => {
   await rig.pane.getByRole('button', { name: 'Choose media…', exact: true }).click()
   const dialog = rig.page.getByRole('dialog')
-  await expect(dialog.getByText(title, { exact: true })).toBeVisible()
+  // Pictures and videos alike: one Media layer, or background, takes either.
+  await expect(dialog.getByText('Choose media', { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: /^Media library/ }).click()
   await dialog.locator(`button[title^="${asset.name} ·"]`).click()
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
@@ -448,11 +449,11 @@ test('a picture layer: library file, Choose media, fit, Custom Fit crop, corners
   await expect(rig.pane.getByLabel('Autoplay video')).toHaveCount(0)
   await expect(rig.pane.getByLabel('Loop', { exact: true })).toHaveCount(0)
 
-  // The list offers pictures only, and shows the one the layer has.
+  // The list offers pictures and videos, as one Media layer takes either, and shows the file the layer has.
   const names = await files.locator('option').allTextContents()
   expect(names).toContain(pictureA.name)
   expect(names).toContain(pictureB.name)
-  expect(names).not.toContain(clipA.name)
+  expect(names).toContain(clipA.name)
   await expect(files).toHaveValue(pictureA.id)
   await rig.push()
   expect((await rig.onOutput(PIC)).media).toMatchObject({ tag: 'IMG', src: assetUrl(pictureA), fit: 'cover' })
@@ -465,8 +466,8 @@ test('a picture layer: library file, Choose media, fit, Custom Fit crop, corners
     (p) => expect(p.media!.src).toBe(assetUrl(pictureB))
   )
 
-  // Choose media...: the library dialog asks for an image, and the pick replaces the file instead of adding a layer.
-  await chooseMedia(pictureA, 'Choose image')
+  // Choose media...: the pick replaces the file instead of adding a layer.
+  await chooseMedia(pictureA)
   await expect(files).toHaveValue(pictureA.id)
   await drive<MediaLayer>(
     PIC,
@@ -588,11 +589,11 @@ test('a video layer: library clip, Choose media, Autoplay video, Loop and Play s
   await rig.tab('Layer')
   const files = rig.pane.locator('select[title="Media library asset"]')
 
-  // The list offers clips only.
+  // The list offers clips and pictures alike.
   const names = await files.locator('option').allTextContents()
   expect(names).toContain(clipA.name)
   expect(names).toContain(clipB.name)
-  expect(names).not.toContain(pictureA.name)
+  expect(names).toContain(pictureA.name)
   await expect(files).toHaveValue(clipA.id)
 
   await drive<MediaLayer>(
@@ -605,8 +606,8 @@ test('a video layer: library clip, Choose media, Autoplay video, Loop and Play s
     }
   )
 
-  // Choose media... asks for a video and swaps the file on the same layer.
-  await chooseMedia(clipA, 'Choose video')
+  // Choose media... swaps the file on the same layer.
+  await chooseMedia(clipA)
   await drive<MediaLayer>(
     VID,
     async () => undefined,
@@ -1069,7 +1070,7 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
   const gradient = rig.pane.getByLabel('CSS gradient')
   const dim = rig.pane.getByLabel('Background dim')
   const fit = rig.pane.locator('[data-fit-controls] select')
-  const files = (kind: 'Image' | 'Video') => rig.pane.locator(`select[title="${kind} from the media library"]`)
+  const files = rig.pane.locator('select[title="Background from the media library"]')
   const fill = rig.pane.getByLabel('Fill', { exact: true })
 
   // Where it starts: Solid, with the colour the fixture has.
@@ -1153,24 +1154,26 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
       expect(s.backgroundSize).toBe(sizeOf[fitName])
     }
   }
-  await kindButton('Image').click()
-  await expect(files('Image')).toBeVisible()
-  const first = await files('Image').inputValue()
-  const pictures = [pictureA, pictureB]
-  expect(pictures.map((a) => a.id)).toContain(first)
-  const firstAsset = pictures.find((a) => a.id === first)!
-  const otherAsset = pictures.find((a) => a.id !== first)!
+  // Media: pictures and videos are one choice, as on a layer, starting on the library's first picture.
   await bg(
-    async () => undefined,
-    (b) => expect(b).toMatchObject({ type: 'image', assetId: first, fit: 'cover', dim: 0 }),
-    (s, where) => pictureIs(s, firstAsset, 'cover', where)
+    () => kindButton('Media').click(),
+    (b) => {
+      expect(b).toMatchObject({ type: 'image', fit: 'cover', dim: 0 })
+      expect(b.assetId, 'Media started on no file').toBeTruthy()
+    },
+    () => undefined
   )
-  const imageNames = await files('Image').locator('option').allTextContents()
-  expect(imageNames).toContain(pictureA.name)
-  expect(imageNames).not.toContain(clipA.name)
+  await expect(kindButton('Media')).toHaveAttribute('aria-pressed', 'true')
+  await expect(files).toHaveValue((await rig.savedSlide()).background.assetId!)
+  const mediaNames = await files.locator('option').allTextContents()
+  expect(mediaNames).toContain(pictureA.name)
+  expect(mediaNames, 'the list offers no videos beside the pictures').toContain(clipA.name)
+  expect(mediaNames).toContain(clipB.name)
+  const firstAsset = pictureA
+  const otherAsset = pictureB
   await bg(
-    () => files('Image').selectOption(otherAsset.id).then(() => undefined),
-    (b) => expect(b).toMatchObject({ type: 'image', assetId: otherAsset.id }),
+    () => files.selectOption(otherAsset.id).then(() => undefined),
+    (b) => expect(b).toMatchObject({ type: 'image', assetId: otherAsset.id, fit: 'cover' }),
     (s, where) => pictureIs(s, otherAsset, 'cover', where)
   )
   for (const value of ['contain', 'fill', 'blur', 'custom', 'cover']) {
@@ -1208,42 +1211,36 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
   )
   await expect(rig.pane.getByText('40%', { exact: true })).toBeVisible()
 
-  // Choose media...: the library dialog asks for an image, and the pick goes on the background.
-  await chooseMedia(firstAsset, 'Choose image')
+  // Choose media...: the pick goes on the background, under the same veil.
+  await chooseMedia(firstAsset)
   await bg(
     async () => undefined,
     (b) => expect(b).toMatchObject({ type: 'image', assetId: firstAsset.id, dim: 0.4 }),
     (s, where) => pictureIs(s, firstAsset, 'cover', where)
   )
-  await expect(files('Image')).toHaveValue(firstAsset.id)
+  await expect(files).toHaveValue(firstAsset.id)
 
-  // Video: the first clip, playing and looping without sound, under the same veil.
-  await kindButton('Video').click()
+  // A clip from the same list makes it a video, playing and looping without sound, under the same veil.
+  await files.selectOption(clipA.id)
   await expect.poll(async () => (await rig.slideOnCanvas()).media?.tag).toBe('VIDEO')
-  const clip = await files('Video').inputValue()
-  expect([clipA.id, clipB.id]).toContain(clip)
-  const otherClip = clip === clipA.id ? clipB : clipA
   await bg(
     async () => undefined,
-    (b) => expect(b).toMatchObject({ type: 'video', assetId: clip, loop: true, autoplay: true, muted: true, fit: 'cover', dim: 0.4 }),
+    (b) => expect(b).toMatchObject({ type: 'video', assetId: clipA.id, loop: true, autoplay: true, muted: true, fit: 'cover', dim: 0.4 }),
     (s) => {
       expect(s.media!.video).toEqual({ autoplay: true, loop: true, muted: true })
       expect(s.dim).toBeCloseTo(0.4, 5)
     }
   )
-  const clipNames = await files('Video').locator('option').allTextContents()
-  expect(clipNames).toContain(clipB.name)
-  expect(clipNames).not.toContain(pictureA.name)
   await bg(
-    () => files('Video').selectOption(otherClip.id).then(() => undefined),
-    (b) => expect(b).toMatchObject({ type: 'video', assetId: otherClip.id }),
-    (s) => expect(s.media!.src).toBe(assetUrl(otherClip))
+    () => files.selectOption(clipB.id).then(() => undefined),
+    (b) => expect(b).toMatchObject({ type: 'video', assetId: clipB.id }),
+    (s) => expect(s.media!.src).toBe(assetUrl(clipB))
   )
-  await chooseMedia(clip === clipA.id ? clipA : clipB, 'Choose video')
+  await chooseMedia(clipA)
   await bg(
     async () => undefined,
-    (b) => expect(b).toMatchObject({ type: 'video', assetId: clip }),
-    (s) => expect(s.media!.src).toBe(assetUrl(clip === clipA.id ? clipA : clipB))
+    (b) => expect(b).toMatchObject({ type: 'video', assetId: clipA.id }),
+    (s) => expect(s.media!.src).toBe(assetUrl(clipA))
   )
   await bg(
     () => dim.fill('0'),
@@ -1312,7 +1309,7 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
       } else expect(s.backgroundImage).toContain('conic-gradient')
     }
   )
-  for (const name of ['Solid', 'Gradient', 'Image', 'Video']) await expect(kindButton(name)).toBeDisabled()
+  for (const name of ['Solid', 'Gradient', 'Media']) await expect(kindButton(name)).toBeDisabled()
   await expect(colorHex).toHaveCount(0)
   await expect(gradient).toHaveCount(0)
   await bg(
@@ -1320,12 +1317,12 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
     (b) => expect(b).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[4] }),
     (s) => expect(s.backgroundImage).toContain(PRESETS[4])
   )
-  for (const name of ['Solid', 'Gradient', 'Image', 'Video']) await expect(kindButton(name)).toBeEnabled()
+  for (const name of ['Solid', 'Gradient', 'Media']) await expect(kindButton(name)).toBeEnabled()
 
   // A slide that was never filled (what a theme writes) is unfilled here, and Fill gives it the first preset.
   await rig.pickSlide(1)
   await expect(fill).not.toBeChecked()
-  for (const name of ['Solid', 'Gradient', 'Image', 'Video']) await expect(kindButton(name)).toBeDisabled()
+  for (const name of ['Solid', 'Gradient', 'Media']) await expect(kindButton(name)).toBeDisabled()
   await bg(
     () => fill.check(),
     (b) => expect(b).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[0] }),
@@ -1841,7 +1838,7 @@ test('a run of colour, gradient, dim, stroke, radius and opacity changes is one 
     runs[2]
   )
 
-  await kindButton('Image').click()
+  await kindButton('Media').click()
   const dim = (): Promise<string> => rig.pane.getByLabel('Background dim').inputValue()
   await asOneStep(
     'the background dim',

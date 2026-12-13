@@ -27,7 +27,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Adding content',
-          p: 'Use + Add content above the slides, the + beside the item list, or right-click empty space on the Library tab. New items and imports ask which library folder they go in and, optionally, which playlist.',
+          p: 'Use + Add content above the slides, the + beside the item list, or right-click empty space on the Library tab. New items and imports ask which library folder they go in and, optionally, which playlist. The folder and playlist you chose last are chosen for you next time, with songs’ folder kept apart; opening another playlist offers that one instead.',
           list: [
             'New song: paste the lyrics. Section names such as [Chorus] or Verse 2: on their own line become the slides’ sections.',
             'New presentation: an empty presentation. File → New Item (Ctrl+N, ⌘N on Mac) does the same.',
@@ -156,7 +156,7 @@ export const SERVICE: DocGroup = {
           list: [
             'Text box (T): double-click a text box to type in it, or select it and press Enter.',
             'Timer: the running timer as 0:00 (M:S) or 00:00:00 (H:M:S), with what to do when it ends.',
-            'Image and Video: a picture or video layer, from the media window. Choose media… in the Layer tab replaces the selected picture; in the Slide tab it sets the background.',
+            'Media: a picture or video layer, from the media window. Choose media… in the Layer tab replaces the selected layer’s picture or video; in the Slide tab it sets the background.',
             'Insert icon and Insert shape: pick from the built-in sets. Shapes have Fill & stroke and Corner radius in the Layer tab.',
             'HTML layer: your own HTML and CSS, in the HTML tab.',
             'Right-click the canvas for Add text box, Add timer, Add HTML layer, Paste slide, Select all layers and Slide properties.'
@@ -185,7 +185,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Slide settings and notes',
-          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient, Image or Video, with Dim. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations sets the slide transition and its duration, and each layer’s entrance (Fade, Rise or Zoom), played on the screens as the slide appears.',
+          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient or Media, with Dim. Media is a picture or a video. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations sets the slide transition and its duration, and each layer’s entrance (Fade, Rise or Zoom), played on the screens as the slide appears.',
           note: 'To follow a presentation named in the order of service, Auto matches what is said against each slide’s notes, under the canvas. Write the point each slide makes, or the verse it leads to.'
         },
         {

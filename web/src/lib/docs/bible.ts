@@ -43,7 +43,8 @@ export const BIBLE: DocGroup = {
             'The same reference is not sent again by itself within two minutes.',
             'A chapter heard without its verse (Held back) is never sent by itself.',
             'An item in the order of service can set what Auto live sends while it runs, such as only its songs, or nothing at all.',
-            'Verses must be on under Auto live sends, in Settings → Bible & AI → General.'
+            'Verses must be on under Auto live sends, in Settings → Bible & AI → General.',
+            'A passage such as “Romans 8 verses 28 to 39” goes up as its first verse. As the reader reads, the next verse goes up, including past the end of the passage if they read on. See Scripture on screen.'
           ],
           note: 'Auto live starts off each time the app opens. Starting Auto turns it on; turned off while Auto runs, nothing goes up by itself, songs included.'
         },
@@ -69,7 +70,8 @@ export const BIBLE: DocGroup = {
             'Strict matching: requires closer wording before a verse is suggested. On by default.',
             'Phrase length (min / max): how many words are checked together. 6, with no maximum (0), by default.',
             'Context lines: how many earlier transcript lines are checked with each new one, so a quote broken by a pause still matches. 3 by default.',
-            'Switch to a version the preacher names, under Versions: on by default (see above).'
+            'Switch to a version the preacher names, under Versions: on by default (see above).',
+            'Show a passage one verse at a time, under Reading: on by default (see Scripture on screen).'
           ]
         },
         {
@@ -282,7 +284,7 @@ export const BIBLE: DocGroup = {
       sections: [
         {
           h: 'Sending a verse live',
-          p: 'Scripture reaches the screens only while the header reads Output on. With Output off, it shows only in the Program preview.',
+          p: 'Scripture reaches the screens only while Audience in the header is on. With it off, it shows only in the Program preview.',
           list: [
             'Click a card in the Detected panel, a search result, or a verse in the chapter browser.',
             'Or select one and press Shift+Enter. In the chapter browser, Enter works too.',
@@ -290,12 +292,14 @@ export const BIBLE: DocGroup = {
             'Press Go live on a translation in Compare translations.',
             'Turn on Auto live to let detected verses go up by themselves.'
           ],
-          note: 'A passage goes up as one screen. When the scripture theme’s Size is Auto, the text shrinks to fit its box.'
+          note: 'A passage goes up a verse at a time, from its first verse, so the words stay large. To send a passage as one screen, turn off Show a passage one verse at a time in Settings → Bible & AI → Detection, under Reading; with the scripture theme’s Size on Auto, the text then shrinks to fit its box.'
         },
         {
           h: 'Moving through a passage',
           p: 'In the chapter browser, press Down to select the next verse and Enter to send it; once a verse is up, Down and Up send the verse they reach without Enter. With Follow live verse in Bible tab on, the browser is already on the live verse.',
           list: [
+            'With Auto live on, the app follows the reader: the next verse goes up as they finish one verse or start the next, and a verse they skip to goes up when they read it. A passage that runs into the next chapter is followed into it. Nothing moves while the room sings.',
+            'While a verse is up with Auto live on, “next verse”, “go on to verse 9”, “skip to verse 12”, “back to verse 3” or “go back one verse” from the pulpit is done at once.',
             'On search results, Prev verse and Next verse step the card; click it to send.',
             'Voice commands act on the live verse: “next verse”, “previous verse”, “next chapter”, “previous chapter”, “go to verse 5”. Turn on Screen commands in Settings → Hotkeys first.',
             'Requests from the room can suggest or carry out “next verse, please” from the pulpit.'

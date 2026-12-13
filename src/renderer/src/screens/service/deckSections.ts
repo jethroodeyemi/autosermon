@@ -57,27 +57,47 @@ export const guessUnits = (thumbWidth: number): DeckUnits => ({
 export const cardsPerRow = (width: number, cardWidth: number, gap = GRID_GAP): number =>
   Math.max(1, Math.floor((width + gap) / (cardWidth + gap)))
 
-/** The width a deck last measured its cards' room at: the next deck starts there, and rarely draws twice. */
+/**
+ * The width a deck last measured its cards' room at: the next deck starts
+ * there, and rarely draws twice. The Size slider follows it too, as its right
+ * end (subscribeDeckWidth).
+ */
 let deckWidthSeen = 0
+const deckWidthListeners = new Set<() => void>()
 export const lastDeckWidth = (): number => deckWidthSeen
 export const keepDeckWidth = (width: number): void => {
-  if (width > 0) deckWidthSeen = width
+  if (!(width > 0) || width === deckWidthSeen) return
+  deckWidthSeen = width
+  for (const heard of deckWidthListeners) heard()
+}
+export const subscribeDeckWidth = (heard: () => void): (() => void) => {
+  deckWidthListeners.add(heard)
+  return () => void deckWidthListeners.delete(heard)
 }
 
 /** The narrowest a card is drawn, however narrow the deck. */
 const MIN_CARD = 80
 
+/** A card's width before the deck has been measured: the slider's right end is no size to guess at. */
+const UNMEASURED_MAX = 1200
+
 /**
- * The width each card is drawn at: as many as fit at the size the slider asks
- * for, sharing the row between them. Cards were drawn at exactly the slider's
- * size, so a row left whatever did not fit another card empty at its right
- * (user, Nov 2026: "why don't the slides on that row expand to fill the row").
- * A deck narrower than one card draws that card at the deck's width.
+ * The width each card is drawn at: the Size slider's, no wider than the deck.
+ *
+ * Cards were drawn as many as fit at the slider's size, widened to share the
+ * row (user, Nov 2026: "why don't the slides on that row expand to fill the
+ * row"). Their size then moved only when the number in a row did, 4, 3, 2, 1
+ * across, and one card filled the deck a quarter of the way along the slider
+ * (user, 9 Dec 2026: "shouldn't the sizing be more fluid"). Drawn at the
+ * slider's size, a row starts at the left and keeps the grid's gap, and what
+ * is left over is at its right: spread between the cards it read as gaps
+ * opening up as the slider moved (user, the same day: "why not align them
+ * left so all the extra space is to the right"). The slider's right end
+ * (DECK_SIZES.fill) is one card the deck's width.
  */
-export const fittedCardWidth = (width: number, asked: number, gap = GRID_GAP): number => {
-  if (!(width > 0)) return asked
-  const n = cardsPerRow(width, asked, gap)
-  return Math.max(MIN_CARD, Math.floor((width - (n - 1) * gap) / n))
+export const fittedCardWidth = (width: number, asked: number): number => {
+  if (!(width > 0)) return Math.min(asked, UNMEASURED_MAX)
+  return Math.max(MIN_CARD, Math.min(Math.round(asked), Math.floor(width)))
 }
 
 /**

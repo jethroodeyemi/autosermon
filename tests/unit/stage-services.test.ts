@@ -85,11 +85,13 @@ const song: ServiceItem = {
 /** The program service on settings holding these outputs, with a library that knows the song. */
 const startProgram = (
   outputs: unknown[],
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  tweak?: (settings: ReturnType<typeof defaultSettings>) => void
 ): { screens: Screens; call: (key: string, ...args: unknown[]) => unknown; patches: unknown[] } => {
   const handlers = new Map<string, Handler>()
   const settings = defaultSettings()
   settings.display.outputs = outputs as Output[]
+  tweak?.(settings)
   const patches: unknown[] = []
   const services: Record<string, unknown> = {
     library: { getItem: (id: string) => (id === song.id ? song : undefined) },
@@ -274,16 +276,39 @@ describe('the next slide on the program', () => {
       server: { broadcast: (_channel: string, state: ProgramState) => published.push(state.next) }
     })
     screens.show({ type: 'scripture', ref: 'John 3:16-17', translation: 'KJV', verses: [john(16), john(17)] })
+    // A passage goes up a verse at a time, the passage kept as the reading it belongs to.
+    expect(screens.state().content).toMatchObject({ ref: 'John 3:16', verses: [{ verse: 16 }], reading: { chapter: 3, verse: 16, endVerse: 17 } })
     // The publish did not wait: nothing yet, and the translation is being read in.
     expect(screens.state().next).toBeNull()
     expect(warmed).toBe(1)
-    expect(asked.at(-1)).toEqual({ chapter: 3, verse: 17 })
-    // Then the screens are given the verse after the range, without anything else happening.
-    await vi.waitFor(() => expect(screens.state().next).toMatchObject({ type: 'scripture', ref: 'John 3:18' }))
-    expect(published.at(-1)).toMatchObject({ type: 'scripture', translation: 'KJV', verses: [{ verse: 18 }] })
+    expect(asked.at(-1)).toEqual({ chapter: 3, verse: 16 })
+    // Then the screens are given the verse after it, without anything else happening.
+    await vi.waitFor(() => expect(screens.state().next).toMatchObject({ type: 'scripture', ref: 'John 3:17' }))
+    expect(published.at(-1)).toMatchObject({ type: 'scripture', translation: 'KJV', verses: [{ verse: 17 }] })
     // A note has none.
     screens.show({ type: 'note', note: { id: 'n', type: 'point', text: 'Pray' } as never })
     expect(screens.state().next).toBeNull()
+    screens.clearAll()
+  })
+
+  it('is the verse after the range for a passage shown whole, with a verse at a time off', async () => {
+    const john = (verse: number): Verse => ({
+      ref: `John 3:${verse}`,
+      bookIndex: 43,
+      book: 'John',
+      chapter: 3,
+      verse,
+      text: `John 3:${verse} words`,
+      translation: 'KJV'
+    })
+    const bible = { isLicensed: () => false, verseAfter: (_t: string, at: { verse: number }) => john(at.verse + 1), warm: async () => true }
+    const { screens } = startProgram([placeholder({ id: 'a' })], { bible }, (s) => {
+      s.bible.general.followReading = false
+    })
+    screens.show({ type: 'scripture', ref: 'John 3:16-17', translation: 'KJV', verses: [john(16), john(17)] })
+    expect(screens.state().content).toMatchObject({ ref: 'John 3:16-17', verses: [{ verse: 16 }, { verse: 17 }] })
+    expect(screens.state().content).not.toHaveProperty('reading')
+    expect(screens.state().next).toMatchObject({ type: 'scripture', ref: 'John 3:18' })
     screens.clearAll()
   })
 })

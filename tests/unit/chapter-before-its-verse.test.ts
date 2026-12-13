@@ -265,8 +265,19 @@ describe('a book name at the end of one window', () => {
 
 describe('a complete citation', () => {
   it('is not held at all', () => {
-    expect(raised((d) => d.onFinalLine('turn with me to Psalm 150 verse 6'))).toEqual([['Psalms 150:6', 0]])
+    expect(raised((d) => d.onFinalLine('turn with me to Psalm 119 verse 105'))).toEqual([['Psalms 119:105', 0]])
     expect(raised((d) => d.onProvisionalLine('open with me to Romans chapter 8 verse 28'))).toEqual([['Romans 8:28', 0]])
+  })
+
+  // Except a units the settled words stop on, the front of a teen maybe: it waits for the next words (verse-settled-tail.test.ts).
+  it('ending the settled words on a units, waits for the words after it', () => {
+    expect(
+      raised((d, wait) => {
+        d.onFinalLine('turn with me to Psalm 150 verse 6')
+        wait(500)
+        d.onProvisionalLine('turn with me to Psalm 150 verse 6 Let every thing that hath breath')
+      })
+    ).toEqual([['Psalms 150:6', 500]])
   })
 })
 

@@ -346,7 +346,8 @@ const refreshAccess = async (): Promise<string | null> => {
   try {
     const res = await call<{ accessToken: string; expiresIn: number }>('/api/v1/device/refresh', {
       method: 'POST',
-      body: { refreshToken }
+      // The version too, so the workspace's device list follows the app's updates.
+      body: { refreshToken, appVersion: appVersion() }
     })
     access = { token: res.accessToken, expiresAt: Date.now() + res.expiresIn * 1000 }
     return access.token
@@ -515,6 +516,10 @@ const syncOnce = async (confirming = false): Promise<AccountState> => {
  * with, and never editable — counts as unset, so no two machines on an
  * account arrive with the same label.
  */
+/** This computer's platform, as the site's device list names it. */
+const devicePlatform = (): 'MACOS' | 'LINUX' | 'WINDOWS' =>
+  process.platform === 'darwin' ? 'MACOS' : process.platform === 'linux' ? 'LINUX' : 'WINDOWS'
+
 const deviceLabel = (ctx: ServiceContext): string => {
   const saved = cleanDeviceName(ctx.settings().account.deviceName ?? '')
   return saved && saved !== LEGACY_DEVICE_NAME ? saved : computerName()
@@ -562,7 +567,8 @@ const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: st
   stopPolling()
   const start = await call<DeviceStart>('/api/v1/device/authorize', {
     method: 'POST',
-    body: { deviceName: deviceLabel(ctx), deviceId: ctx.settings().account.deviceId }
+    // The platform and version too: without them the site listed every computer signed in this way as Windows, with no version.
+    body: { deviceName: deviceLabel(ctx), deviceId: ctx.settings().account.deviceId, platform: devicePlatform(), appVersion: appVersion() }
   })
 
   const deadline = Date.now() + start.expiresIn * 1000
@@ -639,7 +645,7 @@ const adopt = async (ctx: ServiceContext, sessionToken: string): Promise<void> =
       sessionToken,
       installId: settings.deviceId,
       deviceName: deviceLabel(ctx),
-      platform: process.platform === 'darwin' ? 'MACOS' : process.platform === 'linux' ? 'LINUX' : 'WINDOWS',
+      platform: devicePlatform(),
       appVersion: appVersion()
     }
   })

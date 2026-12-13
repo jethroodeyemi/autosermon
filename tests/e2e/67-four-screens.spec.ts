@@ -40,6 +40,7 @@ test.afterAll(async () => {
   if (h) {
     await invoke(h.page, 'program:clear').catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    await invoke(h.page, 'program:setStageLive', false).catch(() => undefined)
     const outputs = await invoke<Output[]>(h.page, 'program:outputs').catch(() => [])
     for (const o of outputs) {
       if (o.windowed) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
@@ -229,6 +230,7 @@ test('each screen paints the same slide in its own place', async () => {
   })
 
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'program:show', {
     type: 'slide',
     itemId: saved.id,

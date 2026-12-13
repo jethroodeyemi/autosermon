@@ -228,6 +228,12 @@ const citesPsalm = (tail: string, after: string): boolean => {
   return verse >= 1 && verse <= verseCount(psalms.index, chapter)
 }
 
+/** Words a misheard book never ends on, as the second of two (see the pair in repairHeardBooks). */
+const PAIR_ENDS = new Set(['at', 'to', 'in', 'of', 'on', 'for', 'from', 'with', 'by', 'as', 'and', 'or', 'the', 'a', 'an', 'is', 'it'])
+
+/** Little words a speaker puts between a book and its chapter: "1 Kings also chapter 3". */
+const BETWEEN_BOOK_AND_CHAPTER = new Set(['also', 'again', 'now', 'too', 'then', 'there', 'here', 'still', 'even', 'um', 'uh', 'er'])
+
 /*
  * One or two words immediately before something shaped like a chapter number.
  * The lookahead is the safety: this only ever considers words that are already
@@ -333,6 +339,25 @@ export const repairHeardBooks = (text: string): string =>
     if (at < 0) return whole
     const lastWord = parts[at]
     if (findBook(lastWord)) return whole
+    /*
+     * Nor a word straight after a book the parser knows: the book has been
+     * said, and this word is in the sentence around it. On 29 Nov "In 1 Kings
+     * also chapter 3, verse 4 and 5" had "also" standing before the chapter,
+     * one edit from Amos once the vowels go, and Amos 3:4-5 went up while the
+     * preacher told the story of Solomon. A little word there ("also", "again")
+     * is dropped, so the book it follows is read with its chapter.
+     */
+    const before = at > 0 ? parts[at - 1] : ''
+    // Its number may be in the words before the match ("In 1" matched on its own, leaving "Kings also").
+    const namesBook = (word: string): boolean =>
+      Boolean(findBook(`${ordinal ?? ''}${word}`.trim()) || findBook(word)) ||
+      BOOKS.some((b) => b.name.replace(/^\s*(?:[123]|I{1,3})\s+/i, '').trim().toLowerCase() === word.toLowerCase())
+    if (before && namesBook(before)) {
+      if (!BETWEEN_BOOK_AND_CHAPTER.has(lastWord.toLowerCase())) return whole
+      const kept = [...parts]
+      kept.splice(at, 1)
+      return `${ordinal ?? ''}${kept.join(' ')}${tail}`
+    }
 
     /*
      * The last word first, and both words only if that finds nothing.
@@ -342,7 +367,13 @@ export const repairHeardBooks = (text: string): string =>
      * books do arrive as two words, so the pair is still worth trying, but
      * only as a fallback.
      */
-    const pair = at > 0 ? `${parts[at - 1]} ${lastWord}` : ''
+    /*
+     * Not a pair that ends on a little word: no book is heard as a word and
+     * then "at" or "to". On 13 Sep (verse audit, 8 Dec night) "Look at 15
+     * verse 20" went up as Luke 15:20, the pair one edit from Luke, while the
+     * preacher was reading Isaiah 59:20.
+     */
+    const pair = at > 0 && !PAIR_ENDS.has(lastWord.toLowerCase()) ? `${parts[at - 1]} ${lastWord}` : ''
     /*
      * A psalm is never numbered, so an ordinal in front of the word means it
      * is not one: "1 Sam 24 verse 3" is the alias the parser already reads as

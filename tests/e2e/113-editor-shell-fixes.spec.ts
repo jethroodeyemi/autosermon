@@ -223,8 +223,8 @@ test('a picture chosen in the Props editor lands in the prop, not in the service
   const itemBefore = await savedItem()
   const itemsBefore = (await snapshot()).items.length
 
-  await tool(scope, 'Image').click()
-  const modal = h.page.getByRole('dialog', { name: 'Choose image' })
+  await tool(scope, 'Media').click()
+  const modal = h.page.getByRole('dialog', { name: 'Choose media' })
   await expect(modal).toBeVisible()
   await modal.getByRole('button', { name: 'Media library' }).click()
   await modal.locator(`button[title^="${asset.name} ·"]`).click()
@@ -355,10 +355,10 @@ const DIALOGS: DialogCase[] = [
     open: (scope) => saveMenu(scope, /^Save as theme/)
   },
   {
-    name: 'Choose image',
-    title: 'Choose image',
+    name: 'Choose media',
+    title: 'Choose media',
     open: async (scope) => {
-      await tool(scope, 'Image').click()
+      await tool(scope, 'Media').click()
     }
   },
   {

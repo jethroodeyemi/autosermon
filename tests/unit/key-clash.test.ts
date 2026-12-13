@@ -48,7 +48,7 @@ describe('hotkeyClash', () => {
   it('finds the menu commands', () => {
     expect(hotkeyClash('blackout', 'Mod+N', bindings(), 'win32')).toEqual({ kind: 'fixed', use: 'New Item' })
     expect(hotkeyClash('blackout', 'Mod+Shift+E', bindings(), 'linux')).toEqual({ kind: 'fixed', use: 'Export' })
-    expect(hotkeyClash('blackout', 'Mod+Enter', bindings(), 'darwin')).toEqual({ kind: 'fixed', use: 'Output On' })
+    expect(hotkeyClash('blackout', 'Mod+Enter', bindings(), 'darwin')).toEqual({ kind: 'fixed', use: 'Audience On' })
   })
 
   it('knows which menu keys belong to which computer', () => {

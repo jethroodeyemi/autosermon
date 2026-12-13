@@ -113,7 +113,27 @@ function schedule(): void {
   timer.unref?.()
 }
 
+type ErrorListener = (parts: unknown[]) => void
+const errorListeners: ErrorListener[] = []
+let telling = false
+
+/** Hears every error-level line, as logged: the error report counts them (services/error-report.ts). */
+export function onErrorLogged(listener: ErrorListener): void {
+  errorListeners.push(listener)
+}
+
 function write(level: LogLevel, parts: unknown[]): void {
+  if (level === 'error' && !telling) {
+    telling = true
+    for (const listener of errorListeners) {
+      try {
+        listener(parts)
+      } catch {
+        /* a listener's own failure is not logged: that would call it again */
+      }
+    }
+    telling = false
+  }
   if (LEVEL_ORDER[level] < LEVEL_ORDER[minLevel]) return
   const line = format(level, parts)
   toConsole(level, line)

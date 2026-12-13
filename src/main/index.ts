@@ -45,6 +45,7 @@ import streamModule from './services/stream'
 import serverModule from './services/server'
 import systemModule from './services/system'
 import checkinModule from './services/checkin'
+import errorReportModule from './services/error-report'
 import { appVersion } from './version'
 
 const APP_USER_MODEL_ID = 'com.autosermon.app'
@@ -79,7 +80,8 @@ const MODULES: ServiceModule[] = [
   serverModule,
   systemModule,
   // Last, and it waits twenty seconds besides: never part of starting up.
-  checkinModule
+  checkinModule,
+  errorReportModule
 ]
 
 let ctx: ServiceContext | null = null
@@ -305,6 +307,12 @@ function installCrashHandlers(): void {
     flushLogSync()
     const message = reason instanceof Error ? reason.message : String(reason)
     ctx?.toast('error', `Something went wrong: ${message}`)
+  })
+
+  // A helper process that died (the graphics process, a utility): logged, so the error report counts it.
+  app.on('child-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit' || details.reason === 'killed') return
+    log.error(`child process gone (${details.type}, ${details.reason}, exit ${details.exitCode})`)
   })
 }
 

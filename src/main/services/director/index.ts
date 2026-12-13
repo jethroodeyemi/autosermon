@@ -63,14 +63,25 @@ import {
   nextListFor,
   pulpitOnly,
   shouldFollow,
+  songRuns,
   songUpHolds,
   staleReturn,
   switchesSooner,
+  talkedEntry,
   type SongMatch,
   type SongPosition
 } from './songs'
+import { SongTracker, slideLines, type HeardKey } from './song-tracker'
+import { SongFollower, keyShares } from './song-follower'
+import { keepSongOrder, loadSongOrders, songOrders } from './song-orders'
+import { RoomWindows, lyricTriples } from './session-model'
+import type { SoundReport } from '../transcription/sound-shape'
+import { parseReferences } from '../bible/parser'
+import { SongSpotter } from './song-spotter'
+import { lyricKeys } from './songs'
 import { prayerPoints } from './prayer'
-import { DeckFollower } from './deck'
+import { DeckFollower, READ_ON_VERSES, VERSE_FIRST_MS, takesFromVerse, wordsOf } from './deck'
+import { deckMeaning, stopMeaning } from './meaning'
 import { ASK_EVERY_MS, nameSong } from './name-song'
 
 /**
@@ -198,10 +209,48 @@ let knownUp: string | null = null
  * failed start would otherwise come back with Auto live on.
  */
 let autoLiveOn = false
+/**
+ * The line-level follower for the song up (song-follower.ts), wherever the
+ * engine times its words (onWords; the NVIDIA engine does): on 7 services'
+ * truth it had the sung line on the screens 70% of the sung time where the
+ * slide matcher it replaces had 54% (9 Dec 2026). AUTOSERMON_LINE_TRACKER=0
+ * leaves songs to the slide matcher; =old uses the word-by-word tracker
+ * before it (song-tracker.ts).
+ */
+const LINE_TRACKER = process.env.AUTOSERMON_LINE_TRACKER !== '0'
+const OLD_TRACKER = process.env.AUTOSERMON_LINE_TRACKER === 'old'
+/** The follower starts from the orders the room sang each song in before (song-orders.ts); AUTOSERMON_SONG_MEMORY=0 for a replay without. */
+const SONG_MEMORY = process.env.AUTOSERMON_SONG_MEMORY !== '0'
+/** The song spotter (song-spotter.ts) enters songs on their first words; needs the line follower's words. */
+const SPOTTER = LINE_TRACKER && process.env.AUTOSERMON_SPOTTER !== '0'
+let lineTracker: SongTracker | SongFollower | null = null
+/** Whether the line follower has the song: only once the engine has given words with their times. */
+const lineFollowing = (): boolean => LINE_TRACKER && wordsTimed
+let lineTicker: ReturnType<typeof setInterval> | null = null
+/** The engine's clock: the second after the last gate verdict, and the wall time it came. */
+let gateSecond = 0
+let gateWall = 0
+/** What the room sounded like, ten seconds at a time, for the session model; see SegmentTracker.hear. */
+const roomWindows = new RoomWindows()
+/** Whether the engine gives settled words with their times (the NVIDIA engine does); then lines are not counted again. */
+let wordsTimed = false
+/** The way the room went through the song being left, kept for the next time it is sung (song-orders.ts). */
+const keepOrder = (follower: SongTracker | SongFollower | null): void => {
+  if (!SONG_MEMORY || !(follower instanceof SongFollower)) return
+  const slides = items.get(follower.itemId)?.slides ?? []
+  keepSongOrder(
+    follower.itemId,
+    follower.order().flatMap((s) => (slides[s] ? [slides[s].id] : []))
+  )
+}
 /** The place in the song is gone, and with it the slide just left. */
 const forgetPlace = (): void => {
+  keepOrder(lineTracker)
   position = null
   left = null
+  lineTracker = null
+  if (lineTicker) clearInterval(lineTicker)
+  lineTicker = null
 }
 /*
  * "Never happened" has to read as long ago, not as a moment ago.
@@ -354,8 +403,26 @@ let lastSungVoteAt = -Infinity
 let soundSeen = false
 /** The gate's verdicts of the last few seconds, voiced or not, for `switchesSooner`. */
 let gateSlices: Array<{ at: number; voiced: boolean }> = []
-/** The gate's verdicts over the last minute, for whether the room is really singing. */
-let minuteSlices: Array<{ at: number; voiced: boolean }> = []
+/** The gate's verdicts over the last minute, for whether the room is really singing (and, `speech`, talking). */
+let minuteSlices: Array<{ at: number; voiced: boolean; speech?: boolean }> = []
+/**
+ * Whether the gate has heard more speech than singing over the last ten
+ * seconds, and at least half of them speech.
+ *
+ * A reference said outright was held as sung on 8 Dec (verse audit) eight
+ * times in four services: "John chapter 5 reading from verse 6" twelve seconds
+ * late over a minute three quarters voiced, "Luke, chapter 8 … I will read
+ * from verse 43" never, while the follower moved the worship song's slide on
+ * the words, and "Revelations chapter 3, from verse 1 to 3" while a spoken
+ * line counted as a lyric. In every one the gate called most of the seconds
+ * before it speech. Sung lines are called voiced 98% of the time.
+ */
+const SPEAKING_WINDOW_MS = 10_000
+const speakingNow = (at: number): boolean => {
+  const recent = minuteSlices.filter((s) => at - s.at <= SPEAKING_WINDOW_MS && s.at <= at)
+  const speech = recent.filter((s) => s.speech === true && !s.voiced).length
+  return speech >= SPEAKING_WINDOW_MS / 2000 && speech >= recent.filter((s) => s.voiced).length
+}
 /** The share of the gate's verdicts called voiced over the window a switch asks about. */
 const voicedShare = (at: number): number => {
   const window = gateSlices.filter((s) => at - s.at <= SWITCH_VOICED_WINDOW_MS)
@@ -575,11 +642,18 @@ const state = (): DirectorState => {
      * sung. No minute of the sermon reached 45, and the readings the app got
      * right that morning were said over 17 to 30.
      */
-    singingNow:
-      songIsOnTheScreens(position !== null, Math.min(now() - lastSongAt, now() - lastLyricAt), SINGING_MEMORY_MS) ||
-      sustainsSinging(minuteSlices, now())
+    singingNow: singingNowAt(now())
   }
 }
+
+/**
+ * A song up and sung lately, or the room sustaining singing — unless the gate
+ * hears the room talking now (see speakingNow).
+ */
+const singingNowAt = (at: number): boolean =>
+  !speakingNow(at) &&
+  (songIsOnTheScreens(position !== null, Math.min(at - lastSongAt, at - lastLyricAt), SINGING_MEMORY_MS) ||
+    sustainsSinging(minuteSlices, at))
 
 /**
  * What the renderer was last told about the singing, so a change reaches it.
@@ -754,6 +828,18 @@ const buildIndexes = (snapshot: Pick<LibrarySnapshot, 'playlists'>): void => {
   }
 
   songCount = new Set([songIndex, ...songIndexes.values()].flatMap((index) => index.songs())).size
+  /*
+   * The session model counts each window's words that are lines of the
+   * morning's songs: the service's list and every list its parts name.
+   */
+  const lists = [playlist, ...sessions.map((s) => (s.playlistId ? snapshot.playlists.find((p) => p.id === s.playlistId) : undefined))]
+  const sung = distinct(
+    lists
+      .flatMap((list) => list?.itemIds ?? [])
+      .map((id) => items.get(id))
+      .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
+  )
+  roomWindows.setLyrics(lyricTriples(sung))
   followedIds = followed
   builtLists = listsKey(snapshot)
   builtOutside = outside
@@ -1006,6 +1092,20 @@ const noteShown = (what: string, name: string, slideIndex: number, why: string |
 }
 
 const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string): void => {
+  /*
+   * Entering a song, the line tracker places the room in it from the words of
+   * the last few seconds before the first slide goes up, so the slide the
+   * words were matched to is not put up only to be replaced a moment later.
+   */
+  let fresh: SongTracker | SongFollower | null = null
+  if (lineFollowing() && lineTracker?.itemId !== itemId) {
+    const entering = slideNow(itemId, slideIndex)?.item
+    if (entering?.kind === 'song') {
+      fresh = newTracker(entering, slideIndex)
+      const first = fresh.target(engineNow(), now() - singingAt < STILL_SINGING_MS, slideIndex)
+      if (first !== null) slideIndex = first
+    }
+  }
   const found = slideNow(itemId, slideIndex)
   if (!found) return
   const { item, slide } = found
@@ -1033,11 +1133,19 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
   )
   if (shown === false) return
   const entered = position?.itemId !== itemId
+  // The fit of a song just entered is of its own words: those that entered it, and on.
+  if (entered) fitFrom = engineNow() - FIT_ENTRY_SECONDS
   if (position && (position.itemId !== itemId || position.slideIndex !== slideIndex)) {
     left = { ...position, at: now(), settled }
   }
   position = { itemId, slideIndex }
+  if (item.kind === 'song' && !songsUp.includes(itemId)) songsUp.push(itemId)
   knownUp = `${itemId}|${slideIndex}`
+  if (fresh) {
+    keepOrder(lineTracker)
+    lineTracker = fresh
+    lineTicker ??= setInterval(steer, LINE_TICK_MS)
+  }
   if (settled) lastSongAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   shownSettled = settled
@@ -1062,6 +1170,287 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
   publish()
 }
 
+/** How often the line tracker is asked which slide the room is on. */
+const LINE_TICK_MS = 250
+/** A voiced gate verdict this recent counts as the room still singing, for time to carry the position on. */
+const STILL_SINGING_MS = 3000
+
+/** The engine's second now: the gate's last, carried on by the wall clock for at most a second and a half. */
+const engineNow = (): number => gateSecond + Math.min(1.5, Math.max(0, (Date.now() - gateWall) / 1000))
+
+/** Heard words this many seconds old or newer are handed to a line tracker that starts. */
+const RECENT_SECONDS = 8
+/** The newest settled words, and the newest reading of the words after them. */
+let recentSettled: HeardKey[] = []
+let recentGlimpse: HeardKey[] = []
+
+/*
+ * Whether the room's words are the song up's at all. Of the last 12 settled lyric
+ * words (in 30 s), the share that are words of the song: 0.67 at the median while
+ * a song was sung on 7 services' truth, under 0.4 for 8% of it; 0.25 while a
+ * song stayed up that nobody sang (another song, one not in the library, the
+ * preaching). Under FIT_MIN the follower holds; under it for UNFIT_CLEAR_MS the
+ * song comes down, which never happened inside a sung song (0 of 45) and took
+ * down one praise session's song that stayed up over ten minutes of another (6 Dec).
+ */
+const FIT_WORDS = 12
+const FIT_LEAST = 8
+const FIT_SECONDS = 30
+const FIT_MIN = 0.35
+const UNFIT_CLEAR_MS = 30_000
+let fitWords: HeardKey[] = []
+let unfitSince: number | null = null
+/**
+ * Words before this engine second say nothing of the song up: it was entered
+ * then, on words a few seconds old. Counting the talk or the song before it
+ * held the follower through a new song's first lines (replayed, h3Kw 63 -> 53%).
+ */
+const FIT_ENTRY_SECONDS = 6
+let fitFrom = -Infinity
+const songWords = new Map<Id, Set<string>>()
+const wordsOfSong = (itemId: Id): Set<string> => {
+  let words = songWords.get(itemId)
+  if (!words) {
+    words = new Set((items.get(itemId)?.slides ?? []).flatMap((slide) => slideLines(slide).flatMap((line) => lyricKeys(line))))
+    songWords.set(itemId, words)
+  }
+  return words
+}
+/** The share of the room's newest settled words that are words of `itemId`, or null with too few. */
+const fitOf = (itemId: Id): number | null => {
+  const heard = fitWords.filter((w) => w.at >= fitFrom)
+  if (heard.length < FIT_LEAST) return null
+  const words = wordsOfSong(itemId)
+  return heard.filter((w) => words.has(w.key)).length / heard.length
+}
+const songUnfit = (): boolean => {
+  if (!position) return false
+  const fit = fitOf(position.itemId)
+  return fit !== null && fit < FIT_MIN
+}
+
+/** A line tracker for song `item` entered at `slideIndex`, told the words of the last few seconds. */
+/** How common each lyric word is in the library, for the line follower; worked out again when the library changes. */
+let sharesOf = ''
+let shares: Map<string, number> | undefined
+const libraryShares = (): Map<string, number> => {
+  const key = `${builtLists}|${items.size}`
+  if (!shares || key !== sharesOf) {
+    sharesOf = key
+    shares = keyShares([...items.values()].filter((item) => item.kind === 'song'))
+  }
+  return shares
+}
+
+const newTracker = (item: ServiceItem, slideIndex: number): SongTracker | SongFollower => {
+  const t = OLD_TRACKER ? new SongTracker(item.id, item.slides, slideIndex) : new SongFollower(item.id, item.slides, slideIndex, libraryShares())
+  // How the room sang it at the last services, by slide id, as slides of the song as it is now.
+  if (SONG_MEMORY && t instanceof SongFollower) {
+    const at = new Map(item.slides.map((s, i) => [s.id, i]))
+    t.remember(songOrders(item.id).map((ids) => ids.flatMap((id) => (at.has(id) ? [at.get(id)!] : []))))
+  }
+  const trace = process.env.AUTOSERMON_TRACKER_TRACE
+  if (trace) t.trace = (row) => appendFileSync(trace, `${JSON.stringify({ song: item.name, ...row })}\n`)
+  const since = engineNow() - RECENT_SECONDS
+  t.settle(recentSettled.filter((w) => w.at >= since))
+  t.glimpse(recentGlimpse.filter((w) => w.at >= since))
+  return t
+}
+
+/**
+ * In a part of the service that does not sing, whether the room is singing now:
+ * half the gate's verdicts of the last ten seconds voiced. A preacher's speech is
+ * called voiced on a second here and there (7-23% through the 6 Dec sermon), and
+ * each used to count as singing for three seconds: the spotter switched to the
+ * next item's song on the preaching, the follower turned its slides on the
+ * preacher's words, and every turn put off the idle clear, so lyrics changed
+ * over thirty minutes of the sermon (replayed). A part that sings, or a gate
+ * that is not reporting, asks nothing more than before.
+ */
+const ROOM_SINGING_SHARE = 0.5
+const quietPart = (at: number): boolean =>
+  !segmentSings(tracker.state.kind) && gateReporting(at) && voicedShare(at) < ROOM_SINGING_SHARE
+
+/**
+ * A song whose words the room has not been heard singing in order (three of
+ * four, song-follower.ts) for 45 s comes down, in a part that sings as in any
+ * other. Single words of it say nothing: the next song, the prayer and the talk
+ * share them, and nothing else took a song down inside a praise item (the idle
+ * clear waits there for the part to end, and each turn of the follower put it
+ * off). Replayed on 8 services (8 Dec): a song up with none of it sung within
+ * 20 s 4,379 -> 2,278 s (the operator 949 s on the same services), another song
+ * up while a line was sung 6 -> 3% of sung seconds, the sung line up 51 -> 50%.
+ * At 60 s 3,021 s; sooner while the gate heard little singing gained nothing more.
+ */
+const UNSUNG_CLEAR_S = 45
+/**
+ * A song entered on its first words (spotSong) stays only once the room is
+ * heard singing it on: three more of its words in order within PROBATION_S.
+ * On 8 services (8 Dec 2026) 26 of 27 songs entered while sung had that within
+ * 20 s, and 4 of 14 entered while nobody sang them: song-up time with none of
+ * it sung 1,835 -> 1,647 s, song-up time near its singing 3,844 -> 3,795 s.
+ */
+const PROBATION_S = 20
+let onProbation: { itemId: Id; since: number } | null = null
+const unsungWatch = (): boolean => {
+  if (!(lineTracker instanceof SongFollower) || !position) return false
+  if (PROBATION_S && onProbation?.itemId === position.itemId) {
+    if (lineTracker.lastRunHeard() > onProbation.since + 0.5) onProbation = null
+    else if (engineNow() - onProbation.since > PROBATION_S) {
+      follow({ k: 'probation', at: now(), name: items.get(position.itemId)?.name ?? position.itemId, wall: Date.now() })
+      onProbation = null
+      if (autoLiveOn) ctx().services.program?.clearSlide()
+      forgetPlace()
+      publish()
+      return true
+    }
+  }
+  const unsung = lineTracker.unsungFor(engineNow())
+  if (unsung <= UNSUNG_CLEAR_S) return false
+  follow({ k: 'unsung', at: now(), name: items.get(position.itemId)?.name ?? position.itemId, seconds: Math.round(unsung), wall: Date.now() })
+  if (autoLiveOn) ctx().services.program?.clearSlide()
+  forgetPlace()
+  publish()
+  return true
+}
+
+/** The slide the line tracker says the room is on, put up if it is not up. */
+const steer = (): void => {
+  if (!enabled || !lineTracker || !position || position.itemId !== lineTracker.itemId) return
+  if (unsungWatch()) return
+  if (quietPart(now()) || songUnfit()) return
+  const target = lineTracker.target(engineNow(), now() - singingAt < STILL_SINGING_MS, position.slideIndex)
+  if (target === null) return
+  showSlide(position.itemId, target, true, 'line')
+}
+
+/*
+ * Entering a song on its first words (song-spotter.ts): its words in its order,
+ * far likelier than chance and than any other song in play. Switching from a
+ * song that is up asks for more, because the room's words for the song up
+ * still arrive for seconds after it has moved on.
+ */
+const SPOT_ENTER = { score: 16, margin: 6 }
+const SPOT_SWITCH = { score: 24, margin: 10 }
+const SPOT_WORDS = 3
+const SPOT_DENSITY = 0.6
+/**
+ * The next song of the order of service not yet sung was the song sung next 41
+ * times in 45 (7 services, 8 Dec 2026): it starts this far ahead (a log, like
+ * the scores), and two of its words can enter it, once they are in order.
+ */
+const PLAN_PRIOR = Number(process.env.AUTOSERMON_PLAN_PRIOR ?? 5)
+const SPOT_WORDS_PLANNED = Number(process.env.AUTOSERMON_PLAN_WORDS ?? 2)
+/*
+ * And only once three of its words were heard in its order (song-spotter.ts
+ * `inOrder`): of 59 songs entered on 8 services, 27 came while nobody sang and
+ * 3 during another song, and those almost never had three in order. With the
+ * rule (8 Dec 2026): 12 and 2, the songs being sung 29 -> 27, wrong slides
+ * 75 -> 67, unsung 138 -> 116, entries a median 7.2 -> 7.6 s after the first
+ * line. Two of a planned song's words in order would enter 2 s sooner, but
+ * they came 111 times in the two minutes before such songs (three: 20).
+ */
+/*
+ * No switch while the song up was entered, or heard in its order, in the last
+ * SPOT_QUIET_S (the follower's `unsungFor`): a song entered and switched from
+ * within seconds was the matcher and the spotter taking turns on the screens.
+ * 21 services, team's lists, trimmed truth (9 Dec 2026): spotter switches
+ * 34 -> 25, flicker 6 -> 4, slides up with nothing known sung 299 -> 287;
+ * the right line up, wrong slides and readiness unchanged.
+ */
+const SPOT_QUIET_S = 3
+/** The songs put up this service, in order. */
+let songsUp: Id[] = []
+const spotter = new SongSpotter()
+let spotterList = ''
+
+/** The spotter's song, put up when the room's newest words are clearly it. */
+const spotSong = (keys: HeardKey[], settled: boolean): void => {
+  const { key, searching } = listInPlay()
+  const list = `${key}|${builtLists}|${items.size}`
+  if (list !== spotterList) {
+    spotterList = list
+    spotter.setSongs(
+      searching.songs().flatMap((id) => items.get(id) ?? []),
+      items.values()
+    )
+  }
+  spotter.hear(keys, settled)
+  if (!position && !segmentSings(tracker.state.kind)) return
+  // In a spoken part a song is entered, or switched to, only while the room sings.
+  if (quietPart(now())) return
+  // The order of service's next song: the first of the list in play not sung yet this service.
+  const next = PLAN_PRIOR ? searching.songs().find((id) => !songsUp.includes(id) && id !== position?.itemId) : undefined
+  const spot = spotter.best(next ? { itemId: next, prior: PLAN_PRIOR } : null)
+  if (!spot || spot.itemId === position?.itemId) return
+  const bar = position ? SPOT_SWITCH : SPOT_ENTER
+  const least = spot.itemId === next ? SPOT_WORDS_PLANNED : SPOT_WORDS
+  if (spot.score < bar.score || spot.margin < bar.margin || spot.words < least || spot.density < SPOT_DENSITY) return
+  if (!spot.inOrder) return
+  if (position && SPOT_QUIET_S && lineTracker instanceof SongFollower && lineTracker.itemId === position.itemId && lineTracker.unsungFor(engineNow()) < SPOT_QUIET_S) return
+  follow({ k: 'spot', at: now(), itemId: spot.itemId, name: items.get(spot.itemId)?.name ?? spot.itemId, slide: spot.slideIndex, score: Math.round(spot.score * 10) / 10, margin: Math.round(spot.margin * 10) / 10, words: spot.words, density: Math.round(spot.density * 100) / 100, inOrder: spot.inOrder, planned: spot.itemId === next, switching: position !== null })
+  showSlide(spot.itemId, spot.slideIndex, true, 'spot')
+  onProbation = { itemId: spot.itemId, since: engineNow() }
+  if (position?.itemId === spot.itemId) sungNow(now())
+}
+
+/**
+ * Who is at the microphone: the engine's speaker embedding of each two seconds.
+ * A new voice is when a part most often changes hands (session-model.ts).
+ */
+const onVoice = (atSeconds: number, embedding: Float32Array): void => {
+  if (!enabled) return
+  roomWindows.voice(atSeconds, embedding)
+}
+
+/** What an AudioSet tagger heard in the same two seconds (sound-tags.ts): speech and singing, for the session model. */
+const onTags = (atSeconds: number, probs: Float32Array): void => {
+  if (!enabled) return
+  roomWindows.tags(atSeconds, probs)
+}
+
+/** The song up comes down once the room's words have not been its words for UNFIT_CLEAR_MS. */
+const unfitWatch = (): void => {
+  if (!songUnfit()) {
+    unfitSince = null
+    return
+  }
+  const at = now()
+  unfitSince ??= at
+  if (at - unfitSince < UNFIT_CLEAR_MS) return
+  follow({ k: 'unfit', at, name: items.get(position!.itemId)?.name ?? position!.itemId, fit: fitOf(position!.itemId), wall: Date.now() })
+  unfitSince = null
+  if (autoLiveOn) ctx().services.program?.clearSlide()
+  forgetPlace()
+  publish()
+}
+
+/** Heard words with the second each began: settled ones move the line tracker for good, unsettled ones for now. */
+const onWords = (words: Array<[string, number]>, settled: boolean): void => {
+  if (!enabled) return
+  // The session model hears settled words in the windows they were said in, not when their paragraph ends.
+  if (settled && words.length) {
+    wordsTimed = true
+    roomWindows.timedWords(words, parseReferences(words.map(([w]) => w).join(' ')).length)
+  }
+  if (!LINE_TRACKER) return
+  const keys = words.flatMap(([text, at]) => lyricKeys(text).map((key) => ({ key, at })))
+  if (settled) {
+    const to = keys.length ? keys[keys.length - 1].at : -Infinity
+    recentSettled = [...recentSettled, ...keys].filter((w) => w.at >= to - RECENT_SECONDS)
+    recentGlimpse = recentGlimpse.filter((w) => w.at > to)
+    if (keys.length) {
+      fitWords = [...fitWords, ...keys].filter((w) => w.at >= to - FIT_SECONDS).slice(-FIT_WORDS)
+      unfitWatch()
+    }
+  } else recentGlimpse = keys
+  if (SPOTTER) spotSong(keys, settled)
+  if (!lineTracker || !position || position.itemId !== lineTracker.itemId) return
+  if (settled) lineTracker.settle(keys)
+  else lineTracker.glimpse(keys)
+  steer()
+}
+
 /* ----------------------------------------------------------- presentations */
 
 /** A follower for the presentation item `index` names, or null. */
@@ -1080,26 +1469,54 @@ const deckFor = (index: number): DeckFollower | null => {
     session?.kind === 'welcome' ||
     session?.kind === 'offering' ||
     /\bannouncements?\b|\bnotices\b/i.test(`${session?.name ?? ''} ${item.name}`)
-  return new DeckFollower(item, { inOrder: !anyOrder })
+  const meaning = anyOrder ? undefined : deckMeaning(ctx())
+  meaning?.onKnown(meaningKnown)
+  return new DeckFollower(item, { inOrder: !anyOrder, meaning })
 }
+
+/**
+ * The meaning of a turn the deck was waiting on, worked out (deck.ts `meant`):
+ * the next slide, if the deck is still where it was, as `followDeck` finds it,
+ * and no song is up.
+ */
+const meaningKnown = (): void => {
+  if (!deck) return
+  const up = ctx().services.program?.state().content
+  if (up?.type === 'slide' && up.itemId === deck.itemId) deck.sync(up.slideIndex, now())
+  if (up?.type === 'slide' && items.get(up.itemId)?.kind === 'song') return
+  const move = deck.meant(now())
+  if (move) showDeckSlide(move.to, move.why)
+}
+
+/**
+ * The words of a verse the app put up over the followed deck, while it is up
+ * and once its time has run out; no words for a song put up over it.
+ */
+let verseOverDeck: Set<string> | null = null
 
 /**
  * Puts a slide of the followed presentation on the screens.
  *
  * Ranked as a slide, like a song's: a verse the preacher reads outranks it and
- * keeps the screens while it is held, and a refusal changes nothing here.
+ * keeps the screens while it is held, and a refusal changes nothing here —
+ * until the preacher has moved on from the verse (deck.ts `takesFromVerse`).
  */
 const showDeckSlide = (to: number, why: string): void => {
   if (!deck || !autoLiveOn) return
   const found = slideNow(deck.itemId, to)
   if (!found) return
   const { item, slide } = found
-  const shown = ctx().services.program?.show(
-    { type: 'slide', itemId: item.id, slideIndex: to, slide },
-    { holdMs: holdMs(), rank: 'slide', actions: true }
-  )
+  const program = ctx().services.program
+  const content = { type: 'slide' as const, itemId: item.id, slideIndex: to, slide }
+  const options = { holdMs: holdMs(), rank: 'slide' as const, actions: true }
+  let shown = program?.show(content, options)
+  if (shown === false && takesFromVerse(why, Date.now() - (program?.state().contentAt ?? Date.now()))) {
+    program?.releaseHold()
+    shown = program?.show(content, options)
+  }
   if (shown === false) return
-  deck.moved(to, now())
+  verseOverDeck = null
+  deck.moved(to, now(), why)
   deckKeptAt = now()
   /*
    * A slide moved to on what was preached — its words, its point, its verse
@@ -1141,8 +1558,46 @@ const keepDeckSlide = (at: number): void => {
   if (ctx().services.program?.show(content, { holdMs: holdMs(), rank: 'slide' }) !== false) deckKeptAt = at
 }
 
-/** How many words of each paragraph the follower has already heard. */
-const deckHeard = new Map<string, number>()
+/**
+ * The deck's slide back on the screens after a verse, once the preacher is
+ * back on it (deck.ts `backOnSlide`): over the verse when it has been up long
+ * enough to be read. Not over a verse the operator put up, and not after
+ * anything else.
+ *
+ * And at once to screens a verse or a song left empty while the preacher
+ * talks on. Waiting for the slide's own words left them empty a minute and
+ * more: on 6 May 1 John 1:2 came down after its two minutes and nothing was
+ * up for 101 s while the fifth slide was preached, and on 8 Nov a chorus the
+ * preacher led before the sermon left nothing up for 92 s after it, the
+ * title slide only coming back with the second. A sermon's screens are never
+ * empty on the livestreams.
+ */
+const backToDeck = (at: number): boolean => {
+  if (!deck || deck.slide === null || !autoLiveOn) return false
+  const program = ctx().services.program
+  const state = program?.state()
+  const content = state?.content ?? null
+  if (content?.type === 'scripture') {
+    if (typeof state?.shownLagMs !== 'number') return false
+    verseOverDeck = wordsOf(content.verses.map((v) => v.text).join(' '))
+    if (Date.now() - (state.contentAt ?? Date.now()) < VERSE_FIRST_MS) return false
+  } else if (content !== null || !verseOverDeck) {
+    if (content !== null) verseOverDeck = null
+    return false
+  }
+  if (content === null) {
+    if (sustainsSinging(minuteSlices, at)) return false
+  } else if (!deck.backOnSlide(at, verseOverDeck)) return false
+  const found = slideNow(deck.itemId, deck.slide)
+  if (!found) return false
+  program?.releaseHold()
+  if (program?.show({ type: 'slide', itemId: found.item.id, slideIndex: deck.slide, slide: found.slide }, { holdMs: holdMs(), rank: 'slide' }) === false) return false
+  verseOverDeck = null
+  deckKeptAt = at
+  follow({ k: 'deck-back', at: now(), name: found.item.name, slide: deck.slide, wall: Date.now() })
+  publish()
+  return true
+}
 
 /**
  * Follows the presentation through one line: what the speaker asked for, and
@@ -1155,19 +1610,19 @@ const deckHeard = new Map<string, number>()
  * six slides up a median 12 s after the operator and none on time; arriving
  * words put four on time and the others 6-8 s after, with the same four
  * missed and no slide put up that the settled words had not. Each word is
- * heard once, from whichever version of its paragraph first carried it.
+ * heard once, and again when the recogniser puts it right (deck.ts `fresh`).
  */
 const followDeck = (line: TranscriptLine, at: number): void => {
   if (!deck) return
   // Wherever the operator, or anything else, has put it since.
   const content = ctx().services.program?.state().content
   if (content?.type === 'slide' && content.itemId === deck.itemId) deck.sync(content.slideIndex, at)
-  for (const move of deck.requests(line.id, line.text)) showDeckSlide(move.to, move.why)
-  const words = line.text.split(/\s+/).filter(Boolean)
-  const before = deckHeard.get(line.id) ?? 0
-  deckHeard.set(line.id, Math.max(before, words.length))
-  if (deckHeard.size > 200) for (const key of [...deckHeard.keys()].slice(0, 100)) deckHeard.delete(key)
-  const fresh = words.slice(before).join(' ')
+  for (const move of deck.requests(line.id, line.text, at)) {
+    // The slides asked for again (deck.ts AGAIN): only when something else is on the screens.
+    if (move.why === 'again' && content?.type === 'slide' && content.itemId === deck.itemId && content.slideIndex === move.to) continue
+    showDeckSlide(move.to, move.why)
+  }
+  const fresh = deck.fresh(line.id, line.text)
   /*
    * Not while a song is on the screens: lyrics are not preaching. The room's
    * sound is not the test — on 27 Sep the announcements had music under
@@ -1177,10 +1632,12 @@ const followDeck = (line: TranscriptLine, at: number): void => {
    */
   const up = ctx().services.program?.state().content
   const songUp = up?.type === 'slide' && items.get(up.itemId)?.kind === 'song'
+  // A song over the deck's slide: when it comes down, the slide goes back (see `backToDeck`).
+  if (songUp && deck.slide !== null) verseOverDeck ??= new Set()
   if (!fresh || songUp) return
   const move = deck.hear(fresh, at)
   if (move) showDeckSlide(move.to, move.why)
-  else keepDeckSlide(at)
+  else if (!backToDeck(at)) keepDeckSlide(at)
 }
 
 /**
@@ -1207,6 +1664,29 @@ const goneFrom = (start: string | undefined): number => {
   // Across midnight too: a watchnight item printed 23:50 is ten minutes gone at 00:00.
   const gone = minutesSince(clock, start) * 60 + clock.getSeconds()
   return gone > 0 ? gone : 0
+}
+
+/**
+ * How far into an item the service is on entering it: none when the room was
+ * heard beginning it, otherwise the time since its printed start.
+ */
+const elapsedOn = (move: SegmentMove): number => (move.reason === 'heard' ? 0 : goneFrom(sessions[move.to]?.start))
+
+/**
+ * Hands the session model the ten-second windows of the room that are over
+ * by `heardTo` (seconds of sound), and moves the service if it now says so.
+ */
+const hearWindows = (heardTo: number): void => {
+  const closed = roomWindows.close(heardTo)
+  if (!closed.length) return
+  for (const { t, window } of closed) {
+    tracker.hear(window, new Date(startedWallAt + t * 1000))
+    trace('window', { t, voiced: window.voiced, speech: window.speech, words: window.words, refs: window.refs, shift: window.shift })
+    // The whole window as the model heard it, so the session study can learn from the app's own windows (tests/asr/sessions/room.mjs).
+    follow({ k: 'window', at: now(), t, voiced: window.voiced, speech: window.speech, flat: window.flat, words: window.words, refs: window.refs, shift: window.shift, text: window.text, lyric: window.lyric, voice: window.voice ?? null, voiceSum: window.voiceSum ? Array.from(window.voiceSum) : null, turn: window.turn ?? null, tags: window.tags ?? null, belief: tracker.belief })
+  }
+  const move = tracker.advance(now(), serviceClock())
+  if (move) enterSegment(move.to, elapsedOn(move), move.reason)
 }
 
 /**
@@ -1247,7 +1727,16 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
     songUp,
     songIsOnTheScreens(position !== null, Math.min(now() - lastSongAt, now() - lastLyricAt), SINGING_MEMORY_MS)
   )
-  if (song !== 'keep') forgetPlace()
+  /*
+   * A song left up that the room is still singing, and that this part sings
+   * from too, keeps its place: the room did not stop to start it again. Losing
+   * it left the line tracker without the song while it stayed on the screens
+   * (29 Nov 2026: 40 s on a slide two behind, from the moment the service
+   * was placed in its praise item mid-song).
+   */
+  const stillSung = songIsOnTheScreens(position !== null, Math.min(now() - lastSongAt, now() - lastLyricAt), SINGING_MEMORY_MS)
+  const sameSong = song === 'slide' && stillSung && position !== null && listInPlay().searching.songs().includes(position.itemId)
+  if (song !== 'keep' && !sameSong) forgetPlace()
   // Lines that agreed about a song in the last part say nothing about this one.
   songEntry.reset()
 
@@ -1300,7 +1789,14 @@ const songsInPlay = (): SongIndex => {
   const { key, searching } = listInPlay()
   if (key !== lastSearched) {
     lastSearched = key
-    forgetPlace()
+    /*
+     * Unless the song up is in the new list too. Placing the service in its
+     * praise item changes the list searched from the service's to the item's,
+     * and the song the choir is singing is in both: dropping it there left
+     * the line tracker without the song for 40 s while it stayed on the
+     * screens (29 Nov 2026, 12:22 in).
+     */
+    if (!position || !searching.songs().includes(position.itemId)) forgetPlace()
     songEntry.reset()
   }
   return searching
@@ -1331,6 +1827,20 @@ const listInPlay = (): { key: string; searching: SongIndex } => {
   // Not placed yet: the lists the items name, under the one list's own key when they name one, so placing keeps the place.
   const lists = [...songIndexes.keys()]
   return { key: lists.length === 1 ? `list:${lists[0]}` : `items:${lists.join('+')}`, searching: songIndex }
+}
+
+/** Each song's runs (`songRuns`), kept with the song as the library has it now. */
+const runsOfSong = new WeakMap<ServiceItem, Set<string>>()
+/** `talkedEntry` over the newest line heard, the half minute the match was read over, and the gate now. */
+const enteredWhileTalking = (itemId: Id, newWords: string, heard: string, at: number): boolean => {
+  const item = items.get(itemId)
+  if (!item) return false
+  let runs = runsOfSong.get(item)
+  if (!runs) {
+    runs = songRuns(item)
+    runsOfSong.set(item, runs)
+  }
+  return talkedEntry(runs, recentHeard.at(-1)?.text ?? newWords, heard, gateReporting(at) ? voicedShare(at) : undefined)
 }
 
 /**
@@ -1461,7 +1971,11 @@ const takeSongLine = (
     // The pulpit's words alone, outside an item that sings: a testimony's "praise God". See `pulpitOnly`.
     return false
   }
-  showSlide(match.itemId, match.slideIndex, true, switched ? 'switch' : undefined)
+  // A song nobody sings, named on its common words while the room talks. See `talkedEntry`.
+  if (!sameSong && enteredWhileTalking(match.itemId, newWords, heard, at)) return false
+  // Inside the song up the line tracker chooses the slide; the line still agrees with the song.
+  if (lineFollowing() && sameSong && lineTracker?.itemId === match.itemId && position) showSlide(position.itemId, position.slideIndex, true)
+  else showSlide(match.itemId, match.slideIndex, true, switched ? 'switch' : undefined)
   lastAgreedAt = at
   if (!sameSong) sungNow(at)
   return true
@@ -1512,6 +2026,7 @@ const takeOperatorSong = (at: number): void => {
    */
   if (!position && !segmentSings(tracker.state.kind)) return
   position = { itemId: up.itemId, slideIndex: up.slideIndex }
+  if (!songsUp.includes(up.itemId)) songsUp.push(up.itemId)
   left = null
   lastSongAt = at
   lastAgreedAt = at
@@ -1594,6 +2109,7 @@ const followProvisional = (line: TranscriptLine, at: number): void => {
   const searching = songsInPlay()
   takeOperatorSong(at)
   if (!position) return
+  if (lineFollowing() && lineTracker?.itemId === position.itemId) return
   if (!shouldLookForSongs(at)) return
   /*
    * The room, not the paper. A sheet that says Praise covers the prayer that
@@ -1685,6 +2201,8 @@ const onLine = (line: TranscriptLine): void => {
   }
   const cues = cueKinds(fresh)
   for (const cue of cues) tracker.observe(cue.kind, cue.weight, at)
+  // An engine that times its words has given them already (onWords); otherwise heard by the newest second of sound.
+  if (!wordsTimed) roomWindows.words(fresh, parseReferences(fresh).length, soundSeen ? gateSecond : at / 1000)
 
   /*
    * Praying is evidence of a prayer session, and almost the only evidence there
@@ -2108,6 +2626,23 @@ const onDetection = (detection: Detection): void => {
    */
   const quoting = deck?.slideQuoting(detection.verses)
   if (quoting !== undefined && quoting !== null && quoting !== deck?.slide) showDeckSlide(quoting, 'verse')
+  /*
+   * And while it is read, words do not move the deck (deck.ts `reading`): the
+   * verse named and the few after it, which a preacher reads on into — "1
+   * Corinthians 3 from verse 11" was read to verse 13.
+   */
+  if (deck && detection.verses.length) {
+    const last = detection.verses[detection.verses.length - 1]!
+    const after =
+      ctx().services.bible?.verses(last.translation, {
+        book: last.book,
+        bookIndex: last.bookIndex,
+        chapter: last.chapter,
+        verse: last.verse + 1,
+        endVerse: last.verse + READ_ON_VERSES
+      }) ?? []
+    deck.reading([...detection.verses, ...after], now())
+  }
   tracker.observe('word', 1, now())
 }
 
@@ -2126,12 +2661,19 @@ const onDetection = (detection: Detection): void => {
  * reached; spoken audio says nothing about which segment it is, only that it
  * is not singing, which is enough to let the others win.
  */
-const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }): void => {
+const onSound = (sound: SoundReport): void => {
   if (!enabled) return
   soundSeen = true
   markServiceTime(sound.atSeconds)
+  if (sound.atSeconds !== undefined) {
+    const seconds = sound.seconds ?? 1
+    gateSecond = sound.atSeconds + seconds
+    gateWall = Date.now()
+    roomWindows.sound(sound.atSeconds, seconds, sound.voiced ? 'voiced' : sound.speech ? 'speech' : 'flat', sound.shape ?? null)
+    hearWindows(gateSecond)
+  }
   trace('sound', { voiced: sound.voiced, at: sound.atSeconds })
-  follow({ k: 'sound', at: now(), t: sound.atSeconds ?? null, voiced: sound.voiced })
+  follow({ k: 'sound', at: now(), t: sound.atSeconds ?? null, voiced: sound.voiced, speech: sound.speech ?? null })
   if (FOLLOW_LOG) followProgram()
   // Every verdict, voiced or not: a switch asks what share of them were.
   const sliceAt = now()
@@ -2141,8 +2683,10 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
   ]
   minuteSlices = [
     ...minuteSlices.filter((s) => sliceAt - s.at <= SUSTAINED_SINGING_WINDOW_MS),
-    { at: sliceAt, voiced: sound.voiced }
+    { at: sliceAt, voiced: sound.voiced, speech: sound.speech }
   ]
+  // The screens hold verses on the flag, so a change the talking makes reaches them now, not on the next tick.
+  if (toldSinging !== null && singingNowAt(sliceAt) !== toldSinging) publish()
   if (!sound.voiced) return
   const at = now()
   singingAt = at
@@ -2224,6 +2768,8 @@ const shouldLookForSongs = (at: number): boolean => {
 const start = async (): Promise<void> => {
   if (enabled) return
   await reload()
+  const library = ctx().paths?.library
+  if (SONG_MEMORY && library) await loadSongOrders(library)
   if (!sessions.length) {
     throw new Error('There is no order of service loaded. Import one, or build a schedule first.')
   }
@@ -2237,6 +2783,11 @@ const start = async (): Promise<void> => {
   tracker.reset()
   forgetPlace()
   knownUp = null
+  songsUp = []
+  fitWords = []
+  unfitSince = null
+  fitFrom = -Infinity
+  songWords.clear()
   singingAt = -Infinity
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
@@ -2253,6 +2804,8 @@ const start = async (): Promise<void> => {
   soundSeen = false
   gateSlices = []
   minuteSlices = []
+  roomWindows.reset()
+  wordsTimed = false
   // Which rules this run follows, so a replay of its log can check it under the same ones.
   follow({
     k: 'start',
@@ -2292,7 +2845,7 @@ const start = async (): Promise<void> => {
    * run away from the sheet.
    */
   const move = tracker.advance(now(), serviceClock())
-  if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start), move.reason)
+  if (move) enterSegment(move.to, elapsedOn(move), move.reason)
 
   /*
    * A clock the service is run by has to be read even when nobody is talking.
@@ -2305,7 +2858,7 @@ const start = async (): Promise<void> => {
   ticker = setInterval(() => {
     if (!enabled) return
     const tick = tracker.advance(now(), serviceClock())
-    if (tick) enterSegment(tick.to, goneFrom(sessions[tick.to]?.start), tick.reason)
+    if (tick) enterSegment(tick.to, elapsedOn(tick), tick.reason)
     // And tell the screens when the singing has stopped, which no other event
     // does: a set ends by going quiet, not by anything happening.
     else if (state().singingNow !== toldSinging) publish()
@@ -2380,7 +2933,7 @@ const mod: ServiceModule = {
     context.handle('director:resume', async () => {
       tracker.resume()
       const move = tracker.advance(now(), serviceClock())
-      if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start), move.reason)
+      if (move) enterSegment(move.to, elapsedOn(move), move.reason)
       publish()
       return state()
     })
@@ -2396,7 +2949,10 @@ const mod: ServiceModule = {
       },
       onLine,
       onDetection,
-      onSound
+      onSound,
+      onVoice,
+      onTags,
+      onWords
     }
   },
 
@@ -2411,6 +2967,8 @@ const mod: ServiceModule = {
   },
 
   dispose() {
+    // Quitting mid-song keeps the way the room went through it so far.
+    if (enabled) keepOrder(lineTracker)
     unsubscribe?.()
     unsubscribe = null
     unsubscribeLibrary?.()
@@ -2420,6 +2978,10 @@ const mod: ServiceModule = {
     cancelRefresh()
     if (ticker) clearInterval(ticker)
     ticker = null
+    if (lineTicker) clearInterval(lineTicker)
+    lineTicker = null
+    lineTracker = null
+    stopMeaning()
     enabled = false
     ctxRef = null
   }

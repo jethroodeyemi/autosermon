@@ -140,6 +140,40 @@ describe('moving inside the passage that is up', () => {
     expect(reading?.intent.do).toBe('notice')
   })
 
+  it('takes a number anywhere in the passage being read, though one verse of it is up', () => {
+    // Psalm 24:3-10 asked for goes up as 3 (shared/passage.ts); "verse 10" is still inside it.
+    const live: World['live'] = { ...psalm24(3, 3)!, reading: { book: 'Psalms', bookIndex: 19, chapter: 24, verse: 3, endVerse: 10 } } as World['live']
+    const reading = heard('let us go to verse 10 please', { live, liveIsOurs: true })
+    expect(reading?.intent.do === 'verse-goto' && reading.intent.verse).toBe(10)
+    // Without the reading, 10 is more than six past the one verse up.
+    const alone = heard('let us go to verse 10 please', { live: psalm24(3, 3), liveIsOurs: true })
+    expect(alone?.intent.do).toBe('notice')
+  })
+
+  it('takes the ways a reader moves through a passage', () => {
+    // The user's own words (8 Dec): "go on to verse something", "next verse".
+    const live: World['live'] = { ...psalm24(3, 3)!, reading: { book: 'Psalms', bookIndex: 19, chapter: 24, verse: 1, endVerse: 10 } } as World['live']
+    const gotos: Array<[string, number]> = [
+      ['Go on to verse 8.', 8],
+      ['Skip to verse 8.', 8],
+      ['Jump to verse 8.', 8],
+      ['Drop down to verse 8.', 8],
+      ['Go back to verse 1.', 1],
+      ['Turn to verse 7.', 7]
+    ]
+    for (const [said, verse] of gotos) {
+      const reading = heard(said, { live, liveIsOurs: true })
+      expect(reading?.intent.do === 'verse-goto' && reading.intent.verse, said).toBe(verse)
+    }
+    for (const said of ['Go back one verse.', 'The verse before.']) {
+      const reading = heard(said, { live, liveIsOurs: true })
+      expect(reading?.intent.do === 'verse-step' && reading.intent.delta, said).toBe(-1)
+    }
+    // Preaching about a verse is not a move: the follower puts it up if it is then read.
+    expect(heard('Now if you look at verse 2,', { live, liveIsOurs: true })).toBeNull()
+    expect(heard('The verse before says he that hath clean hands.', { live, liveIsOurs: true })).toBeNull()
+  })
+
   it('says so when the chapter has no such verse', () => {
     // Psalm 125 has five verses; two earlier designs put 125:6 and 125:7 up.
     const live: World['live'] = {

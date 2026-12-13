@@ -12,6 +12,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { examineWindow, looksInvented } from './voice-gate'
+import { soundReport, type SoundReport } from './sound-shape'
 import { AUDIO_CONTEXT_FRAMES, AUDIO_CONTEXT_SECONDS, LocalServer, serverBesideCli, type Hypothesis } from './local-server'
 import { provenBackend } from './gpu'
 import {
@@ -279,8 +280,11 @@ export interface DriverHost {
    * nvidia/driver.ts) shows the unsettled sentence provisionally, and the
    * final that replaces it arrives later. Such text never ends a paragraph and
    * is never written down when one ends, or it would be there twice.
+   * @param quiet seconds of audio heard after the newest word of provisional
+   * text began, where the driver knows it: a number the words end on with
+   * enough quiet after it is whole (see DetectorHandle.onProvisionalLine).
    */
-  emitLine: (text: string, final: boolean, atSeconds?: number, heardAt?: number, ahead?: boolean) => void
+  emitLine: (text: string, final: boolean, atSeconds?: number, heardAt?: number, ahead?: boolean, quiet?: number) => void
   /** Driver-level lifecycle changes (connected, dropped, failed). */
   setState: (state: TranscriptionState, message?: string) => void
   /**
@@ -294,7 +298,25 @@ export interface DriverHost {
    * so kept voting for the segment it was already in. Reported, a service that
    * has stopped singing says so within seconds.
    */
-  onSound?: (sound: { voiced: boolean; speech: boolean; atSeconds?: number }) => void
+  onSound?: (sound: SoundReport) => void
+  /**
+   * Heard words with the second each began, on the same clock as `onSound`:
+   * settled ones, and while the room sings a newer reading of the last few
+   * seconds. The song follower places the room line by line by them.
+   */
+  onWords?: (words: Array<[string, number]>, settled: boolean) => void
+  /**
+   * The speaker embedding of each two seconds of sound from `atSeconds`, on
+   * the same clock as `onSound`: the session model hears a new voice take the
+   * microphone by them. The NVIDIA engine only, with its speaker model.
+   */
+  onVoice?: (atSeconds: number, embedding: Float32Array) => void
+  /**
+   * What an AudioSet tagger heard in the same two seconds: the probabilities of
+   * sound-tags.ts TAG_LABELS, in that order. The NVIDIA engine only, with its
+   * speaker model and tagger.
+   */
+  onTags?: (atSeconds: number, probs: Float32Array) => void
 }
 
 export interface TranscriptionDriver {
@@ -681,11 +703,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
     // Silence — do not spend a request on it, and do not invite the invented
     // sentence a hosted model returns for one either.
     const verdict = examineWindow(pcm)
-    this.host.onSound?.({
-      voiced: verdict.reason === 'voiced',
-      speech: verdict.reason === 'speech',
-      atSeconds: at
-    })
+    this.host.onSound?.(soundReport(verdict, pcm, at))
     if (!verdict.speech) return
     try {
       /*
@@ -2672,10 +2690,11 @@ class LocalDriver implements TranscriptionDriver {
         this.gated = this.head
         break
       }
-      const verdict = examineWindow(this.pcm.subarray(from, from + sliceBytes))
+      const slice = this.pcm.subarray(from, from + sliceBytes)
+      const verdict = examineWindow(slice)
       const at = this.gated
       this.gated += GATE_SLICE_SECONDS
-      this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech', atSeconds: at })
+      this.host.onSound?.(soundReport(verdict, slice, at))
       if (!verdict.speech) continue
       this.lastVoiceAt = at + GATE_SLICE_SECONDS
     }

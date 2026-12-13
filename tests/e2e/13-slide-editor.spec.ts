@@ -116,9 +116,9 @@ test.describe('insert tools', () => {
     await expect.poll(layerCount).toBe(before + 1)
   })
 
-  test('the image tool opens the media picker rather than inserting blindly', async () => {
-    await tool('Image').click()
-    await expect.poll(() => storeState<string | null>(h.page, 'mediaModal')).toBe('image')
+  test('the Media tool opens the media picker rather than inserting blindly', async () => {
+    await tool('Media').click()
+    await expect.poll(() => storeState<string | null>(h.page, 'mediaModal')).toBe('media')
     await h.page.keyboard.press('Escape')
     await expect.poll(() => storeState<string | null>(h.page, 'mediaModal')).toBeNull()
   })

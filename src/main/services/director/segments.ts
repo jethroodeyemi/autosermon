@@ -15,6 +15,7 @@
  */
 import { segmentSings } from '@shared/types'
 import type { SegmentKind, Session } from '@shared/types'
+import { SessionModel, type HeardWindow, type SessionBelief } from './session-model'
 
 /** How long a piece of evidence keeps counting for. */
 const EVIDENCE_MS = 90_000
@@ -166,6 +167,9 @@ const SERMON_QUIET_MS = PREACHING_GAP_MAX_MS
  */
 const HANDOVER_WEIGHT = 0.8
 
+/** Seconds of a ten-second window sung that open a sung first item the stream began inside. See placeAtStart. */
+const FIRST_SUNG_SECONDS = 6
+
 /** How far ahead of its printed start an item may be entered on what is heard. See startsSoon. */
 const EARLY_ENTRY_MINUTES = 5
 
@@ -241,11 +245,16 @@ export interface SegmentState {
   since: number
 }
 
-/** What the tracker decided to do with a heard line. */
+/**
+ * What the tracker decided to do with a heard line.
+ *
+ * 'heard' is the session model (session-model.ts): the room's sound and the
+ * printed times read together.
+ */
 export interface SegmentMove {
   from: number
   to: number
-  reason: 'cue' | 'clock' | 'start' | 'end' | 'operator'
+  reason: 'cue' | 'clock' | 'start' | 'end' | 'operator' | 'heard'
 }
 
 const minutesOfDay = (clock: string): number => {
@@ -366,6 +375,10 @@ export const songIsOnTheScreens = (songLive: boolean, sinceSongMs: number, memor
  * played at real time on 2-3 Oct this was the only clock move with the song
  * up that was still being sung: the other five came 33 s to an hour after its
  * last agreeing line, and are cleared as before.
+ *
+ * The session model's moves ('heard') keep it the same way. It reads the
+ * room, but the printed times are half of what it reads, and it can move on
+ * while a hand-over is sung over the last chorus.
  */
 export const songAtEntry = (
   kind: SegmentKind | null | undefined,
@@ -373,7 +386,7 @@ export const songAtEntry = (
   songUp: boolean,
   stillSung: boolean
 ): 'keep' | 'slide' | 'clear' =>
-  !songUp ? 'clear' : reason === 'clock' && stillSung ? 'keep' : segmentSings(kind) ? 'slide' : 'clear'
+  !songUp ? 'clear' : (reason === 'clock' || reason === 'heard') && stillSung ? 'keep' : segmentSings(kind) ? 'slide' : 'clear'
 
 export class SegmentTracker {
   private marks: Mark[] = []
@@ -398,6 +411,77 @@ export class SegmentTracker {
   setSessions(sessions: Session[]): void {
     this.sessions = sessions
     if (this.index >= sessions.length) this.index = sessions.length - 1
+    // A sheet whose items, kinds or times changed is a new model, started where the service is.
+    if (this.model && this.sheetKey() !== this.modelKey) {
+      this.model = this.newModel()
+      this.model.place(this.index, this.modelMinutes)
+    }
+  }
+
+  /*
+   * The room and the sheet read together, ten seconds at a time
+   * (session-model.ts), on a sheet with times while they describe now.
+   *
+   * It decides where the service is once it has heard enough to place it;
+   * until then, and on a sheet without times (where it measured far worse
+   * than going by ear: 55% of the time in the right item), the rules below
+   * do. The operator's choice is still final for its printed length, and
+   * the model starts again from it.
+   */
+  private model: SessionModel | null = null
+  private modelKey = ''
+  /** The sheet's minutes it last heard at, to re-place a rebuilt model. */
+  private modelMinutes: number | null = null
+  /** Whether it has placed the service yet. Its first placement may go either way from the clock's; after that only on. */
+  private modelPlaced = false
+  /** Whether the operator has placed the service: a model started later starts from there. */
+  private operatorPlaced = false
+
+  private sheetKey(): string {
+    return JSON.stringify(this.sessions.map((s) => [s.kind ?? 'other', s.start ?? null, s.duration ?? 0]))
+  }
+
+  private newModel(): SessionModel {
+    const times = onSheet(this.sessions)
+    this.modelKey = this.sheetKey()
+    return new SessionModel(this.sessions.map((s, k) => ({ kind: s.kind, begin: times[k], seconds: s.duration ?? 0 })))
+  }
+
+  /** Where `wallClock` falls on the sheet's line, in minutes, to the second. */
+  private sheetMinutes(wallClock: Date): number | null {
+    const first = onSheet(this.sessions).find((t): t is number => t !== null)
+    if (first === undefined) return null
+    return nowOnSheet(wallClock, first) + wallClock.getSeconds() / 60 + wallClock.getMilliseconds() / 60_000
+  }
+
+  /**
+   * Ten more seconds of the room, which began at `wallClock` on the service's
+   * clock. Heard on a sheet with times that describe now; otherwise the model
+   * sits out, and forgets, so a rehearsal cannot leave it believing anything.
+   */
+  hear(window: HeardWindow, wallClock: Date): void {
+    this.lastHeard = window
+    if (!this.timed(wallClock)) {
+      this.model = null
+      this.modelPlaced = false
+      return
+    }
+    const minutes = this.sheetMinutes(wallClock)
+    if (!this.model) {
+      this.model = this.newModel()
+      // Started after the operator placed the service: from there.
+      if (this.operatorPlaced && this.index >= 0) {
+        this.model.place(this.index, minutes)
+        this.modelPlaced = true
+      }
+    }
+    this.modelMinutes = minutes
+    this.model.hear(window, minutes)
+  }
+
+  /** What the model believes, when it is in charge. */
+  get belief(): SessionBelief | null {
+    return this.model?.belief ?? null
   }
 
   get state(): SegmentState {
@@ -539,6 +623,10 @@ export class SegmentTracker {
   }
 
   private singingSince = 0
+  /** Minutes on the sheet's line when the tracker first looked for the service (placeAtStart); see beganInside. */
+  private lookedFrom: number | null = null
+  /** The last ten seconds of the room heard (hear), for the service's first item. */
+  private lastHeard: HeardWindow | null = null
   private lastSinging = 0
   /**
    * When the words last matched a song.
@@ -738,7 +826,15 @@ export class SegmentTracker {
 
   /** Moves to a segment by index, as the operator or a cue demands. */
   moveTo(index: number, now: number, reason: SegmentMove['reason'], wallClock?: Date): SegmentMove | null {
-    if (reason === 'operator') this.holdFor(index, now, wallClock)
+    if (reason === 'operator') {
+      this.holdFor(index, now, wallClock)
+      this.operatorPlaced = index >= 0
+      // The person at the desk can see the room: the model starts again from what they chose.
+      if (this.model) {
+        this.model.place(index, wallClock ? this.sheetMinutes(wallClock) : this.modelMinutes)
+        this.modelPlaced = true
+      }
+    }
     if (index === this.index || index < -1 || index >= this.sessions.length) return null
     const move: SegmentMove = { from: this.index, to: index, reason }
     this.index = index
@@ -794,6 +890,27 @@ export class SegmentTracker {
     const next = this.nextIndex()
     // The printed times, moved along with the operator's last move; see `held`.
     const wallClock = this.sheetClock(clock)
+
+    /*
+     * The session model, once it has placed the service: it has read both
+     * what the room sounds like and the printed times, so everything below
+     * (which reads one or the other) waits on it. Its first placement may
+     * take the service back from where the clock put it on starting — a
+     * morning twenty minutes behind is still in its praise — and after that
+     * it only moves on.
+     */
+    const model = this.model && this.timed(clock) ? this.model : null
+    if (model && model.shown >= 0) {
+      if (this.held) {
+        if (now < this.heldUntil) return null
+        this.held = false
+      }
+      if (!this.modelPlaced) {
+        this.modelPlaced = true
+        return this.moveTo(model.shown, now, 'heard')
+      }
+      return model.shown > this.index ? this.moveTo(model.shown, now, 'heard') : null
+    }
 
     // Nothing has started yet: the first thing that sounds like the service
     // beginning starts it.
@@ -1040,6 +1157,8 @@ export class SegmentTracker {
    * moment — the sheet is all there is, and it is enough.
    */
   private placeAtStart(now: number, wallClock: Date): SegmentMove | null {
+    // When the tracker first looked for the service: see beganInside.
+    this.lookedFrom ??= this.onSheetNow(wallClock)
     const due = this.clockApplies(wallClock) ? this.dueIndex(wallClock) : -1
     const anchor = due >= 0 ? due : 0
 
@@ -1069,8 +1188,54 @@ export class SegmentTracker {
       if (sung >= 0) return this.moveTo(sung, now, 'start')
     }
 
+    /*
+     * But not, on the clock alone, an item printed before the service proper
+     * (its first sung item), however much of it is left: the screens wait for
+     * the service itself (the church's decision, 8 Dec). Started before the
+     * main service, the sheet said Worker's Prayer Meeting or Sunday School
+     * (printed from a quarter to eight and from eight, never on the stream),
+     * and the screens named them through the countdown until the clock
+     * reached Praise & Worship: on six of fourteen recorded services before a
+     * rule for an item's last five minutes, and on 9 Aug and 27 Sep with more
+     * of it left. The next item's printed time or the room places the
+     * service; an item the room is heard in (what is said, above, or the
+     * session model) still opens. Later in the service the clock's item
+     * stands: restarted at 08:28, the prayer is on.
+     */
+    const firstSung = this.sessions.findIndex((s) => segmentSings(s.kind))
+    if (due >= 0 && due < firstSung) return null
+
+    /*
+     * Nor, on the clock alone, the service's own first item when the stream
+     * began inside its printed time: the room may not be in it. An evening
+     * service printed from six and streamed from 18:06 began with the next
+     * item at 18:11 (30 May), and the screens named the first through the
+     * countdown. It opens once the room is heard in it: a sung first item on
+     * its first window mostly sung, or what is said or sustained singing
+     * (above), or the session model's placement. Started before its printed
+     * time, the clock opens it on time. The church's decision (9 Dec), kept
+     * apart to be easy to take out.
+     */
+    if (due >= 0 && due === Math.max(0, firstSung) && this.beganInside(due)) {
+      // A sung first item is heard in its first mostly sung window, not a sustained minute later.
+      const sung = segmentSings(this.kindAt(due)) && (this.lastHeard?.voiced ?? 0) >= FIRST_SUNG_SECONDS
+      return sung ? this.moveTo(due, now, 'start') : null
+    }
+
     // And failing both, the sheet alone: at nine o'clock a service is preaching.
     return due >= 0 ? this.moveTo(due, now, 'start') : null
+  }
+
+  /** Now, in minutes on the sheet's own line; null on a sheet without times. */
+  private onSheetNow(wallClock: Date): number | null {
+    const first = onSheet(this.sessions).find((t): t is number => t !== null)
+    return first === undefined ? null : nowOnSheet(wallClock, first) + wallClock.getSeconds() / 60
+  }
+
+  /** Whether the tracker first looked for the service after item `index`'s printed start: the stream began inside it. */
+  private beganInside(index: number): boolean {
+    const at = onSheet(this.sessions)[index]
+    return at !== null && at !== undefined && this.lookedFrom !== null && at < this.lookedFrom
   }
 
   /**
@@ -1113,6 +1278,8 @@ export class SegmentTracker {
   reset(): void {
     this.marks = []
     this.index = -1
+    this.lookedFrom = null
+    this.lastHeard = null
     this.since = 0
     this.started = 0
     this.singingSince = 0
@@ -1127,11 +1294,17 @@ export class SegmentTracker {
     this.lastPreached = 0
     this.longestPreachGap = 0
     this.lastSermonWord = 0
+    this.model = null
+    this.modelPlaced = false
+    this.modelMinutes = null
+    this.operatorPlaced = false
   }
 
   /** Exposed so the director can report how sure it is. */
   confidence(now: number): number {
     if (this.index < 0) return 0
+    const belief = this.model && this.modelPlaced ? this.model.belief : null
+    if (belief) return Math.round((belief.parts[this.index] ?? 0) * 100)
     return Math.round(Math.min(1, this.support(this.kindAt(this.index), now).weight) * 100)
   }
 }

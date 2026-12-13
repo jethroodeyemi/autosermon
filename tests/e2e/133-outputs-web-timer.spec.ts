@@ -174,6 +174,7 @@ test('#37: Mirrors changes which screen the browser follows', async () => {
   await invoke(h.page, 'program:updateOutput', a.id, { background: '#ff0000', enabled: true })
   await invoke(h.page, 'program:updateOutput', b.id, { background: '#0000ff', enabled: true })
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
 
   const sel = selectRow(h.page, 'Mirrors')
   await sel.selectOption(a.id)
@@ -186,6 +187,7 @@ test('#37: Mirrors changes which screen the browser follows', async () => {
   await until(bg, (c) => c === 'rgb(0, 0, 255)', 'Mirrors never followed the change to screen B')
 
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await invoke(h.page, 'program:removeOutput', a.id)
   await invoke(h.page, 'program:removeOutput', b.id)
   await sel.selectOption('')
@@ -195,6 +197,7 @@ test('B5: the browser follows the mirrored screen’s own blackout and timer swi
   const out = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror C`, null, { windowed: true, enabled: true })
   await invoke(h.page, 'settings:patch', { display: { web: { outputId: out.id }, timer: { show: true } } })
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
   await invoke(h.page, 'timer:reset')
   await invoke(h.page, 'timer:hide', false)
@@ -221,6 +224,7 @@ test('B5: the browser follows the mirrored screen’s own blackout and timer swi
   await until(scene, (s) => s.tbar !== '1', 'the mirrored screen’s own timer switch never hid the browser timer')
 
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   await invoke(h.page, 'program:removeOutput', out.id)
   await invoke(h.page, 'settings:patch', { display: { web: { outputId: null }, timer: { show: false } } })
 })
@@ -284,6 +288,7 @@ test('#39: Network settings opens the Network page', async () => {
 
 test('#41/#42: Show timer and Font size reach the browser display', async () => {
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
   await invoke(h.page, 'timer:reset')
   await invoke(h.page, 'timer:hide', false)
@@ -309,6 +314,7 @@ test('#41/#42: Show timer and Font size reach the browser display', async () => 
   await until(tbar, (v) => v?.opacity !== '1', 'turning Show timer off never hid the browser timer bar')
 
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
 })
 
 test('with no audience screen to follow, the browser keeps to the program-wide Show timer', async () => {
@@ -317,6 +323,7 @@ test('with no audience screen to follow, the browser keeps to the program-wide S
   for (const o of outputs) await invoke(h.page, 'program:updateOutput', o.id, { role: 'stage' })
 
   await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'timer:reset')
   await invoke(h.page, 'timer:hide', false)
   await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
@@ -329,5 +336,6 @@ test('with no audience screen to follow, the browser keeps to the program-wide S
   await until(opacity, (v) => v !== '1', 'with only stage screens, Show timer off never hid the browser timer')
 
   await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:setStageLive', false)
   for (const [id, role] of roles) await invoke(h.page, 'program:updateOutput', id, { role })
 })

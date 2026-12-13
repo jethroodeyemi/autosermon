@@ -15,9 +15,10 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { isColorText, swatchHex } from '@/lib/color'
 import { addEscapeLayer, nextEscapeOrder } from './escape'
+import { beforeLeavingPage } from '@/lib/leavingPage'
 import { TOAST_MS, TOAST_SHOWN, addToast, type Toast } from './toasts'
 import s from './ui.module.css'
 
@@ -483,8 +484,9 @@ export const Menu: React.FC<{
                 onClick={(e) => {
                   e.stopPropagation()
                   if (it.items) return
+                  // Closed, and drawn closed, before the entry runs: one that leaves the page would otherwise leave it open (lib/leavingPage).
+                  flushSync(onClose)
                   it.onSelect?.()
-                  onClose()
                 }}
               >
                 {it.dot !== undefined ? (
@@ -584,8 +586,8 @@ const SubMenu: React.FC<{
               onClick={(e) => {
                 e.stopPropagation()
                 if (sub.items) return
+                flushSync(onClose)
                 sub.onSelect?.()
-                onClose()
               }}
             >
               <span className={s.menuDot} style={{ background: sub.dot ?? 'transparent' }} />
@@ -636,6 +638,9 @@ export function useMenu(): {
 } {
   const [state, setState] = useState<MenuState | null>(null)
   const close = useCallback(() => setState(null), [])
+  // Put away before the app shows another page, while this page can still draw it closed (lib/leavingPage).
+  const open = state !== null
+  useEffect(() => (open ? beforeLeavingPage(() => flushSync(() => setState(null))) : undefined), [open])
 
   const openAt = useCallback((e: React.MouseEvent, items: MenuItemSpec[], width?: number) => {
     e.preventDefault()
