@@ -85,7 +85,8 @@ export const FIXED_CHORDS: FixedChord[] = [
   // The deck's, with slides selected.
   { chord: 'Enter', use: 'Quick edit' },
   { chord: 'Shift+Enter', use: 'Go live' },
-  { chord: 'F2', use: 'Edit slide' },
+  // ProPresenter's Open Edit Mode (Ctrl+E); F2 is its Clear Slide.
+  { chord: 'Mod+E', use: 'Edit slide' },
   { chord: 'E', use: 'Edit slide' },
   { chord: 'Mod+R', use: 'Reflow' },
   { chord: 'Delete', use: 'Delete slides' },

@@ -84,7 +84,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     bindings: [
       { label: 'Quick edit', desc: 'The selected slide', fixed: [chips('Enter')] },
       { label: 'Go live', desc: 'The selected slide', fixed: [chips('Shift+Enter')] },
-      { label: 'Edit slide', desc: 'Opens the editor', fixed: [['F2'], ['E']] },
+      { label: 'Edit slide', desc: 'Opens the editor', fixed: [chips('Mod+E'), ['E']] },
       { label: 'Reflow', desc: 'Every slide’s words in one list', fixed: [chips('Mod+R')] },
       {
         label: 'Delete',

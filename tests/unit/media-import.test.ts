@@ -437,6 +437,31 @@ describe('files read once', () => {
   })
 })
 
+describe('where an import lands', () => {
+  const names = (): string[] => store().browsable().map((a) => a.name)
+
+  it('puts what is added after the files already in the dock, in the order it was picked', async () => {
+    await register()
+    await store().importPaths([source('A.png', png(10, 10, 'a'))])
+    await store().importPaths([source('B.png', png(10, 10, 'b')), source('C.png', png(10, 10, 'c'))])
+    expect(names()).toEqual(['A.png', 'B.png', 'C.png'])
+  })
+
+  it('moves none of the files an older dock never ordered: the new one goes after them as they are shown', async () => {
+    await register()
+    const added = await store().importPaths(['A.png', 'B.png', 'C.png'].map((name, i) => source(name, png(10, 10, `old${i}`))))
+    // As an index from before orders were kept: no order, shown newest first.
+    added.forEach((a, i) => {
+      const held = store().get(a.id)!
+      delete held.order
+      held.createdAt = 1000 * (i + 1)
+    })
+    expect(names()).toEqual(['C.png', 'B.png', 'A.png'])
+    await store().importPaths([source('D.png', png(10, 10, 'd'))])
+    expect(names()).toEqual(['C.png', 'B.png', 'A.png', 'D.png'])
+  })
+})
+
 describe('what an import says', () => {
   it('names a failure by its reason, without the paths a system error carries', () => {
     expect(importFailure(Object.assign(new Error("ENOSPC: no space left on device, copyfile 'C:\a.png' -> 'D:\b.png'"), { code: 'ENOSPC' }))).toBe(

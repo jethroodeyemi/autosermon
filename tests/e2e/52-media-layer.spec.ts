@@ -86,7 +86,7 @@ test('Clear still means both, because everything that calls it means both', asyn
   await invoke(h.page, 'program:clear')
   const st = await program()
   expect(st.content, 'Clear left a slide behind').toBeNull()
-  expect(st.media, 'Clear left the media layer up — Shift+X and the LAN API both mean everything').toBeNull()
+  expect(st.media, 'Clear left the media layer up — F1 and the LAN API both mean everything').toBeNull()
 })
 
 test('a malformed media payload is refused rather than painted', async () => {

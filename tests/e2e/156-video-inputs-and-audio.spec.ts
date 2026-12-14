@@ -249,7 +249,7 @@ test('the Audio tab plays the library’s audio from this computer only, with it
   await expect.poll(async () => (await program()).audio?.volume).toBe(0.4)
   await expect.poll(() => h.page.locator('audio[data-audio-layer]').evaluate((a: HTMLAudioElement) => Math.round(a.volume * 100))).toBe(40)
 
-  // The strip shows the layer up, at the top; Clear and Shift+U take it down.
+  // The strip shows the layer up, at the top; Clear and F5 (ProPresenter's Clear Audio) take it down.
   const clearAudio = h.page.locator('[role="toolbar"][aria-label="Clear"]:visible button[data-layer="audio"]')
   await expect(clearAudio).toHaveAttribute('data-up', 'true')
   await pane.getByRole('button', { name: 'Clear', exact: true }).click()
@@ -259,7 +259,7 @@ test('the Audio tab plays the library’s audio from this computer only, with it
   await pane.locator(`[data-audio-track="${two.id}"]`).click()
   await expect.poll(async () => (await program()).audio?.assetId).toBe(two.id)
   await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
-  await h.page.keyboard.press('Shift+U')
+  await h.page.keyboard.press('F5')
   await expect.poll(async () => (await program()).audio).toBeNull()
   await expect.poll(() => h.page.locator('audio[data-audio-layer]').evaluate((a: HTMLAudioElement) => a.paused)).toBe(true)
 

@@ -8,9 +8,10 @@
  * order puts the sermon's words in the wrong order on the operator's screen;
  * a paragraph broken on provisional text writes a sentence down twice.
  */
-import { describe, expect, it } from 'vitest'
+import os from 'node:os'
+import { describe, expect, it, vi } from 'vitest'
 import { gzipSync } from 'fflate'
-import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { NEMOTRON_160, NEMOTRON_560, NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
 import { MEANING_MODEL } from '../../src/main/services/director/meaning'
 import { LOCAL_MODELS, recommendedLocalModel, resolveModelId } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
@@ -20,7 +21,7 @@ import { endsParagraph, type BreakFacts } from '../../src/main/services/transcri
 
 describe('the NVIDIA catalogue', () => {
   it('pairs a streaming model with the one that settles, and names every file with its size', () => {
-    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet'])
+    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160'])
     for (const def of NVIDIA_MODELS) {
       expect(def.settle).toBe(PARAKEET_V2)
       for (const c of [def.stream, def.settle]) {
@@ -42,24 +43,67 @@ describe('the NVIDIA catalogue', () => {
     else expect(recommendedLocalModel()).toMatch(/^whisper-/)
   })
 
-  it('offers three models, and moves anyone on a model it no longer offers to the nearest one kept', () => {
+  it('offers four models, and moves anyone on a model it no longer offers to the nearest one kept', () => {
     expect(LOCAL_MODELS.map((m) => m.id)).toEqual(['whisper-base', 'whisper-small'])
-    for (const id of ['nvidia-nemotron-parakeet', 'whisper-base', 'whisper-small']) expect(resolveModelId(id)).toBe(id)
+    for (const id of ['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160', 'whisper-base', 'whisper-small']) expect(resolveModelId(id)).toBe(id)
     expect(resolveModelId('whisper-tiny')).toBe('whisper-base')
     expect(resolveModelId('whisper-tiny.en')).toBe('whisper-base')
     expect(resolveModelId('whisper-large-v3-turbo')).toBe('whisper-small')
     expect(resolveModelId('whisper-medium.en')).toBe('whisper-small')
-    for (const id of ['moonshine-tiny', 'moonshine-small', 'moonshine-medium', 'nvidia-nemotron-parakeet-160', 'something-else']) {
+    for (const id of ['moonshine-tiny', 'moonshine-small', 'moonshine-medium', 'something-else']) {
       expect(resolveModelId(id), id).toBe(NVIDIA_DEFAULT)
     }
   })
 
   it('knows its own ids apart from the other engines', () => {
     expect(isNvidia('nvidia-nemotron-parakeet')).toBe(true)
+    expect(isNvidia('nvidia-nemotron-parakeet-160')).toBe(true)
     expect(isNvidia('moonshine-small')).toBe(false)
     expect(isNvidia('whisper-small')).toBe(false)
     expect(nvidiaModel('nvidia-nemotron-parakeet')?.chunkSeconds).toBe(0.56)
+    expect(nvidiaModel('nvidia-nemotron-parakeet-160')?.chunkSeconds).toBe(0.16)
     expect(nvidiaModel('whisper-small')).toBeUndefined()
+  })
+
+  it('offers the 160 ms stream for strong computers: the same settling, more threads, and its own encoder', () => {
+    const quick = nvidiaModel('nvidia-nemotron-parakeet-160')!
+    const usual = nvidiaModel(NVIDIA_DEFAULT)!
+    expect(quick.stream).toBe(NEMOTRON_160)
+    expect(quick.settle).toBe(usual.settle)
+    // On two threads it read at 0.85 of real time on this laptop with the owner's programs open; on four, 0.63.
+    expect(quick.threads).toBeGreaterThan(usual.threads)
+    expect(quick.minThreads).toBeGreaterThan(usual.minThreads)
+    // The decoder, joiner and tokens are the 560 ms export's; only the encoder is another file.
+    expect(NEMOTRON_160.files.slice(1)).toEqual(NEMOTRON_560.files.slice(1))
+    expect(NEMOTRON_160.dir).toContain('160ms')
+    expect(NEMOTRON_160.rev).toBe('237e551abd7a411ef92d3595454d9f6ab5fe7d6c')
+    // Beside the default it adds its stream alone, about 660 MB: the settling model is the same one.
+    expect(NEMOTRON_160.files.reduce((n, [, size]) => n + size, 0)).toBeGreaterThan(650_000_000)
+    expect(modelBytes(quick)).toBe(modelBytes(usual))
+  })
+
+  it('fits a computer by its processor threads: the default on four, the 160 ms stream on its own number', () => {
+    const quick = nvidiaModel('nvidia-nemotron-parakeet-160')!
+    const cpus = vi.spyOn(os, 'cpus')
+    const mem = vi.spyOn(os, 'totalmem').mockReturnValue(16 * 1024 ** 3)
+    try {
+      const threads = (n: number): void => {
+        cpus.mockReturnValue(Array.from({ length: n }, () => ({}) as os.CpuInfo))
+      }
+      if (!nativeFor()) return
+      threads(8)
+      expect(fitsNvidia()).toBe(true)
+      expect(fitsNvidia(quick)).toBe(quick.minThreads <= 8)
+      threads(quick.minThreads)
+      expect(fitsNvidia(quick)).toBe(true)
+      threads(quick.minThreads - 1)
+      expect(fitsNvidia(quick)).toBe(false)
+      threads(3)
+      expect(fitsNvidia()).toBe(false)
+    } finally {
+      cpus.mockRestore()
+      mem.mockRestore()
+    }
   })
 })
 

@@ -30,7 +30,7 @@ import { DriverStartError, TARGET_RATE, type DriverHost, type TranscriptionDrive
 import { examineWindow } from '../voice-gate'
 import { soundReport } from '../sound-shape'
 import { log } from '../../../log'
-import { addonDir, componentDir, engineInstalled, ensureSpeakerModel, ensureTaggerModel, modelInstalled, nvidiaModel, speakerInstalled, speakerModelFile, taggerFiles, taggerInstalled } from './install'
+import { NVIDIA_DEFAULT, addonDir, componentDir, engineInstalled, ensureSpeakerModel, ensureTaggerModel, modelInstalled, nvidiaModel, speakerInstalled, speakerModelFile, taggerFiles, taggerInstalled } from './install'
 import { TAG_LABELS } from '../sound-tags'
 import { trackEngine } from './engines'
 import type { VoiceWorkerConfig, WorkerConfig, WorkerOut } from './worker'
@@ -47,6 +47,8 @@ const FINISH_TIMEOUT_MS = 8_000
 const ABANDON_TIMEOUT_MS = 20_000
 /** A record of each sentence settled, whether it was sung and how long its reading took; off unless named. */
 const SETTLE_LOG = process.env.AUTOSERMON_SETTLE_LOG ?? ''
+/** Seconds of audio between the marks that time the stream (BacklogWatch), how late one may come back, and when it is back in step. */
+const BACKLOG = { everySeconds: 5, behindMs: 3000, caughtUpMs: 1000 }
 
 /**
  * What the transcript is told, from what the two models say.
@@ -109,6 +111,62 @@ export class TwoPassLines {
   }
 }
 
+/**
+ * Whether the stream keeps up with the room, timed by marks.
+ *
+ * Every few seconds of audio the driver posts a mark behind it, and the
+ * worker answers each once everything before it has been read: how long that
+ * took is how far behind the room the words on screen are. A computer too
+ * slow for its model (the 160 ms stream on a few cores, or either pair beside
+ * a busy booth) falls further behind with every sentence and shows nothing
+ * wrong, so the driver says so. Pure, so it can be tested without a model.
+ */
+export class BacklogWatch {
+  private readonly sent = new Map<number, number>()
+  private next = 1
+  private since = 0
+  private behind = false
+
+  constructor(private readonly opts: { everySeconds: number; behindMs: number; caughtUpMs: number }) {}
+
+  /** Seconds of audio posted at `now`; the id of a mark to post after them, when one is due. */
+  audio(seconds: number, now: number): number | null {
+    this.since += seconds
+    if (this.since < this.opts.everySeconds) return null
+    this.since = 0
+    const id = this.next
+    this.next += 1
+    this.sent.set(id, now)
+    return id
+  }
+
+  /** A mark answered at `now`: how late it was, and whether that is the stream falling behind or catching up. */
+  answered(id: number, now: number): { lagMs: number; change: 'behind' | 'caught up' | null } | null {
+    const at = this.sent.get(id)
+    if (at === undefined) return null
+    this.sent.delete(id)
+    const lagMs = now - at
+    if (!this.behind && lagMs >= this.opts.behindMs) {
+      this.behind = true
+      return { lagMs, change: 'behind' }
+    }
+    if (this.behind && lagMs <= this.opts.caughtUpMs) {
+      this.behind = false
+      return { lagMs, change: 'caught up' }
+    }
+    return { lagMs, change: null }
+  }
+}
+
+/**
+ * What the operator is told when the stream falls behind: the lighter pair
+ * where one is set to the 160 ms stream, otherwise to give it the processor.
+ */
+export const behindMessage = (modelId: string): string =>
+  modelId === NVIDIA_DEFAULT
+    ? 'Transcription is falling behind on this computer. Close programs you are not using.'
+    : `Transcription is falling behind on this computer. Choose ${nvidiaModel(NVIDIA_DEFAULT)?.name ?? 'NVIDIA Nemotron + Parakeet'} in Settings → Transcription.`
+
 /** 16-bit little-endian PCM to the float samples the engine takes. */
 const toFloat32 = (pcm: Buffer): Float32Array => {
   const out = new Float32Array(Math.floor(pcm.length / 2))
@@ -147,6 +205,9 @@ export class NvidiaDriver implements TranscriptionDriver {
   private finished: (() => void) | null = null
   /** Whether the room is singing, from the gate's verdicts; a sung sentence is settled differently. */
   private singing = new SingingSwitch()
+  /** How far behind the room the stream is; said to the operator once a run, and to the log each time. */
+  private backlog = new BacklogWatch(BACKLOG)
+  private warnedBehind = false
 
   constructor(
     private readonly host: DriverHost,
@@ -175,16 +236,18 @@ export class NvidiaDriver implements TranscriptionDriver {
       stream: { dir: componentDir(ctx, def.stream) },
       settle: { dir: componentDir(ctx, def.settle) },
       /*
-       * Two threads for the stream. Four ran at 0.27 of real time on 2.5
-       * cores; two at 0.30 on 1.1, with the same words — and the processor is
-       * shared with the projector and everything else the booth has open.
+       * The model's own threads for the stream: two for the 560 ms stream.
+       * Four ran it at 0.27 of real time on 2.5 cores; two at 0.30 on 1.1,
+       * with the same words — and the processor is shared with the projector
+       * and everything else the booth has open. The 160 ms stream does about
+       * three times the work, and on two it only just keeps up (see install.ts).
        *
        * Four for the settling pass, which works in bursts, a sentence at a
        * time, and whose speed is the settled text's delay: a sung line read
        * with its second of context took 449 ms on two threads and 325 on
        * four, and a spoken one 356 against 264 (s14's worship, this laptop).
        */
-      threads: 2,
+      threads: def.threads,
       settleThreads: 4,
       trailing: 0.8,
       maxLine: 20,
@@ -214,6 +277,8 @@ export class NvidiaDriver implements TranscriptionDriver {
     this.gated = 0
     this.gateTail = Buffer.alloc(0)
     this.singing = new SingingSwitch()
+    this.backlog = new BacklogWatch(BACKLOG)
+    this.warnedBehind = false
 
     const worker = new Worker(file, { workerData: config })
     this.worker = worker
@@ -400,9 +465,26 @@ export class NvidiaDriver implements TranscriptionDriver {
       const copy = samples.slice()
       this.voice.postMessage({ type: 'audio', samples: copy }, [copy.buffer as ArrayBuffer])
     }
+    const seconds = samples.length / TARGET_RATE
     this.worker.postMessage({ type: 'audio', samples }, [samples.buffer as ArrayBuffer])
+    const mark = this.backlog.audio(seconds, Date.now())
+    if (mark !== null) this.worker.postMessage({ type: 'mark', id: mark })
     this.gate(pcm)
     void final
+  }
+
+  /** A mark back from the stream: see BacklogWatch. */
+  private onMark(id: number): void {
+    const got = this.backlog.answered(id, Date.now())
+    if (!got?.change) return
+    if (got.change === 'caught up') {
+      log.info(`nvidia: the stream is back in step (${got.lagMs} ms)`)
+      return
+    }
+    log.warn(`nvidia: the stream is ${(got.lagMs / 1000).toFixed(1)} s behind the room on ${this.modelId}`)
+    if (this.warnedBehind || !this.running) return
+    this.warnedBehind = true
+    this.host.ctx.toast('warn', behindMessage(this.modelId))
   }
 
   pushText(): void {
@@ -434,6 +516,9 @@ export class NvidiaDriver implements TranscriptionDriver {
         break
       case 'finished':
         this.finished?.()
+        break
+      case 'mark':
+        this.onMark(m.id)
         break
       case 'error':
         log.warn(`nvidia: ${m.message}`)

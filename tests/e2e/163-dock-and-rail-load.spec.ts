@@ -214,6 +214,31 @@ test('Fit on a selection reaches every file, and the one on the media layer refi
   await invoke(h.page, 'program:clearMedia')
 })
 
+test('a file added goes at the end of the shelf, and the long shelf scrolls down to it', async () => {
+  // The shelf at its top, where the operator was looking.
+  await h.page.evaluate((sel) => {
+    for (const el of document.querySelectorAll<HTMLElement>(sel)) el.scrollTop = 0
+  }, GRID)
+  const name = `${P}-added-last.png`
+  const file = join(SCRATCH, name)
+  writeFileSync(file, Buffer.concat([PNG, Buffer.alloc(MANY + 9, 9)]))
+  await h.app.evaluate((_, paths) => {
+    process.env.AUTOSERMON_E2E_OPEN_PATHS = JSON.stringify(paths)
+  }, [file])
+  try {
+    await h.page.locator('[data-media-dock]:visible').getByRole('button', { name: 'Add media' }).click()
+    // After every file already there: added files went in at the top left (13 Dec).
+    await expect.poll(async () => (await invoke<MediaAsset[]>(h.page, 'media:list')).at(-1)?.name).toBe(name)
+    const added = (await invoke<MediaAsset[]>(h.page, 'media:list')).find((a) => a.name === name)!
+    await expect(h.page.locator(tile(added)), 'the shelf did not scroll down to the file added').toBeInViewport()
+    expect(await h.page.locator(`${grid()} button[data-asset-id]`).last().getAttribute('data-asset-id')).toBe(added.id)
+  } finally {
+    await h.app.evaluate(() => {
+      delete process.env.AUTOSERMON_E2E_OPEN_PATHS
+    })
+  }
+})
+
 test('the volume slider sends a few values a second while dragged, and the last one', async () => {
   const file = join(SCRATCH, `${P}-loop.webm`)
   writeFileSync(file, await recordClip(h.page))

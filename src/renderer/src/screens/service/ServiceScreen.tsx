@@ -105,8 +105,8 @@ const ITEM_TYPES: Array<{ kind: ItemKind; label: string }> = [
  */
 const deckKey = (e: React.KeyboardEvent): boolean => {
   const key = e.key.toLowerCase()
-  if (e.metaKey || e.ctrlKey) return ['a', 'c', 'd', 'x', 'v', 'r', 'backspace'].includes(key)
-  return e.key === 'Delete' || e.key === 'Enter' || e.key === 'F2' || key === 'e'
+  if (e.metaKey || e.ctrlKey) return ['a', 'c', 'd', 'x', 'v', 'r', 'e', 'backspace'].includes(key)
+  return e.key === 'Delete' || e.key === 'Enter' || key === 'e'
 }
 
 /** Slides copied inside the app keep their full fidelity, unlike text on the OS clipboard. */
@@ -853,7 +853,7 @@ export const ServiceScreen: React.FC = () => {
         ? []
         : [
             { sep: true },
-            { label: 'Delete from library', danger: true, onSelect: () => setDeleteTarget([target]) }
+            { label: 'Delete from library', right: isMac ? keyLabel('Mod+Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget([target]) }
           ]),
     ],
     [downloadImages, exportItem, openEditor, openReflowEditor, push, themeItems, updateItem]
@@ -903,7 +903,7 @@ export const ServiceScreen: React.FC = () => {
           ? []
           : [
               { sep: true },
-              { label: `Delete ${targets.length} items from library`, danger: true, onSelect: () => setDeleteTarget(targets) }
+              { label: `Delete ${targets.length} items from library`, right: isMac ? keyLabel('Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget(targets) }
             ])
       ]
     },
@@ -1108,8 +1108,8 @@ export const ServiceScreen: React.FC = () => {
           // the fast path stays fast — see QuickEditModal.
           onSelect: () => setOverlay({ quickEdit: { itemId: target.id, slideIndex: index } })
         },
-        // E belongs to a song's Ending while section keys are on; F2 always opens the editor.
-        { label: 'Edit slide', right: isSectionKey('e', target) ? 'F2' : 'E', onSelect: () => openEditor(target.id, index) },
+        // E belongs to a song's Ending while section keys are on; Ctrl+E (⌘E) always opens the editor.
+        { label: 'Edit slide', right: isSectionKey('e', target) ? keyLabel('Mod+E') : 'E', onSelect: () => openEditor(target.id, index) },
         { label: 'Reflow', right: keyLabel('Mod+R'), onSelect: () => openReflowEditor(target.id, index) },
         { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(target.id, index) },
         { label: many ? `Copy ${sel.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? sel : [index], target) },
@@ -1258,7 +1258,7 @@ export const ServiceScreen: React.FC = () => {
       const q = slideFilter.trim().toLowerCase()
       const shown = opened ? on.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : [])) : entries.map((en) => en.index)
       /*
-       * The slide Enter, E and F2 act on: the card with focus, else the one
+       * The slide Enter, E and Ctrl+E act on: the card with focus, else the one
        * selected. Every key is handled here and only here — the card used to
        * open the editor on Enter while the same key, bubbling on, opened Quick
        * edit, so both came up at once. A button inside a card keeps Enter.
@@ -1293,7 +1293,7 @@ export const ServiceScreen: React.FC = () => {
         e.preventDefault()
         e.stopPropagation()
         // Enter matches the context menu: Shift+Enter goes live, Enter is the
-        // quick text edit. F2, or E, opens the full editor.
+        // quick text edit. E, or Ctrl+E (⌘E), opens the full editor.
         if (e.shiftKey) void goLiveSlide(on.id, target)
         else setOverlay({ quickEdit: { itemId: on.id, slideIndex: target } })
       } else if (mod && key === 'a') {
@@ -1323,11 +1323,17 @@ export const ServiceScreen: React.FC = () => {
         e.stopPropagation()
         openReflowEditor(on.id, target ?? sel[0] ?? 0)
       } else if (
-        !mod &&
         !e.altKey &&
+        !e.shiftKey &&
         target !== null &&
-        // A section key is the song's: left to bubble to the app-wide handler.
-        (e.key === 'F2' || (key === 'e' && !isSectionKey('e', on)))
+        key === 'e' &&
+        /*
+         * Ctrl+E (⌘E, or Control+E on a Mac) as ProPresenter's Open Edit Mode,
+         * whatever the section keys; E alone unless it is the song's Ending
+         * key, left to bubble to the app-wide handler. F2 was the other key
+         * until it became Clear Slide, as in ProPresenter (13 Dec).
+         */
+        (mod || !isSectionKey('e', on))
       ) {
         e.preventDefault()
         e.stopPropagation()

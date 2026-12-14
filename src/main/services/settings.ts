@@ -47,7 +47,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 5
+const SETTINGS_VERSION = 6
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -235,7 +235,42 @@ const migrations: Record<number, Migration> = {
       else if (!kinds.includes('song')) general.autoLiveKinds = ['song', ...kinds]
     }
     return data
+  },
+  5: (data) => {
+    /*
+     * The clears moved to ProPresenter's function keys (13 Dec): F1 Clear
+     * All, F2 Slide, F3 Media, F4 Props, F5 Audio, F6 Messages. A key still
+     * the one that shipped was never chosen, and moves; one a church changed
+     * stays, and so does any whose new key the church already gave to
+     * something else (another shortcut, or a song section), which would
+     * otherwise do two things. On or off stays as it was.
+     */
+    const hotkeys = isRecord(data.hotkeys) ? data.hotkeys : null
+    if (!hotkeys) return data
+    const songs = isRecord(data.songs) ? data.songs : null
+    const taken = new Set<string>()
+    for (const binding of Object.values(hotkeys)) if (isRecord(binding) && typeof binding.key === 'string') taken.add(binding.key)
+    if (songs && Array.isArray(songs.groups)) {
+      for (const group of songs.groups) if (isRecord(group) && typeof group.key === 'string') taken.add(group.key)
+    }
+    for (const [id, [shipped, now]] of Object.entries(FUNCTION_KEY_CLEARS)) {
+      const binding = hotkeys[id]
+      if (!isRecord(binding) || binding.key !== shipped || taken.has(now)) continue
+      binding.key = now
+      taken.add(now)
+    }
+    return data
   }
+}
+
+/** The clears' keys before ProPresenter's function keys, and after (migration 5). */
+const FUNCTION_KEY_CLEARS: Record<string, [string, string]> = {
+  clearOutput: ['Shift+X', 'F1'],
+  clearSlideLayer: ['Shift+C', 'F2'],
+  clearMediaLayer: ['Shift+M', 'F3'],
+  clearPropsLayer: ['Shift+P', 'F4'],
+  clearAudioLayer: ['Shift+U', 'F5'],
+  clearMessagesLayer: ['Shift+E', 'F6']
 }
 
 /** The notes guidance shipped before it asked for whole sentences. */

@@ -947,23 +947,22 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
   toggleAutoTrigger: { key: 'A', enabled: true },
   toggleTranscription: { key: 'Shift+T', enabled: true },
   toggleRecording: { key: 'Shift+R', enabled: true },
-  clearOutput: { key: 'Shift+X', enabled: true },
   /*
-   * One key per layer, beside the one that clears both.
-   *
-   * C for the content layer and M for the media layer, so an operator can
-   * take the verse down without losing the background they set up before the
-   * service — which is the whole point of having two layers.
+   * The clears on ProPresenter's function keys (the user, 13 Dec): F1 Clear
+   * All, F2 Slide, F3 Media, F4 Props, F5 Audio, F6 Messages, as Renewed
+   * Vision lists them. A function key types nothing, so they work while the
+   * operator is typing in a box, where the Shift+letter keys they replace
+   * typed the letter (settings migration 5 moves the old keys, untouched).
+   * One key per layer, so the verse comes down without the background.
    */
-  clearSlideLayer: { key: 'Shift+C', enabled: true },
-  clearMediaLayer: { key: 'Shift+M', enabled: true },
-  // P for the props layer, the third of the three.
-  clearPropsLayer: { key: 'Shift+P', enabled: true },
-  // E for mEssages: M is already the media layer's.
-  clearMessagesLayer: { key: 'Shift+E', enabled: true },
-  // V for the video input beneath the media, U for aUdio: A is Auto live's.
+  clearOutput: { key: 'F1', enabled: true },
+  clearSlideLayer: { key: 'F2', enabled: true },
+  clearMediaLayer: { key: 'F3', enabled: true },
+  clearPropsLayer: { key: 'F4', enabled: true },
+  clearAudioLayer: { key: 'F5', enabled: true },
+  clearMessagesLayer: { key: 'F6', enabled: true },
+  // ProPresenter has no video input layer to clear; V for the video input beneath the media.
   clearVideoInputLayer: { key: 'Shift+V', enabled: true },
-  clearAudioLayer: { key: 'Shift+U', enabled: true },
   stageGoNext: { key: 'Shift+N', enabled: true },
   toggleStageTimer: { key: 'Shift+S', enabled: true },
   quickTimer: { key: 'Shift+Space', enabled: true },
@@ -991,7 +990,7 @@ export const REFLOW_SIZES = {
 } as const
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 5,
+  version: 6,
   account: {
     deviceName: 'This computer',
     deviceId: makeId(),
@@ -1220,7 +1219,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     reflowThumbWidth: REFLOW_SIZES.thumbWidth.default,
     programWatching: 'all',
     lastOpen: { playlistId: null, itemId: null, entry: null, screen: 'verses' },
-    addTo: { folderId: null, songFolderId: null, playlistId: null, openPlaylistId: null }
+    addTo: { folderId: null, songFolderId: null, playlistId: null, openPlaylistId: null },
+    quickImport: { templates: {}, dest: null, kind: null }
   },
   ...over
 })

@@ -198,6 +198,30 @@ test.describe('Song files…', () => {
     )
   })
 
+  test('the next import offers the folder and playlist chosen for the last one', async () => {
+    const before = await snapshot()
+    // A folder and a playlist that are not the defaults, as an operator's own sermon folder and next Sunday's order.
+    const folder = before.folders.find((f) => f.name !== 'Songs') ?? before.folders[0]!
+    const playlist = before.playlists[before.playlists.length - 1]!
+    const ask = h.page.getByRole('dialog', { name: 'Import into' })
+    await pick([lyrics(scratch, '119 Remember One.txt', 'Remember me\nWhen this import is done')])
+    await addContent('Song files…')
+    await ask.locator('select[aria-label="Library folder"]').selectOption(folder.id)
+    await ask.locator('select[aria-label="Playlist"]').selectOption(playlist.id)
+    await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect(toasts().filter({ hasText: 'Imported 1 item' }).first()).toBeVisible({ timeout: 15_000 })
+
+    // The next one: the same two are offered, for songs and for anything else.
+    await pick([])
+    await addContent('Song files…')
+    await expect(ask.locator('select[aria-label="Library folder"]')).toHaveValue(folder.id)
+    await expect(ask.locator('select[aria-label="Playlist"]')).toHaveValue(playlist.id)
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+    await addContent('PowerPoint…')
+    await expect(ask.locator('select[aria-label="Playlist"]')).toHaveValue(playlist.id)
+    await ask.getByRole('button', { name: 'Cancel' }).click()
+  })
+
   test('several files make several songs', async () => {
     const one = lyrics(scratch, '119 Many One.txt', 'Holy holy holy\nLord God almighty')
     const two = lyrics(scratch, '119 Many Two.txt', 'Great is thy faithfulness\nO God my father')

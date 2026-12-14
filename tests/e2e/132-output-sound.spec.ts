@@ -218,3 +218,56 @@ test('the Stream page draws the clip in its tiles and monitors without its sound
   await invoke(h.page, 'program:clearMedia')
   await goTo(h.page, 'service')
 })
+
+/** The clips this computer plays itself while no audience screen is open: how many, how many not muted, how many running. */
+const heard = (page: Page): Promise<Clips> =>
+  page.evaluate(() => {
+    // Played in a closed shadow root, out of reach of the page's queries: the app hands them over.
+    const all = (window as unknown as { __HEARD__?: () => HTMLAudioElement[] }).__HEARD__?.() ?? []
+    return {
+      count: all.length,
+      unmuted: all.filter((a) => !a.muted).length,
+      playing: all.filter((a) => !a.paused && a.readyState >= 2).length
+    }
+  })
+
+test('with no audience screen open the clip is heard from this computer, and from a screen again once one opens', async () => {
+  test.setTimeout(120_000)
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-e2e-132-desk-')), 'loud.webm')
+  writeFileSync(file, await recordClip(h.page))
+  const [clip] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  expect(clip?.kind, 'the recorded clip did not import as a video').toBe('video')
+
+  // Audience off: every audience window closes, and with it the only player of the clip's sound.
+  await invoke(h.page, 'program:setLive', false)
+  await expect.poll(async () => (await audienceWindows()).size, { timeout: 20_000 }).toBe(0)
+  await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: false })
+  expect((await invoke<ProgramState>(h.page, 'program:state')).deskSound, 'the program says a screen plays it').toBe(true)
+
+  // The desk plays it once, with no picture, and its previews still say nothing.
+  await expect.poll(() => heard(h.page), { timeout: 20_000, message: 'this computer does not play the clip' }).toEqual({ count: 1, unmuted: 1, playing: 1 })
+  expect((await clips(h.page)).unmuted, 'a preview on the desk plays the clip\'s sound').toBe(0)
+
+  // What quiets a clip on a screen quiets it here: the media controls' sound, and a blackout.
+  await invoke(h.page, 'program:mediaTransport', { action: 'sound', on: false })
+  await expect.poll(async () => (await heard(h.page)).unmuted, { timeout: 20_000 }).toBe(0)
+  await invoke(h.page, 'program:mediaTransport', { action: 'sound', on: true })
+  await expect.poll(async () => (await heard(h.page)).unmuted, { timeout: 20_000 }).toBe(1)
+  await invoke(h.page, 'program:blackout', true)
+  await expect.poll(async () => (await heard(h.page)).unmuted, { timeout: 20_000 }).toBe(0)
+  await invoke(h.page, 'program:blackout', false)
+  await expect.poll(async () => (await heard(h.page)).unmuted, { timeout: 20_000 }).toBe(1)
+
+  // Audience on: one screen plays it, and this computer stops.
+  await invoke(h.page, 'program:setLive', true)
+  await expect.poll(sounding, { timeout: 20_000, message: 'no audience screen took the sound back' }).toHaveLength(1)
+  await expect.poll(async () => (await heard(h.page)).count, { timeout: 20_000, message: 'this computer still plays the clip' }).toBe(0)
+  expect((await invoke<ProgramState>(h.page, 'program:state')).deskSound).toBe(false)
+
+  // Taken down with the screens off, it is quiet everywhere.
+  await invoke(h.page, 'program:setLive', false)
+  await expect.poll(async () => (await heard(h.page)).unmuted, { timeout: 20_000 }).toBe(1)
+  await invoke(h.page, 'program:clearMedia')
+  await expect.poll(async () => (await heard(h.page)).count, { timeout: 20_000 }).toBe(0)
+  await invoke(h.page, 'program:setLive', true)
+})

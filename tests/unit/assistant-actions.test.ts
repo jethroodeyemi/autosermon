@@ -567,7 +567,7 @@ describe('settings', () => {
   })
 
   it('changes a shortcut, refusing one that is taken', async () => {
-    await expect(act('set_hotkey', { action: 'blackout', key: 'Shift+X' })).rejects.toThrow(/already the shortcut for clearOutput/)
+    await expect(act('set_hotkey', { action: 'blackout', key: 'F1' })).rejects.toThrow(/already the shortcut for clearOutput/)
     await act('set_hotkey', { action: 'blackout', key: 'Shift+K' })
     expect(app.settings.hotkeys.blackout.key).toBe('Shift+K')
   })
@@ -583,7 +583,7 @@ describe('settings', () => {
     await act('set_hotkey', { action: 'blackout', key: 'Ctrl+Shift+J' })
     expect(app.settings.hotkeys.blackout).toEqual({ key: 'Mod+Shift+J', enabled: false })
     await act('set_hotkey', { action: 'clearOutput', enabled: false })
-    await act('set_hotkey', { action: 'blackout', key: 'Shift+X', enabled: true })
+    await act('set_hotkey', { action: 'blackout', key: 'F1', enabled: true })
     await expect(act('set_hotkey', { action: 'clearOutput', enabled: true })).rejects.toThrow(/already the shortcut for blackout/)
   })
 })

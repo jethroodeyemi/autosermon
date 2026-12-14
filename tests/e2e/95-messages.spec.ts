@@ -223,7 +223,7 @@ test('nothing else the app does takes a message down', async () => {
   await invoke(h.page, 'program:clear')
 })
 
-test('Clear takes messages down; so do the Messages button and Shift+E', async () => {
+test('Clear takes messages down; so do the Messages button and F6', async () => {
   await invoke(h.page, 'program:showMessage', `${P}-msg`)
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
   await invoke(h.page, 'program:clear')
@@ -239,7 +239,7 @@ test('Clear takes messages down; so do the Messages button and Shift+E', async (
 
   await invoke(h.page, 'program:showMessage', `${P}-msg`)
   await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
-  await h.page.keyboard.press('Shift+E')
+  await h.page.keyboard.press('F6')
   await expect.poll(upIds).toEqual([])
   await invoke(h.page, 'program:clear')
 })

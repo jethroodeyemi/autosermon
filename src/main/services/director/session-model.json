@@ -253,7 +253,7 @@
   "placeBest": 0.8,
   "turnBelow": 0.4,
   "turnGate": 12,
-  "gateSure": 0.95,
+  "gateSure": 0.9,
   "turnWeight": 0,
   "tagQuick": 0.1,
   "tagSpeech": 0.3,

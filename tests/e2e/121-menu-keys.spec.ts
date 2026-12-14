@@ -788,17 +788,17 @@ test.describe('Settings → Hotkeys records a key', () => {
 
   test('a key another shortcut has is refused, and the shortcut keeps its own', async () => {
     await row('Blackout').getByRole('button', { name: 'Set' }).click()
-    await h.page.keyboard.press('Shift+X')
+    await h.page.keyboard.press('F1')
     await expect(toast(/is already used by Clear output/)).toBeVisible()
     expect((await saved()).blackout.key).toBe('Shift+B')
     await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
   })
 
   test('a shortcut that is off does not hold its key', async () => {
-    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'Shift+X', enabled: false } } })
+    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'F1', enabled: false } } })
     await row('Blackout').getByRole('button', { name: 'Set' }).click()
-    await h.page.keyboard.press('Shift+X')
-    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+X')
+    await h.page.keyboard.press('F1')
+    await expect.poll(async () => (await saved()).blackout.key).toBe('F1')
   })
 
   test('a menu command’s key is refused, and the menu does not run it', async () => {
@@ -858,13 +858,12 @@ test.describe('Settings → Hotkeys records a key', () => {
   })
 
   test('turning a shortcut on gives its key back, and is refused when someone has it now', async () => {
-    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'Shift+X', enabled: false }, blackout: { key: 'Shift+X', enabled: true } } })
-    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+X')
+    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'F1', enabled: false }, blackout: { key: 'F1', enabled: true } } })
+    await expect.poll(async () => (await saved()).blackout.key).toBe('F1')
     // Clicked, not checked: Playwright's check() fails when the box rightly stays as it was.
     await h.page.getByLabel('Enable Clear output').click()
     // A Mac writes the key as its keyboard does.
-    const shiftX = process.platform === 'darwin' ? '⇧X' : 'Shift \\+ X'
-    await expect(toast(new RegExp(`${shiftX} is already used by Blackout`))).toBeVisible()
+    await expect(toast(/F1 is already used by Blackout/)).toBeVisible()
     expect((await saved()).clearOutput.enabled).toBe(false)
     await expect(h.page.getByLabel('Enable Clear output')).not.toBeChecked()
 
@@ -873,7 +872,7 @@ test.describe('Settings → Hotkeys records a key', () => {
     await h.page.getByLabel('Enable Clear output').click()
     await expect.poll(async () => (await saved()).clearOutput.enabled).toBe(true)
     await h.page.getByLabel('Enable Blackout').click()
-    await expect(toast(new RegExp(`${shiftX} is already used by Clear output`))).toBeVisible()
+    await expect(toast(/F1 is already used by Clear output/)).toBeVisible()
     expect((await saved()).blackout.enabled).toBe(false)
   })
 
@@ -1270,13 +1269,13 @@ test.describe('the shortcut sheet', () => {
 
   test('a key that was rebound shows its new key, and one switched off shows Off', async () => {
     await invoke(h.page, 'settings:patch', {
-      hotkeys: { blackout: { key: 'Shift+Alt+J', enabled: true }, clearMessagesLayer: { key: 'Shift+E', enabled: false } }
+      hotkeys: { blackout: { key: 'Shift+Alt+J', enabled: true }, clearMessagesLayer: { key: 'F6', enabled: false } }
     })
     await expect.poll(async () => (await rowOf('Slides', 'Blackout'))?.combos).toEqual([caps('Shift+Alt+J')])
     expect((await rowOf('Slides', 'Blackout'))?.off).toBe(false)
     const messages = await rowOf('Slides', 'Clear messages')
     expect(messages?.off, 'a shortcut that is off is not marked').toBe(true)
-    expect(messages?.combos, 'its key is still shown').toEqual([caps('Shift+E')])
+    expect(messages?.combos, 'its key is still shown').toEqual([caps('F6')])
     expect((await rowOf('Slides', 'Clear props'))?.off, 'Off went on a row it does not belong to').toBe(false)
   })
 
@@ -1317,7 +1316,7 @@ test.describe('the shortcut sheet', () => {
     expect(rows.map((r) => [r.label, r.combos])).toEqual([
       ['Quick edit', [caps('Enter')]],
       ['Go live', [caps('Shift+Enter')]],
-      ['Edit slide', [['F2'], ['E']]],
+      ['Edit slide', [caps('Mod+E'), ['E']]],
       ['Reflow', [caps('Mod+R')]],
       ['Delete', mac ? [['Del'], ['⌘⌫']] : [['Del']]],
       ['Select all', [caps('Mod+A')]],

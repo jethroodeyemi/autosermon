@@ -154,6 +154,16 @@ test('search adds the highlighted song to the open playlist, and opens an item w
   await expect.poll(async () => (await snapshot()).playlists.find((p) => p.id === list.id)?.itemIds).toEqual([target.id])
   // Still open for the next one; again is "already in".
   await expect(box).toBeVisible()
+  // The words searched are selected, so the next name typed replaces them.
+  const words = `${P} zz Found`
+  const selected = (): Promise<{ focused: boolean; start: number | null; end: number | null; value: string }> =>
+    box.getByRole('combobox').evaluate((el: HTMLInputElement) => ({
+      focused: document.activeElement === el,
+      start: el.selectionStart,
+      end: el.selectionEnd,
+      value: el.value
+    }))
+  await expect.poll(selected).toEqual({ focused: true, start: 0, end: words.length, value: words })
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect(page.getByRole('status').filter({ hasText: `Already in “${P} Sunday”` })).toBeVisible()
 

@@ -15,6 +15,12 @@ const bindings = (over: Partial<KeyBindings> = {}): KeyBindings => ({ hotkeys: D
 const PLATFORMS: KeyPlatform[] = ['win32', 'darwin', 'linux']
 
 describe('the keys shipped with the app', () => {
+  it('put the clears on ProPresenter’s function keys, and Edit slide on its Ctrl+E', () => {
+    const keys = Object.fromEntries(Object.entries(DEFAULT_HOTKEYS).map(([id, b]) => [id, b.key]))
+    expect(keys).toMatchObject({ clearOutput: 'F1', clearSlideLayer: 'F2', clearMediaLayer: 'F3', clearPropsLayer: 'F4', clearAudioLayer: 'F5', clearMessagesLayer: 'F6' })
+    for (const platform of PLATFORMS) expect(hotkeyClash('blackout', 'Mod+E', bindings(), platform), platform).toEqual({ kind: 'fixed', use: 'Edit slide' })
+  })
+
   it('do not clash with one another, the menus or the song sections', () => {
     for (const platform of PLATFORMS) {
       for (const [id, b] of Object.entries(DEFAULT_HOTKEYS)) {
@@ -39,10 +45,10 @@ describe('the keys shipped with the app', () => {
 
 describe('hotkeyClash', () => {
   it('finds another shortcut that is on, and not one that is off', () => {
-    expect(hotkeyClash('blackout', 'Shift+X', bindings(), 'win32')).toEqual({ kind: 'hotkey', id: 'clearOutput' })
-    expect(hotkeyClash('blackout', 'shift+x', bindings(), 'win32')).toEqual({ kind: 'hotkey', id: 'clearOutput' })
+    expect(hotkeyClash('blackout', 'F1', bindings(), 'win32')).toEqual({ kind: 'hotkey', id: 'clearOutput' })
+    expect(hotkeyClash('blackout', 'f1', bindings(), 'win32')).toEqual({ kind: 'hotkey', id: 'clearOutput' })
     const off = { ...DEFAULT_HOTKEYS, clearOutput: { ...DEFAULT_HOTKEYS.clearOutput, enabled: false } }
-    expect(hotkeyClash('blackout', 'Shift+X', bindings({ hotkeys: off }), 'win32')).toBeNull()
+    expect(hotkeyClash('blackout', 'F1', bindings({ hotkeys: off }), 'win32')).toBeNull()
   })
 
   it('finds the menu commands', () => {
@@ -80,8 +86,11 @@ describe('hotkeyClash', () => {
   it('finds a song section’s key, and only while the section has it on', () => {
     expect(hotkeyClash('blackout', 'C', bindings(), 'win32')).toEqual({ kind: 'section', name: 'Chorus' })
     expect(hotkeyClash('blackout', 'c', bindings(), 'win32')).toEqual({ kind: 'section', name: 'Chorus' })
-    // The section keys also answer to Shift, but the hotkeys come first: Shift+C is Clear slide, as shipped.
-    expect(hotkeyClash('blackout', 'Shift+C', bindings(), 'win32')).toEqual({ kind: 'hotkey', id: 'clearSlideLayer' })
+    // The section keys also answer to Shift, but a shortcut there leaves the section its bare key: Shift+C is free
+    // now the clears are on the function keys, and a shortcut on it comes first.
+    expect(hotkeyClash('blackout', 'Shift+C', bindings(), 'win32')).toBeNull()
+    const lettered = { ...DEFAULT_HOTKEYS, clearSlideLayer: { key: 'Shift+C', enabled: true } }
+    expect(hotkeyClash('blackout', 'Shift+C', bindings({ hotkeys: lettered }), 'win32')).toEqual({ kind: 'hotkey', id: 'clearSlideLayer' })
     expect(hotkeyClash('blackout', 'Shift+J', bindings(), 'win32')).toBeNull()
     const off = groups.map((g) => (g.name === 'Chorus' ? { ...g, enabled: false } : g))
     expect(hotkeyClash('blackout', 'C', bindings({ songs: { groups: off } }), 'win32')).toBeNull()

@@ -181,7 +181,7 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     // Not sent live again here either — see the same fix on the grid card.
     onDoubleClick={(e) => e.stopPropagation()}
     onContextMenu={(e) => onContext(index, e)}
-    // Enter, E and F2 are the screen's, as on a grid card.
+    // Enter, E and Ctrl+E are the screen's, as on a grid card.
   >
     <span className={s.num}>{String(index + 1).padStart(2, '0')}</span>
     {slide.group ? (

@@ -20,7 +20,8 @@ import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
 import { entryAt, liveEntryIn } from '@/lib/runningOrder'
 import { folderTree, indentedName } from '@/lib/folders'
-import { isMac } from '@/lib/chord'
+import { isMac, keyLabel } from '@/lib/chord'
+import { isTypingTarget } from '@/lib/typing'
 import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
 import {
   SPLIT_DEFAULT,
@@ -40,6 +41,10 @@ import { carryKeys, entryKeys, moveEntries, removeEntries, type OrderEdit } from
 import { WindowedList, type WindowedListHandle } from './WindowedList'
 import s from './service.module.css'
 
+/** The key that deletes the rows picked in the list: ⌫ on a Mac (see onListKey). */
+const PICKED_DELETE_KEY = isMac ? keyLabel('Backspace') : 'Delete'
+/** And the one row selected when none are picked, where a Mac's ⌫ alone is the previous slide. */
+const ROW_DELETE_KEY = isMac ? keyLabel('Mod+Backspace') : 'Delete'
 const ITEM_DRAG = 'application/x-autosermon-playlist-item'
 const LIB_DRAG = 'application/x-autosermon-library-item'
 /** A playlist or playlist folder being moved in the Playlists list. */
@@ -596,7 +601,16 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       setPicked(new Set())
       return
     }
-    if (e.key === 'Delete' || (mod && e.key === 'Backspace')) {
+    /*
+     * Delete, or Ctrl/⌘+Backspace. A Mac's own ⌫ is Backspace (fn-⌫ is
+     * Delete), and a Mac operator who picked songs and pressed it got nothing
+     * (12 Dec): ⌫ alone takes out the rows picked. With none picked it stays
+     * the previous-slide key, so a song clicked to open it is not taken out
+     * by going back a slide. Not in a box being typed in, where the keys are
+     * the text's.
+     */
+    const back = e.key === 'Backspace' && (mod || (isMac && picked.size > 0))
+    if ((e.key === 'Delete' || back) && !isTypingTarget(e.target)) {
       const chosen = listRows.filter((r) => (picked.size ? picked.has(r.key) : r.key === onKey))
       if (!chosen.length) return
       e.preventDefault()
@@ -1217,7 +1231,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       // Rows come out by entry; the songs they are, each once, are what the rest act on.
       const ids = idsOf(group)
       openAt(e, [
-        { label: `Remove ${group.length} from playlist`, onSelect: () => removeEntriesAt(group.map((r) => r.at)) },
+        { label: `Remove ${group.length} from playlist`, right: PICKED_DELETE_KEY, onSelect: () => removeEntriesAt(group.map((r) => r.at)) },
         { sep: true },
         addToPlaylistMenu(ids),
         moveToFolderMenu(ids),
@@ -1228,7 +1242,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     }
     openAt(e, [
       // Removes the reference; the item stays in the library, and any other copy of it in this order stays.
-      { label: 'Remove from playlist', onSelect: () => removeEntriesAt([at]) },
+      { label: 'Remove from playlist', right: ROW_DELETE_KEY, onSelect: () => removeEntriesAt([at]) },
       moveToFolderMenu([id]),
       { sep: true },
       /*

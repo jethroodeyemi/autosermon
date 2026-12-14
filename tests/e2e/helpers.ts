@@ -107,6 +107,28 @@ export const devModels = (): string => {
 /** Whether the in-app Clerk sign-in form can be exercised on this machine. */
 export const hasClerkKey = (): boolean => hasSecret('AUTOSERMON_CLERK_PUBLISHABLE_KEY')
 
+/**
+ * An evaluate in the main process answered once more when its result was
+ * "garbage collected" before it came back. Electron's inspector does that now
+ * and then (electron-playwright-helpers retries for the same reason): 0 in
+ * 1.0.10's Linux full run, 2 a run in 1.0.11, each on a plain read such as
+ * the open windows, and each passing on its own. Only that error is tried
+ * again, once, and it says so.
+ */
+const COLLECTED = /Resulting promise was garbage collected|Promise was collected/
+function retryCollectedEvaluate(app: ElectronApplication): void {
+  const evaluate = app.evaluate.bind(app) as (fn: unknown, arg?: unknown) => Promise<unknown>
+  ;(app as unknown as { evaluate: (fn: unknown, arg?: unknown) => Promise<unknown> }).evaluate = async (fn, arg) => {
+    try {
+      return await evaluate(fn, arg)
+    } catch (err) {
+      if (!COLLECTED.test(String(err))) throw err
+      console.warn(`[e2e] app.evaluate was collected before it answered; asked once more: ${String(fn).slice(0, 80)}`)
+      return evaluate(fn, arg)
+    }
+  }
+}
+
 export async function launch(
   options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean; args?: string[]; gpu?: boolean } = {}
 ): Promise<Harness> {
@@ -187,6 +209,7 @@ export async function launch(
     timeout: 60_000
   })
 
+  retryCollectedEvaluate(app)
   const page = await app.firstWindow()
   // Taken now: once the app has gone, Playwright no longer hands it out, and close() reads how it went.
   const child = app.process()

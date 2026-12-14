@@ -295,13 +295,13 @@ test('nothing the app does by itself takes a prop down', async () => {
   await invoke(h.page, 'program:clear')
 })
 
-test('Shift+P clears the props', async () => {
+test('F4 clears the props, as ProPresenter’s Clear Props', async () => {
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
   await invoke(h.page, 'program:show', message(`${P} STAYS`))
   await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
-  await h.page.keyboard.press('Shift+P')
+  await h.page.keyboard.press('F4')
   await expect.poll(upIds).toEqual([])
-  expect((await program()).content, 'Shift+P is the props layer alone').not.toBeNull()
+  expect((await program()).content, 'F4 is the props layer alone').not.toBeNull()
   await invoke(h.page, 'program:clear')
 })
 

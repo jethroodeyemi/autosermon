@@ -177,7 +177,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
       tabIndex={0}
       aria-label={`Slide ${index + 1}${slide.group ? `, ${slide.group}` : ''}`}
       aria-current={live ? true : undefined}
-      // No key handling of its own: Enter, E and F2 are the screen's (ServiceScreen onKeyDown).
+      // No key handling of its own: Enter, E and Ctrl+E are the screen's (ServiceScreen onKeyDown).
       draggable={draggable}
       onDragStart={(e) => onDragStart(index, e)}
       onDragOver={(e) => onDragOver(index, e)}

@@ -147,3 +147,35 @@ test('the choice survives a restart', async () => {
   await expect(song.getByLabel('Library folder')).toHaveValue(folders[1].id)
   await song.getByRole('button', { name: 'Cancel' }).click()
 })
+
+test('Quick import offers the template, the place and the type chosen last time', async () => {
+  const templates = await h.page.evaluate(
+    () => (window as unknown as { __STORE__: { getState: () => { templates: Array<{ id: string; processing?: string }> } } }).__STORE__.getState().templates
+  )
+  const template = templates.find((t) => t.processing !== 'ai')
+  expect(template, 'the library has no template to choose').toBeTruthy()
+  // An item open, so "Append to" is what Quick import would offer if it forgot.
+  await h.page.evaluate(() => {
+    const st = (window as unknown as { __STORE__: { getState: () => { items: Array<{ id: string }>; setActiveItem: (id: string) => void } } }).__STORE__.getState()
+    if (st.items[0]) st.setActiveItem(st.items[0].id)
+  })
+
+  await addContent('Quick import')
+  let d = h.page.getByRole('dialog', { name: 'Quick import' })
+  await expect(d).toBeVisible()
+  await d.getByLabel('Text to import').fill('Remembered heading\n\nRemembered point')
+  await d.getByLabel('Template').selectOption(template!.id)
+  await d.getByLabel('Import into').selectOption('new')
+  await d.getByLabel('Item type').selectOption('song')
+  await d.getByLabel('New item name').fill('Remembered import')
+  await d.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(d).toBeHidden()
+  await expect.poll(() => JSON.parse(readFileSync(join(h.userData, 'settings.json'), 'utf8')).ui?.quickImport?.dest, { timeout: 10_000 }).toBe('new')
+
+  await addContent('Quick import')
+  d = h.page.getByRole('dialog', { name: 'Quick import' })
+  await expect(d.getByLabel('Template')).toHaveValue(template!.id)
+  await expect(d.getByLabel('Import into')).toHaveValue('new')
+  await expect(d.getByLabel('Item type')).toHaveValue('song')
+  await d.getByRole('button', { name: 'Cancel' }).click()
+})

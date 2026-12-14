@@ -466,7 +466,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         <span className="label">{label}</span>
       </div>
 
-      {/* Clear all takes everything down, as Shift+X, the LAN API and the phone remote all mean. */}
+      {/* Clear all takes everything down, as F1, the LAN API and the phone remote all mean. */}
       <div className={s.clearStrip} role="toolbar" aria-label="Clear">
         <button
           type="button"

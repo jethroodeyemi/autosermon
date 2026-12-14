@@ -68,6 +68,55 @@ test.afterEach(async () => {
   await setStore({ updateOpen: false })
 })
 
+/*
+ * In this order: the dialog opens by itself once a launch, so the cases where
+ * it must not come first.
+ */
+test.describe('found by the check at launch', () => {
+  const found = { state: 'available', version: '2.1.0', notes: NOTES, atLaunch: true }
+
+  test('does not open over a service: the screens on, or transcription running', async () => {
+    for (const running of ['screens', 'transcription'] as const) {
+      const saved = await h.page.evaluate((what) => {
+        const store = (window as unknown as { __STORE__: { getState: () => { program: { live: boolean }; transcription: object }; setState: (p: unknown) => void } }).__STORE__
+        const { program, transcription } = store.getState()
+        if (what === 'screens') store.setState({ program: { ...program, live: true } })
+        else store.setState({ transcription: { ...transcription, state: 'listening' } })
+        return { program, transcription }
+      }, running)
+      try {
+        await setUpdate({ state: 'idle' })
+        await setUpdate(found)
+        await expect(headerButton(), running).toHaveText('Update available')
+        await h.page.waitForTimeout(1500)
+        await expect(dialog(), running).toHaveCount(0)
+      } finally {
+        await setStore(saved)
+      }
+    }
+  })
+
+  test('opens its notes without a click once another dialog has closed, and only once a launch', async () => {
+    await setStore({ shortcutsOpen: true })
+    await setUpdate(found)
+    await h.page.waitForTimeout(1500)
+    await expect(dialog(), 'it opened over the shortcut sheet').toHaveCount(0)
+    await setStore({ shortcutsOpen: false })
+    await expect(dialog()).toBeVisible()
+    await expect(dialog()).toContainText('Follows a medley sooner')
+    await dialog().getByRole('button', { name: 'Later' }).click()
+    await expect(dialog()).toHaveCount(0)
+    await expect(headerButton()).toBeVisible()
+
+    // Later holds for the rest of the launch, whatever is found again.
+    await setUpdate({ state: 'idle' })
+    await setUpdate({ ...found, version: '2.2.0' })
+    await h.page.waitForTimeout(1500)
+    await expect(dialog()).toHaveCount(0)
+    expect(await calls()).toEqual([])
+  })
+})
+
 test.describe('after a failed download', () => {
   test('the header keeps a button, and its dialog offers Try again with the reason', async () => {
     await setUpdate({ state: 'error', version: '2.1.0', notes: NOTES, message: 'Could not download the update. Check the internet connection.' })

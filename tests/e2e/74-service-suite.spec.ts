@@ -127,6 +127,14 @@ const WAV = process.env.WAV ?? `.cache/services/${SERVICE}.wav`
  * much later, as the paper would read by then.
  */
 const SLIP = Number(process.env.SLIP ?? '0')
+/** Where each verse's time up goes, when named (see verseWatch below). */
+const VERSE_LOG = process.env.VERSE_LOG ?? ''
+/**
+ * Milliseconds of audio in each push: PUSH_MS=100 is what the microphone's
+ * worklet posts (captureWorklet.ts). A quarter of a second is the default the
+ * replays have always used; the 160 ms stream reads in steps finer than it.
+ */
+const PUSH_MS = Number(process.env.PUSH_MS ?? '250')
 
 /*
  * A Sunday the app ran live replays against what it ran.
@@ -852,18 +860,37 @@ test('the app runs this whole service', async () => {
   const BLOCK = 16_000 * 20
   const clockFrom = Date.now()
   let behindMs = 0
+  /*
+   * VERSE_LOG=<file>: each verse as it goes up, to a tenth of a second of
+   * service time, read off the replay's own clock — for two models on one
+   * slice (13 Dec: the 160 ms stream against the default). The two-second
+   * samples above cannot tell them apart.
+   */
+  const verseUps: Array<{ at: number; ref: string }> = []
+  let lastVerse = ''
+  const verseWatch = VERSE_LOG
+    ? setInterval(() => {
+        void invoke<ProgramState>(h.page, 'program:state')
+          .then((p) => {
+            const ref = p.content?.type === 'scripture' ? p.content.ref : ''
+            if (ref && ref !== lastVerse) verseUps.push({ at: Math.round((FROM + ((Date.now() - clockFrom) / 1000) * SPEED) * 10) / 10, ref })
+            lastVerse = ref
+          })
+          .catch(() => undefined)
+      }, 100)
+    : null
   try {
     for (let from = 0; from < audio.length; from += BLOCK) {
       const slice = audio.subarray(from, Math.min(audio.length, from + BLOCK))
       const b64 = Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength).toString('base64')
       behindMs = await h.page.evaluate(
-        async ([encoded, speed, base, done]) => {
+        async ([encoded, speed, base, done, pushMs]) => {
           const raw = atob(encoded as string)
           const bytes = new Uint8Array(raw.length)
           for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
           const samples = new Int16Array(bytes.buffer)
           const rate = 16_000
-          const step = rate / 4
+          const step = Math.round((rate * (pushMs as number)) / 1000)
           const api = (window as unknown as {
             autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
           }).autosermon
@@ -881,13 +908,17 @@ test('the app runs this whole service', async () => {
           }
           return late
         },
-        [b64, SPEED, clockFrom, played - FROM] as [string, number, number, number]
+        [b64, SPEED, clockFrom, played - FROM, PUSH_MS] as [string, number, number, number, number]
       )
       played += slice.length / 16_000
     }
   } finally {
     clearInterval(watcher)
     clearInterval(progress)
+    if (verseWatch) {
+      clearInterval(verseWatch)
+      writeFileSync(VERSE_LOG, JSON.stringify({ model: MODEL_WANTED, from: FROM, seconds: SECONDS, speed: SPEED, ups: verseUps }, null, 1))
+    }
   }
   /*
    * How far the sheet and the service came apart, in seconds of service.

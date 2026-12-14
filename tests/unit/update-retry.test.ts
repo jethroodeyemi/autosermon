@@ -147,3 +147,31 @@ describe('a failed update download', () => {
     download.mockRestore()
   })
 })
+
+describe('the check at launch', () => {
+  it('marks the release it finds as found at launch, so the window opens its notes; a check asked for does not', async () => {
+    if (handlers.size === 0) service.register(ctx as never)
+    // electron-updater says what it found while the check runs.
+    const check = vi.spyOn(updater, 'checkForUpdates').mockImplementation(async () => {
+      found()
+      return undefined
+    })
+    vi.useFakeTimers()
+    try {
+      emitted.length = 0
+      await service.ready!()
+      await vi.advanceTimersByTimeAsync(8000)
+      await vi.waitFor(() => expect(emitted.some((s) => s.state === 'available')).toBe(true))
+      expect(emitted.find((s) => s.state === 'available')).toMatchObject({ version: '2.1.0', atLaunch: true })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    emitted.length = 0
+    await handlers.get('app:checkUpdates')!()
+    const asked = emitted.find((s) => s.state === 'available')
+    expect(asked?.version).toBe('2.1.0')
+    expect(asked?.atLaunch).toBeUndefined()
+    check.mockRestore()
+  })
+})

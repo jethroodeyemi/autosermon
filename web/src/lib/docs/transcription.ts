@@ -36,7 +36,7 @@ export const TRANSCRIPTION: DocGroup = {
         {
           h: 'Recognition language',
           p: 'Set the language of the sermon on the same page: English (US), English (UK), Spanish, French, German, Portuguese, Italian, Dutch, Indonesian, Korean or Chinese.',
-          note: 'NVIDIA Nemotron + Parakeet hears English only. For any other language, Local uses Small or Base. If neither is installed, the page names the one to install.'
+          note: 'The NVIDIA models hear English only. For any other language, Local uses Small or Base. If neither is installed, the page names the one to install.'
         },
         {
           h: 'Microphone',
@@ -60,9 +60,11 @@ export const TRANSCRIPTION: DocGroup = {
           p: 'Set Mode to Local on Settings → Transcription to see them. Recommended marks the model this computer should use; In use marks the one Local mode runs.',
           list: [
             'NVIDIA Nemotron + Parakeet (fast, accurate): the default. About 1.2 GB. English only.',
+            'NVIDIA Nemotron 160 ms + Parakeet (fastest): words, and so Bible references, reach the screen about a fifth of a second sooner. For strong computers: it uses about two and a half times the processor. With the default installed it adds about 660 MB. English only.',
             'Small (accurate): about 465 MB. Every language on the list.',
             'Base (fast): about 141 MB. For computers where Small cannot keep up.'
-          ]
+          ],
+          note: 'Needs a faster computer beside NVIDIA Nemotron 160 ms + Parakeet means this computer has fewer than 12 logical processors (Task Manager → Performance → CPU). If transcription falls behind during a service, AutoSermon says so once; choose NVIDIA Nemotron + Parakeet.'
         },
         {
           h: 'Install a model',
@@ -71,7 +73,7 @@ export const TRANSCRIPTION: DocGroup = {
             'Press Install beside the model.',
             'When it finishes, the model is selected. To switch between installed models, press Use.'
           ],
-          note: 'Install before the service. One model installs at a time, and NVIDIA Nemotron + Parakeet is over a gigabyte.'
+          note: 'Install before the service. One model installs at a time, and the NVIDIA models are over a gigabyte.'
         },
         {
           h: 'Remove a model',
@@ -86,7 +88,7 @@ export const TRANSCRIPTION: DocGroup = {
             'Ready · graphics card: running on the graphics card.',
             'Ready · slow: an older engine, about four times slower. Update engine replaces it.',
             'Needed: no engine yet. Until there is one, Local uses Cloud.',
-            'For Base and Small: you are using NVIDIA Nemotron + Parakeet, which does not need it.'
+            'For Base and Small: you are using an NVIDIA model, which does not need it.'
           ]
         },
         {
@@ -100,7 +102,7 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Check speed',
-          p: 'Check speed times an installed Base or Small model on 10 seconds of audio, and shows the verdict beside it. Press it again after changing the engine or the computer. It is not offered for NVIDIA Nemotron + Parakeet.',
+          p: 'Check speed times an installed Base or Small model on 10 seconds of audio, and shows the verdict beside it. Press it again after changing the engine or the computer. It is not offered for the NVIDIA models.',
           list: [
             'Runs comfortably here: twice real time or faster.',
             'Keeps up here: at least 1.2 times real time.',

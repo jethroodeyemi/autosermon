@@ -51,7 +51,7 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'Going live',
-          p: 'You can send slides and verses while the screens are off. The Program preview shows them, but the screens stay dark until you turn them on. The header has a switch for each kind of screen: Audience and Stage.',
+          p: 'You can send slides and verses while the screens are off. The Program preview shows them and a video’s sound plays, so you can test before the screens are connected, but the screens stay dark until you turn them on. The header has a switch for each kind of screen: Audience and Stage.',
           steps: [
             'Click Audience in the header, or press Ctrl+Enter (Cmd+Enter on a Mac). The button fills in. Each audience screen that is switched on opens full screen on its monitor, and each placeholder opens in its window.',
             'Click Stage to turn the stage screens on. It works on its own, so the platform can see the clock before the congregation sees anything.',
@@ -77,11 +77,11 @@ export const OUTPUTS: DocGroup = {
           h: 'Clearing and blackout',
           p: 'The program has six layers, bottom to top: video input, media, the slide or verse, props, messages and audio. Clear all, above the Program preview, takes them all down; the icons beside it clear one layer each and are lit while their layer has something on it. Right-click the preview for the same choices.',
           list: [
-            'Clear all (Shift+X): every layer. Output → Clear Output (Ctrl+Shift+X) does the same.',
-            'Clear slide (Shift+C): the slide or verse. The background stays.',
-            'Clear media (Shift+M): the background. The slide stays.',
-            'Clear props (Shift+P) and Clear messages (Shift+E).',
-            'Clear video input (Shift+V): the camera beneath the media (see Video inputs). Clear audio (Shift+U): the track from the Audio tab.',
+            'Clear all (F1): every layer. Output → Clear Output (Ctrl+Shift+X) does the same.',
+            'Clear slide (F2): the slide or verse. The background stays.',
+            'Clear media (F3): the background. The slide stays.',
+            'Clear props (F4), Clear audio (F5): the track from the Audio tab, and Clear messages (F6).',
+            'Clear video input (Shift+V): the camera beneath the media (see Video inputs).',
             'Blackout (Shift+B, or Output → Blackout) hides everything on every audience screen, props and messages included, without clearing it. The header shows Blacked out; click it to bring the screens back.',
             'A screen blacked out on its own shows in the header too, such as Livestream blacked out. Clicking it ends every blackout.',
             'Clear after, on the Automatic slides card in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds: 120 by default, 0 to turn it off. What you put up yourself stays.',
@@ -276,7 +276,7 @@ export const OUTPUTS: DocGroup = {
             'Transition, under the props, sets how long props and messages take to fade in and out: 0.6 seconds by default.',
             'New libraries start with Announcement ticker, Lower third, Corner tag, Countdown, Website and Title card.'
           ],
-          note: 'Props stay up when slides change and when the screens clear by themselves. Click the prop, or use Clear, Clear props (Shift+P) or Clear all, to take it down. A slide action can take one down too.'
+          note: 'Props stay up when slides change and when the screens clear by themselves. Click the prop, or use Clear, Clear props (F4) or Clear all, to take it down. A slide action can take one down too.'
         },
         {
           h: 'Designing a prop',
@@ -314,7 +314,7 @@ export const OUTPUTS: DocGroup = {
             'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box that holds the words. New libraries start with Bottom ticker, Top banner, Corner notice and Alert.',
             'Phone page lists the message on the messages page for phones (see Web display and phone pages).'
           ],
-          note: 'A message set to Manually stays up until you click it or press Hide, or use Clear, Clear messages (Shift+E) or Clear all. A slide action can take one down too.'
+          note: 'A message set to Manually stays up until you click it or press Hide, or use Clear, Clear messages (F6) or Clear all. A slide action can take one down too.'
         }
       ]
     },

@@ -663,7 +663,7 @@ export interface ApiSchema {
     Array<{
       id: string
       name: string
-      /** What it is good at, fixed: 'fast', 'accurate', 'fast, accurate'. */
+      /** What it is good at, fixed: 'fast', 'accurate', 'fast, accurate', 'fastest'. */
       tag: string
       size: number
       installed: boolean
@@ -673,6 +673,8 @@ export interface ApiSchema {
       active: boolean
       /** Installed and not in use, so Remove is offered. */
       removable: boolean
+      /** This computer has fewer processor threads than the model needs to keep up. */
+      needsFasterComputer?: boolean
     }>
   >
   /** Deletes an installed model's files. Refused for the model in use. */

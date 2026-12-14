@@ -354,3 +354,101 @@ for (const c of CASES) {
     })
   })
 }
+
+/*
+ * Where the focus is (13 Dec). Every <input> used to keep every key, so after
+ * a slider or a switch was used the clear keys, Space and the arrows did
+ * nothing; and a box being typed in could only be left with the mouse.
+ */
+test.describe('hotkeys and the focus', () => {
+  /** A control of this kind on the page, focused, as the operator leaves one after using it. */
+  const focusOn = async (html: string): Promise<void> => {
+    await h.page.evaluate((markup) => {
+      document.querySelector('[data-e2e-focus]')?.remove()
+      const box = document.createElement('div')
+      box.dataset.e2eFocus = ''
+      box.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999'
+      box.innerHTML = markup
+      document.body.appendChild(box)
+      ;(box.firstElementChild as HTMLElement).focus()
+    }, html)
+  }
+  const focused = (): Promise<{ tag: string; value: string; checked: boolean } | null> =>
+    h.page.evaluate(() => {
+      const el = document.activeElement as HTMLInputElement | null
+      return el?.closest('[data-e2e-focus]') ? { tag: el.tagName, value: el.value, checked: el.checked } : null
+    })
+  const slideUp = async (): Promise<void> => {
+    await goTo(h.page, 'service')
+    await invoke(h.page, 'program:clear')
+    await setStore('setActiveItem', deck.id)
+    await setStore('goLiveSlide', deck.id, 0)
+    await expect.poll(liveIndex).toBe(0)
+  }
+
+  test.afterEach(async () => {
+    await h.page.evaluate(() => document.querySelector('[data-e2e-focus]')?.remove())
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('on a slider, the clear keys and Space work and the arrows move the slider', async () => {
+    await slideUp()
+    await focusOn('<input type="range" min="0" max="100" value="50">')
+    await h.page.keyboard.press('ArrowRight')
+    expect(await focused(), 'the arrow did not move the slider').toMatchObject({ tag: 'INPUT', value: '51' })
+    expect(await liveIndex(), 'the arrow moved the deck as well as the slider').toBe(0)
+    await h.page.keyboard.press('Space')
+    await expect.poll(liveIndex, { message: 'Space on a slider did not go to the next slide' }).toBe(1)
+    await h.page.keyboard.press('F2')
+    await expect.poll(async () => (await program()).content, { message: 'F2 on a slider did not clear the slide' }).toBeNull()
+  })
+
+  test('on a checkbox, Space ticks it and the clear keys still work', async () => {
+    await slideUp()
+    await focusOn('<input type="checkbox">')
+    await h.page.keyboard.press('Space')
+    expect(await focused()).toMatchObject({ checked: true })
+    expect(await liveIndex(), 'Space on a checkbox moved the deck').toBe(0)
+    await h.page.keyboard.press('F2')
+    await expect.poll(async () => (await program()).content).toBeNull()
+  })
+
+  test('in a box being typed in, a letter shortcut types, Escape leaves the box, and then it works', async () => {
+    // A church may put a clear on a letter, as the clears were before the function keys.
+    const original = (await bindings()).clearSlideLayer
+    await bind('clearSlideLayer', 'Shift+C', true)
+    try {
+      await slideUp()
+      await focusOn('<input type="text">')
+      await h.page.keyboard.press('Shift+C')
+      expect(await focused(), 'Shift+C did not type a C').toMatchObject({ value: 'C' })
+      await h.page.waitForTimeout(300)
+      expect(await liveIndex(), 'Shift+C cleared the slide while typing').toBe(0)
+      await h.page.keyboard.press('Escape')
+      expect(await focused(), 'Escape did not leave the box').toBeNull()
+      await h.page.keyboard.press('Shift+C')
+      await expect.poll(async () => (await program()).content).toBeNull()
+    } finally {
+      await bind('clearSlideLayer', original.key, original.enabled)
+    }
+  })
+
+  test('in a box being typed in, the function key clears and a Ctrl chord bound to a shortcut still work', async () => {
+    const original = (await bindings()).clearSlideLayer
+    expect(original.key, 'Clear slide is not on F2, as in ProPresenter').toBe('F2')
+    try {
+      await slideUp()
+      await focusOn('<input type="text">')
+      await h.page.keyboard.press('F2')
+      await expect.poll(async () => (await program()).content, { message: 'F2 in a text box did not clear' }).toBeNull()
+      expect(await focused(), 'F2 typed or left the box').toMatchObject({ value: '' })
+      await bind('clearSlideLayer', 'Mod+Shift+9', true)
+      await slideUp()
+      await focusOn('<textarea></textarea>')
+      await h.page.keyboard.press('ControlOrMeta+Shift+9')
+      await expect.poll(async () => (await program()).content, { message: 'a Ctrl chord in a text box did not clear' }).toBeNull()
+    } finally {
+      await bind('clearSlideLayer', original.key, original.enabled)
+    }
+  })
+})

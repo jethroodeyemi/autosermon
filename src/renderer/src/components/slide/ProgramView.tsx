@@ -26,7 +26,7 @@ import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
 import { messageParts } from '@shared/messages'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle } from './SlideView'
-import { MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
+import { HeardOnly, MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
 import { LiveInput, VideoInputs } from './LiveInput'
 import { OverlayStack } from './OverlayStack'
 import type { MediaUp } from './handover'
@@ -348,7 +348,9 @@ const ProgramScreen: React.FC<ProgramViewProps> = (props) => {
   const silent = useContext(SilentMedia) || Boolean(props.preview)
   // The video inputs this program can show, opened live here (a still names them); a preview says when one is not connected.
   const inputs = props.state.videoInputs
-  const live = !props.still
+  // A copy that is only heard opens no camera: a video input's sound is ProgramSound's own.
+  const heardOnly = useContext(HeardOnly)
+  const live = !props.still && !heardOnly
   const videoInputs = useMemo(
     () => ({ inputs: inputs ?? [], live, showMissing: Boolean(props.preview) }),
     [inputs, live, props.preview]
@@ -384,6 +386,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   const height = width * (CANVAS.height / CANVAS.width)
   const scale = width / CANVAS.width
   const quiet = useContext(SilentMedia)
+  const heardOnly = useContext(HeardOnly)
   /*
    * In an audience window, the screen each layer's clips are heard from. A
    * state that does not say is given the same answer in every window; one
@@ -412,7 +415,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * picture, so they still bring the whole slide in.
    */
   const slideTheme = output?.themeId ? (themes?.find((t) => t.id === output.themeId) ?? null) : null
-  usePredecoded(state.next, slideTheme, resolveAsset, Boolean(preview) || still)
+  usePredecoded(state.next, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
   const liveSlide = useMemo(
     () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : null),
     [content, slideTheme]

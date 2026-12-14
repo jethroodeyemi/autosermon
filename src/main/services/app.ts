@@ -42,6 +42,8 @@ let status: UpdateStatus = { state: 'idle' }
 let release: Pick<UpdateStatus, 'version' | 'notes' | 'releaseDate' | 'download'> = {}
 /** Set when this install cannot replace itself: where its new version is downloaded instead. */
 let manualDownload: string | null = null
+/** True while the quiet check at launch runs: what it finds is offered as found at launch (UpdateStatus.atLaunch). */
+let launchCheck = false
 
 /** A Mac's new version when it cannot install one itself: the disk image for its chip. */
 const MAC_DOWNLOAD = `https://autosermon.app/api/v1/releases/latest?platform=macos&arch=${process.arch}`
@@ -178,7 +180,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     instance.on('update-available', (info: unknown) => {
       release = releaseOf(info)
       if (manualDownload) release.download = manualDownload
-      setStatus({ state: 'available', ...release })
+      setStatus({ state: 'available', ...release, ...(launchCheck ? { atLaunch: true } : {}) })
     })
     instance.on('update-not-available', () => {
       release = {}
@@ -583,18 +585,22 @@ const mod: ServiceModule = {
   },
 
   async ready() {
-    // A quiet check a few seconds after launch keeps operators current without
-    // ever interrupting a service that is already under way.
+    // A quiet check a few seconds after launch keeps operators current. What it
+    // finds opens its What's new dialog, unless a service is already under way
+    // (hooks/useUpdateAtLaunch.ts); the header's button says so either way.
     if (!app.isPackaged || FROM_STORE || !ctxRef) return
     const ctx = ctxRef
     const timer = setTimeout(() => {
       void (async () => {
         const instance = await loadUpdater(ctx)
         if (!instance) return
+        launchCheck = true
         try {
           await instance.checkForUpdates()
         } catch (err) {
           log.warn('update: background check failed', err)
+        } finally {
+          launchCheck = false
         }
       })()
     }, 8000)

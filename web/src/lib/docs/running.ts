@@ -266,17 +266,17 @@ export const RUNNING: DocGroup = {
       sections: [
         {
           h: 'Default shortcuts',
-          p: 'These work from any screen unless noted. On a Mac, Shift is shown as ⇧.',
+          p: 'These work from any screen unless noted, and the F-keys work while you type in a field too. On a Mac, Shift is shown as ⇧; on a Mac laptop, press fn with an F-key, or turn on “Use F1, F2, etc. keys as standard function keys” in System Settings → Keyboard → Keyboard Shortcuts → Function Keys.',
           list: [
             'Next slide: Space, → or PageDown. Presentation screen; on the Bible screen, the next verse.',
             'Previous slide: Backspace, ← or PageUp. Presentation screen; on the Bible screen, the verse before.',
-            'Clear output: Shift+X. Every layer.',
-            'Clear props: Shift+P.',
-            'Clear messages: Shift+E.',
-            'Clear slide layer: Shift+C. Leaves the background up.',
-            'Clear media layer: Shift+M. Leaves the slide up.',
+            'Clear output: F1. Every layer.',
+            'Clear slide layer: F2. Leaves the background up.',
+            'Clear media layer: F3. Leaves the slide up.',
+            'Clear props: F4.',
+            'Clear audio: F5.',
+            'Clear messages: F6.',
             'Clear video input: Shift+V.',
-            'Clear audio: Shift+U.',
             'Blackout: Shift+B.',
             'Start / stop transcription: Shift+T.',
             'Auto live on / off: A.',
@@ -294,13 +294,13 @@ export const RUNNING: DocGroup = {
           h: 'Other keys',
           p: 'To see every key as it is set now, press ? or choose Help → Keyboard Shortcuts (Ctrl+/, or ⌘/ on Mac).',
           list: [
-            'Esc closes the dialog or panel on top.',
+            'Esc closes the dialog or panel on top, or leaves the field you are typing in.',
             'Shift+Enter sends the selected verse, search result or Detected card live on the Bible screen.',
             'Enter sends the selected verse in the chapter browser live, when Go live on Enter key is on.',
             'Enter on a Timer row starts that item. Alt+↑ and Alt+↓ (⌥↑ and ⌥↓ on Mac) move it.',
             'Ctrl+Enter (⌘Enter on Mac) saves the session dialog.',
             '→, ←, PageDown and PageUp always step through the slides, or the verses on the Bible screen, even with Next slide or Previous slide turned off.',
-            'Shortcuts do not fire while you are typing in a field, except Slide search and Settings.'
+            'In a field you are typing in, the keys type: shortcuts with Ctrl (⌘ on Mac) and the function keys still work there. Press Esc to leave the field and use the others.'
           ]
         },
         {

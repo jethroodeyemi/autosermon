@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
-import { dialogOpen, inModalDialog, isTypingTarget } from '@/lib/typing'
+import { dialogOpen, fieldKeepsKey, inModalDialog, isTypingTarget } from '@/lib/typing'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /**
@@ -22,7 +22,6 @@ export function useHotkeys(): void {
       const s = useStore.getState()
       const hk = s.settings?.hotkeys
       const combo = chordFromEvent(e)
-      const typing = isTypingTarget(e.target)
 
       const matches = (name: string): boolean => {
         const b = hk?.[name]
@@ -42,6 +41,14 @@ export function useHotkeys(): void {
           s.setOverlay({ assistantOpen: false })
           return
         }
+        /*
+         * Out of the box being typed in, so the shortcuts that are letters
+         * (Shift+V, A, or Shift+C set by a church) work again: in it they type the letter (13 Dec).
+         */
+        if (isTypingTarget(e.target) && !inModalDialog(e.target)) {
+          ;(e.target as HTMLElement).blur()
+          return
+        }
       }
 
       // Command palette works from anywhere, including inside inputs.
@@ -57,7 +64,13 @@ export function useHotkeys(): void {
         return
       }
 
-      if (typing) return
+      /*
+       * A box being typed in keeps the keys that type, Shift+letters among them; a
+       * function key, or Ctrl/⌘ with a key that edits nothing, is still a
+       * shortcut there. A slider, a switch or a list keeps only the keys it
+       * works with (fieldKeepsKey).
+       */
+      if (fieldKeepsKey(e)) return
 
       /*
        * The keys that move the deck are not for a control inside a dialog: Space

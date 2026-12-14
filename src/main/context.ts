@@ -259,7 +259,7 @@ export interface Services {
      * room — goes through here, and nothing automatic takes a prop down.
      */
     clear: () => void
-    /** Everything: slide, media and props. What Clear, Shift+X, the LAN API and a sync peer mean. */
+    /** Everything: slide, media and props. What Clear, F1 (Clear All), the LAN API and a sync peer mean. */
     clearAll: () => void
     /** The media layer beneath the slide: set it, or clear either half. */
     showMedia: (media: unknown) => void

@@ -478,6 +478,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
      * the dedupe ring means the settled reading of the same words a few
      * seconds later says nothing new.
      */
+    if (clean) trace('feed-unsettled', { text: line.text.slice(-90), quiet })
     if (clean) detector?.onProvisionalLine(line.text, line.heardAt, quiet)
     /*
      * And the reading up followed on the same words: a verse is read in a few

@@ -90,8 +90,8 @@ describe('transcript history retention', () => {
     expect(readdirSync(r.dir).sort()).toEqual(['new.json', 'old.json'])
 
     r.set({ historyDays: 30 })
-    await settle()
-    expect(readdirSync(r.dir)).toEqual(['new.json'])
+    // Until the files are gone, not a fixed wait: under a full run's load deleting took longer than 80 ms.
+    await vi.waitFor(() => expect(readdirSync(r.dir)).toEqual(['new.json']), { timeout: 3000 })
     store.dispose()
   })
 
@@ -104,8 +104,7 @@ describe('transcript history retention', () => {
     expect(readdirSync(r.dir)).toHaveLength(2)
 
     r.set({ keepHistory: false })
-    await settle()
-    expect(readdirSync(r.dir)).toEqual([])
+    await vi.waitFor(() => expect(readdirSync(r.dir)).toEqual([]), { timeout: 3000 })
     expect((await store.list()).length).toBe(0)
     store.dispose()
   })

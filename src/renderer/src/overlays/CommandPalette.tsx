@@ -311,21 +311,29 @@ export const CommandPalette: React.FC = () => {
   /*
    * The open playlist takes the highlighted song or presentation, and the
    * search stays open for the next one: building a running order from search
-   * meant opening each item and finding its row in the library (12 Oct).
+   * meant opening each item and finding its row in the library (12 Oct). The
+   * words searched are selected again, so the next song's name replaces them
+   * as it is typed (13 Dec), from the preview's button too.
    */
   const addToPlaylist = useCallback(
     async (hit: Hit): Promise<void> => {
       const st = useStore.getState()
       const target = st.playlists.find((p) => p.id === st.activePlaylistId)
       if (!target) return
+      const next = (): void => {
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      }
       if (target.itemIds.includes(hit.id)) {
         push('info', `Already in “${target.name}”`)
+        next()
         return
       }
       try {
         await st.savePlaylist({ ...target, itemIds: [...target.itemIds, hit.id], updatedAt: Date.now() })
         writeRecent(hit)
         push('success', `Added to “${target.name}”`)
+        next()
       } catch (err) {
         push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
       }

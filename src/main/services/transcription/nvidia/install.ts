@@ -154,6 +154,21 @@ export const NEMOTRON_560: NvidiaComponent = {
     ['tokens.txt', 8_952]
   ]
 }
+/**
+ * The same model exported for 160 ms chunks: the decoder, joiner and tokens
+ * are the 560 ms export's own files, and the encoder is another of the same size.
+ */
+export const NEMOTRON_160: NvidiaComponent = {
+  dir: 'sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25',
+  repo: 'csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25',
+  rev: '237e551abd7a411ef92d3595454d9f6ab5fe7d6c',
+  files: [
+    ['encoder.int8.onnx', 652_916_849],
+    ['decoder.int8.onnx', 7_257_753],
+    ['joiner.int8.onnx', 1_735_862],
+    ['tokens.txt', 8_952]
+  ]
+}
 export const PARAKEET_V2: NvidiaComponent = {
   dir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
   repo: 'csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
@@ -208,14 +223,31 @@ export interface NvidiaModelDef {
   chunkSeconds: number
   /** The offline model that reads each finished sentence again. */
   settle: NvidiaComponent
+  /** Threads the streaming model reads with. */
+  threads: number
+  /**
+   * The fewest processor threads (os.cpus().length) on which the stream keeps
+   * up with a service and leaves the rest of the booth its share; on fewer,
+   * Settings says the model needs a faster computer.
+   */
+  minThreads: number
 }
 
 /**
- * One pairing, measured on 17 slices of this church's recordings against
- * whisper Small as the app heard it (see driver.ts): the 560 ms stream, words
- * a median 0.45 s after they are said on about a core. The 160 ms stream
- * halved that and read one more reference of fourteen, for two and a half
- * times the processor and another 660 MB to download; it is not offered.
+ * Two pairings, measured on this church's recordings (see driver.ts).
+ *
+ * The 560 ms stream is the default: words a median 0.45 s after they are
+ * said, on about a core.
+ *
+ * The 160 ms stream is the same model reading a third as much audio at a
+ * time, offered for strong computers. Its words reach the transcript a fifth
+ * of a second sooner (five services' named references, 12 Dec), and so do
+ * the verses on the screens: played through the app in real time (13 Dec,
+ * spec 74 VERSE_LOG on three stretches of s01 and s12), a median 0.1 to 0.2
+ * s sooner, as many found and no more wrong, though once it heard James 1:22
+ * as 1:12. (42% of those references heard within a second, against 7%, was
+ * the same fifth of a second across a threshold.) It costs about two and a
+ * half times the processor, so it reads on more threads, and another 660 MB.
  */
 export const NVIDIA_MODELS: NvidiaModelDef[] = [
   {
@@ -224,7 +256,19 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
     tag: 'fast, accurate',
     stream: NEMOTRON_560,
     chunkSeconds: 0.56,
-    settle: PARAKEET_V2
+    settle: PARAKEET_V2,
+    threads: 2,
+    minThreads: 4
+  },
+  {
+    id: 'nvidia-nemotron-parakeet-160',
+    name: 'NVIDIA Nemotron 160 ms + Parakeet',
+    tag: 'fastest',
+    stream: NEMOTRON_160,
+    chunkSeconds: 0.16,
+    settle: PARAKEET_V2,
+    threads: 4,
+    minThreads: 12
   }
 ]
 
@@ -232,13 +276,14 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
 export const NVIDIA_DEFAULT = 'nvidia-nemotron-parakeet'
 
 /**
- * Whether this computer can carry the pair: both models in memory are about
- * 1.4 GB, and two threads each keep up at 0.3 of real time on a 2019 six-core
- * laptop. Below this, or where sherpa-onnx publishes no engine for the
- * computer, the whisper models are recommended.
+ * Whether this computer can carry a pair (the default unless named): both
+ * models in memory are about 1.4 GB, and the default's two threads each keep
+ * up at 0.3 of real time on a 2019 six-core laptop. Below this, or where
+ * sherpa-onnx publishes no engine for the computer, the whisper models are
+ * recommended.
  */
-export const fitsNvidia = (): boolean =>
-  nativeFor() !== null && os.totalmem() >= 6 * 1024 ** 3 && os.cpus().length >= 4
+export const fitsNvidia = (def: NvidiaModelDef | undefined = nvidiaModel(NVIDIA_DEFAULT)): boolean =>
+  nativeFor() !== null && os.totalmem() >= 6 * 1024 ** 3 && os.cpus().length >= (def?.minThreads ?? 4)
 
 export const isNvidia = (id: string): boolean => id.startsWith('nvidia-')
 export const nvidiaModel = (id: string): NvidiaModelDef | undefined => NVIDIA_MODELS.find((m) => m.id === id)

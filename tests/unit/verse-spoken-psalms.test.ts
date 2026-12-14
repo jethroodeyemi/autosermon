@@ -152,4 +152,41 @@ describe('a psalm over a hundred', () => {
     // A verse said with its own word is still that verse: "John chapter 1 verse 12, verse 13" is John 1:12.
     expect(normaliseForDetection('John chapter 1 verse 12, verse 13')).toContain('John 1:12')
   })
+
+  /*
+   * s12 (13 Dec): the unsettled words read "Psalm one one nine verse one" and
+   * half a second later "verse one oh five". "Oh" was no number, so 119:1 went
+   * up for four seconds before the settled words wrote 119:105.
+   */
+  it('reads the verses of Psalm 119 past a hundred, however they are said', () => {
+    expect(normaliseForDetection('Turn with me to Psalm one one nine verse one oh five', true)).toBe('Turn with me to Psalm 119:105')
+    expect(normaliseForDetection('Psalm one one nine verse one zero five says')).toBe('Psalm 119:105 says')
+    expect(normaliseForDetection('Psalm one nineteen verse one o five says')).toBe('Psalm 119:105 says')
+    expect(normaliseForDetection('Psalm 119 verse one sixty five says')).toBe('Psalm 119:165 says')
+    expect(normaliseForDetection('Psalm one hundred and nineteen verse one seventy six says')).toBe('Psalm 119:176 says')
+    // A psalm past a hundred said with "oh" too, and "oh" anywhere else left alone.
+    expect(normaliseForDetection('Psalm one oh three verse one says')).toBe('Psalm 103:1 says')
+    expect(normaliseNumberWords('verse one, oh how he loved them')).toBe('verse 1, oh how he loved them')
+    expect(normaliseNumberWords('John chapter one oh what love')).toBe('John chapter 1 oh what love')
+    // Only Psalm 119 has a verse 165: Psalm 23 has six.
+    expect(normaliseForDetection('Psalm 23 verse one sixty five people')).not.toContain('23:165')
+  })
+
+  it('waits on "Psalm one one nine verse one" for the rest of the verse', () => {
+    const said = 'Let us read together from Psalm one one nine verse one'
+    const found = raised(
+      lines([
+        [0, said],
+        [500, `${said} oh five`],
+        [1_100, `${said} oh five, it says`],
+        [3_000, 'Let us read together from Psalm 119:105, it says.', true]
+      ])
+    )
+    expect(found).not.toContain('Psalms 119:1')
+    expect(found).toContain('Psalms 119:105')
+  })
+
+  it('still puts up Psalm 119:1 when nothing follows it', () => {
+    expect(raised(lines([[0, 'Let us read together from Psalm one one nine verse one']]))).toEqual(['Psalms 119:1'])
+  })
 })

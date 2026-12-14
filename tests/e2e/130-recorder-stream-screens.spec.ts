@@ -772,7 +772,10 @@ test.describe('the Stream screen', () => {
     await h.page.keyboard.press('Escape')
     await expect(rate).toHaveValue('30')
     expect((await me()).rate).toBe(30)
+    // Escape leaves the field too, as the app's other fields do, so the shortcuts work again.
+    await expect(rate).not.toBeFocused()
     // A number past 1 to 250 is brought to the nearest end, and the field says so.
+    await rate.click()
     await h.page.keyboard.press('ControlOrMeta+A')
     await h.page.keyboard.type('999')
     await h.page.keyboard.press('Enter')

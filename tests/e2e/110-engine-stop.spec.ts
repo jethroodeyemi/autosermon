@@ -100,6 +100,8 @@ test('a stop far behind the audio comes back promptly, and the app stays up', as
     const log = readFileSync(join(h.userData, 'logs', 'main.log'), 'utf8')
     expect(log, 'the engine was not behind at stop, so the case was not reached').toContain('behind at stop')
     expect(log, 'the stop let the engine go still reading').not.toContain('still reading at stop')
+    // And while it was, the marks behind the audio said so, once (driver.ts BacklogWatch; the operator had a toast).
+    expect(log.match(/nvidia: the stream is \d+\.\d s behind the room on nvidia-nemotron-parakeet\b/g)?.length, 'falling behind was not noticed').toBe(1)
     expect(await storeState<{ state?: string }>(h.page, 'transcription').then((s) => s?.state)).toBe('idle')
   } finally {
     await h.close()

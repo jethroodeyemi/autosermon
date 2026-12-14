@@ -30,6 +30,7 @@ import { useHotkeys } from '@/hooks/useHotkeys'
 import { ProgramSound } from '@/components/ProgramSound'
 import { useMidi } from '@/hooks/useMidi'
 import { useMainEvents } from '@/hooks/useMainEvents'
+import { useUpdateAtLaunch } from '@/hooks/useUpdateAtLaunch'
 import { CaptureProvider } from '@/screens/recorder/CaptureProvider'
 import { Spinner, ToastProvider } from '@/components/ui'
 
@@ -248,6 +249,7 @@ const AppInner: React.FC = () => {
   useMainEvents()
   useHotkeys()
   useMidi()
+  useUpdateAtLaunch()
 
   // Room for a Mac's window buttons in a window, none in full screen (lib/macLights).
   useEffect(() => {

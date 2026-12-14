@@ -61,7 +61,7 @@ export const SERVICE: DocGroup = {
             'Click a playlist to list its items below, in running order.',
             'Add items with the + beside the item count, by dragging an item from a folder onto a playlist, or with Add to playlist on a library item’s right-click menu.',
             'Drag rows to reorder them.',
-            'Shift-click a row to pick a range and Ctrl-click (⌘-click on Mac) to add or take out one; Ctrl+A (⌘A) picks every row. Right-click or drag the picked rows to add them to a playlist, move them to a folder, take them out of the playlist, reorder, theme, export or delete them together. The same works in a library folder’s list.',
+            'Shift-click a row to pick a range and Ctrl-click (⌘-click on Mac) to add or take out one; Ctrl+A (⌘A) picks every row. Right-click or drag the picked rows to add them to a playlist, move them to a folder, take them out of the playlist, reorder, theme, export or delete them together. Delete (⌫ on Mac) takes them out of a playlist, or deletes them from a folder after asking; with no rows picked, Delete (⌘⌫ on Mac) does it to the selected row. The same works in a library folder’s list.',
             'To divide the list, choose Section heading… from the + menu and drag the heading into place. Right-click a heading to rename or remove it.'
           ],
           note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Load into timer schedule, Move to a playlist folder or Delete it. Deleting a playlist leaves its items in the library.'
@@ -89,7 +89,7 @@ export const SERVICE: DocGroup = {
             'Space, → or Page Down: next slide, continuing into the next item in the playlist at the end.',
             'Backspace (⌫ on Mac), ← or Page Up: previous slide.',
             'Shift+Enter: send the selected slide live.',
-            'Enter: Quick edit the selected slide’s text. F2 or E: open it in the slide editor. In a song, E jumps to the Ending instead (see Section hotkeys).',
+            'Enter: Quick edit the selected slide’s text. E or Ctrl+E (⌘E on Mac): open it in the slide editor. In a song, E jumps to the Ending instead (see Section hotkeys).',
             'Ctrl+R (⌘R on Mac): open the item in the reflow editor at the selected slide.',
             'Filter slides narrows the deck by text or section; Grid, List and Size change the view. In Grid, the slides are drawn at the size chosen, from the left of each row; at the slider’s right end one slide fills the width.',
             'Add to quick outputs, on a slide’s right-click menu, copies the slide into an item named Quick outputs, for slides you show often.'
@@ -102,7 +102,7 @@ export const SERVICE: DocGroup = {
             'Ctrl+A (⌘A on Mac): select every slide.',
             'Ctrl+C and Ctrl+V (⌘C and ⌘V on Mac): copy and paste slides.',
             'Ctrl+D (⌘D on Mac): duplicate.',
-            'Delete (⌘⌫ on Mac): delete, after asking.'
+            'Delete (⌘⌫ on Mac, where ⌫ alone is the previous slide): delete. Several slides ask first.'
           ]
         },
         {
@@ -142,7 +142,7 @@ export const SERVICE: DocGroup = {
           p: 'The editor works on a copy of the item. Nothing changes in the library, or on the screens, until you save.',
           list: [
             'Click Edit slide above the deck, or Edit on a slide.',
-            'Select a slide and press F2 or E.',
+            'Select a slide and press E or Ctrl+E (⌘E on Mac).',
             'Choose ··· → Edit service item.',
             'Click Open full editor in Quick edit.'
           ]
@@ -325,7 +325,7 @@ export const SERVICE: DocGroup = {
             'The checkbox at the end of a row turns that key on or off, and the colour sets the section’s label colour.',
             'Reset groups restores the default keys and colours.'
           ],
-          note: 'Section keys come before the Presentation screen’s own letter keys, so while E is the Ending key, use F2 to open the slide editor.'
+          note: 'Section keys come before the Presentation screen’s own letter keys, so while E is the Ending key, use Ctrl+E (⌘E on Mac) to open the slide editor.'
         },
         {
           h: 'Following the singing',
@@ -351,7 +351,7 @@ export const SERVICE: DocGroup = {
           h: 'When it follows the wrong song',
           list: [
             'Click the right slide. The app follows on from the song and slide you put up.',
-            'Press Shift+C to take the slide down and leave any background up.',
+            'Press F2 to take the slide down and leave any background up.',
             'Afterwards, check that the right song was in the playlist and whether the two songs share lines.'
           ]
         }
@@ -369,7 +369,7 @@ export const SERVICE: DocGroup = {
           h: 'The media dock',
           p: 'The dock is under the slides on the Presentation and Bible screens; drag the divider up for more room. Its sidebar lists All media, your shelves, Stock and Video inputs; the sidebar button hides it, and the arrows go back and forward between places.',
           list: [
-            'Add media, at the bottom, or files dragged from your desktop onto the dock, add pictures and video to the open shelf.',
+            'Add media, at the bottom, or files dragged from your desktop onto the dock, add pictures and video to the open shelf, after the files already on it.',
             'The + beside the shelves makes a new one. Right-click a shelf to Rename or Delete it; its files stay in All media.',
             'Filter, at the bottom, narrows the tiles by name. The Grid and List buttons and the size slider change the view.',
             'Drag a box across the empty space to select the tiles it touches. Ctrl-click (⌘-click on Mac) adds or removes a tile, Shift-click selects a range, and Ctrl+A (⌘A) selects the whole shelf. Esc, or a click on empty space, clears the selection.',
@@ -392,7 +392,7 @@ export const SERVICE: DocGroup = {
           h: 'The media layer',
           p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in red while it is on screen. Video on the media layer loops, with the Sound and volume you last set; the media controls change them.',
           list: [
-            'Clear media (Shift+M), beside Clear all above the Program preview, takes the media down and leaves the slide. Clear all (Shift+X) takes everything down.',
+            'Clear media (F3), beside Clear all above the Program preview, takes the media down and leaves the slide. Clear all (F1) takes everything down.',
             'Or right-click the live tile and choose Clear media layer.',
             'A slide can also put media up as it goes live: see Slide actions.'
           ]
@@ -444,7 +444,7 @@ export const SERVICE: DocGroup = {
             'Images: PNG, JPG, GIF, WebP, AVIF and BMP.',
             'Video: MP4, M4V, MOV and WebM.',
             'Audio: MP3, M4A, AAC, WAV, OGG and FLAC. They play from the Audio tab (see Audio) and do not show in the dock.',
-            'Delete, on a tile’s right-click menu or the Delete key (⌘⌫ on Mac), asks first. Slides that use the file lose it.'
+            'Delete, on a tile’s right-click menu or the Delete key, asks first. On Mac the key is ⌘⌫, or ⌫ for tiles picked with ⌘ or Shift. Slides that use the file lose it.'
           ],
           note: 'AVI, MKV, MPEG, WMV, HEIC and TIFF files do not play and are not added. Convert them to MP4, WebM, JPG or PNG first.'
         }
@@ -481,7 +481,7 @@ export const SERVICE: DocGroup = {
           h: 'Where it plays',
           p: 'Audio plays out of this computer’s sound output, the one the sound desk takes, and never from the screens. It is the audio layer, above the messages.',
           list: [
-            'Clear audio (Shift+U), above the Program preview, or Clear on the Audio tab, stops it. Clear all (Shift+X) stops it too.',
+            'Clear audio (F5), above the Program preview, or Clear on the Audio tab, stops it. Clear all (F1) stops it too.',
             'A slide can stop it as it goes live: Add action → Clear → Audio (see Slide actions).'
           ]
         }
@@ -533,7 +533,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Text and lyrics',
-          p: 'Quick import (Shift+I, or + Add content → Quick import) turns pasted text, or a dropped .txt or .md file, into slides. Choose a Template, pick the open item or New service item… under Import into, check the Preview, and click Import.',
+          p: 'Quick import (Shift+I, or + Add content → Quick import) turns pasted text, or a dropped .txt or .md file, into slides. Choose a Template, pick the open item or New service item… under Import into, check the Preview, and click Import. The next time it opens on the template, Import into, Type, folder and playlist you chose.',
           list: [
             'With No template, each blank line starts a new slide.',
             'Other templates, set up in Settings → Text import templates, split text other ways. An AI template needs an AI provider, and Preview with AI to show its slides.',

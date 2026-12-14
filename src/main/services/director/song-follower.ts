@@ -64,6 +64,17 @@ const F = {
   LEARNED_GROW: 0.5,
   /** The habit's share when its ways on are evenly split (LEARNED when it always went one way). */
   LEARNED_SPLIT: 0.5,
+  /**
+   * A way off the file's order taken only once counts this much of its share;
+   * the rest goes back to the file's order. Taken once, the room took it again
+   * 29% of the time on 21 services' trimmed truth (the file's next 48%), 45% on
+   * the human operators' screens of 11 services, against 89% and 91% for a way
+   * that is the file's next (13 Dec). Replayed on 19 services: slides put up
+   * while none of their lines was sung 252 -> 244, wrong slides 117 -> 116,
+   * flicker 2 -> 3. For ways taken twice too: 238 and 115, but a way taken
+   * twice is no longer put up ahead, so it stays once only; at 0.4 flicker 4.
+   */
+  LEARNED_OFF: 0.7,
   /** Weights for the rest of a slide's way on: a slide already sung, the song's first, any other. */
   BACK_SUNG: 3,
   BACK_FIRST: 2,
@@ -467,6 +478,9 @@ export class SongFollower {
       if (slide >= 0 && this.slideFirst[slide] >= 0 && w > 0) to.set(slide, (to.get(slide) ?? 0) + w)
     }
     let rest = 1
+    let next = s + 1
+    while (next < this.slides && this.slideFirst[next] < 0) next += 1
+    const nextSig = next < this.slides ? this.sigOf[next] : -1
     const habit = this.learned2.get(`${came}>${this.sigOf[s]}`) ?? this.learned.get(this.sigOf[s])
     if (habit) {
       let total = 0
@@ -481,11 +495,12 @@ export class SongFollower {
        */
       const sure = 1 - (1 - F.LEARNED) * Math.pow(F.LEARNED_GROW, Math.max(0, most - 1))
       const share = sure * (most / total) + F.LEARNED_SPLIT * (1 - most / total)
-      for (const [sig, v] of habit) add(this.copyAfter(sig, s), (share * v) / total)
-      rest -= share
+      for (const [sig, v] of habit) {
+        const w = ((share * v) / total) * (sig === nextSig || v > 1 ? 1 : F.LEARNED_OFF)
+        add(this.copyAfter(sig, s), w)
+        rest -= w
+      }
     }
-    let next = s + 1
-    while (next < this.slides && this.slideFirst[next] < 0) next += 1
     if (next < this.slides) {
       add(next, rest * F.FILE_NEXT)
       rest *= 1 - F.FILE_NEXT

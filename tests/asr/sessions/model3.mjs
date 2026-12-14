@@ -148,7 +148,14 @@ export const DEFAULTS3 = {
   quickKey: 'turn',
   turnBelow: 0.4,
   turnGate: 12,
-  gateSure: 0.95,
+  /*
+   * 0.95 -> 0.9 13 Dec (offline study on tg12 windows: 106 -> 109 of 173
+   * within 30 s, wrong 21 both; 0.85 and lower add wrong moves). Director
+   * A/B with sound tags, 28 services (tags g95/g90): left out 68 -> 70 of 116
+   * within 30 s, 83 -> 84 within 60 s, wrong 11 both, right 92.1 -> 92.4%;
+   * held out 33 both, 37 -> 38 within 60 s, wrong 9 both, 90.2 -> 90.1%.
+   */
+  gateSure: 0.9,
   // A part's first windows (startSeconds), by who is speaking against who spoke last, as greetWeight and shiftWeight (model2.mjs turnStart). 0: off.
   turnWeight: 0,
   /*

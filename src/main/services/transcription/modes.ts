@@ -1209,8 +1209,8 @@ export const REPLACED_MODELS: Record<string, string> = {
   'whisper-large-v3-turbo': 'whisper-small',
   'moonshine-tiny': NVIDIA_DEFAULT,
   'moonshine-small': NVIDIA_DEFAULT,
-  'moonshine-medium': NVIDIA_DEFAULT,
-  'nvidia-nemotron-parakeet-160': NVIDIA_DEFAULT
+  'moonshine-medium': NVIDIA_DEFAULT
+  // NVIDIA's 160 ms pairing was here from 25 Sep to 13 Dec, and is offered again for strong computers.
 }
 
 /** The id to actually use, following a rename if the settings hold an old one. */
@@ -1394,6 +1394,8 @@ export interface LocalModelInfo {
   active: boolean
   /** Installed, and neither chosen, run nor transcribing now, so it can be deleted. */
   removable: boolean
+  /** This computer has fewer processor threads than the model needs to keep up (NVIDIA's 160 ms pairing on most laptops). */
+  needsFasterComputer?: boolean
 }
 
 export const listLocalModels = async (
@@ -1443,7 +1445,9 @@ export const listLocalModels = async (
     ? await Promise.all(
         NVIDIA_MODELS.map(async (def) => {
           const files = await nvidiaInstalled(ctx, def)
-          return describe(def, nvidiaBytes(def), modelRunnable(def.id, { files, nvidiaEngine, whisperEngine: false }), files)
+          const info = describe(def, nvidiaBytes(def), modelRunnable(def.id, { files, nvidiaEngine, whisperEngine: false }), files)
+          // Said only where it is so: the default fits wherever the pair is offered as recommended.
+          return def.id !== NVIDIA_DEFAULT && !fitsNvidia(def) ? { ...info, needsFasterComputer: true } : info
         })
       )
     : []
@@ -3281,7 +3285,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
    */
   if (standIn && !modelReady) {
     throw new DriverStartError(
-      `NVIDIA Nemotron + Parakeet hears English only. Install ${def.name} in Settings → Transcription for this language.`,
+      `${localModelName(chosenModel)} hears English only. Install ${def.name} in Settings → Transcription for this language.`,
       true
     )
   }

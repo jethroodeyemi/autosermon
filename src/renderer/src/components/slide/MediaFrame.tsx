@@ -338,6 +338,14 @@ export const SilentMedia = createContext(false)
  */
 export const SlideSound = createContext<{ muted: boolean; volume: number } | null>(null)
 
+/**
+ * True in the main window's copy of the program that is only heard
+ * (ProgramSound's ClipSound, while no audience screen is open): a video is an
+ * <audio> element there, playing its sound by the same rules and the same
+ * clock with no picture decoded, and a picture is nothing.
+ */
+export const HeardOnly = createContext(false)
+
 /** What every element inside a layered frame shares: the frame's whole box. */
 const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
 
@@ -374,6 +382,7 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   useReleasedVideo(videoRef, src, video)
   const silent = useContext(SilentMedia)
   const over = useContext(SlideSound)
+  const heardOnly = useContext(HeardOnly)
   if (over) {
     muted = over.muted
     volume = over.volume
@@ -388,6 +397,22 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     playsInline: true,
     poster: joined.poster,
     onLoadedMetadata: still ? showFirstFrame : joined.onLoadedMetadata
+  }
+
+  if (heardOnly) {
+    return video && !still ? (
+      <audio
+        ref={videoRef as unknown as React.RefObject<HTMLAudioElement>}
+        src={src}
+        autoPlay={videoProps.autoPlay}
+        loop={loop}
+        muted={videoProps.muted}
+        preload="auto"
+        onLoadedMetadata={joined.onLoadedMetadata as unknown as React.ReactEventHandler<HTMLAudioElement> | undefined}
+        data-media={tag}
+        data-heard-only=""
+      />
+    ) : null
   }
 
   /*
@@ -487,7 +512,8 @@ export const whenSeen = (
     done()
   }
   if (kind === 'video') {
-    const v = box.querySelector('video')
+    // A copy that is only heard plays it as an <audio> element (HeardOnly).
+    const v = box.querySelector<HTMLMediaElement>('video, audio')
     // A still drawn from its poster frame is that picture.
     const poster = v ? null : box.querySelector<HTMLImageElement>('img[data-media-poster]')
     if (poster) return whenSeen(box, 'image', poster.src, holds, done)

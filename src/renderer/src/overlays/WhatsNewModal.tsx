@@ -1,7 +1,8 @@
 /**
  * What's new in the update on offer, and the one button that installs it.
  *
- * Opened from the header's update button. The notes are the release's own,
+ * Opened from the header's update button, or by itself when the check at
+ * launch finds a release (hooks/useUpdateAtLaunch.ts). The notes are the release's own,
  * carried in the update feed (build/release-notes.md when the release is
  * built), shown as text. Installing downloads the build if it is not already
  * down, then closes AutoSermon and reopens it on the new version — so a

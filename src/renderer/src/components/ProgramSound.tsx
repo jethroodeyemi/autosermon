@@ -9,18 +9,24 @@
  *   is told, so the tab and every remote say the same.
  * - The sound of a video input that has one (Settings → Inputs), while that
  *   input is on the video input layer.
+ * - A clip's sound (a video on the media layer, a slide, a prop) while no
+ *   audience screen is open to play it, so a video can be tried with the
+ *   screens off.
  *
  * Here, in the operator's window, and only here: drawn on every screen it
  * would come out of the speakers once per screen, a beat apart. Mounted above
  * the pages, so it plays on whichever one is showing.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import type { AudioTransport } from '@shared/types'
 import { useStore } from '@/store'
 import { useAssetResolver } from '@/lib/assets'
 import { closeStream, deviceFailure, listDevices, openSound } from '@/stream/devices'
 import { useToast } from '@/components/ui'
 import { VideoInputs } from './slide/LiveInput'
+import { HeardOnly } from './slide/MediaFrame'
+import { ProgramView } from './slide/ProgramView'
 
 /** Where the track should be, in seconds, from the program's clock. */
 export const wantedAt = (audio: { startedAt: number; pausedAt?: number }): number =>
@@ -229,6 +235,85 @@ const VideoInputSound: React.FC = () => {
   return device ? <audio ref={el} data-video-input-sound={sound?.id} style={{ display: 'none' }} /> : null
 }
 
+interface GuardState {
+  failed: boolean
+  key: unknown
+}
+
+/** A copy of the program that cannot be played goes quiet rather than taking the window with it, and tries again with the next change. */
+class SoundGuard extends React.Component<{ resetKey: unknown; children: React.ReactNode }, GuardState> {
+  state: GuardState = { failed: false, key: this.props.resetKey }
+
+  static getDerivedStateFromError(): Partial<GuardState> {
+    return { failed: true }
+  }
+
+  static getDerivedStateFromProps(props: { resetKey: unknown }, state: GuardState): Partial<GuardState> | null {
+    return Object.is(props.resetKey, state.key) ? null : { failed: false, key: props.resetKey }
+  }
+
+  componentDidCatch(err: unknown): void {
+    console.warn('[sound] a clip could not be played here', err)
+  }
+
+  render(): React.ReactNode {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
+/**
+ * A clip's sound while no audience screen is open (ProgramState.deskSound).
+ * It was heard only from a screen, so with Audience off a video played in
+ * silence and could not be tried before the screens were connected (13 Dec).
+ * Here the program is played once more and drawn nowhere: each video is a
+ * sound-only player (HeardOnly) on the screens' clock, and what quiets a clip
+ * on a screen (muted, a blackout, the media controls' sound) quiets it here.
+ * Once a screen opens, the sound is that screen's again.
+ *
+ * It is played inside a closed shadow root, so nothing that looks for the
+ * desk's own pictures of the program (its previews, a test) finds this copy
+ * as well.
+ */
+const ClipSound: React.FC = () => {
+  const program = useStore((st) => st.program)
+  const layouts = useStore((st) => st.layouts)
+  const themes = useStore((st) => st.themes)
+  const resolveAsset = useAssetResolver()
+  const [root, setRoot] = useState<ShadowRoot | null>(null)
+  const host = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    let own = heardRoots.get(el)
+    if (!own) {
+      own = el.attachShadow({ mode: 'closed' })
+      heardRoots.set(el, own)
+    }
+    heardRoot = own
+    setRoot(own)
+  }, [])
+  const on = program.deskSound === true
+  return (
+    <div ref={host} data-clip-sound={on ? 'on' : 'off'} aria-hidden style={{ display: 'none' }}>
+      {root && on
+        ? createPortal(
+            <SoundGuard resetKey={`${program.contentAt ?? 0}|${program.mediaAt ?? 0}`}>
+              <HeardOnly.Provider value>
+                <ProgramView state={program} layouts={layouts} themes={themes} width={192} resolveAsset={resolveAsset} soundAs={null} />
+              </HeardOnly.Provider>
+            </SoundGuard>,
+            root
+          )
+        : null}
+    </div>
+  )
+}
+
+/** Each host's closed shadow root, which only it was given (attachShadow answers once per element). */
+const heardRoots = new WeakMap<Element, ShadowRoot>()
+let heardRoot: ShadowRoot | null = null
+/* The players ClipSound has up, for the tests: a closed root is out of reach of the page's own queries. */
+;(window as unknown as { __HEARD__?: () => HTMLAudioElement[] }).__HEARD__ = () =>
+  Array.from(heardRoot?.querySelectorAll('audio') ?? [])
+
 /** The video inputs by name for the window's thumbnails, which show a placeholder rather than opening them. */
 export const ProgramSound: React.FC<React.PropsWithChildren> = ({ children }) => {
   const video = useStore((st) => st.settings?.inputs?.video)
@@ -237,6 +322,7 @@ export const ProgramSound: React.FC<React.PropsWithChildren> = ({ children }) =>
     <VideoInputs.Provider value={value}>
       <AudioLayer />
       <VideoInputSound />
+      <ClipSound />
       {children}
     </VideoInputs.Provider>
   )

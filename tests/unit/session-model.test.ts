@@ -230,6 +230,22 @@ describe('SessionModel and who is at the microphone', () => {
     expect(same[1].minute).toBeGreaterThan(prayerAt(open, 0.9)[1].minute)
   })
 
+  it('moves into a spoken item without anybody new once nine tenths of the belief is past the item shown (gateSure)', () => {
+    /*
+     * The praise leader goes straight on into the prayer at 08:36, four
+     * minutes before its printed time: no new voice, so the gate holds the
+     * praise until the belief is past it. At 0.95 the prayer waited a window
+     * more; on 28 services 0.9 put two more parts up within 30 s with no more
+     * wrong moves (13 Dec).
+     */
+    const prayerAt = (trained: Trained) =>
+      run(new SessionModel(PARTS, trained), 8 * 60 + 20, [...times(96, turned(sung, null, 0.9)), ...times(60, turned(prayed, 0.9, 0.9))])
+    const shipped = prayerAt(TRAINED as Trained)
+    const surer = prayerAt(withParams({ gateSure: 0.95 }))
+    expect(shipped.map((m) => m.index)).toEqual([0, 1])
+    expect(shipped[1].minute).toBeLessThan(surer[1]?.minute ?? Infinity)
+  })
+
   it('does not hold singing for somebody new to speak', () => {
     // Prayer from 08:40, then the sermon's place taken by a song: a sung item is not gated.
     const SUNG: SessionPart[] = [

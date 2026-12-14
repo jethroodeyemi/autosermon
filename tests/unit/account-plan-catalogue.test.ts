@@ -15,6 +15,9 @@ import type { ServiceContext, ServiceModule } from '../../src/main/context'
 import { PLANS, PLAN_IDS, emptyUsage, type AccountState } from '../../src/shared/entitlements'
 import { wirePlan, type WirePlan } from '../../src/shared/plan-catalog'
 
+/** vi.waitFor with 5 s, not 1: the whole suite at once kept a read waiting past the second (13 Dec). */
+const waitLong = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 5000 })
+
 const hoisted = vi.hoisted(() => ({
   focus: [] as Array<() => void>,
   warn: [] as string[]
@@ -154,7 +157,7 @@ async function refocus(seconds: number): Promise<void> {
   now += seconds * 1000
   const asked = gw.meRead
   for (const listener of hoisted.focus) listener()
-  await vi.waitFor(() => expect(gw.meRead).toBe(asked + 1))
+  await waitLong(() => expect(gw.meRead).toBe(asked + 1))
   // And whatever that /me set off has finished.
   await new Promise((resolve) => setTimeout(resolve, 20))
 }
@@ -177,8 +180,8 @@ describe('reading the list', () => {
   it('reads it at launch and keeps it beside an account 1.0.7 reads unchanged', async () => {
     gw.plans = { version: 'v1', plans: noStandard() }
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v1'))
-    await vi.waitFor(() => expect(onDisk().plans?.catalog?.version).toBe('v1'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v1'))
+    await waitLong(() => expect(onDisk().plans?.catalog?.version).toBe('v1'))
 
     const file = onDisk()
     expect(file.version).toBe(1)
@@ -194,8 +197,8 @@ describe('reading the list', () => {
 
   it('leaves the bundled table alone when an older server answers a 404 page, and asks again only at a refresh', async () => {
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).syncedAt).toBeTruthy())
-    await vi.waitFor(() => expect(gw.plansRead).toBe(1))
+    await waitLong(async () => expect((await state()).syncedAt).toBeTruthy())
+    await waitLong(() => expect(gw.plansRead).toBe(1))
     expect((await state()).catalog).toBeUndefined()
     expect(events.some((e) => e.catalog)).toBe(false)
     // Expected of an older server, so nothing to warn about.
@@ -212,7 +215,7 @@ describe('reading the list', () => {
   it('keeps the list in use when the answer is not one', async () => {
     gw.plans = { version: 'v1', plans: noStandard() }
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v1'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v1'))
 
     gw.plans = { version: 'v2', plans: seeded().filter((p) => p.id !== 'free') }
     await call('account:refresh')
@@ -223,7 +226,7 @@ describe('reading the list', () => {
   it('holds a refresh no more than 5 s when the list stalls, and keeps the list in use', async () => {
     gw.plans = { version: 'v1', plans: noStandard() }
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v1'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v1'))
 
     gw.stall = true
     // Only the timers: Date.now is the test's clock already, and the fetches are real promises.
@@ -233,7 +236,7 @@ describe('reading the list', () => {
     await vi.advanceTimersByTimeAsync(4_900)
     expect(settled, 'still waiting on the list').toBe(false)
     await vi.advanceTimersByTimeAsync(200)
-    await vi.waitFor(() => expect(settled).toBe(true))
+    await waitLong(() => expect(settled).toBe(true))
     await refreshed
 
     expect(gw.plansRead).toBe(2)
@@ -246,13 +249,13 @@ describe('a /me that names another list', () => {
   it('reads the list again, and not again once it has it', async () => {
     gw.plans = { version: 'v1', plans: noStandard() }
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v1'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v1'))
     expect(gw.plansRead).toBe(1)
 
     // Standard switched back on.
     gw.plans = { version: 'v2', plans: seeded() }
     await refocus(61)
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v2'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v2'))
     expect(gw.plansRead).toBe(2)
     expect((await state()).catalog?.plans.map((p) => p.id)).toEqual(['free', 'standard', 'pro', 'scale'])
 
@@ -264,18 +267,18 @@ describe('a /me that names another list', () => {
     gw.plans = { version: 'v1', plans: noStandard() }
     gw.catalogVersion = 'v2'
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v1'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v1'))
     expect(gw.plansRead).toBe(1)
 
     await refocus(21)
     expect(gw.plansRead, 'a read within a minute of the last').toBe(1)
     await refocus(40)
-    await vi.waitFor(() => expect(gw.plansRead).toBe(2))
+    await waitLong(() => expect(gw.plansRead).toBe(2))
     await refocus(21)
     await refocus(21)
     expect(gw.plansRead).toBe(2)
     await refocus(21)
-    await vi.waitFor(() => expect(gw.plansRead).toBe(3))
+    await waitLong(() => expect(gw.plansRead).toBe(3))
   })
 })
 
@@ -285,19 +288,19 @@ describe('the church’s own tier', () => {
     gw.plan = 'standard'
     gw.planDetail = standardOff()
     await start(accountFile({ plan: 'standard' }))
-    await vi.waitFor(async () => expect((await state()).planDetail?.id).toBe('standard'))
+    await waitLong(async () => expect((await state()).planDetail?.id).toBe('standard'))
 
     const held = await state()
     expect(held.planDetail).toMatchObject({ active: false, available: false })
     expect(held.planDetail?.features).toEqual(PLANS.standard.features)
-    await vi.waitFor(() => expect(onDisk().plans?.detail?.id).toBe('standard'))
+    await waitLong(() => expect(onDisk().plans?.detail?.id).toBe('standard'))
   })
 
   it('is not taken from a detail for another plan', async () => {
     gw.plan = 'pro'
     gw.planDetail = standardOff()
     await start(accountFile())
-    await vi.waitFor(async () => expect((await state()).plan).toBe('pro'))
+    await waitLong(async () => expect((await state()).plan).toBe('pro'))
     expect((await state()).planDetail).toBeUndefined()
   })
 
@@ -306,14 +309,14 @@ describe('the church’s own tier', () => {
     gw.plan = 'standard'
     gw.planDetail = standardOff()
     await start(accountFile({ plan: 'standard' }))
-    await vi.waitFor(async () => expect((await state()).planDetail?.id).toBe('standard'))
-    await vi.waitFor(async () => expect((await state()).catalog?.version).toBe('v1'))
+    await waitLong(async () => expect((await state()).planDetail?.id).toBe('standard'))
+    await waitLong(async () => expect((await state()).catalog?.version).toBe('v1'))
 
     const out = await call<AccountState>('account:signOut')
     expect(out.signedIn).toBe(false)
     expect(out.planDetail).toBeUndefined()
     expect(out.catalog?.version).toBe('v1')
-    await vi.waitFor(() => expect(onDisk().plans).toMatchObject({ detail: null, catalog: { version: 'v1' } }))
+    await waitLong(() => expect(onDisk().plans).toMatchObject({ detail: null, catalog: { version: 'v1' } }))
   })
 })
 

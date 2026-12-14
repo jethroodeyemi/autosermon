@@ -145,6 +145,18 @@ test('in a running order, picked rows move together and come out together', asyn
   await row(ids[1]!).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Remove 2 from playlist' }).click()
   await expect.poll(() => playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4], ids[2]])
+  // The key the menu names does it too: Delete, or a Mac keyboard's ⌫ (Backspace) for rows picked.
+  const mac = process.platform === 'darwin'
+  if (mac) {
+    // A row clicked, not picked: ⌫ stays the previous slide, and the song stays in the service.
+    await row(ids[2]!).click()
+    await row(ids[2]!).press('Backspace')
+    await page.waitForTimeout(300)
+    expect(await playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4], ids[2]])
+  }
+  await row(ids[2]!).click({ modifiers: ['ControlOrMeta'] })
+  await row(ids[2]!).press(mac ? 'Backspace' : 'Delete')
+  await expect.poll(() => playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4]])
   // Out of the service, still in the library.
   expect((await snapshot()).items.filter((i) => ids.includes(i.id))).toHaveLength(5)
   await h.app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0]!.setBounds(b), bounds)

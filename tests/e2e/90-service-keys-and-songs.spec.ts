@@ -97,12 +97,12 @@ test.describe('one key, one thing', () => {
     await setStore('setOverlay', { quickEdit: null })
   })
 
-  test('F2 on a clicked slide opens the editor and nothing else', async () => {
+  test('Ctrl+E on a clicked slide opens the editor and nothing else, as ProPresenter’s Open Edit Mode', async () => {
     await open(song)
     await card(1).click()
-    await h.page.keyboard.press('F2')
+    await h.page.keyboard.press('ControlOrMeta+E')
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
-    expect(await storeState<unknown>(h.page, 'quickEdit'), 'F2 opened Quick edit as well').toBeNull()
+    expect(await storeState<unknown>(h.page, 'quickEdit'), 'Ctrl+E opened Quick edit as well').toBeNull()
     await setStore('closeOverlays')
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(false)
   })

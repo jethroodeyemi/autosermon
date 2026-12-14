@@ -273,6 +273,20 @@ export const normaliseNumberWords = (text: string): string => {
 
   const flushRun = (): void => {
     if (!run.length) return
+    /*
+     * Digits with a zero among them are one number said a digit at a time:
+     * "Psalm 119 verse one oh five" is 119:105, and "Psalm one oh three" is
+     * Psalm 103. On s12 (13 Dec) the unsettled words read "verse one oh five"
+     * as verse 1 and a stray "oh five", Psalm 119:1 went up, and 119:105 came
+     * four seconds later from the settled words. "One zero five" lost its zero
+     * and was "1 5".
+     */
+    if (run.length > 1 && run.includes(0) && run.every((value) => value <= 9)) {
+      parts.push(String(Number(run.join(''))) + runTail)
+      run = []
+      runTail = ''
+      return
+    }
     // "one hundred nineteen" -> 119, "twenty three" -> 23, "three sixteen" -> 3 16
     const emitted: number[] = []
     let current = 0
@@ -323,7 +337,9 @@ export const normaliseNumberWords = (text: string): string => {
       ((value >= 1 && value <= 9 && before >= 20 && before < 100 && before % 10 === 0) ||
         (value >= 1 && value < 100 && before === 100))
     const ordinal = (!BREAKS_CONTEXT.test(token.tail) && CUE_WORDS.has(next)) || completesTens ? ORDINALS[lower] : undefined
-    const numeric = ONES[lower] ?? TENS[lower] ?? (lower === 'hundred' ? 100 : undefined) ?? ordinal
+    // "Oh" is a zero only between two digits of a number being said: "one oh five", not "verse one, oh how he loved".
+    const zero = (lower === 'oh' || lower === 'o') && before >= 1 && before <= 9 && (ONES[next] ?? 10) <= 9
+    const numeric = ONES[lower] ?? TENS[lower] ?? (lower === 'hundred' ? 100 : undefined) ?? ordinal ?? (zero ? 0 : undefined)
     const isDigits = /^\d+$/.test(lower)
 
     if (armed && numeric !== undefined) {
@@ -465,6 +481,21 @@ const versesSaidWhole = (text: string, ref: VerseRef): boolean => {
 const PSALM_ONE_HUNDRED = /\b(psalms?|ps\.?)\s+1\s+([1-4]\d|50)\b/gi
 
 /**
+ * "Psalm 119 verse one sixty five" is 119:165.
+ *
+ * Its verses past a hundred are said as the psalms past a hundred are (see
+ * PSALM_ONE_HUNDRED), "one" and the rest, and came out as verse 1 and a
+ * stray 65. Only where the chapter has the verse: Psalm 119 is the one
+ * chapter with more than a hundred.
+ */
+const VERSE_ONE_HUNDRED = /\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3}):1\s+(\d{2})\b(?!\s*:)/g
+const verseOneHundred = (whole: string, name: string, chapter: string, rest: string): string => {
+  const book = BOOK_WORDS.has(name.toLowerCase().replace(/\./g, '')) ? findBook(name) : undefined
+  const verse = Number(`1${rest}`)
+  return book && Number(chapter) <= book.chapters && verse <= verseCount(book.index, Number(chapter)) ? `${name} ${chapter}:${verse}` : whole
+}
+
+/**
  * "Proverbs 18 8 17 8 17" is Proverbs 8:17: a chapter and verse said twice at
  * the end of a run of numbers is the citation, and what came before it the
  * speaker stumbling into it (8 Dec audit; see spokenRefInWords for the words).
@@ -533,6 +564,7 @@ export const canonicaliseRefs = (text: string): string =>
     .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
       BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
     )
+    .replace(VERSE_ONE_HUNDRED, verseOneHundred)
     .replace(/(\d+:\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1-$2')
 
 /**
@@ -590,11 +622,13 @@ export const canonicaliseRefs = (text: string): string =>
  */
 /**
  * A number as a reference gives it: 9, "twenty three", "one hundred and five",
- * "twenty eighth". An ordinal only ever ends one — "first two" is a count, and
- * the run is what the number pass would read, so that it reads the same value.
+ * "one oh five", "twenty eighth". An ordinal only ever ends one — "first two"
+ * is a count, and the run is what the number pass would read, so that it
+ * reads the same value: "oh" only between two digits (see normaliseNumberWords).
  */
 const NUMBER_TOKEN = String.raw`${CARDINAL_WORDS}|hundred`
-const WORD_RUN = String.raw`(?:${NUMBER_TOKEN})(?:(?<=\bhundred)[\s-]+and|[\s-]+(?:${NUMBER_TOKEN}))*(?:[\s-]+(?:${ORDINAL_WORDS}))?`
+const DIGIT_WORD = 'zero|one|two|three|four|five|six|seven|eight|nine'
+const WORD_RUN = String.raw`(?:${NUMBER_TOKEN})(?:(?<=\bhundred)[\s-]+and|(?<=\b(?:${DIGIT_WORD}))[\s-]+(?:oh?|zero)(?=[\s-]+(?:${DIGIT_WORD})\b)|[\s-]+(?:${NUMBER_TOKEN}))*(?:[\s-]+(?:${ORDINAL_WORDS}))?`
 const NUMBER_RUN = String.raw`(?:\d{1,3}|${WORD_RUN})\b`
 /** The numbers in a run, read with a cue word in front so the number pass is armed for them. */
 const spokenNumbers = (words: string): number[] =>
@@ -732,6 +766,10 @@ const spokenRefInWords = (text: string, provisional = false): string =>
           if (!run.every((n) => n >= 0 && n <= 9)) return whole
           chapter = Number(run.join(''))
         }
+        // And a verse past a hundred said as "one" and the rest: "Psalm 119 verse one sixty five" (see VERSE_ONE_HUNDRED).
+        const [front, tail, more] = spokenNumbers(verseText)
+        const hundred = front === 1 && tail !== undefined && tail >= 10 && tail < 100 && more === undefined ? 100 + tail : Number.NaN
+        if (chapter >= 1 && chapter <= book.chapters && hundred <= verseCount(book.index, chapter)) verse = hundred
       }
       /*
        * "Jeremiah, thirty three," is chapter 33, not chapter 30 verse 3.
@@ -744,6 +782,7 @@ const spokenRefInWords = (text: string, provisional = false): string =>
        * because a four cannot swallow a nineteen.
        */
       let tensAndOnes = false
+      let joined: number[] | null = null
       if (!/[,;:]|verses?|first/i.test(gap)) {
         const said = spokenNumbers(chapterText)
         const last = said.slice(-1)[0] ?? Number.NaN
@@ -757,6 +796,16 @@ const spokenRefInWords = (text: string, provisional = false): string =>
           chapter = said[0] ?? Number.NaN
           verse = last + verse
           tensAndOnes = true
+        } else if (said.length > 2 && last >= 20 && last < 100 && last % 10 === 0 && verse < 10) {
+          /*
+           * Or more numbers before it, which the pattern cut inside one of
+           * them: "James one twenty two twenty three to twenty five" is 1:22
+           * and 23 to 25, read whole (see below). On s12 (13 Dec) nothing went
+           * up from the unsettled words, and James 1:22 waited for the settled
+           * ones; "Romans" said the same way was read, its name being no
+           * everyday word.
+           */
+          joined = [...said.slice(0, -1), last + verse]
         } else if (
           // Nor "one hundred twenty five", which is 125 to the number pass too (8 Dec audit).
           (last % 10 === 0 && last < 100 && verse < 10) ||
@@ -777,7 +826,7 @@ const spokenRefInWords = (text: string, provisional = false): string =>
        */
       let rest = ''
       if (!/verses?/i.test(gap) && !tensAndOnes) {
-        const run = [...spokenNumbers(chapterText), ...spokenNumbers(verseText)]
+        const run = joined ?? [...spokenNumbers(chapterText), ...spokenNumbers(verseText)]
         /*
          * Three digits that make a chapter of the book are that chapter, as
          * threeNumbers reads them once they are digits: "Psalm one one four
@@ -2096,6 +2145,8 @@ const TENS_WHOLE_QUIET = 0.7
 const SETTLE_MS = 30_000
 /** How long a citation whose book could not be read waits for its reading. */
 const HEARD_CITATION_MS = 45_000
+/** How long a verse raised keeps its numbers from going up from the unsettled words under another book (see underAnotherName). */
+const SAME_NUMBERS_MS = 60_000
 /**
  * How long a chapter stays the one a bare verse belongs to.
  *
@@ -2986,6 +3037,30 @@ export const createDetector = (
     raisedLast = { key, chapter: chapterKey(ref), at: Date.now() }
     raisedAt.set(key, raisedLast.at)
     if (raisedAt.size > RECENT_LIMIT) raisedAt.delete(raisedAt.keys().next().value as string)
+  }
+  /**
+   * A verse raised in the last minute whose chapter and verse these are,
+   * under another book's name.
+   *
+   * The stream mishears a book more often than its numbers. On s01 (13 Dec)
+   * the preacher said "Song of Solomon chapter three verse one" again
+   * seventeen seconds after it went up, the unsettled words heard "Psalms one
+   * chapter three verse one", and Psalm 3:1 went up over it. The settled words
+   * had the book right, but theirs was the verse raised moments before, so
+   * nothing put it back, and Psalm 3:1 stood for two minutes. Such a verse is
+   * left to the settled words, which hear the book better; a second book with
+   * the same numbers (John 3:16, then 1 John 3:16) goes up when they settle.
+   */
+  const underAnotherName = (ref: string): boolean => {
+    const parts = REF_PARTS.exec(dedupeKey(ref))
+    if (!parts) return false
+    const now = Date.now()
+    for (const [key, at] of raisedAt) {
+      if (now - at > SAME_NUMBERS_MS) continue
+      const other = REF_PARTS.exec(key)
+      if (other && other[1] !== parts[1] && other[2] === parts[2] && other[3] === parts[3]) return true
+    }
+    return false
   }
   /**
    * A verse that another verse of its chapter replaced within seconds, said
@@ -4234,6 +4309,7 @@ export const createDetector = (
        * second. "Three", "five" and "two" are not the front of their teens and
        * tens as heard; after a tens ("forty four") the number is whole.
        */
+      let frontOfHundred = false
       const growing = ((): number | null => {
         if (/[.!?,;:]["')\]]*\s*$/.test(line)) return null
         const words = line.split(/\s+/)
@@ -4269,6 +4345,8 @@ export const createDetector = (
         const psalm = second === 'chapter' ? third : second
         if (units >= 1 && units <= 9 && (first === 'one' || first === '1') && /^(?:psalms?|ps)$/.test(psalm ?? '')) return units
         const afterTens = TENS[(words.pop() ?? '').toLowerCase()] !== undefined
+        // And "one", the front of "one oh five" and "one sixty five" in a chapter past a hundred verses (see unfinished).
+        frontOfHundred = units === 1 && !afterTens && !heardWhole(UNITS_WHOLE_QUIET)
         return GROWING_UNITS.has(units) && !afterTens && !heardWhole(UNITS_WHOLE_QUIET) ? units : null
       })()
       /*
@@ -4280,9 +4358,18 @@ export const createDetector = (
        * had found, came back new with "two to seven", and went up over the
        * passage being read.
        */
-      const unfinished = (d: Detection): boolean =>
-        growing !== null && d.verses[d.verses.length - 1]?.verse === growing && !before.found.some((b) => b.ref === d.ref)
-      const colon = /\d{1,3}\s*:\s*\d{1,3}/.test(said)
+      const unfinished = (d: Detection): boolean => {
+        const end = d.verses[d.verses.length - 1]
+        if (!end || before.found.some((b) => b.ref === d.ref)) return false
+        if (growing !== null && end.verse === growing) return true
+        /*
+         * Psalm 119 is the one chapter with verses past a hundred. On s12 (13
+         * Dec) the unsettled words read "Psalm one one nine verse one" half a
+         * second before "one oh five", and 119:1 went up for four seconds.
+         */
+        return frontOfHundred && end.verse === 1 && verseCount(end.bookIndex, end.chapter) >= 100
+      }
+      const colon =/\d{1,3}\s*:\s*\d{1,3}/.test(said)
       /*
        * And a verse named a few words after its chapter, as the settled path
        * reads it (see verseLaterInLine).
@@ -4348,6 +4435,8 @@ export const createDetector = (
           if (echo(detection.ref) && !saidOutright(detection)) continue
           // Nor once the settled words have lost its units, and the words after them carry that on (see unitsLost).
           if (unitsLostFromUnsettled(detection.ref)) continue
+          // Nor a verse raised lately, said again under another book's name (see underAnotherName).
+          if (underAnotherName(detection.ref)) continue
           openingsHeld.delete(dedupeKey(detection.ref))
           remember(detection.ref)
           awaitingSettle.set(dedupeKey(detection.ref), Date.now())

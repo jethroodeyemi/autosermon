@@ -68,6 +68,26 @@ describe('a verse of tens and units after a chapter in words', () => {
   it('still reads "Jeremiah, thirty three" as the chapter', () => {
     expect(raised(lines([[0, 'the word of the Lord in Jeremiah, thirty three and he said']]))).toEqual([])
   })
+
+  /*
+   * s12 (13 Dec): "James one twenty two twenty three to twenty five" was cut
+   * inside "twenty three", and nothing went up from the unsettled words;
+   * James 1:22 waited 1.4 s for the settled ones to write the digits.
+   */
+  it('reads "James one twenty two twenty three to twenty five" as 1:22 from the unsettled words', () => {
+    const said = 'Look at what the apostle wrote in James one twenty two'
+    const found = detectionsOf(
+      lines([
+        [0, said],
+        [500, `${said} twenty three`],
+        [1_000, `${said} twenty three to`],
+        [1_500, `${said} twenty three to twenty five`]
+      ])
+    )
+    expect(found.map((d) => `${d.ref}${d.settled === false ? ' (unsettled)' : ''}`)[0]).toBe('James 1:22 (unsettled)')
+    // And "Genesis one twenty six twenty seven" is 1:26 and 27.
+    expect(raised(lines([[0, 'In Genesis one twenty six twenty seven it says', true]]))[0]).toBe('Genesis 1:26')
+  })
 })
 
 describe('a chapter the book does not have', () => {

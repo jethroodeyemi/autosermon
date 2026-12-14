@@ -30,7 +30,7 @@ import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
 import { keepDrawn } from './previewSlides'
-import { rememberAddTo, rememberedFolder, rememberedPlaylist } from '@/lib/addTo'
+import { rememberAddTo, rememberQuickImport, rememberedFolder, rememberedPlaylist, rememberedQuickImport } from '@/lib/addTo'
 import s from './overlays.module.css'
 
 type Destination = 'active' | 'new'
@@ -151,9 +151,14 @@ export const QuickImportModal: React.FC = () => {
     setDragOver(false)
     setName('')
     const st = useStore.getState()
+    /*
+     * What this way in chose last time comes back: the template, where the
+     * text went and a new item's type (13 Dec: every open started over).
+     */
+    const last = rememberedQuickImport(opened)
     // A new song is always a new item, filed with the songs unless the operator says otherwise.
-    setKind(opened === 'song' ? 'song' : 'presentation')
-    setDest(opened === 'song' || !activeItemId ? 'new' : 'active')
+    setKind(opened === 'song' ? 'song' : (last.kind ?? 'presentation'))
+    setDest(opened === 'song' || !activeItemId ? 'new' : (last.dest ?? 'active'))
     const songs = st.folders.find((f) => f.parentId === null && f.name.toLowerCase() === 'songs')
     // The folder and playlist chosen last time come first, kept in Settings across restarts.
     setFolderId(
@@ -164,8 +169,8 @@ export const QuickImportModal: React.FC = () => {
     )
     const playlist = rememberedPlaylist()
     setPlaylistId(playlist ?? st.activePlaylistId ?? '')
-    // Each way in starts on its own template: the AI one for the builder, none otherwise.
-    setTemplateId(opened === 'ai' ? (st.templates.find((t) => t.processing === 'ai')?.id ?? '') : '')
+    // Each way in starts on the template it used last; the first time, the AI one for the builder and none otherwise.
+    setTemplateId(last.templateId ?? (opened === 'ai' ? (st.templates.find((t) => t.processing === 'ai')?.id ?? '') : ''))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -273,6 +278,7 @@ export const QuickImportModal: React.FC = () => {
       const st = useStore.getState()
       const itemName = name.trim() || firstLine(body) || 'Imported text'
       if (dest !== 'active' || !st.activeItemId) rememberAddTo(kind === 'song', folderId || null, playlistId || null)
+      rememberQuickImport(mode, templateId, dest === 'active' && st.activeItemId ? 'active' : 'new', kind)
       const targetId =
         dest === 'active' && st.activeItemId
           ? st.activeItemId
@@ -296,7 +302,7 @@ export const QuickImportModal: React.FC = () => {
     } finally {
       if (runRef.current === run) setImporting(false)
     }
-  }, [text, slides, isAi, slideBuilder, templateId, name, dest, kind, folderId, playlistId, push, close])
+  }, [text, slides, isAi, slideBuilder, templateId, name, dest, kind, folderId, playlistId, push, close, mode])
 
   return (
     <Modal

@@ -93,6 +93,8 @@ interface LocalModel {
   active: boolean
   /** Installed and not in use, so it can be removed. */
   removable: boolean
+  /** This computer has fewer processor threads than the model needs to keep up. */
+  needsFasterComputer?: boolean
 }
 
 export const TranscriptionPage: React.FC = () => {
@@ -562,6 +564,12 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
                   <span style={{ color: toneColour(speedVerdict(speeds[m.id].ratio).tone) }}>
                     {speedVerdict(speeds[m.id].ratio).text}
                   </span>
+                </>
+              ) : null}
+              {m.needsFasterComputer ? (
+                <>
+                  {' · '}
+                  <span style={{ color: toneColour('warn') }}>Needs a faster computer</span>
                 </>
               ) : null}
             </span>

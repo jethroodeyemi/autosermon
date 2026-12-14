@@ -792,6 +792,9 @@ let publishHeld = false
 const mediaKey = (media: Background | null): string => (media ? `${media.type}|${media.assetId ?? ''}|${media.value}` : '')
 let lastMediaKey = ''
 
+/** Whether an audience screen's window is open: one is, and its clips are heard from it. */
+const audienceOpen = (): boolean => state.outputs.some((o) => !isStageOutput(o) && getProjectionWindow(o.id) !== null)
+
 const publish = (): void => {
   if (!ctx) return
   if (batching > 0) {
@@ -822,6 +825,8 @@ const publish = (): void => {
   state.next = nextSlide(state.content)
   // The one screen a clip with its sound on is heard from, layer by layer; worked out again as screens open, close and change.
   state.soundOutputs = soundOutputsOf(state.outputs, (id) => getProjectionWindow(id) !== null)
+  // With none open, this computer plays it, so a clip can be tried with the screens off (ProgramState.deskSound).
+  state.deskSound = !audienceOpen()
   const next = cloneState()
   ctx.emit({ type: 'program:state', state: next })
   ctx.services.server?.broadcast('program', next)
@@ -869,8 +874,8 @@ const attach = (win: BrowserWindow | null, outputId: string): void => {
   win.webContents.on('did-finish-load', () => publish())
   win.on('closed', () => {
     attached.delete(win)
-    // A clip's sound moves to a screen still open.
-    if (state.soundOutputs && Object.values(state.soundOutputs).includes(outputId)) publish()
+    // A clip's sound moves to a screen still open, or to this computer once none is.
+    if ((state.soundOutputs && Object.values(state.soundOutputs).includes(outputId)) || state.deskSound !== !audienceOpen()) publish()
     // Off air only once nothing of its kind is left showing, and never mid-rebuild.
     // Closing one of several outputs is an edit to the setup, not the end of
     // the service; closing all of them to move them is not the end either.
@@ -1542,7 +1547,7 @@ const clear = (): void => {
 /**
  * Everything: the slide, the media and the props.
  *
- * What the Clear button, Shift+X, the LAN API, the phone remote and a sync
+ * What the Clear button, F1 (Clear All), the LAN API, the phone remote and a sync
  * peer all mean. Each layer is still reachable on its own below.
  */
 const clearAll = (): void => {
@@ -2155,7 +2160,7 @@ const mod: ServiceModule = {
 
     context.handle('program:retranslate', async (translation: string) => retranslate(String(translation ?? '')))
 
-    // The Clear button and Shift+X: every layer, props included.
+    // The Clear button and F1: every layer, props included.
     context.handle('program:clear', async () => {
       clearAll()
     })

@@ -157,6 +157,28 @@ describe('SongFollower', () => {
     expect(before.find((m) => m.at > verse2At && m.to !== 2)?.to).toBe(3)
   })
 
+  /*
+   * A way off the file's order taken once was taken again 29% of the time on 21
+   * services' truth, the file's next 48%: once is no habit yet.
+   */
+  it('goes on to the file’s next slide where the room left the file’s order only once before, on its first words', () => {
+    const verse = slide('Morning breaks across the valley\nLanterns fade along the shore')
+    const chorus = slide('Carry me over the water\nCarry me home to the door')
+    const bridge = slide('Open the gates of the city\nBanners are raised on the tower')
+    const text = (s: Slide): string[] => (s.layers[0] as unknown as { text: string }).text.split('\n')
+    // The room sings the verse, the bridge (off the file's order), the verse again, then the file's chorus.
+    const sing = [verse, bridge, verse, chorus].flatMap(text)
+    const at = (line: number): number => sing.slice(0, line).reduce((t, l) => t + lineLength(l), 0)
+    // Words as common as "you" and "Lord" (a share of all lyrics each), heard 2 s after they were sung.
+    const shares = new Map(sing.flatMap(lyricKeys).map((key) => [key, 0.01]))
+    const { moves } = singThrough(new SongFollower('o', [verse, chorus, bridge], 0, shares), sing, 0, 0, { late: 2 })
+    // The chorus goes up at the first quarter second after its first word arrives; the bridge taken once does not hold it back.
+    const up = moves.find((m) => m.at > at(5) && m.to === 1)
+    expect(up).toBeDefined()
+    expect(up!.at).toBeLessThanOrEqual(at(6) + 2 + 0.25)
+    expect(moves.some((m) => m.to === 2 && m.at > at(4) && m.at < up!.at)).toBe(false)
+  })
+
   it('hands back the order the room sang the slides in', () => {
     const f = new SongFollower('h', hymn, 0)
     singThrough(f, [0, 1, 2].flatMap(lines), 0, 0)

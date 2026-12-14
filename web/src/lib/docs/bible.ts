@@ -318,7 +318,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Taking a verse down',
-          p: 'Clear slide (Shift+C), beside Clear all above the Program preview, takes the verse down and leaves the background. Clear all (Shift+X) takes everything down. See Screens for the other clears and blackout.'
+          p: 'Clear slide (F2), beside Clear all above the Program preview, takes the verse down and leaves the background. Clear all (F1) takes everything down. See Screens for the other clears and blackout.'
         },
         {
           h: 'How scripture looks',

@@ -54,9 +54,9 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Updates',
-          p: 'When a new version is out, the header shows Update available.',
+          p: 'When a new version is out, What’s new opens a few seconds after AutoSermon starts, and the header shows Update available. It does not open while the screens are on or transcription is running.',
           steps: [
-            'Click Update available to see what changed.',
+            'Read what changed in What’s new. To open it again, click Update available.',
             'Choose Update and restart, or Later. AutoSermon closes and reopens on the new version.'
           ],
           list: [

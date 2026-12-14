@@ -103,6 +103,13 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   model.answer = undefined
+  /*
+   * Each test opens the dialog as a first Quick import does. What the last
+   * one chose is offered again (172-add-content-remembers covers that), and
+   * the tests here choose a template or a new item one after another.
+   */
+  await invoke(page, 'settings:patch', { ui: { quickImport: { templates: { text: null, song: null, ai: null }, dest: null, kind: null } } })
+  await expect.poll(() => storeState(page, 'settings.ui.quickImport.dest')).toBeNull()
   await page.evaluate(
     ([active]) => {
       const st = (window as unknown as { __STORE__: { getState: () => Record<string, (...a: unknown[]) => void>; setState: (p: object) => void } }).__STORE__

@@ -1176,11 +1176,10 @@ class MediaStoreImpl implements MediaStore {
   }
 
   /**
-   * Dock order: what the operator dragged into place, then newest first.
-   *
-   * An asset that has never been moved has no `order`, so it keeps the
-   * behaviour this list has always had. persist() writes in this order, which
-   * is what makes a drag survive a restart.
+   * Dock order: by `order`, which an import takes one past the rest (so it
+   * lands last) and a drag rewrites; then, in an older index, the files never
+   * given one, newest first. persist() writes in this order, which is what
+   * makes a drag survive a restart.
    */
   list(): MediaAsset[] {
     return [...this.assets.values()].sort((a, b) => {
@@ -1732,13 +1731,26 @@ class MediaStoreImpl implements MediaStore {
     return jpeg ? this.saveThumb(asset.id, jpeg) : undefined
   }
 
-  /** One below everything already placed, so an import sorts to the front. */
+  /**
+   * One past everything already placed, so an import lands at the end of its
+   * shelf, after what was there (the user, 13 Dec: added files go bottom
+   * right, not top left). Files never moved have no order, and list() shows
+   * them after the moved ones, newest first: their places as shown are written
+   * down first, so nothing already in the dock moves.
+   */
   private nextOrder(): number {
-    let min = 0
+    let max = -1
+    let unordered = false
     for (const asset of this.assets.values()) {
-      if (typeof asset.order === 'number' && !asset.internal) min = Math.min(min, asset.order)
+      if (asset.internal) continue
+      if (typeof asset.order === 'number') max = Math.max(max, asset.order)
+      else unordered = true
     }
-    return min - 1
+    if (unordered) {
+      for (const asset of this.list()) if (!asset.internal && typeof asset.order !== 'number') asset.order = ++max
+      this.schedule()
+    }
+    return max + 1
   }
 
   private async record(
@@ -1760,9 +1772,8 @@ class MediaStoreImpl implements MediaStore {
       tags: [],
       createdAt: Date.now()
     }
-    // Newest lands at the top of the shelf it was imported into, which is
-    // where an operator who just added it will look for it. An internal
-    // picture is on no shelf and in no order.
+    // Newest lands at the end of the shelf it was imported into, after the
+    // files already there. An internal picture is on no shelf and in no order.
     if (internal) asset.internal = true
     else asset.order = this.nextOrder()
     if (kind === 'image') {

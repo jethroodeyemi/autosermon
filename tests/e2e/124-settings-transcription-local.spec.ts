@@ -16,7 +16,9 @@
 import { expect, test } from '@playwright/test'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { cpus } from 'node:os'
 import { zipSync } from 'fflate'
+import { nativeFor, nvidiaModel } from '../../src/main/services/transcription/nvidia/install'
 import { invoke, launch, type Harness } from './helpers'
 import type { LocalEngineInfo } from '../../src/shared/ipc'
 import {
@@ -400,6 +402,25 @@ test.describe('the model list', () => {
     await expect(button(modelRow('Base'), 'Install')).toHaveCount(0)
   })
 
+  test('offers NVIDIA’s 160 ms pairing after the default, as the fastest, and says when this computer is short of it', async () => {
+    test.skip(nativeFor() === null, 'no NVIDIA engine for this computer')
+    const quickDef = nvidiaModel('nvidia-nemotron-parakeet-160')!
+    // The app and this runner are on the same computer.
+    const short = cpus().length < quickDef.minThreads
+    const rows = h.page.locator('[class*="listRow"]').filter({ hasText: /^NVIDIA/ })
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText('NVIDIA Nemotron + Parakeet')
+    const quick = rows.nth(1)
+    await expect(quick).toContainText(quickDef.name)
+    await expect(quick).toContainText('fastest')
+    await expect(quick).toContainText('Not installed')
+    await expect(quick.getByText('Needs a faster computer')).toHaveCount(short ? 1 : 0)
+    await expect(rows.nth(0).getByText('Needs a faster computer')).toHaveCount(0)
+    await expect(button(quick, 'Install')).toBeVisible()
+    // Not the one this computer should use: that stays the default, or a whisper model where the pair does not fit.
+    await expect(quick.getByText('Recommended')).toHaveCount(0)
+  })
+
   test('a file that is only part of a model is not taken for the model', async () => {
     haveModel('ggml-base.bin', Math.floor(BASE_BYTES * 0.5))
     await reopen()
@@ -557,8 +578,8 @@ test.describe('Install', () => {
     await button(modelRow('Base'), 'Install').click()
     await expect(button(modelRow('Base'), 'Installing…')).toBeDisabled()
     // One download at a time.
-    const nvidiaInstall = button(row(/^NVIDIA/), 'Install')
-    if ((await nvidiaInstall.count()) > 0) await expect(nvidiaInstall).toBeDisabled()
+    // Both NVIDIA pairs, the default and the 160 ms one.
+    for (const nvidiaInstall of await button(row(/^NVIDIA/), 'Install').all()) await expect(nvidiaInstall).toBeDisabled()
     await expect(button(modelRow('Small'), 'Remove')).toHaveCount(0)
 
     await expect(toastText('Model installed.')).toBeVisible({ timeout: 60_000 })

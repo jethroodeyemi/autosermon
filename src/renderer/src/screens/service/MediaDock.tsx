@@ -62,6 +62,7 @@ import {
 } from '@/components/media/shared'
 import {
   ALL_MEDIA,
+  BIN_PAD,
   BIN_PREFS_KEY,
   STOCK,
   INPUTS,
@@ -108,6 +109,7 @@ import {
 } from './MediaBinTile'
 import { StockShelf } from './StockShelf'
 import { InputsShelf } from './InputsShelf'
+import { isTypingTarget } from '@/lib/typing'
 import s from './mediaBin.module.css'
 
 export interface MediaDockProps {
@@ -312,6 +314,13 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
 
   /** The selected tiles on this shelf, in the order the shelf shows them. */
   const picked = useMemo(() => shown.filter((a) => selected.has(a.id)), [shown, selected])
+  /*
+   * Whether the selection was picked as one (Ctrl/⌘ or Shift, a box drawn,
+   * Select All) rather than left by a click that put a tile up. On a Mac ⌫
+   * alone deletes only a selection picked as one: after a click it stays the
+   * previous-slide key.
+   */
+  const pickedAsOne = useRef(false)
 
   // Another place is another list: what was selected in this one is not carried over, and it opens at its top.
   useEffect(() => {
@@ -372,6 +381,33 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   layoutRef.current = layout
   const shownRef = useRef(shown)
   shownRef.current = shown
+
+  /*
+   * An import lands at the end of its shelf (media.ts nextOrder), below what
+   * shows on a long one: the shelf scrolls down to the last file added, as far
+   * as it must, once the list holds it. A file the Filter hides is not waited
+   * for long.
+   */
+  const reveal = useRef<{ id: Id; until: number } | null>(null)
+  const revealAdded = useCallback((added: MediaAsset[]) => {
+    const last = added[added.length - 1]
+    if (last) reveal.current = { id: last.id, until: Date.now() + 5000 }
+  }, [])
+  useLayoutEffect(() => {
+    const want = reveal.current
+    const grid = gridRef.current
+    if (!want || !grid) return
+    if (Date.now() > want.until) {
+      reveal.current = null
+      return
+    }
+    const i = shown.findIndex((a) => a.id === want.id)
+    if (i < 0) return
+    reveal.current = null
+    const r = rectOf(layout, i)
+    const bottom = r.y + r.h + BIN_PAD
+    if (bottom > grid.scrollTop + grid.clientHeight) grid.scrollTop = bottom - grid.clientHeight
+  }, [shown, layout])
 
   const rowsOnScreen = Math.max(1, Math.ceil(viewport.height / layout.pitchY) + 1)
   const rowsRef = useRef(rowsOnScreen)
@@ -450,6 +486,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       // Straight onto the shelf that is open, which is where the operator is
       // looking — otherwise every import lands at the root and has to be moved.
       if (shelf && added.length) await window.autosermon['media:move'](added.map((a) => a.id), shelf)
+      revealAdded(added)
       // Nothing added: the import has already said why.
       if (added.length) push('success', `Added ${plural(added.length, 'file')}.`)
     } catch (err) {
@@ -457,7 +494,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     } finally {
       setBusy(false)
     }
-  }, [push, shelf])
+  }, [push, shelf, revealAdded])
 
   /**
    * Files dragged in from the desktop.
@@ -484,12 +521,14 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       try {
         const added = await window.autosermon['media:import'](paths)
         if (folderId && added.length) await window.autosermon['media:move'](added.map((a) => a.id), folderId)
+        // Dropped on the shelf open, or on All media: the new files are in this list.
+        if (folderId === shelf || shelf === null) revealAdded(added)
         if (added.length) push('success', `Added ${plural(added.length, 'file')}.`)
       } catch (err) {
         push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push]
+    [push, shelf, revealAdded]
   )
 
   /**
@@ -516,11 +555,13 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   /* ----------------------------------------------- selecting tiles */
 
   const selectAll = useCallback(() => {
+    pickedAsOne.current = true
     setSelected(new Set(shown.map((a) => a.id)))
     anchor.current = shown[0]?.id ?? null
   }, [shown])
 
   const clearSelection = useCallback(() => {
+    pickedAsOne.current = false
     setSelected((cur) => (cur.size === 0 ? cur : new Set()))
     anchor.current = null
   }, [])
@@ -574,10 +615,12 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     const mod = e.metaKey || e.ctrlKey
     if (e.shiftKey) {
       const run = rangeTo(id)
+      pickedAsOne.current = true
       setSelected((cur) => new Set([...(mod ? cur : []), ...run]))
       return
     }
     if (mod) {
+      pickedAsOne.current = true
       setSelected((cur) => {
         const next = new Set(cur)
         if (next.has(id)) next.delete(id)
@@ -588,6 +631,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       return
     }
     anchor.current = id
+    pickedAsOne.current = false
     setSelected(new Set([id]))
     sendToOutput(a)
   }
@@ -624,6 +668,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       const a = list[i]
       if (a) hit.add(a.id)
     }
+    pickedAsOne.current = true
     setSelected((cur) => (sameSet(cur, hit) ? cur : hit))
   }
 
@@ -719,8 +764,8 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     } else if (e.key === 'Escape') {
       if (marquee.current) endMarquee()
       clearSelection()
-    } else if ((e.key === 'Delete' || (isMac && e.metaKey && e.key === 'Backspace')) && picked.length > 0) {
-      // ⌘⌫ on a Mac, as in Finder: a Mac's own ⌫ is Backspace, the previous-slide key.
+    } else if ((e.key === 'Delete' || (isMac && e.key === 'Backspace' && (e.metaKey || pickedAsOne.current))) && picked.length > 0 && !isTypingTarget(e.target)) {
+      // A Mac's own ⌫ is Backspace: ⌘⌫, or ⌫ alone for a selection picked as one (pickedAsOne), deletes them rather than going back a slide.
       e.preventDefault()
       e.stopPropagation()
       setDoomed(picked)
@@ -759,6 +804,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const onCellDragStart = (id: Id, e: React.DragEvent): void => {
     const carrying = selected.has(id) && picked.length > 1 ? picked.map((x) => x.id) : [id]
     if (!selected.has(id)) {
+      pickedAsOne.current = false
       setSelected(new Set([id]))
       anchor.current = id
     }
@@ -957,7 +1003,9 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
 
   /* --------------------------------------------------------- menus */
 
+  // ⌫ deletes a selection picked as one on a Mac; ⌘⌫ any.
   const deleteKey = isMac ? keyLabel('Mod+Backspace') : 'Delete'
+  const pickedDeleteKey = isMac ? keyLabel('Backspace') : 'Delete'
 
   /** Right-clicking the space around the tiles, not a tile. */
   const blankMenu = (): MenuItemSpec[] => [
@@ -1079,7 +1127,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     { label: 'Select all', right: keyLabel('Mod+A'), onSelect: selectAll },
     { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) },
     { sep: true },
-    { label: `Delete ${list.length} files`, right: deleteKey, danger: true, onSelect: () => setDoomed(list) }
+    { label: `Delete ${list.length} files`, right: pickedDeleteKey, danger: true, onSelect: () => setDoomed(list) }
   ]
 
   /**
@@ -1093,6 +1141,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     const on = selected.has(id)
     const many = on && picked.length > 1
     if (!on) {
+      pickedAsOne.current = false
       setSelected(new Set([id]))
       anchor.current = id
     }

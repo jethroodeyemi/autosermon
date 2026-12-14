@@ -1613,6 +1613,13 @@ export interface ProgramState {
    * others, through the same speakers.
    */
   soundOutputs?: SoundOutputs
+  /**
+   * No audience screen is open, so a clip's sound comes from this computer
+   * instead (the main window's ProgramSound): an operator can try a video and
+   * its level with the screens off. A screen that is open but cut is still
+   * open, and its clips stay quiet.
+   */
+  deskSound?: boolean
 }
 
 /** The layers of a screen whose clips can make a sound, each heard from one screen (ProgramState.soundOutputs). */
@@ -2755,6 +2762,18 @@ export interface Settings {
       playlistId: Id | '' | null
       openPlaylistId: Id | null
     }
+    /**
+     * Quick import's choices from the last import, offered again: the
+     * template for each way in (Quick import, New song, the AI builder; ''
+     * is "No template" chosen, null or absent never chosen), and for Quick
+     * import whether the text went into the open item or a new one, and a
+     * new one's type. Null is never chosen.
+     */
+    quickImport: {
+      templates: Partial<Record<'text' | 'song' | 'ai', Id | '' | null>>
+      dest: 'active' | 'new' | null
+      kind: 'presentation' | 'song' | null
+    }
   }
 }
 
@@ -2894,6 +2913,12 @@ export interface UpdateStatus {
   notes?: string
   /** When the release was published, ISO 8601. */
   releaseDate?: string
+  /**
+   * Set on a release the quiet check at launch found: the window opens its
+   * What's new dialog by itself (hooks/useUpdateAtLaunch.ts). A check asked
+   * for leaves it out, its answer shown where it was asked.
+   */
+  atLaunch?: boolean
   /**
    * Set when this install cannot put the new version in place itself (a Mac
    * build without an Apple Developer ID signature): where the operator
