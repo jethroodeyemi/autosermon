@@ -153,8 +153,12 @@ test('in a running order, picked rows move together and come out together', asyn
     await row(ids[2]!).press('Backspace')
     await page.waitForTimeout(300)
     expect(await playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4], ids[2]])
+    // ⌘-click on the row shown selected takes it out of what is picked, as in Finder: Shift-click from it picks it alone.
+    await row(ids[2]!).click({ modifiers: ['Shift'] })
+    await expect.poll(picked).toEqual([ids[2]])
+  } else {
+    await row(ids[2]!).click({ modifiers: ['ControlOrMeta'] })
   }
-  await row(ids[2]!).click({ modifiers: ['ControlOrMeta'] })
   await row(ids[2]!).press(mac ? 'Backspace' : 'Delete')
   await expect.poll(() => playlistIds(`${P}-sunday`)).toEqual([ids[3], ids[4]])
   // Out of the service, still in the library.
