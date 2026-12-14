@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.11'
+export const APP_VERSION = '1.0.12'
 
 export interface Download {
   os: string
@@ -363,6 +363,27 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.12',
+    date: 'December 13, 2026',
+    title: 'Function-key clears, updates at launch, and video sound with the screens off',
+    items: [
+      { kind: 'NEW', text: 'The clears are on the function keys, as in ProPresenter: F1 Clear All, F2 Clear Slide, F3 Clear Media, F4 Clear Props, F5 Clear Audio and F6 Clear Messages. They work while you type in a box. Edit slide moved from F2 to Ctrl+E (⌘E on Mac). A clear key you had changed yourself stays as it was, and Shift with a letter now goes to that song section, as the letter alone does.' },
+      { kind: 'NEW', text: 'When a new version is out, What’s new opens a few seconds after AutoSermon starts. It waits while the screens are on or transcription is running.' },
+      { kind: 'NEW', text: 'NVIDIA Nemotron 160 ms + Parakeet, in Settings → Transcription, for computers with 12 or more logical processors: words, and so Bible references, reach the screen about a fifth of a second sooner, for about two and a half times the processor and another 660 MB.' },
+      { kind: 'NEW', text: 'If transcription falls behind the room during a service, AutoSermon says so once.' },
+      { kind: 'CHANGE', text: 'A video’s sound plays while the screens are off, so you can test it before the screens are connected.' },
+      { kind: 'CHANGE', text: 'While you type in a box, the function keys and shortcuts with Ctrl (⌘ on Mac) still work, and the other keys type. Esc leaves the box.' },
+      { kind: 'CHANGE', text: 'Files added to the media dock go after the files already on the shelf, and the dock scrolls to them.' },
+      { kind: 'CHANGE', text: 'Quick import remembers the sermon or playlist you chose last.' },
+      { kind: 'CHANGE', text: 'In search (Ctrl+K, ⌘K on Mac), after Enter adds a result to the playlist, the words are selected, so the next search types over them.' },
+      { kind: 'CHANGE', text: 'Songs follow a little more of what is sung, and the timer moves on to the next part of the service a little sooner.' },
+      { kind: 'FIX', text: 'On a Mac, ⌫ deletes the rows or tiles picked together, and ⌘⌫ deletes the one selected, in the library, the media dock and the presentation.' },
+      { kind: 'FIX', text: 'Psalm 119’s verses past 100, said as “one oh five” or “one sixty five”, and psalms said as “one oh three”, are followed as they are said. Psalm 119:1 went up first.' },
+      { kind: 'FIX', text: 'A verse said again, whose book the speech model misheard as another, no longer replaces it on the screens.' },
+      { kind: 'FIX', text: 'A citation such as “James one twenty two, twenty three to twenty five” goes up as it is said, not when the words settle.' }
+    ]
+  },
   {
     v: '1.0.11',
     date: 'December 12, 2026',

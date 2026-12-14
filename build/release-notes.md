@@ -1,14 +1,12 @@
-## A passage a verse at a time, Audience and Stage, and surer auto control
-- Installing the speech models works again. Since 7 November it stopped at “The download was incomplete”.
-- A Bible passage goes up one verse at a time, so the words stay large. With Auto live on, the next verse goes up as it is read. Turn it off in Settings → Bible & AI, under Reading.
-- Auto control is surer. Scripture quoted in passing waits in Detected for you to send. Songs put up fewer wrong lines. Sermon slides follow what is said, including points headed Lesson 3 or Reason two. The timer follows the parts of the service more closely. Two small models download when first needed.
-- Audience and Stage in the header turn the audience and stage screens on and off separately.
-- A message with {Timer} shows the timer under it, to set and start there.
-- The Size slider draws slides at the size chosen, from the left. At its right end one slide fills the width.
-- Layers and backgrounds take a picture or a video as one choice, Media.
-- A theme with no place for the words, such as Clean, puts them back in the middle.
-- Add content remembers the folder and playlist you chose last, after a restart too.
-- PowerPoint import keeps the words of SmartArt diagrams.
-- A menu open as the page changed no longer stays on the screen.
-- The live transcript is on the Bible screen only.
-- Error reports, off unless turned on in Settings → Account, send the app’s errors with quoted words, paths and addresses taken out.
+## Function-key clears, updates at launch, and video sound with the screens off
+- The clears are on the function keys, as in ProPresenter: F1 Clear All, F2 Slide, F3 Media, F4 Props, F5 Audio, F6 Messages. Edit slide is now Ctrl+E (⌘E). A clear key you changed yourself stays as it was.
+- While you type in a box, the function keys and Ctrl (⌘) shortcuts still work. Esc leaves the box.
+- When an update is out, What’s new opens at launch.
+- A video’s sound plays with the screens off, so you can test it before the screens are connected.
+- On a Mac, ⌫ deletes the items picked together, and ⌘⌫ the one selected.
+- Files added to the media dock go at the end, and the dock scrolls to them.
+- Quick import remembers the sermon or playlist you chose.
+- In search (Ctrl+K), after Enter adds a result, its words are selected for the next search.
+- Psalm 119’s verses past 100 are followed as said, “verse one oh five” too. A verse said again is no longer replaced by a book the speech model misheard.
+- A faster speech model for computers with 12 or more processors, in Settings → Transcription: verses go up about a fifth of a second sooner. AutoSermon says if transcription falls behind.
+- Songs follow a little more of what is sung, and the timer moves to the next part of the service a little sooner.
