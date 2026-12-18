@@ -315,7 +315,7 @@ const recorder = (): { t: ActionTargets; calls: string[]; logs: string[] } => {
       pause: () => calls.push('timer:pause'),
       reset: () => calls.push('timer:reset'),
       next: (o) => calls.push(`timer:next:${JSON.stringify(o)}`),
-      startSession: (id, elapsed, o) => calls.push(`timer:session:${id}:${elapsed}:${JSON.stringify(o)}`),
+      startSession: (id, timing, o) => calls.push(`timer:session:${id}:${JSON.stringify(timing)}:${JSON.stringify(o)}`),
       hasSession: (id) => id === 'sess-1'
     },
     log: (m) => logs.push(m)
@@ -392,7 +392,7 @@ describe('running actions', () => {
       'timer:pause',
       'timer:reset',
       'timer:next:{"screens":false}',
-      'timer:session:sess-1:0:{"screens":false}'
+      'timer:session:sess-1:{}:{"screens":false}'
     ])
   })
 

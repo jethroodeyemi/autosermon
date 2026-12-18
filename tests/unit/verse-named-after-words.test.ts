@@ -47,7 +47,9 @@ describe('a verse named a few words after its chapter', () => {
     expect(found.map((d) => d.ref)).toEqual(['Luke 18:11'])
   })
 
-  it('waits for the end of a range', () => {
+  // A verse at a time (the default): the first verse as soon as it is whole, the range when its end is said, with
+  // the same verse on the screens (verse-range-start-goes-up.test.ts has the passage shown whole, which still waits).
+  it('puts the first verse of a range up at once, and the range when its end is said', () => {
     const found = detectionsOf(
       lines([
         [0, 'The people of the Lord. 2 Kings. Chapter seven I will read from verses one'],
@@ -55,7 +57,7 @@ describe('a verse named a few words after its chapter', () => {
         [1000, "The people of the Lord. 2 Kings. Chapter seven I will read from verses one to six and I'll read"]
       ])
     )
-    expect(found.map((d) => d.ref)).toEqual(['2 Kings 7:1-6'])
+    expect(found.map((d) => d.ref)).toEqual(['2 Kings 7:1', '2 Kings 7:1-6'])
   })
 
   it('belongs to the chapter said again just before it', () => {

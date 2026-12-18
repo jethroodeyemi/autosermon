@@ -36,6 +36,7 @@ import {
 import { faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 import { applyThemeToSlide } from '@/lib/theme'
+import { everySecond } from '@/lib/wallClock'
 import { SilentMedia } from './MediaFrame'
 import { ProgramView } from './ProgramView'
 import { SlideView, type SlideViewProps } from './SlideView'
@@ -279,6 +280,8 @@ const WordsBox = React.memo(function WordsBox({
 /**
  * The time of day, kept by itself: nothing else repaints when it changes. In
  * this computer's own format unless the object asks for 12 or 24 hours.
+ * Changed as the wall clock's second begins (everySecond), not a second
+ * after it was put up.
  */
 const ClockBox = React.memo(function ClockBox({
   style,
@@ -295,8 +298,7 @@ const ClockBox = React.memo(function ClockBox({
   const [now, setNow] = useState(read)
   useEffect(() => {
     setNow(read())
-    const id = window.setInterval(() => setNow(read()), 1000)
-    return () => window.clearInterval(id)
+    return everySecond(() => setNow(read()))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hours, seconds])
   return (

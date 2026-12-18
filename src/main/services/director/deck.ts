@@ -54,8 +54,12 @@ const SETTLE_AFTER_MOVE_MS = 6_000
  * but for a slip put right at once; over six of them the follower put up six
  * slides that its words carried on from within ten seconds. So in a sermon
  * the words wait this long after any move. Asking is still followed at once.
+ *
+ * Twelve, not fifteen: over 21 recorded sermons (18 Dec) the last three
+ * seconds held back only slides the preacher had already gone on to (6 May's
+ * second, 8 Nov's ninth, 11 Oct's fourth), and no slide went up early.
  */
-const SERMON_SLIDE_MS = 15_000
+const SERMON_SLIDE_MS = 12_000
 /**
  * Whether the slide up is still being preached is a matter of the last ten
  * seconds: its words in them, against the next slide's in the same ten. Over
@@ -65,6 +69,8 @@ const SERMON_SLIDE_MS = 15_000
  * from twenty seconds before had aged out.
  */
 const STILL_PREACHED_MS = 10_000
+/** Unless the next slide's own words, with a pair, are this far past the bar (see `hear`). */
+const LATELY_SPARE = 2.5
 
 /**
  * Going on to the next slide: this much of its words, counted by their rarity
@@ -80,6 +86,20 @@ const STILL_PREACHED_MS = 10_000
 const NEXT_WORDS = 3
 const NEXT_EVIDENCE = 1.7
 const NEXT_PAIRS = 1
+/**
+ * Once the slide up has been said, every line of it (COVERED_SHARE of each
+ * line's words heard since it went up), the next slide needs less: the
+ * preacher has nothing left on this one to say.
+ */
+const COVERED_SHARE = 0.6
+const COVERED_EVIDENCE = 1.2
+/**
+ * Or, with no pair of them in its order, a lot more of them: about four
+ * uncommon words the slide up does not say. Over 21 recorded sermons (18 Dec)
+ * no preview of a next slide reached 3.5 without a pair, and the next slide
+ * being preached in other words than its own order reached 4 on four slides.
+ */
+const NEXT_ALONE = 4
 /** Going anywhere else: about twice that, and clearly more than any other slide. */
 const JUMP_EVIDENCE = 3
 const JUMP_PAIRS = 2
@@ -143,11 +163,31 @@ const BACK_WITHIN_MS = 180_000
  * said. Said in full and in its order, though, a line is the preacher reading
  * the slide. So: a line of two words or more, or the heading alone when it is
  * one word church speech seldom says and no other slide has ("Introduction"),
- * or four words in a row of a longer line; worth at least a word's worth of
+ * or three words in a row of a longer line; worth at least a word's worth of
  * rarity in all, and saying something the slide up does not — the outline
  * that lists every point is not each point's slide.
+ *
+ * Three, not four: over 21 recorded sermons (18 Dec) a line's words came three
+ * at a time before the fourth, and three in a row put six changes up sooner,
+ * one of them 81 s sooner (7 Oct), with no slide up early.
  */
-const LINE_RUN = 4
+const LINE_RUN = 3
+/**
+ * A line that holds the slide it moved the deck to (see `lined`): the whole
+ * line, or this many of its words in a row. Three of a longer line move the
+ * deck, but in one of the 21 sermons three of the tenth slide's line came
+ * while the ninth was preached, 85 s early, and the ninth slide's verse, 6 s
+ * later, was what put the deck right.
+ */
+const LINE_HELD_RUN = 4
+/**
+ * A verse heard before words this much newer than the ones that moved the
+ * deck was said before them, or with them: the detector waits for settled
+ * words, a median 2.5 s after they are said. On 7 Oct three words of the
+ * seventh slide's line moved the deck as its point began, and a verse of the
+ * sixth, said before them, came the same second and took it back for 81 s.
+ */
+const SAID_WITH_MS = 2_000
 const LINE_EVIDENCE = 1
 const HEADING_ALONE = 0.9
 /** How close together a line's words must be heard. */
@@ -571,7 +611,7 @@ const aligned = (was: string[], now: string[]): number[] => {
  * LINE_RUN): its heading, and its other lines, each as the follower compares
  * its words.
  */
-const lineCues = (title: string, own: string, alone: (word: string) => boolean): string[][] => {
+const lineCues = (title: string, own: string, alone: (word: string) => boolean, run = LINE_RUN): string[][] => {
   const worth = (run: string[]): number => run.reduce((sum, w) => sum + rarity(w), 0)
   const cues = new Map<string, string[]>()
   const heading = tokens(title)
@@ -579,8 +619,8 @@ const lineCues = (title: string, own: string, alone: (word: string) => boolean):
   for (const line of [title, ...own.split('\n')]) {
     const words = tokens(line)
     // A line that names scripture is the verse's to follow (see `slideQuoting`), not words to listen for.
-    if (words.length < 2 || (words.length <= LINE_RUN && parseReferences(line).length > 0)) continue
-    const runs = words.length <= LINE_RUN ? [words] : Array.from({ length: words.length - LINE_RUN + 1 }, (_, k) => words.slice(k, k + LINE_RUN))
+    if (words.length < 2 || (words.length <= run && parseReferences(line).length > 0)) continue
+    const runs = words.length <= run ? [words] : Array.from({ length: words.length - run + 1 }, (_, k) => words.slice(k, k + run))
     for (const run of runs) if (worth(run) >= LINE_EVIDENCE) cues.set(run.join(' '), run)
   }
   return [...cues.values()]
@@ -608,6 +648,12 @@ export class DeckFollower {
   private readonly ownWords: Array<Set<string>>
   /** Each slide's lines, to hear said as written (see LINE_RUN). */
   private readonly cues: string[][][]
+  /** Each slide's lines of its own words, two words or more (see COVERED_SHARE). */
+  private readonly lineSets: Array<Array<Set<string>>>
+  /** The words heard since the slide up went up, and in the few seconds before (see COVERED_SHARE). */
+  private since = new Set<string>()
+  /** And as they hold the slide when said (see LINE_HELD_RUN). */
+  private readonly heldCues: string[][][]
   private place: number | null = null
   /** The slide the deck was at before `place`. */
   private cameFrom: number | null = null
@@ -627,6 +673,24 @@ export class DeckFollower {
    * words took the deck to it. See `hear` on going back.
    */
   private confirmed = true
+  /**
+   * Whether the words took the deck to the slide up on a line of it said as
+   * written (see LINE_RUN): the preacher read it out, so it is the slide being
+   * preached, and neither the words nor a verse of the slide before take the
+   * deck back from it. Over 21 recorded sermons (18 Dec) three moves back came
+   * after such a move, all three from the slide being preached (12 Jul, 2 Aug,
+   * 13 Sep); the moves back that put an early move right came after moves on
+   * other words. Three words in a row of a longer line hold it less: only
+   * against a verse said with them (`linedFully` false; see SAID_WITH_MS).
+   */
+  private lined = false
+  /** Whether that line was said in full (see LINE_HELD_RUN). */
+  private linedFully = false
+  /** The slide a line said as written is taking the deck to, until the move is taken (see `moved`), and whether in full. */
+  private lineTo: number | null = null
+  private lineFully = false
+  /** When words were last heard (see SAID_WITH_MS). */
+  private wordsAt = -Infinity
   /** A passage being read (see READ_GAP_MS): since when, its words in order, and when they were last heard. */
   private readingAt: number | null = null
   private readLast = -Infinity
@@ -663,11 +727,20 @@ export class DeckFollower {
     this.known = item.slides.map((slide) => know(slide, imported))
     this.shows = item.slides.map((slide) => tokens(sayings(slide, imported).own))
     this.ownWords = this.shows.map((words) => new Set(words))
-    this.cues = item.slides.map((slide, i) => {
-      const own = sayings(slide, imported).own
-      const title = slide.title?.trim() || own.split('\n')[0] || ''
-      return lineCues(title, own, (w) => this.ownWords.every((words, k) => k === i || !words.has(w)))
-    })
+    this.lineSets = item.slides.map((slide) =>
+      sayings(slide, imported)
+        .own.split('\n')
+        .map((line) => new Set(tokens(line)))
+        .filter((set) => set.size >= 2)
+    )
+    const cuesOf = (run: number): string[][][] =>
+      item.slides.map((slide, i) => {
+        const own = sayings(slide, imported).own
+        const title = slide.title?.trim() || own.split('\n')[0] || ''
+        return lineCues(title, own, (w) => this.ownWords.every((words, k) => k === i || !words.has(w)), run)
+      })
+    this.cues = cuesOf(LINE_RUN)
+    this.heldCues = cuesOf(LINE_HELD_RUN)
     /*
      * The verses the slides quote, by reference. A chapter named without a
      * verse ("Isaiah 60") is a pointer, not a quotation, and quotes nothing.
@@ -899,7 +972,16 @@ export class DeckFollower {
      * Corinthians 6:19, read half a minute later, took it on to the seventh,
      * which quotes it too, and the deck stayed ahead of the sermon from there.
      */
-    if (this.inOrder && this.place !== null && !this.confirmed && this.cameFrom === this.place - 1 && on.has(this.cameFrom) && !on.has(this.place + 1)) return this.cameFrom
+    if (this.inOrder && this.place !== null && !this.confirmed && this.cameFrom === this.place - 1 && on.has(this.cameFrom) && !on.has(this.place + 1)) {
+      /*
+       * Not from a slide reached on a line of it said as written (see
+       * `lined`): the preacher has gone on and is looking back. Nor on to
+       * another slide quoting the verse: on 12 Jul the seventh slide's line
+       * was read, then a verse the sixth and the ninth both carry, and the
+       * deck went on to the ninth ten minutes early. It stays where it is.
+       */
+      return this.lined && (this.linedFully || this.wordsAt - this.movedAt <= SAID_WITH_MS) ? null : this.cameFrom
+    }
     const ahead = [...on].filter((i) => i > from).sort((a, b) => a - b)
     /*
      * A deck preached in order goes onward, and not far: its title slide
@@ -946,8 +1028,11 @@ export class DeckFollower {
     this.cameFrom = this.place
     this.place = index
     this.movedAt = at
+    this.since = new Set(this.recent.filter((h) => at - h.at <= 3_000).flatMap((h) => h.words))
     this.heard = []
     this.confirmed = true
+    this.lined = false
+    this.linedFully = false
     this.readHere = false
     this.cameVerse = false
   }
@@ -957,6 +1042,10 @@ export class DeckFollower {
     const from = this.place
     this.sync(index, at)
     if (why === 'words') this.confirmed = false
+    this.lined = why === 'words' && index === this.lineTo
+    this.linedFully = this.lined && this.lineFully
+    this.lineTo = null
+    this.lineFully = false
     this.cameVerse = why === 'verse'
     // A verse that took the deck back from a slide the words had taken it to (see `hear`).
     if (why === 'verse' && from !== null && index === from - 1) this.backFrom = { slide: from, at }
@@ -1093,11 +1182,19 @@ export class DeckFollower {
     return moves
   }
 
+  /** Whether every line of the slide up has been said since it went up (see COVERED_SHARE). */
+  private covered(): boolean {
+    if (this.place === null) return false
+    const lines = this.lineSets[this.place] ?? []
+    if (!lines.length) return [...(this.ownWords[this.place] ?? [])].some((w) => this.since.has(w))
+    return lines.every((set) => [...set].filter((w) => this.since.has(w)).length >= Math.ceil(COVERED_SHARE * set.size))
+  }
+
   /** Whether a line of slide `i` (see LINE_RUN) ends in the words just heard. */
-  private saysLine(i: number, fresh: number, paragraph: { tokens: string[]; fresh: Set<number> } | null): boolean {
+  private saysLine(i: number, fresh: number, paragraph: { tokens: string[]; fresh: Set<number> } | null, cues = this.cues): boolean {
     const said = this.recent.flatMap((h) => h.words)
     const up = this.place === null ? undefined : this.ownWords[this.place]
-    for (const cue of this.cues[i] ?? []) {
+    for (const cue of cues[i] ?? []) {
       if (up && cue.every((w) => up.has(w))) continue
       for (let s = Math.max(0, said.length - fresh - cue.length + 1); s + cue.length <= said.length; s += 1) {
         if (cue.every((w, k) => said[s + k] === w)) return true
@@ -1119,6 +1216,7 @@ export class DeckFollower {
   hear(text: string, at: number, explain?: (rows: Array<{ i: number; share?: number; hits: number; evidence?: number; pairs?: number }>) => void): DeckMove | null {
     const words = tokens(text)
     const paragraph = this.paragraph
+    this.wordsAt = at
     this.paragraph = null
     for (const id of this.spokenOrder) for (const x of this.spoken.get(id) ?? []) if (x.at === null) x.at = at
     /*
@@ -1145,6 +1243,7 @@ export class DeckFollower {
     if (words.length) {
       this.heard.push({ at, words })
       this.recent.push({ at, words })
+      for (const w of words) this.since.add(w)
     }
     // Strictly after the move: the words that made it belong to the slide it went to, and keep that slide up.
     this.heard = this.heard.filter((h) => at - h.at <= WORDS_WINDOW_MS && h.at > this.movedAt)
@@ -1213,7 +1312,12 @@ export class DeckFollower {
       return null
     }
     const next = this.place === null ? 0 : this.place + 1
-    if (next < this.count && words.length && this.saysLine(next, words.length, paragraph)) return { to: next, why: 'words' }
+    this.lineTo = null
+    if (next < this.count && words.length && this.saysLine(next, words.length, paragraph)) {
+      this.lineTo = next
+      this.lineFully = this.saysLine(next, words.length, paragraph, this.heldCues)
+      return { to: next, why: 'words' }
+    }
     if (next < this.count && this.turnsTo(next, at, saidWords, saidPairs)) return { to: next, why: 'words' }
     /*
      * Nor, on its words alone, to a slide a verse took the deck back from a
@@ -1257,15 +1361,20 @@ export class DeckFollower {
      */
     const lead = (i: number): number => JUMP_LEAD + FAR_LEAD * Math.max(0, Math.abs(i - next) - 1)
     const ahead = scores[next]
-    const rivals = scores.filter((s) => s.i !== next && s.i !== this.place)
+    /*
+     * A slide further on is no rival: the words never take the deck past the
+     * next slide (see below), so one further on that leads only kept the next
+     * one back. Over 21 recorded sermons (18 Dec) it did twice, both times
+     * with the next slide being preached (3 Jun's second, 8 Nov's fourth).
+     */
+    const rivals = scores.filter((s) => s.i !== next && s.i !== this.place && s.i < next)
     const up = this.place === null ? undefined : this.known[this.place]
     const told = up && next < this.count ? this.score(next, saidWords, saidPairs, up) : ahead
     if (
       ahead &&
       told &&
-      told.words >= NEXT_EVIDENCE &&
-      told.pairs >= NEXT_PAIRS &&
-      nextLately > hereLately &&
+      ((told.words >= (this.covered() ? COVERED_EVIDENCE : NEXT_EVIDENCE) && told.pairs >= NEXT_PAIRS) || told.words >= NEXT_ALONE) &&
+      (nextLately > hereLately || (told.words >= LATELY_SPARE && told.pairs >= NEXT_PAIRS)) &&
       !rivals.some((s) => s.words >= ahead.words + lead(s.i))
     ) {
       return { to: next, why: 'words' }
@@ -1313,7 +1422,7 @@ export class DeckFollower {
        * the sermon is.
        */
       if (best.i < (this.place ?? 0)) {
-        if (this.confirmed) return null
+        if (this.confirmed || this.linedFully) return null
         if (![...this.left].some(([k, t]) => k <= best.i && at - t <= BACK_WITHIN_MS)) return null
       }
       return { to: best.i, why: 'words' }

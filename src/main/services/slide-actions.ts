@@ -48,7 +48,7 @@ export interface ActionTargets {
     pause: () => void
     reset: () => void
     next: (options?: { screens?: boolean }) => void
-    startSession: (id: Id, elapsedSeconds?: number, options?: { screens?: boolean }) => void
+    startSession: (id: Id, timing?: { began?: number }, options?: { screens?: boolean }) => void
     hasSession: (id: Id) => boolean
   }
 
@@ -117,7 +117,7 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
       if (!timer) return skip('the timer is not running yet')
       if (action.op === 'start' && action.sessionId) {
         if (!timer.hasSession(action.sessionId)) return skip(`session ${action.sessionId} is not in the loaded schedule`)
-        timer.startSession(action.sessionId, 0, { screens: false })
+        timer.startSession(action.sessionId, {}, { screens: false })
       } else if (action.op === 'start') timer.start()
       else if (action.op === 'pause') timer.pause()
       else if (action.op === 'reset') timer.reset()

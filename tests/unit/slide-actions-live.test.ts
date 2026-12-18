@@ -171,7 +171,7 @@ describe('a slide sent live', () => {
       ]),
       { actions: true }
     )
-    expect(timer.startSession).toHaveBeenCalledWith('sess-1', 0, { screens: false })
+    expect(timer.startSession).toHaveBeenCalledWith('sess-1', {}, { screens: false })
     expect(timer.next).toHaveBeenCalledWith({ screens: false })
     expect(timer.pause).toHaveBeenCalledTimes(1)
   })

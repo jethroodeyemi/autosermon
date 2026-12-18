@@ -18,7 +18,8 @@
  *   - each window is read by a classifier trained on recorded services
  *     (sung and spoken seconds, words, scripture read out, five short word
  *     lists, the song follower moving) into singing, prayer, notices,
- *     preaching, closing or not started;
+ *     preaching, closing or not started, and a special (a choir song, or a
+ *     solo with talk around it) as the better of singing and notices;
  *   - and a part's first forty seconds are where hand-overs happen: a greeting
  *     or a call to stand or pray, and a new voice at the microphone (see
  *     sound-shape.ts), count for an item having just begun;
@@ -29,7 +30,8 @@
  *     screen once a tenth of the belief has gone on (a prayer over the keys).
  *
  * The screen moves on once most of the belief has been past the item shown
- * for twenty seconds, never back by itself.
+ * for twenty seconds, never back by itself, and past the next item only once
+ * the items it would pass over are over by the printed times (skipWaits).
  *
  * Replayed over seven recorded services against when each part really began
  * (tests/asr/sessions, each scored with tables trained on the others): the
@@ -56,6 +58,19 @@ const CLASS_OF: Partial<Record<SegmentKind, SessionClass>> = {
   word: 'word',
   closing: 'close'
 }
+
+/**
+ * Kinds whose items sound either way: a special is a choir song, or a solo
+ * with talk around it (sung share 0.15 to 0.80 a part on the 28 services with
+ * truth). With soundsAs, each window reads for such an item as the better of
+ * these classes, so neither its song nor its talk argues the room out of it;
+ * CLASS_OF still sets its gates and how often it is skipped. 18 Dec, 28
+ * services (20 each left out of training in turn, 8 never trained on): the
+ * choir song no longer moves the screen on to the next item, 21 -> 17 wrong
+ * moves, 109 -> 114 of 173 parts entered within 30 s (with skipWaits too,
+ * 15 wrong).
+ */
+const SOUNDS_AS: Partial<Record<SegmentKind, SessionClass[]>> = { specials: ['sing', 'talk'] }
 
 /** Ten seconds of the room, as the director heard them. */
 export interface HeardWindow {
@@ -231,6 +246,8 @@ export interface SessionBelief {
 export class SessionModel {
   private readonly p: Record<string, number>
   private readonly classes: Array<SessionClass | 'other'>
+  /** Per item, the classes a window is read against: its own, or for a kind in SOUNDS_AS the better of those. */
+  private readonly heardAs: Array<ReadonlyArray<SessionClass | 'other'>>
   private readonly begins: Array<number | null>
   private readonly ends: Array<number | null>
   private readonly maxD: number[]
@@ -266,6 +283,14 @@ export class SessionModel {
   private turns = new Map<number, number | null | undefined>()
   /** Whether any window has said who is at the microphone (voice or turn): without the speaker model nothing waits for somebody new. */
   private voicesHeard = false
+  /** When the window just heard began (ms of the service), if the caller said. */
+  private windowAt: number | null = null
+  /** And the first window this model heard: nothing it believes began before it. */
+  private firstAt: number | null = null
+  /** When the item shown began, as the belief had it on showing it. */
+  private shownSinceAt: number | null = null
+  /** The window a move past the next item was first held at (skipWaits), while the item shown stays the same. */
+  private skipHeldFrom: number | null = null
 
   constructor(
     private readonly parts: SessionPart[],
@@ -275,6 +300,7 @@ export class SessionModel {
     this.p = p
     const K = parts.length
     this.classes = parts.map((s) => (s.kind ? (CLASS_OF[s.kind] ?? 'other') : 'other'))
+    this.heardAs = parts.map((s, k) => (p.soundsAs && s.kind ? SOUNDS_AS[s.kind] : undefined) ?? [this.classes[k]])
     this.classIndex = new Map(trained.classes.map((c, i) => [c, i]))
     this.begins = parts.map((s) => s.begin)
     const lengths = parts.map((s, k) => {
@@ -320,6 +346,57 @@ export class SessionModel {
     return this.last
   }
 
+  /**
+   * When the item shown began (ms of the service, as `hear` was given it), as
+   * the belief had it when the screen moved: null before then, after the
+   * operator placed it, or when `hear` was given no times.
+   *
+   * The screen moves some windows after the room did, once enough of the
+   * belief has gone on. The belief already says how long it has been in the
+   * item, so a part's countdown can run from when the part began rather than
+   * from when the app was sure of it (the user, 17 Dec: "when it finally sets
+   * the timer, it adds the new timer on top").
+   */
+  get shownSince(): number | null {
+    return this.shownSinceAt
+  }
+
+  /**
+   * When item k began, read off the belief: the median of the windows it has
+   * been in so far (d, over every slip), counted back from the window just
+   * heard. The model's own unit is the window, so this is to ten seconds.
+   *
+   * Never more than BACKDATE_CAP_MS before the move: on 28 services (173
+   * parts, 17 Dec) the median start error fell from 21 s (counting from the
+   * move) to 8 s, and a cap of 3 minutes kept the worst case, an early move,
+   * from taking whole minutes off the next part (p90 210 s uncapped, 182 s).
+   */
+  private entryOf(k: number): number | null {
+    const at = this.windowAt
+    if (at === null || k < 0 || k >= this.parts.length) return null
+    const maxD = this.maxD[k]
+    const mass = new Float64Array(maxD + 1)
+    let total = 0
+    for (let j = 0; j < this.slips.length; j += 1) {
+      const a = this.alpha[j][k]
+      for (let d = 1; d <= maxD; d += 1) {
+        if (a[d] === -Infinity) continue
+        const x = Math.exp(a[d])
+        mass[d] += x
+        total += x
+      }
+    }
+    if (!(total > 0)) return at
+    let d = 1
+    for (let run = 0; d <= maxD; d += 1) {
+      run += mass[d]
+      if (run >= total / 2) break
+    }
+    const movedAt = at + (WINDOW_SECONDS + WINDOW_GRACE_SECONDS) * 1000
+    const began = Math.max(at - (Math.min(d, maxD) - 1) * WINDOW_SECONDS * 1000, movedAt - BACKDATE_CAP_MS)
+    return this.firstAt === null ? began : Math.max(this.firstAt, began)
+  }
+
   private fresh(): Float64Array[][] {
     return this.slips.map(() => this.maxD.map((n) => new Float64Array(n + 1).fill(-Infinity)))
   }
@@ -358,14 +435,17 @@ export class SessionModel {
   /**
    * Takes ten more seconds of the room, heard at `minutes` on the sheet's line
    * (null when the sheet's times do not apply), and returns the item to show.
+   * `at` is when the window began, in ms of the service, for `shownSince`.
    */
-  hear(window: HeardWindow, minutes: number | null): number {
+  hear(window: HeardWindow, minutes: number | null, at?: number): number {
     const p = this.p
     const K = this.parts.length
     const J = this.slips.length
     if (!K) return -1
     const fi = this.heard
     this.heard += 1
+    this.windowAt = at !== undefined && Number.isFinite(at) ? at : null
+    if (this.firstAt === null && this.windowAt !== null) this.firstAt = this.windowAt
     this.voices.set(fi, window.voiceSum ?? null)
     this.recent = [...this.recent.slice(-2), window]
     const voice = this.recent.reduce((a, g) => a + g.voiced + g.speech, 0)
@@ -375,6 +455,8 @@ export class SessionModel {
       ctxSung: voice >= 5 ? this.recent.reduce((a, g) => a + g.voiced, 0) / voice : null
     }
     const e = this.emission(w)
+    // How well the window fits each item: its class, or the better of its classes (SOUNDS_AS).
+    const fit = this.heardAs.map((cs) => (cs.length === 1 ? e[cs[0]] : Math.max(...cs.map((c) => e[c]))))
     const turn = window.turn
     if ((window.voice !== null && window.voice !== undefined) || (turn !== null && turn !== undefined)) this.voicesHeard = true
     const next = this.fresh()
@@ -454,7 +536,7 @@ export class SessionModel {
     for (let j = 0; j < J; j += 1)
       for (let k = 0; k < K; k += 1) {
         const n = next[j][k]
-        const add = e[this.classes[k]] - p.clockWeight * this.outside(minutes, k, this.slips[j])
+        const add = fit[k] - p.clockWeight * this.outside(minutes, k, this.slips[j])
         for (let d = 1; d <= this.maxD[k]; d += 1) {
           if (n[d] === -Infinity) continue
           n[d] += add + (d <= this.startWindows ? startBonus : 0)
@@ -501,7 +583,10 @@ export class SessionModel {
       if (Math.exp(this.pre) < 0.5) {
         let best = 0
         for (let k = 1; k < K; k += 1) if (post[k] > post[best]) best = k
-        if (post[best] >= (p.placeBest ?? 0)) this.shownIndex = best
+        if (post[best] >= (p.placeBest ?? 0)) {
+          this.shownIndex = best
+          this.shownSinceAt = this.entryOf(best)
+        }
       }
       return this.shownIndex
     }
@@ -530,9 +615,11 @@ export class SessionModel {
     const tagTurn =
       (p.tagQuick ?? 0) > 0 && this.classes[this.shownIndex] === 'sing' && SPOKEN.has(this.classes[best]) && (spokeOverIt(turn, window.tags) || spokeOverIt(turnBefore, tagsBefore))
     if (!this.ownVoiceGoesOn(fi, past) && ((newVoice && past >= (p.quick ?? Infinity)) || (tagTurn && past >= p.tagQuick) || this.aheadRun >= p.hold)) {
-      if (this.somebodyNewSpoke(fi, best, past)) {
+      if (this.somebodyNewSpoke(fi, best, past) && !this.skipWaits(fi, best, minutes)) {
         this.shownIndex = best
+        this.shownSinceAt = this.entryOf(best)
         this.aheadRun = 0
+        this.skipHeldFrom = null
         this.enter(fi + 1)
       }
     }
@@ -579,6 +666,31 @@ export class SessionModel {
     return false
   }
 
+  /**
+   * A move past the next item waits until every item it would pass over is
+   * over by the printed sheet: its printed end, plus skipWait minutes, gone by
+   * on the sheet's line (`minutes`, without the slip). The slip can carry the
+   * belief far ahead of the room (27 Sep: from the sermon to the closing, past
+   * the two items still to come). It waits at most skipCap minutes from the
+   * window it was first held at, for a room that did leave an item out. An
+   * item with no printed time holds nothing, nor does a sheet whose times do
+   * not apply now, nor a skipWait under 0. 18 Dec, 28 services: the only two
+   * moves past an item were both wrong; both go, the items passed over are
+   * entered instead (162 and 212 s late), and no other service's moves change.
+   */
+  private skipWaits(fi: number, best: number, minutes: number | null): boolean {
+    const p = this.p
+    if (!((p.skipWait ?? -1) >= 0) || minutes === null) return false
+    let waits = false
+    for (let k = this.shownIndex + 1; k < best; k += 1) {
+      const end = this.ends[k]
+      if (end !== null && minutes < end + p.skipWait) waits = true
+    }
+    if (!waits) return false
+    if (this.skipHeldFrom === null) this.skipHeldFrom = fi
+    return fi - this.skipHeldFrom < ((p.skipCap ?? Infinity) * 60) / WINDOW_SECONDS
+  }
+
   /** The item shown changes at window `at`: only its own windows' voices are kept from now on. */
   private enter(at: number): void {
     this.entered = at
@@ -594,6 +706,8 @@ export class SessionModel {
     this.alpha = this.fresh()
     this.aheadRun = 0
     this.recent = []
+    this.shownSinceAt = null
+    this.skipHeldFrom = null
     this.enter(this.heard)
     if (index < 0 || index >= this.parts.length) {
       this.pre = 0
@@ -620,6 +734,8 @@ export class SessionModel {
 /** How long after a window ends it is closed: the last of its words settle a second or two behind the sound. */
 const WINDOW_GRACE_SECONDS = 3
 const WINDOW_SECONDS = 10
+/** How far before a move the belief may say the item began (entryOf). */
+const BACKDATE_CAP_MS = 180_000
 /**
  * Who is at the microphone, as the study measured it (tests/asr/sessions/
  * voices.mjs): the voice of a window's own seconds and the five before them,

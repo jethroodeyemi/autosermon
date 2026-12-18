@@ -255,6 +255,13 @@ export interface SegmentMove {
   from: number
   to: number
   reason: 'cue' | 'clock' | 'start' | 'end' | 'operator' | 'heard'
+  /**
+   * When the room began the item moved into (ms of the service, the tracker's
+   * `now`), when that is known and earlier than the move: the session model's
+   * reading of how long it has been in it, or the singing that brought it in.
+   * The item's countdown runs from here, not from the move.
+   */
+  began?: number
 }
 
 const minutesOfDay = (clock: string): number => {
@@ -459,7 +466,7 @@ export class SegmentTracker {
    * clock. Heard on a sheet with times that describe now; otherwise the model
    * sits out, and forgets, so a rehearsal cannot leave it believing anything.
    */
-  hear(window: HeardWindow, wallClock: Date): void {
+  hear(window: HeardWindow, wallClock: Date, at?: number): void {
     this.lastHeard = window
     if (!this.timed(wallClock)) {
       this.model = null
@@ -476,7 +483,7 @@ export class SegmentTracker {
       }
     }
     this.modelMinutes = minutes
-    this.model.hear(window, minutes)
+    this.model.hear(window, minutes, at)
   }
 
   /** What the model believes, when it is in charge. */
@@ -825,7 +832,7 @@ export class SegmentTracker {
   }
 
   /** Moves to a segment by index, as the operator or a cue demands. */
-  moveTo(index: number, now: number, reason: SegmentMove['reason'], wallClock?: Date): SegmentMove | null {
+  moveTo(index: number, now: number, reason: SegmentMove['reason'], wallClock?: Date, began?: number): SegmentMove | null {
     if (reason === 'operator') {
       this.holdFor(index, now, wallClock)
       this.operatorPlaced = index >= 0
@@ -837,6 +844,7 @@ export class SegmentTracker {
     }
     if (index === this.index || index < -1 || index >= this.sessions.length) return null
     const move: SegmentMove = { from: this.index, to: index, reason }
+    if (began !== undefined && Number.isFinite(began) && began < now) move.began = began
     this.index = index
     this.since = now
     this.started = now
@@ -905,11 +913,13 @@ export class SegmentTracker {
         if (now < this.heldUntil) return null
         this.held = false
       }
+      // From when the belief has the room beginning it, which is before the screen moved.
+      const began = model.shownSince ?? undefined
       if (!this.modelPlaced) {
         this.modelPlaced = true
-        return this.moveTo(model.shown, now, 'heard')
+        return this.moveTo(model.shown, now, 'heard', undefined, began)
       }
-      return model.shown > this.index ? this.moveTo(model.shown, now, 'heard') : null
+      return model.shown > this.index ? this.moveTo(model.shown, now, 'heard', undefined, began) : null
     }
 
     // Nothing has started yet: the first thing that sounds like the service
@@ -978,7 +988,7 @@ export class SegmentTracker {
       now - this.singingSince >= SINGING_ENTERS_MS &&
       (this.startsSoon(this.index + 1, wallClock) || this.startsSoon(this.index + 1, clock) || this.lyricsNow(now))
     ) {
-      return this.moveTo(this.index + 1, now, 'cue')
+      return this.moveTo(this.index + 1, now, 'cue', undefined, this.singingSince)
     }
 
     /*
@@ -1072,7 +1082,7 @@ export class SegmentTracker {
      */
     if (hereSings && this.lastSinging > 0 && now - this.lastSinging >= SINGING_ENDS_MS) {
       const after = this.nextIndex()
-      if (after !== -1 && now - this.since >= MIN_SEGMENT_MS) return this.moveTo(after, now, 'end')
+      if (after !== -1 && now - this.since >= MIN_SEGMENT_MS) return this.moveTo(after, now, 'end', undefined, this.lastSinging)
     }
 
     const here = this.support(this.kindAt(this.index), now).weight

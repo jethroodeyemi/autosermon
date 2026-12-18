@@ -24,6 +24,7 @@ import {
 } from '@shared/messages'
 import { faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
 import { hms, timerDisplay } from '@/lib/format'
+import { everySecond } from '@/lib/wallClock'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
 import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
@@ -168,13 +169,10 @@ export const backgroundMedia = (
   return null
 }
 
-/** The time of day, kept current by itself so nothing else re-renders each minute. */
+/** The time of day, kept current by itself so nothing else re-renders each minute; it turns as the minute does (everySecond). */
 const ClockValue: React.FC<{ reserve: boolean }> = ({ reserve }) => {
   const [value, setValue] = useState(() => formatClock(new Date()))
-  useEffect(() => {
-    const id = window.setInterval(() => setValue(formatClock(new Date())), 1000)
-    return () => window.clearInterval(id)
-  }, [])
+  useEffect(() => everySecond(() => setValue(formatClock(new Date()))), [])
   return <LiveValue token="clock" value={value} reserve={reserve} />
 }
 

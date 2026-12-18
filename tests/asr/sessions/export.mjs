@@ -52,7 +52,10 @@ const RUNTIME = [
   'turnWeight',
   'tagQuick',
   'tagSpeech',
-  'tagSing'
+  'tagSing',
+  'soundsAs',
+  'skipWait',
+  'skipCap'
 ]
 
 const round = (x) => Math.round(x * 1e5) / 1e5

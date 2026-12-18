@@ -36,7 +36,8 @@ declare global {
   }
 }
 
-preloadSlideFonts()
+// Every face, as on the screens: the livestream's picture is one of them.
+preloadSlideFonts({ every: true })
 
 const WATCH_MS = 500
 const ONLINE_MS = 4000

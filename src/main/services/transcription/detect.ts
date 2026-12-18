@@ -3732,7 +3732,22 @@ export const createDetector = (
         const ref: VerseRef = opening ? { ...raw, endVerse: undefined, endChapter: undefined } : raw
         const label = formatRef(ref)
         const key = dedupeKey(label)
-        if (local.has(key)) continue
+        if (local.has(key)) {
+          /*
+           * Its first verse said outright after the chapter was named alone:
+           * "Romans chapter eight. Romans eight from verse one" asks for verse
+           * 1, not the chapter held for the operator (see
+           * Detection.chapterOpening). The chapter came first in the words, so
+           * the verse was dropped as the same reference, and Auto live held it
+           * as an opening until the settled words put it up: 3.7 s late on one
+           * of 28 services (17 Dec audit).
+           */
+          if (!opening) {
+            const i = out.findIndex((d) => dedupeKey(d.ref) === key && d.chapterOpening === true)
+            if (i >= 0) out[i] = { ...out[i]!, chapterOpening: false }
+          }
+          continue
+        }
         local.add(key)
         let verses: Verse[] = []
         try {
@@ -4310,6 +4325,17 @@ export const createDetector = (
        * tens as heard; after a tens ("forty four") the number is whole.
        */
       let frontOfHundred = false
+      /*
+       * The least verse a units word or a round tens at the end could still
+       * grow into: the units' teen ("four", "fourteen"; its tens are further
+       * on still), the tens' first units ("forty", "forty one"). A chapter
+       * without that verse has the number whole as it was said: Isaiah 58 has
+       * fourteen verses, so "Isaiah fifty eight verse eight" cannot become
+       * 58:18, and waiting an update for it cost 0.5 to 1.1 s each time. Over
+       * 28 services (17 Dec) seventeen verses went up 0.5 to 0.7 s sooner,
+       * seven more of the named ones within a second, and nothing else changed.
+       */
+      let growsInto: number | null = null
       const growing = ((): number | null => {
         if (/[.!?,;:]["')\]]*\s*$/.test(line)) return null
         const words = line.split(/\s+/)
@@ -4325,7 +4351,18 @@ export const createDetector = (
         // "Verses", which says more than one; "from verse forty four" is the whole verse at once.
         const range = new RegExp(String.raw`\bverses\s+(${NUMBER_RUN})\s*$`, 'i').exec(line)
         const start = range ? spokenNumber(range[1] ?? '') : Number.NaN
-        if (start >= 1) return start
+        /*
+         * Not while a passage goes up a verse at a time (Settings → Bible →
+         * Reading), which shows the range as its first verse: that verse up on
+         * its own an update sooner is the same screen. It then waits only as
+         * any verse number does, where it may still grow ("verses four",
+         * "fourteen"), or ends on "hundred". On 28 services (17 Dec audit) the
+         * wait held ten range starts that could not grow 0.5 to 1.3 s, five of
+         * them heard within a second.
+         */
+        const versesUpOneAtATime = ctx.settings().bible.general?.followReading !== false
+        const startAsAnyVerse = versesUpOneAtATime && (ONES[last] !== undefined || TENS[last] !== undefined || /^\d{1,3}$/.test(last))
+        if (start >= 1 && !startAsAnyVerse) return start
         const cut = /^[a-z]{3,}$/.test(last) && ONES[last] === undefined && TENS[last] === undefined && NUMBER_WORD_LIST.some((w) => w.startsWith(last))
         const body = cut ? said.replace(/\s*\S+\s*$/, '') : said
         const run = (cut ? /(\d{1,3}):(\d{1,3})(?:\s+\d{1,3})*\s*$/ : /(\d{1,3}):(\d{1,3})(?:\s+\d{1,3})+\s*$/).exec(body)
@@ -4335,7 +4372,11 @@ export const createDetector = (
         const value = TENS[last] ?? (digits !== undefined ? Number(digits) : Number.NaN)
         // Whole once quiet has followed it long enough (UNITS_WHOLE_QUIET, TENS_WHOLE_QUIET).
         const heardWhole = (enough: number): boolean => quiet !== undefined && quiet >= enough
-        if (value >= 20 && value < 100 && value % 10 === 0) return heardWhole(TENS_WHOLE_QUIET) ? null : value
+        if (value >= 20 && value < 100 && value % 10 === 0) {
+          if (heardWhole(TENS_WHOLE_QUIET)) return null
+          growsInto = value + 1
+          return value
+        }
         const units = ONES[last] ?? (digits?.length === 1 ? Number(digits) : Number.NaN)
         /*
          * And a digit after "Psalm one": on 8 Dec "Psalm one three" went up as
@@ -4347,7 +4388,9 @@ export const createDetector = (
         const afterTens = TENS[(words.pop() ?? '').toLowerCase()] !== undefined
         // And "one", the front of "one oh five" and "one sixty five" in a chapter past a hundred verses (see unfinished).
         frontOfHundred = units === 1 && !afterTens && !heardWhole(UNITS_WHOLE_QUIET)
-        return GROWING_UNITS.has(units) && !afterTens && !heardWhole(UNITS_WHOLE_QUIET) ? units : null
+        if (!GROWING_UNITS.has(units) || afterTens || heardWhole(UNITS_WHOLE_QUIET)) return null
+        growsInto = 10 + units
+        return units
       })()
       /*
        * Not one the update before had already: its number was said whole
@@ -4361,7 +4404,8 @@ export const createDetector = (
       const unfinished = (d: Detection): boolean => {
         const end = d.verses[d.verses.length - 1]
         if (!end || before.found.some((b) => b.ref === d.ref)) return false
-        if (growing !== null && end.verse === growing) return true
+        // Unless the chapter has no verse it could grow into (see growsInto).
+        if (growing !== null && end.verse === growing) return growsInto === null || growsInto <= verseCount(end.bookIndex, end.chapter)
         /*
          * Psalm 119 is the one chapter with verses past a hundred. On s12 (13
          * Dec) the unsettled words read "Psalm one one nine verse one" half a
@@ -4502,6 +4546,14 @@ export const createDetector = (
       let tailRead: Set<string> | null = null
       const readBefore = (d: Detection): boolean => {
         if (settledEnd < 0 || !lastLineRefs.has(readAs(d))) return false
+        /*
+         * Not a chapter's first verse these words now ask for outright: "In
+         * chapter eight." settled and held the chapter for the operator, and
+         * "And verse one" came after it. The verse went up from the settled
+         * words instead, 4.5 s late on one of 28 services (17 Dec audit).
+         */
+        const first = d.verses[0]
+        if (first && isChapterOpener(d) && new RegExp(String.raw`\bverses?\s+${first.verse}\b`, 'i').test(normaliseNumberWords(tail))) return false
         tailRead ??= new Set(tail.trim() ? preferVerses(tier1(tail, true)).map((t) => t.ref) : [])
         return !tailRead.has(d.ref)
       }

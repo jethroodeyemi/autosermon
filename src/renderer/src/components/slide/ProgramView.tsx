@@ -6,7 +6,7 @@
  * page served over the LAN. Scripture and notes are laid out through the user's
  * DisplayLayout so the layout editor genuinely drives the output.
  */
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   Background,
   DisplayLayout,
@@ -147,6 +147,13 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
  * `align` is the region's vertical align. This box fills the region, so the
  * region's own alignment cannot move the text; it has to be this grid's, which
  * is also where fitFontSize reads the anchor it puts the ink against.
+ *
+ * New words are fitted before the frame that shows them is painted (a layout
+ * effect), as a slide's words are (SlideView's useAutofit). Fitted on the next
+ * animation frame instead, a verse that followed another verse was painted at
+ * the size the last one fitted, cut off or too small, for a frame or two, and
+ * the verse at its own size came that much later (17 Dec). A box resized or a
+ * face arriving later is still fitted on the next frame.
  */
 const FitText: React.FC<{
   children: React.ReactNode
@@ -159,16 +166,19 @@ const FitText: React.FC<{
   const outer = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(base)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = outer.current
     const inner = el?.firstElementChild as HTMLElement | null
     if (!el || !inner) return
 
     let raf = 0
+    /** The box the words were last fitted in. */
+    let fitted = { w: -1, h: -1 }
     const fit = (): void => {
       if (!el.clientWidth || !el.clientHeight) return
 
       const best = fitFontSize(el, inner, base)
+      fitted = { w: el.clientWidth, h: el.clientHeight }
       setSize(best)
       el.dataset.fit = 'settled'
     }
@@ -178,21 +188,28 @@ const FitText: React.FC<{
       raf = requestAnimationFrame(fit)
     }
 
-    schedule()
+    // Now, before this frame is painted: the new words come up at their own size.
+    el.dataset.fit = 'pending'
+    fit()
 
     // Only the container is watched. The content's size is this effect's own
-    // output now, so observing it would feed the fit back into itself.
-    const ro = new ResizeObserver(schedule)
+    // output now, so observing it would feed the fit back into itself. The box
+    // reported at the size it was just fitted in (as it is first watched) is
+    // not a change.
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === fitted.w && el.clientHeight === fitted.h) return
+      schedule()
+    })
     ro.observe(el)
 
-    // A font landing after first paint changes the metrics the fit was built on.
-    let live = true
-    void document.fonts?.ready.then(() => {
-      if (live) schedule()
-    })
+    // A face landing after the fit changes the metrics it was made in: one these
+    // words asked for as they were laid out, or any still on its way.
+    const fonts = document.fonts
+    const faceLanded = (): void => schedule()
+    fonts?.addEventListener?.('loadingdone', faceLanded)
 
     return () => {
-      live = false
+      fonts?.removeEventListener?.('loadingdone', faceLanded)
       cancelAnimationFrame(raf)
       ro.disconnect()
     }
@@ -274,31 +291,86 @@ const pictureUrls = (slide: Slide, resolveAsset?: (id: string) => string | undef
   return urls
 }
 
+/** Pictures read and decoded off screen, held so they are not let go. */
+const decoded = (urls: string[]): HTMLImageElement[] =>
+  urls.map((url) => {
+    const img = new Image()
+    img.decoding = 'async'
+    img.src = url
+    void img.decode().catch(() => undefined)
+    return img
+  })
+
+/** How many slides up, the one up now first, keep their pictures decoded besides the next. */
+const KEPT_SLIDES = 2
+
 /**
- * The next slide's pictures, read and decoded before it goes live.
+ * The next slide's pictures, read and decoded before it goes live; and the
+ * slide up's and the one before it, kept decoded after they come down.
  *
  * A picture was read and decoded only once its slide was on the screen, so
  * on a MacBook a slide's pictures were still arriving as it faded in and the
  * change flickered (8 Oct). Decoded while the slide before it is up, the same
  * picture paints at once. Held until the slide after, so they are not let go.
+ *
+ * A sermon deck's slide comes back after the verse that took the screen from
+ * it, and the preacher goes back one: those pictures had been let go with
+ * their slide, and were decoded again as they were painted, a frame or two
+ * late (17 Dec, 21 replayed services: 54 of 246 deck slides shown). The last
+ * two slides up keep theirs, through verses and clears, until two others
+ * have been up.
  */
 const usePredecoded = (
+  content: ProgramState['content'],
   next: ProgramState['next'],
   theme: Theme | null,
   resolveAsset: ((id: string) => string | undefined) | undefined,
   skip: boolean
 ): void => {
   const held = useRef<HTMLImageElement[]>([])
+  const kept = useRef<Array<{ key: string; images: HTMLImageElement[] }>>([])
   useEffect(() => {
     if (skip || next?.type !== 'slide') return
-    held.current = pictureUrls(applyThemeToSlide(next.slide, theme), resolveAsset).map((url) => {
+    held.current = decoded(pictureUrls(applyThemeToSlide(next.slide, theme), resolveAsset))
+  }, [next, theme, resolveAsset, skip])
+  useEffect(() => {
+    // A verse, a note or nothing up leaves the slides' pictures where they are.
+    if (skip || content?.type !== 'slide') return
+    const urls = pictureUrls(applyThemeToSlide(content.slide, theme), resolveAsset)
+    const key = `${content.itemId}:${content.slideIndex}|${urls.join('|')}`
+    if (kept.current[0]?.key === key) return
+    const again = kept.current.find((k) => k.key === key)
+    const up = again ?? { key, images: decoded(urls) }
+    kept.current = [up, ...kept.current.filter((k) => k !== again)].slice(0, KEPT_SLIDES)
+  }, [content, theme, resolveAsset, skip])
+}
+
+/**
+ * The pictures of the slide after the next one, read in but not decoded.
+ *
+ * A deck that skips a slide put it up with its pictures still being read: the
+ * slide came up with an empty picture, and the picture a frame or more later
+ * (17 Dec: 4 of 246 deck slides shown over 21 replayed services). Read in
+ * while the slide two before it is up, the picture is in the window when it
+ * goes up and is painted with it. Not decoded, so it costs the file's bytes
+ * and not a decoded picture's memory; kept until the slide after it.
+ */
+const useReadAhead = (
+  afterNext: ProgramState['afterNext'],
+  theme: Theme | null,
+  resolveAsset: ((id: string) => string | undefined) | undefined,
+  skip: boolean
+): void => {
+  const read = useRef<HTMLImageElement[]>([])
+  useEffect(() => {
+    if (skip || afterNext?.type !== 'slide') return
+    read.current = pictureUrls(applyThemeToSlide(afterNext.slide, theme), resolveAsset).map((url) => {
       const img = new Image()
       img.decoding = 'async'
       img.src = url
-      void img.decode().catch(() => undefined)
       return img
     })
-  }, [next, theme, resolveAsset, skip])
+  }, [afterNext, theme, resolveAsset, skip])
 }
 
 /** A slide with a timer layer on it. */
@@ -415,7 +487,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    * picture, so they still bring the whole slide in.
    */
   const slideTheme = output?.themeId ? (themes?.find((t) => t.id === output.themeId) ?? null) : null
-  usePredecoded(state.next, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
+  usePredecoded(content, state.next, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
+  useReadAhead(state.afterNext, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
   const liveSlide = useMemo(
     () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : null),
     [content, slideTheme]

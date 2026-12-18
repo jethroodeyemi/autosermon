@@ -19,7 +19,8 @@ import { preloadSlideFonts } from './lib/fonts'
 import { reportErrors } from './lib/reportErrors'
 import './theme/global.css'
 
-preloadSlideFonts()
+// Every face, Latin Extended and italic too: a screen's first slide in one is not held back while it is read.
+preloadSlideFonts({ every: true })
 reportErrors('output')
 
 /**

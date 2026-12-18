@@ -1065,8 +1065,71 @@ function dispKey(c){
     t==='note'?[disp.showNoteType,disp.fadeNotes,disp.notesLook||null]:null]);
 }
 
+/* The next slide's pictures read in and decoded before it goes up, and the
+   slide after it's read in, as the app's own screens do (ProgramView): a
+   deck's picture was fetched over the network as its slide went up, and the
+   slide came up with an empty picture first. Held until the slides after
+   them. */
+var ahead=[];
+function picturesOf(c){
+  var urls=[];
+  if(!c||c.type!=='slide'||!c.slide)return urls;
+  var bg=c.slide.background||{},ls=c.slide.layers||[];
+  if(bg.type==='image'&&bg.assetId)urls.push(asset(bg.assetId));
+  for(var i=0;i<ls.length;i++)if(ls[i]&&ls[i].kind==='image'){var u=src(ls[i]);if(u)urls.push(u)}
+  return urls;
+}
+function readAhead(st){
+  if(!st||typeof Image!=='function')return;
+  var next=picturesOf(st.next),after=picturesOf(st.afterNext);
+  if(!next.length&&!after.length)return;
+  var held=[];
+  for(var i=0;i<next.length;i++){
+    var im=new Image();
+    im.decoding='async';
+    im.src=next[i];
+    if(im.decode)im.decode().catch(function(){});
+    held.push(im);
+  }
+  for(var j=0;j<after.length;j++){
+    var ia=new Image();
+    ia.src=after[j];
+    held.push(ia);
+  }
+  ahead=held;
+}
+/* The pictures of the slide up and of the slide before it, kept decoded
+   through verses and clears, as the app's own screens keep theirs
+   (ProgramView): a deck's slide that came back after a verse, or the one
+   gone back to, had its pictures let go with it and was decoded again as it
+   went up. Let go once two other slides have been up. */
+var kept=[];
+function keepUp(st){
+  if(!st||typeof Image!=='function')return;
+  var c=st.content;
+  if(!c||c.type!=='slide')return;
+  var urls=picturesOf(c);
+  var key=c.itemId+':'+c.slideIndex+'|'+urls.join('|');
+  if(kept.length&&kept[0].key===key)return;
+  var again=null,rest=[];
+  for(var i=0;i<kept.length;i++){if(kept[i].key===key)again=kept[i];else rest.push(kept[i]);}
+  var up=again;
+  if(!up){
+    up={key:key,ims:[]};
+    for(var j=0;j<urls.length;j++){
+      var im=new Image();
+      im.decoding='async';
+      im.src=urls[j];
+      if(im.decode)im.decode().catch(function(){});
+      up.ims.push(im);
+    }
+  }
+  kept=[up].concat(rest).slice(0,2);
+}
 function apply(st){
   prog=st;
+  readAhead(st);
+  keepUp(st);
   /* Settings > Outputs > Timer font size, in pixels on this 1920x1080 stage. */
   if(st)tbar.style.fontSize=Math.max(8,num(st.timerFontSize,150))+'px';
   var dark=!st||!st.live||st.blackout||disp.blackout;

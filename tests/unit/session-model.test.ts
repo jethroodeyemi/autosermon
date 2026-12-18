@@ -101,6 +101,56 @@ describe('SessionModel', () => {
     expect(model.belief!.pre).toBeGreaterThan(0.5)
   })
 
+  it('knows when the item it moves to began, before the screen moved', () => {
+    const model = new SessionModel(PARTS)
+    // Praise sung ten minutes over, then prayer from window 180 (30:00 into the stream).
+    const windows = [...times(180, sung), ...times(60, prayed)]
+    const shown: Array<{ index: number; at: number; since: number | null }> = []
+    windows.forEach((w, i) => {
+      const before = model.shown
+      if (model.hear(w, 8 * 60 + 20 + i / 6, i * 10_000) !== before) shown.push({ index: model.shown, at: i * 10_000, since: model.shownSince })
+    })
+    expect(shown.map((s) => s.index)).toEqual([0, 1])
+    const prayer = shown[1]
+    // The screen moved after the prayer began; the belief puts its start within two windows of it.
+    expect(prayer.since).not.toBeNull()
+    expect(prayer.since!).toBeLessThanOrEqual(prayer.at)
+    expect(Math.abs(prayer.since! - 180 * 10_000)).toBeLessThanOrEqual(20_000)
+    // Never before the first window heard.
+    expect(shown[0].since!).toBeGreaterThanOrEqual(0)
+  })
+
+  it('counts an item that was entered late back no more than three minutes', () => {
+    // No printed times, and the prayer is prayed over the keys: the screen is slow to follow it.
+    const parts: SessionPart[] = PARTS.map((s) => ({ ...s, begin: null }))
+    const overKeys = (): HeardWindow => ({ ...prayed(), voiced: 7, speech: 2, flat: 1, words: 14 })
+    const model = new SessionModel(parts)
+    let moved: { at: number; since: number | null } | null = null
+    ;[...times(120, sung), ...times(80, overKeys)].forEach((w, i) => {
+      const before = model.shown
+      if (model.hear(w, null, i * 10_000) !== before && model.shown === 1) moved ??= { at: i * 10_000, since: model.shownSince }
+    })
+    expect(moved).not.toBeNull()
+    const { at, since } = moved!
+    // Entered more than three minutes after the prayer began at 20:00 (window 120).
+    expect(at - 120 * 10_000).toBeGreaterThan(180_000)
+    // Counted back from the move, to no earlier than three minutes before it (the window closes 13 s after it begins).
+    expect(since!).toBeLessThan(at)
+    expect(since!).toBeGreaterThanOrEqual(at + 13_000 - 180_000)
+  })
+
+  it('says nothing of when an item began without the times of its windows, or once the operator placed it', () => {
+    const model = new SessionModel(PARTS)
+    run(model, 8 * 60 + 20, times(30, sung))
+    expect(model.shown).toBe(0)
+    expect(model.shownSince).toBeNull()
+    const timed = new SessionModel(PARTS)
+    times(30, sung).forEach((w, i) => timed.hear(w, 8 * 60 + 20 + i / 6, i * 10_000))
+    expect(timed.shownSince).not.toBeNull()
+    timed.place(1, 8 * 60 + 25)
+    expect(timed.shownSince).toBeNull()
+  })
+
   it('starts from where the operator put it and only goes on from there', () => {
     const model = new SessionModel(PARTS)
     run(model, 8 * 60 + 20, times(30, sung))
@@ -590,6 +640,28 @@ describe('SegmentTracker with the session model', () => {
     expect(moves[1].reason).toBe('heard')
     expect(moves[1].minute).toBeGreaterThanOrEqual(8 * 60 + 50)
     expect(tracker.confidence(0)).toBeGreaterThan(50)
+  })
+
+  it('says when the room began the item a heard move enters, which is before the move', () => {
+    const tracker = new SegmentTracker(sheet())
+    const from = 8 * 60 + 20
+    const moves: Array<{ to: number; reason: string; at: number; began?: number }> = []
+    ;[...times(180, sung), ...times(30, prayed)].forEach((w, i) => {
+      const minute = from + i / 6
+      tracker.hear(w, wall(minute), i * 10_000)
+      const at = i * 10_000 + 10_000
+      const move = tracker.advance(at, wall(minute + 1 / 6))
+      if (move) moves.push({ to: move.to, reason: move.reason, at, began: move.began })
+    })
+    expect(moves.map((m) => m.to)).toEqual([0, 1])
+    const prayer = moves[1]
+    expect(prayer.reason).toBe('heard')
+    expect(prayer.began).toBeDefined()
+    expect(prayer.began!).toBeLessThan(prayer.at)
+    // Prayer began at window 180: within two windows of it.
+    expect(Math.abs(prayer.began! - 180 * 10_000)).toBeLessThanOrEqual(20_000)
+    // An operator's move is now.
+    expect(tracker.moveTo(2, 2_200_000, 'operator', wall(from + 36))?.began).toBeUndefined()
   })
 
   it('keeps the operator’s choice and goes on from it', () => {

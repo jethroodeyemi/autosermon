@@ -49,7 +49,10 @@ describe('a citation said twice', () => {
 })
 
 describe('the start of a range', () => {
-  it('waits for "to six" after "from verses five"', () => {
+  // With passages a verse at a time (the default) the first verse of a range goes up once its number is whole, and
+  // the range then keeps that verse on the screens; shown whole, a passage still waits for its end
+  // (verse-range-start-goes-up.test.ts). What this guards is the 8 Dec flicker: 3:6 never goes up.
+  it('puts 3:5 up on "from verses five" and the range on "to six", never 3:6', () => {
     const found = raised(
       lines([
         [0, 'Six Proverbs chapter three'],
@@ -58,7 +61,7 @@ describe('the start of a range', () => {
         [1_700, 'Six Proverbs chapter three from verses five to six trust in the Lord']
       ])
     )
-    expect(found).toEqual(['Proverbs 3:5-6'])
+    expect(found).toEqual(['Proverbs 3:5', 'Proverbs 3:5-6'])
   })
 
   it('still puts the verse up when nothing follows it', () => {

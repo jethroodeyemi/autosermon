@@ -164,6 +164,12 @@ export class SongSpotter {
     this.tail = []
   }
 
+  /** Whether three of song `itemId`'s words were heard in its order (three of four), the last of them sung at engine second `since` or after. */
+  inOrderSince(itemId: Id, since: number): boolean {
+    const song = this.songs.find((s) => s.item.id === itemId)
+    return !!song && sungInOrder(song, [...this.settled, ...this.tail], since)
+  }
+
   /**
    * The song the newest words are, with its score and margin; null when no song
    * has a word in them. `expected` (the order of service's next song) starts
@@ -251,12 +257,16 @@ export class SongSpotter {
   }
 }
 
-/** Whether `words` hold three of the song's words in its order, or three of four (one of them missed or one extra heard). */
-const sungInOrder = (song: SpotSong, words: HeardKey[]): boolean => {
+/**
+ * Whether `words` hold three of the song's words in its order, or three of four
+ * (one of them missed or one extra heard), the last of them sung at `endsFrom`
+ * or after.
+ */
+const sungInOrder = (song: SpotSong, words: HeardKey[], endsFrom = -Infinity): boolean => {
   const keys = words.map((w) => w.key)
   for (let i = 0; i + 3 <= keys.length; i += 1) {
-    if (song.runs.has(`${keys[i]} ${keys[i + 1]} ${keys[i + 2]}`)) return true
-    if (i + 3 < keys.length && (song.runs.has(`${keys[i]} ${keys[i + 2]} ${keys[i + 3]}`) || song.runs.has(`${keys[i]} ${keys[i + 1]} ${keys[i + 3]}`))) return true
+    if (words[i + 2].at >= endsFrom && song.runs.has(`${keys[i]} ${keys[i + 1]} ${keys[i + 2]}`)) return true
+    if (i + 3 < keys.length && words[i + 3].at >= endsFrom && (song.runs.has(`${keys[i]} ${keys[i + 2]} ${keys[i + 3]}`) || song.runs.has(`${keys[i]} ${keys[i + 1]} ${keys[i + 3]}`))) return true
   }
   return false
 }

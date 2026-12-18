@@ -1156,6 +1156,12 @@ export interface TimerState {
   duration: number
   /** Target wall-clock time for 'countto' mode, "HH:MM". */
   targetTime: string
+  /**
+   * The exact instant (epoch ms) a 'countto' clock runs to, which may be past.
+   * A session counts to its end this way: to the second, and never moved on to
+   * tomorrow as a time of day typed on the Timer is. Absent from an older desk.
+   */
+  targetAt?: number | null
   hidden: boolean
   currentSessionId: Id | null
   /**
@@ -1606,6 +1612,12 @@ export interface ProgramState {
    * service; null when nothing follows, and for a note or a message.
    */
   next?: Extract<ProgramContent, { type: 'slide' | 'scripture' }> | null
+  /**
+   * The slide after `next` in the item, while a slide is up: the screens read
+   * its pictures in (without decoding them) so a deck that skips one paints
+   * its picture with it. Set by the program service; null otherwise.
+   */
+  afterNext?: Extract<ProgramContent, { type: 'slide' }> | null
   /**
    * For each layer a clip can be on, the one audience screen whose videos
    * there make their sound (shared/props.ts soundOutputsOf); null when no

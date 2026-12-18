@@ -197,7 +197,8 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
     // Overrun the first session, then move on from another screen with the
     // hotkey, which never adjusted anything before.
     await invoke(h.page, 'timer:startSession', sch.sessions[0].id)
-    await setTimer({ duration: 0 })
+    // A session counts to its end; a countdown of nothing overruns at once.
+    await setTimer({ mode: 'countdown', duration: 0 })
     await expect
       .poll(async () => (await timerState()).remaining, { timeout: 25_000, intervals: [250] })
       .toBeLessThanOrEqual(-3)

@@ -235,8 +235,36 @@ export const DEFAULTS3 = {
    * printed times still push on; ownCue changed nothing.
    */
   ownSongs: 0,
-  ownCue: 0
+  ownCue: 0,
+  /*
+   * Kinds whose parts sound either way (SOUNDS_AS): a special is a choir song
+   * or a solo with talk around it (sung share 0.15 to 0.80 a part on the 28
+   * services). soundsAs 1: a window reads for such a part as the better of
+   * those classes' emissions; 0: as its class (CLASS_OF) alone, which still
+   * sets its skips and gates either way. 18 Dec (mapping study, cST0; the
+   * tables unchanged): on the app's windows of 28 services (20 left out in
+   * turn, 8 held out) wrong moves 21 -> 17, within 30 s 109 -> 114 of 173,
+   * within 60 s 125 -> 129 (with skipWait 2 too: 15 wrong, never entered
+   * 12 -> 8). A flat 0, a mixture, the better less a margin or a class of its
+   * own refuted (43 treatments).
+   */
+  soundsAs: 1,
+  /*
+   * skipWait W >= 0: a move past the next part waits until every part it
+   * passes over is over by the printed sheet (its printed end plus W minutes
+   * on the wall clock, no slip), at most skipCap minutes from the window it
+   * was first held at (session-model.ts skipWaits). -1: no wait. 18 Dec (still
+   * study, the valve): the only two moves past a part (cSYq 6522 s, FZPl 2532
+   * s) were both wrong and both go; no other service's moves change. W 0 and
+   * 5 take out the same two; a cap of 3 to 8 minutes lets cSYq's move through
+   * (held 510 s).
+   */
+  skipWait: 2,
+  skipCap: 10
 }
+
+/** Kinds read as the better of several classes (soundsAs); their own class (CLASS_OF) still sets skips and gates. */
+export const SOUNDS_AS = { specials: ['sing', 'talk'] }
 
 const minutesOfSheet = (clock) => {
   const [h, m] = String(clock).split(':').map(Number)
@@ -253,6 +281,7 @@ const survival = (d, windows, sigma) => 0.5 * (1 - erf((Math.log(Math.max(d, 1e-
 export const run = (tables, sheet, features, wall, p) => {
   const K = sheet.length
   const classes = sheet.map((s) => CLASS_OF[s.kind] ?? 'other')
+  const heardAs = sheet.map((s, k) => (p.soundsAs && SOUNDS_AS[s.kind]) || [classes[k]])
   const begins = sheet.map((s) => (s.start ? minutesOfSheet(s.start) : null))
   const lengths = sheet.map((s) => Math.max(p.minWindows, Math.round((s.duration ?? p.defaultLength) / 10)))
   const skips = classes.map((c) => (c === 'other' ? p.skipOther : p.skip))
@@ -359,6 +388,8 @@ export const run = (tables, sheet, features, wall, p) => {
   const emits = []
   // Whether any window so far has said who is at the microphone (voice or turn): the turn gate holds nothing before (the app without its speaker model).
   let voicesHeard = false
+  // The window a move past the next part was first held at (skipWait), while the part shown stays the same.
+  let skipHeldFrom = null
   for (const [fi, f] of withContext(features).entries()) {
     const e = emission(tables, f, p)
     emits.push(e)
@@ -496,7 +527,7 @@ export const run = (tables, sheet, features, wall, p) => {
     for (let j = 0; j < J; j += 1)
       for (let k = 0; k < K; k += 1) {
         const n = next[j][k]
-        const add = e[classes[k]] - p.clockWeight * outside(m, k, slips[j])
+        const add = (heardAs[k].length === 1 ? e[heardAs[k][0]] : Math.max(...heardAs[k].map((c) => e[c]))) - p.clockWeight * outside(m, k, slips[j])
         for (let d = 1; d <= maxD[k]; d += 1) {
           if (n[d] === -Infinity) continue
           n[d] += add + (d <= startWindows ? startBonus : 0) + (d <= openWindows ? opening[k] : 0) + (ownerTerm ? ownerTerm[k][d] : 0)
@@ -621,6 +652,11 @@ export const run = (tables, sheet, features, wall, p) => {
         }
         if (!turned) continue
       }
+      // Past the next part only once the parts passed over are over by the printed sheet (skipWait), held at most skipCap minutes.
+      if (p.skipWait >= 0 && best > shown + 1 && m !== null && ends.slice(shown + 1, best).some((end) => end !== null && m < end + p.skipWait)) {
+        skipHeldFrom ??= fi
+        if (fi - skipHeldFrom < p.skipCap * 6) continue
+      }
       // Out of a sung part into a spoken one only once the song up has not been heard in its order for songHold seconds.
       if (p.songHold > 0 && classes[shown] === 'sing' && SPOKEN.has(classes[best]) && past < p.gateSure && f.songRun !== null && f.songRun !== undefined && f.songRun <= p.songHold) continue
       // Into a sung part with songs of its own not while other parts' songs, and none of its own, are what the room sings.
@@ -647,6 +683,7 @@ export const run = (tables, sheet, features, wall, p) => {
       shown = best
       aheadRun = 0
       entered = fi + 1
+      skipHeldFrom = null
       // When the app's director closed the window (room.mjs `at`: its end and the grace its last words take), else its end.
       moves.push({ at: f.at ?? f.t + 10, index: shown })
     }

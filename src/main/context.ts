@@ -309,14 +309,15 @@ export interface Services {
   timer?: {
     state: () => import('../shared/types').TimerState
     /**
-     * Run a schedule item, optionally already part-way through it.
+     * Run a schedule item as a countdown to when it is meant to end.
      *
-     * `elapsedSeconds` is for joining a service late: an item that started at
-     * twenty past nine and is picked up at twenty-five past has ten minutes
-     * left, not fifteen, and a back screen counting down from fifteen is worse
-     * than no clock at all.
+     * `timing.began` (epoch ms) is when the item really began, if not now: the
+     * director recognises a part some seconds after the room began it, and an
+     * item that began at twenty past nine and is picked up at twenty-five past
+     * has ten minutes left, not fifteen. An item with a printed time ends at
+     * its printed end whenever it is started (src/shared/session-times.ts).
      */
-    startSession: (id: string, elapsedSeconds?: number, options?: { screens?: boolean }) => void
+    startSession: (id: string, timing?: { began?: number }, options?: { screens?: boolean }) => void
     /**
      * The transport, as the Timer's own buttons, for a slide's timer actions.
      * `next` with `screens: false` moves the clock on without the next

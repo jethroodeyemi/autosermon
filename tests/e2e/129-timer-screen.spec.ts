@@ -376,6 +376,12 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
 test.describe('the clock and its buttons', () => {
   test.describe.configure({ mode: 'serial' })
 
+  // A session run above leaves the clock counting to its end: back to a plain countdown, as an operator would.
+  test.beforeAll(async () => {
+    await invoke(page, 'timer:pause')
+    await invoke(page, 'timer:set', { mode: 'countdown', duration: 300 })
+  })
+
   test('the mode tabs switch between a countdown and a countdown to a time', async () => {
     await expect(page.getByRole('tab', { name: 'Countdown', exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: 'Countdown to time' }).click()
@@ -509,7 +515,8 @@ test.describe('the schedule table', () => {
     await row('Start Praise').getByRole('button', { name: 'Start', exact: true }).click()
     await expect.poll(async () => (await timerState()).currentSessionId).toBe(sch.sessions[1].id)
     const state = await timerState()
-    expect(state.mode).toBe('countdown')
+    // A countdown to the session's end (session-times.ts), whatever the time of day the spec runs.
+    expect(state.mode).toBe('countto')
     expect(state.running).toBe(true)
     expect(state.duration).toBe(1200)
     await expect(page.getByText('Running · visible on display')).toBeVisible()

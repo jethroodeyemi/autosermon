@@ -173,7 +173,7 @@ test.describe('overrun', () => {
 })
 
 test.describe('schedule options', () => {
-  test('starting a session switches to countdown and adopts its duration', async () => {
+  test('starting a session counts down to when it is meant to end, and adopts its duration', async () => {
     const schedule = await invoke<Schedule[]>(h.page, 'library:snapshot').then(
       (snap) => (snap as unknown as { schedules: Schedule[] }).schedules
     )
@@ -183,7 +183,9 @@ test.describe('schedule options', () => {
     await invoke(h.page, 'timer:startSession', first!.id)
     const s = await state()
     expect(s.currentSessionId).toBe(first!.id)
-    expect(s.mode).toBe('countdown')
+    // A countdown to a time of day: the session's end, to the second (session-times.ts).
+    expect(s.mode).toBe('countto')
+    expect(typeof s.targetAt).toBe('number')
     expect(s.running).toBe(true)
     await invoke(h.page, 'timer:pause')
   })

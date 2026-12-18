@@ -1,9 +1,10 @@
 /**
  * Service timer.
  *
- * One `setInterval` drives the whole clock, but the remaining time is always
- * derived from wall-clock deltas (`Date.now()`), so a throttled or briefly
- * blocked main process cannot make the countdown drift or stall.
+ * One timer drives the whole clock, set for the moment the second shown next
+ * changes; the remaining time is always derived from wall-clock deltas
+ * (`Date.now()`), so a throttled or briefly blocked main process cannot make
+ * the countdown drift or stall.
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
@@ -21,10 +22,24 @@ import {
   type TimerState
 } from '../../shared/types'
 import { makeId } from '../../shared/defaults'
+import { plannedSeconds, sessionEndsAt } from '../../shared/session-times'
 import { coerceSchedule } from './formats'
 
-/** Tick faster than 1Hz so the visible second flips on time; emit at 1Hz. */
+/**
+ * The longest the clock goes without looking, whatever is due: a wall clock
+ * set back or forward, or a stage message's time changed in Settings, is seen
+ * within this. Every change it knows of is woken for on the moment itself
+ * (`nextChangeIn`).
+ */
 const TICK_MS = 250
+/**
+ * Woken this long after the moment, not on it: a timer can fire up to a
+ * millisecond before the wall clock it was set from reaches its time, and
+ * then the second shown has not changed yet.
+ */
+const TICK_AFTER_MS = 1
+/** A moment this much past the longest wait is still woken for itself rather than looked at just before. */
+const NEAR_MS = 20
 const DEFAULT_DURATION = 300
 /** Compression never shrinks a session below this. */
 const MIN_SESSION = 30
@@ -35,7 +50,7 @@ const PEER_TIMEOUT_MS = 6000
 const PEER_MAX_BYTES = 2_000_000
 
 let ctx: ServiceContext | null = null
-let ticker: ReturnType<typeof setInterval> | null = null
+let ticker: ReturnType<typeof setTimeout> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 
 let schedule: Schedule | null = null
@@ -49,11 +64,25 @@ let baseRemaining = DEFAULT_DURATION
 /** Wall-clock ms the 'countto' target resolves to; cached so it cannot roll mid-run. */
 let targetAt = 0
 let lastShown = Number.NaN
+/**
+ * Whether reaching zero may roll this run on to the next session (auto play).
+ *
+ * Only once the run has had time left: a part the service reaches after its
+ * printed end opens already over, and rolling on from there would race
+ * through every later part whose end has also passed.
+ */
+let rollArmed = true
 
 const config = {
   mode: 'countdown' as TimerMode,
   duration: DEFAULT_DURATION,
   targetTime: '11:00',
+  /**
+   * The exact end a session's countdown runs to (epoch ms), while one is
+   * running: it may already be past, and is never moved to tomorrow as a time
+   * typed on the Timer is. Null when the clock counts to a time typed by hand.
+   */
+  targetAt: null as number | null,
   hidden: false,
   currentSessionId: null as Id | null,
   autoPlay: false,
@@ -115,6 +144,18 @@ const todayAt = (value: string): number | null => {
   return d.getTime()
 }
 
+/**
+ * What a 'countto' clock runs to: a session's exact end while one is running,
+ * otherwise the time of day typed, the next time it comes round. An exact end
+ * more than twelve hours away is from another day, and is dropped.
+ */
+const countToTarget = (): number => {
+  const exact = config.targetAt
+  if (exact !== null && Number.isFinite(exact) && Math.abs(exact - Date.now()) < 12 * 3_600_000) return exact
+  config.targetAt = null
+  return resolveTarget(config.targetTime)
+}
+
 /** Live remaining seconds, computed from the wall clock so it cannot drift. */
 const liveRemaining = (): number => {
   if (!running) return frozen
@@ -133,6 +174,7 @@ const snapshotState = (): TimerState => ({
   remaining: displaySeconds(liveRemaining()),
   duration: config.duration,
   targetTime: config.targetTime,
+  targetAt: config.mode === 'countto' ? targetAt : null,
   hidden: config.hidden,
   currentSessionId: config.currentSessionId,
   currentSessionName: schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null,
@@ -149,6 +191,8 @@ const publish = (): void => {
   lastShown = next.remaining
   ctx.emit({ type: 'timer:state', state: next })
   ctx.services.server?.broadcast('timer', next)
+  // Whatever changed (started, paused, reset, another session, another mode): the next moment is worked out again.
+  arm()
 }
 
 /* ---------------------------------------------------------- persistence */
@@ -195,6 +239,7 @@ const load = async (): Promise<void> => {
       config.duration = Math.max(0, Math.round(p.duration))
     }
     if (typeof p.targetTime === 'string') config.targetTime = normalizeTime(p.targetTime)
+    if (typeof p.targetAt === 'number' && Number.isFinite(p.targetAt)) config.targetAt = p.targetAt
     if (typeof p.autoPlay === 'boolean') config.autoPlay = p.autoPlay
     if (typeof p.allowOverrun === 'boolean') config.allowOverrun = p.allowOverrun
     if (typeof p.useDurations === 'boolean') config.useDurations = p.useDurations
@@ -210,7 +255,7 @@ const load = async (): Promise<void> => {
       const exists = schedule?.sessions.some((s) => s.id === p.currentSessionId)
       config.currentSessionId = exists ? p.currentSessionId : null
     }
-    frozen = config.mode === 'countto' ? (resolveTarget(config.targetTime) - Date.now()) / 1000 : config.duration
+    frozen = config.mode === 'countto' ? (countToTarget() - Date.now()) / 1000 : config.duration
   } catch {
     // No saved timer yet — the defaults above are the first-run state.
   }
@@ -296,17 +341,8 @@ const indexOfCurrent = (): number => {
  */
 const sessionDuration = (index: number): number => {
   const list = sessions()
-  const s = list[index]
-  if (!s) return config.duration || DEFAULT_DURATION
-  const fallback = s.duration > 0 ? s.duration : DEFAULT_DURATION
-  if (config.useDurations || !s.start) return fallback
-  const next = list[index + 1]
-  if (!next?.start) return fallback
-  const from = minutesOfDay(s.start)
-  const to = minutesOfDay(next.start)
-  if (from === null || to === null) return fallback
-  const gap = (to - from + 1440) % 1440
-  return gap > 0 ? gap * 60 : fallback
+  if (!list[index]) return config.duration || DEFAULT_DURATION
+  return plannedSeconds(list, index, config.useDurations)
 }
 
 /** The next session to run: the first untriggered one after the current index. */
@@ -506,7 +542,22 @@ interface SessionStart {
   screens?: boolean
 }
 
-const startSession = (sessionId: Id, elapsedSeconds = 0, options: SessionStart = {}): void => {
+/** When a session being started really began, if not now. */
+export interface SessionBegan {
+  /**
+   * Epoch ms. The director knows better than now for a part it recognised in
+   * the room: the room began it before the app was sure of it.
+   */
+  began?: number
+}
+
+/**
+ * Runs a session as a countdown to when it is meant to end (session-times.ts):
+ * its printed end when the sheet prints a time for it, otherwise its length
+ * from when it began, with dynamic adjustment moving either the way the Timer
+ * screen says. However late the app is in starting it, the end is the same.
+ */
+const startSession = (sessionId: Id, timing: SessionBegan = {}, options: SessionStart = {}): void => {
   const list = sessions()
   const index = list.findIndex((s) => s.id === sessionId)
   const session = list[index]
@@ -518,14 +569,18 @@ const startSession = (sessionId: Id, elapsedSeconds = 0, options: SessionStart =
   session.triggered = true
   config.currentSessionId = session.id
   stageRearm()
-  config.mode = 'countdown'
+  const at = Date.now()
+  const began = timing.began !== undefined && Number.isFinite(timing.began) ? Math.min(timing.began, at) : at
+  const end = sessionEndsAt(list, index, { began, now: at, policy: config.overrunPolicy, useDurations: config.useDurations })
+  config.mode = 'countto'
   config.duration = sessionDuration(index)
-  frozen = config.duration
-  // Started late: the time already gone is gone, but never the whole item —
-  // a countdown that opens on zero is a countdown nobody can read.
-  const gone = Math.min(Math.max(elapsedSeconds, 0), Math.max(config.duration - 30, 0))
-  baseRemaining = config.duration - gone
-  startedAt = Date.now()
+  config.targetAt = end
+  config.targetTime = clockOf(end)
+  targetAt = end
+  frozen = (end - at) / 1000
+  rollArmed = frozen > 0
+  // Opened already inside the stage message's last minutes: that is not the clock running down to them.
+  if (frozen <= (stageAuto()?.seconds ?? 0)) stageArmed = false
   running = true
   if (schedule) schedule.updatedAt = Date.now()
 
@@ -565,7 +620,7 @@ const advance = (overrun: number, options: SessionStart = {}): void => {
     ctx?.toast('info', 'End of the schedule.')
     return
   }
-  startSession(next.id, 0, options)
+  startSession(next.id, {}, options)
 }
 
 /* ------------------------------------------------------------- transport */
@@ -573,8 +628,9 @@ const advance = (overrun: number, options: SessionStart = {}): void => {
 /** Start, as the Timer's own button: on from where it stands, or from the top once it has run out. */
 const startClock = (): void => {
   if (running) return
+  rollArmed = true
   if (config.mode === 'countto') {
-    targetAt = resolveTarget(config.targetTime)
+    targetAt = countToTarget()
   } else {
     if (frozen <= 0) frozen = config.duration
     baseRemaining = frozen
@@ -595,7 +651,7 @@ const resetClock = (): void => {
   running = false
   stageRearm()
   if (config.mode === 'countto') {
-    targetAt = resolveTarget(config.targetTime)
+    targetAt = countToTarget()
     frozen = (targetAt - Date.now()) / 1000
   } else {
     frozen = config.duration
@@ -650,22 +706,63 @@ const stageRearm = (): void => {
 /* ------------------------------------------------------------------ tick */
 
 const tick = (): void => {
-  if (!running) return
-  const remaining = liveRemaining()
-  stageNearEnd(remaining)
-  if (remaining <= 0) {
-    // autoPlay takes precedence: an ending session rolls straight into the next.
-    if (config.autoPlay && config.currentSessionId !== null && nextSession()) {
-      advance(-remaining)
-      return
+  ticker = null
+  try {
+    if (!running) return
+    const remaining = liveRemaining()
+    stageNearEnd(remaining)
+    if (remaining > 0) rollArmed = true
+    if (remaining <= 0) {
+      // autoPlay takes precedence: an ending session rolls straight into the next.
+      if (config.autoPlay && rollArmed && config.currentSessionId !== null && nextSession()) {
+        advance(-remaining)
+        return
+      }
+      if (!config.allowOverrun) {
+        stopAtZero()
+        return
+      }
     }
-    if (!config.allowOverrun) {
-      stopAtZero()
-      return
-    }
+    const shown = displaySeconds(liveRemaining())
+    if (shown !== lastShown) publish()
+  } finally {
+    arm()
   }
-  const shown = displaySeconds(liveRemaining())
-  if (shown !== lastShown) publish()
+}
+
+/**
+ * Milliseconds from now to the next moment anything the clock shows or does
+ * changes, while it runs: the second shown, the stage message's time, zero.
+ *
+ * The second shown is `Math.ceil` of the time left, either side of zero
+ * (displaySeconds), so it next changes when the time left falls to one less
+ * than it; zero, where auto play rolls on and a clock not allowed to overrun
+ * stops, is one of those moments. The clock used to look every 250 ms and so
+ * changed the screens up to a quarter of a second after the second had
+ * changed: 135 ms after it at the median (bench-timer, 17 Dec).
+ */
+export const nextChangeIn = (remaining: number, stageAt: number | null): number => {
+  let seconds = remaining - (Math.ceil(remaining) - 1)
+  if (stageAt !== null && remaining > stageAt) seconds = Math.min(seconds, remaining - stageAt)
+  return seconds * 1000
+}
+
+/** Sets the clock's one timer for the next moment, or none while it is stopped. */
+function arm(): void {
+  if (ticker) clearTimeout(ticker)
+  ticker = null
+  if (!ctx || !running) return
+  const auto = stageAuto()
+  const stageAt = auto?.show && stageArmed && Number.isFinite(auto.seconds) ? auto.seconds : null
+  const due = nextChangeIn(liveRemaining(), stageAt)
+  // A time left that is not a number (a malformed clock from another desk) is looked at as before, not every millisecond.
+  if (!Number.isFinite(due)) {
+    ticker = setTimeout(tick, TICK_MS)
+    return
+  }
+  const wait = Math.max(0, Math.ceil(due)) + TICK_AFTER_MS
+  // Woken for the moment itself once it is near, so a look a hair before it does not leave the change to the look after.
+  ticker = setTimeout(tick, wait <= TICK_MS + NEAR_MS ? wait : TICK_MS)
 }
 
 /* --------------------------------------------------------------- module */
@@ -846,6 +943,8 @@ const scheduleFromPeer = async (
  */
 const setTimer = (patch: Partial<TimerState> & Record<string, unknown>): TimerState => {
   if (!patch || typeof patch !== 'object') return snapshotState()
+  const wasCounting = config.mode === 'countto'
+  const wasTarget = config.targetTime
   if (patch.mode === 'countdown' || patch.mode === 'countto') config.mode = patch.mode
   if (typeof patch.duration === 'number' && Number.isFinite(patch.duration)) {
     config.duration = Math.max(0, Math.round(patch.duration))
@@ -863,12 +962,17 @@ const setTimer = (patch: Partial<TimerState> & Record<string, unknown>): TimerSt
    */
   const retimed = 'mode' in patch || 'duration' in patch || 'targetTime' in patch
   // A clock set again is a new run of it.
-  if (retimed) stageRearm()
+  if (retimed) {
+    stageRearm()
+    rollArmed = true
+    // A time typed, or the other mode, counts to that: not to the end of the session that ran before.
+    if (!wasCounting || config.mode !== 'countto' || config.targetTime !== wasTarget) config.targetAt = null
+  }
   if (!retimed) {
     // A paused clock already past zero reads zero once overrun is off.
     if (!config.allowOverrun && !running && frozen < 0) frozen = 0
   } else if (config.mode === 'countto') {
-    targetAt = resolveTarget(config.targetTime)
+    targetAt = countToTarget()
     if (!running) frozen = (targetAt - Date.now()) / 1000
   } else if (running) {
     // Re-arm an already-running countdown against the new duration.
@@ -900,9 +1004,11 @@ const adoptClock = (from: TimerState): void => {
     config.duration = Math.max(0, Math.round(from.duration))
   }
   if (typeof from.targetTime === 'string') config.targetTime = normalizeTime(from.targetTime)
+  // A session's exact end, as the other desk runs it; a desk from before sends only the time of day.
+  config.targetAt = typeof from.targetAt === 'number' && Number.isFinite(from.targetAt) ? from.targetAt : null
   running = false
   if (config.mode === 'countto') {
-    targetAt = resolveTarget(config.targetTime)
+    targetAt = countToTarget()
     frozen = from.running ? (targetAt - Date.now()) / 1000 : from.remaining
     running = from.running
   } else {
@@ -1013,9 +1119,9 @@ const mod: ServiceModule = {
     }
 
     await load()
-    if (config.mode === 'countto') targetAt = resolveTarget(config.targetTime)
+    if (config.mode === 'countto') targetAt = countToTarget()
     lastShown = displaySeconds(liveRemaining())
-    ticker = setInterval(tick, TICK_MS)
+    arm()
   },
 
   async ready(): Promise<void> {
@@ -1036,7 +1142,7 @@ const mod: ServiceModule = {
   },
 
   async dispose(): Promise<void> {
-    if (ticker) clearInterval(ticker)
+    if (ticker) clearTimeout(ticker)
     ticker = null
     if (saveTimer) {
       clearTimeout(saveTimer)

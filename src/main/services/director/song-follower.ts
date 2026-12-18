@@ -186,6 +186,8 @@ const F = {
 }
 if (process.env.AUTOSERMON_FOLLOWER_TUNE) Object.assign(F, JSON.parse(process.env.AUTOSERMON_FOLLOWER_TUNE))
 const DEFAULTS = { ...F }
+/** Seconds per step of the room's place: where time alone puts the room changes only at these seconds of the engine clock. */
+export const followerStep = (): number => F.DT
 /** Other numbers for a replay (song-lab.mjs): the defaults with these changed. */
 export const tuneFollower = (changes: Partial<typeof F>): void => {
   Object.assign(F, DEFAULTS, changes)
@@ -885,6 +887,17 @@ export class SongFollower {
     if (this.t0 === null) return 0
     this.heardRun()
     return now - this.runAt
+  }
+
+  /** Whether three of file slide `s`'s own words were heard in order (three of four), sung from engine second `since` on. */
+  sangSlide(s: number, since: number): boolean {
+    const sig = this.sigOf[s]
+    if (sig === undefined) return false
+    const words = [...this.runWords, ...this.glimpseWords].filter((w) => w.at >= since)
+    const has = (a: number, b: number, c: number): boolean => this.runs.get(`${words[a].key} ${words[b].key} ${words[c].key}`)?.has(sig) ?? false
+    for (let i = 0; i + 3 <= words.length; i += 1)
+      if (has(i, i + 1, i + 2) || (i + 3 < words.length && (has(i, i + 2, i + 3) || has(i, i + 1, i + 3)))) return true
+    return false
   }
 
   /** When the room was last heard singing three of the song's words in order since it was followed (engine seconds); -Infinity before. */

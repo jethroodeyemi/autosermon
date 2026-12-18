@@ -462,6 +462,16 @@ export class ReadAlong {
        * more, unless "verse 19" or "next verse" was said before it.
        */
       const inRange = next <= this.range.last
+      /*
+       * A verse heard from its very first word is the verse begun: a reader
+       * starts it there, and a preacher saying it while explaining the verse
+       * shown takes it up a word or more in. From there two of its own words
+       * are enough in the range, and its opening past it. Over 28 services (17
+       * Dec) the larger bars held twelve verses 0.5 to 3.3 s (and two the
+       * reader skipped on to, below, 0.6 and 6.7 s), and the two wrong moves a
+       * lower bar past the range made both began further in.
+       */
+      const fromItsStart = chain.startJ === 0 && chain.content >= 2
       // Or a long run of it from anywhere: its opening lost by the recogniser, or said before the verse up went up.
       const long = chain.startJ >= 0 && chain.score >= LONG_RUN && chain.content >= LONG_RUN_CONTENT && chain.score > current.score
       /*
@@ -494,6 +504,7 @@ export class ReadAlong {
         (begun &&
           ((said && chain.score >= lowest && chain.content >= 1) ||
             (inRange && chain.score >= opening && chain.content >= 2) ||
+            (fromItsStart && (inRange || chain.score >= opening)) ||
             (inRange && closedLately && chain.score >= lowest && chain.content >= 1) ||
             (!inRange && chain.score >= PAST_RANGE && chain.content >= 2) ||
             (!inRange && closedLately && chain.score >= opening && chain.content >= 2)))
@@ -538,8 +549,11 @@ export class ReadAlong {
       const chain = chainOf(heard, words, marked?.verse === verse ? marked.after : 0)
       if (chain.startJ < 0) continue
       if (chain.startJ > START_SLACK && (chain.score < LONG_RUN || chain.content < LONG_RUN_CONTENT)) continue
-      const bar = marked?.verse === verse ? Math.min(AFTER_CLOSE, 0.6 * weightSum(words.slice(0, 6))) : FAR
-      const content = marked?.verse === verse ? 1 : FAR_CONTENT
+      // Ahead of the verse shown, one heard from its very first word asks for the opening the next verse would (see fromItsStart).
+      const fromItsStart = verse > shown && chain.startJ === 0
+      const bar =
+        marked?.verse === verse ? Math.min(AFTER_CLOSE, 0.6 * weightSum(words.slice(0, 6))) : fromItsStart ? Math.min(OPENING, 0.6 * weightSum(words.slice(0, 6))) : FAR
+      const content = marked?.verse === verse ? 1 : fromItsStart ? 2 : FAR_CONTENT
       if (chain.score < bar || chain.content < content || chain.score <= current.score) continue
       if (!best || chain.score > best.chain.score) best = { verse, chain }
     }

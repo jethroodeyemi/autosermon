@@ -545,7 +545,8 @@ test.describe('timer — absorbing an overrun', () => {
     await invoke(h.page, 'timer:setSchedule', sch)
     await invoke(h.page, 'timer:startSession', sch.sessions[0].id)
     await setTimer({ overrunPolicy: policy })
-    await setTimer({ duration: 0 })
+    // A session counts to its end; a countdown of nothing overruns at once.
+    await setTimer({ mode: 'countdown', duration: 0 })
     await expect
       .poll(async () => (await timerState()).remaining, {
         timeout: (overrunSeconds + 20) * 1000,

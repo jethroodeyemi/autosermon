@@ -29,7 +29,7 @@ import type {
 } from '../../shared/types'
 import { MAX_LOOKS, applyLook, coerceLook, coerceLooks, freeLookName, lookFromOutputs, withScreen, withoutScreen } from '../../shared/looks'
 import { keepReading, oneVerseAtATime, passageOf } from '../../shared/passage'
-import { isStageOutput, nextScriptureOf, nextSlideOf } from '../../shared/stage'
+import { isStageOutput, nextScriptureOf, nextSlideOf, slideBeside } from '../../shared/stage'
 import { NOT_CONNECTED, missingFor, monitorsFor } from '../../shared/monitors'
 import {
   coerceProgramMessage,
@@ -141,7 +141,8 @@ const state: ProgramState = {
   showTimer: false,
   transition: { ...DEFAULT_TRANSITION },
   stageMessage: null,
-  next: null
+  next: null,
+  afterNext: null
 }
 
 /** A surface with nothing configured yet; the operator names it. */
@@ -777,6 +778,22 @@ const nextSlide = (content: ProgramContent | null): ProgramState['next'] => {
   }
 }
 
+/**
+ * The slide two on from the one up, in the item's playback order (ProgramState.afterNext).
+ *
+ * A preacher's deck skips a slide now and then: the screens
+ * read that slide's pictures in while the one before it is up, so it does not
+ * go up with an empty picture while the file is read (17 Dec, 21 replayed
+ * services: 4 of 246 deck slides shown).
+ */
+const slideAfterNext = (content: ProgramContent | null): ProgramState['afterNext'] => {
+  try {
+    return content?.type === 'slide' ? slideBeside(ctx?.services.library?.getItem(content.itemId), content, 2) : null
+  } catch {
+    return null
+  }
+}
+
 /*
  * Publishes held back while one change is made of several; see `batched`.
  *
@@ -823,6 +840,7 @@ const publish = (): void => {
   // item edited while it is live gives the stage screens its new next slide
   // with the next change of any kind.
   state.next = nextSlide(state.content)
+  state.afterNext = slideAfterNext(state.content)
   // The one screen a clip with its sound on is heard from, layer by layer; worked out again as screens open, close and change.
   state.soundOutputs = soundOutputsOf(state.outputs, (id) => getProjectionWindow(id) !== null)
   // With none open, this computer plays it, so a clip can be tried with the screens off (ProgramState.deskSound).
