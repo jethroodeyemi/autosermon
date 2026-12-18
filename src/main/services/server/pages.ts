@@ -566,7 +566,7 @@ function tfmt(sec){
   return (neg?'-':'')+body;
 }
 function clockNow(){return new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
-function tokenNow(key){if(key==='clock')return clockNow();var r=remaining();return tfmt(r===null?0:r)}
+function tokenNow(key){if(key==='clock')return clockNow();var r=remaining();return tfmt(r===null?0:shown(r))}
 function msgBody(text,values,reserve){
   text=String(text==null?'':text);
   var out='',last=0,m;
@@ -1159,6 +1159,9 @@ function apply(st){
   /* The mirrored screen's theme decides whether verses and notes fade. */
   var ct=st&&st.content;
   if(ct&&((ct.type==='scripture'&&disp.fadeScripture===false)||(ct.type==='note'&&disp.fadeNotes===false)))dur=0;
+  /* A clear takes the slide down at once, as on the screens in the room
+     (ProgramView brings nothing in for a cleared screen). */
+  if(!ct)dur=0;
   var from=kind==='slide'?'translateX(6%)':(kind==='zoom'?'scale(1.06)':'none');
   var back=1-cur;
   scenes[back].style.transitionDuration=dur+'ms';
@@ -1189,8 +1192,12 @@ function apply(st){
 /* -------------------------------------------------------------- timer */
 
 function p2(n){return (n<10?'0':'')+n}
+/* The second the app's screens show (timer.ts displaySeconds): rounded up
+   while counting down, toward zero past it, so 4.2 s left is 0:05 and half a
+   second over is still 0:00. */
+function shown(sec){return sec>=0?Math.ceil(sec):Math.trunc(sec)}
 function fmt(sec,mode){
-  var neg=sec<0,s=Math.abs(Math.floor(sec+(neg?-0.0001:0)));
+  var v=shown(sec),neg=v<0,s=Math.abs(v);
   var h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;
   var body=(mode==='hms'||h>0)?(p2(h)+':'+p2(m)+':'+p2(x)):(Math.floor(s/60)+':'+p2(x));
   return (neg?'-':'')+body;
@@ -1215,15 +1222,15 @@ function paintTimer(){
   tbar.style.opacity=visible?'1':'0';
   if(visible){
     tbar.textContent=fmt(rem,'auto');
-    if(rem<0)tbar.classList.add('over');else tbar.classList.remove('over');
+    if(shown(rem)<0)tbar.classList.add('over');else tbar.classList.remove('over');
   }
   var ns=scenes[cur].querySelectorAll('.timerly');
   for(var i=0;i<ns.length;i++){
     var n=ns[i];
     if(rem===null||(n.getAttribute('data-hide')==='1'&&(!tmr||(!tRun&&tBase===0)))){n.style.visibility='hidden';continue}
     n.style.visibility='visible';
-    var over=rem<0;
-    if(over&&n.getAttribute('data-end')==='hide'){n.style.visibility='hidden';continue}
+    var over=shown(rem)<0;
+    if(rem<0&&n.getAttribute('data-end')==='hide'){n.style.visibility='hidden';continue}
     n.textContent=fmt(over&&n.getAttribute('data-end')==='zero'&&!allowOver()?0:rem,n.getAttribute('data-fmt'));
     if(over&&allowOver()){
       if(n.getAttribute('data-over')==='blink')n.classList.add('blink');
@@ -1421,8 +1428,10 @@ tap('clear',function(){post('/output/clear')});
 tap('black',function(){post('/output/blackout',{on:!(prog&&prog.blackout)})});
 
 function p2(n){return (n<10?'0':'')+n}
+/* The second the app's screens show (timer.ts displaySeconds). */
+function shown(sec){return sec>=0?Math.ceil(sec):Math.trunc(sec)}
 function fmt(sec){
-  var neg=sec<0,s=Math.abs(Math.floor(sec+(neg?-0.0001:0)));
+  var v=shown(sec),neg=v<0,s=Math.abs(v);
   var h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;
   return (neg?'-':'')+(h>0?(p2(h)+':'+p2(m)+':'+p2(x)):(Math.floor(s/60)+':'+p2(x)));
 }
@@ -1430,7 +1439,7 @@ function paint(){
   if(tmr){
     var rem=tRun?tBase-(Date.now()-tAt)/1000:tBase;
     tv.textContent=fmt(rem);
-    if(rem<0)tv.classList.add('over');else tv.classList.remove('over');
+    if(shown(rem)<0)tv.classList.add('over');else tv.classList.remove('over');
     tn.textContent=(tRun?'running':'paused')+' · '+(tmr.mode==='countto'?('to '+(tmr.targetTime||'--:--')):(Math.round((tmr.duration||0)/60)+' min'));
     if(tRun)live.classList.remove('wait');
   }

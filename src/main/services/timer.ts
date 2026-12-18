@@ -353,8 +353,13 @@ const nextSession = (): Session | null => {
   return list[from] ?? null
 }
 
-/** Push the item bound to a session onto the program output. */
-const fireTrigger = (session: Session): void => {
+/**
+ * Push the item bound to a session onto the program output.
+ *
+ * Started by the clock running out (auto play), the slide cuts as every slide
+ * the app puts up by itself does; started by a hand, it keeps its transition.
+ */
+const fireTrigger = (session: Session, auto = false): void => {
   if (!ctx || !session.triggerItemId) return
   /*
    * Not while the app is running the service by ear.
@@ -385,7 +390,7 @@ const fireTrigger = (session: Session): void => {
   const slide = order[index]
   if (!slide) return
   // Sent live as the operator moving the service, so the slide's actions run.
-  ctx.services.program?.show({ type: 'slide', itemId: item.id, slideIndex: index, slide }, { actions: true })
+  ctx.services.program?.show({ type: 'slide', itemId: item.id, slideIndex: index, slide }, auto ? { actions: true, cut: true } : { actions: true })
 }
 
 /**
@@ -540,6 +545,8 @@ const stopAtZero = (): void => {
  */
 interface SessionStart {
   screens?: boolean
+  /** Started by the clock running out (auto play), not by a hand. */
+  auto?: boolean
 }
 
 /** When a session being started really began, if not now. */
@@ -585,7 +592,7 @@ const startSession = (sessionId: Id, timing: SessionBegan = {}, options: Session
   if (schedule) schedule.updatedAt = Date.now()
 
   const screens = options.screens !== false
-  if (screens && session.triggerItemId && (!config.triggerOnce || !wasTriggered)) fireTrigger(session)
+  if (screens && session.triggerItemId && (!config.triggerOnce || !wasTriggered)) fireTrigger(session, options.auto === true)
   /*
    * And a session that triggers nothing takes down what the last one put up.
    *
@@ -715,7 +722,7 @@ const tick = (): void => {
     if (remaining <= 0) {
       // autoPlay takes precedence: an ending session rolls straight into the next.
       if (config.autoPlay && rollArmed && config.currentSessionId !== null && nextSession()) {
-        advance(-remaining)
+        advance(-remaining, { auto: true })
         return
       }
       if (!config.allowOverrun) {

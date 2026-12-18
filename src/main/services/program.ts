@@ -1367,6 +1367,12 @@ export interface ShowOptions {
   settled?: boolean
   /** The slide is being sent live, so its actions run with it. */
   actions?: boolean
+  /**
+   * Put up by the app by itself, with no claim on the screens: it cuts, as
+   * everything the app puts up by itself does, and an operator's next show
+   * still replaces it.
+   */
+  cut?: boolean
 }
 
 const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
@@ -1436,7 +1442,7 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
    */
   state.shownLagMs = typeof opts?.heardAt === 'number' ? Date.now() - opts.heardAt : null
   state.shownSettled = typeof opts?.settled === 'boolean' ? opts.settled : null
-  if (rank !== undefined) {
+  if (rank !== undefined || opts?.cut === true) {
     /*
      * What the app decides by itself cuts rather than fades.
      *
