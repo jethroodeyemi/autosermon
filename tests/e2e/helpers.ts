@@ -239,7 +239,16 @@ export async function launch(
       })
       await app.close().catch(() => undefined)
       const code = await Promise.race([exited, new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000))])
-      rmSync(userData, { recursive: true, force: true })
+      /*
+       * On Windows the process the harness waits on is cmd.exe, and Chromium's
+       * network service can still hold a file of the profile a moment after:
+       * EBUSY. Waited out, and a profile folder left in temp is no failure of the app.
+       */
+      try {
+        rmSync(userData, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+      } catch (e) {
+        console.warn(`[harness] left ${userData}: ${(e as Error).message}`)
+      }
       // Windows reports a crash as its exception code: 0xc0000005, 0xc0000409 and the like.
       if (code !== null && code >>> 0 >= 0xc0000000) throw new Error(`the app crashed on its way out (0x${(code >>> 0).toString(16)})`)
     }

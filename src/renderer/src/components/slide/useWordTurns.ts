@@ -68,11 +68,13 @@ export function useWordTurns(layers: readonly Layer[], keyOf: (layer: Layer) => 
     const id = window.setTimeout(
       () =>
         setState((cur) => {
-          const at = now()
+          // A timer's delay is whole milliseconds and can run a little before the mark: words due within a frame have gone.
+          const at = now() + 16
           const kept = new Map(Array.from(cur.turns).filter(([, t]) => t.until > at))
-          return kept.size === cur.turns.size ? cur : { turns: kept, counts: cur.counts }
+          // None due yet: a new map all the same, so this effect looks again rather than leaving the old words for good.
+          return { turns: kept.size === cur.turns.size ? new Map(cur.turns) : kept, counts: cur.counts }
         }),
-      Math.max(0, soonest - now())
+      Math.ceil(Math.max(0, soonest - now()))
     )
     return () => window.clearTimeout(id)
   }, [state.turns])

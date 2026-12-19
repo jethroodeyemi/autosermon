@@ -354,8 +354,13 @@ test('a lower third built from a measured broadcast one draws exactly its curves
     for (const el of document.querySelectorAll(`[data-slide-layer^="${prefix}-lt-"]`)) for (const a of el.getAnimations({ subtree: true })) a.finish()
   }, P)
   const rest = await drawnAt(2000)
-  expect(rest.panel).toBeCloseTo(1037, 0)
-  expect(rest.tag).toBeCloseTo(474, 0)
+  // To a screen pixel: a box's offsetWidth is whole pixels, and on a small screen one of them is several of the source's.
+  const pixel = await screen.evaluate(
+    ([prefix, s]) => 1920 / document.querySelector(`[data-slide-layer="${prefix}-lt-panel"]`)!.parentElement!.getBoundingClientRect().width / (s as number),
+    [P, S] as const
+  )
+  expect(Math.abs(rest.panel - 1037), 'the panel does not rest where it was set').toBeLessThanOrEqual(Math.max(0.5, pixel))
+  expect(Math.abs(rest.tag - 474), 'the tag does not rest where it was set').toBeLessThanOrEqual(Math.max(0.5, pixel))
   expect(rest.logoScale).toBeCloseTo(1, 2)
 })
 

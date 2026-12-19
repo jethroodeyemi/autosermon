@@ -20,7 +20,8 @@ import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import { BROADCAST, broadcastLooks, dummyBrand } from '../fixtures/broadcast-looks'
-import type { Layer, LayerMotion, Output, ServerStatus, Slide, Theme } from '../../src/shared/types'
+import type { Layer, LayerMotion, Output, Slide, Theme } from '../../src/shared/types'
+import type { ServerStatus } from '../../src/shared/ipc'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -256,7 +257,7 @@ test('verses set in a slide theme move beside the camera after a while, the same
     textRect: { x: 160, y: 200, w: 1600, h: 600 },
     textSlots: [reference],
     layers: [bar(`${P}-full-panel`, 'Panel', { x: 0, y: 0, w: 1920, h: 1080 })],
-    next: { themeId: `${P}-beside`, after: 1.5 },
+    next: { themeId: `${P}-beside`, after: 3 },
     sampleText: 'Words',
     createdAt: now,
     updatedAt: now
@@ -282,7 +283,9 @@ test('verses set in a slide theme move beside the camera after a while, the same
 
   await invoke(h.page, 'program:show', verse(1, 1, 'In the beginning was the test'))
   // In the full theme: the words in its Text box, the reference in its Reference box, its panel over the whole screen.
-  await expect.poll(() => text(WORDS), { timeout: 5000 }).toContain('In the beginning was the test')
+  // Looked for often: the words are in the theme it moves to as well, and a poll backing off to a second can miss the first.
+  await expect.poll(() => present(`${P}-full-panel`), { timeout: 5000, intervals: [40] }).toBe(true)
+  await expect.poll(() => text(WORDS), { timeout: 5000, intervals: [40] }).toContain('In the beginning was the test')
   expect(await text(REF)).toContain('Test 1:1')
   const frame = (await rectOf(`[data-slide-layer="${P}-full-panel"]`))!
   expect(frame, 'the full theme’s panel is not up').not.toBeNull()
@@ -292,8 +295,8 @@ test('verses set in a slide theme move beside the camera after a while, the same
     ;(document.querySelector(`[data-slide-layer="${id}"]`) as HTMLElement & { __174?: boolean }).__174 = true
   }, `${P}-full-panel`)
 
-  // After a second and a half, the reading moves beside the camera: the same panel, moved there.
-  await expect.poll(() => present(`${P}-beside-panel`), { timeout: 5000, intervals: [40] }).toBe(true)
+  // After three seconds, the reading moves beside the camera: the same panel, moved there.
+  await expect.poll(() => present(`${P}-beside-panel`), { timeout: 6000, intervals: [40] }).toBe(true)
   expect(
     await screen.evaluate((id) => (document.querySelector(`[data-slide-layer="${id}"]`) as HTMLElement & { __174?: boolean }).__174 === true, `${P}-beside-panel`),
     'the panel was made again rather than moved'
@@ -319,8 +322,8 @@ test('verses set in a slide theme move beside the camera after a while, the same
 
   // Another chapter is a new reading: full screen again.
   await invoke(h.page, 'program:show', verse(2, 1, 'A new chapter begins'))
-  await expect.poll(() => text(WORDS), { timeout: 5000 }).toContain('A new chapter begins')
-  await expect.poll(() => present(`${P}-full-panel`), { timeout: 3000 }).toBe(true)
+  await expect.poll(() => present(`${P}-full-panel`), { timeout: 3000, intervals: [40] }).toBe(true)
+  await expect.poll(() => text(WORDS), { timeout: 5000, intervals: [40] }).toContain('A new chapter begins')
 
   await invoke(h.page, 'program:updateOutput', output.id, { scriptureLayoutId: null })
 })

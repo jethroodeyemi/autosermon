@@ -3,7 +3,7 @@
  * context menu.
  *
  * 13-slide-editor proves each toolbar button inserts something. That is the
- * shallow pass. This one goes a level down — all seven shapes, the icon
+ * shallow pass. This one goes a level down — all eight shapes, the icon
  * search, both timer formats and their end/overrun behaviour, all three
  * autofit modes, the whole font list — and exercises the right-click menus on
  * slides, layers and the canvas, which nothing covered at all.
@@ -78,7 +78,7 @@ test.beforeEach(async () => {
 /* ------------------------------------------------------------ shapes */
 
 test.describe('shape tool: every shape', () => {
-  const SHAPES = ['Rectangle', 'Rounded box', 'Circle', 'Ellipse', 'Triangle', 'Star', 'Arrow']
+  const SHAPES = ['Rectangle', 'Rounded box', 'Circle', 'Ellipse', 'Triangle', 'Star', 'Arrow', 'Parallelogram']
 
   for (const shape of SHAPES) {
     test(`inserts a ${shape.toLowerCase()}`, async () => {
@@ -94,7 +94,7 @@ test.describe('shape tool: every shape', () => {
     })
   }
 
-  test('offers exactly the seven shapes the editor supports', async () => {
+  test('offers exactly the eight shapes the editor supports', async () => {
     await tool('Insert shape').click()
     const buttons = await h.page.locator('[class*="shapeGrid"] button').count()
     expect(buttons).toBe(SHAPES.length)
