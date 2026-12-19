@@ -1474,15 +1474,22 @@ export const SlideView: React.FC<SlideViewProps> = ({
     const enters = moves && !going && !leaving && entrances ? entrancesOf(layer) : NO_STEPS
     const enter = !going && !leaving && !layer.motion && entrances && !still && layer.entrance ? layer.entrance : null
     const out = exits.length > 0
-    const played = out ? exits : enters
+    /*
+     * A prop's layer with no exit of its own goes with the props' fade as it
+     * was left: its entrance kept, finished, so a runner whose tail took it
+     * away stays away rather than coming back whole to fade.
+     */
+    const kept = moves && leaving?.fade && !going && !out && entrances ? entrancesOf(layer) : NO_STEPS
+    const played = out ? exits : enters.length > 0 ? enters : kept
     const depth = moves ? motionDepth(layer) : 0
     const boxes = depth > 0 ? motionBoxes(played, layer, out, scale, depth) : []
     const pieced = pieceSteps(played, layer)
     const pieces: PieceMotion | undefined =
       pieced.length > 0 ? { steps: pieced, pieces: piecesOf(pieced[0], layer) as Exclude<MotionPieces, 'box'>, out, scale } : undefined
     let animation: string | undefined
-    if (played.length > 0) animation = undefined
+    if (out) animation = undefined
     else if (leaving) animation = leaving.fade
+    else if (played.length > 0) animation = undefined
     else if (enter) animation = `layerEnter-${enter} ${ENTRANCE_MS}ms ${ENTRANCE_EASING} ${order * ENTRANCE_STAGGER_MS}ms both`
     else animation = fade
     // A layer with no exit of its own goes at once with its slide when there is no fade to go with.

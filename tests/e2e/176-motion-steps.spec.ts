@@ -599,3 +599,35 @@ test('a prop that comes down plays an exit that is its entrance played back, rat
   expect(going!.clip, 'the bar was cut rather than wiped away').not.toMatch(/100%/)
   await expect.poll(() => present(layer), { timeout: 3000 }).toBe(false)
 })
+
+test('a prop layer with no exit of its own goes as its entrance left it: a runner its tail took away does not come back', async () => {
+  await invoke(h.page, 'program:clear')
+  const id = `${P}-runner-prop`
+  const runner = `${id}-runner`
+  const now = Date.now()
+  // The runner sweeps across and its tail takes it away; the panel beside it has an exit, so the prop moves by itself.
+  const sweep: LayerMotion = { in: [{ effect: 'wipe', side: 'left', delay: 0, duration: 300, ease: 'linear', trail: 100 }] }
+  const panel: LayerMotion = { in: [{ effect: 'fade', delay: 0, duration: 200, ease: 'linear' }], out: [{ effect: 'slide', side: 'left', delay: 0, duration: 600, ease: 'linear' }] }
+  await invoke(h.page, 'props:save', {
+    id,
+    name: 'E2E 176 runner prop',
+    createdAt: now,
+    updatedAt: now,
+    slide: slideOf(`${id}-slide`, [bar(runner, 'Runner', { x: 100, y: 800, w: 800, h: 200 }, sweep), bar(`${id}-panel`, 'Panel', { x: 100, y: 500, w: 800, h: 200 }, panel)])
+  })
+  await invoke(h.page, 'program:showProp', id)
+  await expect.poll(() => present(runner), { timeout: 5000 }).toBe(true)
+  await screen.waitForTimeout(700)
+  const tailClip = (): Promise<string | null> =>
+    screen.evaluate((l) => {
+      const tail = document.querySelector<HTMLElement>(`[data-slide-layer="${l}"] [data-motion-box="1"]`)
+      return tail ? getComputedStyle(tail).clipPath : null
+    }, runner)
+  expect(await tailClip(), 'the runner was not taken away by its tail').toMatch(/100%/)
+
+  await invoke(h.page, 'program:hideProp', id)
+  await expect.poll(() => screen.evaluate((pid) => document.querySelector(`[data-program-prop="${pid}"][data-leaving]`) !== null, id), { timeout: 3000, intervals: [20] }).toBe(true)
+  await screen.waitForTimeout(100)
+  expect(await tailClip(), 'the runner came back whole as the prop went').toMatch(/100%/)
+  await expect.poll(() => present(runner), { timeout: 3000 }).toBe(false)
+})
