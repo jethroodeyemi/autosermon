@@ -157,8 +157,11 @@ export const SERVICE: DocGroup = {
             'Text box (T): double-click a text box to type in it, or select it and press Enter.',
             'Timer: the running timer as 0:00 (M:S) or 00:00:00 (H:M:S), with what to do when it ends.',
             'Media: a picture or video layer, from the media window. Choose media… in the Layer tab replaces the selected layer’s picture or video; in the Slide tab it sets the background.',
-            'Insert icon and Insert shape: pick from the built-in sets. Shapes have Fill & stroke and Corner radius in the Layer tab.',
+            'Insert icon and Insert shape: pick from the built-in sets, a Parallelogram among the shapes. Shapes have Fill & stroke, a Color or a Gradient fill, and Corner radius in the Layer tab.',
             'HTML layer: your own HTML and CSS, in the HTML tab.',
+            'Video input: a camera or capture card, live in a box (see Video inputs).',
+            'QR code: a link a phone can open from the screen or the stream. Set the link, its colors and its margin in the Layer tab.',
+            'Shadow, in the Layer tab, puts a drop shadow under any layer, following its outline.',
             'Right-click the canvas for Add text box, Add timer, Add HTML layer, Paste slide, Select all layers and Slide properties.'
           ]
         },
@@ -185,8 +188,23 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Slide settings and notes',
-          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient or Media, with Dim. Media is a picture or a video. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations sets the slide transition and its duration, and each layer’s entrance (Fade, Rise or Zoom), played on the screens as the slide appears.',
+          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient or Media, with Dim. Media is a picture or a video. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations, at the top of the editor, sets the slide transition and its duration, and how each layer comes and goes (see Animations).',
           note: 'To follow a presentation named in the order of service, Auto matches what is said against each slide’s notes, under the canvas. Write the point each slide makes, or the verse it leads to.'
+        },
+        {
+          h: 'Animations',
+          p: 'Animations, at the top of the slide, theme, prop and message theme editors, sets how each layer moves on the screens. Choose a layer in its list, then set:',
+          list: [
+            'Entrance and Exit: the effects played as the slide comes up and as it goes, together, each on its own clock. + Add entrance effect or + Add exit effect adds another, such as a Wipe with a Scale; Remove takes one off. An exit plays its effects backwards.',
+            'Each effect: Fade, Rise, Drop, Slide, Wipe, Grow, Zoom, Scale, Pop, Turn, Blur or Flicker, with its Delay (ms), Duration (ms) and Ease: Smooth, Snappy, Gentle, Swift, Bounce, Linear, or Custom for a cubic-bezier curve of your own.',
+            'From sets where a Slide, Wipe or Grow comes from: an edge, a corner or the center. For Zoom, Scale, Pop and Turn it is the point it grows or turns about. Distance, From size (%) and From angle (°) set how far it travels, how small it starts and how far it turns.',
+            'A Wipe can have a Soft edge, and a Tail (ms): the tail follows the edge, so a line runs across and is gone. Inside its box keeps a layer within its own box, so a tag rises from behind a panel’s edge rather than across it.',
+            'A text box can come in All at once, By line, By word or By letter: In order, From the end, From the middle or Random, with Between pieces (ms).',
+            'While up keeps a layer moving once its entrance is over: Pulse, Float, Spin, Breathe or Shine, Every so many seconds.',
+            'New words, for a text box that stays up from slide to slide: Cut, Cross-fade, or Exit, then entrance.',
+            'Build again on each slide plays the layer’s entrance with every slide, rather than leaving it up from one slide to the next.'
+          ],
+          note: 'The screens play entrances and exits as slides, props and messages come and go. The web display plays the entrances and loops, with each text box’s words coming in whole.'
         },
         {
           h: 'Quick edit',
@@ -261,7 +279,11 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Editing a theme',
-          p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the Text box to where the words should go, add any layers, and save. Each text box’s opacity, rotation and entrance are kept too, and every slide that takes the theme gets them.'
+          p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the Text box to where the words should go, add any layers, and save. Each text box’s opacity, rotation and animations are kept too, and every slide that takes the theme gets them.',
+          list: [
+            'Verses, in the Slide tab, shows Bible verses in this theme on the screens you tick (see Scripture themes).',
+            'Look change, in Animations, sets how fast the layers this theme shares by name with a screen’s last theme move to their places here as the screen changes to it.'
+          ]
         },
         {
           h: 'Text boxes by name',

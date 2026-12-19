@@ -1,12 +1,10 @@
-## Function-key clears, updates at launch, and video sound with the screens off
-- The clears are on the function keys, as in ProPresenter: F1 Clear All, F2 Slide, F3 Media, F4 Props, F5 Audio, F6 Messages. Edit slide is now Ctrl+E (⌘E). A clear key you changed yourself stays as it was.
-- While you type in a box, the function keys and Ctrl (⌘) shortcuts still work. Esc leaves the box.
-- When an update is out, What’s new opens at launch.
-- A video’s sound plays with the screens off, so you can test it before the screens are connected.
-- On a Mac, ⌫ deletes the items picked together, and ⌘⌫ the one selected.
-- Files added to the media dock go at the end, and the dock scrolls to them.
-- Quick import remembers the sermon or playlist you chose.
-- In search (Ctrl+K), after Enter adds a result, its words are selected for the next search.
-- Psalm 119’s verses past 100 are followed as said, “verse one oh five” too. A verse said again is no longer replaced by a book the speech model misheard.
-- A faster speech model for computers with 12 or more processors, in Settings → Transcription: verses go up about a fifth of a second sooner. AutoSermon says if transcription falls behind.
-- Songs follow a little more of what is sung, and the timer moves to the next part of the service a little sooner.
+## Livestream looks that move, and timers that count to each part’s end
+- Animations, in the editors, gives each layer an entrance and an exit of several effects at once: Fade, Rise, Drop, Slide, Wipe, Grow, Zoom, Scale, Pop, Turn, Blur and Flicker, each with its own delay, duration and curve. Words can come in by line, word or letter.
+- A wipe can have a tail, so a line runs across and is gone, and Inside its box makes a tag rise from behind a panel’s edge.
+- While up keeps a layer moving: Pulse, Float, Spin, Breathe or Shine. New words cross-fade or rebuild a text box that stays up.
+- QR codes, gradient fills, a parallelogram shape, shadows, and a border and zoom for video inputs.
+- A theme can show Bible verses on chosen screens, then move them to another theme, such as beside the camera. Look change sets the pace.
+- Settings → Stream → Switcher → Graphics cuts an ATEM to AutoSermon’s input while a full-screen look is up, and back after.
+- A session’s countdown runs to the end of its part, even when the timer moves to it late.
+- The timer moves to the wrong part less often, Bible verses go up sooner, songs come down soon after they end, and sermon slides follow more surely.
+- The web display shows the same second as the screens.

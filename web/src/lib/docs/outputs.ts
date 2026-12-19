@@ -145,6 +145,7 @@ export const OUTPUTS: DocGroup = {
           p: 'In the slide editor, the Video input tool (the camera icon), or Add video input on the canvas’s right-click menu, adds a Video input layer. Choose the camera and how it fits in the Layer tab: Scale to Fill, Scale to Fit or Stretch to Fill.',
           list: [
             'Added in a theme, the camera shows on every slide that takes the theme, such as a picture-in-picture beside the words.',
+            'Border puts a frame round it, and Framing (Zoom, X % and Y %) zooms and moves the picture in its box, to frame the speaker.',
             'Slide thumbnails show where the camera goes, with its name, rather than the picture itself.'
           ]
         }
@@ -214,6 +215,7 @@ export const OUTPUTS: DocGroup = {
           p: 'Switch between Scripture and AI notes at the top of the editor; the list on the left shows the themes of that kind and the screens using each. Each audience screen uses one of each, and one theme can be on several screens. Save theme (Ctrl+S) keeps your changes; Cancel or Esc closes the editor and asks before discarding unsaved changes.',
           list: [
             'Attached to: tick the screens that use this theme. The change applies at once, and the live look keeps it.',
+            'A slide theme can set verses too, with its own layers and animations, such as a full-screen verse for the livestream: in the theme editor’s Slide tab, under Verses, tick the screens that show Bible verses in it. Then move to, with a number of seconds, moves a verse on those screens to another theme once it has been up that long, such as from full screen to beside the camera. Under AI notes, tick the screens that show AI notes in it.',
             'A screen with nothing ticked uses the Default themes, chosen in Settings → Outputs → Screens.',
             'Click + to make a copy of the theme you are editing. New themes start as copies.',
             'Right-click a theme to attach it to a screen, export it or delete it. The last theme of each kind cannot be deleted.',

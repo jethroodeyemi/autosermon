@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.12'
+export const APP_VERSION = '1.0.13'
 
 export interface Download {
   os: string
@@ -363,6 +363,25 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.13',
+    date: 'December 19, 2026',
+    title: 'Livestream looks that move, and timers that count to each part’s end',
+    items: [
+      { kind: 'NEW', text: 'Animations, at the top of the slide, theme, prop and message theme editors, gives each layer an entrance and an exit made of several effects played together: Fade, Rise, Drop, Slide, Wipe, Grow, Zoom, Scale, Pop, Turn, Blur and Flicker. Each has its own Delay, Duration and Ease, a custom curve included, and comes from an edge, a corner or the center. A text box can come in By line, By word or By letter: in order, from the end, from the middle or at random.' },
+      { kind: 'NEW', text: 'A wipe can have a Tail, so a line runs across and is gone, and Inside its box makes a tag rise from behind a panel’s edge: the pieces of a broadcast lower third.' },
+      { kind: 'NEW', text: 'While up keeps a layer moving once it is in: Pulse, Float, Spin, Breathe or Shine. New words sets how a text box that stays up from slide to slide changes its words: Cut, Cross-fade, or Exit, then entrance. Build again on each slide plays a layer’s entrance with every slide.' },
+      { kind: 'NEW', text: 'QR code, in the editor’s tools: a link a phone can open from the screen or the stream. Shapes can have a Gradient fill and there is a Parallelogram shape. Layers can have a Shadow, and a Video input a Border and Framing (Zoom, X and Y).' },
+      { kind: 'NEW', text: 'In the theme editor’s Slide tab, Verses shows the Bible verses on the screens you tick in this theme, and Then move to sets another theme it moves to after a number of seconds: full screen as the verse is read, then beside the camera. Look change, in Animations, sets how fast the layers both themes have move to their new places.' },
+      { kind: 'NEW', text: 'Settings → Stream → Switcher → Graphics: choose the Screen plugged into the ATEM and its Input. Cut to it for full-screen looks switches the program to that input while a look fills the frame, when a key of it is on air, and back as the look goes. The ATEM’s program camera is never shown on that screen, so it cannot feed back into itself.' },
+      { kind: 'CHANGE', text: 'A session’s countdown runs to the end of its part: its Start time plus its Duration, or its Duration from when the part really began. A part the timer moves to late no longer gets its whole length again.' },
+      { kind: 'CHANGE', text: 'The timer moves to the wrong part less often, and a special number in the order of service is followed as singing or as talk, whichever it is.' },
+      { kind: 'CHANGE', text: 'Bible verses go up sooner, when a verse number can only be that verse, at the first verse of a range, and when a verse is read from its first word.' },
+      { kind: 'CHANGE', text: 'A song sung to its end comes down 15 to 25 seconds after its last words, and a song taken down while nobody sings stays down until it is sung again.' },
+      { kind: 'CHANGE', text: 'Sermon slides follow more surely: three words in a row of the next slide take the deck there, and a slide reached on its own words stays.' },
+      { kind: 'CHANGE', text: 'The timer’s digits change on the second on every screen. The web display and the remote show the same second as the screens, and a clear on the web display takes the slide down at once, as in the room.' }
+    ]
+  },
   {
     v: '1.0.12',
     date: 'December 13, 2026',

@@ -79,6 +79,20 @@ export const STREAM: DocGroup = {
             'The ATEM: Go live sets the switcher’s streaming to your service and key, and starts it. Not offered for a switcher that cannot stream.',
             'This computer: under Program, choose the capture device that carries the ATEM’s program. Quality and Sound on the Stream tab apply only to this choice.'
           ]
+        },
+        {
+          h: 'Graphics from AutoSermon',
+          p: 'An audience screen plugged into an ATEM input can carry AutoSermon’s graphics for the stream, keyed on the screen’s background color: lower thirds and verses over the camera, and full-screen looks the ATEM cuts to. Its looks are made in the theme editor, with Animations for how they build in and out.',
+          steps: [
+            'In Settings → Outputs → Screens, give that screen a background color to key on, such as green.',
+            'On the ATEM, key that input over the program, with a chroma key or a downstream key, and put the key on air.',
+            'In Settings → Stream → Switcher → Graphics, choose the Screen and the ATEM Input it comes in on.',
+            'Turn on Cut to it for full-screen looks.'
+          ],
+          list: [
+            'While a look fills the whole frame, such as a verse full screen, the program cuts to the graphics input, and back as the look goes. It cuts only while a key of that input is on air, and a cut you make yourself is left as it is.',
+            'Program, under Graphics or Sending, is the capture device carrying the ATEM’s program. A video input of that device is never drawn on the graphics screen: its box is left in the key color, so the ATEM’s own camera shows there and the program never feeds back into itself.'
+          ]
         }
       ]
     },
