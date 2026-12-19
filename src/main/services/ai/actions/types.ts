@@ -45,8 +45,8 @@ export type Domain =
 export const DOMAIN_LABELS: Record<Domain, string> = {
   library: 'Library: items, folders, playlists, recovery, text import templates',
   slides: 'Slides and layers: text, styles, backgrounds, media, timers, slide actions',
-  themes: 'Slide themes',
-  layouts: 'Scripture and AI notes looks',
+  themes: 'Themes and the categories they are filed in',
+  layouts: 'The themes verses and AI notes are set in on each screen, and the boxes that take them',
   stage: 'Stage layouts, stage message',
   props: 'Props',
   messages: 'Messages and message themes',

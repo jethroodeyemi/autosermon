@@ -651,22 +651,21 @@ test.describe('the Edit menu', () => {
     await expect.poll(rows).toBe(4)
   })
 
-  test('the scripture theme editor undoes and redoes a nudge', async () => {
-    await store('setOverlay', { layoutOpen: true })
-    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
-    await expect(editor).toBeVisible({ timeout: 10_000 })
-    const place = editor.getByText(/^x -?\d+% y -?\d+%/)
-    await expect(place).toBeVisible()
-    const start = await place.innerText()
-    await blurFocus(h.page)
-    for (let i = 0; i < 3; i += 1) await h.page.keyboard.press('ArrowRight')
-    await expect.poll(async () => await place.innerText()).not.toBe(start)
-    const moved = await place.innerText()
+  test('the theme editor undoes and redoes on a scripture theme, as on any theme', async () => {
+    // A scripture theme is a theme: it is edited in the theme editor, and the Edit menu reaches it there.
+    await store('openThemeEditor', 'layout-scripture')
+    await expect(h.page.locator('[data-screen-label="Slide editor"]')).toBeVisible({ timeout: 10_000 })
+    const layers = async (): Promise<number> =>
+      Number(/\((\d+)\)/.exec((await h.page.locator('text=/^LAYERS \\(\\d+\\)$/i').first().textContent()) ?? '')?.[1] ?? NaN)
+    const add = (): Promise<void> => h.page.locator('[class*="toolGroup"] button[aria-label="Text box"]').click()
+    const start = await layers()
 
+    await add()
+    await expect.poll(layers).toBe(start + 1)
     await chooseMenu('Edit', 'Undo')
-    await expect(place, 'Undo did nothing in the theme editor').toHaveText(start)
+    await expect.poll(layers, { message: 'Undo did nothing in the theme editor' }).toBe(start)
     await chooseMenu('Edit', 'Redo')
-    await expect(place, 'Redo did nothing in the theme editor').toHaveText(moved)
+    await expect.poll(layers, { message: 'Redo did nothing in the theme editor' }).toBe(start + 1)
   })
 
   test('in a text box the commands are the box’s own, from the menu and from the keys', async () => {

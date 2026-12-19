@@ -262,9 +262,9 @@ test.describe('while an editor is open', () => {
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(false)
   })
 
-  test('the scripture theme editor does not take them either', async () => {
-    await store('setOverlay', { layoutOpen: true })
-    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+  test('the theme editor, on a scripture theme, does not take them either', async () => {
+    await store('openThemeEditor', 'layout-scripture')
+    const editor = h.page.locator('[data-screen-label="Slide editor"]')
     await expect(editor).toBeVisible({ timeout: 10_000 })
 
     await press('Alt+o')

@@ -13,9 +13,8 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DisplayLayout, Output, ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'
+import type { Output, ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'
 import type { LibraryLooks } from '@shared/ipc'
-import { defaultLayouts } from '@shared/defaults'
 import { isStageOutput } from '@shared/stage'
 import { RESOLUTIONS } from '@shared/stream'
 import { multiviewTiles } from '@shared/atem-multiview'
@@ -108,7 +107,6 @@ const Engine: React.FC = () => {
   const [stream, setStream] = useState<StreamState | null>(null)
   const [program, setProgram] = useState<ProgramState | null>(null)
   const [timer, setTimer] = useState<TimerState | null>(null)
-  const [layouts, setLayouts] = useState<DisplayLayout[]>(defaultLayouts())
   const [themes, setThemes] = useState<Theme[]>([])
   const [width, setWidth] = useState(window.innerWidth)
   const [feeds, setFeeds] = useState<Map<string, MediaStream>>(new Map())
@@ -122,9 +120,8 @@ const Engine: React.FC = () => {
 
   /* What it paints with: settings, the stream, the program, as every screen gets them. */
   useEffect(() => {
-    // Unchanged layouts and themes keep their identity, so the slides beneath are not fitted again after every edit.
+    // Unchanged themes keep their identity, so the slides beneath are not fitted again after every edit.
     const adopt = (looks: LibraryLooks): void => {
-      if (looks.layouts.length) setLayouts((was) => keepSame(was, looks.layouts))
       setThemes((was) => keepSame(was, looks.themes))
     }
     void (async () => {
@@ -306,8 +303,8 @@ const Engine: React.FC = () => {
   const timerActive = timer?.running ?? false
   const timerLabel = timer?.currentSessionName ?? undefined
   const viewProps = useMemo(
-    () => (program ? { state: program, width, layouts, themes, timerSeconds, timerActive, timerLabel, resolveAsset } : null),
-    [program, width, layouts, themes, timerSeconds, timerActive, timerLabel, resolveAsset]
+    () => (program ? { state: program, width, themes, timerSeconds, timerActive, timerLabel, resolveAsset } : null),
+    [program, width, themes, timerSeconds, timerActive, timerLabel, resolveAsset]
   )
 
   if (!settings || !s || !stream || !viewProps) return null

@@ -59,7 +59,6 @@ export const BibleScreen: React.FC = () => {
   const setUpdateHistory = useStore((st) => st.setUpdateHistory)
   const starred = useStore((st) => st.settings?.bible.starred ?? [])
   const translationsModal = useStore((st) => st.translationsModal)
-  const setOverlay = useStore((st) => st.setOverlay)
 
   const [translations, setTranslations] = useState<BibleTranslation[]>([])
   const [loading, setLoading] = useState(true)
@@ -197,11 +196,6 @@ export const BibleScreen: React.FC = () => {
             onClick={() => setPickerOpen((o) => !o)}
           >
             {translation} <span className={s.caret}>▾</span>
-          </button>
-
-          {/* How verses look on the outputs belongs beside the verses, not under the program. */}
-          <button type="button" className={s.themeBtn} onClick={() => setOverlay({ layoutOpen: true })}>
-            Scripture theme
           </button>
 
           {verseTab === 'chat' && (

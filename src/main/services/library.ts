@@ -23,7 +23,6 @@ import {
   PRESET_BACKGROUNDS,
   builtInTemplates,
   builtInThemes,
-  defaultLayouts,
   defaultStageLayouts,
   gradientBg,
   makeId,
@@ -69,7 +68,8 @@ import type {
   StageLayout,
   TextStyle,
   TextTemplate,
-  Theme
+  Theme,
+  ThemeCategory
 } from '@shared/types'
 import { PROPS_ADDED_IN, PROPS_RENAMED, sampleProps } from '@shared/props'
 import { coerceMacro, coerceMacroCollection, settleMacroCollections } from '@shared/macros'
@@ -105,8 +105,8 @@ import {
   coerceStageLayout,
   coerceTemplate,
   coerceTheme,
+  coerceThemeCategory,
   collectItemAssets,
-  collectLayoutAssets,
   collectThemeAssets,
   createRemap,
   extOf,
@@ -141,6 +141,18 @@ import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, OffscreenRenderer, VIDEO_EXTENSIONS
 import { GRAB_TITLE } from './media-previews'
 import { itemAssets, powerPointOnly, type AssetHolders } from './media-use'
 import { retireBuiltIns, settleSamples } from './retired-builtins'
+import { mergeLayouts } from './layouts-to-themes'
+import { SCRIPTURE_THEME_IDS, builtInScriptureThemes, layoutTheme } from '@shared/scripture-themes'
+import {
+  MY_THEMES_CATEGORY_ID,
+  NOTES_CATEGORY_ID,
+  SCRIPTURE_CATEGORY_ID,
+  builtInCategories,
+  cleanCategoryName,
+  freeCategoryName,
+  isFixedCategory,
+  withFixed
+} from '@shared/theme-categories'
 import { appVersion } from '../version'
 
 /* --------------------------------------------------------------- tunables */
@@ -185,9 +197,9 @@ type CollectionName =
   | 'playlists'
   | 'folders'
   | 'themes'
+  | 'themeCategories'
   | 'templates'
   | 'schedules'
-  | 'layouts'
   | 'props'
   | 'messages'
   | 'messageThemes'
@@ -202,9 +214,9 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   playlists: 'playlists.json',
   folders: 'folders.json',
   themes: 'themes.json',
+  themeCategories: 'theme-categories.json',
   templates: 'templates.json',
   schedules: 'schedules.json',
-  layouts: 'layouts.json',
   props: 'props.json',
   messages: 'messages.json',
   messageThemes: 'message-themes.json',
@@ -221,9 +233,9 @@ const COLLECTION_LABELS: Record<CollectionName, string> = {
   playlists: 'playlists',
   folders: 'folders',
   themes: 'themes',
+  themeCategories: 'theme categories',
   templates: 'templates',
   schedules: 'schedules',
-  layouts: 'display layouts',
   props: 'props',
   messages: 'messages',
   messageThemes: 'message themes',
@@ -248,11 +260,12 @@ const COLLECTION_VERSION = 1
  * layouts start at 1, named so the first change to them has a number to move
  * on from. Themes at 4 give the built-ins the Title box they now ship with,
  * and items at 3 give their text boxes the names a theme matches them by
- * (NAMED_IN, shared/text-slots.ts).
+ * (NAMED_IN, shared/text-slots.ts). Themes at 5 take in the scripture and AI
+ * notes layouts, which were a collection of their own (layouts.json, last
+ * at 4) and are themes now (LAYOUTS_MERGED_IN).
  */
 const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = {
-  themes: 4,
-  layouts: 4,
+  themes: 5,
   items: 3,
   stageLayouts: 1,
   props: 2,
@@ -265,6 +278,16 @@ const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = {
  * (retired-builtins.ts).
  */
 const RETIRED_IN = { themes: 3, layouts: 4 } as const
+
+/**
+ * The themes version that took in the scripture and AI notes layouts, each a
+ * theme with the same id from then on (layouts-to-themes.ts). Their file is
+ * read once more, on the first launch after, and left where it is for a
+ * build from before.
+ */
+const LAYOUTS_MERGED_IN = 5
+/** Where the layouts were kept until then. */
+const LEGACY_LAYOUTS_FILE = 'layouts.json'
 
 /**
  * The versions that named text boxes for themes to find (shared/text-slots.ts):
@@ -1094,9 +1117,10 @@ class LibraryStore {
   playlists: Playlist[] = []
   folders: Folder[] = []
   themes: Theme[] = []
+  /** The categories themes are filed in, in the order the menus list them. */
+  themeCategories: ThemeCategory[] = []
   templates: TextTemplate[] = []
   schedules: Schedule[] = []
-  layouts: DisplayLayout[] = []
   props: Prop[] = []
   messages: Message[] = []
   messageThemes: MessageTheme[] = []
@@ -1220,6 +1244,28 @@ class LibraryStore {
   }
 
   /**
+   * The scripture and AI notes layouts as a library before 1.0.14 kept them
+   * (layouts.json), for load to make themes of. Read, never written: the
+   * file stays for a build from before. One that cannot be read is left
+   * where it is and taken as none, and the shipped themes stand in for it.
+   */
+  private async readLegacyLayouts(): Promise<{ records: DisplayLayout[]; missing: boolean; version: number; removed: Id[] }> {
+    const read = await readJsonFile(join(this.ctx.paths.library, LEGACY_LAYOUTS_FILE))
+    if (!read.ok) {
+      if (!read.missing) log.warn(`library: ${LEGACY_LAYOUTS_FILE} is unreadable (${read.error}); the shipped scripture themes stand in`)
+      return { records: [], missing: true, version: 0, removed: [] }
+    }
+    const records: DisplayLayout[] = []
+    for (const raw of recordsOf(read.value)) {
+      const layout = coerceLayout(raw)
+      if (layout) records.push(layout)
+    }
+    const head = isRecord(read.value) ? read.value : {}
+    const removed = Array.isArray(head.removed) ? head.removed.filter((id): id is string => typeof id === 'string') : []
+    return { records, missing: false, version: typeof head.version === 'number' ? head.version : 0, removed }
+  }
+
+  /**
    * The items with the saves journaled since items.json was written whole.
    *
    * Only a journal that follows this very file is replayed: one following a
@@ -1267,15 +1313,16 @@ class LibraryStore {
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, macros, macroCollections, journal] =
+    const [items, playlists, folders, themes, themeCategories, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, macros, macroCollections, journal] =
       await Promise.all([
         this.loadCollection('items', coerceItem),
         this.loadCollection('playlists', coercePlaylist),
         this.loadCollection('folders', coerceFolder),
         this.loadCollection('themes', coerceTheme),
+        this.loadCollection('themeCategories', coerceThemeCategory),
         this.loadCollection('templates', coerceTemplate),
         this.loadCollection('schedules', coerceSchedule),
-        this.loadCollection('layouts', coerceLayout),
+        this.readLegacyLayouts(),
         this.loadCollection('props', coerceProp),
         this.loadCollection('messages', coerceMessage),
         this.loadCollection('messageThemes', coerceMessageTheme),
@@ -1297,7 +1344,13 @@ class LibraryStore {
     this.themes = themes.records
     this.templates = templates.records
     this.schedules = schedules.records
-    this.layouts = layouts.records
+    /*
+     * The scripture and AI notes layouts of a library from before 1.0.14,
+     * made themes below (LAYOUTS_MERGED_IN), once. Settled first as their own
+     * collection always was: fills cleared, retired ones handed on.
+     */
+    const merging = themes.version < LAYOUTS_MERGED_IN
+    let legacyLayouts: DisplayLayout[] = merging ? layouts.records : []
     this.props = props.records
     this.trash = trash.records
 
@@ -1353,9 +1406,18 @@ class LibraryStore {
       this.templates = builtInTemplates()
       this.markDirty('templates')
     }
-    if (layouts.missing && this.layouts.length === 0) {
-      this.layouts = defaultLayouts()
-      this.markDirty('layouts')
+    /*
+     * The categories themes are filed in: the ones that ship on a new
+     * library, and on one from before categories. A church's own file keeps
+     * what it has; System and My themes are always there (withFixed).
+     */
+    this.themeCategories = themeCategories.records
+    if (themeCategories.missing && this.themeCategories.length === 0) {
+      this.themeCategories = builtInCategories()
+      this.markDirty('themeCategories')
+    } else if (withFixed(this.themeCategories).length !== this.themeCategories.length) {
+      this.themeCategories = withFixed(this.themeCategories)
+      this.markDirty('themeCategories')
     }
 
     /*
@@ -1372,11 +1434,6 @@ class LibraryStore {
       if (this.themes.some((existing) => existing.id === theme.id) || this.isRemoved('themes', theme.id)) continue
       this.themes.push(theme)
       this.markDirty('themes')
-    }
-    for (const layout of defaultLayouts()) {
-      if (this.layouts.some((existing) => existing.id === layout.id) || this.isRemoved('layouts', layout.id)) continue
-      this.layouts.push(layout)
-      this.markDirty('layouts')
     }
 
     /*
@@ -1424,9 +1481,8 @@ class LibraryStore {
       this.themes = clearShipped(this.themes, themes.version)
       this.markDirty('themes')
     }
-    if (layouts.version < versionOf('layouts')) {
-      this.layouts = clearShipped(this.layouts, layouts.version)
-      this.markDirty('layouts')
+    if (merging && !layouts.missing && layouts.version < RETIRED_IN.layouts) {
+      legacyLayouts = clearShipped(legacyLayouts, layouts.version)
     }
 
     /*
@@ -1439,19 +1495,21 @@ class LibraryStore {
      * builtInThemes() or defaultLayouts() any more, so the adding-by-id
      * above cannot bring one back.
      */
-    const retire = { themes: themes.version < RETIRED_IN.themes, layouts: layouts.version < RETIRED_IN.layouts }
+    const retire = {
+      themes: themes.version < RETIRED_IN.themes,
+      layouts: merging && !layouts.missing && layouts.version < RETIRED_IN.layouts
+    }
     if (retire.themes || retire.layouts) {
       const done = retireBuiltIns({
         themes: this.themes,
-        layouts: this.layouts,
+        layouts: legacyLayouts,
         items: this.items,
         settings: this.ctx.settings(),
         retire
       })
       this.themes = done.themes
-      this.layouts = done.layouts
+      legacyLayouts = done.layouts
       if (retire.themes) this.markDirty('themes')
-      if (retire.layouts) this.markDirty('layouts')
       if (done.moved > 0) {
         this.items = done.items
         this.markDirty('items')
@@ -1464,6 +1522,40 @@ class LibraryStore {
           log.warn('library: could not move the defaults off the retired themes', err)
         }
       }
+    }
+
+    /*
+     * Every scripture and AI notes layout a theme now, with the same id, so
+     * the screens, looks and settings that named it name its theme. Once, on
+     * a themes file from before; a shipped one the church had deleted stays
+     * deleted, and how verses read moves to Settings › Bible & AI.
+     */
+    if (merging) {
+      const merged = mergeLayouts({ themes: this.themes, layouts: legacyLayouts, settings: this.ctx.settings() })
+      this.themes = merged.themes
+      this.markDirty('themes')
+      for (const id of layouts.removed) if (SCRIPTURE_THEME_IDS.has(id)) this.markRemoved('themes', id)
+      if (merged.converted.length > 0) log.info(`library: the layouts ${merged.converted.join(', ')} are themes now`)
+      if (merged.skipped.length > 0) log.warn(`library: the layouts ${merged.skipped.join(', ')} share a theme's id; the theme was kept`)
+      if (merged.verseFormat) {
+        const { numbers, translation } = merged.verseFormat
+        try {
+          await this.ctx.patchSettings({ bible: { general: { verseNumbers: numbers, showTranslation: translation } } })
+        } catch (err) {
+          log.warn('library: could not keep how verses read', err)
+        }
+      }
+    }
+    /*
+     * The scripture and AI notes themes that ship, as the slide themes are:
+     * added by id when missing, one the church deleted left deleted. After
+     * the layouts above, so a library's own restyled Full screen is the one
+     * kept under that id.
+     */
+    for (const theme of builtInScriptureThemes()) {
+      if (this.themes.some((existing) => existing.id === theme.id) || this.isRemoved('themes', theme.id)) continue
+      this.themes.push(theme)
+      this.markDirty('themes')
     }
 
     /*
@@ -1619,12 +1711,12 @@ class LibraryStore {
         return this.folders
       case 'themes':
         return this.themes
+      case 'themeCategories':
+        return this.themeCategories
       case 'templates':
         return this.templates
       case 'schedules':
         return this.schedules
-      case 'layouts':
-        return this.layouts
       case 'props':
         return this.props
       case 'messages':
@@ -1832,10 +1924,6 @@ class LibraryStore {
     return this.templates.find((template) => template.id === id)
   }
 
-  getLayout(id: Id): DisplayLayout | undefined {
-    return this.layouts.find((layout) => layout.id === id)
-  }
-
   getSchedule(id: Id): Schedule | undefined {
     return this.schedules.find((schedule) => schedule.id === id)
   }
@@ -1879,7 +1967,7 @@ class LibraryStore {
 
   /** True when an incoming document's id already resolves here (built-in or not). */
   knowsId(id: Id): boolean {
-    return Boolean(this.getTheme(id) ?? this.getTemplate(id) ?? this.getLayout(id))
+    return Boolean(this.getTheme(id) ?? this.getTemplate(id))
   }
 
   /* -------------------------------------------------------------- trash */
@@ -1945,7 +2033,6 @@ class LibraryStore {
         ...this.trash.flatMap((entry) => [...(entry.item ? [entry.item] : []), ...(entry.folder?.items.map(({ item }) => item) ?? [])])
       ],
       themes: this.themes,
-      layouts: this.layouts,
       props: this.props,
       messageThemes: this.messageThemes
     }
@@ -1966,9 +2053,9 @@ class LibraryStore {
       playlists: [...this.playlists],
       folders: [...this.folders],
       themes: [...this.themes],
+      themeCategories: [...this.themeCategories],
       templates: [...this.templates],
       schedules: [...this.schedules],
-      layouts: [...this.layouts],
       media,
       mediaFolders,
       props: [...this.props],
@@ -2024,7 +2111,7 @@ class LibraryStore {
     if (want.has('themes')) out.themes = [...this.themes]
     if (want.has('templates')) out.templates = [...this.templates]
     if (want.has('schedules')) out.schedules = [...this.schedules]
-    if (want.has('layouts')) out.layouts = [...this.layouts]
+    if (want.has('themeCategories')) out.themeCategories = [...this.themeCategories]
     if (want.has('props')) out.props = [...this.props]
     if (want.has('messages')) out.messages = [...this.messages]
     if (want.has('messageThemes')) out.messageThemes = [...this.messageThemes]
@@ -2048,7 +2135,7 @@ class LibraryStore {
     if (names !== false) {
       for (const item of this.items) if (!wanted || wanted.has(item.id)) itemNames[item.id] = item.name
     }
-    return { layouts: [...this.layouts], themes: [...this.themes], stageLayouts: [...this.stageLayouts], itemNames }
+    return { themes: [...this.themes], stageLayouts: [...this.stageLayouts], itemNames }
   }
 
   /* -------------------------------------------------------------- search */
@@ -2746,7 +2833,6 @@ const mod: ServiceModule = {
       savePlaylist: async (playlist) => savePlaylist(playlist),
       getTheme: (id) => library.getTheme(id),
       getTemplate: (id) => library.getTemplate(id),
-      getLayout: (id) => library.getLayout(id),
       getSchedule: (id) => library.getSchedule(id),
       saveSchedule: async (schedule) => saveSchedule(schedule),
       getProp: (id) => library.getProp(id),
@@ -3254,12 +3340,23 @@ const mod: ServiceModule = {
       library.markDirty('themes')
       if (touched.length) library.markItemsDirty(touched)
       ctx.services.server?.refreshDisplay?.()
-      // Nor may new items keep starting in a theme that is gone.
-      if (ctx.settings().ui.defaultThemeId === id) {
+      /*
+       * Nor may new items keep starting in a theme that is gone, nor the
+       * screens set verses or AI notes in one: they take the ones that ship.
+       */
+      const settings = ctx.settings()
+      const display: { scriptureLayoutId?: null; notesLayoutId?: null } = {}
+      if (settings.display.scriptureLayoutId === id) display.scriptureLayoutId = null
+      if (settings.display.notesLayoutId === id) display.notesLayoutId = null
+      const clearsDefault = settings.ui.defaultThemeId === id
+      if (clearsDefault || Object.keys(display).length > 0) {
         try {
-          await ctx.patchSettings({ ui: { defaultThemeId: null } })
+          await ctx.patchSettings({
+            ...(clearsDefault ? { ui: { defaultThemeId: null } } : {}),
+            ...(Object.keys(display).length > 0 ? { display } : {})
+          })
         } catch (err) {
-          log.warn('library: could not clear the default theme setting', err)
+          log.warn('library: could not clear the settings that named the theme', err)
         }
       }
     })
@@ -3322,44 +3419,39 @@ const mod: ServiceModule = {
       log.info(`library: schedule "${schedule.name}" moved to recovery`)
     })
 
-    /* ---------------------------------------------------------- layouts */
+    /* ------------------------------------------------- theme categories */
 
-    ctx.handle('library:saveLayout', async (layout) => {
-      const incoming = coerceLayout(layout)
-      if (!incoming) throw new Error('That display layout could not be saved.')
-      upsert(library.layouts, incoming)
-      library.unremove('layouts', incoming.id)
-      library.markDirty('layouts')
-      ctx.services.server?.refreshDisplay?.()
-      return incoming
+    ctx.handle('library:saveThemeCategory', async (raw) => {
+      const incoming = coerceThemeCategory(raw)
+      if (!incoming) throw new Error('A category needs a name.')
+      const existing = library.themeCategories.find((entry) => entry.id === incoming.id)
+      // Two of one name could not be told apart in a menu: the second is "Christmas 2".
+      const others = library.themeCategories.filter((entry) => entry.id !== incoming.id)
+      const taken = others.some((entry) => entry.name.toLowerCase() === incoming.name.toLowerCase())
+      const saved: ThemeCategory = {
+        ...incoming,
+        name: taken ? freeCategoryName(others, incoming.name) : incoming.name,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.themeCategories, saved)
+      library.markDirty('themeCategories')
+      return saved
     })
 
-    ctx.handle('library:deleteLayout', async (id) => {
-      const going = library.layouts.find((entry) => entry.id === id)
-      // The last of a kind stays: something has to paint the verses, or the notes.
-      if (going && library.layouts.filter((entry) => entry.target === going.target).length <= 1) {
-        throw new Error('The screens need a theme of this kind. Make another before deleting this one.')
+    ctx.handle('library:deleteThemeCategory', async (id) => {
+      if (isFixedCategory(id)) throw new Error('System and My themes stay. Rename them instead.')
+      if (!removeById(library.themeCategories, id)) return
+      library.markDirty('themeCategories')
+      // Never a theme with it: each goes back where it started, System for one that ships and My themes for the church's.
+      let moved = false
+      for (const theme of library.themes) {
+        if (theme.categoryId !== id) continue
+        delete theme.categoryId
+        theme.updatedAt = nowStamp()
+        moved = true
       }
-      const layout = removeById(library.layouts, id)
-      if (!layout) return
-      library.markDirty('layouts')
-      // A shipped one (known by its id) stays deleted.
-      if (defaultLayouts().some((shipped) => shipped.id === layout.id)) library.markRemoved('layouts', layout.id)
-
-      // Never leave the audience display pointing at a layout that is gone.
-      const display = ctx.settings().display
-      const replacement = library.layouts.find((entry) => entry.target === layout.target)?.id ?? null
-      const patch: { display: { scriptureLayoutId?: Id | null; notesLayoutId?: Id | null } } = { display: {} }
-      if (display.scriptureLayoutId === id) patch.display.scriptureLayoutId = replacement
-      if (display.notesLayoutId === id) patch.display.notesLayoutId = replacement
-      if (Object.keys(patch.display).length > 0) {
-        try {
-          await ctx.patchSettings(patch)
-        } catch (err) {
-          log.warn('library: could not repoint the display layout setting', err)
-        }
-      }
-      ctx.services.server?.refreshDisplay?.()
+      if (moved) library.markDirty('themes')
     })
 
     /* ----------------------------------------------------------- macros */
@@ -3709,19 +3801,6 @@ const mod: ServiceModule = {
           payload = { schedule }
           break
         }
-        case 'layout': {
-          const layout = ids
-            .map((id) => library.getLayout(id))
-            .find((entry): entry is DisplayLayout => Boolean(entry))
-          if (!layout) {
-            ctx.toast('warn', 'Select a display layout to export first.')
-            return { canceled: true, path: null }
-          }
-          collectLayoutAssets([layout], assetIds)
-          name = layout.name
-          payload = { layout }
-          break
-        }
         case 'backup': {
           const media = mediaStore()?.list() ?? []
           for (const asset of media) assetIds.add(asset.id)
@@ -3874,10 +3953,13 @@ const mod: ServiceModule = {
           break
         }
         case 'layout': {
+          // A scripture or AI notes layout exported before 1.0.14 comes in as the theme it is now.
           const layout = reidLayout(body.layout, importCtx)
           if (layout) {
-            upsert(library.layouts, layout)
-            library.markDirty('layouts')
+            const theme = layoutTheme(layout)
+            upsert(library.themes, theme)
+            created.themes.push(theme.id)
+            library.markDirty('themes')
           }
           break
         }
@@ -3897,11 +3979,19 @@ const mod: ServiceModule = {
             created.templates.push(template.id)
             library.markDirty('templates')
           }
-          for (const raw of body.backup.layouts) {
+          // Its categories alongside the ones here, and the layouts of one from before 1.0.14 as the themes they are now.
+          for (const category of body.backup.themeCategories ?? []) {
+            if (library.themeCategories.some((entry) => entry.id === category.id)) continue
+            library.themeCategories.push(category)
+            library.markDirty('themeCategories')
+          }
+          for (const raw of body.backup.layouts ?? []) {
             const layout = reidLayout(raw, importCtx)
             if (!layout) continue
-            upsert(library.layouts, layout)
-            library.markDirty('layouts')
+            const theme = layoutTheme(layout)
+            upsert(library.themes, theme)
+            created.themes.push(theme.id)
+            library.markDirty('themes')
           }
 
           addItems(body.backup.items, body.backup.schedules)
@@ -4238,7 +4328,7 @@ const mod: ServiceModule = {
       const assetMap = absorbed.map
       for (const item of backup.items) retargetSlides(item.slides, assetMap)
       for (const theme of backup.themes) retargetTheme(theme, assetMap)
-      for (const layout of backup.layouts) retargetBackground(layout.background, assetMap)
+      for (const layout of backup.layouts ?? []) retargetBackground(layout.background, assetMap)
       for (const prop of backup.props ?? []) retargetSlides([prop.slide], assetMap)
       for (const theme of backup.messageThemes ?? []) retargetSlides([theme.slide], assetMap)
 
@@ -4249,7 +4339,8 @@ const mod: ServiceModule = {
       library.themes = backup.themes.length > 0 ? backup.themes : builtInThemes()
       library.templates = backup.templates.length > 0 ? backup.templates : builtInTemplates()
       library.schedules = backup.schedules
-      library.layouts = backup.layouts.length > 0 ? backup.layouts : defaultLayouts()
+      // A backup from before categories says nothing about them: the ones here stay.
+      if (backup.themeCategories) library.themeCategories = withFixed(backup.themeCategories)
       /*
        * A backup from before the old built-ins were retired brings them back
        * flagged built-in, and the file it is written to is already past the
@@ -4261,20 +4352,30 @@ const mod: ServiceModule = {
        */
       const retired = retireBuiltIns({
         themes: library.themes,
-        layouts: library.layouts,
+        layouts: backup.layouts ?? [],
         items: library.items,
         settings: backup.settings ?? ctx.settings(),
         retire: { themes: true, layouts: true }
       })
       library.themes = retired.themes
-      library.layouts = retired.layouts
       library.items = retired.items
       for (const note of retired.notes) log.info(`library: restore: ${note}`)
-      for (const theme of builtInThemes()) {
-        if (!library.themes.some((existing) => existing.id === theme.id)) library.themes.push(theme)
+      /*
+       * The layouts of a backup from before 1.0.14, each the theme it is now
+       * (layouts-to-themes.ts), and how its verses read into its settings.
+       */
+      const merged = mergeLayouts({ themes: library.themes, layouts: retired.layouts, settings: backup.settings ?? ctx.settings() })
+      library.themes = merged.themes
+      if (merged.converted.length > 0) {
+        log.info(`library: restore: the layouts ${merged.converted.join(', ')} are themes now`)
+        // Filed where they ship, so their categories are here for them.
+        for (const shipped of builtInCategories()) {
+          if (shipped.id !== SCRIPTURE_CATEGORY_ID && shipped.id !== NOTES_CATEGORY_ID) continue
+          if (!library.themeCategories.some((entry) => entry.id === shipped.id)) library.themeCategories.push(shipped)
+        }
       }
-      for (const layout of defaultLayouts()) {
-        if (!library.layouts.some((existing) => existing.id === layout.id)) library.layouts.push(layout)
+      for (const theme of [...builtInThemes(), ...builtInScriptureThemes()]) {
+        if (!library.themes.some((existing) => existing.id === theme.id)) library.themes.push(theme)
       }
       // A backup from before props existed says nothing about them: the ones here stay.
       if (backup.props) {
@@ -4360,9 +4461,9 @@ const mod: ServiceModule = {
         'playlists',
         'folders',
         'themes',
+        'themeCategories',
         'templates',
         'schedules',
-        'layouts',
         'props',
         'messages',
         'messageThemes',
@@ -4381,18 +4482,25 @@ const mod: ServiceModule = {
       created.templates = library.templates.map((entry) => entry.id)
       created.schedules = library.schedules.map((entry) => entry.id)
 
-      // The backup's settings, with its defaults moved off what was retired; without any, this computer's defaults moved.
+      /*
+       * The backup's settings, with its defaults moved off what was retired
+       * and how its layouts read verses; without any, this computer's
+       * defaults moved.
+       */
+      const verses = merged.verseFormat
+        ? { bible: { general: { verseNumbers: merged.verseFormat.numbers, showTranslation: merged.verseFormat.translation } } }
+        : null
       const moved = retired.settings
       const own = backup.settings ? withoutMachine(backup.settings) : null
       const settings = own
-        ? moved
-          ? {
-              ...own,
-              ui: { ...own.ui, ...moved.ui },
-              display: { ...own.display, ...moved.display }
-            }
-          : own
-        : moved
+        ? {
+            ...own,
+            ...(moved ? { ui: { ...own.ui, ...moved.ui }, display: { ...own.display, ...moved.display } } : {}),
+            ...(verses && own.bible ? { bible: { ...own.bible, general: { ...own.bible.general, ...verses.bible.general } } } : {})
+          }
+        : moved || verses
+          ? { ...(moved ?? {}), ...(verses ?? {}) }
+          : null
       if (settings) {
         try {
           await ctx.patchSettings(settings)
@@ -4617,7 +4725,7 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     themes: library.themes,
     templates: library.templates,
     schedules: library.schedules,
-    layouts: library.layouts,
+    themeCategories: library.themeCategories,
     media,
     // Without this a restore unfiles every asset and there is nothing left to
     // recover the arrangement from.

@@ -21,7 +21,6 @@
  */
 import type {
   Background,
-  DisplayLayout,
   Folder,
   Id,
   MediaAsset,
@@ -58,8 +57,8 @@ export const fromProPresenter = (item: Pick<ServiceItem, 'tags'>): boolean =>
  */
 export interface AssetHolders {
   items: ServiceItem[]
+  /** Slide themes, and the ones verses and AI notes are set in. */
   themes: Theme[]
-  layouts: DisplayLayout[]
   props: Prop[]
   messageThemes: MessageTheme[]
 }
@@ -97,7 +96,6 @@ export const assetsInUse = (holders: AssetHolders): Set<Id> => {
       if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) out.add(layer.assetId)
     }
   }
-  for (const layout of holders.layouts) addBackground(layout.background, out)
   for (const prop of holders.props) addSlide(prop.slide, out)
   for (const theme of holders.messageThemes) addSlide(theme.slide, out)
   return out

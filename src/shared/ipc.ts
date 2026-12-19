@@ -26,7 +26,6 @@ import type {
   BibleTranslation,
   Detection,
   DisplayInfo,
-  DisplayLayout,
   Folder,
   Id,
   LibraryCollection,
@@ -47,6 +46,7 @@ import type {
   StageLayout,
   TextTemplate,
   Theme,
+  ThemeCategory,
   TimerMode,
   TranscriptSession,
   TranscriptionMode,
@@ -211,7 +211,8 @@ export interface LibrarySnapshot {
   themes: Theme[]
   templates: TextTemplate[]
   schedules: Schedule[]
-  layouts: DisplayLayout[]
+  /** The categories themes are filed in, in the order the menus list them. */
+  themeCategories: ThemeCategory[]
   media: MediaAsset[]
   /** Shelves in the media dock. */
   mediaFolders: Folder[]
@@ -252,7 +253,7 @@ export interface LibraryParts extends Partial<LibrarySnapshot> {
 
 /** What an audience window paints with, and nothing else: not the songs' slides. */
 export interface LibraryLooks {
-  layouts: DisplayLayout[]
+  /** Slide themes, and the ones verses and AI notes are set in: the same kind of theme. */
   themes: Theme[]
   stageLayouts: StageLayout[]
   /** id → name, for a stage screen's item name. */
@@ -463,7 +464,7 @@ export interface ApiSchema {
   /** The named collections; for items, only `itemIds` and the order when they are given. */
   'library:parts': (collections: LibraryCollection[], itemIds?: Id[] | null) => Promise<LibraryParts>
   /**
-   * Layouts, themes, stage layouts and item names: what an output window needs.
+   * Themes, stage layouts and item names: what an output window needs.
    * `names` false sends no item names (an audience window shows none); a list
    * sends only those items' names. Left out, every item's name comes.
    */
@@ -490,8 +491,10 @@ export interface ApiSchema {
   'library:deleteTemplate': (id: Id) => Promise<void>
   'library:saveSchedule': (schedule: Schedule) => Promise<Schedule>
   'library:deleteSchedule': (id: Id) => Promise<void>
-  'library:saveLayout': (layout: DisplayLayout) => Promise<DisplayLayout>
-  'library:deleteLayout': (id: Id) => Promise<void>
+  /** Makes or renames a category themes are filed in (Settings › Themes). */
+  'library:saveThemeCategory': (category: ThemeCategory) => Promise<ThemeCategory>
+  /** Deletes a category; its themes go back to where they started (System, or My themes). System and My themes stay. */
+  'library:deleteThemeCategory': (id: Id) => Promise<void>
   /* Stage layouts: what a stage screen shows. */
   'library:saveStageLayout': (layout: StageLayout) => Promise<StageLayout>
   /** Deletes a layout of the church's own; a shipped one is refused. Stage screens on it take the first. */
@@ -1073,8 +1076,8 @@ export const API_KEYS: ApiKey[] = [
   'library:snapshot', 'library:parts', 'library:looks', 'library:saveItem', 'library:saveItems', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
   'library:duplicateItem', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
   'library:deleteFolder', 'library:savePlaylistFolder', 'library:deletePlaylistFolder', 'library:arrangePlaylists', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
-  'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',
-  'library:deleteLayout', 'library:search',
+  'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveThemeCategory',
+  'library:deleteThemeCategory', 'library:search',
   'library:saveStageLayout', 'library:deleteStageLayout', 'library:duplicateStageLayout',
   'macros:save', 'macros:delete', 'macros:saveCollections',
   'props:list', 'props:save', 'props:delete',

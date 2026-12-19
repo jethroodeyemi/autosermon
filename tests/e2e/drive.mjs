@@ -261,10 +261,10 @@ await step('Slide editor', async () => {
   await page.waitForTimeout(400)
 })
 
-await step('Layout editor', async () => {
-  await page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
+await step('Scripture theme', async () => {
+  await page.evaluate(() => window.__STORE__.getState().openThemeEditor('layout-scripture'))
   await page.waitForTimeout(900)
-  await shot('14-layout')
+  await shot('14-scripture-theme')
   await page.evaluate(() => window.__STORE__.getState().closeOverlays())
   await page.waitForTimeout(400)
 })

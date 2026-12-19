@@ -1,5 +1,5 @@
 /**
- * One region of a DisplayLayout, drawn on the layout editor's 16:9 stage.
+ * One region of a stage layout, drawn on the stage layout editor's 16:9 stage.
  *
  * The box is dragged to move and has eight handles to resize. Every geometry
  * value it emits is a percentage of the canvas (LayoutRegion.rect is 0..100),

@@ -188,10 +188,11 @@ await page
   })
   .catch(() => {})
 await shot('settings-outputs')
-await store(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
+// The theme editor on the scripture theme that ships: verses are set in themes, edited like any other.
+await store(() => window.__STORE__.getState().openThemeEditor('layout-scripture'))
 await page.waitForTimeout(1400)
 await shot('theme-editor')
-await store(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
+await store(() => window.__STORE__.getState().closeOverlays())
 await page.waitForTimeout(400)
 
 await store(() => window.__STORE__.getState().setSettingsPage('ai'))

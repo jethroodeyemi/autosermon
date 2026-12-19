@@ -21,7 +21,8 @@ import { expect, test, type Locator } from '@playwright/test'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { PRESET_BACKGROUNDS, defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { Background, Layer, MessageTheme, ProgramState, Prop, Slide, Theme } from '../../src/shared/types'
+import type { Background, Layer, MessageTheme, ProgramState, Prop, Slide, Theme, ThemeCategory } from '../../src/shared/types'
+import { themesByCategory } from '../../src/shared/theme-categories'
 
 let h: Harness
 
@@ -205,7 +206,11 @@ const MODES: Mode[] = [
     heading: 'Themes',
     plural: 'themes',
     add: 'New theme',
-    ids: async () => (await storeState<Theme[]>(h.page, 'themes')).map((t) => t.id),
+    // Filed under their categories, as every theme menu lists them, in the app's order within each.
+    ids: async () =>
+      themesByCategory(await storeState<Theme[]>(h.page, 'themes'), await storeState<ThemeCategory[]>(h.page, 'themeCategories')).flatMap(
+        (g) => g.themes.map((t) => t.id)
+      ),
     open: openTheme,
     close: closeOverlays,
     nameField: (editor) => editor.getByLabel('Theme name', { exact: true }),

@@ -1110,7 +1110,13 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        * A session follows what it names and nothing else (18 Oct). A settings
        * file from before this has no value, and reads as off too.
        */
-      followOutsideSession: false
+      followOutsideSession: false,
+      /*
+       * As the shipped Full screen scripture layout had them, which most
+       * screens showed verses in until verses were set in themes (1.0.14).
+       */
+      verseNumbers: 'superscript',
+      showTranslation: true
     }
   },
   display: {

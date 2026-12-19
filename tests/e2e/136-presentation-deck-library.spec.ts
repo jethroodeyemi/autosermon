@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DECK_SIZES, makeId, textSlide } from '../../src/shared/defaults'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, pickTheme, storeState, type Harness } from './helpers'
 import type { Folder, LibrarySnapshot } from '../../src/shared/ipc'
 import type { Playlist, ServiceItem, Settings, Slide } from '../../src/shared/types'
 
@@ -154,8 +154,8 @@ test.describe('toolbar Theme ▾', () => {
     const it = await saveItem(item('136 Toolbar Theme Target', [textSlide('Before the theme')]))
     await open(it)
 
-    await h.page.getByRole('button', { name: /^Theme ▾/ }).click()
-    await h.page.getByRole('menuitemcheckbox', { name: new RegExp(`^${theme.name}`) }).click()
+    // The themes are filed in categories: one of the church's own is in My themes.
+    await pickTheme(h.page, h.page.getByRole('button', { name: /^Theme ▾/ }), 'My themes', theme.name)
     await expect(toast(`Applied "${theme.name}".`).or(toast(`Applied “${theme.name}”.`))).toBeVisible()
     await expect.poll(async () => (await currentItem(it.id)).themeId).toBe(theme.id)
     const slide = (await currentItem(it.id)).slides[0]
@@ -213,7 +213,7 @@ test.describe('service item options', () => {
     await openItemMenu()
     await h.page.getByRole('menuitem', { name: 'Theme' }).hover()
     await h.page.waitForTimeout(250)
-    await h.page.getByRole('menu').last().locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: theme.name }).first().click()
+    await pickTheme(h.page, null, 'My themes', theme.name)
     await expect.poll(async () => (await currentItem(it.id)).themeId).toBe(theme.id)
   })
 

@@ -12,6 +12,11 @@
  * The themes that were named after a screen — the Stage, Back screen,
  * Livestream and Audience slide, scripture and notes themes — no longer ship.
  * An older library that has them loses them, except one the church restyled.
+ *
+ * Until 1.0.14 the scripture and AI notes themes were layouts of their own,
+ * kept in layouts.json. They are themes now, each with its layout's id: an
+ * older library's layouts are settled as they always were, then made themes,
+ * once, and their file is read but never written, left for a build from before.
  */
 import { expect, test } from '@playwright/test'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -30,11 +35,10 @@ const BLACK: Background = { type: 'solid', value: '#000000' }
 const GREEN: Background = { type: 'solid', value: '#00b140' }
 const NONE: Background = { type: 'none', value: '' }
 
-/** Each theme's and layout's fill, as "type|value". */
+/** Each theme's fill, as "type|value": the scripture and AI notes ones by their layouts' ids. */
 const fills = async (h: Harness): Promise<Record<string, string>> => {
   const snap = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
   const out: Record<string, string> = {}
-  for (const l of snap.layouts) out[l.id] = `${l.background.type}|${l.background.value ?? ''}`
   for (const t of snap.themes) out[t.id] = `${t.background.type}|${t.background.value ?? ''}`
   return out
 }
@@ -188,16 +192,24 @@ test('an older library has them cleared once, and a theme the church changed is 
     }
     for (const l of defaultLayouts()) expect(got[l.id], l.id).toBe('none|')
 
-    // The church now picks the old black again on purpose; the next start keeps it.
+    // The layouts are themes now, in the categories they ship in.
     const snap = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
-    const notes = snap.layouts.find((l) => l.id === 'layout-notes')!
-    await invoke(h.page, 'library:saveLayout', { ...notes, background: BLACK })
+    expect(snap.themes.find((t) => t.id === 'layout-scripture')?.categoryId).toBe('category-scripture')
+    expect(snap.themes.find((t) => t.id === 'layout-audience-scripture')?.categoryId).toBe('category-scripture')
+    // The church now picks the old black again on purpose; the next start keeps it.
+    const notes = snap.themes.find((t) => t.id === 'layout-notes')!
+    expect(notes.categoryId).toBe('category-notes')
+    await invoke(h.page, 'library:saveTheme', { ...notes, background: BLACK })
   } finally {
     // The app alone: the harness's own close would delete the profile being restarted.
     await h.app.close()
   }
-  const written = JSON.parse(readFileSync(join(library, 'layouts.json'), 'utf8')) as { version: number }
-  expect(written.version).toBe(4)
+  // Themes moved on to the version that took the layouts in; the layouts' file is as it was, for a build from before.
+  const themesFile = JSON.parse(readFileSync(join(library, 'themes.json'), 'utf8')) as { version: number }
+  expect(themesFile.version).toBe(5)
+  const layoutsFile = JSON.parse(readFileSync(join(library, 'layouts.json'), 'utf8')) as { version: number; records: DisplayLayout[] }
+  expect(layoutsFile.version).toBe(1)
+  expect(layoutsFile.records.find((l) => l.id === 'layout-notes')?.background).toEqual(BLACK)
 
   h = await launch({ userData })
   try {

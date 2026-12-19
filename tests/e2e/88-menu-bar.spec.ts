@@ -103,10 +103,13 @@ test('"?" opens the shortcuts, as the account menu says, but not while typing', 
   await closeOverlays()
 })
 
-test('Scripture Theme opens the theme editor', async () => {
-  await clickMenu('Output', 'Scripture Theme…')
-  await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
-  await closeOverlays()
+test('the Output menu has no Scripture Theme item: a scripture theme is a theme, edited from the Themes menu', async () => {
+  const labels = await h.app.evaluate(({ Menu }) => {
+    const output = Menu.getApplicationMenu()?.items.find((m) => m.label.replace(/&/g, '') === 'Output')
+    return (output?.submenu?.items ?? []).map((m) => m.label.replace(/&/g, ''))
+  })
+  expect(labels, 'the Output menu').toContain('Looks')
+  expect(labels.filter((l) => /scripture/i.test(l)), 'an entry for the old scripture theme editor').toEqual([])
 })
 
 test('Audience On, Audience Off, Blackout and Clear Output drive the program', async () => {

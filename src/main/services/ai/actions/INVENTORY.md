@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (277)
+## Actions (275)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -48,7 +48,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `delete_slides` | destructive | main | Remove slides from an item. | `library:saveItem` |
 | `move_slide` | change | main | Move a slide to another position in its item. | `library:saveItem` |
 | `duplicate_slide` | change | main | Copy a slide, placing the copy right after it. | `library:saveItem` |
-| `add_layer` | change | main | Add a layer (text, image, video, shape, timer, icon, HTML) to a slide, a prop, a message theme or a slide theme. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
+| `add_layer` | change | main | Add a layer (text, image, video, shape, timer, icon, HTML) to a slide, a theme, a prop or a message theme. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
 | `update_layer` | change | main | Change a layer: its words, style, place and size, picture, fit, scrolling, fill, timer format… | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
 | `remove_layer` | change | main | Remove a layer. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
 | `arrange_layer` | change | main | Bring a layer to the front, send it to the back, or move it one step. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
@@ -56,27 +56,26 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `add_slide_action` | change | main | Add one action to a slide’s list (see set_slide_actions for the kinds). | `library:saveItem` |
 | `remove_slide_action` | change | main | Remove one action from a slide. | `library:saveItem` |
 
-### themes — Slide themes
+### themes — Themes and the categories they are filed in
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `create_theme` | change | main | Make a slide theme: background, text style, where the words sit, named text boxes (a title…), and layers stamped on every slide. | `library:saveTheme` |
-| `update_theme` | change | main | Change a slide theme’s name, background, text style, text position, named text boxes or visibility in menus. | `library:saveTheme` |
-| `duplicate_theme` | change | main | Copy a slide theme to make one of your own from it. | `library:saveTheme` |
-| `delete_theme` | destructive | main | Delete a slide theme, a built-in one too (it stays deleted). Items wearing it keep their slides. | `library:deleteTheme` |
+| `create_theme` | change | main | Make a theme: background, text style, where the words sit, named text boxes (a title, a reference…), and layers stamped on every slide. | `library:saveTheme` |
+| `update_theme` | change | main | Change a theme’s name, category, background, text style, text position, named text boxes or visibility in menus. | `library:saveTheme` |
+| `duplicate_theme` | change | main | Copy a theme to make one of your own from it, in the same category unless told. | `library:saveTheme` |
+| `delete_theme` | destructive | main | Delete a theme, a built-in one too (it stays deleted). Items wearing it keep their slides; screens that set verses or AI notes in it take the default. | `library:deleteTheme` |
 | `apply_theme` | change | main | Put a theme on an item: every slide takes its background, text style, text position and layers. | `library:saveItem`, store.applyTheme |
 | `set_default_theme` | change | main | Choose the theme new items start in (null: none). | `settings:patch` |
+| `create_theme_category` | change | main | Make a category to file themes in: every theme menu lists the categories, then the themes in each. | `library:saveThemeCategory` |
+| `rename_theme_category` | change | main | Rename a theme category, System and My themes too. | `library:saveThemeCategory` |
+| `delete_theme_category` | destructive | main | Delete a theme category. Its themes are kept and go back to System (the ones that ship) or My themes. | `library:deleteThemeCategory` |
 
-### layouts — Scripture and AI notes looks
+### layouts — The themes verses and AI notes are set in on each screen, and the boxes that take them
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `create_layout` | change | main | Make a scripture or AI notes look: where the verse, reference, note, timer and message sit, and how they read. | `library:saveLayout` |
-| `update_layout` | change | main | Change a scripture or AI notes look: its name, background, verse numbers, translation name, fades. | `library:saveLayout` |
-| `update_layout_region` | change | main | Move, resize, restyle, show or hide one part of a look: the verse text, the reference, the note, the timer or the message. | `library:saveLayout` |
-| `duplicate_layout` | change | main | Copy a scripture or AI notes look. | `library:saveLayout` |
-| `delete_layout` | destructive | main | Delete a scripture or AI notes look, a built-in one too (the last of each kind stays); screens on it move to another. | `library:deleteLayout` |
-| `set_default_layout` | change | main | Choose the scripture or AI notes look every screen uses unless it names its own. | `settings:patch` |
+| `set_scripture_theme` | change | main | Choose the theme verses are set in on a screen (or a saved look’s screen, or the default), and which of its text boxes take the verse and the reference. | `settings:patch`, `program:updateOutput`, `program:saveLook` |
+| `set_notes_theme` | change | main | Choose the theme AI notes are set in on a screen (or a saved look’s screen, or the default), and which of its text boxes take the note and its label. | `settings:patch`, `program:updateOutput`, `program:saveLook` |
 
 ### stage — Stage layouts, stage message
 
@@ -154,10 +153,10 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `identify_screens` | live | main | Show each monitor its number, colour and screen name for a few seconds, to tell which connection is which (Identify in Settings → Outputs). | `program:identifyScreens` |
 | `setup_screens` | live | main | Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience. | `program:setupScreens` |
 | `add_output` | change | main | Add a screen: on a monitor, or a placeholder window. | `program:addOutput` |
-| `update_output` | change | main | Change a screen: name, on/off, role, slide theme, scripture/notes look, stage layout, colour, timer, layers, monitor. | `program:updateOutput` |
+| `update_output` | change | main | Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, colour, timer, layers, monitor. | `program:updateOutput` |
 | `use_look` | live | main | Switch every audience screen to a saved look: its layers and themes. | `program:applyLook` |
 | `new_look` | change | main | Save the audience screens as they are now as a new look. | `program:newLook` |
-| `update_look` | change | main | Rename a saved look, or change one screen in it: layers, slide theme, scripture or AI notes look. The live look changes the screens at once. | `program:saveLook` |
+| `update_look` | change | main | Rename a saved look, or change one screen in it: layers, theme, the themes verses and AI notes are set in. The live look changes the screens at once. | `program:saveLook` |
 | `remove_look` | destructive | main | Remove a saved look (the screens need one; the live one gives way to the first left). | `program:removeLook` |
 | `remove_output` | destructive | main | Remove a placeholder screen (a connected monitor can only be switched off). | `program:removeOutput` |
 | `set_output_display` | live | main | Choose the monitor the main output uses (null: pick automatically). | `program:setDisplay`, store.setDisplay |
@@ -314,7 +313,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | --- | --- | --- | --- | --- |
 | `backup` | change | main | Back up the whole library, media and settings to one file. | `doc:backup` |
 | `restore_backup` | destructive | main | Restore a backup (attached, or picked by the operator); the library is replaced by the backup’s. | `doc:restore` |
-| `export` | change | main | Save an item, a service (playlist with its items), a theme, templates, a schedule or a look as an AutoSermon file to share. | `doc:export` |
+| `export` | change | main | Save an item, a service (playlist with its items), a theme, templates or a schedule as an AutoSermon file to share. | `doc:export` |
 | `export_slide_images` | change | main | Save every slide of an item as a picture. | `doc:exportSlideImages` |
 | `import_files` | change | main | Import documents into the library: AutoSermon files, PowerPoint, ProPresenter, Word, PDF, text, lyrics (attached, or picked by the operator). | `doc:import`, `library:saveItem`, `library:deleteItem`, `library:purgeDeleted` |
 | `import_service_documents` | change | main | Build a whole service from the documents a church sends before it: the run sheet and the song sheets together (a schedule and a playlist). | `service:import` |
@@ -380,10 +379,9 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_reflow_editor` | read | renderer | Open the reflow editor on an item: every slide’s words in one list, to retype, split and join (at a slide). | store.openReflowEditor |
 | `open_prop_editor` | read | renderer | Open the editor on a prop. | store.openOverlayEditor |
 | `open_message_theme_editor` | read | renderer | Open the editor on a message theme. | store.openOverlayEditor |
-| `open_theme_editor` | read | renderer | Open the editor on a slide theme. | store.openThemeEditor |
+| `open_theme_editor` | read | renderer | Open the editor on a theme, one that verses or AI notes are set in too. | store.openThemeEditor |
 | `open_template_editor` | read | renderer | Open a text import template in its editor (Settings › Text import templates). | store.openTemplateEditor |
 | `open_stage_layout_editor` | read | renderer | Open the stage layout editor (on a layout, for a stage screen). | store.openStageEditor |
-| `open_layout_editor` | read | renderer | Open the scripture and AI notes look editor (on one look, or for a screen). | store.setOverlay |
 | `open_playlist` | read | renderer | Open a playlist in the Library tab. | store.showPlaylist, store.setActivePlaylist |
 | `open_folder` | read | renderer | Show a folder’s items in the Library tab. | store.setLibraryView |
 | `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
@@ -402,7 +400,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (63)
+## Read scopes (61)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -422,14 +420,12 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `message_themes` | main | Message themes with their layers. |
 | `message_theme` | main | One message theme (id). |
 | `macros` | main | Macros with their actions, and the collections they are in, in order. |
-| `themes` | main | Slide themes. |
-| `theme` | main | One slide theme (id). |
-| `layouts` | main | Scripture and AI notes looks with their regions. |
-| `layout` | main | One look (id). |
+| `themes` | main | Themes by category, with their text boxes; Scripture and AI notes hold the ones made for verses and AI notes. |
+| `theme` | main | One theme (id). |
 | `stage_layouts` | main | Stage layouts with their objects. |
 | `stage_layout` | main | One stage layout (id). |
-| `outputs` | main | The screens: role, look, theme, stage layout, colour, layers, monitor. |
-| `looks` | main | Saved looks: each audience screen’s layers and themes, and which one is live. |
+| `outputs` | main | The screens: role, theme, the themes verses and AI notes are set in with the boxes that take them, stage layout, colour, layers, monitor. |
+| `looks` | main | Saved looks: each audience screen’s layers, theme and the themes verses and AI notes are set in, and which one is live. |
 | `displays` | main | Monitors connected. |
 | `program` | main | What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message. |
 | `inputs` | main | Video inputs (cameras and capture cards the screens show live) and audio inputs, from Settings → Inputs; read scope "devices" lists what is plugged in. |
@@ -470,7 +466,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (261)
+## IPC keys (264)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -513,7 +509,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `window:isMaximized` | — | Window chrome state, for the title bar’s button. |
 | `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
 | `settings:get` | read `settings`, `inputs` |  |
-| `settings:patch` | `set_default_theme`, `set_default_layout`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `set_setting`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
+| `settings:patch` | `set_default_theme`, `set_scripture_theme`, `set_notes_theme`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `set_setting`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
 | `settings:reset` | `reset_settings` |  |
 | `settings:setSecret` | — | Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant. |
 | `settings:clearSecret` | `remove_ai_key` |  |
@@ -521,8 +517,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `settings:import` | `import_settings` |  |
 | `service:import` | `import_service_documents` |  |
 | `library:snapshot` | — | The whole library in one answer (tens of megabytes for a large church); the read scopes page it instead. |
-| `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `layouts`, read `stage_layouts`, read `schedules`, read `media_shelves`, read `macros` |  |
-| `library:looks` | — | What an output window paints with; read scopes themes, layouts and stage_layouts cover it. |
+| `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `stage_layouts`, read `schedules`, read `media_shelves`, read `macros` |  |
+| `library:looks` | — | What an output window paints with; read scopes themes and stage_layouts cover it. |
 | `library:saveItem` | `create_item`, `update_item`, `recap_slides`, `add_slides`, `add_media_slides`, `update_slide`, `delete_slides`, `move_slide`, `duplicate_slide`, `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `set_slide_actions`, `add_slide_action`, `remove_slide_action`, `apply_theme`, `import_files`, `import_text` |  |
 | `library:saveItems` | — | One change to a selection of items saved in one call; update_item and apply_theme make the same change to each. |
 | `library:deleteItem` | `delete_item`, `import_files` |  |
@@ -542,8 +538,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library:deleteTemplate` | `delete_template` |  |
 | `library:saveSchedule` | `create_schedule`, `update_schedule`, `add_session`, `update_session`, `remove_session`, `move_session`, `duplicate_schedule`, `schedule_from_playlist`, `schedule_from_peer`, `schedule_from_image` |  |
 | `library:deleteSchedule` | `delete_schedule` |  |
-| `library:saveLayout` | `create_layout`, `update_layout`, `update_layout_region`, `duplicate_layout` |  |
-| `library:deleteLayout` | `delete_layout` |  |
+| `library:saveThemeCategory` | `create_theme_category`, `rename_theme_category` |  |
+| `library:deleteThemeCategory` | `delete_theme_category` |  |
 | `library:search` | `search_library`, read `search` |  |
 | `library:saveStageLayout` | `create_stage_layout`, `update_stage_layout`, `add_stage_object`, `update_stage_object`, `remove_stage_object` |  |
 | `library:deleteStageLayout` | `delete_stage_layout` |  |
@@ -657,10 +653,10 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:removeOutput` | `remove_output` |  |
 | `program:looks` | read `looks` |  |
 | `program:applyLook` | `use_look` |  |
-| `program:saveLook` | `update_look` |  |
+| `program:saveLook` | `update_look`, `set_scripture_theme`, `set_notes_theme` |  |
 | `program:newLook` | `new_look` |  |
 | `program:removeLook` | `remove_look` |  |
-| `program:updateOutput` | `update_output` |  |
+| `program:updateOutput` | `update_output`, `set_scripture_theme`, `set_notes_theme` |  |
 | `program:setupScreens` | `setup_screens` |  |
 | `program:identifyScreens` | `identify_screens` |  |
 | `program:displays` | read `displays` |  |
@@ -739,7 +735,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (120)
+## Store actions (122)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -812,7 +808,8 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `applyTheme` | `apply_theme` | |
 | `saveTemplate` | `create_template`, `update_template` | |
 | `deleteTemplate` | `delete_template` | |
-| `saveLayout` | `create_layout`, `update_layout`, `update_layout_region`, `duplicate_layout` | |
+| `saveThemeCategory` | `create_theme_category`, `rename_theme_category` | |
+| `deleteThemeCategory` | `delete_theme_category` | |
 | `saveSchedule` | `create_schedule`, `update_schedule`, `load_schedule` | |
 | `goLive` | `show_scripture`, `show_detection`, `show_ai_note` | |
 | `goLiveSlide` | `show_slide` | |
@@ -851,7 +848,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `refreshTimer` | — | The window following the Timer; it does so on every change. |
 | `editTimer` | `set_timer` | |
 | `resetTimer` | `reset_timer`, `set_timer` | |
-| `setOverlay` | `open_window`, `open_layout_editor` | |
+| `setOverlay` | `open_window` | |
 | `closeOverlays` | `close_windows` | |
 | `openEditor` | `open_editor` | |
 | `openThemeEditor` | `open_theme_editor` | |

@@ -53,6 +53,7 @@ import { isMac, keyLabel } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
 import { deckEntry, firstItemOf, itemLookup, liveEntryIn } from '@/lib/runningOrder'
 import { updateItemsWith } from './itemEdits'
+import { themeMenuItems } from '@/components/ThemePicker'
 
 const PANELS: PanelSpec[] = [
   // The left column, as wide as the Bible screen's: see RightRail.
@@ -87,7 +88,7 @@ const QUICK_OUTPUTS = 'Quick outputs'
  * reading the whole media list again after a text file was work for nothing.
  * Imports leave the trash alone.
  */
-const IMPORTED: LibraryCollection[] = ['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts']
+const IMPORTED: LibraryCollection[] = ['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates']
 
 /** Song files the importers read as songs; see importers.ts. */
 const SONG_FILES = { name: 'Song files', extensions: ['txt', 'md', 'xml', 'pro', 'pro6', 'pro5', 'pdf', 'docx'] }
@@ -242,6 +243,7 @@ export const ServiceScreen: React.FC = () => {
   const items = useStore((st) => st.items)
   const playlists = useStore((st) => st.playlists)
   const themes = useStore((st) => st.themes)
+  const themeCategories = useStore((st) => st.themeCategories)
   const activeItemId = useStore((st) => st.activeItemId)
   const activePlaylistId = useStore((st) => st.activePlaylistId)
   const activeEntry = useStore((st) => st.activeEntry)
@@ -698,31 +700,34 @@ export const ServiceScreen: React.FC = () => {
   /* ----------------------------------------------------------- menus */
 
   /**
-   * A Theme submenu: the themes ticked "Show in menus" in Settings → Themes,
-   * and the one ticked here even if it is not, so the tick still says what it
-   * is. The theme new items start with is tagged. Built-ins used to read
-   * "(default)", every one of them, which said nothing about which was.
+   * A Theme submenu: the categories, each with its themes ticked "Show in
+   * menus" in Settings → Themes (ThemePicker.tsx), and the one ticked here
+   * even if it is not, so the tick still says what it is. The theme new items
+   * start with is tagged. Built-ins used to read "(default)", every one of
+   * them, which said nothing about which was.
    */
   const themeRows = useCallback(
-    (ticked: string | null, pick: (t: Theme) => void): MenuItemSpec[] => {
-      const shown = themes.filter((t) => t.active || t.id === ticked)
-      const rows: MenuItemSpec[] = shown.length
-        ? shown.map((t: Theme) => ({
-            label:
-              t.id === defaultThemeId ? (
-                <>
-                  {t.name} <Badge title="New items start with this theme">Default</Badge>
-                </>
-              ) : (
-                t.name
-              ),
-            checked: ticked === t.id,
-            onSelect: () => pick(t)
-          }))
-        : [{ label: 'No themes yet', disabled: true }]
-      return [...rows, { sep: true }, { label: 'Manage themes…', onSelect: () => setSettingsPage('themes') }]
-    },
-    [defaultThemeId, setSettingsPage, themes]
+    (ticked: string | null, pick: (t: Theme) => void): MenuItemSpec[] => [
+      ...themeMenuItems({
+        themes,
+        categories: themeCategories,
+        current: ticked,
+        onPick: pick,
+        decorate: (t) =>
+          t.id === defaultThemeId
+            ? {
+                label: (
+                  <>
+                    {t.name} <Badge title="New items start with this theme">Default</Badge>
+                  </>
+                )
+              }
+            : {}
+      }),
+      { sep: true },
+      { label: 'Manage themes…', onSelect: () => setSettingsPage('themes') }
+    ],
+    [defaultThemeId, setSettingsPage, themeCategories, themes]
   )
 
   /** The whole item: every slide, and the theme recorded on it. */

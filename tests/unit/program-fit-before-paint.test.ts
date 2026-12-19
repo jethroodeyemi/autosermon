@@ -1,14 +1,18 @@
 /**
- * A verse comes up at its own size in the first frame that shows it
+ * Words come up at their own size in the first frame that shows them
  * (zero-latency campaign, 17 Dec 2026).
  *
  * The audience screen's verse, reference, note and message boxes (ProgramView's
- * FitText) were fitted on the animation frame after the words changed. Verse
- * to verse the boxes stay, so the new verse was painted at the size the last
- * one fitted, cut off by its box or too small, until that frame: one or two
- * frames late at its own size, every time a reading moved on. A slide's words
- * were already fitted before the paint (SlideView's useAutofit); these now are
- * too. A box resized, or a face that arrives, is still fitted on the next frame.
+ * FitText) were fitted on the animation frame after the words changed: one or
+ * two frames late at their own size, every time a reading moved on. A slide's
+ * words were already fitted before the paint (SlideView's useAutofit); these
+ * now are too. A box resized, or a face that arrives, is still fitted on the
+ * next frame.
+ *
+ * Since 1.0.14 verses and AI notes are set in themes and drawn by SlideView,
+ * fitted before the paint as a slide's words are (slide-fit-reveal); FitText
+ * is left with the plain message (the HTTP API's and the assistant's), which
+ * is what is pinned here.
  *
  * Drawn by react-dom into a small stand-in for the DOM (as slide-fit-reveal
  * does); animation frames are held until the test runs them, so anything done
@@ -16,13 +20,12 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
-import type { ProgramState, Verse } from '@shared/types'
-import { defaultLayouts } from '@shared/defaults'
+import type { ProgramState } from '@shared/types'
 
 /* --------------------------------------------- the fit, counted */
 
 const fits = vi.hoisted(() => ({ count: 0 }))
-/** What the fit settles on: three quarters of the size asked for, half for a long verse. */
+/** What the fit settles on: three quarters of the size asked for, half for a long message. */
 const fitted = (words: number): number => (words > 30 ? 0.5 : 0.75)
 vi.mock('@/lib/fit', async (original) => {
   const real = await original<typeof import('@/lib/fit')>()
@@ -249,19 +252,13 @@ let act: (fn: () => void | Promise<void>) => Promise<void>
 let root: { render: (el: React.ReactNode) => void; unmount: () => void }
 let ProgramView: typeof import('@/components/slide/ProgramView').ProgramView
 
-const verse = (n: number, words: number): Verse => ({
-  ref: `Book 1:${n}`,
-  bookIndex: 0,
-  book: 'Book',
-  chapter: 1,
-  verse: n,
-  text: Array.from({ length: words }, (_, i) => `word${i}`).join(' '),
-  translation: 'KJV'
-})
+/** A message of so many words, the `n`th. */
+const message = (n: number, words: number): string =>
+  [`m${n}`, ...Array.from({ length: words - 1 }, (_, i) => `word${i}`)].join(' ')
 
-const showing = (v: Verse): ProgramState =>
+const showing = (text: string): ProgramState =>
   ({
-    content: { type: 'scripture', verses: [v], ref: v.ref, translation: v.translation },
+    content: { type: 'message', text },
     media: null,
     props: [],
     messages: [],
@@ -281,9 +278,8 @@ const showing = (v: Verse): ProgramState =>
     next: null
   }) as unknown as ProgramState
 
-const layouts = defaultLayouts()
 const screen = (state: ProgramState): React.ReactElement =>
-  React.createElement(ProgramView, { state, width: BOX.w, layouts, output: null })
+  React.createElement(ProgramView, { state, width: BOX.w, output: null })
 
 /** Every fitted box: FitText's outer element (data-fit) and the words inside it. */
 const fitBoxes = (): FakeElement[] => {
@@ -342,12 +338,12 @@ beforeEach(async () => {
   frames = []
 })
 
-describe('the audience screen fitting a verse', () => {
-  it('fits the first verse before the first frame is painted', async () => {
-    const made = await fitsIn(() => root.render(screen(showing(verse(1, 12)))))
-    // The verse's box and the reference's, with no frame run yet.
-    expect(fitBoxes()).toHaveLength(2)
-    expect(made).toBe(2)
+describe('the audience screen fitting a message', () => {
+  it('fits the first message before the first frame is painted', async () => {
+    const made = await fitsIn(() => root.render(screen(showing(message(1, 12)))))
+    // The message's box, with no frame run yet.
+    expect(fitBoxes()).toHaveLength(1)
+    expect(made).toBe(1)
     for (const size of sizes()) expect(parseFloat(size)).toBeGreaterThan(0)
     const first = sizes()
     // Nothing left for a frame to change.
@@ -355,27 +351,24 @@ describe('the audience screen fitting a verse', () => {
     expect(sizes()).toEqual(first)
   })
 
-  it('fits the next verse before the frame that shows it, not at the size the last one fitted', async () => {
-    await act(() => root.render(screen(showing(verse(1, 12)))))
+  it('fits the next message before the frame that shows it, not at the size the last one fitted', async () => {
+    await act(() => root.render(screen(showing(message(1, 12)))))
     await act(() => nextFrame())
-    const [verseBox] = fitBoxes()
-    // The size the verse's box asks for, from the short verse's fit (three quarters of it).
+    // The size the box asks for, from the short message's fit (three quarters of it).
     const asked = parseFloat(sizes()[0]) / 0.75
     expect(asked).toBeGreaterThan(0)
-    // The boxes stay verse to verse: only the words change.
-    const made = await fitsIn(() => root.render(screen(showing(verse(2, 60)))))
-    expect(fitBoxes()[0]).toBe(verseBox)
-    expect(made).toBe(2)
-    // At its own size before any frame: half, not the three quarters the verse before was fitted to.
-    expect(parseFloat(sizes()[0])).toBeCloseTo(asked * 0.5, 5)
+    const made = await fitsIn(() => root.render(screen(showing(message(2, 60)))))
+    expect(made).toBeGreaterThanOrEqual(1)
+    // At its own size before any frame: half, not the three quarters the message before was fitted to.
+    expect(parseFloat(sizes().at(-1)!)).toBeCloseTo(asked * 0.5, 5)
     expect(fitBoxes().every((b) => b.dataset.fit === 'settled')).toBe(true)
   })
 
   it('fits a resized box, and a face that arrives, on the next frame; not a box reported at its own size', async () => {
-    await act(() => root.render(screen(showing(verse(3, 20)))))
+    await act(() => root.render(screen(showing(message(3, 20)))))
     await act(() => nextFrame())
     const boxes = [...watching]
-    expect(boxes.length).toBeGreaterThanOrEqual(2)
+    expect(boxes.length).toBeGreaterThanOrEqual(1)
     // Reported at the size it was fitted in (as a box is when it is first watched): nothing to do.
     expect(await fitsIn(() => boxes.forEach((o) => o.report()))).toBe(0)
     expect(await fitsIn(() => nextFrame())).toBe(0)
@@ -383,12 +376,12 @@ describe('the audience screen fitting a verse', () => {
     BOX.w = 800
     try {
       expect(await fitsIn(() => boxes.forEach((o) => o.report()))).toBe(0)
-      expect(await fitsIn(() => nextFrame())).toBe(2)
+      expect(await fitsIn(() => nextFrame())).toBe(1)
     } finally {
       BOX.w = 640
     }
     // A face landing: fitted again, on the next frame.
     expect(await fitsIn(() => doc.fonts.land('Geist'))).toBe(0)
-    expect(await fitsIn(() => nextFrame())).toBe(2)
+    expect(await fitsIn(() => nextFrame())).toBe(1)
   })
 })

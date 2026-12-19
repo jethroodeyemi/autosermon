@@ -9,8 +9,8 @@
  * the name field (OutputName, in OutputsCard.tsx) was fixed for.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { invoke, launch, type Harness } from './helpers'
-import type { DisplayLayout, Output, ProgramState } from '../../src/shared/types'
+import { invoke, launch, pickTheme, type Harness } from './helpers'
+import type { Output, ProgramState, Theme } from '../../src/shared/types'
 
 let h: Harness
 
@@ -37,9 +37,9 @@ test.afterAll(async () => {
     for (const o of outputs.filter((x) => x.windowed)) {
       await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }
-    const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot').catch(() => null)
-    for (const l of snap?.layouts ?? []) {
-      if (l.id.startsWith(P)) await invoke(h.page, 'library:deleteLayout', l.id).catch(() => undefined)
+    const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot').catch(() => null)
+    for (const t of snap?.themes ?? []) {
+      if (t.id.startsWith(P)) await invoke(h.page, 'library:deleteTheme', t.id).catch(() => undefined)
     }
   }
   await h?.close()
@@ -102,33 +102,35 @@ const paintedText = (win: Page): Promise<string> => win.evaluate(() => document.
 
 /* --------------------------------------------------------------- tests */
 
-test('Default themes: the Scripture select changes what an output with no theme of its own falls back to', async () => {
+test('Default themes: the Scripture theme changes what an output with no theme of its own falls back to', async () => {
   const out = await placeholder(`${P} fallback screen`)
-  const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
-  const base = snap.layouts.find((l) => l.target === 'scripture')!
-  // The shipped default names the translation; the alt does not, so which
-  // one is painted is unambiguous.
-  const alt = { ...base, id: `${P}-alt-scripture`, name: `${P} Unnamed`, showTranslationName: false }
-  await invoke(h.page, 'library:saveLayout', alt)
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === 'layout-scripture')!
+  // The shipped default sets the reference in a box of its own; the alt has
+  // none, so the reference goes under the words, and which one is painted is
+  // unambiguous.
+  const alt: Theme = { ...base, id: `${P}-alt-scripture`, name: `${P} No reference box`, system: false, textSlots: [] }
+  await invoke(h.page, 'library:saveTheme', alt)
 
-  const select = h.page.locator('select[title="Scripture"]')
+  const select = h.page.locator('[data-default-theme="scripture"]')
   await expect(select).toBeVisible()
-  await expect(select).toHaveValue(base.id)
+  await expect(select).toHaveAttribute('data-value', base.id)
 
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:setStageLive', true)
   const win = await awaitWindow(out.id, 'the fallback screen')
 
-  await select.selectOption(alt.id)
+  await pickTheme(h.page, select, 'Scripture', alt.name)
+  await expect(select).toHaveAttribute('data-value', alt.id)
   await invoke(h.page, 'program:show', {
     type: 'scripture',
     verses: [{ book: 'John', chapter: 3, verse: 16, text: `${P} loved the world` }],
     ref: 'John 3:16',
     translation: 'KJV'
   })
-  await until(() => paintedText(win), (t) => t.includes('John 3:16') && !t.includes('(KJV)'), 'the Scripture select never changed the default fallback')
+  await until(() => paintedText(win), (t) => t.includes('loved the world — John 3:16'), 'the Scripture theme never changed the default fallback')
 
-  await select.selectOption(base.id)
+  await pickTheme(h.page, select, 'Scripture', base.name)
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:show', {
     type: 'scripture',
@@ -136,47 +138,60 @@ test('Default themes: the Scripture select changes what an output with no theme 
     ref: 'John 3:16',
     translation: 'KJV'
   })
-  await until(() => paintedText(win), (t) => t.includes('(KJV)'), 'switching back to the shipped default never reached the output')
+  await until(
+    () => paintedText(win),
+    (t) => t.includes('John 3:16 (KJV)') && !t.includes('— John 3:16'),
+    'switching back to the shipped default never reached the output'
+  )
 
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:setLive', false)
   await invoke(h.page, 'program:setStageLive', false)
   await invoke(h.page, 'program:removeOutput', out.id)
-  await invoke(h.page, 'library:deleteLayout', alt.id)
+  await invoke(h.page, 'library:deleteTheme', alt.id)
 })
 
-test('Default themes: the AI notes select changes what an output with no notes theme of its own falls back to', async () => {
+test('Default themes: the AI notes theme changes what an output with no notes theme of its own falls back to', async () => {
   const out = await placeholder(`${P} notes screen`)
-  const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
-  const base = snap.layouts.find((l) => l.target === 'notes')!
-  // The shipped default leaves out the note's kind; the alt names it.
-  const alt = { ...base, id: `${P}-alt-notes`, name: `${P} With kind`, showNoteType: true }
-  await invoke(h.page, 'library:saveLayout', alt)
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === 'layout-notes')!
+  // The shipped default leaves out what the note is; the alt has a Title box for it.
+  const alt: Theme = {
+    ...base,
+    id: `${P}-alt-notes`,
+    name: `${P} With kind`,
+    system: false,
+    textSlots: [
+      ...(base.textSlots ?? []),
+      { id: `${P}-alt-notes-title`, name: 'Title', style: base.textStyle, rect: { x: 120, y: 640, w: 1680, h: 80 }, sampleText: 'Key point' }
+    ]
+  }
+  await invoke(h.page, 'library:saveTheme', alt)
 
-  const select = h.page.locator('select[title="AI notes"]')
+  const select = h.page.locator('[data-default-theme="notes"]')
   await expect(select).toBeVisible()
-  await expect(select).toHaveValue(base.id)
+  await expect(select).toHaveAttribute('data-value', base.id)
 
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:setStageLive', true)
   const win = await awaitWindow(out.id, 'the notes screen')
   const note = { id: `${P}-note`, text: `${P} grace is not earned`, type: 'point', at: Date.now(), starred: false, shared: false }
 
-  await select.selectOption(alt.id)
-  expect(await invoke<{ display: { notesLayoutId: string } }>(h.page, 'settings:get').then((s) => s.display.notesLayoutId)).toBe(alt.id)
+  await pickTheme(h.page, select, 'AI notes', alt.name)
+  await expect.poll(() => invoke<{ display: { notesLayoutId: string } }>(h.page, 'settings:get').then((s) => s.display.notesLayoutId)).toBe(alt.id)
   await invoke(h.page, 'program:show', { type: 'note', note })
-  await until(() => paintedText(win), (t) => t.includes('grace is not earned') && /point/i.test(t), 'the AI notes select never changed the default fallback')
+  await until(() => paintedText(win), (t) => t.includes('grace is not earned') && t.includes('Key point'), 'the AI notes theme never changed the default fallback')
 
-  await select.selectOption(base.id)
+  await pickTheme(h.page, select, 'AI notes', base.name)
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:show', { type: 'note', note })
-  await until(() => paintedText(win), (t) => t.includes('grace is not earned') && !/point/i.test(t), 'switching back to the shipped default never reached the output')
+  await until(() => paintedText(win), (t) => t.includes('grace is not earned') && !t.includes('Key point'), 'switching back to the shipped default never reached the output')
 
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:setLive', false)
   await invoke(h.page, 'program:setStageLive', false)
   await invoke(h.page, 'program:removeOutput', out.id)
-  await invoke(h.page, 'library:deleteLayout', alt.id)
+  await invoke(h.page, 'library:deleteTheme', alt.id)
 })
 
 test('Automatic slides: Clear after is saved as typed, held to its range, and reads "off" at 0', async () => {
@@ -201,25 +216,38 @@ test('Automatic slides: Clear after is saved as typed, held to its range, and re
   await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 120 } })
 })
 
-test('B6: Default themes "Theme editor" always opens the default, not whatever screen a right-click last edited', async () => {
+test('B6: a screen’s Edit scripture theme opens the theme it sets verses in, its own or else the default', async () => {
+  /*
+   * The scripture theme editor is gone: verses are set in themes, edited in
+   * the theme editor like any other. The right-click entry opens the one this
+   * screen uses, and never one a screen edited before it.
+   */
   const out = await placeholder(`${P} edited screen`)
-  await block(out.id).click({ button: 'right', position: { x: 8, y: 8 } })
-  const menu = h.page.locator('[role="menu"]').last()
-  await menu.getByRole('menuitem', { name: `Edit “${out.name}” scripture theme…` }).click()
-  expect(await storeState<string | null>('layoutOutputId')).toBe(out.id)
+  const editIt = async (): Promise<void> => {
+    await block(out.id).click({ button: 'right', position: { x: 8, y: 8 } })
+    const menu = h.page.locator('[role="menu"]').last()
+    await menu.getByRole('menuitem', { name: `Edit “${out.name}” scripture theme…` }).click()
+  }
+  const closeEditor = (): Promise<void> =>
+    h.page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: Record<string, unknown>) => void } } }).__STORE__
+        .getState()
+        .setOverlay({ editorOpen: false })
+    )
 
-  await h.page.evaluate(() =>
-    (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__.getState().closeOverlays()
-  )
+  // None of its own: the default.
+  await editIt()
+  await expect.poll(() => storeState<boolean>('editorOpen')).toBe(true)
+  expect(await storeState<string | null>('editorThemeId')).toBe((await program()).scriptureLayoutId ?? 'layout-scripture')
+  await closeEditor()
+  await expect.poll(() => storeState<boolean>('editorOpen')).toBe(false)
 
-  const defaultThemes = h.page.locator('section').filter({ has: h.page.getByText('Default themes', { exact: true }) })
-  await defaultThemes.getByRole('button', { name: 'Open', exact: true }).click()
-  expect(await storeState<boolean>('layoutOpen')).toBe(true)
-  expect(await storeState<string | null>('layoutOutputId'), 'Default themes must open the default, not the last-edited screen').toBeNull()
+  // Its own: that one.
+  await invoke(h.page, 'program:updateOutput', out.id, { scriptureLayoutId: 'layout-scripture-lower-third' })
+  await editIt()
+  await expect.poll(() => storeState<string | null>('editorThemeId')).toBe('layout-scripture-lower-third')
+  await closeEditor()
 
-  await h.page.evaluate(() =>
-    (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__.getState().closeOverlays()
-  )
   await invoke(h.page, 'program:removeOutput', out.id)
 })
 

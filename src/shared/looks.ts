@@ -10,7 +10,8 @@
  * go live.
  *
  * The screens themselves keep the fields a look sets (`Output.layers`,
- * `themeId`, `scriptureLayoutId`, `notesLayoutId`): that is what every
+ * `themeId`, `scriptureLayoutId` and `scriptureBoxes`, `notesLayoutId` and
+ * `notesBoxes`): that is what every
  * renderer already reads. A look is written onto them when it goes live, and a
  * change made to a screen while a look is live is written back into that look,
  * so the two never disagree. Stage screens paint a stage layout, so no look
@@ -18,7 +19,7 @@
  *
  * Pure: the program service keeps them, and the tests read them here.
  */
-import type { Id, Look, LookScreen, Output } from './types'
+import type { Id, Look, LookScreen, NoteBoxes, Output, VerseBoxes } from './types'
 import { coerceOutputLayers } from './props'
 import { isStageOutput } from './stage'
 import { makeId } from './defaults'
@@ -33,8 +34,47 @@ export const lookScreenOf = (output: Output): LookScreen => ({
   layers: coerceOutputLayers(output.layers),
   themeId: output.themeId ?? null,
   scriptureLayoutId: output.scriptureLayoutId ?? null,
-  notesLayoutId: output.notesLayoutId ?? null
+  scriptureBoxes: coerceVerseBoxes(output.scriptureBoxes),
+  notesLayoutId: output.notesLayoutId ?? null,
+  notesBoxes: coerceNoteBoxes(output.notesBoxes)
 })
+
+/*
+ * Which of a theme's boxes take a verse and its reference, or a note and its
+ * label (ProPresenter's Verse and Reference). An id names a box; null says
+ * none (the reference or the label only); absent is the box named for it.
+ * Nothing set at all is null, so a screen with no mapping reads one way.
+ */
+
+const boxId = (v: unknown): Id | undefined => (typeof v === 'string' && v.trim() && v.length <= 200 ? v : undefined)
+
+/** A verse mapping read from anywhere, or null when it maps nothing. */
+export const coerceVerseBoxes = (raw: unknown): VerseBoxes | null => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const out: VerseBoxes = {}
+  const verse = boxId(r.verse)
+  if (verse) out.verse = verse
+  if (r.reference === null) out.reference = null
+  else if (boxId(r.reference)) out.reference = boxId(r.reference)
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/** An AI note mapping read from anywhere, or null when it maps nothing. */
+export const coerceNoteBoxes = (raw: unknown): NoteBoxes | null => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const out: NoteBoxes = {}
+  const note = boxId(r.note)
+  if (note) out.note = note
+  if (r.label === null) out.label = null
+  else if (boxId(r.label)) out.label = boxId(r.label)
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/** Two mappings that put everything in the same boxes. */
+const sameBoxes = (a: VerseBoxes | NoteBoxes | null | undefined, b: VerseBoxes | NoteBoxes | null | undefined): boolean =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 /** A look made from the audience screens as they are. */
 export const lookFromOutputs = (name: string, outputs: readonly Output[], id: Id = makeId()): Look => ({
@@ -47,6 +87,8 @@ const sameScreen = (a: LookScreen, b: LookScreen): boolean =>
   a.themeId === b.themeId &&
   a.scriptureLayoutId === b.scriptureLayoutId &&
   a.notesLayoutId === b.notesLayoutId &&
+  sameBoxes(coerceVerseBoxes(a.scriptureBoxes), coerceVerseBoxes(b.scriptureBoxes)) &&
+  sameBoxes(coerceNoteBoxes(a.notesBoxes), coerceNoteBoxes(b.notesBoxes)) &&
   a.layers.media === b.layers.media &&
   a.layers.slides === b.layers.slides &&
   (a.layers.videoInput !== false) === (b.layers.videoInput !== false) &&
@@ -71,7 +113,9 @@ export const applyLook = (look: Look, outputs: readonly Output[]): Output[] => {
       layers: { ...screen.layers },
       themeId: screen.themeId,
       scriptureLayoutId: screen.scriptureLayoutId,
-      notesLayoutId: screen.notesLayoutId
+      scriptureBoxes: coerceVerseBoxes(screen.scriptureBoxes),
+      notesLayoutId: screen.notesLayoutId,
+      notesBoxes: coerceNoteBoxes(screen.notesBoxes)
     }
   })
   return changed ? next : (outputs as Output[])
@@ -126,7 +170,9 @@ export const coerceLook = (raw: unknown): Look | null => {
         layers: coerceOutputLayers(v.layers),
         themeId: idOrNull(v.themeId),
         scriptureLayoutId: idOrNull(v.scriptureLayoutId),
-        notesLayoutId: idOrNull(v.notesLayoutId)
+        scriptureBoxes: coerceVerseBoxes(v.scriptureBoxes),
+        notesLayoutId: idOrNull(v.notesLayoutId),
+        notesBoxes: coerceNoteBoxes(v.notesBoxes)
       }
     }
   }

@@ -11,8 +11,8 @@ describe('looksChanged', () => {
     expect(looksChanged(undefined, true)).toBe(true)
   })
 
-  it('fetches on layouts, themes or stage layouts in every window', () => {
-    for (const c of ['layouts', 'themes', 'stageLayouts'] as const) {
+  it('fetches on themes or stage layouts in every window', () => {
+    for (const c of ['themes', 'stageLayouts'] as const) {
       expect(looksChanged([c], false)).toBe(true)
       expect(looksChanged(['playlists', c], true)).toBe(true)
     }

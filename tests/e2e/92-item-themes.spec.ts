@@ -11,7 +11,7 @@
  * Driven through the real controls, and asserted against the saved slides.
  */
 import { expect, test } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { categoriesIn, goTo, invoke, launch, menuEntry, pickTheme, storeState, type Harness } from './helpers'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, Schedule, ServiceItem, Settings, Slide, Theme } from '../../src/shared/types'
 import { defaultTextStyle } from '../../src/shared/defaults'
@@ -227,7 +227,11 @@ test('a slide’s own Theme entry changes that slide only', async () => {
     await h.page.locator('[role="menu"] button', { hasText: /^Theme/ }).hover()
     const sub = h.page.locator('[role="menu"][aria-label="Theme"]')
     await expect(sub).toBeVisible()
-    return sub
+    // The themes by category: the church's own are in My themes.
+    await menuEntry(h.page, 'My themes', sub).hover()
+    const mine = h.page.locator('[role="menu"][aria-label="My themes"]')
+    await expect(mine).toBeVisible()
+    return mine
   }
 
   // The tick is the theme the slide is wearing.
@@ -288,21 +292,22 @@ test('a song made through Quick import starts in the default theme', async () =>
 
 test('the default can be changed in Settings → Themes, and new items follow it', async () => {
   await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().setSettingsPage('themes'))
-  const field = h.page.locator('select[title="Default theme for new items"]')
+  const field = h.page.locator('[data-default-theme="items"]')
   await expect(field).toBeVisible()
 
-  await field.selectOption(GOLD.id)
+  await pickTheme(h.page, field, 'My themes', GOLD.name)
   await expect.poll(async () => (await storeState<Settings>(h.page, 'settings')).ui.defaultThemeId).toBe(GOLD.id)
   let made = await createItem({ name: 'E2E92 after settings', playlistId: null, slides: [] })
   expect(made.themeId).toBe(GOLD.id)
 
   // "None" is a choice too: new items are left unthemed.
-  await field.selectOption('')
+  await field.click()
+  await menuEntry(h.page, 'None').click()
   await expect.poll(async () => (await storeState<Settings>(h.page, 'settings')).ui.defaultThemeId).toBeNull()
   made = await createItem({ name: 'E2E92 no theme', playlistId: null })
   expect(made.themeId).toBeNull()
 
-  await field.selectOption(BLUE.id)
+  await pickTheme(h.page, field, 'My themes', BLUE.name)
   await expect.poll(async () => (await storeState<Settings>(h.page, 'settings')).ui.defaultThemeId).toBe(BLUE.id)
 })
 
@@ -316,15 +321,25 @@ test('the Theme menu tags the default, not every built-in', async () => {
   await expect(menu).toBeVisible()
   await expect(menu).not.toContainText('(default)')
 
-  // The default for new items is BLUE (set above); the item wears GOLD.
-  await expect(menu.getByRole('menuitemcheckbox', { name: new RegExp(`^${BLUE.name}\\s*Default$`) })).toBeVisible()
+  // The themes by category; the default for new items is BLUE (set above), and the item wears GOLD, both in My themes.
+  await menuEntry(h.page, 'My themes').first().hover()
+  const mine = h.page.locator('[role="menu"][aria-label="My themes"]')
+  await expect(mine).toBeVisible()
+  await expect(mine.getByRole('menuitemcheckbox', { name: new RegExp(`^${BLUE.name}\\s*Default$`) })).toBeVisible()
   // Its name carries the ✓ as well, so matched from the start.
-  await expect(menu.getByRole('menuitemcheckbox', { name: new RegExp(`^${GOLD.name}`) })).toHaveAttribute(
+  await expect(mine.getByRole('menuitemcheckbox', { name: new RegExp(`^${GOLD.name}`) })).toHaveAttribute(
     'aria-checked',
     'true'
   )
-  const tagged = menu.getByRole('menuitemcheckbox').filter({ hasText: 'Default' })
-  await expect(tagged, 'only the default theme is tagged').toHaveCount(1)
+  // Only the default is tagged, in every category.
+  let tagged = 0
+  for (const category of await categoriesIn(h.page)) {
+    await menuEntry(h.page, category).first().hover()
+    const sub = h.page.locator(`[role="menu"][aria-label="${category}"]`)
+    await expect(sub).toBeVisible()
+    tagged += await sub.getByRole('menuitemcheckbox').filter({ hasText: 'Default' }).count()
+  }
+  expect(tagged, 'only the default theme is tagged').toBe(1)
   await h.page.keyboard.press('Escape')
 })
 

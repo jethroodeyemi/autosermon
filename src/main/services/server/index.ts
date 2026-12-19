@@ -21,8 +21,9 @@ import { createServer, type Server as HttpServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { app } from 'electron'
 import type { ApiKey, ServerStatus } from '../../../shared/ipc'
-import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
-import { defaultLayouts } from '../../../shared/defaults'
+import type { Id, Output, ProgramState, Theme, TimerState } from '../../../shared/types'
+import { notesThemeOf, scriptureThemeOf, verseFormatIn } from '../../../shared/scripture-themes'
+import { noteBoxesIn, verseBoxesIn } from '../../../shared/verse-slide'
 import { coerceOutputLayers } from '../../../shared/props'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { onMainEvent } from '../../ipc'
@@ -41,7 +42,7 @@ import {
 } from './http'
 import { lanAddresses } from './lan'
 import { SocketHub, isChannel, type Caller, type Channel } from './sockets'
-import { lookOf, themedForDisplay } from './display'
+import { themedForDisplay, wordsFade } from './display'
 import { StateFrames, type Stamp } from './frames'
 import { stepProgram, type StepResult } from './step'
 import { SyncManager } from './sync'
@@ -423,20 +424,8 @@ const controls: Controls = {
 
 /* ------------------------------------------------------- display + media */
 
-/**
- * The look to paint a content family with, most specific first, as the
- * screens choose it (ProgramView's layoutFor): the screen's own, then the
- * program-wide one. An id that no longer resolves falls through to the next.
- */
-const layoutFor = (ids: Array<Id | null | undefined>, target: 'scripture' | 'notes'): DisplayLayout | undefined => {
-  const builtIn = defaultLayouts()
-  for (const id of ids) {
-    if (!id) continue
-    const found = ctxRef?.services.library?.getLayout(id) ?? builtIn.find((layout) => layout.id === id)
-    if (found) return found
-  }
-  return builtIn.find((layout) => layout.target === target)
-}
+/** A theme of the library's, by id. */
+const themeById = (id: Id): Theme | undefined => ctxRef?.services.library?.getTheme(id)
 
 /**
  * The screen the browser display is mirroring.
@@ -463,30 +452,31 @@ const mirroredOutput = (): Output | null => {
 const displayConfig = (state: ProgramState | null = programState()): Record<string, unknown> => {
   const settings = ctxRef?.settings()
   const mirror = mirroredOutput()
-  const scripture = layoutFor(
-    [mirror?.scriptureLayoutId, state?.scriptureLayoutId, settings?.display.scriptureLayoutId],
-    'scripture'
-  )
-  const notes = layoutFor([mirror?.notesLayoutId, state?.notesLayoutId, settings?.display.notesLayoutId], 'notes')
-  const theme = mirror?.themeId ? ctxRef?.services.library?.getTheme(mirror.themeId) : undefined
+  const theme = mirror?.themeId ? themeById(mirror.themeId) : undefined
+  // The themes verses and notes are set in, as the screens choose them (ProgramView): the screen's own, then the default.
+  const verseTheme = scriptureThemeOf(themeById, mirror?.scriptureLayoutId, state?.scriptureLayoutId, settings?.display.scriptureLayoutId)
+  const noteTheme = notesThemeOf(themeById, mirror?.notesLayoutId, state?.notesLayoutId, settings?.display.notesLayoutId)
+  const format = state?.verseFormat ?? verseFormatIn(settings)
+  const verseBoxes = verseBoxesIn(verseTheme, mirror?.scriptureBoxes)
+  const noteBoxes = noteBoxesIn(noteTheme, mirror?.notesBoxes)
   return {
-    // The slide up in the screen's theme (with slideFor, which slide it is); absent when it has none.
-    ...themedForDisplay(state?.content, theme),
-    // The looks verses and notes are drawn in: their regions, styles and background.
-    scriptureLook: lookOf(scripture),
-    notesLook: lookOf(notes),
-    // The looks again as flags, for a page left open from a version that read only these.
-    showTranslationName: scripture?.showTranslationName !== false,
-    showVerseNumber: scripture?.showVerseNumber !== false,
-    verseNumberStyle: scripture?.verseNumberStyle ?? 'superscript',
+    // What is up in the screen's themes (with slideFor, which slide, verse or note it is); absent when the page paints it as it is.
+    ...themedForDisplay(state?.content, theme, {
+      scripture: { theme: verseTheme, boxes: mirror?.scriptureBoxes, format },
+      notes: { theme: noteTheme, boxes: mirror?.notesBoxes }
+    }),
+    // How verses read, for a page left open from a version that drew them itself.
+    showTranslationName: format.translation,
+    showVerseNumber: format.numbers !== 'hidden',
+    verseNumberStyle: format.numbers,
     // Whether the scripture theme paints a fill at all. With none, the
     // browser display lets the program's media layer show through, the same
     // way the desktop output does.
-    scriptureFill: scripture?.background?.type === 'none' ? 'none' : 'fill',
-    showNoteType: notes?.showNoteType === true,
-    // Each theme's "Fade when content changes", as it decides on the screens.
-    fadeScripture: scripture?.fadeOnChange !== false,
-    fadeNotes: notes?.fadeOnChange !== false,
+    scriptureFill: verseTheme.background.type === 'none' ? 'none' : 'fill',
+    showNoteType: noteBoxes.label !== null,
+    // Whether a verse or a note fades in as it changes: as its words do on the screens.
+    fadeScripture: wordsFade(verseTheme, verseBoxes.verse.id),
+    fadeNotes: wordsFade(noteTheme, noteBoxes.note.id),
     /*
      * The name of the screen this page is showing, so an operator opening the
      * URL to check it can tell which one they are looking at — and so a black
@@ -994,7 +984,7 @@ const mod: ServiceModule = {
     unsubscribeLibrary = onMainEvent((event) => {
       if (event.type !== 'library:changed' || (hub?.clientCount() ?? 0) === 0) return
       const named = event.collections ?? []
-      if (named.length === 0 || named.includes('themes') || named.includes('layouts')) refreshDisplay()
+      if (named.length === 0 || named.includes('themes')) refreshDisplay()
     })
 
     apiShown = ctx.settings().network.api.enabled === true

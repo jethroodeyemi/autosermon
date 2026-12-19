@@ -4,7 +4,7 @@
  * The editor already has three specs (13, 16, 21) and the scripture output has
  * one (22). What none of them touch is the rest of what the congregation sees:
  * the other three ProgramContent types, blackout, clear, the four transitions,
- * whether the DisplayLayout the operator *chose* is the one that gets painted,
+ * whether the scripture theme the operator *chose* is the one that gets painted,
  * and whether a slide's own text stays inside its box on the projector.
  *
  * So this file works almost entirely against the real projection window — a
@@ -24,8 +24,8 @@ import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { CANVAS, defaultTextStyle } from '../../src/shared/defaults'
 import type {
-  DisplayLayout,
   Layer,
+  Output,
   ProgramContent,
   ProgramState,
   ServiceItem,
@@ -59,10 +59,7 @@ test.afterAll(async () => {
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
     // Remove everything this spec seeded, so a rerun starts clean and no other
     // agent's spec ever sees it.
-    const snap = await invoke<{ items: ServiceItem[]; themes: Theme[]; layouts: DisplayLayout[] }>(
-      h.page,
-      'library:snapshot'
-    ).catch(() => null)
+    const snap = await invoke<{ items: ServiceItem[]; themes: Theme[] }>(h.page, 'library:snapshot').catch(() => null)
     for (const item of snap?.items ?? []) {
       if (item.id.startsWith(P) || item.name.startsWith(P)) {
         await invoke(h.page, 'library:deleteItem', item.id).catch(() => undefined)
@@ -71,9 +68,6 @@ test.afterAll(async () => {
     }
     for (const theme of snap?.themes ?? []) {
       if (theme.id.startsWith(P)) await invoke(h.page, 'library:deleteTheme', theme.id).catch(() => undefined)
-    }
-    for (const layout of snap?.layouts ?? []) {
-      if (layout.id.startsWith(P)) await invoke(h.page, 'library:deleteLayout', layout.id).catch(() => undefined)
     }
   }
   await h?.close()
@@ -304,13 +298,15 @@ test.describe('the audience window paints every ProgramContent type', () => {
 
     const text = await painted()
     expect(text).toContain('For God so loved the world')
-    expect(text).toContain('John 3:16')
-    // showTranslationName is on in the shipped layout, so the abbreviation is
-    // painted with the reference rather than dropped.
+    // A single verse is numbered too, small and raised as Settings › Bible & AI has it out of the box.
+    expect(text).toMatch(/¹⁶\s*For God so loved/)
+    // Show translation is on as the app ships, so the abbreviation is painted
+    // with the reference, in the theme's Reference box, rather than dropped.
+    await expect(out.locator('[data-program-content] [data-slide-layer^="scripture:reference:"]')).toHaveText('John 3:16 (KJV)')
     expect(text).toContain('(KJV)')
   })
 
-  test('an AI note paints its text, and its type only when the layout asks', async () => {
+  test('an AI note paints its text, and what it is only when its theme has a Title box', async () => {
     const note = {
       id: `${P}-note`,
       text: 'Grace is not earned',
@@ -320,22 +316,37 @@ test.describe('the audience window paints every ProgramContent type', () => {
       shared: false
     }
     await show({ type: 'note', note }, 'Grace is not earned')
-    // showNoteType is false on the shipped notes layout.
+    // The AI notes theme that ships has no Title box, so the note is up alone.
     expect(await painted()).toBe('Grace is not earned')
 
-    const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
-    const notes = snap.layouts.find((l) => l.target === 'notes')!
-    await invoke(h.page, 'library:saveLayout', { ...notes, showNoteType: true })
+    // A box called Title, as an operator adds one in the theme editor, takes what the note is: "Key point".
+    const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+    const notes = snap.themes.find((t) => t.id === 'layout-notes')!
+    const rect = notes.textRect ?? { x: 96, y: 800, w: 1728, h: 200 }
+    await invoke(h.page, 'library:saveTheme', {
+      ...notes,
+      textSlots: [
+        ...(notes.textSlots ?? []),
+        {
+          id: `${P}-title`,
+          name: 'Title',
+          style: { ...notes.textStyle, fontSize: 32, textTransform: 'uppercase' },
+          rect: { x: rect.x, y: Math.max(0, rect.y - 72), w: rect.w, h: 64 },
+          sampleText: 'Key point'
+        }
+      ]
+    })
     try {
       await out.waitForFunction(
-        () => (document.querySelector('[data-program-content]')?.textContent ?? '').includes('point'),
+        () => (document.querySelector('[data-program-content]')?.textContent ?? '').includes('Key point'),
         undefined,
         { timeout: 10_000 }
       )
-      // The layout paints the type in upper case, so match the word, not the case.
-      expect(await painted()).toMatch(/point/i)
+      // The box paints it in upper case, so match the words, not the case.
+      expect(await painted()).toMatch(/key point/i)
+      expect(await painted()).toContain('Grace is not earned')
     } finally {
-      await invoke(h.page, 'library:saveLayout', notes)
+      await invoke(h.page, 'library:saveTheme', notes)
     }
   })
 
@@ -751,41 +762,56 @@ test.describe('all four transitions reach the projector', () => {
   })
 })
 
-/* ============================================ the display layout drives it */
+/* =========================================== the scripture theme drives it */
 
-test.describe('the display layout drives the output', () => {
-  let shipped: DisplayLayout
+test.describe('the scripture theme drives the output', () => {
+  let shipped: Theme
+  let audience: Output
 
   test.beforeAll(async () => {
-    const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
-    shipped = snap.layouts.find((l) => l.target === 'scripture')!
+    const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+    shipped = snap.themes.find((t) => t.id === 'layout-scripture')!
+    expect(shipped, 'the full-screen scripture theme ships').toBeTruthy()
+    audience = (await invoke<Output[]>(h.page, 'program:outputs')).find((o) => o.enabled && o.role !== 'stage')!
   })
 
   test.afterEach(async () => {
-    await invoke(h.page, 'library:saveLayout', shipped)
-    await invoke(h.page, 'settings:patch', { bible: { general: { followReading: true } } })
+    await invoke(h.page, 'library:saveTheme', shipped)
+    await invoke(h.page, 'program:updateOutput', audience.id, { scriptureBoxes: null })
+    await invoke(h.page, 'settings:patch', {
+      bible: { general: { followReading: true, verseNumbers: 'superscript', showTranslation: true } }
+    })
   })
 
+  /** The box the verse's words are set in on the projector. */
+  const VERSE_BOX = '[data-program-content] [data-slide-layer^="scripture:text:"]'
+
   /**
-   * Where the region holding `text` sits, as a fraction of the canvas.
+   * Where the verse's box sits, as a fraction of the canvas.
    *
    * The projector letterboxes the 16:9 canvas inside whatever the display
    * actually is — here a 1920x1032 window, so the canvas is 1834px wide and
    * offset 43px from the left. Absolute pixels would only be asserting the
-   * screen this ran on; fractions assert the layout.
+   * screen this ran on; fractions assert the theme.
    */
-  async function regionFraction(text: string): Promise<{ x: number; y: number; w: number }> {
-    return out.evaluate((want) => {
+  async function boxFraction(): Promise<{ x: number; y: number; w: number }> {
+    return out.evaluate((sel) => {
       const frame = document.querySelector('[data-program-content]')?.parentElement
-      const hit = Array.from(document.querySelectorAll('[data-fit]')).find((el) =>
-        (el.textContent ?? '').includes(want)
-      )
+      const hit = document.querySelector(sel)
       if (!frame || !hit) return { x: -1, y: -1, w: -1 }
       const f = frame.getBoundingClientRect()
       const r = hit.getBoundingClientRect()
       return { x: (r.x - f.x) / f.width, y: (r.y - f.y) / f.height, w: r.width / f.width }
-    }, text)
+    }, VERSE_BOX)
   }
+
+  /** A share of the screen, in the canvas units a theme's boxes use. */
+  const canvasRect = (x: number, y: number, w: number, h: number): { x: number; y: number; w: number; h: number } => ({
+    x: (x / 100) * CANVAS.width,
+    y: (y / 100) * CANVAS.height,
+    w: (w / 100) * CANVAS.width,
+    h: (h / 100) * CANVAS.height
+  })
 
   async function showJohn(): Promise<void> {
     const refs = await invoke<VerseRef[]>(h.page, 'bible:parseRef', 'John 3:16')
@@ -793,162 +819,148 @@ test.describe('the display layout drives the output', () => {
     await show({ type: 'scripture', verses, ref: 'John 3:16', translation: 'KJV' }, 'God so loved')
   }
 
-  test('moving a region moves the painted text on the projector', async () => {
+  test('moving the theme’s Text box moves the painted verse on the projector', async () => {
     await showJohn()
 
-    await invoke(h.page, 'library:saveLayout', {
-      ...shipped,
-      regions: shipped.regions.map((r) =>
-        r.kind === 'scripture' ? { ...r, rect: { x: 40, y: 4, w: 55, h: 24 } } : r
-      )
-    })
+    await invoke(h.page, 'library:saveTheme', { ...shipped, textRect: canvasRect(40, 4, 55, 24) })
 
     // The projection window refetches the library on its own event, so poll
     // rather than read once: a single read races the refetch.
-    await expect
-      .poll(async () => Math.round((await regionFraction('God so loved')).x * 100), { timeout: 10_000 })
-      .toBe(40)
-    const box = await regionFraction('God so loved')
-    expect(Math.round(box.y * 100), 'the region should be 4% from the top').toBe(4)
-    expect(Math.round(box.w * 100), 'the region should be 55% wide').toBe(55)
+    await expect.poll(async () => Math.round((await boxFraction()).x * 100), { timeout: 10_000 }).toBe(40)
+    const box = await boxFraction()
+    expect(Math.round(box.y * 100), 'the box should be 4% from the top').toBe(4)
+    expect(Math.round(box.w * 100), 'the box should be 55% wide').toBe(55)
 
     // And it still fits inside the smaller box it was just given.
     await settle('God so loved')
-    await expectNothingClipped('scripture in a re-positioned region')
+    await expectNothingClipped('scripture in a moved box')
   })
 
-  test('a region’s vertical align holds a short verse at its top or its bottom', async () => {
+  test('the Text box’s vertical align holds a short verse at its top or its bottom', async () => {
     const verses: Verse[] = [
       { ref: 'Test 1:1', bookIndex: 0, book: 'Test', chapter: 1, verse: 1, text: 'line one of verse A', translation: 'KJV' }
     ]
     await show({ type: 'scripture', verses, ref: 'Test 1:1', translation: 'KJV' }, 'line one of verse A')
 
-    /** Where the verse's words sit in their region: empty space above and below, as fractions of its height. */
+    /** Where the verse's words sit in their box: empty space above and below, as fractions of its height. */
     const where = (): Promise<string> =>
-      out.evaluate(() => {
-        const fit = Array.from(document.querySelectorAll<HTMLElement>('[data-fit]')).find((el) =>
-          (el.textContent ?? '').includes('line one of verse A')
-        )
-        const words = fit?.firstElementChild
-        if (!fit || !words || fit.dataset.fit !== 'settled') return 'unsettled'
-        const f = fit.getBoundingClientRect()
-        const w = words.getBoundingClientRect()
-        const above = (w.top - f.top) / f.height
-        const below = (f.bottom - w.bottom) / f.height
+      out.evaluate((sel) => {
+        const box = document.querySelector<HTMLElement>(sel)
+        if (!box || !(box.textContent ?? '').includes('line one of verse A')) return 'unshown'
+        // The words' ink, not the elements around them, which fill the box.
+        let top = Infinity
+        let bottom = -Infinity
+        const range = document.createRange()
+        const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          if (!n.nodeValue || !n.nodeValue.trim() || n.parentElement?.closest('[data-words-out]')) continue
+          range.selectNodeContents(n)
+          for (const r of Array.from(range.getClientRects())) {
+            if (!r.height) continue
+            top = Math.min(top, r.top)
+            bottom = Math.max(bottom, r.bottom)
+          }
+        }
+        if (!Number.isFinite(top)) return 'no words'
+        const f = box.getBoundingClientRect()
+        const above = (top - f.top) / f.height
+        const below = (f.bottom - bottom) / f.height
         if (above < 0.06 && below > 0.5) return 'top'
         if (below < 0.06 && above > 0.5) return 'bottom'
         if (Math.abs(above - below) < 0.06) return 'middle'
         return `above ${above.toFixed(2)}, below ${below.toFixed(2)}`
-      })
+      }, VERSE_BOX)
 
-    // A tall region, as the shipped Left aligned layout's scripture is, and a one-line verse in it.
+    // A tall box, as the shipped Left aligned theme's is, and a one-line verse in it.
     for (const verticalAlign of ['top', 'bottom', 'middle'] as const) {
-      await invoke(h.page, 'library:saveLayout', {
+      await invoke(h.page, 'library:saveTheme', {
         ...shipped,
-        regions: shipped.regions.map((r) =>
-          r.kind === 'scripture'
-            ? { ...r, rect: { x: 10, y: 10, w: 80, h: 70 }, style: { ...r.style, verticalAlign } }
-            : r
-        )
+        textRect: canvasRect(10, 10, 80, 70),
+        textStyle: { ...shipped.textStyle, verticalAlign }
       })
       await expect.poll(where, { timeout: 10_000, message: `Vertical align ${verticalAlign}` }).toBe(verticalAlign)
     }
-    await expectNothingClipped('a short verse held at its region’s edge')
+    await expectNothingClipped('a short verse held at its box’s edge')
   })
 
-  test('hiding a region takes it off the output', async () => {
+  test('a look’s Reference set to None takes the reference off the output', async () => {
     await showJohn()
     expect(await painted()).toContain('John 3:16')
 
-    await invoke(h.page, 'library:saveLayout', {
-      ...shipped,
-      regions: shipped.regions.map((r) => (r.kind === 'reference' ? { ...r, visible: false } : r))
-    })
-    // `painted()` reads innerText, so a region hidden with display:none really
-    // is gone; textContent would still report it.
+    // Settings › Looks › Reference: None, for this screen only.
+    await invoke(h.page, 'program:updateOutput', audience.id, { scriptureBoxes: { reference: null } })
+    // `painted()` reads innerText: what is gone is gone, not merely transparent.
     await expect.poll(painted, { timeout: 10_000 }).not.toContain('John 3:16')
-    expect(await painted(), 'only the reference was hidden').toContain('For God so loved')
+    expect(await painted(), 'only the reference was taken off').toContain('For God so loved')
+    await expect(out.locator('[data-program-content] [data-slide-layer^="scripture:reference:"]')).toHaveCount(0)
   })
 
-  test('every verse-number style is honoured', async () => {
+  test('every verse-number style is honored', async () => {
     const refs = await invoke<VerseRef[]>(h.page, 'bible:parseRef', 'John 3:16-17')
     const verses = await invoke<Verse[]>(h.page, 'bible:verses', 'KJV', refs[0])
     expect(verses.length).toBe(2)
     // Two verses on the screen at once: a passage goes up whole only with one verse at a time off.
     await invoke(h.page, 'settings:patch', { bible: { general: { followReading: false } } })
 
-    /** Superscript numbers get their own element; inline ones do not. */
-    const marks = (): Promise<{ sup: number; text: string }> =>
-      out.evaluate(() => ({
-        sup: document.querySelectorAll('[data-program-content] sup').length,
-        text: (document.querySelector('[data-program-content]') as HTMLElement)?.innerText ?? ''
-      }))
+    /** The words in the verse's box: the reference "John 3:16-17" is in a box of its own. */
+    const words = (): Promise<string> =>
+      out.evaluate((sel) => ((document.querySelector(sel) as HTMLElement | null)?.innerText ?? '').replace(/\s+/g, ' '), VERSE_BOX)
 
-    for (const [kind, numbered] of [
-      ['superscript', true],
-      ['inline', true],
-      ['hidden', false]
-    ] as const) {
-      await invoke(h.page, 'library:saveLayout', {
-        ...shipped,
-        verseNumberStyle: kind,
-        showVerseNumber: true
-      })
+    /** How verse 17 is numbered in the words up now. */
+    const numbering = (text: string): string =>
+      /¹⁷\s*For God sent/.test(text)
+        ? 'superscript'
+        : /(^|[^\d:-])17\s*For God sent/.test(text)
+          ? 'inline'
+          : text.includes('For God sent')
+            ? 'hidden'
+            : 'unshown'
+
+    for (const numbers of ['superscript', 'inline', 'hidden'] as const) {
+      await invoke(h.page, 'settings:patch', { bible: { general: { verseNumbers: numbers } } })
       await invoke(h.page, 'program:clear')
       await show({ type: 'scripture', verses, ref: 'John 3:16-17', translation: 'KJV' }, 'God so loved')
 
-      // Two verses, so 17 is numbered whenever numbering is on. The reference
-      // "John 3:16-17" is painted in its own region, so match the number where
-      // the verse text is rather than anywhere on screen. Both facts are polled
-      // together: the projector refetches the layout on its own event, and
-      // reading one of them early would pass against the previous style.
-      await expect
-        .poll(
-          async () => {
-            const m = await marks()
-            return { superscript: m.sup > 0, numbered: /(^|[^\d:-])17\s*For God sent/.test(m.text) }
-          },
-          { timeout: 10_000 }
-        )
-        .toEqual({ superscript: kind === 'superscript', numbered })
+      // Polled: the format reaches the projector with the program state, and
+      // reading it early would pass against the previous style.
+      await expect.poll(async () => numbering(await words()), { timeout: 10_000, message: `Verse numbers ${numbers}` }).toBe(numbers)
     }
   })
 
-  test('turning the translation name off takes it off the output', async () => {
-    await invoke(h.page, 'library:saveLayout', { ...shipped, showTranslationName: false })
+  test('turning Show translation off takes the translation name off the output', async () => {
+    await invoke(h.page, 'settings:patch', { bible: { general: { showTranslation: false } } })
     await invoke(h.page, 'program:clear')
     await showJohn()
     await expect.poll(painted, { timeout: 10_000 }).not.toContain('(KJV)')
     expect(await painted()).toContain('John 3:16')
   })
 
-  test('the scripture layout chosen in Settings is the one the projector uses', async () => {
-    // The browser display theme picks between saved
-    // scripture layouts, and the LAN browser display honours it. The projector
-    // has to agree, or the operator's choice only reaches half the audience.
-    const alt: DisplayLayout = {
+  test('the scripture theme chosen in Settings is the one the projector uses', async () => {
+    // The default scripture theme in Settings › Outputs is what a screen with
+    // none of its own sets verses in, and the LAN browser display honors it.
+    // The projector has to agree, or the operator's choice only reaches half the audience.
+    const alt: Theme = {
       ...shipped,
       id: `${P}-alt-scripture`,
       name: `${P} alternate scripture`,
-      regions: shipped.regions.map((r) =>
-        r.kind === 'scripture' ? { ...r, rect: { x: 50, y: 6, w: 45, h: 20 } } : { ...r, visible: false }
-      )
+      system: false,
+      textRect: canvasRect(50, 6, 45, 20),
+      // Its reference not seen: there to map, not to show.
+      textSlots: (shipped.textSlots ?? []).map((slot) => ({ ...slot, opacity: 0 }))
     }
-    await invoke(h.page, 'library:saveLayout', alt)
+    await invoke(h.page, 'library:saveTheme', alt)
     const before = await invoke<Settings>(h.page, 'settings:get')
     await invoke(h.page, 'settings:patch', { display: { scriptureLayoutId: alt.id } })
 
     try {
       await invoke(h.page, 'program:clear')
       await showJohn()
-      await expect
-        .poll(async () => Math.round((await regionFraction('God so loved')).x * 100), { timeout: 10_000 })
-        .toBe(50)
+      await expect.poll(async () => Math.round((await boxFraction()).x * 100), { timeout: 10_000 }).toBe(50)
     } finally {
       await invoke(h.page, 'settings:patch', {
         display: { scriptureLayoutId: before.display.scriptureLayoutId }
       })
-      await invoke(h.page, 'library:deleteLayout', alt.id)
+      await invoke(h.page, 'library:deleteTheme', alt.id)
     }
   })
 })

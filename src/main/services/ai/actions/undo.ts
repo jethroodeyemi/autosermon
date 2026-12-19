@@ -17,7 +17,7 @@
  * written over.
  */
 import { createHash } from 'node:crypto'
-import type { Folder, Id, Look, LibraryCollection, Macro, MacroCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
+import type { Folder, Id, Look, LibraryCollection, Macro, MacroCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, ThemeCategory } from '@shared/types'
 import type { ServiceContext } from '../../../context'
 import { assetsInUse, assetsOnScreen } from '../../media-use'
 
@@ -29,7 +29,7 @@ export type UndoKind =
   | 'playlistFolder'
   | 'prop'
   | 'theme'
-  | 'layout'
+  | 'themeCategory'
   | 'stageLayout'
   | 'message'
   | 'messageTheme'
@@ -188,7 +188,7 @@ const COLLECTIONS: Partial<Record<UndoKind, LibraryCollection>> = {
   playlistFolder: 'playlistFolders',
   prop: 'props',
   theme: 'themes',
-  layout: 'layouts',
+  themeCategory: 'themeCategories',
   stageLayout: 'stageLayouts',
   message: 'messages',
   messageTheme: 'messageThemes',
@@ -234,7 +234,7 @@ const NOUN: Record<UndoKind, string> = {
   playlistFolder: 'a playlist folder',
   prop: 'a prop',
   theme: 'a theme',
-  layout: 'a layout',
+  themeCategory: 'a theme category',
   stageLayout: 'a stage layout',
   message: 'a message',
   messageTheme: 'a message theme',
@@ -384,9 +384,9 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
       if (before === null) await ctx.invoke('library:deleteTheme', id)
       else await ctx.invoke('library:saveTheme', before as Theme)
       return 'done'
-    case 'layout':
-      if (before === null) await ctx.invoke('library:deleteLayout', id)
-      else await ctx.invoke('library:saveLayout', before as DisplayLayout)
+    case 'themeCategory':
+      if (before === null) await ctx.invoke('library:deleteThemeCategory', id)
+      else await ctx.invoke('library:saveThemeCategory', before as ThemeCategory)
       return 'done'
     case 'stageLayout':
       if (before === null) await ctx.invoke('library:deleteStageLayout', id)

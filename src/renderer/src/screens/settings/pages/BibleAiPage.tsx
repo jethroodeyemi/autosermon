@@ -43,11 +43,10 @@ const TABS = ['Detection', 'Search', 'AI notes', 'General', 'Translations']
 const RECOMMENDED_GUIDANCE = defaultSettings().bible.aiNotes.guidance
 
 
-/** The switches in `bible.general`; the colours and the threshold are not. */
-type GeneralBoolKey = Exclude<
-  keyof Settings['bible']['general'],
-  'directColor' | 'paraphraseColor' | 'autoLiveThreshold' | 'autoLiveKinds'
->
+/** The switches in `bible.general`. */
+type GeneralBoolKey = {
+  [K in keyof Settings['bible']['general']]-?: Settings['bible']['general'][K] extends boolean ? K : never
+}[keyof Settings['bible']['general']]
 
 export const BibleAiPage: React.FC = () => {
   const [tab, setTab] = useSettingsTab(TABS)
@@ -467,6 +466,21 @@ const GeneralTab: React.FC = () => {
           value={g.paraphraseColor}
           onChange={(paraphraseColor) => patchSettings({ bible: { general: { paraphraseColor } } })}
         />
+        {/*
+          How verses read on every screen, whatever theme they are set in.
+          Each scripture layout had its own; the default one's are these now.
+        */}
+        <SegRow
+          label="Verse numbers"
+          value={g.verseNumbers}
+          options={[
+            { value: 'superscript' as const, label: 'Superscript' },
+            { value: 'inline' as const, label: 'Inline' },
+            { value: 'hidden' as const, label: 'Hidden' }
+          ]}
+          onChange={(verseNumbers) => void patchSettings({ bible: { general: { verseNumbers } } })}
+        />
+        {toggle('showTranslation', 'Show translation', 'After the reference, such as John 3:16 (KJV)')}
       </Card>
     </Stack>
   )

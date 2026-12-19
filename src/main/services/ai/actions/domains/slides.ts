@@ -6,7 +6,7 @@
  * when it goes live.
  *
  * Layer actions work on any slide: an item's, a prop's, a message theme's, or
- * the layers a slide theme stamps on every slide (see targets.ts).
+ * the layers a theme stamps on every slide (see targets.ts).
  */
 import { makeId } from '@shared/defaults'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
@@ -262,7 +262,7 @@ export const slideActions: ActionSpec[] = [
   {
     name: 'add_layer',
     domain: 'slides',
-    summary: 'Add a layer (text, image, video, shape, timer, icon, HTML) to a slide, a prop, a message theme or a slide theme.',
+    summary: 'Add a layer (text, image, video, shape, timer, icon, HTML) to a slide, a theme, a prop or a message theme.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem', 'props:save', 'messages:saveTheme', 'library:saveTheme'],
@@ -295,7 +295,7 @@ export const slideActions: ActionSpec[] = [
     args: object({ ...TARGET_FIELDS, layerId: str('Layer id (or its name) from read.'), changes: anyObject('The fields to change.') }),
     /*
      * A layer's words replaced, anywhere; and any change at all to a layer of
-     * a slide theme or a message theme, which every slide or message wearing
+     * a theme or a message theme, which every slide or message wearing
      * it shows.
      */
     async loses(a, env) {

@@ -111,7 +111,6 @@ const asset = (id: string, name: string, extra: Partial<MediaAsset> = {}): Media
 const holders = (items: ServiceItem[], more: Partial<AssetHolders> = {}): AssetHolders => ({
   items,
   themes: [],
-  layouts: [],
   props: [],
   messageThemes: [],
   ...more
@@ -139,7 +138,7 @@ describe('which media a person browses', () => {
 /* ------------------------------------------------------------ in use */
 
 describe('what is using a picture', () => {
-  it('counts slides, items in Recovery, themes, layouts, props and message themes', () => {
+  it('counts slides, items in Recovery, themes (scripture ones too), props and message themes', () => {
     const used = use.assetsInUse(
       holders([item('i1', 'Song', [slide('s1', 'bg1', 'layer1')]), item('t1', 'Deleted, in Recovery', [slide('s2', 'bin1')])], {
         themes: [
@@ -151,9 +150,10 @@ describe('what is using a picture', () => {
             background: { type: 'image', value: '', assetId: 'theme1' },
             textStyle: {} as never,
             layers: []
-          } as never
+          } as never,
+          // A scripture theme, once a layout of its own, is a theme like any other.
+          { id: 'layout-scripture', name: 'Full screen', system: true, active: true, background: { type: 'image', value: '', assetId: 'layout1' }, textStyle: {} as never, layers: [] } as never
         ],
-        layouts: [{ id: 'l', background: { type: 'image', value: '', assetId: 'layout1' } } as never],
         props: [{ id: 'p', name: 'Prop', slide: slide('ps', 'prop1'), createdAt: 0, updatedAt: 0 }],
         messageThemes: [{ id: 'm', name: 'M', slide: slide('ms', undefined, 'msg1'), textLayerId: null, createdAt: 0, updatedAt: 0 }]
       })
@@ -827,7 +827,7 @@ describe('the media store', () => {
     const spare = await store().importBuffer('Spare.png', bytesFor('spare'))
     const themed = await store().importBuffer('Themed.png', bytesFor('themed'))
     h.library.holders = holders([item('song', 'Song', [slide('s1', used.id)])], {
-      layouts: [{ id: 'look', background: { type: 'image', value: '', assetId: themed.id } } as never]
+      themes: [{ id: 'look', name: 'Look', system: false, active: true, background: { type: 'image', value: '', assetId: themed.id }, textStyle: {} as never, layers: [] } as never]
     })
 
     await call('media:delete', [used.id, spare.id, themed.id])

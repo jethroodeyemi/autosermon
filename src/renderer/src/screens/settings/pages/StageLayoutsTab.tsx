@@ -26,7 +26,6 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 const StagePreview = React.memo(function StagePreview({ layout }: { layout: StageLayout }) {
   const program = useStore((st) => st.program)
   const themes = useStore((st) => st.themes)
-  const layouts = useStore((st) => st.layouts)
   const stageLayouts = useStore((st) => st.stageLayouts)
   const items = useStore((st) => st.items)
   const timerSeconds = useStore((st) => st.timer.remaining)
@@ -39,7 +38,6 @@ const StagePreview = React.memo(function StagePreview({ layout }: { layout: Stag
       layout={layout}
       state={program}
       themes={themes}
-      layouts={layouts}
       timerSeconds={timerSeconds}
       timerActive={timerActive}
       timerLabel={timerLabel}

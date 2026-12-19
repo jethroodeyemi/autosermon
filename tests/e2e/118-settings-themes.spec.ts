@@ -10,7 +10,7 @@ import { expect, test, type Locator } from '@playwright/test'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { categoriesIn, goTo, invoke, launch, menuEntry, pickTheme, storeState, themesIn, type Harness } from './helpers'
 import type { MessageTheme, ProgramState, Prop, Settings, Theme } from '../../src/shared/types'
 import { defaultTextStyle } from '../../src/shared/defaults'
 
@@ -128,27 +128,32 @@ test.describe('slide themes', () => {
     await card(id).hover()
     return card(id)
   }
-  const pill = (name: 'All' | 'System' | 'My themes'): Locator =>
+  const pill = (name: 'All' | 'System' | 'My themes' | 'Scripture' | 'AI notes'): Locator =>
     h.page.locator('button[aria-pressed]', { hasText: new RegExp(`^${name}\\d+$`) })
   const filterFor = (name: string): Locator => h.page.locator(`[data-theme-card]`, { hasText: name })
 
-  test('the filter pills count the themes and narrow the grid', async () => {
+  test('the category pills count the themes and narrow the grid', async () => {
     await expect(pill('All')).toHaveAttribute('aria-pressed', 'true')
-    const system = (await themes()).filter((t) => t.system).length
+    // The slide themes that ship are in System; the scripture and AI notes ones in categories of their own.
+    const system = (await themes()).filter((t) => t.system && !t.categoryId).length
     expect(system).toBeGreaterThan(0)
     await expect(pill('System')).toContainText(String(system))
     await expect(pill('My themes')).toContainText('0')
+    const scripture = (await themes()).filter((t) => t.categoryId === 'category-scripture').length
+    expect(scripture).toBeGreaterThan(0)
+    await expect(pill('Scripture')).toContainText(String(scripture))
+    await expect(pill('AI notes')).toBeVisible()
 
-    // With none of your own the filter says so, and the grid is empty.
+    // With none of your own the category says so, and the grid is empty.
     await pill('My themes').click()
     await expect(pill('My themes')).toHaveAttribute('aria-pressed', 'true')
     await expect(cards()).toHaveCount(0)
-    await expect(h.page.getByText('No themes match this filter')).toBeVisible()
+    await expect(h.page.getByText('No themes in this category')).toBeVisible()
 
     await saveTheme(userTheme('a'))
     await saveTheme(userTheme('b', { active: false }))
     await expect(pill('My themes')).toContainText('2')
-    await expect(pill('All')).toContainText(String(system + 2))
+    await expect(pill('All')).toContainText(String((await themes()).length))
     await expect(cards()).toHaveCount(2)
     await expect(card(`${P}-a`).getByText('Yours', { exact: true })).toBeVisible()
 
@@ -158,7 +163,7 @@ test.describe('slide themes', () => {
     await expect(h.page.getByText('System', { exact: true }).first()).toBeVisible()
 
     await pill('All').click()
-    await expect(cards()).toHaveCount(system + 2)
+    await expect(cards()).toHaveCount((await themes()).length)
   })
 
   test('+ New theme makes a theme and opens it for editing', async () => {
@@ -326,13 +331,22 @@ test.describe('slide themes', () => {
 
   test('Show in menus hides a theme from the Theme menu and from the default, unless it is the default', async () => {
     const id = `${P}-a`
+    // One of yours still shown, so My themes has something to offer.
+    await saveTheme(userTheme('shown', { name: `${P} shown` }))
     const box = card(id).getByRole('checkbox', { name: `Show ${P} a2 in theme menus` })
     await expect(box).toBeChecked()
     await box.uncheck()
     await expect.poll(async () => (await theme(id))?.active).toBe(false)
 
-    const field = h.page.locator('select[title="Default theme for new items"]')
-    await expect(field.locator(`option[value="${id}"]`)).toHaveCount(0)
+    // The default's menu, by category, does not offer it.
+    const field = h.page.locator('[data-default-theme="items"]')
+    const offered = async (): Promise<string[]> => {
+      await field.click()
+      const names = (await categoriesIn(h.page)).includes('My themes') ? await themesIn(h.page, 'My themes') : []
+      await h.page.keyboard.press('Escape')
+      return names
+    }
+    expect(await offered()).not.toContain(`${P} a2`)
 
     // The theme menu of an item lists the shown themes only.
     const made = await h.page.evaluate(
@@ -341,28 +355,34 @@ test.describe('slide themes', () => {
     await goTo(h.page, 'service')
     await h.page.evaluate((i) => (window as unknown as { __STORE__: { getState: () => { setActiveItem: (id: string) => void } } }).__STORE__.getState().setActiveItem(i), made.id)
     await h.page.getByRole('button', { name: /^Theme ▾/ }).click()
-    const themeMenu = h.page.locator('[role="menu"]').last()
-    await expect(themeMenu).toBeVisible()
-    await expect(themeMenu.getByRole('menuitemcheckbox', { name: new RegExp(`^${P} b`) }), 'a hidden theme').toHaveCount(0)
-    await expect(themeMenu.getByRole('menuitemcheckbox', { name: new RegExp(`^${P} a2`) }), 'a hidden theme').toHaveCount(0)
+    await expect(h.page.locator('[role="menu"]').last()).toBeVisible()
+    const mine = await themesIn(h.page, 'My themes')
+    expect(mine, 'a theme shown in menus').toContain(`${P} shown`)
+    expect(mine, 'a hidden theme').not.toContain(`${P} b`)
+    expect(mine, 'a hidden theme').not.toContain(`${P} a2`)
     await h.page.keyboard.press('Escape')
 
     // Back on the page: shown again, it can be the default, and it stays in the list when hidden afterwards.
     await openPage('Slides')
     await box.check()
     await expect.poll(async () => (await theme(id))?.active).toBe(true)
-    await field.selectOption(id)
+    await pickTheme(h.page, field, 'My themes', `${P} a2`)
     await expect.poll(async () => (await settings()).ui.defaultThemeId).toBe(id)
+    await expect(field).toHaveAttribute('data-value', id)
     await box.uncheck()
     await expect.poll(async () => (await theme(id))?.active).toBe(false)
-    await expect(field.locator(`option[value="${id}"]`)).toHaveCount(1)
-    await expect(field).toHaveValue(id)
-    await field.selectOption('')
+    await expect(field).toHaveAttribute('data-value', id)
+    await expect(field).toContainText(`${P} a2`)
+    expect(await offered()).toContain(`${P} a2`)
+    await field.click()
+    await menuEntry(h.page, 'None').click()
     await expect.poll(async () => (await settings()).ui.defaultThemeId).toBeNull()
-    await expect(field.locator(`option[value="${id}"]`)).toHaveCount(0)
+    await expect(field).toHaveAttribute('data-value', '')
+    expect(await offered()).not.toContain(`${P} a2`)
     await box.check()
     await expect.poll(async () => (await theme(id))?.active).toBe(true)
-    await expect(field.locator(`option[value="${id}"]`)).toHaveCount(1)
+    expect(await offered()).toContain(`${P} a2`)
+    await storeCall('deleteTheme', `${P}-shown`)
   })
 
   test('a theme that cannot be saved or deleted says so, and nothing changes', async () => {
@@ -403,11 +423,11 @@ test.describe('slide themes', () => {
     await expect(card(id)).toHaveCount(1)
 
     // The default theme field puts back what it was when the setting cannot be written.
-    const field = h.page.locator('select[title="Default theme for new items"]')
+    const field = h.page.locator('[data-default-theme="items"]')
     await failing(['settings:patch'])
-    await field.selectOption(id)
+    await pickTheme(h.page, field, 'My themes', `${P} a2`)
     await expect(toast(/Could not change the default theme/)).toBeVisible()
-    await expect(field).toHaveValue('')
+    await expect(field).toHaveAttribute('data-value', '')
     await failing([])
     expect((await settings()).ui.defaultThemeId).toBeNull()
   })

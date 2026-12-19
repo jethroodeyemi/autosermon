@@ -15,6 +15,7 @@ import { ProgramView } from '@/components/slide/ProgramView'
 import { MultiviewView } from '@/components/slide/MultiviewView'
 import { StageView } from '@/components/slide/StageView'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { scriptureThemeOf } from '@shared/scripture-themes'
 import { serverNeededBesidesDisplay } from '@shared/web-display'
 import { Dot, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
@@ -83,7 +84,6 @@ interface PreviewPictureProps {
  */
 const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, width }: PreviewPictureProps) {
   const program = useStore((st) => st.program)
-  const layouts = useStore((st) => st.layouts)
   const themes = useStore((st) => st.themes)
   // Stage screens' previews paint their stage layouts, the Item object by name.
   const stageLayouts = useStore((st) => st.stageLayouts)
@@ -119,7 +119,6 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
         state={program}
         self={null}
         width={width}
-        layouts={layouts}
         themes={themes}
         timerSeconds={timer.remaining}
         timerActive={timer.running}
@@ -140,7 +139,6 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
         output={shown}
         themes={themes}
         width={width}
-        layouts={layouts}
         timerSeconds={timer.remaining}
         timerActive={timer.running}
         timerLabel={timer.label}
@@ -157,7 +155,6 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
       output={shown}
       themes={themes}
       width={width}
-      layouts={layouts}
       timerSeconds={timer.remaining}
       timerLabel={timer.label}
       timerActive={timer.running}
@@ -196,8 +193,9 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const clearAudio = useStore((st) => st.clearAudio)
   const setDisplay = useStore((st) => st.setDisplay)
   const setAudience = useStore((st) => st.setAudience)
-  const setOverlay = useStore((st) => st.setOverlay)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
+  const openThemeEditor = useStore((st) => st.openThemeEditor)
+  const libraryThemes = useStore((st) => st.themes)
   const patchSettings = useStore((st) => st.patchSettings)
   const refreshServer = useStore((st) => st.refreshServer)
 
@@ -407,6 +405,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   ]
   const titled = (what: string, key: string | undefined): string => (key ? `${what} (${key})` : what)
 
+  const verseTheme = scriptureThemeOf(libraryThemes, shown?.scriptureLayoutId, program.scriptureLayoutId)
+  const verseThemeId = libraryThemes.some((t) => t.id === verseTheme.id) ? verseTheme.id : null
   const previewItems = useCallback((): MenuItemSpec[] => {
     const target = displays.find((d) => d.id === program.displayId) ?? displays.find((d) => !d.primary) ?? displays[0]
     const targetIndex = target ? displays.indexOf(target) + 1 : 0
@@ -420,9 +420,11 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       })),
       {
         label: 'Edit scripture theme',
-        // Scoped to the output this preview is showing, not whatever output
-        // the theme editor was last opened for from somewhere else.
-        onSelect: () => setOverlay({ layoutOpen: true, layoutOutputId: shown?.id ?? null })
+        // The one the screen this preview shows sets its verses in.
+        disabled: !verseThemeId,
+        onSelect: () => {
+          if (verseThemeId) openThemeEditor(verseThemeId)
+        }
       },
       {
         label: target ? `Open on Display ${targetIndex}` : 'No display available',
@@ -435,7 +437,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       { sep: true },
       { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
-  }, [clearLive, displays, hotkey, layers, program.displayId, setAudience, setDisplay, setOverlay, setSettingsPage, shown])
+  }, [clearLive, displays, hotkey, layers, program.displayId, setAudience, setDisplay, openThemeEditor, setSettingsPage, verseThemeId])
 
   /*
    * Only says something when there is something to say.

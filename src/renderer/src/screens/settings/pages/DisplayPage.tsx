@@ -10,11 +10,12 @@ import { serverNeededBesidesDisplay } from '@shared/web-display'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
-import { Badge, Button, Card, Empty, useToast } from '@/components/ui'
+import { Badge, Button, Card, Empty, Row, useToast } from '@/components/ui'
+import { ThemeSelect } from '@/components/ThemePicker'
+import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { OutputsCard } from './OutputsCard'
 import { LooksCard } from './LooksCard'
 import {
-  ActionRow,
   InfoRow,
   NoteRow,
   NumberRow,
@@ -120,54 +121,44 @@ const ScreensTab: React.FC = () => {
 }
 
 /**
- * The output themes every screen uses unless it has its own.
+ * The themes every screen sets verses and AI notes in unless its look names
+ * its own (Looks, below).
  *
  * These sat on the Web display tab as "Browser display theme", but the browser
  * takes its look from the screen it mirrors, and these two ids are the
  * fallback for every screen in the room without a theme attached. Here, above
- * the screens, is where they apply. The "Fade scripture transition" switch that
- * sat with them is gone: each theme's own "Fade when content changes" decides
- * that, per screen.
+ * the screens, is where they apply. Any theme can be one, chosen from its
+ * category; it is edited in the theme editor like any other.
  */
 const DefaultThemeCard: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
-  const setOverlay = useStore((s) => s.setOverlay)
-  const layouts = useStore((s) => s.layouts)
+  const themes = useStore((s) => s.themes)
   if (!settings) return null
   const d = settings.display
-  const scripture = layouts.filter((l) => l.target === 'scripture')
-  const notes = layouts.filter((l) => l.target === 'notes')
 
   return (
     <Card title="Default themes" desc="For screens without their own">
-      {scripture.length > 0 ? (
-        <SelectRow
-          label="Scripture"
-          value={d.scriptureLayoutId ?? scripture[0].id}
-          options={scripture.map((l) => ({ value: l.id, label: l.name }))}
+      <Row label="Scripture">
+        <ThemeSelect
+          value={scriptureThemeOf(themes, d.scriptureLayoutId).id}
+          all
+          aria-label="Default scripture theme"
+          data-default-theme="scripture"
+          style={{ width: 220 }}
           onChange={(scriptureLayoutId) => void patchSettings({ display: { scriptureLayoutId } })}
         />
-      ) : (
-        <NoteRow>No scripture themes yet</NoteRow>
-      )}
-      {notes.length > 0 && (
-        <SelectRow
-          label="AI notes"
-          value={d.notesLayoutId ?? notes[0].id}
-          options={notes.map((l) => ({ value: l.id, label: l.name }))}
+      </Row>
+      <Row label="AI notes">
+        <ThemeSelect
+          value={notesThemeOf(themes, d.notesLayoutId).id}
+          all
+          aria-label="Default AI notes theme"
+          data-default-theme="notes"
+          style={{ width: 220 }}
           onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
         />
-      )}
-      {/*
-        Always the default theme, never whatever screen's theme a right-click
-        left behind: layoutOutputId is cleared here, not only set elsewhere.
-      */}
-      <ActionRow
-        label="Theme editor"
-        button="Open"
-        onClick={() => setOverlay({ layoutOpen: true, layoutOutputId: null })}
-      />
+      </Row>
     </Card>
   )
 }

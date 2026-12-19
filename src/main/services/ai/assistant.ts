@@ -30,6 +30,8 @@ import type {
 } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import type { LibraryParts } from '@shared/ipc'
+import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
+import { themesByCategory } from '@shared/theme-categories'
 import type { ServiceContext } from '../../context'
 import { NO_PROVIDER, asArray, asRecord, asString, cancelSignal, errorMessage, isCancelled } from './providers'
 import { attachmentLine, intakeAttachments } from './actions/attach'
@@ -101,7 +103,7 @@ export const META_TOOLS: ToolSpec[] = [
       type: 'object',
       properties: {
         scope: { type: 'string', enum: scopes, description: 'What to read.' },
-        id: { type: 'string', description: 'The record, for single-record scopes (item, prop, theme, playlist, schedule, layout, stage_layout, transcript, attachment_text…).' },
+        id: { type: 'string', description: 'The record, for single-record scopes (item, prop, theme, playlist, schedule, stage_layout, transcript, attachment_text…).' },
         query: { type: 'string', description: 'Filter by name or words; for compare, the translations ("KJV,NIV").' },
         folderId: { type: 'string', description: 'items: a library folder; media: a shelf ("unfiled" for none).' },
         playlistId: { type: 'string', description: 'items: only this playlist’s.' },
@@ -112,7 +114,7 @@ export const META_TOOLS: ToolSpec[] = [
         translation: { type: 'string', description: 'verses / chapter: a translation abbreviation.' },
         offset: { type: 'integer', description: 'Paging: how many to skip.' },
         limit: { type: 'integer', description: 'Paging: how many (up to 100).' },
-        full: { type: 'boolean', description: 'item (with slide), prop, theme, message_theme, layout, schedule: the stored JSON.' }
+        full: { type: 'boolean', description: 'item (with slide), prop, theme, message_theme, schedule: the stored JSON.' }
       },
       required: ['scope']
     }
@@ -345,7 +347,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     const facts: Record<string, unknown> = {}
     let parts: LibraryParts = {}
     try {
-      parts = await ctx.invoke('library:parts', ['items', 'playlists', 'folders', 'themes', 'props', 'messages', 'messageThemes', 'stageLayouts', 'layouts', 'schedules'], null)
+      parts = await ctx.invoke('library:parts', ['items', 'playlists', 'folders', 'themes', 'themeCategories', 'props', 'messages', 'messageThemes', 'stageLayouts', 'schedules'], null)
       const items = parts.items ?? []
       const playlists = parts.playlists ?? []
       const schedules = parts.schedules ?? []
@@ -357,8 +359,14 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       facts.props = names(parts.props, 40)
       facts.messages = names(parts.messages, 30)
       facts.messageThemes = names(parts.messageThemes, 20)
-      facts.themes = names(parts.themes, 40)
-      facts.looks = (parts.layouts ?? []).slice(0, 30).map((l) => ({ id: l.id, name: l.name, target: l.target }))
+      // By category, as the theme menus list them: Scripture and AI notes hold the ones verses and notes are set in.
+      const themes = parts.themes ?? []
+      facts.themes =
+        themes.length <= 40
+          ? themesByCategory(themes, parts.themeCategories ?? [])
+              .filter((group) => group.themes.length > 0)
+              .map((group) => ({ category: group.category.name, themes: group.themes.map((t) => ({ id: t.id, name: t.name })) }))
+          : `${themes.length} (read scope "themes" lists them by category)`
       facts.stageLayouts = names(parts.stageLayouts, 30)
       facts.schedules = schedules.length <= 20 ? schedules.map((s) => ({ id: s.id, name: s.name, sessions: s.sessions.length })) : `${schedules.length} (read to list them)`
     } catch {
@@ -374,8 +382,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     try {
       const outputs = await ctx.invoke('program:outputs')
       const display = settings?.display
-      const lookOf = (own: string | null | undefined, fallback: string | null | undefined): string | null =>
-        own ? nameOf(parts.layouts, own) : fallback ? `${nameOf(parts.layouts, fallback)} (the default)` : null
+      // The theme a screen sets verses or notes in: its own, else the default's (said so).
+      const setIn = (theme: { name: string }, own: string | null | undefined): string => (own ? theme.name : `${theme.name} (the default)`)
       facts.screens = outputs.map((o) => ({
         id: o.id,
         name: o.name,
@@ -385,8 +393,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
           ? { stageLayout: nameOf(parts.stageLayouts, o.stageLayoutId ?? null) }
           : {
               theme: nameOf(parts.themes, o.themeId),
-              scriptureLook: lookOf(o.scriptureLayoutId, display?.scriptureLayoutId),
-              notesLook: lookOf(o.notesLayoutId, display?.notesLayoutId)
+              scriptureTheme: setIn(scriptureThemeOf(parts.themes ?? [], o.scriptureLayoutId, display?.scriptureLayoutId), o.scriptureLayoutId),
+              notesTheme: setIn(notesThemeOf(parts.themes ?? [], o.notesLayoutId, display?.notesLayoutId), o.notesLayoutId)
             }),
         ...(o.background ? { background: o.background } : {}),
         ...(o.blackout ? { blackout: true } : {})
@@ -489,7 +497,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '',
       'Words',
       '- A running order is a playlist (create_playlist). A schedule is the order of service with times, run by the Timer (create_schedule).',
-      '- A screen’s look is its slide theme together with its scripture and AI notes looks: for "use the lower third look" give update_output look: "Lower third", which sets all three of that name at once.',
+      '- A screen’s look is its theme together with the themes its verses and AI notes are set in: for "use the lower third look" give update_output look: "Lower third", which sets all three of that name at once. set_scripture_theme and set_notes_theme choose one of them, and which of its text boxes take the words.',
       '- A livestream’s green is its keying green, #00b140 (what the video mixer keys out), not CSS green.',
       '- A picture or video put on a slide is an image or video layer (add_layer, a slide’s layers, add_media_slides), placed and sized like any layer; it goes in the slide’s background only when the operator says background.',
       '- A prop sits over the slides until taken down; a message is words over everything for a while; a stage layout is what a stage screen shows.',
@@ -504,7 +512,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '- Never ask for, type, store or repeat a secret (API keys, passwords, PINs, tokens). Open the Settings page where it is entered (act open_settings) and tell them to type it there. A secret typed into the chat has already been removed.',
       '- Payments: you can only open the existing checkout or billing page in their browser; nothing is bought until they pay there.',
       '- Attached files are listed under attachments; pictures and videos are already in the media library with an assetId.',
-      '- Slides, props and stage layouts are 1920×1080 pixels; layers take rect {x,y,w,h}, or position (top-left … bottom-right, center, full) with size (small|medium|large) and margin. Scripture looks use percent of the screen.',
+      '- Slides, themes, props and stage layouts are 1920×1080 pixels; layers take rect {x,y,w,h}, or position (top-left … bottom-right, center, full) with size (small|medium|large) and margin.',
       '- "Undo that" means act undo_last.',
       '- A result with needsAnswer lists what the operator has to decide (a schedule’s start, its triggers, where an import goes). Ask them exactly that, in one short question offering the options given, and wait; never choose for them. Then call the action again with their answers.',
       '',

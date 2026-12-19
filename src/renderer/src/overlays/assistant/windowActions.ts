@@ -122,7 +122,6 @@ const readUi = (): Record<string, unknown> => {
       ...(st.overlayEditor ? { overlayEditor: st.overlayEditor } : {}),
       ...(st.reflow ? { reflowEditor: { itemId: st.reflow.itemId } } : {}),
       ...(st.stageEditor ? { stageEditor: st.stageEditor } : {}),
-      ...(st.layoutOpen ? { layoutEditor: { outputId: st.layoutOutputId } } : {}),
       ...(st.mediaModal ? { mediaWindow: st.mediaModal } : {})
     }
   }
@@ -369,9 +368,6 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_stage_layout_editor':
         st.openStageEditor((a.layoutId as string | null) ?? null, (a.outputId as string | null) ?? null)
         return done('Opened the stage layout editor')
-      case 'open_layout_editor':
-        st.setOverlay({ layoutOpen: true, layoutOutputId: (a.outputId as string | null) ?? null, layoutThemeId: (a.layoutId as string | null) ?? null })
-        return done('Opened the scripture and notes look editor')
       case 'open_playlist':
         st.setScreen('service')
         st.showPlaylist(str(a.playlistId))
@@ -391,7 +387,6 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
             (k === 'slide-editor' && st.editorOpen) ||
             (k === 'overlay-editor' && !!st.overlayEditor) ||
             (k === 'reflow-editor' && !!st.reflow) ||
-            (k === 'layout-editor' && st.layoutOpen) ||
             (k === 'stage-editor' && !!st.stageEditor)
         ).length
         st.closeOverlays(true)
@@ -538,7 +533,9 @@ export function openAssistantTarget(target: AssistantTarget, say?: (level: 'warn
       st.openStageEditor(target.id, target.outputId ?? null)
       return
     case 'layout':
-      st.setOverlay({ layoutOpen: true, layoutOutputId: target.outputId ?? null, layoutThemeId: target.id ?? null })
+      // A scripture or AI notes layout of before 1.0.14 (a link in an older conversation) is the theme of the same id.
+      if (target.id) st.openThemeEditor(target.id)
+      else st.setSettingsPage('display')
       return
     case 'playlist':
       st.setScreen('service')

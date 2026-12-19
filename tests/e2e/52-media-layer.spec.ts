@@ -11,7 +11,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
-import type { Background, MediaAsset, ProgramState, ServiceItem } from '../../src/shared/types'
+import type { Background, MediaAsset, ProgramState, ServiceItem, Theme } from '../../src/shared/types'
 
 let h: Harness
 let asset: MediaAsset
@@ -142,11 +142,8 @@ test('a blackout cuts the media layer too', async () => {
 })
 
 test('a theme can say "no fill", which is what makes the layer visible behind scripture', async () => {
-  const layouts = await storeState<Array<{ id: string; target: string; background: Background }>>(
-    h.page,
-    'layouts'
-  )
-  const scripture = layouts.find((l) => l.target === 'scripture')
+  const themes = await storeState<Theme[]>(h.page, 'themes')
+  const scripture = themes.find((t) => t.categoryId === 'category-scripture')
   expect(scripture, 'there is no scripture theme to test with').toBeTruthy()
 
   // Every other fill type paints edge to edge, so without 'none' the media
@@ -156,15 +153,16 @@ test('a theme can say "no fill", which is what makes the layer visible behind sc
     'the background kinds a theme may use'
   ).toContain(scripture!.background.type)
 
-  const saved = await invoke<{ id: string }>(h.page, 'library:saveLayout', {
+  const saved = await invoke<{ id: string }>(h.page, 'library:saveTheme', {
     ...scripture,
-    id: '52-none-layout',
+    id: '52-none-theme',
     name: '52 No fill',
+    system: false,
     background: { type: 'none', value: '' }
   })
-  expect(saved.id).toBe('52-none-layout')
+  expect(saved.id).toBe('52-none-theme')
 
-  await invoke(h.page, 'settings:patch', { display: { scriptureLayoutId: '52-none-layout' } })
+  await invoke(h.page, 'settings:patch', { display: { scriptureLayoutId: '52-none-theme' } })
   await invoke(h.page, 'program:showMedia', backdrop())
   await invoke(h.page, 'program:show', {
     type: 'scripture',
@@ -193,7 +191,7 @@ test('a theme can say "no fill", which is what makes the layer visible behind sc
 
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'settings:patch', { display: { scriptureLayoutId: null } })
-  await invoke(h.page, 'library:deleteLayout', '52-none-layout').catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', '52-none-theme').catch(() => undefined)
 })
 
 test('clicking a media tile sends it to the media layer, and clicking again is harmless', async () => {

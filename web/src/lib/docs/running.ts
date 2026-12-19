@@ -85,7 +85,7 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'Timer on screens',
-          p: 'Show timer, in Settings → Outputs → Timer, puts the countdown in the corner of every audience screen, and Timer on this screen, in Settings → Outputs → Screens, sets it for one screen (see Timer on a screen, in Scripture themes). For a countdown on a slide, choose Add timer in the slide editor; it has its own format, Show session name, Hide when timer is inactive, When timer ends and On overrun options.'
+          p: 'Show timer, in Settings → Outputs → Timer, puts the countdown in the corner of every audience screen, and Timer on this screen, in Settings → Outputs → Screens, sets it for one screen (see Timer on a screen, in Scripture and AI notes). For a countdown on a slide, choose Add timer in the slide editor; it has its own format, Show session name, Hide when timer is inactive, When timer ends and On overrun options.'
         },
         {
           h: 'Following the order of service',
@@ -328,7 +328,7 @@ export const RUNNING: DocGroup = {
             'File: New Playlist (Ctrl+Shift+N), New Item (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (⌥⌘B on a Mac), Restore from Backup…, Settings… (Ctrl+,), Exit.',
             'Edit: Undo, Redo, Cut, Copy, Paste, Delete, Select All, Find Slide… (Ctrl+K).',
             'View: Actual Size, Zoom In, Zoom Out, Toggle Full Screen.',
-            'Output: Audience On (Ctrl+Enter), Audience Off, Stage On, Stage Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display (Pick Automatically or a monitor), Looks (each saved look, then Edit Looks…), Scripture Theme….',
+            'Output: Audience On (Ctrl+Enter), Audience Off, Stage On, Stage Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display (Pick Automatically or a monitor), Looks (each saved look, then Edit Looks…).',
             'Help: Keyboard Shortcuts (Ctrl+/), Documentation, Report an Issue, Check for Updates…, Open Log Folder, About AutoSermon.'
           ],
           note: 'On a Mac, use ⌘ for Ctrl and ⌥ for Alt. About AutoSermon, Check for Updates… and Settings… are in the AutoSermon menu there, and there is a Window menu.'
@@ -370,7 +370,7 @@ export const RUNNING: DocGroup = {
             'Choose where to save it. The file is named with the date, such as AutoSermon-backup-2026-09-27.asbak.'
           ],
           list: [
-            'Included: every item, playlist and folder, themes, scripture and AI notes themes, props, messages and message themes, stage layouts, text import templates, schedules, media and its folders, and your settings, looks included.',
+            'Included: every item, playlist and folder, themes and their categories, props, messages and message themes, stage layouts, text import templates, schedules, media and its folders, and your settings, looks included.',
             'Not included: Bible translations, speech models, transcripts, recordings, your sign-in, API keys and the stream key.'
           ],
           note: 'Keep a backup somewhere other than this computer, such as a USB drive or a cloud folder. A Microsoft Store copy keeps its data in the Store’s own folder for the app, and uninstalling deletes it, so back up first. Settings → Version → App data folder → Open folder shows where the library is.'
@@ -389,7 +389,7 @@ export const RUNNING: DocGroup = {
           p: 'File → Export… (Ctrl+Shift+E, or ⌘⇧E on Mac) saves the open playlist as a service file (.assvc), with its items, themes, media and the schedule that uses them. With no playlist open, it saves the open item (.asitem).',
           list: [
             'Right-click a playlist and choose Export playlist, or an item and choose Export…, to export that one.',
-            'Themes export from Settings → Themes (right-click, Export), scripture and AI notes themes from the theme editor (right-click, Export…), and text import templates from Settings → Text import templates.',
+            'Themes export from Settings → Themes (right-click, Export), and text import templates from Settings → Text import templates.',
             'On the other computer, File → Import… (Ctrl+O, or ⌘O on Mac) adds them as new copies. Nothing already there is replaced.'
           ]
         },

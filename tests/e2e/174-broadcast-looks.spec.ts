@@ -17,7 +17,7 @@ import { expect, test, chromium, type Browser, type Page } from '@playwright/tes
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { invoke, launch, menuEntry, pickTheme, themesIn, type Harness } from './helpers'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import { BROADCAST, broadcastLooks, dummyBrand } from '../fixtures/broadcast-looks'
 import type { Layer, LayerMotion, Output, Slide, Theme } from '../../src/shared/types'
@@ -338,37 +338,41 @@ const store = (fn: string, ...args: unknown[]): Promise<unknown> =>
     [fn, args] as const
   )
 
-test('a slide theme’s Verses section puts it on a screen for verses, and sets the theme a reading moves to', async () => {
+test('a theme’s Verses section sets the theme a reading moves to, chosen by category, and leaves the screens to the looks', async () => {
   const savedTheme = async (id: string): Promise<Theme> =>
     (await invoke<{ themes?: Theme[] }>(h.page, 'library:parts', ['themes'], null)).themes!.find((t) => t.id === id)!
-  const screenOf = async (): Promise<Output> => (await invoke<Output[]>(h.page, 'program:outputs')).find((o) => o.id === output.id)!
   await store('refreshLibrary')
   await store('openThemeEditor', `${P}-full`)
   await h.page.getByRole('button', { name: 'Slide', exact: true }).click()
-  const section = h.page.locator('[data-theme-verses]')
+  const section = h.page.locator('[data-theme-next]')
   await expect(section).toBeVisible()
-
-  // Ticking the screen sets its verses in this theme; unticking gives it the default back.
-  const tick = section.getByRole('checkbox', { name: 'Screen 174' })
-  await expect(tick).not.toBeChecked()
-  await tick.check()
-  await expect.poll(async () => (await screenOf()).scriptureLayoutId).toBe(`${P}-full`)
-  await tick.uncheck()
-  await expect.poll(async () => (await screenOf()).scriptureLayoutId).toBeNull()
+  // Which screens set their verses in it is each screen's look's to say, not the theme's.
+  await expect(section.getByRole('checkbox')).toHaveCount(0)
 
   // The theme the reading moves to, and after how long: saved on the theme at once.
-  const then = section.getByLabel('Then move to', { exact: true })
-  await expect(then).toHaveValue(`${P}-beside`)
-  await then.selectOption({ value: '' })
+  const then = section.getByRole('button', { name: 'Then move to', exact: true })
+  await expect(then).toHaveAttribute('data-value', `${P}-beside`)
+  await expect(then).toContainText(`${P} Beside`)
+  await then.click()
+  await menuEntry(h.page, 'None').click()
   await expect.poll(async () => (await savedTheme(`${P}-full`)).next ?? null).toBeNull()
-  await then.selectOption({ value: `${P}-beside` })
+  await expect(then).toHaveAttribute('data-value', '')
+  await expect(section.getByLabel('Move after seconds', { exact: true }), 'no move, no wait').toHaveCount(0)
+  await pickTheme(h.page, then, 'My themes', `${P} Beside`)
   await expect.poll(async () => (await savedTheme(`${P}-full`)).next).toEqual({ themeId: `${P}-beside`, after: 8 })
   const after = section.getByLabel('Move after seconds', { exact: true })
   await after.fill('4')
   await after.press('Enter')
   await expect.poll(async () => (await savedTheme(`${P}-full`)).next).toEqual({ themeId: `${P}-beside`, after: 4 })
   // A theme cannot move to itself.
-  expect(await then.locator('option').allTextContents()).not.toContain(`${P} Full`)
+  await then.click()
+  const offered = await themesIn(h.page, 'My themes')
+  expect(offered).toContain(`${P} Beside`)
+  expect(offered).not.toContain(`${P} Full`)
+  // Escape closes the menu alone: the editor it was opened in stays.
+  await h.page.keyboard.press('Escape')
+  await expect(h.page.getByRole('menu')).toHaveCount(0)
+  await expect(h.page.locator('[data-screen-label="Slide editor"]'), 'Escape for the menu closed the theme editor').toBeVisible()
 
   // The editor's own Save, of an edit made before, keeps it.
   await h.page.getByPlaceholder('Untitled theme', { exact: true }).fill(`${P} Full screen`)

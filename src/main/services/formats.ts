@@ -28,6 +28,7 @@ import { QR_TEXT_MAX } from '@shared/qr'
 import { NEXT_THEME_MAX_S } from '@shared/verse-slide'
 import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
+import { cleanCategoryName, isFixedCategory } from '@shared/theme-categories'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import { PROPRESENTER_ORIGIN } from './media-use'
 import type {
@@ -66,6 +67,7 @@ import type {
   TextStyle,
   TextTemplate,
   Theme,
+  ThemeCategory,
   ThemeTextSlot,
   Transition
 } from '@shared/types'
@@ -564,12 +566,27 @@ export const coerceTheme = (v: unknown): Theme | null => {
   if (move) theme.move = move
   const slots = coerceTextSlots(v.textSlots)
   if (slots.length > 0) theme.textSlots = slots
+  // The category it is filed in (shared/theme-categories.ts); absent, where it started.
+  if (typeof v.categoryId === 'string' && v.categoryId.trim() && v.categoryId.length <= 200) theme.categoryId = v.categoryId
   // Its pieces back to front: only keys a theme writes, each once.
   if (Array.isArray(v.stack)) {
     const stack = [...new Set(v.stack.filter((k): k is string => typeof k === 'string' && /^(text|layer):./.test(k)))].slice(0, 500)
     if (stack.length > 0) theme.stack = stack
   }
   return theme
+}
+
+/** A category themes are filed in (shared/theme-categories.ts); one with no name is none. */
+export const coerceThemeCategory = (v: unknown): ThemeCategory | null => {
+  if (!isRecord(v)) return null
+  const name = cleanCategoryName(v.name)
+  const id = str(v.id).trim()
+  if (!name || !id || id.length > 200) return null
+  const now = Date.now()
+  const category: ThemeCategory = { id, name, createdAt: num(v.createdAt, now), updatedAt: num(v.updatedAt, now) }
+  // System and My themes are fixed whatever a file says; no other can claim to be.
+  if (isFixedCategory(id)) category.system = true
+  return category
 }
 
 /**
@@ -945,7 +962,13 @@ export interface BackupPayload {
   themes: Theme[]
   templates: TextTemplate[]
   schedules: Schedule[]
-  layouts: DisplayLayout[]
+  /**
+   * The scripture and AI notes layouts of a backup from before 1.0.14, which
+   * a restore makes themes of (shared/scripture-themes.ts). Never written now.
+   */
+  layouts?: DisplayLayout[]
+  /** The categories themes are filed in; absent in older backups, which keep the ones here. */
+  themeCategories?: ThemeCategory[]
   media: MediaAsset[]
   /**
    * Media shelves.
@@ -1092,7 +1115,10 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
         themes: arr(raw.themes).map(coerceTheme).filter(notNull),
         templates: arr(raw.templates).map(coerceTemplate).filter(notNull),
         schedules: arr(raw.schedules).map(coerceSchedule).filter(notNull),
-        layouts: arr(raw.layouts).map(coerceLayout).filter(notNull),
+        ...(Array.isArray(raw.layouts) && raw.layouts.length > 0 ? { layouts: raw.layouts.map(coerceLayout).filter(notNull) } : {}),
+        ...(Array.isArray(raw.themeCategories)
+          ? { themeCategories: raw.themeCategories.map(coerceThemeCategory).filter(notNull) }
+          : {}),
         media: arr(raw.media).map(coerceMediaAsset).filter(notNull),
         mediaFolders: arr(raw.mediaFolders).map(coerceFolder).filter(notNull),
         ...(Array.isArray(raw.props) ? { props: raw.props.map(coerceProp).filter(notNull) } : {}),

@@ -8,7 +8,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import type { DisplayLayout, Output, ProgramState, StageLayout, Theme } from '@shared/types'
+import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { useStore } from '@/store'
 import { Button, Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -37,7 +37,6 @@ interface StageRowProps {
   layout: StageLayout | null
   program: ProgramState
   themes: Theme[]
-  layouts: DisplayLayout[]
   stageLayouts: StageLayout[]
   timer: { remaining: number; running: boolean; label: string | null }
   resolveAsset: (id: string) => string | undefined
@@ -58,7 +57,6 @@ const StageRowView: React.FC<StageRowProps> = ({
   layout,
   program,
   themes,
-  layouts,
   stageLayouts,
   timer,
   resolveAsset,
@@ -73,7 +71,6 @@ const StageRowView: React.FC<StageRowProps> = ({
         output={o}
         themes={themes}
         width={THUMB_WIDTH}
-        layouts={layouts}
         timerSeconds={timer.remaining}
         timerActive={timer.running}
         timerLabel={timer.label ?? undefined}
@@ -110,7 +107,6 @@ export const StageTab: React.FC = () => {
   const program = useStore((st) => st.program)
   const stageLayouts = useStore((st) => st.stageLayouts)
   const themes = useStore((st) => st.themes)
-  const layouts = useStore((st) => st.layouts)
   // What the pictures draw from the clock, not the whole timer and its settings.
   const timer = useStore(
     useShallow((st) => ({
@@ -200,7 +196,6 @@ export const StageTab: React.FC = () => {
                 layout={stageLayoutFor(stageLayouts, o)}
                 program={program}
                 themes={themes}
-                layouts={layouts}
                 stageLayouts={stageLayouts}
                 timer={timer}
                 resolveAsset={resolveAsset}

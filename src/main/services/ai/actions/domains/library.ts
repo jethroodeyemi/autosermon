@@ -88,14 +88,14 @@ export const libraryActions: ActionSpec[] = [
       text: opt(str('Words to split into slides at blank lines.')),
       folderId: opt(nullable(id('Folder'))),
       playlistId: opt(nullable(id('Playlist to add it to'))),
-      themeId: opt(nullable(id('Slide theme'))),
+      themeId: opt(nullable(id('Theme'))),
       artist: opt(str('Song author.')),
       ccli: opt(str('CCLI song number.')),
       copyright: opt(str('Copyright line.'))
     }),
     async run(a, env) {
       const kind = (a.kind as ItemKind | undefined) ?? 'presentation'
-      const theme = a.themeId !== undefined ? (a.themeId ? await R.theme(env, a.themeId) : null) : defaultTheme(env)
+      const theme = a.themeId !== undefined ? (a.themeId ? await R.theme(env, a.themeId, 'slides') : null) : defaultTheme(env)
       const folderId = a.folderId ? (await R.folder(env, a.folderId)).id : null
       const playlist = a.playlistId ? await R.playlist(env, a.playlistId) : null
       const slides = ((a.slides as unknown[] | undefined) ?? []).map((spec, i) => buildSlide(spec, env, `slides[${i}]`))

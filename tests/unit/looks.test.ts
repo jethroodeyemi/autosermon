@@ -58,8 +58,25 @@ describe('making a look', () => {
       layers: { ...ALL, media: false },
       themeId: 'theme-lower-third',
       scriptureLayoutId: 'layout-lower',
-      notesLayoutId: null
+      scriptureBoxes: null,
+      notesLayoutId: null,
+      notesBoxes: null
     })
+  })
+
+  it('keeps which of its themes’ boxes a screen sets the verse, the reference, the note and its label in', () => {
+    const mapped = output('main', {
+      scriptureLayoutId: 'theme-beside',
+      scriptureBoxes: { verse: 'slot-words', reference: null },
+      notesBoxes: { note: 'slot-point', label: 'slot-kind' }
+    })
+    const look = lookFromOutputs('Sermon', [mapped])
+    expect(look.screens.main).toMatchObject({
+      scriptureBoxes: { verse: 'slot-words', reference: null },
+      notesBoxes: { note: 'slot-point', label: 'slot-kind' }
+    })
+    // A mapping that names nothing is none, so a screen with no mapping reads one way.
+    expect(lookScreenOf(output('x', { scriptureBoxes: {}, notesBoxes: { note: '' } }))).toMatchObject({ scriptureBoxes: null, notesBoxes: null })
   })
 
   it('a look without a name is called Look', () => {
@@ -107,6 +124,21 @@ describe('switching to a look', () => {
   it('gives the very same screens back when the look is already showing', () => {
     const now = screens()
     expect(applyLook(lookFromOutputs('Same', now), now)).toBe(now)
+  })
+
+  it('writes the boxes it maps onto a screen, and a different mapping is a different look', () => {
+    const look: Look = {
+      id: 'beside',
+      name: 'Beside',
+      screens: {
+        main: { layers: { ...ALL }, themeId: null, scriptureLayoutId: 'theme-beside', scriptureBoxes: { verse: 'slot-words', reference: 'slot-ref' }, notesLayoutId: null }
+      }
+    }
+    const after = applyLook(look, screens())
+    expect(after.find((o) => o.id === 'main')).toMatchObject({ scriptureLayoutId: 'theme-beside', scriptureBoxes: { verse: 'slot-words', reference: 'slot-ref' }, notesBoxes: null })
+    expect(lookIsShowing(look, after)).toBe(true)
+    const moved = after.map((o) => (o.id === 'main' ? { ...o, scriptureBoxes: { verse: 'slot-words', reference: null } } : o))
+    expect(lookIsShowing(look, moved)).toBe(false)
   })
 
   it('does not share its layers with the screens it was written onto', () => {
@@ -162,7 +194,9 @@ describe('reading looks', () => {
     expect(look).toEqual({
       id: 'l1',
       name: 'Announcements',
-      screens: { main: { layers: { ...ALL, media: false }, themeId: 'theme-a', scriptureLayoutId: null, notesLayoutId: null } }
+      screens: {
+        main: { layers: { ...ALL, media: false }, themeId: 'theme-a', scriptureLayoutId: null, scriptureBoxes: null, notesLayoutId: null, notesBoxes: null }
+      }
     })
   })
 

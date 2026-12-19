@@ -246,9 +246,7 @@ export function buildMenu(ctx: ServiceContext): void {
       },
       { type: 'separator' },
       { label: 'Choose Display', submenu: displayItems },
-      { label: 'Looks', submenu: lookItems },
-      { type: 'separator' },
-      { label: 'Scripture Theme…', click: send('output:layouts') }
+      { label: 'Looks', submenu: lookItems }
     ]
   }
 

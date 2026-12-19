@@ -11,6 +11,41 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui'
 
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+/** Best-effort hex for a colour that may already be rgb()/rgba(). */
+export const toHex = (color: string | null | undefined, fallback = '#000000'): string => {
+  if (!color) return fallback
+  const v = color.trim()
+  const six = v.match(/^#([0-9a-f]{6})$/i)
+  if (six) return `#${six[1].toLowerCase()}`
+  const three = v.match(/^#([0-9a-f]{3})$/i)
+  if (three) {
+    return `#${three[1]
+      .split('')
+      .map((c) => c + c)
+      .join('')
+      .toLowerCase()}`
+  }
+  const rgb = v.match(/rgba?\(([^)]+)\)/i)
+  if (rgb) {
+    const parts = rgb[1].split(',').map((p) => Number(p.trim()))
+    return `#${parts
+      .slice(0, 3)
+      .map((n) => clamp(Math.round(Number.isFinite(n) ? n : 0), 0, 255).toString(16).padStart(2, '0'))
+      .join('')}`
+  }
+  return fallback
+}
+
+/** Rewrites a colour with a new alpha so box opacity survives a round-trip. */
+export const withAlpha = (color: string | null | undefined, alpha: number): string => {
+  const a = Math.round(clamp(alpha, 0, 1) * 100) / 100
+  const hex = toHex(color, '#020617')
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
 /** "#rrggbb" for a whole hex colour as typed, else null. */
 export const parseHex = (text: string): string | null => {
   const v = text.trim().replace(/^#/, '')

@@ -217,7 +217,7 @@ test.describe('the window and its editors', () => {
     expect((await named('Amazing Grace')).slides, 'the unsaved words reached the library').toEqual(grace.slides)
   })
 
-  test('open_prop_editor, open_message_theme_editor, open_theme_editor, open_template_editor, open_stage_layout_editor, open_layout_editor, open_window', async () => {
+  test('open_prop_editor, open_message_theme_editor, open_theme_editor, open_template_editor, open_stage_layout_editor, open_window', async () => {
     const close = (): Promise<void> =>
       h.page.evaluate(() => {
         const st = (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void; closeOverlayEditor: () => void; closeStageEditor: () => void } } }).__STORE__.getState()
@@ -252,8 +252,9 @@ test.describe('the window and its editors', () => {
     expect((await ui<{ layoutId: string }>('stageEditor'))?.layoutId).toBe(stage.id)
     await close()
 
-    await d.exercise('open_layout_editor')
-    expect(await ui<boolean>('layoutOpen')).toBe(true)
+    // A theme verses are set in opens in the same editor as any other.
+    await d.exercise('open_theme_editor', { themeId: 'layout-scripture' })
+    expect(await ui<string>('editorThemeId')).toBe('layout-scripture')
     await close()
 
     await d.exercise('open_window', { window: 'shortcuts' })
@@ -704,12 +705,14 @@ test.describe('the Timer and running a service', () => {
 /* -------------------------------------------- defaults, proofreading */
 
 test.describe('defaults and proofreading', () => {
-  test('set_default_theme, set_default_layout', async () => {
+  test('set_default_theme, and the default themes verses and AI notes are set in', async () => {
     await d.exercise('set_default_theme', { themeId: 'theme-clean' })
     expect((await settings()).ui.defaultThemeId).toBe('theme-clean')
 
-    await d.exercise('set_default_layout', { layoutId: 'layout-scripture-upper-half' })
+    await d.exercise('set_scripture_theme', { themeId: 'layout-scripture-upper-half' })
     expect((await settings()).display.scriptureLayoutId).toBe('layout-scripture-upper-half')
+    await d.exercise('set_notes_theme', { themeId: 'layout-notes-full-screen' })
+    expect((await settings()).display.notesLayoutId).toBe('layout-notes-full-screen')
   })
 
   test('proofread corrects what the proofreader corrects', async () => {

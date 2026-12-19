@@ -58,9 +58,6 @@ const SlideEditorView = lazyWithPreload(async () => ({
 const OverlayEditorView = lazyWithPreload(async () => ({
   default: (await import('@/overlays/SlideEditor')).OverlayEditor as React.FC
 }))
-const LayoutEditorView = lazyWithPreload(async () => ({
-  default: (await import('@/overlays/LayoutEditor')).LayoutEditor as React.FC
-}))
 const StageLayoutEditorView = lazyWithPreload(async () => ({
   default: (await import('@/overlays/StageLayoutEditor')).StageLayoutEditor as React.FC
 }))
@@ -71,7 +68,6 @@ const ReflowEditorView = lazyWithPreload(async () => ({
 /** The editors, put on the page only while open: a closed one has no code to fetch. */
 const SlideEditor: React.FC = () => (useStore((s) => s.editorOpen) ? <SlideEditorView /> : null)
 const OverlayEditor: React.FC = () => (useStore((s) => s.overlayEditor !== null) ? <OverlayEditorView /> : null)
-const LayoutEditor: React.FC = () => (useStore((s) => s.layoutOpen) ? <LayoutEditorView /> : null)
 const StageLayoutEditor: React.FC = () => (useStore((s) => s.stageEditor !== null) ? <StageLayoutEditorView /> : null)
 const ReflowEditor: React.FC = () => (useStore((s) => s.reflow !== null) ? <ReflowEditorView /> : null)
 
@@ -328,7 +324,6 @@ const AppInner: React.FC = () => {
       <ReflowEditor />
       <SlideEditor />
       <OverlayEditor />
-      <LayoutEditor />
       <StageLayoutEditor />
       <CommandPalette />
       <TranslationsModal />

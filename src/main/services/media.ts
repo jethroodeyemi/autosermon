@@ -1559,7 +1559,7 @@ class MediaStoreImpl implements MediaStore {
 
   /**
    * The pictures the audience may be looking at now: what is up, and while
-   * anything is, every theme's and layout's, which paint behind it.
+   * anything is, every theme's, which paint behind it.
    */
   private onScreens(): Set<Id> {
     const state = this.ctx.services.program?.state()
@@ -1567,7 +1567,7 @@ class MediaStoreImpl implements MediaStore {
     const up = !!state && (state.content != null || state.media != null || (state.props?.length ?? 0) > 0 || (state.messages?.length ?? 0) > 0)
     const holders = up ? this.ctx.services.library?.assetHolders() : undefined
     if (holders) {
-      const looks = assetsInUse({ items: [], props: [], themes: holders.themes, layouts: holders.layouts, messageThemes: holders.messageThemes })
+      const looks = assetsInUse({ items: [], props: [], themes: holders.themes, messageThemes: holders.messageThemes })
       for (const id of looks) out.add(id)
     }
     return out

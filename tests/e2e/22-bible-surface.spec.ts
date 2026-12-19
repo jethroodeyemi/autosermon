@@ -45,24 +45,40 @@ test.describe('scripture always fits the output', () => {
     const wanted = chapter.filter((v) => v.verse >= p.verse && v.verse <= (p.endVerse ?? p.verse))
     expect(wanted.length, `${ref} should resolve to verse text`).toBeGreaterThan(0)
     await invoke(h.page, 'program:show', { type: 'scripture', verses: wanted, ref, translation: 'KJV' })
-    /*
-     * Wait for the fit to settle rather than guessing at it. The fit runs on a
-     * rAF and again once fonts resolve, and a fixed 700ms was enough alone but
-     * not with two other Electron apps in the same worker — which made these
-     * tests fail for load, not for clipping.
-     */
-    await h.page.waitForFunction(
-      () =>
-        Array.from(document.querySelectorAll('[data-fit]')).every(
-          (el) => (el as HTMLElement).dataset.fit === 'settled'
+    // A passage goes up a verse at a time (Settings › Bible & AI › Follow the reading), under that verse's reference.
+    const up = (await invoke<ProgramState>(h.page, 'program:state')).content
+    expect(up?.type, `${ref} should be up`).toBe('scripture')
+    shown = up?.type === 'scripture' ? up.ref : ref
+    await upOn(h.page)
+  }
+  /** The reference up now, whose boxes are the ones measured. */
+  let shown = ''
+
+  /**
+   * Waits for a window to draw the verse up now, and two frames more.
+   *
+   * A verse is a slide set in its theme (shared/verse-slide.ts), and each of
+   * its boxes is fitted in a layout effect as it is drawn, so two frames
+   * after it is there its words are at their size. Waited for rather than
+   * guessed at: a fixed 700ms was enough alone but not with two other
+   * Electron apps in the same worker, which made these tests fail for load,
+   * not for clipping.
+   */
+  async function upOn(page: Page): Promise<void> {
+    await page.waitForFunction(
+      (id) =>
+        Array.from(document.querySelectorAll<HTMLElement>('[data-slide-layer]')).some(
+          (el) => el.dataset.slideLayer === id && el.getBoundingClientRect().height > 2
         ),
-      undefined,
+      `scripture:text:${shown}|KJV`,
       { timeout: 10_000 }
     )
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
   }
 
   /**
-   * How far the painted text escapes the box that clips it, on every edge.
+   * How far the painted text escapes the box that clips it, on every edge:
+   * each of the verse's boxes, its words' and its reference's.
    *
    * Height alone is not the test, and that is why this file used to pass while
    * the audience output was clipped. The old check compared the painted height
@@ -74,38 +90,45 @@ test.describe('scripture always fits the output', () => {
    * Only the edges catch that, and only the ink does: a raised verse number and
    * a descender both paint outside the line boxes scrollHeight counts.
    */
-  async function fitBoxes(page: Page): Promise<Array<{ text: string; fontSize: number; over: number }>> {
-    return page.evaluate(() =>
-      Array.from(document.querySelectorAll('[data-fit]')).flatMap((box) => {
-        const inner = box.firstElementChild as HTMLElement | null
-        const clip = box.getBoundingClientRect()
-        if (!inner || clip.height < 2) return []
-        // Words: the space a pre-wrap line breaks at hangs past it and paints nothing.
-        const range = document.createRange()
-        const rects: DOMRect[] = []
-        const walk = document.createTreeWalker(inner, NodeFilter.SHOW_TEXT)
-        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-          for (const word of (n.nodeValue ?? '').matchAll(/\S+/g)) {
-            range.setStart(n, word.index ?? 0)
-            range.setEnd(n, (word.index ?? 0) + word[0].length)
-            rects.push(...Array.from(range.getClientRects()).filter((r) => r.width || r.height))
+  async function fitBoxes(page: Page): Promise<Array<{ box: 'words' | 'reference'; text: string; fontSize: number; over: number }>> {
+    await upOn(page)
+    return page.evaluate(
+      (ids) =>
+        Array.from(document.querySelectorAll<HTMLElement>('[data-slide-layer]')).flatMap((box) => {
+          if (!ids.includes(box.dataset.slideLayer ?? '') || box.closest('[data-program-leaving]')) return []
+          // The words' own element, which autofit sizes.
+          const inner = Array.from(box.querySelectorAll<HTMLElement>('div')).find((d) => d.style.whiteSpace === 'pre-wrap')
+          const clip = box.getBoundingClientRect()
+          if (!inner || clip.height < 2) return []
+          // Words: the space a pre-wrap line breaks at hangs past it and paints nothing.
+          const range = document.createRange()
+          const rects: DOMRect[] = []
+          const walk = document.createTreeWalker(inner, NodeFilter.SHOW_TEXT)
+          for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+            for (const word of (n.nodeValue ?? '').matchAll(/\S+/g)) {
+              range.setStart(n, word.index ?? 0)
+              range.setEnd(n, (word.index ?? 0) + word[0].length)
+              rects.push(...Array.from(range.getClientRects()).filter((r) => r.width || r.height))
+            }
           }
-        }
-        if (!rects.length) return []
-        const over = Math.max(
-          clip.top - Math.min(...rects.map((r) => r.top)),
-          Math.max(...rects.map((r) => r.bottom)) - clip.bottom,
-          clip.left - Math.min(...rects.map((r) => r.left)),
-          Math.max(...rects.map((r) => r.right)) - clip.right
-        )
-        return [
-          {
-            text: (inner.textContent ?? '').slice(0, 40),
-            fontSize: parseFloat(getComputedStyle(inner).fontSize),
-            over
-          }
-        ]
-      })
+          if (!rects.length) return []
+          const over = Math.max(
+            clip.top - Math.min(...rects.map((r) => r.top)),
+            Math.max(...rects.map((r) => r.bottom)) - clip.bottom,
+            clip.left - Math.min(...rects.map((r) => r.left)),
+            Math.max(...rects.map((r) => r.right)) - clip.right
+          )
+          return [
+            {
+              box: (box.dataset.slideLayer ?? '').startsWith('scripture:text:') ? ('words' as const) : ('reference' as const),
+              text: (inner.textContent ?? '').slice(0, 40),
+              fontSize: parseFloat(getComputedStyle(inner).fontSize),
+              over
+            }
+          ]
+        }),
+      // The words first, then the reference.
+      [`scripture:text:${shown}|KJV`, `scripture:reference:${shown}|KJV`]
     )
   }
 
@@ -125,11 +148,11 @@ test.describe('scripture always fits the output', () => {
   test('a long verse shrinks instead of running off the bottom', async () => {
     await goTo(h.page, 'service')
     await show('John 11:35')
-    const unshrunk = (await fitBoxes(h.page))[0].fontSize
+    const unshrunk = (await fitBoxes(h.page)).find((b) => b.box === 'words')!.fontSize
 
     // Esther 8:9 is the longest verse in the Bible; if anything overflows, it does.
     await show('Esther 8:9')
-    const long = (await fitBoxes(h.page))[0]
+    const long = (await fitBoxes(h.page)).find((b) => b.box === 'words')!
     expect(long.over, 'the painted text must stay inside its region').toBeLessThanOrEqual(0)
     expect(long.fontSize, 'a very long verse should have been sized down').toBeLessThan(unshrunk)
   })

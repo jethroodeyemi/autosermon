@@ -1,7 +1,7 @@
 /**
  * The browser display, the parts spec 57 and 96 leave out: a playing media
- * video, the scripture and note flags, the timer, the screen colour and a
- * dropped connection.
+ * video, verses and notes set in the mirrored screen's themes, the timer, the
+ * screen colour and a dropped connection.
  *
  * The page is client code in a template string, so it is opened the way a phone
  * or a smart TV opens it: a plain Chromium on the server's address.
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import { recordClip as recordClipIn } from './media-clip'
-import type { MediaAsset, Output, ServerStatus } from '../../src/shared/types'
+import type { MediaAsset, Output, ServerStatus, Theme } from '../../src/shared/types'
 
 let h: Harness
 let browser: Browser
@@ -156,7 +156,7 @@ test('a media video keeps playing when its dim or fit is changed', async () => {
   await expect.poll(() => display.evaluate(() => document.querySelectorAll('#medial video').length), { timeout: 10_000 }).toBe(0)
 })
 
-/* ---------------------------------------------- scripture and note flags */
+/* ------------------------------------------------ verses and notes */
 
 const twoVerses = {
   type: 'scripture',
@@ -168,84 +168,99 @@ const twoVerses = {
   ]
 }
 
-interface Layout {
-  id: string
-  target: string
-  background: { type: string; value: string }
-  [key: string]: unknown
-}
-
-/** A copy of the shipped layout for `target`, saved under a new id and handed to the mirrored screen. */
-async function useLayout(target: 'scripture' | 'notes', id: string, change: Record<string, unknown>): Promise<void> {
-  const snap = await invoke<{ layouts: Layout[] }>(h.page, 'library:snapshot')
-  const base = snap.layouts.find((l) => l.target === target)!
-  await invoke(h.page, 'library:saveLayout', { ...base, id, name: id, ...change })
+/** A copy of the scripture or AI notes theme that ships, saved under a new id and handed to the mirrored screen. */
+async function useTheme(target: 'scripture' | 'notes', id: string, change: (base: Theme) => Partial<Theme> = () => ({})): Promise<void> {
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === (target === 'scripture' ? 'layout-scripture' : 'layout-notes'))!
+  await invoke(h.page, 'library:saveTheme', { ...base, id, name: id, system: false, ...change(base) })
   await invoke(h.page, 'program:updateOutput', mirrored.id, target === 'scripture' ? { scriptureLayoutId: id } : { notesLayoutId: id })
 }
 
-// The verse is drawn in the look's regions, as on the screens: the verses in one, the reference in another.
-const verseMarks = (): Promise<{ sup: number; inline: number; translation: string; fill: number }> =>
-  display.evaluate(() => ({
-    sup: document.querySelectorAll('.scene [data-region="scripture"] sup.lvn').length,
-    inline: document.querySelectorAll('.scene [data-region="scripture"] span.lvni').length,
-    translation: ((document.querySelector('.scene [data-region="reference"] .tr') as HTMLElement | null)?.textContent ?? '').replace(/[()\s]/g, ''),
-    fill: document.querySelectorAll('.scene .bg').length
-  }))
+/** How verses read on every screen: Settings › Bible & AI › General. */
+const verseFormat = (verseNumbers: 'superscript' | 'inline' | 'hidden', showTranslation = true): Promise<unknown> =>
+  invoke(h.page, 'settings:patch', { bible: { general: { verseNumbers, showTranslation } } })
 
-test('the browser numbers the verses, names the translation and paints a fill as the screen’s scripture theme says', async () => {
+/** The words of each text box the page shows now, in the scene faded in last. */
+const shownBoxes = (): Promise<string[]> =>
+  display.evaluate(() => {
+    const scene = Array.from(document.querySelectorAll<HTMLElement>('.scene')).find((s) => s.style.opacity === '1')
+    return Array.from(scene?.querySelectorAll<HTMLElement>('.tx') ?? []).map((t) => t.innerText.trim())
+  })
+
+// The verse is set in the screen's theme, as on the screens: the verses in one box, the reference in another.
+const verseMarks = (): Promise<{ words: string; reference: string; fill: string }> =>
+  display.evaluate(() => {
+    const scene = Array.from(document.querySelectorAll<HTMLElement>('.scene')).find((s) => s.style.opacity === '1')
+    const texts = Array.from(scene?.querySelectorAll<HTMLElement>('.tx') ?? []).map((t) => t.innerText.trim())
+    const bg = scene?.querySelector<HTMLElement>('.bg')
+    return {
+      words: (texts.find((t) => t.includes('For God so loved')) ?? '').replace(/\s+/g, ' '),
+      reference: texts.find((t) => t.startsWith('John 3:16')) ?? '',
+      fill: bg ? getComputedStyle(bg).backgroundColor : ''
+    }
+  })
+const NO_FILL = 'rgba(0, 0, 0, 0)'
+
+test('the browser numbers the verses and names the translation as Settings says, and paints a fill as the screen’s scripture theme says', async () => {
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:clear')
   // Two verses on the screen at once: a passage goes up whole only with one verse at a time off.
   await invoke(h.page, 'settings:patch', { bible: { general: { followReading: false } } })
   await invoke(h.page, 'program:show', twoVerses)
-  // The shipped theme has no fill, so the media layer shows through.
-  await expect.poll(verseMarks, { timeout: 10_000 }).toEqual({ sup: 2, inline: 0, translation: 'KJV', fill: 0 })
+  // Numbered small and raised, the translation named, and no fill in the shipped theme, so the media layer shows through.
+  await expect
+    .poll(verseMarks, { timeout: 10_000 })
+    .toEqual({ words: '¹⁶ For God so loved the world ¹⁷ For God sent not his Son', reference: 'John 3:16-17 (KJV)', fill: NO_FILL })
 
-  await useLayout('scripture', '132-verses-inline', { verseNumberStyle: 'inline', showVerseNumber: true })
-  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 0, inline: 2 })
+  await verseFormat('inline')
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ words: '16 For God so loved the world 17 For God sent not his Son' })
 
-  await useLayout('scripture', '132-verses-hidden', { verseNumberStyle: 'hidden', showVerseNumber: true })
-  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 0, inline: 0 })
+  await verseFormat('hidden')
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ words: 'For God so loved the world For God sent not his Son' })
 
-  await useLayout('scripture', '132-verses-off', { verseNumberStyle: 'superscript', showVerseNumber: false })
-  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 0, inline: 0 })
-
-  await useLayout('scripture', '132-no-name', { verseNumberStyle: 'superscript', showVerseNumber: true, showTranslationName: false })
-  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 2, translation: '' })
-  expect(await display.evaluate(() => (document.querySelector('.scene [data-region="reference"]') as HTMLElement).textContent)).toBe('John 3:16-17')
+  await verseFormat('superscript', false)
+  await expect
+    .poll(verseMarks, { timeout: 10_000 })
+    .toMatchObject({ words: '¹⁶ For God so loved the world ¹⁷ For God sent not his Son', reference: 'John 3:16-17' })
 
   // A theme with a fill covers the media layer under it; one with none lets it show.
-  await useLayout('scripture', '132-fill', { showTranslationName: true, background: { type: 'solid', value: '#102030' } })
-  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ translation: 'KJV', fill: 1 })
-  await useLayout('scripture', '132-no-fill', { showTranslationName: true, background: { type: 'none', value: '' } })
-  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ translation: 'KJV', fill: 0 })
+  await verseFormat('superscript', true)
+  await useTheme('scripture', '132-fill', () => ({ background: { type: 'solid', value: '#102030' } }))
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ reference: 'John 3:16-17 (KJV)', fill: 'rgb(16, 32, 48)' })
+  await useTheme('scripture', '132-no-fill', () => ({ background: { type: 'none', value: '' } }))
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ reference: 'John 3:16-17 (KJV)', fill: NO_FILL })
 
   await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'settings:patch', { bible: { general: { followReading: true } } })
-  for (const id of ['132-verses-inline', '132-verses-hidden', '132-verses-off', '132-no-name', '132-fill', '132-no-fill']) {
-    await invoke(h.page, 'library:deleteLayout', id).catch(() => undefined)
+  for (const id of ['132-fill', '132-no-fill']) {
+    await invoke(h.page, 'library:deleteTheme', id).catch(() => undefined)
   }
 })
 
-test('the browser names the kind of a note only when the screen’s notes theme asks', async () => {
+test('the browser names the kind of a note only when the screen’s notes theme has a box for it', async () => {
   const note = { id: '132-note', text: 'Grace is not earned', type: 'point', at: Date.now(), starred: false, shared: false }
-  const noteText = (): Promise<{ text: string; kind: string }> =>
-    display.evaluate(() => ({
-      text: (document.querySelector('.scene [data-region="note"] .lnt') as HTMLElement | null)?.textContent ?? '',
-      kind: (document.querySelector('.scene [data-region="note"] .lnk') as HTMLElement | null)?.textContent ?? ''
-    }))
+  const noteText = async (): Promise<{ text: string; kind: string }> => {
+    const boxes = await shownBoxes()
+    return { text: boxes.find((t) => t.includes('Grace')) ?? '', kind: boxes.filter((t) => t && !t.includes('Grace')).join('|') }
+  }
 
   await invoke(h.page, 'program:show', { type: 'note', note })
   await expect.poll(noteText, { timeout: 10_000 }).toEqual({ text: 'Grace is not earned', kind: '' })
 
-  await useLayout('notes', '132-note-kind', { showNoteType: true })
-  await expect.poll(noteText, { timeout: 10_000 }).toEqual({ text: 'Grace is not earned', kind: 'point' })
+  // A Title box in the theme: what the note is goes in it (ProPresenter's mapping, by name when the look maps nothing).
+  await useTheme('notes', '132-note-kind', (base) => ({
+    textSlots: [
+      ...(base.textSlots ?? []),
+      { id: '132-note-kind-title', name: 'Title', style: base.textStyle, rect: { x: 120, y: 640, w: 1680, h: 80 }, sampleText: 'Key point' }
+    ]
+  }))
+  await expect.poll(noteText, { timeout: 10_000 }).toEqual({ text: 'Grace is not earned', kind: 'Key point' })
 
   await invoke(h.page, 'program:updateOutput', mirrored.id, { notesLayoutId: null })
   await expect.poll(noteText, { timeout: 10_000 }).toMatchObject({ kind: '' })
   await invoke(h.page, 'program:clear')
-  await invoke(h.page, 'library:deleteLayout', '132-note-kind').catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', '132-note-kind').catch(() => undefined)
 })
 
 test('the browser paints a slide in the mirrored screen’s theme, and verses in its lower third, and follows an edit to either', async () => {
@@ -299,8 +314,13 @@ test('the browser paints a slide in the mirrored screen’s theme, and verses in
   await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: 'layout-scripture-lower-third' })
   await invoke(h.page, 'program:show', twoVerses)
   const bar = (): Promise<string> =>
-    display.evaluate(() => (document.querySelector('.scene [data-region="scripture"]') as HTMLElement | null)?.style.top ?? '')
-  await expect.poll(bar, { timeout: 10_000 }).toBe('67%')
+    display.evaluate(() => {
+      const scene = Array.from(document.querySelectorAll<HTMLElement>('.scene')).find((x) => x.style.opacity === '1')
+      const words = Array.from(scene?.querySelectorAll<HTMLElement>('.ly') ?? []).find((l) => (l.textContent ?? '').includes('For God so loved'))
+      return words?.style.top ?? ''
+    })
+  // 67% of the way down, in the canvas the theme's boxes are placed on.
+  await expect.poll(bar, { timeout: 10_000 }).toBe('723.6px')
 
   await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
   await invoke(h.page, 'program:clear')

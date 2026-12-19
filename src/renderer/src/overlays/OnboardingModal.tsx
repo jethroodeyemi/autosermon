@@ -31,6 +31,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo } from '@shared/types'
 import { themeSampleSlide } from '@shared/theming'
+import { NOTES_CATEGORY_ID, SCRIPTURE_CATEGORY_ID, categoryOf } from '@shared/theme-categories'
+import { SCRIPTURE_THEME_IDS } from '@shared/scripture-themes'
 import type { PermissionState } from '@shared/ipc'
 import {
   CONTACT_EMAIL,
@@ -320,6 +322,7 @@ export const OnboardingModal: React.FC = () => {
   const setTranslation = useStore((st) => st.setTranslation)
   const storeDisplays = useStore((st) => st.displays)
   const themes = useStore((st) => st.themes)
+  const themeCategories = useStore((st) => st.themeCategories)
   const settings = useStore((st) => st.settings)
   const translation = useStore((st) => st.translation)
   const account = useStore((st) => st.account)
@@ -343,7 +346,16 @@ export const OnboardingModal: React.FC = () => {
 
   const language = settings?.transcription.language ?? 'en'
   const themeId = settings?.ui.defaultThemeId ?? null
-  const pickable = useMemo(() => themes.filter((t) => t.active), [themes])
+  // A theme for songs and slides: the ones verses and AI notes are set in are not offered for new items.
+  const pickable = useMemo(
+    () =>
+      themes.filter((t) => {
+        if (!t.active || SCRIPTURE_THEME_IDS.has(t.id)) return false
+        const filed = categoryOf(t, themeCategories)
+        return filed !== SCRIPTURE_CATEGORY_ID && filed !== NOTES_CATEGORY_ID
+      }),
+    [themes, themeCategories]
+  )
   // Each theme on its own sample words, as Settings → Themes shows it: a card, a lower third, a font.
   const samples = useMemo(
     () => new Map(pickable.map((t) => [t.id, themeSampleSlide(t)])),

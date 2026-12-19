@@ -12,9 +12,10 @@
  * reaches for by accident.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { DisplayInfo, DisplayLayout, Output, OutputRole } from '@shared/types'
+import type { DisplayInfo, Output, OutputRole } from '@shared/types'
 import { displayColor } from '@shared/display-colors'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { scriptureThemeOf } from '@shared/scripture-themes'
 import { Badge, Button, Card, Row, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useStore } from '@/store'
 import { NoteRow, SegRow, SelectRow, SwitchRow } from '../SettingsScreen'
@@ -175,13 +176,12 @@ const DisplayMap: React.FC<{
 export const OutputsCard: React.FC = () => {
   const program = useStore((st) => st.program)
   const displays = useStore((st) => st.displays)
-  const layouts = useStore((st) => st.layouts)
   const themes = useStore((st) => st.themes)
   const stageLayouts = useStore((st) => st.stageLayouts)
   const openStageEditor = useStore((st) => st.openStageEditor)
   const { push } = useToast()
   const { menu, openAt } = useMenu()
-  const setOverlay = useStore((st) => st.setOverlay)
+  const openThemeEditor = useStore((st) => st.openThemeEditor)
 
   const [busy, setBusy] = useState(false)
 
@@ -221,6 +221,12 @@ export const OutputsCard: React.FC = () => {
       ? (stageLayoutFor(stageLayouts, o)?.name ?? 'Stage')
       : (themes.find((t) => t.id === o.themeId)?.name ?? 'As designed')
 
+  /** The theme a screen sets verses in, as the library has it: its own, else the default. */
+  const scriptureThemeFor = (o: Output | null): string | null => {
+    const id = scriptureThemeOf(themes, o?.scriptureLayoutId, program.scriptureLayoutId).id
+    return themes.some((t) => t.id === id) ? id : null
+  }
+
   /** Right-click on a monitor or a placeholder: design it, or switch it off. */
   const surfaceMenu = (o: Output | null, label: string): MenuItemSpec[] => [
     isStageOutput(o)
@@ -230,7 +236,11 @@ export const OutputsCard: React.FC = () => {
         }
       : {
           label: `Edit “${label}” scripture theme…`,
-          onSelect: () => setOverlay({ layoutOpen: true, layoutOutputId: o?.id ?? null })
+          disabled: scriptureThemeFor(o) === null,
+          onSelect: () => {
+            const id = scriptureThemeFor(o)
+            if (id) openThemeEditor(id)
+          }
         },
     ...(o
       ? ([
@@ -259,9 +269,6 @@ export const OutputsCard: React.FC = () => {
         ] satisfies MenuItemSpec[])
       : [])
   ]
-
-  const layoutsFor = (target: 'scripture' | 'notes'): DisplayLayout[] =>
-    layouts.filter((l) => l.target === target)
 
   return (
     <Card

@@ -193,15 +193,15 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'Delete', fixed: [['Del'], [keyLabel('Backspace')]] },
       { label: 'Cut, copy, paste', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
       { label: 'Duplicate', fixed: [chips('Mod+D')] },
-      { label: 'Undo', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+Z')] },
-      { label: 'Redo', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
+      { label: 'Undo', fixed: [chips('Mod+Z')] },
+      { label: 'Redo', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
       { label: 'Select all', fixed: [chips('Mod+A')] },
       { label: 'Select several', fixed: [chips('Shift+Click'), chips('Mod+Click')] },
       { label: 'Bold, italic, underline', desc: 'The selected text box', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
       { label: 'Nudge', desc: 'Shift moves ten times as far', fixed: [['←'], ['→'], ['↑'], ['↓']] },
       { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
       { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
-      { label: 'Save', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+S')] },
+      { label: 'Save', fixed: [chips('Mod+S')] },
       { label: 'Clear selection, then close', fixed: [['Esc']] }
     ]
   }

@@ -5,7 +5,8 @@
  * Each row is a live thumbnail of the entry as it stands in the editor, its
  * draft where it has one, and its name. The one being edited is marked and
  * kept in view; one with unsaved changes carries a dot until Save. A
- * right-click opens the entry's own menu, open or not.
+ * right-click opens the entry's own menu, open or not. Themes come under
+ * their categories' names, as every theme menu lists them.
  */
 import React, { useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
@@ -24,6 +25,8 @@ export interface EntryRow {
   name: string
   slide: Slide
   dirty: boolean
+  /** The category it is filed in (a theme's): its name heads the entries in it. */
+  group?: string
 }
 
 export interface EntryListProps {
@@ -179,26 +182,33 @@ const EntryListView: React.FC<EntryListProps> = ({
         // The thumbnails fit their text as they near this scroller's view (SlideView deferFit).
         data-fit-root=""
       >
-        {entries.map((entry) => {
+        {entries.map((entry, i) => {
           const on = entry.id === currentId
+          const heads = entry.group !== undefined && entry.group !== entries[i - 1]?.group
           return (
-            <EntryRowItem
-              key={entry.id}
-              id={entry.id}
-              name={entry.name}
-              slide={entry.slide}
-              dirty={entry.dirty}
-              on={on}
-              dropOn={dropOn === entry.id}
-              near={isNear(entry.id)}
-              takesLayers={!on && Boolean(onDropLayers)}
-              hasMenu={Boolean(onContextMenu)}
-              resolveAsset={resolveAsset}
-              onSelect={select}
-              onContextMenu={menu}
-              onDropOn={markDrop}
-              onDropLayers={dropLayers}
-            />
+            <React.Fragment key={entry.id}>
+              {heads && (
+                <div className={s.entryGroup} data-editor-group={entry.group} title={entry.group}>
+                  {entry.group}
+                </div>
+              )}
+              <EntryRowItem
+                id={entry.id}
+                name={entry.name}
+                slide={entry.slide}
+                dirty={entry.dirty}
+                on={on}
+                dropOn={dropOn === entry.id}
+                near={isNear(entry.id)}
+                takesLayers={!on && Boolean(onDropLayers)}
+                hasMenu={Boolean(onContextMenu)}
+                resolveAsset={resolveAsset}
+                onSelect={select}
+                onContextMenu={menu}
+                onDropOn={markDrop}
+                onDropLayers={dropLayers}
+              />
+            </React.Fragment>
           )
         })}
       </div>

@@ -7,13 +7,13 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DisplayLayout, ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
+import type { ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
 import type { LibraryLooks } from '@shared/ipc'
 import { ProgramView } from './components/slide/ProgramView'
 import { StageView } from './components/slide/StageView'
 import { keepNames, keepSame, looksChanged, markNames, type NamesDue } from './components/slide/outputLooks'
 import { useAssetResolver } from './lib/assets'
-import { defaultLayouts, defaultStageLayouts } from '@shared/defaults'
+import { defaultStageLayouts } from '@shared/defaults'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { preloadSlideFonts } from './lib/fonts'
 import { reportErrors } from './lib/reportErrors'
@@ -48,11 +48,9 @@ const LOOKS_WAIT_MS = 1500
 const Projection: React.FC = () => {
   const [program, setProgram] = useState<ProgramState | null>(null)
   const [timer, setTimer] = useState<TimerState | null>(null)
-  const [layouts, setLayouts] = useState<DisplayLayout[]>(defaultLayouts())
-  // Needed only when this output carries a theme, but it arrives in the same
-  // snapshot as the layouts, so there is nothing to defer.
+  // The themes slides, verses and AI notes are set in on this screen.
   const [themes, setThemes] = useState<Theme[]>([])
-  // For a stage screen: its layouts, and item names for its Item object.
+  // For a stage screen: its stage layouts, and item names for its Item object.
   const [stageLayouts, setStageLayouts] = useState<StageLayout[]>(defaultStageLayouts())
   const [itemNames, setItemNames] = useState<Map<string, string>>(() => new Map())
   /*
@@ -86,7 +84,7 @@ const Projection: React.FC = () => {
   const hideAt = useRef<number>(0)
 
   /*
-   * What this window paints with — layouts, themes, stage layouts and item
+   * What this window paints with — themes, stage layouts and item
    * names — and not the library: that is every song's slides, tens of
    * megabytes for a large one, fetched again by every screen at each change.
    * Whatever is the same as before is kept as it was (outputLooks.ts).
@@ -102,7 +100,6 @@ const Projection: React.FC = () => {
   const namesDue = useRef<NamesDue>('all')
   /** `asked`: the names the request asked for, null for none. */
   const adopt = useCallback((looks: LibraryLooks, asked: NamesDue | null): void => {
-    if (looks.layouts.length) setLayouts((was) => keepSame(was, looks.layouts))
     setThemes((was) => keepSame(was, looks.themes))
     if (looks.stageLayouts.length) setStageLayouts((was) => keepSame(was, looks.stageLayouts))
     if (asked === 'all') setItemNames((was) => keepNames(was, looks.itemNames))
@@ -288,7 +285,6 @@ const Projection: React.FC = () => {
           output={output}
           themes={themes}
           width={width}
-          layouts={layouts}
           timerSeconds={timer?.remaining ?? 0}
           timerActive={timer?.running ?? false}
           timerLabel={timer?.currentSessionName ?? undefined}
@@ -302,7 +298,6 @@ const Projection: React.FC = () => {
           output={output}
           themes={themes}
           width={width}
-          layouts={layouts}
           timerSeconds={timer?.remaining ?? 0}
           timerActive={timer?.running ?? false}
           timerLabel={timer?.currentSessionName ?? undefined}

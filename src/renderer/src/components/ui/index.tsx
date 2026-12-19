@@ -399,6 +399,8 @@ export interface MenuItemSpec {
   onSelect?: () => void
   /** Nested submenu, opened on hover. */
   items?: MenuItemSpec[]
+  /** As tall as its label: an entry with a picture in it (a theme's boxes). */
+  tall?: boolean
 }
 
 export interface MenuPosition {
@@ -480,7 +482,7 @@ export const Menu: React.FC<{
                 aria-checked={it.checked === undefined ? undefined : it.checked}
                 disabled={it.disabled}
                 title={it.title}
-                className={cx(s.menuItem, it.danger && s.menuItemDanger, openSub === i && s.menuItemActive)}
+                className={cx(s.menuItem, it.tall && s.menuItemTall, it.danger && s.menuItemDanger, openSub === i && s.menuItemActive)}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (it.items) return
@@ -582,7 +584,7 @@ const SubMenu: React.FC<{
               aria-checked={sub.checked === undefined ? undefined : sub.checked}
               disabled={sub.disabled}
               title={sub.title}
-              className={cx(s.menuItem, sub.danger && s.menuItemDanger, openSub === j && s.menuItemActive)}
+              className={cx(s.menuItem, sub.tall && s.menuItemTall, sub.danger && s.menuItemDanger, openSub === j && s.menuItemActive)}
               onClick={(e) => {
                 e.stopPropagation()
                 if (sub.items) return

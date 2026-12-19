@@ -11,13 +11,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type {
-  DisplayLayout,
   Folder,
   Playlist,
   Schedule,
   ServiceItem,
   TextTemplate,
-  Theme
+  Theme,
+  ThemeCategory
 } from '../../src/shared/types'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 
@@ -314,20 +314,77 @@ test.describe('schedules', () => {
   })
 })
 
-test.describe('layouts', () => {
-  test('saves, edits and deletes a display layout', async () => {
-    const base = (await snap()).layouts[0]
-    expect(base, 'a default layout should ship').toBeTruthy()
+test.describe('theme categories', () => {
+  test('saves, renames and deletes a category, and its themes are kept', async () => {
+    const before = (await snap()).themeCategories
+    // The two a library always has, and the ones verses and notes ship in.
+    expect(before.map((c) => c.id)).toEqual(expect.arrayContaining(['category-system', 'category-mine', 'category-scripture', 'category-notes']))
 
-    const layout: DisplayLayout = { ...base, id: id('layout'), name: 'CRUD Layout' }
-    await invoke(h.page, 'library:saveLayout', layout)
-    expect((await snap()).layouts.some((l) => l.id === layout.id)).toBe(true)
+    const category: ThemeCategory = { id: id('category'), name: 'CRUD Christmas', createdAt: Date.now(), updatedAt: Date.now() }
+    const saved = await invoke<ThemeCategory>(h.page, 'library:saveThemeCategory', category)
+    expect(saved).toMatchObject({ id: category.id, name: 'CRUD Christmas' })
+    expect(saved.system, 'a category of the church’s own is not fixed').toBeFalsy()
+    expect((await snap()).themeCategories.some((c) => c.id === category.id)).toBe(true)
 
-    await invoke(h.page, 'library:saveLayout', { ...layout, name: 'CRUD Layout v2' })
-    expect((await snap()).layouts.find((l) => l.id === layout.id)?.name).toBe('CRUD Layout v2')
+    // Renamed: saved again under the same id.
+    await invoke(h.page, 'library:saveThemeCategory', { ...saved, name: 'CRUD Christmas v2' })
+    expect((await snap()).themeCategories.find((c) => c.id === category.id)?.name).toBe('CRUD Christmas v2')
 
-    await invoke(h.page, 'library:deleteLayout', layout.id)
-    expect((await snap()).layouts.some((l) => l.id === layout.id)).toBe(false)
+    // A theme filed in it.
+    const base = (await snap()).themes[0]!
+    const theme: Theme = { ...base, id: id('theme'), name: 'CRUD Filed', system: false, categoryId: category.id }
+    await invoke(h.page, 'library:saveTheme', theme)
+    expect((await snap()).themes.find((t) => t.id === theme.id)?.categoryId).toBe(category.id)
+
+    // Deleting the category keeps the theme, back in My themes.
+    await invoke(h.page, 'library:deleteThemeCategory', category.id)
+    const after = await snap()
+    expect(after.themeCategories.some((c) => c.id === category.id)).toBe(false)
+    const kept = after.themes.find((t) => t.id === theme.id)
+    expect(kept, 'the theme filed in a deleted category').toBeTruthy()
+    expect(kept!.categoryId ?? null).toBeNull()
+
+    await invoke(h.page, 'library:deleteTheme', theme.id)
+  })
+
+  test('a second category of a name already taken is numbered, and one with no name is refused', async () => {
+    const first = await invoke<ThemeCategory>(h.page, 'library:saveThemeCategory', {
+      id: id('category'),
+      name: 'CRUD Easter',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    })
+    const second = await invoke<ThemeCategory>(h.page, 'library:saveThemeCategory', {
+      id: id('category'),
+      name: 'crud easter',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    })
+    expect(first.name).toBe('CRUD Easter')
+    expect(second.name, 'two of one name could not be told apart in a menu').not.toBe(first.name)
+    expect(second.name.toLowerCase()).not.toBe(first.name.toLowerCase())
+    expect(second.name.toLowerCase().startsWith('crud easter')).toBe(true)
+
+    const count = (await snap()).themeCategories.length
+    await expect(
+      invoke(h.page, 'library:saveThemeCategory', { id: id('category'), name: '   ', createdAt: Date.now(), updatedAt: Date.now() })
+    ).rejects.toThrow(/A category needs a name/)
+    expect((await snap()).themeCategories.length).toBe(count)
+
+    await invoke(h.page, 'library:deleteThemeCategory', first.id)
+    await invoke(h.page, 'library:deleteThemeCategory', second.id)
+  })
+
+  test('System and My themes cannot be deleted, only renamed', async () => {
+    for (const fixed of ['category-system', 'category-mine']) {
+      await expect(invoke(h.page, 'library:deleteThemeCategory', fixed)).rejects.toThrow(/System and My themes stay/)
+      expect((await snap()).themeCategories.some((c) => c.id === fixed)).toBe(true)
+    }
+    const mine = (await snap()).themeCategories.find((c) => c.id === 'category-mine')!
+    await invoke(h.page, 'library:saveThemeCategory', { ...mine, name: 'Ours' })
+    const renamed = (await snap()).themeCategories.find((c) => c.id === 'category-mine')!
+    expect(renamed).toMatchObject({ name: 'Ours', system: true })
+    await invoke(h.page, 'library:saveThemeCategory', { ...renamed, name: mine.name })
   })
 })
 

@@ -250,54 +250,69 @@ ${describeOverflow(panning)}`).toEqual([])
   await setOverlay({})
 })
 
-test('the output theme editor fits with long names attached to every screen', async () => {
+test('the theme editor fits with long category and theme names in its rail', async () => {
   await resize(1180, 700)
 
   /*
-   * The rail's subtitle lists every screen a theme drives. One theme on three
-   * screens with real names is what put a scrollbar under the whole rail, so
-   * that is what this sets up rather than the one short name a fresh profile
-   * happens to have.
+   * The rail files the themes under their categories, each a heading of its
+   * own. A church names them as it likes, so a long category holding a theme
+   * with a long name is what this sets up, rather than the short names a
+   * fresh profile happens to have.
    */
-  const outputs = await invoke<Array<{ id: string; windowed: boolean }>>(h.page, 'program:outputs')
-  await invoke(h.page, 'program:addOutput', 'Foyer overflow screen')
-  await invoke(h.page, 'program:addOutput', 'Nursery and creche screen')
-  for (const o of outputs) {
-    await invoke(h.page, 'program:updateOutput', o.id, { name: `${o.name ?? 'Screen'} — main auditorium` })
+  const now = Date.now()
+  // As long as a category's name can be (60 characters).
+  const category = {
+    id: '42-long-category',
+    name: 'Christmas Eve candlelight carols and the nativity play team',
+    createdAt: now,
+    updatedAt: now
   }
-
-  const all = await invoke<Array<{ id: string }>>(h.page, 'program:outputs')
-  await h.page.evaluate((id) => {
+  expect(category.name.length).toBeLessThanOrEqual(60)
+  await invoke(h.page, 'library:saveThemeCategory', category)
+  const snap = await invoke<{ themes: Array<Record<string, unknown> & { id: string }> }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === 'layout-scripture')!
+  const theme = {
+    ...base,
+    id: '42-long-theme',
+    name: 'Lower third for the readings beside the choir camera, gold edged',
+    system: false,
+    categoryId: category.id,
+    createdAt: now,
+    updatedAt: now
+  }
+  await invoke(h.page, 'library:saveTheme', theme)
+  await h.page.evaluate(async (id) => {
     const store = (window as unknown as {
-      __STORE__: { getState: () => { setOverlay: (o: Record<string, unknown>) => void } }
+      __STORE__: { getState: () => { refreshLibrary: (k: string[]) => Promise<void>; openThemeEditor: (id: string) => void } }
     }).__STORE__
-    store.getState().setOverlay({ layoutOpen: true, layoutOutputId: id })
-  }, all[0]?.id ?? null)
+    await store.getState().refreshLibrary(['themes', 'themeCategories'])
+    store.getState().openThemeEditor(id)
+  }, theme.id)
+  await expect(h.page.locator('[data-screen-label="Slide editor"]')).toBeVisible()
+  await expect(h.page.locator(`[data-editor-group="${category.name}"]`)).toBeVisible()
   await h.page.waitForTimeout(500)
 
   const doc = await documentScroll()
-  expect(doc.scroll, 'the output theme editor makes the shell scroll sideways').toBeLessThanOrEqual(doc.client + 1)
+  expect(doc.scroll, 'the theme editor makes the shell scroll sideways').toBeLessThanOrEqual(doc.client + 1)
 
   const found = await overflowing()
-  expect(found, `the output theme editor overflows:
+  expect(found, `the theme editor overflows:
 ${describeOverflow(found)}`).toEqual([])
 
   const panning = await sidewaysScrollers()
   expect(
     panning,
-    `the theme rail grew a sideways scrollbar with long screen names:
+    `the theme rail grew a sideways scrollbar with long names:
 ${describeOverflow(panning)}`
   ).toEqual([])
 
   await h.page.evaluate(() => {
     const store = (window as unknown as {
-      __STORE__: { getState: () => { setOverlay: (o: Record<string, unknown>) => void } }
+      __STORE__: { getState: () => { closeOverlays: () => void } }
     }).__STORE__
-    store.getState().setOverlay({ layoutOpen: false })
+    store.getState().closeOverlays()
   })
   await h.page.waitForTimeout(200)
-
-  for (const o of await invoke<Array<{ id: string; windowed: boolean }>>(h.page, 'program:outputs')) {
-    if (o.windowed) await invoke(h.page, 'program:removeOutput', o.id)
-  }
+  await invoke(h.page, 'library:deleteTheme', theme.id)
+  await invoke(h.page, 'library:deleteThemeCategory', category.id)
 })

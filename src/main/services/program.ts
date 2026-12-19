@@ -27,7 +27,19 @@ import type {
   Id,
   Look
 } from '../../shared/types'
-import { MAX_LOOKS, applyLook, coerceLook, coerceLooks, freeLookName, lookFromOutputs, withScreen, withoutScreen } from '../../shared/looks'
+import {
+  MAX_LOOKS,
+  applyLook,
+  coerceLook,
+  coerceLooks,
+  coerceNoteBoxes,
+  coerceVerseBoxes,
+  freeLookName,
+  lookFromOutputs,
+  withScreen,
+  withoutScreen
+} from '../../shared/looks'
+import { verseFormatIn } from '../../shared/scripture-themes'
 import { keepReading, oneVerseAtATime, passageOf } from '../../shared/passage'
 import { isStageOutput, nextScriptureOf, nextSlideOf, slideBeside } from '../../shared/stage'
 import { NOT_CONNECTED, missingFor, monitorsFor } from '../../shared/monitors'
@@ -115,6 +127,9 @@ const publishedSettings = (s: Settings): string =>
     s.display.timer.fontSize,
     s.display.scriptureLayoutId,
     s.display.notesLayoutId,
+    // How verses read on every screen (Settings › Bible & AI).
+    s.bible?.general?.verseNumbers,
+    s.bible?.general?.showTranslation,
     s.props?.fadeMs,
     s.inputs?.video,
     s.integrations?.proPresenter,
@@ -196,6 +211,8 @@ const readOutput = (raw: unknown, index: number): Output => {
     enabled: o.enabled !== false,
     scriptureLayoutId: idOrNull(o.scriptureLayoutId),
     notesLayoutId: idOrNull(o.notesLayoutId),
+    // Which of those themes' boxes take the verse and its reference, the note and its label; none set is the boxes named for them.
+    ...boxesOf(o),
     themeId: idOrNull(o.themeId),
     blackout: o.blackout === true,
     showTimer: o.showTimer === true,
@@ -207,6 +224,13 @@ const readOutput = (raw: unknown, index: number): Output => {
     background: screenColour(o.background),
     monitor: readMonitor(o.monitor)
   }
+}
+
+/** A screen's verse and AI note mappings, each only when it maps something (shared/looks.ts). */
+const boxesOf = (o: Partial<Output>): Pick<Output, 'scriptureBoxes' | 'notesBoxes'> => {
+  const scripture = coerceVerseBoxes(o.scriptureBoxes)
+  const notes = coerceNoteBoxes(o.notesBoxes)
+  return { ...(scripture ? { scriptureBoxes: scripture } : {}), ...(notes ? { notesBoxes: notes } : {}) }
 }
 
 /** A remembered monitor, when it can be read. */
@@ -231,7 +255,9 @@ const STAGE_SCREEN_THEMES = new Set(['theme-stage', 'theme-back-screen'])
 
 /**
  * A screen wearing a theme or a scripture or notes theme that has been
- * retired moves to the one that replaced it (shared/defaults.ts). The
+ * retired moves to the one that replaced it (shared/defaults.ts). Scripture
+ * and AI notes themes are themes, the layouts they were having become themes
+ * with the same ids (shared/scripture-themes.ts). The
  * Livestream theme's green was the screen's all along: it becomes the screen's
  * own colour, unless the screen already has one.
  */
@@ -246,8 +272,8 @@ const onCurrentLooks = (o: Output): Output => {
   const successor = (map: Record<string, string>, id: string | null, stillThere: (id: string) => unknown): string | undefined =>
     id && Object.prototype.hasOwnProperty.call(map, id) && !stillThere(id) ? map[id] : undefined
   const theme = successor(THEME_SUCCESSORS, o.themeId, (id) => library?.getTheme(id))
-  const scripture = successor(LAYOUT_SUCCESSORS, o.scriptureLayoutId, (id) => library?.getLayout(id))
-  const notes = successor(LAYOUT_SUCCESSORS, o.notesLayoutId, (id) => library?.getLayout(id))
+  const scripture = successor(LAYOUT_SUCCESSORS, o.scriptureLayoutId, (id) => library?.getTheme(id))
+  const notes = successor(LAYOUT_SUCCESSORS, o.notesLayoutId, (id) => library?.getTheme(id))
   if (!theme && !scripture && !notes) return o
   return {
     ...o,
@@ -829,6 +855,7 @@ const publish = (): void => {
   state.timerFontSize = display.timer.fontSize
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
+  state.verseFormat = verseFormatIn(ctx.settings())
   state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
   // The video inputs, for every screen to open the one it shows; one removed from Settings comes down.
   state.videoInputs = ctx.settings().inputs?.video ?? []
@@ -2177,6 +2204,7 @@ const mod: ServiceModule = {
     state.timerFontSize = cfg.timer.fontSize
     state.scriptureLayoutId = cfg.scriptureLayoutId
     state.notesLayoutId = cfg.notesLayoutId
+    state.verseFormat = verseFormatIn(context.settings())
 
     /*
      * Settings that the audience sees have to reach it when they are changed,
@@ -2605,6 +2633,12 @@ const mod: ServiceModule = {
       // The id is the output's identity; a patch may not reassign it.
       const { id: _ignored, ...rest } = patch
       const next: Output = { ...current, ...rest }
+      // Which boxes of its themes take a verse or a note, read as a stored screen's are; null clears one.
+      if ('scriptureBoxes' in rest || 'notesBoxes' in rest) {
+        delete next.scriptureBoxes
+        delete next.notesBoxes
+        Object.assign(next, boxesOf({ ...current, ...rest }))
+      }
       // Layers may arrive one at a time ({ props: false }); the others keep what they were.
       if (rest.layers !== undefined) {
         next.layers = coerceOutputLayers({ ...current.layers, ...(typeof rest.layers === 'object' ? rest.layers : {}) })
@@ -2671,7 +2705,15 @@ const mod: ServiceModule = {
       }
       persistOutputs()
       // Its layers or themes changed by hand: the live look takes the change, as editing it would.
-      if (rest.layers !== undefined || 'themeId' in rest || 'scriptureLayoutId' in rest || 'notesLayoutId' in rest || 'role' in rest) {
+      if (
+        rest.layers !== undefined ||
+        'themeId' in rest ||
+        'scriptureLayoutId' in rest ||
+        'notesLayoutId' in rest ||
+        'scriptureBoxes' in rest ||
+        'notesBoxes' in rest ||
+        'role' in rest
+      ) {
         const changed = state.outputs.find((o) => o.id === id)
         if (changed) keepLiveLook(changed)
       }

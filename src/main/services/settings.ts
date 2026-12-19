@@ -574,6 +574,7 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
+  { path: ['bible', 'general', 'verseNumbers'], values: ['superscript', 'inline', 'hidden'] },
   /*
    * '' is "no provider chosen". Cloud is only a value while Cloud AI is live:
    * a file that names it then falls back to '' here, on load and on every

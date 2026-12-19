@@ -87,7 +87,9 @@ export const BIBLE: DocGroup = {
             'Open Bible tab on go live: sending a detection by hand opens its chapter in the chapter browser.',
             'Go live on Enter key: Enter sends the selected verse in the chapter browser. With it off, use Shift+Enter.',
             'Hover preview on verse buttons: shows the verse text in a tooltip when you hover over a verse.',
-            'Direct reference color and Paraphrase reference color: the edge colours in the Detected panel.'
+            'Direct reference color and Paraphrase reference color: the edge colours in the Detected panel.',
+            'Verse numbers: Superscript, Inline or Hidden, before each verse on the screens, a single verse too. Superscript by default.',
+            'Show translation: the translation after the reference on the screens, such as John 3:16 (KJV). On by default. A licensed translation always shows its name.'
           ]
         }
       ]
@@ -102,7 +104,7 @@ export const BIBLE: DocGroup = {
           h: 'Layout',
           p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media dock below them, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right.',
           list: [
-            'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list, and Scripture theme opens the scripture theme editor.',
+            'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list.',
             'Settings → Features → Bible hides the whole screen if your church does not use it.'
           ]
         },
@@ -265,7 +267,7 @@ export const BIBLE: DocGroup = {
             'Right-click a note for Copy text and Star.',
             'Held back marks a note Auto live will not send, such as an unfinished sentence. You can still send it yourself.'
           ],
-          note: 'Notes appear on the screens in the AI notes theme. See Scripture themes.'
+          note: 'Notes appear on the screens in each screen’s AI notes theme, with their label, such as Key point. See Scripture and AI notes.'
         },
         {
           h: 'Auto live and notes',
@@ -293,7 +295,7 @@ export const BIBLE: DocGroup = {
             'Press Go live on a translation in Compare translations.',
             'Turn on Auto live to let detected verses go up by themselves.'
           ],
-          note: 'A passage goes up a verse at a time, from its first verse, so the words stay large. To send a passage as one screen, turn off Show a passage one verse at a time in Settings → Bible & AI → Detection, under Reading; with the scripture theme’s Size on Auto, the text then shrinks to fit its box.'
+          note: 'A passage goes up a verse at a time, from its first verse, so the words stay large. To send a passage as one screen, turn off Show a passage one verse at a time in Settings → Bible & AI → Detection, under Reading; the text then shrinks to fit the scripture theme’s text box while its Size is auto.'
         },
         {
           h: 'Moving through a passage',
@@ -322,7 +324,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'How scripture looks',
-          p: 'Press Scripture theme beside the translation button to change how verses look. Each screen can have its own, such as a lower third on the livestream and full screen on the projector. See Scripture themes.'
+          p: 'Verses are set in a theme. Each screen’s look chooses the theme and the text boxes the verse and reference go in, such as a lower third on the livestream and full screen on the projector, in Settings → Outputs → Screens → Looks. Edit the theme in the theme editor. See Scripture and AI notes.'
         }
       ]
     }

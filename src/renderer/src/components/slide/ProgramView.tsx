@@ -3,24 +3,12 @@
  *
  * Used three ways: full-screen in the projection window, scaled down in the
  * operator's Program preview, and (in spirit) mirrored by the browser display
- * page served over the LAN. Scripture and notes are laid out through the user's
- * DisplayLayout so the layout editor genuinely drives the output.
+ * page served over the LAN. Scripture and AI notes are set in the themes the
+ * screen's look names, in the boxes it maps them to (shared/verse-slide.ts),
+ * so the theme editor drives them as it drives slides.
  */
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type {
-  Background,
-  DisplayLayout,
-  Id,
-  LayoutRegion,
-  Output,
-  ProgramContent,
-  ProgramState,
-  Slide,
-  SoundLayer,
-  Theme,
-  Transition,
-  Verse
-} from '@shared/types'
+import type { Background, Id, Output, ProgramContent, ProgramState, Slide, SoundLayer, Theme, Transition } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
 import { messageParts } from '@shared/messages'
@@ -31,6 +19,7 @@ import { LiveInput, VideoInputs } from './LiveInput'
 import { OverlayStack, type OverlayPhase } from './OverlayStack'
 import { useLeavingSlide } from './useLeavingSlide'
 import { noteSlide, readingOf, themeAfter, verseSlide } from '@shared/verse-slide'
+import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { exitSpan, movesByItself } from '@shared/motion'
 import { shownLayers } from '@shared/visibility'
 import { backgroundPart, coverKey, slideParts, solidBackground, type SolidPart } from '@shared/cover'
@@ -38,27 +27,27 @@ import type { MediaUp } from './handover'
 import { stillBackground, stillVideo, useStills, type Stills } from './posters'
 import { useMediaHandover } from './useMediaHandover'
 import { useSlideHandover } from './useSlideHandover'
-import { fitFontSize, regionFontBase } from '@/lib/fit'
+import { fitFontSize } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
 import { timerDisplay } from '@/lib/format'
 
 export interface ProgramViewProps {
   state: ProgramState
   width: number
-  layouts: DisplayLayout[]
   /**
    * Which surface this is painting.
    *
    * Content is decided once for the whole building; how it looks belongs to
-   * the output — its own layouts, its own theme, its own blackout, its own
+   * the output — its own themes, its own blackout, its own
    * timer. Null means
    * the program's own settings, which is what the operator's preview uses
    * when it is not mirroring a particular screen.
    */
   output?: Output | null
   /**
-   * Themes available to this window, so an output's theme can be resolved.
-   * Omitted where no output theme is in play, which costs nothing.
+   * Themes available to this window: an output's slide theme, and the
+   * themes verses and AI notes are set in. Without them verses and notes are
+   * set in the ones that ship.
    */
   themes?: Theme[]
   timerSeconds?: number
@@ -97,50 +86,6 @@ export interface ProgramViewProps {
   className?: string
   style?: React.CSSProperties
 }
-
-const trackingOf =(r: LayoutRegion): React.CSSProperties['letterSpacing'] =>
-  r.style.letterSpacing ? `${r.style.letterSpacing}em` : undefined
-
-/** Where a region holds its text top to bottom, as FitText's grid aligns it (the layout editor's RegionBox does the same). */
-const anchorOf = (r: LayoutRegion): 'start' | 'center' | 'end' =>
-  r.style.verticalAlign === 'top' ? 'start' : r.style.verticalAlign === 'bottom' ? 'end' : 'center'
-
-const decorationOf = (r: LayoutRegion): string | undefined =>
-  [r.style.underline ? 'underline' : null, r.style.strikethrough ? 'line-through' : null].filter(Boolean).join(' ') ||
-  undefined
-
-const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
-  position: 'absolute',
-  left: `${r.rect.x}%`,
-  top: `${r.rect.y}%`,
-  width: `${r.rect.w}%`,
-  height: `${r.rect.h}%`,
-  display: r.visible ? 'flex' : 'none',
-  alignItems:
-    r.style.verticalAlign === 'top' ? 'flex-start' : r.style.verticalAlign === 'bottom' ? 'flex-end' : 'center',
-  justifyContent: r.style.align === 'left' ? 'flex-start' : r.style.align === 'right' ? 'flex-end' : 'center',
-  textAlign: r.style.align,
-  color: r.style.color,
-  fontFamily: r.style.fontFamily === 'Geist Mono' ? "'Geist Mono', monospace" : `${r.style.fontFamily}, Geist, sans-serif`,
-  fontWeight: r.style.fontWeight,
-  fontStyle: r.style.italic ? 'italic' : undefined,
-  lineHeight: r.style.lineHeight,
-  // Tracking is set on FitText's inner element instead, where the fitted
-  // font size actually lands — not here, where ems would be of whatever
-  // font size this box inherits.
-  // Older layouts may not carry these two; absent is none, as the editor reads it.
-  textTransform: r.style.textTransform && r.style.textTransform !== 'none' ? r.style.textTransform : undefined,
-  textDecoration: decorationOf(r),
-  padding: `${r.style.padding * scale}px`,
-  background: r.style.boxBackground ?? undefined,
-  borderRadius: r.style.boxBackground && r.style.boxRadius ? r.style.boxRadius * scale : undefined,
-  WebkitTextStroke: r.style.stroke ? `${r.style.stroke.width * scale}px ${r.style.stroke.color}` : undefined,
-  textShadow: r.style.shadow
-    ? `${r.style.shadow.x * scale}px ${r.style.shadow.y * scale}px ${r.style.shadow.blur * scale}px ${r.style.shadow.color}`
-    : undefined,
-  textWrap: 'balance',
-  overflow: 'hidden'
-})
 
 /**
  * Sizes its content until it fits, and keeps it fitting.
@@ -250,30 +195,6 @@ const FitText: React.FC<{
     </div>
   )
 }
-
-const ScriptureBody: React.FC<{
-  verses: Verse[]
-  layout: DisplayLayout
-  /** A licensed translation's abbreviation, when no reference is shown to carry it. */
-  attribution?: string
-}> = ({ verses, layout, attribution }) => (
-  <span>
-    {verses.map((v, i) => (
-      <React.Fragment key={`${v.ref}-${i}`}>
-        {layout.verseNumberStyle !== 'hidden' && layout.showVerseNumber && (
-          layout.verseNumberStyle === 'superscript' ? (
-            <sup style={{ fontSize: '.5em', color: '#a1a1a1', marginRight: '.3em' }}>{v.verse}</sup>
-          ) : (
-            <span style={{ color: '#a1a1a1', marginRight: '.35em' }}>{v.verse}</span>
-          )
-        )}
-        {v.text}
-        {i < verses.length - 1 ? ' ' : ''}
-      </React.Fragment>
-    ))}
-    {attribution && <span style={{ opacity: 0.7, fontSize: '.6em', marginLeft: '.4em' }}>({attribution})</span>}
-  </span>
-)
 
 /**
  * The CSS animation for a slide's chosen transition.
@@ -537,7 +458,6 @@ const useCoverReport = (onCover: ((covered: boolean) => void) | undefined, parts
 const ProgramPicture: React.FC<ProgramViewProps> = ({
   state,
   width,
-  layouts,
   output = null,
   themes,
   timerSeconds = 0,
@@ -587,28 +507,33 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   usePredecoded(content, state.next, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
   useReadAhead(state.afterNext, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
   /*
-   * Verses set in a slide theme (shared/verse-slide.ts): this screen's
-   * scripture theme is one of the slide themes rather than a scripture
-   * layout. A theme can hand over to another a while into a reading.
+   * Verses set in this screen's scripture theme (shared/verse-slide.ts): its
+   * own, else the default in Settings › Outputs, else the one that ships, in
+   * the boxes its look maps them to. A theme can hand over to another a
+   * while into a reading.
    */
-  const scriptureId = output?.scriptureLayoutId ?? state.scriptureLayoutId ?? null
   const verseChosen =
-    content?.type === 'scripture' && scriptureId ? (themes?.find((t) => t.id === scriptureId) ?? null) : null
+    content?.type === 'scripture' ? scriptureThemeOf(themes ?? [], output?.scriptureLayoutId, state.scriptureLayoutId) : null
   const reading = useReadingStart(content, state.contentAt)
   const handsOverAt = verseChosen?.next && reading ? reading.at + Math.max(0, verseChosen.next.after) * 1000 : null
   useWakeAt(handsOverAt)
   const verseTheme =
     verseChosen && reading ? themeAfter(verseChosen, themes ?? [], (Date.now() - reading.at) / 1000) : verseChosen
+  const verseBoxes = output?.scriptureBoxes
+  const verseFormat = state.verseFormat
   const verseUp = useMemo(
-    () => (content?.type === 'scripture' && verseTheme ? applyThemeToSlide(verseSlide(content, verseTheme), verseTheme) : null),
-    [content, verseTheme]
+    () =>
+      content?.type === 'scripture' && verseTheme
+        ? applyThemeToSlide(verseSlide(content, verseTheme, { boxes: verseBoxes, format: verseFormat }), verseTheme)
+        : null,
+    [content, verseTheme, verseBoxes, verseFormat]
   )
   // AI notes the same way: a sermon point as the theme's lower third, under its label.
-  const notesId = output?.notesLayoutId ?? state.notesLayoutId ?? null
-  const noteTheme = content?.type === 'note' && notesId ? (themes?.find((t) => t.id === notesId) ?? null) : null
+  const noteTheme = content?.type === 'note' ? notesThemeOf(themes ?? [], output?.notesLayoutId, state.notesLayoutId) : null
+  const noteBoxes = output?.notesBoxes
   const noteUp = useMemo(
-    () => (content?.type === 'note' && noteTheme ? applyThemeToSlide(noteSlide(content.note, noteTheme), noteTheme) : null),
-    [content, noteTheme]
+    () => (content?.type === 'note' && noteTheme ? applyThemeToSlide(noteSlide(content.note, noteTheme, noteBoxes), noteTheme) : null),
+    [content, noteTheme, noteBoxes]
   )
   const liveSlide = useMemo(
     () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : (verseUp ?? noteUp)),
@@ -653,26 +578,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   })
   const fadeIn = `programFade ${state.transition?.duration ?? 0}ms ease both`
   const fadeOut = `programFadeOut ${state.transition?.duration ?? 0}ms ease both`
-
-  /**
-   * The layout to paint a content family with, most specific first: this
-   * output's own choice, then the program-wide default from Settings, then
-   * whatever exists for that target. A layout id that no longer resolves falls
-   * through rather than blanking the screen.
-   */
-  const layoutFor = (target: 'scripture' | 'notes'): DisplayLayout | undefined => {
-    const scripture = target === 'scripture'
-    const wanted = [
-      scripture ? output?.scriptureLayoutId : output?.notesLayoutId,
-      scripture ? state.scriptureLayoutId : state.notesLayoutId
-    ]
-    for (const id of wanted) {
-      if (!id) continue
-      const chosen = layouts.find((l) => l.id === id)
-      if (chosen) return chosen
-    }
-    return layouts.find((l) => l.target === target) ?? layouts[0]
-  }
 
   /*
    * A blackout cuts every screen; an output can also cut itself. What is up
@@ -780,80 +685,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       )
     }
 
-    if (content.type === 'scripture') {
-      const layout = layoutFor('scripture')
-      if (!layout) return null
-      const scripture = layout.regions.find((r) => r.kind === 'scripture')
-      const reference = layout.regions.find((r) => r.kind === 'reference')
-      /*
-       * A licensed translation always carries its abbreviation: beside the
-       * reference, or after the verses when this layout shows no reference.
-       */
-      const licensed = content.licensed === true
-      const attribution = licensed && !reference?.visible ? content.translation : undefined
-      return (
-        <>
-          {scripture && (
-            <div style={regionStyle(scripture, scale)}>
-              <FitText
-                base={regionFontBase(scripture, height, scale)}
-                align={anchorOf(scripture)}
-                letterSpacing={trackingOf(scripture)}
-                deps={[contentKey, width, layout]}
-              >
-                <Words key={contentKey} fade={wordsFade}>
-                  <ScriptureBody verses={content.verses} layout={layout} attribution={attribution} />
-                </Words>
-              </FitText>
-            </div>
-          )}
-          {reference && (
-            <div style={regionStyle(reference, scale)}>
-              <FitText
-                base={regionFontBase(reference, height, scale)}
-                align={anchorOf(reference)}
-                letterSpacing={trackingOf(reference)}
-                deps={[contentKey, width, layout]}
-              >
-                <Words key={contentKey} fade={wordsFade}>
-                  {content.ref}
-                  {layout.showTranslationName || licensed ? ` (${content.translation})` : ''}
-                </Words>
-              </FitText>
-            </div>
-          )}
-        </>
-      )
-    }
-
-    if (content.type === 'note') {
-      const layout = layoutFor('notes')
-      const region = layout?.regions.find((r) => r.kind === 'note')
-      if (!layout || !region) return null
-      return (
-        <>
-          <div style={regionStyle(region, scale)}>
-            <FitText
-              base={regionFontBase(region, height, scale)}
-              align={anchorOf(region)}
-              letterSpacing={trackingOf(region)}
-              deps={[contentKey, width, layout]}
-            >
-              <Words key={contentKey} fade={wordsFade}>
-                {layout.showNoteType && (
-                  <span style={{ opacity: 0.6, marginRight: '.5em', textTransform: 'uppercase', fontSize: '.6em' }}>
-                    {content.note.type}
-                  </span>
-                )}
-                {content.note.text}
-              </Words>
-            </FitText>
-          </div>
-        </>
-      )
-    }
-
     // Plain message (used by the HTTP API and the assistant).
+    if (content.type !== 'message') return null
     return (
       <div
         style={{
@@ -874,58 +707,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     )
   }
 
-  /*
-   * The output theme painting what is up, when it is a verse or an AI note.
-   *
-   * Its "Fade when content changes" decides whether a change fades on this
-   * screen. The program decides how a change arrives — the app's own shows
-   * always cut, for speed — and each screen's theme can then turn fading off.
-   */
-  const themed: DisplayLayout | undefined =
-    content?.type === 'scripture'
-      ? verseUp
-        ? undefined
-        : layoutFor('scripture')
-      : content?.type === 'note'
-        ? noteUp
-          ? undefined
-          : layoutFor('notes')
-        : undefined
-  const painted =
-    content?.type === 'note' ? (themed?.regions.some((r) => r.kind === 'note') ? themed : undefined) : themed
-  const animation =
-    preview || (themed && themed.fadeOnChange === false) ? undefined : transitionCss(state.transition)
-  // The words of the next verse or note, when the boxes are already up.
-  const wordsFade: React.CSSProperties | undefined = sameLane && animation ? { animation: `${animation} both` } : undefined
-
-  /*
-   * The theme's background, as a sibling of the keyed content node.
-   *
-   * Inside that node it was remounted with every verse, which would restart a
-   * background video in front of the congregation each time; and it only ever
-   * painted colours — a video was black, and the image fit and dim did
-   * nothing — so a theme looked right in the editor and wrong on the wall.
-   */
-  const backdrop = (): React.ReactNode => {
-    if (!painted || !layers.slides) return null
-    const bg = painted.background
-    if (bg.type === 'none' || bg.value === 'transparent') return null
-    // A still's picture from its thumbnail, its video from its poster (posters.ts).
-    const drawn = stills ? stillBackground(bg, resolveAsset, stills, width) : bg
-    const media = drawn.type === 'image' || drawn.type === 'video'
-    const url = media && drawn.assetId ? resolveAsset?.(drawn.assetId) : media && drawn !== bg ? drawn.value || undefined : undefined
-    return (
-      <ThemeBackdrop
-        key={`${painted.id}:${bg.type}:${bg.assetId ?? bg.value}`}
-        bg={drawn}
-        url={url}
-        still={still}
-        poster={stills && drawn.type === 'video' ? stillVideo(drawn.assetId, stills.poster) : undefined}
-        animation={animation}
-        hidden={blacked}
-      />
-    )
-  }
+  // How what is up comes in when it does not hand over from the last slide: a message, or a slide on a Slide or Zoom.
+  const animation = preview ? undefined : transitionCss(state.transition)
 
   const timerPx = Math.round((state.timerFontSize ?? DEFAULT_TIMER_PX) * (height / CANVAS.height))
 
@@ -951,8 +734,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       <SilentMedia.Provider value={silentOn('slides')}>
       {/* The media controls' sound for the slide's own video, while no clip is on the media layer. */}
       <SlideSound.Provider value={state.slideSound ?? null}>
-        {backdrop()}
-
         {leavingSlide && (
           <div key={leavingSlide.key} data-program-leaving="" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...hidden }}>
             <SlideView
@@ -1229,74 +1010,6 @@ const MediaBox: React.FC<{
 }
 
 /**
- * An output theme's background: colour, gradient, image or video, fitted and
- * dimmed the way the theme editor previews it.
- *
- * Its entrance is fixed when it mounts. The transition changes with every
- * show — a cut for what the app puts up, a fade for the operator's — and
- * letting a later change re-apply the fade would restart it on a background
- * that is already up, flashing it from black mid-service.
- */
-const ThemeBackdrop: React.FC<{
-  bg: Background
-  url: string | undefined
-  /** A still screen's: its video drawn from `poster` (false while that is asked for). */
-  still: boolean
-  poster: string | false | undefined
-  animation: string | undefined
-  /** Blacked out: kept, unseen, so a video in it plays on. */
-  hidden: boolean
-}> = ({ bg, url, still, poster, animation, hidden }) => {
-  const [entrance] = useState(animation)
-  const dim = typeof bg.dim === 'number' && bg.dim > 0 ? Math.min(1, bg.dim) : 0
-  // A picture in Scale + Blur or Custom Fit is an element, like a video; otherwise it is this div's background.
-  const framed: 'image' | 'video' | null = !url
-    ? null
-    : bg.type === 'video'
-      ? 'video'
-      : bg.type === 'image' && layeredFit(bg.fit)
-        ? 'image'
-        : null
-  const fill: React.CSSProperties =
-    bg.type === 'image'
-      ? url && !framed
-        ? {
-            backgroundImage: `url("${url}")`,
-            backgroundSize: backgroundSizeOf(bg.fit),
-            backgroundPosition: 'center',
-            backgroundRepeat: 'no-repeat',
-            backgroundColor: '#000'
-          }
-        : { background: '#000' }
-      : bg.type === 'video'
-        ? { background: '#000' }
-        : { background: bg.value || '#000' }
-  return (
-    <div
-      data-program-backdrop={bg.type}
-      style={{ position: 'absolute', inset: 0, ...fill, animation: entrance, visibility: hidden ? 'hidden' : undefined }}
-    >
-      {framed && url && poster !== false && (
-        <MediaFrame
-          kind={framed}
-          src={url}
-          fit={bg.fit}
-          crop={bg.crop}
-          autoPlay={bg.autoplay !== false}
-          loop={bg.loop !== false}
-          muted={bg.muted !== false}
-          still={still}
-          poster={poster}
-          style={{ position: 'absolute', inset: 0 }}
-          tag="theme"
-        />
-      )}
-      {dim > 0 && <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${dim})` }} />}
-    </div>
-  )
-}
-
-/**
  * The box what is up is painted in, one per lane (all slides, all verses, all
  * notes, or each other thing). Its entrance is fixed when it mounts: a fade
  * that came with a later change in the same lane was otherwise added to a box
@@ -1318,16 +1031,6 @@ const Lane: React.FC<{ entrance: string | undefined; changing: boolean; hidden: 
       {children}
     </div>
   )
-}
-
-/**
- * The words of one verse or note, keyed by it. Its fade is fixed when it
- * mounts: worked out again on every render, the first verse's words were given
- * a fade by the render after (a timer tick, any publish) and came in again.
- */
-const Words: React.FC<{ fade: React.CSSProperties | undefined; children: React.ReactNode }> = ({ fade, children }) => {
-  const [style] = useState(fade)
-  return <span style={style}>{children}</span>
 }
 
 function contentIdentity(c: ProgramContent | null): string {

@@ -23,13 +23,14 @@ import type {
   AiCompletionResponse,
   AiToolCall,
   AssistantReply,
-  DisplayLayout,
   Folder,
   Macro,
   MacroCollection,
   MediaAsset,
+  Look,
   Message,
   MessageTheme,
+  Output,
   Playlist,
   ProgramState,
   Prop,
@@ -37,7 +38,8 @@ import type {
   ServiceItem,
   StageLayout,
   TextTemplate,
-  Theme
+  Theme,
+  ThemeCategory
 } from '../../src/shared/types'
 
 vi.mock('electron', () => {
@@ -448,7 +450,7 @@ describe('slides and layers', () => {
 
 /* ------------------------------------------------------- themes, looks */
 
-describe('slide themes', () => {
+describe('themes', () => {
   it('create_theme, update_theme, duplicate_theme, apply_theme, delete_theme', async () => {
     const made = await exercise('create_theme', { name: 'Ex theme', background: '#0b1d3a', textStyle: { color: '#d4af37', fontSize: 90 } })
     const themeId = made.result.themeId as string
@@ -514,35 +516,89 @@ describe('slide themes', () => {
   })
 })
 
-describe('scripture and AI notes looks', () => {
-  it('create_layout, update_layout, update_layout_region, duplicate_layout, delete_layout', async () => {
-    const made = await exercise('create_layout', { name: 'Ex look', target: 'scripture', regions: [{ kind: 'scripture', rect: { x: 10, y: 60, w: 80, h: 30 } }] })
-    const layoutId = made.result.layoutId as string
-    const look = async (id: string): Promise<DisplayLayout | undefined> => (await parts<DisplayLayout>('layouts')).find((l) => l.id === id)
-    expect(await look(layoutId)).toMatchObject({ name: 'Ex look', target: 'scripture' })
-    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.rect).toEqual({ x: 10, y: 60, w: 80, h: 30 })
+describe('theme categories', () => {
+  it('create_theme_category, rename_theme_category, delete_theme_category, and themes filed in them', async () => {
+    const category = async (id: string): Promise<ThemeCategory | undefined> => (await parts<ThemeCategory>('themeCategories')).find((c) => c.id === id)
+    const theme = async (id: string): Promise<Theme | undefined> => (await parts<Theme>('themes')).find((t) => t.id === id)
 
-    const updated = await exercise('update_layout', { layoutId, showVerseNumber: false, name: 'Ex look 2' })
-    expect(updated.card).toMatch(/showVerseNumber true → false/)
-    expect(await look(layoutId)).toMatchObject({ name: 'Ex look 2', showVerseNumber: false })
+    const made = await exercise('create_theme_category', { name: 'Christmas' })
+    const categoryId = made.result.categoryId as string
+    expect(await category(categoryId)).toMatchObject({ name: 'Christmas' })
 
-    const region = await exercise('update_layout_region', { layoutId, kind: 'scripture', rect: { y: 65, h: 25 } })
-    expect(region.card).toMatch(/y 60 → 65/)
-    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.rect).toEqual({ x: 10, y: 65, w: 80, h: 25 })
+    // Filed by the category's name, as the operator says it.
+    const carols = await exercise('create_theme', { name: 'Ex carols', categoryId: 'Christmas', background: '#7a1020' })
+    const carolsId = carols.result.themeId as string
+    expect((await theme(carolsId))?.categoryId).toBe(categoryId)
 
-    // A look paints its box colour as written, so the opacity goes into the colour, as its editor puts it (7 Oct).
-    await exercise('update_layout_region', { layoutId, kind: 'scripture', style: { boxBackground: '#102030', boxOpacity: 40 } })
-    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.style).toMatchObject({ boxBackground: 'rgba(16,32,48,0.4)', boxOpacity: 40 })
-    await exercise('update_layout_region', { layoutId, kind: 'scripture', style: { boxOpacity: 75 } })
-    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.style).toMatchObject({ boxBackground: 'rgba(16,32,48,0.75)', boxOpacity: 75 })
-    await exercise('update_layout_region', { layoutId, kind: 'scripture', style: { boxBackground: 'rgba(0,0,0,0.5)' } })
-    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.style).toMatchObject({ boxBackground: 'rgba(0,0,0,0.5)', boxOpacity: 50 })
+    // A copy stays where its original is, unless told.
+    const copy = await exercise('duplicate_theme', { themeId: carolsId, name: 'Ex carols 2' })
+    expect((await theme(copy.result.themeId as string))?.categoryId).toBe(categoryId)
+    const mine = await exercise('duplicate_theme', { themeId: carolsId, name: 'Ex carols mine', categoryId: 'My themes' })
+    expect((await theme(mine.result.themeId as string))?.categoryId).toBe('category-mine')
+    await exercise('update_theme', { themeId: mine.result.themeId, categoryId: null })
+    expect((await theme(mine.result.themeId as string))?.categoryId).toBeUndefined()
 
-    const copy = await exercise('duplicate_layout', { layoutId, name: 'Ex look copy' })
-    expect(await look(copy.result.layoutId as string)).toMatchObject({ name: 'Ex look copy', target: 'scripture' })
+    await exercise('rename_theme_category', { categoryId, name: 'Advent' })
+    expect(await category(categoryId)).toMatchObject({ name: 'Advent' })
 
-    await exercise('delete_layout', { layoutId: copy.result.layoutId })
-    expect(await look(copy.result.layoutId as string)).toBeUndefined()
+    // Its themes are kept, back in My themes.
+    const deleted = await exercise('delete_theme_category', { categoryId: 'Advent' })
+    expect(deleted.card).toMatch(/Delete the theme category “Advent” \(its 2 themes go back to System or My themes\)/)
+    expect(await category(categoryId)).toBeUndefined()
+    expect((await theme(carolsId))?.categoryId).toBeUndefined()
+    expect(await theme(copy.result.themeId as string)).toBeTruthy()
+  })
+})
+
+describe('verses and AI notes', () => {
+  it('set_scripture_theme, set_notes_theme: the default, a screen with the boxes that take the words, and a saved look', async () => {
+    const display = (): Record<string, unknown> => app.settings.display as unknown as Record<string, unknown>
+    const screens = (): Promise<Output[]> => app.call<Output[]>('program:outputs')
+    if (!(await screens()).some((o) => o.name === 'Livestream')) await app.call('program:setupScreens')
+    const livestream = (await screens()).find((o) => o.name === 'Livestream') as Output
+
+    // The default every screen without its own uses; "Full screen" is a scripture theme too, so the AI notes one is taken.
+    await exercise('set_scripture_theme', { themeId: 'layout-scripture-upper-half' })
+    expect(display().scriptureLayoutId).toBe('layout-scripture-upper-half')
+    await exercise('set_notes_theme', { themeId: 'Full screen' })
+    expect(display().notesLayoutId).toBe('layout-notes-full-screen')
+    await exercise('set_scripture_theme', { themeId: 'layout-scripture' })
+    await exercise('set_notes_theme', { themeId: 'layout-notes' })
+
+    // A theme of the church's own, its boxes named its own way.
+    const made = await exercise('create_theme', {
+      name: 'Ex verses',
+      categoryId: 'Scripture',
+      textBoxes: [
+        { name: 'Big verse', rect: { x: 96, y: 300, w: 1728, h: 400 } },
+        { name: 'Citation', rect: { x: 96, y: 760, w: 1728, h: 100 } }
+      ]
+    })
+    const themeId = made.result.themeId as string
+    const slots = Object.fromEntries(((await parts<Theme>('themes')).find((t) => t.id === themeId)?.textSlots ?? []).map((s) => [s.name, s.id]))
+    const set = await exercise('set_scripture_theme', { outputId: livestream.id, themeId: 'Ex verses', verseBox: 'big verse', referenceBox: 'Citation' })
+    expect(set.result.done).toBe('Verses on “Livestream” are set in “Ex verses”: the verse in Big verse, the reference in Citation')
+    expect((await screens()).find((o) => o.id === livestream.id)).toMatchObject({ scriptureLayoutId: themeId, scriptureBoxes: { verse: slots['Big verse'], reference: slots.Citation } })
+
+    // No reference at all; then the Text box again, which is no mapping of its own.
+    await exercise('set_scripture_theme', { outputId: livestream.id, referenceBox: null })
+    expect((await screens()).find((o) => o.id === livestream.id)?.scriptureBoxes).toEqual({ verse: slots['Big verse'], reference: null })
+    await exercise('set_scripture_theme', { outputId: livestream.id, verseBox: 'Text' })
+    expect((await screens()).find((o) => o.id === livestream.id)?.scriptureBoxes).toEqual({ reference: null })
+
+    // AI notes: a theme of their own, with no label.
+    await exercise('set_notes_theme', { outputId: livestream.id, themeId: 'layout-notes-quote', labelBox: null })
+    expect((await screens()).find((o) => o.id === livestream.id)).toMatchObject({ notesLayoutId: 'layout-notes-quote', notesBoxes: { label: null } })
+
+    // A saved look's screen, not the screen as it is.
+    const look = await app.call<Look>('program:newLook', 'Ex sermon')
+    await exercise('set_scripture_theme', { lookId: 'Ex sermon', outputId: livestream.id, themeId: 'layout-scripture-left' })
+    const saved = (await app.call<{ looks: Look[] }>('program:looks')).looks.find((l) => l.id === look.id)
+    expect(saved?.screens[livestream.id]).toMatchObject({ scriptureLayoutId: 'layout-scripture-left' })
+    // The look's screen took a new theme: the boxes of the old one are let go, the "no reference" stays.
+    expect(saved?.screens[livestream.id]?.scriptureBoxes).toEqual({ reference: null })
+    await exercise('set_notes_theme', { lookId: look.id, outputId: livestream.id, themeId: null })
+    expect((await app.call<{ looks: Look[] }>('program:looks')).looks.find((l) => l.id === look.id)?.screens[livestream.id]?.notesLayoutId).toBeNull()
   })
 })
 

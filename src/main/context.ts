@@ -94,7 +94,6 @@ export interface Services {
     ) => Promise<import('../shared/types').Playlist>
     getTheme: (id: string) => import('../shared/types').Theme | undefined
     getTemplate: (id: string) => import('../shared/types').TextTemplate | undefined
-    getLayout: (id: string) => import('../shared/types').DisplayLayout | undefined
     getSchedule: (id: string) => import('../shared/types').Schedule | undefined
     getProp: (id: string) => import('../shared/types').Prop | undefined
     getMessage: (id: string) => import('../shared/types').Message | undefined

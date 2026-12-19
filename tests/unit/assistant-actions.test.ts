@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ActionEnv, ActionOutcome, ConversationScope } from '../../src/main/services/ai/actions/types'
 import type { ServerStatus } from '../../src/shared/ipc'
-import type { DisplayLayout, Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Settings, StreamCamera, Theme } from '../../src/shared/types'
+import type { Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Settings, StreamCamera, Theme } from '../../src/shared/types'
 
 vi.mock('electron', () => {
   const display = {
@@ -319,15 +319,33 @@ describe('messages and looks', () => {
     expect(item.slides[0].background).toMatchObject({ type: 'solid', value: '#0b1d3a' })
   })
 
-  it('sets the scripture lower and smaller on the look a screen uses', async () => {
-    const before = ((await parts('layouts')) as DisplayLayout[]).find((l) => l.id === 'layout-scripture-lower-third') as DisplayLayout
-    const region = before.regions.find((r) => r.kind === 'scripture')!
-    await act('update_layout_region', { layoutId: before.id, kind: 'scripture', rect: { y: Math.min(100 - region.rect.h * 0.8, region.rect.y + 4), h: region.rect.h * 0.8 } })
-    const after = ((await parts('layouts')) as DisplayLayout[]).find((l) => l.id === before.id) as DisplayLayout
-    const moved = after.regions.find((r) => r.kind === 'scripture')!
-    expect(moved.rect.y).toBeGreaterThan(region.rect.y)
-    expect(moved.rect.h).toBeLessThan(region.rect.h)
-    await expect(act('update_layout_region', { layoutId: before.id, kind: 'scripture', rect: { y: 95, h: 20 } })).rejects.toThrow(/runs off the screen/)
+  it('sets the verse lower and smaller in the theme a screen sets verses in', async () => {
+    const before = ((await parts('themes')) as Theme[]).find((t) => t.id === 'layout-scripture-lower-third') as Theme
+    const rect = before.textRect!
+    await act('update_theme', { themeId: before.id, textRect: { ...rect, y: Math.min(1080 - rect.h * 0.8, rect.y + 40), h: Math.round(rect.h * 0.8) } })
+    const after = ((await parts('themes')) as Theme[]).find((t) => t.id === before.id) as Theme
+    expect(after.textRect!.y).toBeGreaterThan(rect.y)
+    expect(after.textRect!.h).toBeLessThan(rect.h)
+  })
+
+  it('maps a screen’s verses to boxes the theme has, and says which it has when one is not', async () => {
+    if (!(await app.call<Output[]>('program:outputs')).some((o) => o.name === 'Livestream')) await act('setup_screens')
+    await expect(act('set_scripture_theme', { outputId: 'Livestream', themeId: 'layout-scripture-lower-third', verseBox: 'Words' })).rejects.toThrow(
+      /“Lower third” has no text box called “Words” \(verseBox\)\. Its boxes: Text, Reference\./
+    )
+    await expect(act('set_scripture_theme', { verseBox: 'Text' })).rejects.toThrow(/Boxes are chosen per screen/)
+    await expect(act('set_scripture_theme', { outputId: 'Livestream', themeId: 'layout-scripture-lower-third', verseBox: 'Reference', referenceBox: 'Reference' })).rejects.toThrow(/two different boxes/)
+    await expect(act('set_notes_theme', { outputId: 'Stage', themeId: 'layout-notes' })).rejects.toThrow(/stage screen/)
+    // "Lower third" is a theme for slides, one for verses and one for AI notes: for verses, the one made for them.
+    const out = await act('set_scripture_theme', { outputId: 'Livestream', themeId: 'Lower third' })
+    expect(out.data).toMatchObject({ themeId: 'layout-scripture-lower-third', verseBox: 'Text', referenceBox: 'Reference' })
+    // For slides, the one made for slides; to change one, the name is refused with where each is filed.
+    const item = await act('create_item', { name: 'In the lower third', themeId: 'Lower third', slides: ['One'] })
+    expect((await itemNamed('In the lower third')).themeId).toBe('theme-lower-third')
+    expect(item.data?.itemId).toBeTruthy()
+    await expect(act('update_theme', { themeId: 'Lower third', textStyle: { fontSize: 50 } })).rejects.toThrow(
+      /More than one theme is called "Lower third": .*Lower third in Scripture \(layout-scripture-lower-third\).*Give the id\./
+    )
   })
 })
 
@@ -818,16 +836,16 @@ describe('what an action takes away', () => {
     expect(await losses('update_message', { messageId: message.data?.messageId, name: 'Parking' })).toEqual([])
   })
 
-  it('looks: restyling a theme, a look or a theme’s layer is named field by field; renaming is not', async () => {
+  it('looks: restyling a theme (one verses are set in too) or a theme’s layer is named field by field; renaming or filing it is not', async () => {
     const theme = await act('create_theme', { name: 'Loss check', textStyle: { fontSize: 80 } })
     const themeId = theme.data?.themeId as string
     expect(await losses('update_theme', { themeId, textStyle: { fontSize: 96 } })).toEqual([
-      'Restyle the slide theme “Loss check” (screens wearing it change at once, items when it is applied again): fontSize 80 → 96'
+      'Restyle the theme “Loss check” (screens wearing it change at once, items when it is applied again): fontSize 80 → 96'
     ])
     expect(await losses('update_theme', { themeId, name: 'Loss check 2' })).toEqual([])
-    const region = await losses('update_layout_region', { layoutId: 'layout-scripture-lower-third', kind: 'scripture', style: { fontSize: 40 } })
-    expect(region[0]).toMatch(/^Change the scripture of the look “Lower third” on every screen using it: fontSize \d+ → 40$/)
-    expect((await losses('update_layout', { layoutId: 'layout-scripture-lower-third', showVerseNumber: false }))[0]).toMatch(/showVerseNumber true → false/)
+    expect(await losses('update_theme', { themeId, categoryId: 'Scripture' })).toEqual([])
+    const verses = await losses('update_theme', { themeId: 'layout-scripture-lower-third', textStyle: { fontSize: 40 } })
+    expect(verses[0]).toMatch(/^Restyle the theme “Lower third” .*: fontSize \d+ → 40$/)
     const item = await act('create_item', { name: 'Restyled', themeId: null, slides: ['One', 'Two'] })
     expect((await losses('apply_theme', { itemId: item.data?.itemId, themeId }))[0]).toMatch(/^Restyle 2 of the 2 slides of “Restyled” in “Loss check”/)
     // A layer of a slide theme is the theme: restyling it is named though it has no words.
@@ -855,7 +873,7 @@ describe('what an action takes away', () => {
 /* ----------------------------------------------------- screen looks */
 
 describe('a screen’s look by name', () => {
-  it('"Lower third" sets the theme and the scripture and AI notes looks of that name together', async () => {
+  it('"Lower third" sets the theme and the scripture and AI notes themes of that name together', async () => {
     if (!(await app.call<Output[]>('program:outputs')).some((o) => o.name === 'Livestream')) await act('setup_screens')
     const done = await act('update_output', { outputId: 'Livestream', look: 'the lower third look' })
     const live = (await app.call<Output[]>('program:outputs')).find((o) => o.name === 'Livestream') as Output
@@ -869,7 +887,7 @@ describe('a screen’s look by name', () => {
     const audience = (await app.call<Output[]>('program:outputs')).find((o) => o.name === 'Audience') as Output
     expect(audience).toMatchObject({ themeId: 'theme-clean', scriptureLayoutId: 'layout-scripture-upper-half', notesLayoutId: 'layout-notes-upper-half' })
     const clean = await act('update_output', { outputId: 'Livestream', look: 'Clean' })
-    expect(clean.data).toMatchObject({ look: { theme: 'Clean' }, leftAsItWas: ['scripture look', 'AI notes look'] })
+    expect(clean.data).toMatchObject({ look: { theme: 'Clean' }, leftAsItWas: ['scripture theme', 'AI notes theme'] })
     const live = (await app.call<Output[]>('program:outputs')).find((o) => o.name === 'Livestream') as Output
     expect(live).toMatchObject({ themeId: 'theme-clean', scriptureLayoutId: 'layout-scripture-lower-third' })
     await expect(act('update_output', { outputId: 'Livestream', look: 'Neon' })).rejects.toThrow(/There is no look called “Neon”. Looks: .*Lower third/)

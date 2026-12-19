@@ -11,7 +11,6 @@
  */
 import type {
   BibleTranslation,
-  DisplayLayout,
   Folder,
   Id,
   LibraryCollection,
@@ -29,10 +28,13 @@ import type {
   StageLayout,
   TextTemplate,
   Theme,
+  ThemeCategory,
   AudioInput,
   VideoInput
 } from '@shared/types'
 import type { LibraryParts } from '@shared/ipc'
+import { NOTES_CATEGORY_ID, SCRIPTURE_CATEGORY_ID, categoryOf, withFixed } from '@shared/theme-categories'
+import { SCRIPTURE_THEME_IDS } from '@shared/scripture-themes'
 import { ActionError, type ActionEnv } from './types'
 
 interface Named {
@@ -117,8 +119,64 @@ export const folder = async (env: ActionEnv, ref: unknown): Promise<Folder> =>
   pick(await folders(env), ref, 'folder', 'read scope "folders" lists them.')
 
 export const themes = async (env: ActionEnv): Promise<Theme[]> => (await parts(env, ['themes'])).themes ?? []
-export const theme = async (env: ActionEnv, ref: unknown): Promise<Theme> =>
-  pick(await themes(env), ref, 'slide theme', 'read scope "themes" lists them.')
+
+/** The categories themes are filed in, System and My themes always among them. */
+export const themeCategories = async (env: ActionEnv): Promise<ThemeCategory[]> => withFixed((await parts(env, ['themeCategories'])).themeCategories ?? [])
+export const themeCategory = async (env: ActionEnv, ref: unknown): Promise<ThemeCategory> =>
+  pick(await themeCategories(env), ref, 'theme category', 'read scope "themes" lists them.')
+
+/** The name of the category a theme is in. */
+export const categoryName = (theme: Theme, categories: readonly ThemeCategory[]): string => {
+  const id = categoryOf(theme, categories)
+  return categories.find((c) => c.id === id)?.name ?? id
+}
+
+/** What a theme is for: slides, verses or AI notes. */
+export type ThemeUse = 'slides' | 'scripture' | 'notes'
+
+/**
+ * What a theme is for, by where it is filed: verses (Scripture), AI notes (AI
+ * notes), or slides (any other category). One that ships for verses or notes
+ * is still for them when filed elsewhere, or when its category is deleted.
+ */
+export const themeUse = (theme: Theme, categories: readonly ThemeCategory[]): ThemeUse => {
+  const category = categoryOf(theme, categories)
+  if (category === SCRIPTURE_CATEGORY_ID) return 'scripture'
+  if (category === NOTES_CATEGORY_ID) return 'notes'
+  if (SCRIPTURE_THEME_IDS.has(theme.id)) return theme.id.startsWith('layout-notes') ? 'notes' : 'scripture'
+  return 'slides'
+}
+
+const THEME_WHAT: Record<ThemeUse, string> = { slides: 'theme', scripture: 'scripture theme', notes: 'AI notes theme' }
+
+/**
+ * A theme by id or name. Themes of several uses share names ("Lower third"
+ * is a theme for slides, one for verses and one for AI notes): where the call
+ * says what the theme is for (`use`), a name they share is the one for that
+ * when only one of them is. Any other name several themes have, or one an
+ * edit names, is refused with where each is filed, so the model picks by id.
+ */
+export const theme = async (env: ActionEnv, ref: unknown, use?: ThemeUse): Promise<Theme> => {
+  const list = await themes(env)
+  const key = typeof ref === 'string' ? ref.trim() : ''
+  const named = !key || list.some((t) => t.id === key) ? [] : list.filter((t) => norm(t.name) === norm(key))
+  const what = use ? THEME_WHAT[use] : 'theme'
+  if (named.length > 1) {
+    const categories = await themeCategories(env)
+    const forUse = use ? named.filter((t) => themeUse(t, categories) === use) : []
+    if (forUse.length === 1) return clone(forUse[0])
+    throw new ActionError(
+      `More than one ${what} is called "${key}": ${named
+        .slice(0, 8)
+        .map((t) => `${t.name} in ${categoryName(t, categories)} (${t.id})`)
+        .join(', ')}. Give the id.`
+    )
+  }
+  return pick(list, ref, what, 'read scope "themes" lists them.')
+}
+
+/** The theme a screen sets verses (or AI notes) in: any theme, the one filed for them when a name is shared. */
+export const verseTheme = (env: ActionEnv, ref: unknown, target: 'scripture' | 'notes' = 'scripture'): Promise<Theme> => theme(env, ref, target)
 
 export const templates = async (env: ActionEnv): Promise<TextTemplate[]> => (await parts(env, ['templates'])).templates ?? []
 export const template = async (env: ActionEnv, ref: unknown): Promise<TextTemplate> =>
@@ -127,25 +185,6 @@ export const template = async (env: ActionEnv, ref: unknown): Promise<TextTempla
 export const schedules = async (env: ActionEnv): Promise<Schedule[]> => (await parts(env, ['schedules'])).schedules ?? []
 export const schedule = async (env: ActionEnv, ref: unknown): Promise<Schedule> =>
   pick(await schedules(env), ref, 'schedule', 'read scope "schedules" lists them.')
-
-export const layouts = async (env: ActionEnv): Promise<DisplayLayout[]> => (await parts(env, ['layouts'])).layouts ?? []
-export const layout = async (env: ActionEnv, ref: unknown): Promise<DisplayLayout> =>
-  pick(await layouts(env), ref, 'scripture or AI notes look', 'read scope "layouts" lists them.')
-
-/**
- * What a screen sets its verses (or AI notes) in: a scripture (or notes)
- * look, else a slide theme (shared/verse-slide.ts). The looks are searched
- * first, so a name both have is the look it always was.
- */
-export const verseLook = async (env: ActionEnv, ref: unknown, target: 'scripture' | 'notes' = 'scripture'): Promise<{ id: string; name: string }> => {
-  const key = typeof ref === 'string' ? ref.trim() : ''
-  const what = target === 'notes' ? 'AI notes look' : 'scripture look'
-  const own = (await layouts(env)).filter((l) => l.target === target)
-  const slide = await themes(env)
-  if (own.some((l) => l.id === key || norm(l.name) === norm(key))) return pick(own, ref, what)
-  if (slide.some((t) => t.id === key || norm(t.name) === norm(key))) return pick(slide, ref, 'slide theme')
-  return pick([...own, ...slide], ref, `${what} or slide theme`, 'read scopes "layouts" and "themes" list them.')
-}
 
 export const props = async (env: ActionEnv): Promise<Prop[]> => (await parts(env, ['props'])).props ?? []
 export const prop = async (env: ActionEnv, ref: unknown): Promise<Prop> =>

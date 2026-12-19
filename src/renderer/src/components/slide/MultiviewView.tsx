@@ -11,7 +11,7 @@
  * approximation: it is the same component, painted small.
  */
 import React from 'react'
-import type { DisplayLayout, Output, ProgramState, StageLayout, Theme } from '@shared/types'
+import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { ProgramView } from './ProgramView'
 import { StageView } from './StageView'
@@ -21,7 +21,6 @@ export interface MultiviewProps {
   /** The multiview itself, so it can leave itself out of its own grid. */
   self: Output | null
   width: number
-  layouts: DisplayLayout[]
   themes?: Theme[]
   timerSeconds?: number
   timerActive?: boolean
@@ -52,7 +51,6 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
   state,
   self,
   width,
-  layouts,
   themes,
   timerSeconds = 0,
   timerActive = false,
@@ -133,7 +131,6 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               output={output}
               themes={themes}
               width={tileWidth}
-              layouts={layouts}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}
@@ -149,7 +146,6 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               output={output}
               themes={themes}
               width={tileWidth}
-              layouts={layouts}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}

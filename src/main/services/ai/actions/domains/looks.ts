@@ -1,24 +1,29 @@
 /**
- * How things look: slide themes (Settings › Themes › Slides and the theme
- * editor), the scripture and AI notes looks (the layout editor), and stage
- * layouts with their objects (the stage layout editor), plus the stage
- * message and the stage layout each stage screen is on.
+ * How things look: themes and the categories they are filed in (Settings ›
+ * Themes and the theme editor), the themes verses and AI notes are set in on
+ * each screen with the boxes that take them (the look), and stage layouts
+ * with their objects (the stage layout editor), plus the stage message and
+ * the stage layout each stage screen is on.
  */
 import { CANVAS, defaultTextStyle, makeId, stageTextStyle } from '@shared/defaults'
 import { themedItem } from '@shared/theming'
-import { MAIN_SLOT, normalName } from '@shared/text-slots'
+import { MAIN_SLOT, MAIN_SLOT_ID, normalName, themeSlots } from '@shared/text-slots'
 import { coerceLookMove, coerceMotion } from '@shared/motion'
 import { LOOK_MOVE_GUIDE, MOTION_GUIDE } from '../guide'
-import { NEXT_THEME_MAX_S } from '@shared/verse-slide'
+import { NEXT_THEME_MAX_S, noteBoxesIn, verseBoxesIn } from '@shared/verse-slide'
+import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
+import { cleanCategoryName, isFixedCategory } from '@shared/theme-categories'
+import { lookScreenOf } from '@shared/looks'
 import { STAGE_OBJECT_KINDS, newStageObject } from '@shared/stage'
-import type { DisplayLayout, LayoutRegion, LayoutRegionKind, StageLayout, StageObject, StageObjectKind, Theme, ThemeTextSlot } from '@shared/types'
-import { coerceLayout, coerceStageLayout, coerceTheme } from '../../../formats'
+import type { LookScreen, NoteBoxes, Output, StageLayout, StageObject, StageObjectKind, Theme, ThemeCategory, ThemeTextSlot, VerseBoxes } from '@shared/types'
+import { coerceStageLayout, coerceTheme } from '../../../formats'
 import { buildBackground, buildLayer, mergeStyle, placeRect } from '../build'
 import { paintedBox } from '@shared/box-fill'
 import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, bool, id, list, nullable, num, object, oneOf, opt, str, objectOrText } from '../schema'
-import { ActionError, type ActionEnv, type ActionSpec } from '../types'
+import { ActionError, type ActionEnv, type ActionOutcome, type ActionSpec } from '../types'
+import { savedLook } from './output'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -69,7 +74,7 @@ const THEME_FIELDS = {
   active: opt(bool('Shown in the theme menus.')),
   thenThemeId: opt(
     nullable(
-      id('For verses set in this theme (a screen’s scriptureLayoutId): the slide theme a reading moves to after thenAfter seconds — full screen, then beside the camera. null stays in this one.')
+      id('For verses set in this theme (set_scripture_theme): the theme a reading moves to after thenAfter seconds — full screen, then beside the camera. null stays in this one.')
     )
   ),
   thenAfter: opt(num(`Seconds before the reading moves to thenThemeId, 0 to ${NEXT_THEME_MAX_S}; 8 when not given.`))
@@ -83,7 +88,7 @@ const withNext = async (a: Record<string, unknown>, env: ActionEnv, theme: Theme
     next.next = null
     return next
   }
-  const themeId = a.thenThemeId !== undefined ? (await R.theme(env, a.thenThemeId)).id : theme.next?.themeId
+  const themeId = a.thenThemeId !== undefined ? (await R.theme(env, a.thenThemeId, 'scripture')).id : theme.next?.themeId
   if (!themeId) throw new ActionError('thenAfter needs thenThemeId: the theme the reading moves to.')
   if (themeId === theme.id) throw new ActionError('thenThemeId must be another theme.')
   const after = typeof a.thenAfter === 'number' ? a.thenAfter : (theme.next?.after ?? 8)
@@ -173,6 +178,21 @@ const withWords = (a: Record<string, unknown>, theme: Theme): Theme => {
   return next
 }
 
+/** The category a theme is filed in with these arguments: undefined leaves it, null files it back in System or My themes. */
+const categoryArg = async (a: Record<string, unknown>, env: ActionEnv): Promise<string | null | undefined> =>
+  a.categoryId === undefined ? undefined : a.categoryId === null ? null : (await R.themeCategory(env, a.categoryId)).id
+
+/** A theme filed in that category. */
+const filed = (theme: Theme, categoryId: string | null | undefined): Theme => {
+  if (categoryId === undefined) return theme
+  const next = { ...theme }
+  if (categoryId) next.categoryId = categoryId
+  else delete next.categoryId
+  return next
+}
+
+const themesLink = link('Themes', { kind: 'settings', page: 'themes' })
+
 /** A theme with update_theme's changes. */
 const themeAfter = (a: Record<string, unknown>, env: ActionEnv, before: Theme): Theme => {
   const next = clone(before)
@@ -185,66 +205,157 @@ const themeAfter = (a: Record<string, unknown>, env: ActionEnv, before: Theme): 
   return withBoxes(a, withWords(a, next))
 }
 
-/* -------------------------------------------------------------- layouts */
+/* ------------------------------------------------- verses and AI notes */
 
-const REGION_KINDS: LayoutRegionKind[] = ['scripture', 'reference', 'note', 'timer', 'message']
-
-const saveLayout = async (env: ActionEnv, next: DisplayLayout, before: DisplayLayout | null): Promise<DisplayLayout> => {
-  remember(env, 'layout', next.id, before)
-  const clean = coerceLayout(next)
-  if (!clean) throw new ActionError('That look could not be saved.')
-  return env.ctx.invoke('library:saveLayout', clean)
+/*
+ * Verses and AI notes are set in themes (shared/scripture-themes.ts). A
+ * screen, a saved look's screen or the default (Settings › Outputs) names the
+ * theme, and which of its text boxes take the verse and its reference, or the
+ * note and its label, as ProPresenter's Verse and Reference do.
+ */
+interface VersePart {
+  target: 'scripture' | 'notes'
+  /** The words, and the line beside them, as the mapping names them. */
+  words: 'verse' | 'note'
+  beside: 'reference' | 'label'
+  /** The arguments that name their boxes. */
+  wordsArg: 'verseBox' | 'noteBox'
+  besideArg: 'referenceBox' | 'labelBox'
+  what: string
+  themeOf: typeof scriptureThemeOf
 }
 
-/** A region rect in percent of the screen, from {x,y,w,h} or words. */
-const regionRect = (spec: unknown, current: LayoutRegion['rect'], path: string): LayoutRegion['rect'] => {
-  if (!isRecord(spec)) throw new ActionError(`${path} must be {x, y, w, h} in percent of the screen (0–100).`)
-  const out = { ...current }
-  for (const key of ['x', 'y', 'w', 'h'] as const) {
-    if (spec[key] === undefined) continue
-    const n = Number(spec[key])
-    if (!Number.isFinite(n) || n < 0 || n > 100) throw new ActionError(`${path}.${key} must be a percentage, 0–100.`)
-    out[key] = n
+const PARTS: Record<'scripture' | 'notes', VersePart> = {
+  scripture: { target: 'scripture', words: 'verse', beside: 'reference', wordsArg: 'verseBox', besideArg: 'referenceBox', what: 'Verses', themeOf: scriptureThemeOf },
+  notes: { target: 'notes', words: 'note', beside: 'label', wordsArg: 'noteBox', besideArg: 'labelBox', what: 'AI notes', themeOf: notesThemeOf }
+}
+
+type Boxes = Record<string, string | null>
+
+/** The theme and mapping a screen (or a look's screen) has for verses or notes. */
+const partOf = (part: VersePart, screen: Pick<Output, 'scriptureLayoutId' | 'notesLayoutId' | 'scriptureBoxes' | 'notesBoxes'>): { own: string | null; boxes: unknown } =>
+  part.target === 'scripture' ? { own: screen.scriptureLayoutId, boxes: screen.scriptureBoxes } : { own: screen.notesLayoutId, boxes: screen.notesBoxes }
+
+/** The same with a new theme and mapping. */
+const withPart = <T extends Partial<Pick<Output, 'scriptureLayoutId' | 'notesLayoutId' | 'scriptureBoxes' | 'notesBoxes'>>>(part: VersePart, screen: T, own: string | null, boxes: Boxes | null): T =>
+  part.target === 'scripture'
+    ? { ...screen, scriptureLayoutId: own, scriptureBoxes: boxes as VerseBoxes | null }
+    : { ...screen, notesLayoutId: own, notesBoxes: boxes as NoteBoxes | null }
+
+/** One of a theme's text boxes by name (Text is its main one), or an error that lists them. */
+const boxIn = (theme: Theme, name: unknown, arg: string): string => {
+  const slots = themeSlots(theme)
+  const key = typeof name === 'string' ? name.trim() : ''
+  const found = slots.find((s) => s.id === key) ?? slots.find((s) => normalName(s.name) === normalName(key))
+  if (!found) throw new ActionError(`${q(theme.name)} has no text box called ${q(key)} (${arg}). Its boxes: ${slots.map((s) => s.name).join(', ')}.`)
+  return found.id
+}
+
+/**
+ * The mapping with these arguments, for `theme`. A box the theme does not
+ * have is let go: a new theme's boxes are its own (a copy's keep their ids).
+ * Nothing mapped is null, the boxes named for each.
+ */
+const boxesAfter = (part: VersePart, theme: Theme, current: unknown, a: Record<string, unknown>): Boxes | null => {
+  const ids = new Set(themeSlots(theme).map((s) => s.id))
+  const was = isRecord(current) ? current : {}
+  const out: Boxes = {}
+  const words = was[part.words]
+  if (typeof words === 'string' && words !== MAIN_SLOT_ID && ids.has(words)) out[part.words] = words
+  const beside = was[part.beside]
+  if (beside === null) out[part.beside] = null
+  else if (typeof beside === 'string' && ids.has(beside)) out[part.beside] = beside
+  if (a[part.wordsArg] !== undefined) {
+    const id = boxIn(theme, a[part.wordsArg], part.wordsArg)
+    if (id === MAIN_SLOT_ID) delete out[part.words]
+    else out[part.words] = id
   }
-  if (out.x + out.w > 100.01 || out.y + out.h > 100.01) throw new ActionError(`${path} runs off the screen: x+w and y+h must stay within 100.`)
-  return out
-}
-
-const applyRegion = (layout: DisplayLayout, spec: Record<string, unknown>, path: string): DisplayLayout => {
-  const kind = spec.kind as LayoutRegionKind
-  if (!REGION_KINDS.includes(kind)) throw new ActionError(`${path}.kind must be one of ${REGION_KINDS.join(', ')}.`)
-  const at = layout.regions.findIndex((r) => r.kind === kind)
-  const current: LayoutRegion = at >= 0 ? layout.regions[at] : { kind, rect: { x: 6, y: 30, w: 88, h: 40 }, style: defaultTextStyle(), visible: true }
-  const next: LayoutRegion = {
-    ...current,
-    rect: spec.rect !== undefined ? regionRect(spec.rect, current.rect, `${path}.rect`) : current.rect,
-    // A look's box is painted as its colour says (paintedBox), so the opacity goes into the colour.
-    style: spec.style !== undefined ? paintedBox(mergeStyle(current.style, spec.style, `${path}.style`), isRecord(spec.style) ? spec.style : {}) : current.style,
-    visible: typeof spec.visible === 'boolean' ? spec.visible : current.visible
+  if (a[part.besideArg] === null) out[part.beside] = null
+  else if (a[part.besideArg] !== undefined) out[part.beside] = boxIn(theme, a[part.besideArg], part.besideArg)
+  if (out[part.beside] && out[part.beside] === (out[part.words] ?? MAIN_SLOT_ID)) {
+    throw new ActionError(`${part.wordsArg} and ${part.besideArg} need two different boxes.`)
   }
-  const regions = layout.regions.slice()
-  if (at >= 0) regions[at] = next
-  else regions.push(next)
-  return { ...layout, regions }
+  return Object.keys(out).length ? out : null
 }
 
-const LAYOUT_OPTIONS = ['showTranslationName', 'showVerseNumber', 'verseNumberStyle', 'fadeOnChange', 'showNoteType'] as const
-
-/** A look with update_layout's changes. */
-const layoutAfter = (a: Record<string, unknown>, env: ActionEnv, before: DisplayLayout): DisplayLayout => {
-  const next = clone(before)
-  if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
-  if (a.background !== undefined) next.background = buildBackground(a.background, env)
-  for (const key of LAYOUT_OPTIONS) {
-    if (a[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = a[key]
+/** Where the words and the line beside them go, by box name. */
+const mapped = (part: VersePart, theme: Theme, boxes: Boxes | null): Record<string, string | null> => {
+  if (part.target === 'scripture') {
+    const { verse, reference } = verseBoxesIn(theme, boxes as VerseBoxes | null)
+    return { verseBox: verse.name, referenceBox: reference === null ? null : (reference?.name ?? 'under the verse') }
   }
-  next.preset = 'custom'
-  return next
+  const { note, label } = noteBoxesIn(theme, boxes as NoteBoxes | null)
+  return { noteBox: note.name, labelBox: label?.name ?? null }
 }
 
-/** One part of a look as a card reads it: where it is, how it reads, whether it shows. */
-const regionFacts = (r: LayoutRegion | undefined): Record<string, unknown> =>
-  r ? { ...r.rect, ...(r.style as unknown as Record<string, unknown>), visible: r.visible } : {}
+/** The mapping in words: "the verse in Text, the reference in Reference". */
+const mappedWords = (part: VersePart, boxes: Record<string, string | null>): string => {
+  const words = boxes[part.wordsArg]
+  const beside = boxes[part.besideArg]
+  return `the ${part.words} in ${words}, ${beside === null ? `no ${part.beside}` : beside === 'under the verse' ? 'the reference under it' : `the ${part.beside} in ${beside}`}`
+}
+
+/** set_scripture_theme and set_notes_theme: the default, a screen, or a screen in a saved look. */
+const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: ActionEnv): Promise<ActionOutcome> => {
+  const display = env.ctx.settings().display
+  const fallback = part.target === 'scripture' ? display.scriptureLayoutId : display.notesLayoutId
+  const all = await R.themes(env)
+  const chosen = a.themeId === undefined ? undefined : a.themeId === null ? null : (await R.verseTheme(env, a.themeId, part.target)).id
+  const mapsBoxes = a[part.wordsArg] !== undefined || a[part.besideArg] !== undefined
+  const editor = (theme: Theme) => link('Open in editor', { kind: 'theme', id: theme.id })
+
+  if (a.outputId === undefined || a.outputId === null) {
+    if (a.lookId !== undefined) throw new ActionError('Give outputId: the screen to change in that look.')
+    if (mapsBoxes) throw new ActionError('Boxes are chosen per screen: give outputId (and lookId for a saved look).')
+    if (chosen === undefined) throw new ActionError('Give themeId: the theme for every screen without its own.')
+    const key = part.target === 'scripture' ? 'scriptureLayoutId' : 'notesLayoutId'
+    remember(env, 'settings', `display.${key}`, { display: { [key]: fallback } })
+    await env.ctx.invoke('settings:patch', { display: { [key]: chosen } })
+    const theme = part.themeOf(all, chosen)
+    return { summary: `${part.what} are now set in ${q(theme.name)} on every screen without a theme of its own`, data: { themeId: theme.id }, link: editor(theme) }
+  }
+
+  const output = await R.output(env, a.outputId)
+  if ((output.role ?? 'audience') === 'stage') throw new ActionError(`${q(output.name)} is a stage screen: it shows a stage layout, not verses in a theme.`)
+  if (chosen === undefined && !mapsBoxes) throw new ActionError(`Nothing to change: give themeId, ${part.wordsArg} or ${part.besideArg}.`)
+
+  if (a.lookId !== undefined) {
+    const look = await savedLook(env, a.lookId)
+    const screen: LookScreen = look.screens[output.id] ?? lookScreenOf(output)
+    const current = partOf(part, screen)
+    const own = chosen === undefined ? current.own : chosen
+    const theme = part.themeOf(all, own, fallback)
+    const boxes = boxesAfter(part, theme, current.boxes, a)
+    remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
+    const saved = await env.ctx.invoke('program:saveLook', { ...look, screens: { ...look.screens, [output.id]: withPart(part, screen, own, boxes) } })
+    const where = mapped(part, theme, boxes)
+    return {
+      summary: `${part.what} on ${q(output.name)} in the look ${q(saved.name)} are set in ${q(theme.name)}${own ? '' : ' (the default)'}: ${mappedWords(part, where)}`,
+      data: { lookId: saved.id, outputId: output.id, themeId: theme.id, ...where },
+      link: editor(theme)
+    }
+  }
+
+  const current = partOf(part, output)
+  const own = chosen === undefined ? current.own : chosen
+  const theme = part.themeOf(all, own, fallback)
+  const boxes = boxesAfter(part, theme, current.boxes, a)
+  // Absent boxes are written as null, so the undo clears the ones this sets.
+  remember(env, 'output', output.id, { ...output, scriptureBoxes: output.scriptureBoxes ?? null, notesBoxes: output.notesBoxes ?? null })
+  const patch = withPart(part, {} as Partial<Output>, own, boxes)
+  const saved = await env.ctx.invoke('program:updateOutput', output.id, patch)
+  const where = mapped(part, theme, boxes)
+  return {
+    summary: `${part.what} on ${q(saved.name)} are set in ${q(theme.name)}${own ? '' : ' (the default)'}: ${mappedWords(part, where)}`,
+    data: { outputId: saved.id, themeId: theme.id, ...where },
+    link: editor(theme)
+  }
+}
+
+const VERSE_TARGET = {
+  outputId: opt(nullable(id('Audience screen (null or left out: the default for every screen without its own, Settings › Outputs)'))),
+  lookId: opt(id('Saved look to change that screen in, instead of the screen as it is now'))
+}
 
 /* --------------------------------------------------------------- stage */
 
@@ -282,17 +393,25 @@ const outputsUsing = async (env: ActionEnv, layoutId: string): Promise<string[]>
 /* ------------------------------------------------------------- actions */
 
 export const lookActions: ActionSpec[] = [
-  /* ---- slide themes ---- */
+  /* ---- themes ---- */
   {
     name: 'create_theme',
     domain: 'themes',
-    summary: 'Make a slide theme: background, text style, where the words sit, named text boxes (a title…), and layers stamped on every slide.',
+    summary: 'Make a theme: background, text style, where the words sit, named text boxes (a title, a reference…), and layers stamped on every slide.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTheme'],
-    notes: 'layers: layer descriptions (a logo, a bar). A theme reaches an item through apply_theme, and a screen through update_output themeId.',
-    args: object({ name: str('Theme name.'), ...THEME_FIELDS, layers: opt(list(anyObject('A layer description.'), 'Layers stamped on every slide.')) }),
+    notes:
+      'layers: layer descriptions (a logo, a bar). A theme reaches an item through apply_theme, a screen’s slides through update_output themeId, and its verses or AI notes through set_scripture_theme or set_notes_theme (a Reference or Title text box takes the reference or the label). ' +
+      'categoryId files it (My themes when left out).',
+    args: object({
+      name: str('Theme name.'),
+      categoryId: opt(id('Theme category to file it in')),
+      ...THEME_FIELDS,
+      layers: opt(list(anyObject('A layer description.'), 'Layers stamped on every slide.'))
+    }),
     async run(a, env) {
+      const categoryId = await categoryArg(a, env)
       const now = Date.now()
       const base: Theme = {
         id: makeId(),
@@ -308,7 +427,7 @@ export const lookActions: ActionSpec[] = [
         updatedAt: now
       }
       base.textRect = textRectFrom(a, null)
-      const clean = coerceTheme(await withNext(a, env, withBoxes(a, withWords(a, base))))
+      const clean = coerceTheme(filed(await withNext(a, env, withBoxes(a, withWords(a, base))), categoryId))
       if (!clean) throw new ActionError('That theme could not be made.')
       const saved = await saveTheme(env, clean, null)
       return { summary: `Made the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
@@ -317,13 +436,18 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'update_theme',
     domain: 'themes',
-    summary: 'Change a slide theme’s name, background, text style, text position, named text boxes or visibility in menus.',
+    summary: 'Change a theme’s name, category, background, text style, text position, named text boxes or visibility in menus.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTheme'],
-    notes: 'Items that already wear it keep their slides until it is applied again (apply_theme); screens that use it change at once.',
-    args: object({ themeId: id('Theme'), name: opt(str('New name.')), ...THEME_FIELDS }),
-    // Its name and whether menus offer it are labels; its background, words and their place are the theme.
+    notes: 'Items that already wear it keep their slides until it is applied again (apply_theme); screens that use it, for slides, verses or AI notes, change at once.',
+    args: object({
+      themeId: id('Theme'),
+      name: opt(str('New name.')),
+      categoryId: opt(nullable(id('Theme category to file it in (null: back to System or My themes)'))),
+      ...THEME_FIELDS
+    }),
+    // Its name, category and whether menus offer it are labels; its background, words and their place are the theme.
     async loses(a, env) {
       const before = await R.theme(env, a.themeId)
       const next = themeAfter(a, env, before)
@@ -334,11 +458,11 @@ export const lookActions: ActionSpec[] = [
           ? [`text boxes ${(before.textSlots ?? []).map((s) => s.name).join(', ') || 'none'} → ${(next.textSlots ?? []).map((s) => s.name).join(', ') || 'none'}`]
           : [])
       ]
-      return changes.length ? [`Restyle the slide theme ${q(before.name)} (screens wearing it change at once, items when it is applied again): ${changes.join(', ')}`] : []
+      return changes.length ? [`Restyle the theme ${q(before.name)} (screens wearing it change at once, items when it is applied again): ${changes.join(', ')}`] : []
     },
     async run(a, env) {
       const before = await R.theme(env, a.themeId)
-      const next = await withNext(a, env, themeAfter(a, env, before))
+      const next = filed(await withNext(a, env, themeAfter(a, env, before)), await categoryArg(a, env))
       const saved = await saveTheme(env, next, before)
       return { summary: `Updated the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
     }
@@ -346,15 +470,19 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'duplicate_theme',
     domain: 'themes',
-    summary: 'Copy a slide theme to make one of your own from it.',
+    summary: 'Copy a theme to make one of your own from it, in the same category unless told.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTheme'],
-    args: object({ themeId: id('Theme'), name: opt(str('Name of the copy.')) }),
+    args: object({ themeId: id('Theme'), name: opt(str('Name of the copy.')), categoryId: opt(id('Theme category for the copy')) }),
     async run(a, env) {
       const source = await R.theme(env, a.themeId)
+      const categoryId = await categoryArg(a, env)
       const now = Date.now()
-      const copy: Theme = { ...clone(source), id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy`, system: false, createdAt: now, updatedAt: now }
+      const copy: Theme = filed(
+        { ...clone(source), id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy`, system: false, createdAt: now, updatedAt: now },
+        categoryId
+      )
       const saved = await saveTheme(env, copy, null)
       return { summary: `Copied ${q(source.name)} as ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
     }
@@ -362,17 +490,23 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'delete_theme',
     domain: 'themes',
-    summary: 'Delete a slide theme, a built-in one too (it stays deleted). Items wearing it keep their slides.',
+    summary: 'Delete a theme, a built-in one too (it stays deleted). Items wearing it keep their slides; screens that set verses or AI notes in it take the default.',
     risk: 'destructive',
     runs: 'main',
     ipc: ['library:deleteTheme'],
     args: object({ themeId: id('Theme') }),
     async describeCall(a, env) {
-      return `Delete the slide theme ${q((await R.theme(env, a.themeId)).name)}`
+      const theme = await R.theme(env, a.themeId)
+      return `Delete the theme ${q(theme.name)} (in ${R.categoryName(theme, await R.themeCategories(env))})`
     },
     async run(a, env) {
       const theme = await R.theme(env, a.themeId)
       remember(env, 'theme', theme.id, theme)
+      // A default it was (new items', verses', AI notes') goes with it: the undo puts that back too.
+      const { display, ui } = env.ctx.settings()
+      if (ui.defaultThemeId === theme.id) remember(env, 'settings', 'ui.defaultThemeId', { ui: { defaultThemeId: theme.id } })
+      if (display.scriptureLayoutId === theme.id) remember(env, 'settings', 'display.scriptureLayoutId', { display: { scriptureLayoutId: theme.id } })
+      if (display.notesLayoutId === theme.id) remember(env, 'settings', 'display.notesLayoutId', { display: { notesLayoutId: theme.id } })
       await env.ctx.invoke('library:deleteTheme', theme.id)
       return { summary: `Deleted the theme ${q(theme.name)}` }
     }
@@ -389,13 +523,13 @@ export const lookActions: ActionSpec[] = [
     // Every slide's own look is replaced by the theme's; one already in it loses nothing.
     async loses(a, env) {
       const item = await R.item(env, a.itemId)
-      const theme = await R.theme(env, a.themeId)
+      const theme = await R.theme(env, a.themeId, 'slides')
       const restyled = themedItem(item, theme).slides.filter((s, i) => stableJson(s) !== stableJson(item.slides[i])).length
       return restyled ? [`Restyle ${restyled} of the ${item.slides.length} slides of ${q(item.name)} in ${q(theme.name)}: their own backgrounds, text styles and theme layers are replaced`] : []
     },
     async run(a, env) {
       const item = await R.item(env, a.itemId)
-      const theme = await R.theme(env, a.themeId)
+      const theme = await R.theme(env, a.themeId, 'slides')
       const saved = await saveItem(env, themedItem(item, theme), item)
       return { summary: `Put ${q(theme.name)} on ${q(saved.name)}`, data: { itemId: saved.id, themeId: theme.id }, link: openItem(saved.id) }
     }
@@ -409,169 +543,109 @@ export const lookActions: ActionSpec[] = [
     ipc: ['settings:patch'],
     args: object({ themeId: nullable(id('Theme')) }),
     async run(a, env) {
-      const theme = a.themeId ? await R.theme(env, a.themeId) : null
+      const theme = a.themeId ? await R.theme(env, a.themeId, 'slides') : null
       remember(env, 'settings', 'ui.defaultThemeId', { ui: { defaultThemeId: env.ctx.settings().ui.defaultThemeId } })
       await env.ctx.invoke('settings:patch', { ui: { defaultThemeId: theme?.id ?? null } })
       return { summary: theme ? `New items now start in ${q(theme.name)}` : 'New items now start with no theme' }
     }
   },
 
-  /* ---- scripture and AI notes looks ---- */
+  /* ---- theme categories ---- */
   {
-    name: 'create_layout',
-    domain: 'layouts',
-    summary: 'Make a scripture or AI notes look: where the verse, reference, note, timer and message sit, and how they read.',
+    name: 'create_theme_category',
+    domain: 'themes',
+    summary: 'Make a category to file themes in: every theme menu lists the categories, then the themes in each.',
     risk: 'change',
     runs: 'main',
-    ipc: ['library:saveLayout'],
-    notes: 'regions: [{kind: scripture|reference|note|timer|message, rect: {x,y,w,h} in PERCENT of the screen, style, visible}]. from copies an existing look first.',
-    args: object({
-      name: str('Name.'),
-      target: oneOf(['scripture', 'notes'], 'What it shows.'),
-      from: opt(id('Look to copy')),
-      background: opt(objectOrText('A colour, gradient, "none", or {assetId}.')),
-      regions: opt(list(anyObject('A region.'), 'Regions.')),
-      showTranslationName: opt(bool('Show the translation with the reference.')),
-      showVerseNumber: opt(bool('Show verse numbers.')),
-      verseNumberStyle: opt(oneOf(['superscript', 'inline', 'hidden'], 'How verse numbers show.')),
-      fadeOnChange: opt(bool('Fade between verses.')),
-      showNoteType: opt(bool('Label notes with their type.'))
-    }),
+    ipc: ['library:saveThemeCategory'],
+    notes: 'File a theme in it with update_theme categoryId. A name already taken gets a number ("Christmas 2").',
+    args: object({ name: str('Category name.') }),
     async run(a, env) {
-      const from = a.from ? await R.layout(env, a.from) : null
-      let layout: DisplayLayout = from
-        ? { ...clone(from), id: makeId() }
-        : { id: makeId(), name: '', target: a.target as DisplayLayout['target'], preset: 'custom', background: { type: 'none', value: '' }, regions: [], showTranslationName: true, showVerseNumber: true, verseNumberStyle: 'superscript', fadeOnChange: true, showNoteType: false }
-      layout.name = String(a.name).trim() || 'New look'
-      layout.target = a.target as DisplayLayout['target']
-      layout.preset = 'custom'
-      if (a.background !== undefined) layout.background = buildBackground(a.background, env)
-      for (const key of ['showTranslationName', 'showVerseNumber', 'verseNumberStyle', 'fadeOnChange', 'showNoteType'] as const) {
-        if (a[key] !== undefined) (layout as unknown as Record<string, unknown>)[key] = a[key]
-      }
-      ;((a.regions as unknown[] | undefined) ?? []).forEach((spec, i) => {
-        if (!isRecord(spec)) throw new ActionError(`regions[${i}] must be an object.`)
-        layout = applyRegion(layout, spec, `regions[${i}]`)
-      })
-      const saved = await saveLayout(env, layout, null)
-      return { summary: `Made the ${saved.target} look ${q(saved.name)}`, data: { layoutId: saved.id }, link: link('Open', { kind: 'layout', id: saved.id }) }
+      const name = cleanCategoryName(a.name)
+      if (!name) throw new ActionError('Give the category a name.')
+      const now = Date.now()
+      const saved = await env.ctx.invoke('library:saveThemeCategory', { id: makeId(), name, createdAt: now, updatedAt: now })
+      remember(env, 'themeCategory', saved.id, null)
+      return { summary: `Made the theme category ${q(saved.name)}`, data: { categoryId: saved.id }, link: themesLink }
     }
   },
   {
-    name: 'update_layout',
-    domain: 'layouts',
-    summary: 'Change a scripture or AI notes look: its name, background, verse numbers, translation name, fades.',
+    name: 'rename_theme_category',
+    domain: 'themes',
+    summary: 'Rename a theme category, System and My themes too.',
     risk: 'change',
     runs: 'main',
-    ipc: ['library:saveLayout'],
-    notes: 'Every screen using it changes. To move or restyle the verse or the reference, use update_layout_region.',
-    args: object({
-      layoutId: id('Look'),
-      name: opt(str('New name.')),
-      background: opt(objectOrText('A colour, gradient, "none", or {assetId}.')),
-      showTranslationName: opt(bool('Show the translation.')),
-      showVerseNumber: opt(bool('Show verse numbers.')),
-      verseNumberStyle: opt(oneOf(['superscript', 'inline', 'hidden'], 'How verse numbers show.')),
-      fadeOnChange: opt(bool('Fade between verses.')),
-      showNoteType: opt(bool('Label notes with their type.'))
-    }),
-    async loses(a, env) {
-      const before = await R.layout(env, a.layoutId)
-      const next = layoutAfter(a, env, before)
-      const changes = fieldChanges(before as unknown as Record<string, unknown>, next as unknown as Record<string, unknown>, ['background', ...LAYOUT_OPTIONS])
-      return changes.length ? [`Change the look ${q(before.name)} on every screen using it: ${changes.join(', ')}`] : []
-    },
+    ipc: ['library:saveThemeCategory'],
+    args: object({ categoryId: id('Theme category'), name: str('New name.') }),
     async run(a, env) {
-      const before = await R.layout(env, a.layoutId)
-      const next = layoutAfter(a, env, before)
-      const saved = await saveLayout(env, next, before)
-      return { summary: `Updated the look ${q(saved.name)}`, data: { layoutId: saved.id }, link: link('Open', { kind: 'layout', id: saved.id }) }
+      const before = await R.themeCategory(env, a.categoryId)
+      const name = cleanCategoryName(a.name)
+      if (!name) throw new ActionError('Give the category a name.')
+      remember(env, 'themeCategory', before.id, before)
+      const next: ThemeCategory = { ...before, name }
+      const saved = await env.ctx.invoke('library:saveThemeCategory', next)
+      return { summary: `Renamed the theme category ${q(before.name)} to ${q(saved.name)}`, data: { categoryId: saved.id }, link: themesLink }
     }
   },
   {
-    name: 'update_layout_region',
-    domain: 'layouts',
-    summary: 'Move, resize, restyle, show or hide one part of a look: the verse text, the reference, the note, the timer or the message.',
-    risk: 'change',
-    runs: 'main',
-    ipc: ['library:saveLayout'],
-    notes: 'rect is in PERCENT of the screen, 0–100 (y 75 is three quarters down). Only the given fields change. Read the look first to see where it is now.',
-    args: object({
-      layoutId: id('Look'),
-      kind: oneOf(REGION_KINDS, 'Which part.'),
-      rect: opt(anyObject('{x, y, w, h} in percent; any of them.')),
-      style: opt(anyObject('Text style fields to change.')),
-      visible: opt(bool('Shown or hidden.'))
-    }),
-    async loses(a, env) {
-      const before = await R.layout(env, a.layoutId)
-      const was = before.regions.find((r) => r.kind === a.kind)
-      // A part the look did not have is added, not changed.
-      if (!was) return []
-      const next = applyRegion({ ...clone(before), preset: 'custom' }, a, 'args').regions.find((r) => r.kind === a.kind)
-      const changes = fieldChanges(regionFacts(was), regionFacts(next))
-      return changes.length ? [`Change the ${String(a.kind)} of the look ${q(before.name)} on every screen using it: ${changes.join(', ')}`] : []
-    },
-    async run(a, env) {
-      const before = await R.layout(env, a.layoutId)
-      const next = applyRegion({ ...clone(before), preset: 'custom' }, a, 'args')
-      const saved = await saveLayout(env, next, before)
-      const region = saved.regions.find((r) => r.kind === a.kind)
-      return { summary: `Changed the ${String(a.kind)} of ${q(saved.name)}`, data: { layoutId: saved.id, region: region ? { rect: region.rect, fontSize: region.style.fontSize, visible: region.visible } : null } }
-    }
-  },
-  {
-    name: 'duplicate_layout',
-    domain: 'layouts',
-    summary: 'Copy a scripture or AI notes look.',
-    risk: 'change',
-    runs: 'main',
-    ipc: ['library:saveLayout'],
-    args: object({ layoutId: id('Look'), name: opt(str('Name of the copy.')) }),
-    async run(a, env) {
-      const source = await R.layout(env, a.layoutId)
-      const copy: DisplayLayout = { ...clone(source), id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy` }
-      const saved = await saveLayout(env, copy, null)
-      return { summary: `Copied ${q(source.name)} as ${q(saved.name)}`, data: { layoutId: saved.id } }
-    }
-  },
-  {
-    name: 'delete_layout',
-    domain: 'layouts',
-    summary: 'Delete a scripture or AI notes look, a built-in one too (the last of each kind stays); screens on it move to another.',
+    name: 'delete_theme_category',
+    domain: 'themes',
+    summary: 'Delete a theme category. Its themes are kept and go back to System (the ones that ship) or My themes.',
     risk: 'destructive',
     runs: 'main',
-    ipc: ['library:deleteLayout'],
-    args: object({ layoutId: id('Look') }),
+    ipc: ['library:deleteThemeCategory'],
+    args: object({ categoryId: id('Theme category') }),
     async describeCall(a, env) {
-      return `Delete the look ${q((await R.layout(env, a.layoutId)).name)}`
+      const category = await R.themeCategory(env, a.categoryId)
+      const held = (await R.themes(env)).filter((t) => t.categoryId === category.id).length
+      const back = held === 1 ? 'its theme goes' : `its ${held} themes go`
+      return `Delete the theme category ${q(category.name)}${held ? ` (${back} back to System or My themes)` : ''}`
     },
     async run(a, env) {
-      const layout = await R.layout(env, a.layoutId)
-      if ((await R.layouts(env)).filter((l) => l.target === layout.target).length <= 1) {
-        throw new ActionError(`${q(layout.name)} is the only ${layout.target === 'scripture' ? 'scripture' : 'AI notes'} look: the screens need one. Make another first.`)
-      }
-      remember(env, 'layout', layout.id, layout)
-      await env.ctx.invoke('library:deleteLayout', layout.id)
-      return { summary: `Deleted the look ${q(layout.name)}` }
+      const category = await R.themeCategory(env, a.categoryId)
+      if (isFixedCategory(category.id)) throw new ActionError(`${q(category.name)} stays: every theme falls back to System or My themes. Rename it instead.`)
+      // Its themes are filed back where they started; the undo files them here again.
+      for (const theme of (await R.themes(env)).filter((t) => t.categoryId === category.id)) remember(env, 'theme', theme.id, theme)
+      remember(env, 'themeCategory', category.id, category)
+      await env.ctx.invoke('library:deleteThemeCategory', category.id)
+      return { summary: `Deleted the theme category ${q(category.name)}`, link: themesLink }
     }
   },
+
+  /* ---- verses and AI notes ---- */
   {
-    name: 'set_default_layout',
+    name: 'set_scripture_theme',
     domain: 'layouts',
-    summary: 'Choose the scripture or AI notes look every screen uses unless it names its own.',
+    summary: 'Choose the theme verses are set in on a screen (or a saved look’s screen, or the default), and which of its text boxes take the verse and the reference.',
     risk: 'change',
     runs: 'main',
-    ipc: ['settings:patch'],
-    args: object({ layoutId: id('Look') }),
-    async run(a, env) {
-      const layout = await R.layout(env, a.layoutId)
-      const key = layout.target === 'notes' ? 'notesLayoutId' : 'scriptureLayoutId'
-      const display = env.ctx.settings().display
-      remember(env, 'settings', `display.${key}`, { display: { [key]: display[key] } })
-      await env.ctx.invoke('settings:patch', { display: { [key]: layout.id } })
-      return { summary: `${layout.target === 'notes' ? 'AI notes' : 'Scripture'} now shows in ${q(layout.name)}` }
-    }
+    ipc: ['settings:patch', 'program:updateOutput', 'program:saveLook'],
+    notes:
+      'Any theme works; make or restyle one with create_theme or update_theme (textBoxes: a Reference box). The themes filed in Scripture are the ones made for verses. ' +
+      'Verse numbers and the translation name are the same on every screen: settings bible.general.verseNumbers and bible.general.showTranslation (set_setting).',
+    args: object({
+      ...VERSE_TARGET,
+      themeId: opt(nullable(id('Theme verses are set in (on a screen, null: the default; for the default, null: Full screen as it ships)'))),
+      verseBox: opt(str('The theme’s text box the verse goes in, by name; Text (its main box) unless given.')),
+      referenceBox: opt(nullable(str('The text box the reference goes in, by name; null shows none. Unless given: the box called Reference, else under the verse.')))
+    }),
+    run: (a, env) => setPartTheme(PARTS.scripture, a, env)
+  },
+  {
+    name: 'set_notes_theme',
+    domain: 'layouts',
+    summary: 'Choose the theme AI notes are set in on a screen (or a saved look’s screen, or the default), and which of its text boxes take the note and its label.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['settings:patch', 'program:updateOutput', 'program:saveLook'],
+    notes: 'Any theme works; make or restyle one with create_theme or update_theme (textBoxes: a Title box for the label). The themes filed in AI notes are the ones made for notes.',
+    args: object({
+      ...VERSE_TARGET,
+      themeId: opt(nullable(id('Theme AI notes are set in (on a screen, null: the default; for the default, null: Lower third as it ships)'))),
+      noteBox: opt(str('The theme’s text box the note goes in, by name; Text (its main box) unless given.')),
+      labelBox: opt(nullable(str('The text box the note’s label ("Key point") goes in, by name; null shows none. Unless given: the box called Title, else none.')))
+    }),
+    run: (a, env) => setPartTheme(PARTS.notes, a, env)
   },
 
   /* ---- stage layouts ---- */

@@ -1,15 +1,15 @@
 /**
  * The editors' keys, popovers and guards.
  *
- * Each of these did something other than what it showed: Escape on a
- * popover in the scripture theme editor closed the editor and its edits,
- * duplicating a theme opened the first of the list, a dragged slider made an
- * undo step per pixel, the theme's font list offered two fonts that drew as
- * Geist, the Bold, Italic and Underline keys the slide editor's tooltips name
- * did nothing, a slide copied in one editor was gone in the next, a prop
- * editor offered a slide transition no screen plays, a theme's text box
- * offered a Visibility the theme never kept, and closing the window over a
- * theme or stage layout's edits dropped them without asking.
+ * Each of these did something other than what it showed: Escape on the
+ * palette over the theme editor closed the editor and its edits, duplicating
+ * a theme opened the first of the list, the Bold, Italic and Underline keys
+ * the slide editor's tooltips name did nothing, a slide copied in one editor
+ * was gone in the next, a prop editor offered a slide transition no screen
+ * plays, a theme's text box offered a Visibility the theme never kept, and
+ * closing the window over a theme or stage layout's edits dropped them
+ * without asking. A scripture theme is a theme (19 Dec), edited in the same
+ * editor, so the theme editor's tests here are run on one.
  *
  * Driven the way an operator does it. Everything this spec writes carries
  * the prefix 164; the tests that end the app start their own copy of it.
@@ -19,7 +19,7 @@ import { invoke, launch, storeState, type Harness } from './helpers'
 import { Rig, slideOf, textLayer, shapeLayer } from './editor-kit'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { DisplayLayout, Prop, StageLayout, StageObject, Theme } from '../../src/shared/types'
+import type { Prop, StageLayout, StageObject, Theme } from '../../src/shared/types'
 
 const P = '164'
 const ITEM_A = `${P}-a`
@@ -31,10 +31,11 @@ const STAGE = `${P}-stage`
 
 type Win = { __STORE__: { getState: () => Record<string, (...a: unknown[]) => unknown> } }
 
-const themeEditor = (page: Page): Locator => page.locator('[data-screen-label="Output theme editor"]')
-const unsavedBadge = (page: Page): Locator => themeEditor(page).getByText('Unsaved', { exact: true })
-const pressedTheme = (page: Page): Locator =>
-  themeEditor(page).getByRole('complementary', { name: 'Themes' }).locator('button[aria-pressed="true"]')
+const themeEditor = (page: Page): Locator => page.locator('[data-screen-label="Slide editor"]')
+const unsavedBadge = (page: Page): Locator => themeEditor(page).getByText('Unsaved changes', { exact: true })
+/** The theme the editor is on: its row in the rail. */
+const currentEntry = (page: Page): Locator => themeEditor(page).locator('[data-editor-entry][aria-current="true"]')
+const themesOf = async (page: Page): Promise<Theme[]> => (await invoke<LibrarySnapshot>(page, 'library:snapshot')).themes
 
 async function store(page: Page, fn: string, ...args: unknown[]): Promise<unknown> {
   return page.evaluate(
@@ -47,20 +48,25 @@ async function store(page: Page, fn: string, ...args: unknown[]): Promise<unknow
 const blur = (page: Page): Promise<void> =>
   page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
 
-async function openThemeEditor(page: Page): Promise<void> {
-  await store(page, 'setOverlay', { layoutOpen: true })
+async function openThemeEditor(page: Page, id: string): Promise<void> {
+  await store(page, 'openThemeEditor', id)
   await expect(themeEditor(page)).toBeVisible()
+  await expect(currentEntry(page)).toHaveAttribute('data-editor-entry', id)
   await blur(page)
 }
 
-/** Leaves the scripture theme editor with nothing kept. */
+/** Leaves the theme editor with nothing kept: its Close, and Discard when it asks. */
 async function leaveThemeEditor(page: Page): Promise<void> {
-  await store(page, 'setOverlay', { layoutOpen: false })
+  await themeEditor(page).getByRole('button', { name: 'Close', exact: true }).click()
+  const discard = page.getByRole('button', { name: 'Discard and close' })
+  await expect.poll(async () => (await themeEditor(page).count()) === 0 || (await discard.isVisible())).toBe(true)
+  if (await discard.isVisible()) await discard.click()
   await expect(themeEditor(page)).toHaveCount(0)
 }
 
-/** An edit the theme keeps: the selected box one step to the right. */
-async function nudgeTheme(page: Page): Promise<void> {
+/** An edit the theme keeps: its text box one step to the right. */
+async function nudgeTheme(page: Page, id: string): Promise<void> {
+  await themeEditor(page).locator(`[data-editor-layer="theme:${id}:text"] button[class*="layerMain"]`).click()
   await blur(page)
   await page.keyboard.press('ArrowRight')
   await expect(unsavedBadge(page)).toBeVisible()
@@ -101,99 +107,52 @@ test.describe('in one app', () => {
       updatedAt: now
     }
     await store(page, 'saveTheme', theme)
-    // A second scripture theme, after the first in the rail.
-    const first = (await invoke<LibrarySnapshot>(page, 'library:snapshot')).layouts.find((l) => l.target === 'scripture')!
-    await invoke(page, 'library:saveLayout', { ...structuredClone(first), id: SECOND, name: `${P} Second` } as DisplayLayout)
-    await store(page, 'refreshLibrary', ['layouts', 'themes', 'props'])
+    // A scripture theme of the church's own, a copy of the one that ships, filed beside it.
+    const first = (await themesOf(page)).find((t) => t.id === 'layout-scripture')!
+    await invoke(page, 'library:saveTheme', { ...structuredClone(first), id: SECOND, name: `${P} Second`, system: false, createdAt: now, updatedAt: now } as Theme)
+    await store(page, 'refreshLibrary', ['themes', 'props'])
   })
 
   test.afterAll(async () => {
     const page = rig.h?.page
     if (page) {
-      for (const l of (await invoke<LibrarySnapshot>(page, 'library:snapshot').catch(() => null))?.layouts ?? []) {
-        if (l.id.startsWith(P) || l.name.startsWith(P)) await invoke(page, 'library:deleteLayout', l.id).catch(() => undefined)
+      for (const t of await themesOf(page).catch(() => [] as Theme[])) {
+        if (t.id.startsWith(P) || t.name.startsWith(P)) await invoke(page, 'library:deleteTheme', t.id).catch(() => undefined)
       }
     }
     await rig.stop()
   })
 
-  test('Escape on the Stroke popover closes the popover alone, and the theme’s edits stay', async () => {
+  test('Escape on the palette over the theme editor closes the palette alone, and a scripture theme’s edits stay', async () => {
     const page = rig.page
-    await openThemeEditor(page)
-    await nudgeTheme(page)
-    await themeEditor(page).getByRole('button', { name: /^Stroke \/ outline/ }).click()
-    const enabled = page.getByRole('checkbox', { name: 'Enabled' })
-    await expect(enabled).toBeVisible()
-
-    await page.keyboard.press('Escape')
-    await expect(enabled, 'Escape did not close the popover').toHaveCount(0)
-    await expect(themeEditor(page), 'Escape for the popover closed the editor').toBeVisible()
-    await expect(unsavedBadge(page), 'the edits went with the popover').toBeVisible()
-    await expect.poll(() => storeState<string[]>(page, 'unsavedWork')).toContain('layout-editor')
-    await leaveThemeEditor(page)
-  })
-
-  test('Escape on the palette over the theme editor closes the palette alone', async () => {
-    const page = rig.page
-    await openThemeEditor(page)
-    await nudgeTheme(page)
+    await openThemeEditor(page, SECOND)
+    await nudgeTheme(page, SECOND)
     await store(page, 'setOverlay', { searchOpen: true })
     await expect.poll(() => storeState<boolean>(page, 'searchOpen')).toBe(true)
     await blur(page)
     await page.keyboard.press('Escape')
     await expect.poll(() => storeState<boolean>(page, 'searchOpen'), 'Escape did not close the palette').toBe(false)
-    await expect(themeEditor(page)).toBeVisible()
-    await expect(unsavedBadge(page)).toBeVisible()
+    await expect(themeEditor(page), 'Escape for the palette closed the editor').toBeVisible()
+    await expect(unsavedBadge(page), 'the edits went with the palette').toBeVisible()
+    await expect.poll(() => storeState<string[]>(page, 'unsavedWork')).toContain('slide-editor')
     await leaveThemeEditor(page)
   })
 
-  test('+ on a theme that is not the first opens the copy, with the changes made to it', async () => {
+  test('Duplicate on a scripture theme in the rail opens the copy, with the changes made to it, filed beside it', async () => {
     const page = rig.page
-    await openThemeEditor(page)
-    const rail = themeEditor(page).getByRole('complementary', { name: 'Themes' })
-    await rail.locator(`button[aria-pressed][title="${P} Second"]`).click()
-    await expect(pressedTheme(page)).toHaveAttribute('title', `${P} Second`)
-    await nudgeTheme(page)
+    await openThemeEditor(page, SECOND)
+    await nudgeTheme(page, SECOND)
 
-    await rail.locator('button[title="Duplicate theme"]').click()
-    await expect(pressedTheme(page), 'the editor went to another theme than the copy').toHaveAttribute('title', `${P} Second copy`)
-    await expect(unsavedBadge(page), 'the copy was saved with the changes, so nothing is unsaved').toHaveCount(0)
-
-    const layouts = (await invoke<LibrarySnapshot>(page, 'library:snapshot')).layouts
-    const second = layouts.find((l) => l.id === SECOND)!
-    const copy = layouts.find((l) => l.name === `${P} Second copy`)!
-    const x = (l: DisplayLayout): number => l.regions.find((r) => r.kind === 'scripture')!.rect.x
-    expect(copy, 'the copy was not saved').toBeTruthy()
-    expect(x(copy), 'the copy did not take the change').toBeCloseTo(Math.min(100 - second.regions.find((r) => r.kind === 'scripture')!.rect.w, x(second) + 1))
-    await leaveThemeEditor(page)
-  })
-
-  test('one Ctrl+Z undoes a whole run of the Dim slider, with the slider still in focus', async () => {
-    const page = rig.page
-    await openThemeEditor(page)
-    await themeEditor(page).getByRole('tab', { name: 'Media', exact: true }).click()
-    const dim = themeEditor(page).locator('input[type="range"][title="Background dim"]')
-    await expect(dim).toHaveValue('0')
-    await dim.focus()
-    for (let i = 0; i < 10; i += 1) await page.keyboard.press('ArrowRight')
-    await expect(dim).toHaveValue('10')
-
-    await page.keyboard.press('ControlOrMeta+z')
-    await expect(dim, 'Ctrl+Z took back one step of the slider, or nothing').toHaveValue('0')
-    // The picture background before it is one step further back.
-    await expect(themeEditor(page).getByRole('tab', { name: 'Media', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await leaveThemeEditor(page)
-  })
-
-  test('the scripture theme offers the slide editor’s fonts, all of which draw', async () => {
-    const page = rig.page
-    await openThemeEditor(page)
-    const fonts = await themeEditor(page)
-      .locator('select[title="Font family"] option')
-      .evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value))
-    for (const name of ['Geist', 'Inter', 'Anton', 'Playfair Display', 'Georgia']) expect(fonts).toContain(name)
-    expect(fonts).not.toContain('Poppins')
-    expect(fonts).not.toContain('System UI')
+    await themeEditor(page).locator(`[data-editor-entry="${SECOND}"]`).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
+    await expect.poll(async () => (await themesOf(page)).some((t) => t.name === `${P} Second copy`), 'the copy was not saved').toBe(true)
+    const themes = await themesOf(page)
+    const copy = themes.find((t) => t.name === `${P} Second copy`)!
+    const second = themes.find((t) => t.id === SECOND)!
+    await expect(currentEntry(page), 'the editor went to another theme than the copy').toHaveAttribute('data-editor-entry', copy.id)
+    // A theme of the church's own, in the category of the one it was copied from, with the change made to it.
+    expect(copy).toMatchObject({ system: false, categoryId: 'category-scripture' })
+    expect(copy.textRect!.x, 'the copy did not take the change').toBeGreaterThan(second.textRect!.x)
     await leaveThemeEditor(page)
   })
 
@@ -300,12 +259,12 @@ test.describe('closing the window over a theme or a stage layout’s edits', () 
   // A Mac's window closing leaves the app in its Dock, which is another question.
   test.skip(process.platform === 'darwin', 'a Mac app stays in the Dock when its window closes')
 
-  test('the scripture theme editor asks first, and Cancel keeps the edits', async () => {
+  test('the theme editor, on a scripture theme, asks first, and Cancel keeps the edits', async () => {
     const h = await launch()
     try {
-      await openThemeEditor(h.page)
-      await nudgeTheme(h.page)
-      await expect.poll(() => storeState<string[]>(h.page, 'unsavedWork')).toContain('layout-editor')
+      await openThemeEditor(h.page, 'layout-scripture')
+      await nudgeTheme(h.page, 'layout-scripture')
+      await expect.poll(() => storeState<string[]>(h.page, 'unsavedWork')).toContain('slide-editor')
 
       await closeWindow(h.page)
       await expect(question(h.page), 'the window closed over the theme’s edits without asking').toBeVisible()

@@ -434,9 +434,10 @@ const startLibrary = async (
 
 interface Snapshot {
   themes: Theme[]
-  layouts: DisplayLayout[]
   items: ServiceItem[]
 }
+/** The scripture and AI notes themes that ship: the layouts that shipped, as themes since 1.0.14. */
+const SCRIPTURE_IDS = defaultLayouts().map((l) => l.id)
 const snapshot = async (lib: { call: (key: string) => Promise<unknown> }): Promise<Snapshot> =>
   (await lib.call('library:snapshot')) as Snapshot
 
@@ -468,15 +469,16 @@ describe('a library written before the old built-ins were retired', () => {
 
   it('gets the new themes, keeps the ones in use as its own, loses the rest and moves what named them', async () => {
     const lib = await startLibrary(dir, settings)
-    const { themes, layouts, items } = await snapshot(lib)
+    const { themes, items } = await snapshot(lib)
     for (const id of STARTERS) expect(themes.find((t) => t.id === id)?.system, id).toBe(true)
     // Worn by an item, and by a screen.
     expect(themes.find((t) => t.id === 'theme-midnight')?.system).toBe(false)
     expect(themes.find((t) => t.id === 'theme-forest')?.system).toBe(false)
-    expect(ids(themes).sort()).toEqual([...STARTERS, 'theme-midnight', 'theme-forest'].sort())
-    expect(ids(layouts)).toEqual(ids(defaultLayouts()))
-    expect(layouts.find((l) => l.id === 'layout-scripture')?.name).toBe('Full screen')
-    expect(layouts.find((l) => l.id === 'layout-notes')?.name).toBe('Lower third')
+    // The old scripture layouts retired as the themes were, and the ones that ship came in as themes.
+    expect(ids(themes).sort()).toEqual([...STARTERS, 'theme-midnight', 'theme-forest', ...SCRIPTURE_IDS].sort())
+    for (const id of SCRIPTURE_IDS) expect(themes.find((t) => t.id === id)?.system, id).toBe(true)
+    expect(themes.find((t) => t.id === 'layout-scripture')?.name).toBe('Full screen')
+    expect(themes.find((t) => t.id === 'layout-notes')?.name).toBe('Lower third')
     // The item that wore Livestream wears Lower third; the defaults moved to the successors.
     expect(items.find((i) => i.id === 'stream')?.themeId).toBe('theme-lower-third')
     expect(items.find((i) => i.id === 'grace')?.themeId).toBe('theme-midnight')
@@ -485,15 +487,15 @@ describe('a library written before the old built-ins were retired', () => {
     expect(settings.display.notesLayoutId).toBe('layout-notes')
 
     await library.dispose?.()
-    expect(read('themes.json').version).toBe(4)
-    expect(read('layouts.json').version).toBe(4)
+    expect(read('themes.json').version).toBe(5)
+    // Left as it was, for a downgrade: the themes carry what it held now.
+    expect(read('layouts.json').version).toBe(3)
   })
 
   it('opens the same the next time: nothing retired comes back, nothing kept goes', async () => {
     const lib = await startLibrary(dir, settings)
-    const { themes, layouts } = await snapshot(lib)
-    expect(ids(themes).sort()).toEqual([...STARTERS, 'theme-midnight', 'theme-forest'].sort())
-    expect(ids(layouts)).toEqual(ids(defaultLayouts()))
+    const { themes } = await snapshot(lib)
+    expect(ids(themes).sort()).toEqual([...STARTERS, 'theme-midnight', 'theme-forest', ...SCRIPTURE_IDS].sort())
     await library.dispose?.()
   })
 
@@ -525,7 +527,7 @@ describe('a library written before the old built-ins were retired', () => {
     )
     const result = (await lib.call('doc:restore', file)) as { ok: boolean }
     expect(result.ok).toBe(true)
-    const { themes, layouts, items } = await snapshot(lib)
+    const { themes, items } = await snapshot(lib)
     for (const id of STARTERS) expect(themes.some((t) => t.id === id), id).toBe(true)
     // The backup's item wears Colors.
     expect(themes.find((t) => t.id === 'theme-colors')?.system).toBe(false)
@@ -533,7 +535,9 @@ describe('a library written before the old built-ins were retired', () => {
       expect(themes.some((t) => t.id === id), id).toBe(false)
     }
     expect(items.find((i) => i.id === 'room')?.themeId).toBe('theme-clean')
-    expect(ids(layouts)).toEqual(ids(defaultLayouts()))
+    // The backup's layouts retired the same way; the scripture themes that ship are there, and none of the old ones.
+    for (const id of SCRIPTURE_IDS) expect(themes.some((t) => t.id === id), id).toBe(true)
+    for (const id of ids(oldLayouts()).filter((id) => !SCRIPTURE_IDS.includes(id))) expect(themes.some((t) => t.id === id), id).toBe(false)
     // The backup's own settings are applied, moved off what went.
     expect(settings.ui.defaultThemeId).toBe('theme-lower-third')
     expect(settings.display.notesLayoutId).toBe('layout-notes')
@@ -922,7 +926,7 @@ describe('a library written before themes matched text boxes by name', () => {
     expect(song.slides.map((s) => s.layers[0].name)).toEqual(['Text', 'points-title'])
     await library.dispose?.()
     const written = (name: string): number => (JSON.parse(readFileSync(join(dir, name), 'utf8')) as { version: number }).version
-    expect(written('themes.json')).toBe(4)
+    expect(written('themes.json')).toBe(5)
     expect(written('items.json')).toBe(3)
   })
 })

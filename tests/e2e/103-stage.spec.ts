@@ -138,7 +138,7 @@ test('every screen starts as an audience screen, and one becomes a stage screen 
   const block = h.page.locator(`[data-output="${STAGE.id}"]`).last()
   await expect(block).toBeVisible()
   // An audience screen takes its slide theme from the look (Settings › Looks).
-  const slideTheme = h.page.locator(`[data-layers-matrix] select[data-look-theme="themeId"][data-screen="${STAGE.id}"]`)
+  const slideTheme = h.page.locator(`[data-layers-matrix] [data-look-theme="themeId"][data-screen="${STAGE.id}"]`)
   await expect(slideTheme).toHaveCount(1)
 
   await block.getByRole('tab', { name: 'Stage', exact: true }).click()

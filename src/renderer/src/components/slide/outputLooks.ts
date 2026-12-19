@@ -2,18 +2,18 @@
  * What an output window fetches again when the library changes, and how it
  * keeps what did not change.
  *
- * Every screen asks for the looks (layouts, themes, stage layouts and every
+ * Every screen asks for the looks (themes, stage layouts and every
  * item's name) on a change it paints with. A song saved named the items, and
  * every screen fetched all of it again: a few hundred kilobytes each on a
  * large library, for names only a stage screen's Item object shows. Each
  * answer also arrived as new arrays, so every screen planned its handover and
- * fitted its scripture again for a layout that had not changed. Now only a
+ * fitted its scripture again for a theme that had not changed. Now only a
  * stage screen asks for names, and only for the items a change named.
  */
 import type { Id, LibraryCollection } from '@shared/types'
 
 /** The collections every output paints with. */
-const PAINTED = new Set<LibraryCollection>(['layouts', 'themes', 'stageLayouts'])
+const PAINTED = new Set<LibraryCollection>(['themes', 'stageLayouts'])
 
 /**
  * Whether a library change sends this window for the looks again: always when

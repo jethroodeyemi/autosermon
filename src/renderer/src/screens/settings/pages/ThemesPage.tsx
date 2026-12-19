@@ -2,12 +2,15 @@
  * Themes.
  *
  * The theme grid with live previews rendered from the real theme record, plus
- * every action the design's context menu promises.
+ * every action the design's context menu promises. Themes are filed in
+ * categories (shared/theme-categories.ts): a chip for each narrows the grid,
+ * and every theme menu in the app lists them first.
  */
 import React, { useMemo, useState } from 'react'
-import type { Slide, Theme } from '@shared/types'
+import type { Id, Slide, Theme, ThemeCategory } from '@shared/types'
 import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg } from '@shared/defaults'
 import { themeSampleSlide } from '@shared/theming'
+import { categoryOf, isFixedCategory, themesByCategory } from '@shared/theme-categories'
 import { useStore } from '@/store'
 import { newId } from '@/lib/id'
 import type { MenuItemSpec } from '@/components/ui'
@@ -26,12 +29,18 @@ import {
 } from '@/components/ui'
 import { SlideView, SlideViewAuto } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
-import { NoteRow, PageHead, PageTabs, SelectRow, Stack, useSettings, useSettingsTab } from '../SettingsScreen'
+import { ThemeSelect } from '@/components/ThemePicker'
+import { Row } from '@/components/ui'
+import { NoteRow, PageHead, PageTabs, Stack, useSettings, useSettingsTab } from '../SettingsScreen'
 import c from '../settings.module.css'
 import { MessageThemesTab, PropsThemesTab } from './OverlayThemesTabs'
 import { StageLayoutsTab } from './StageLayoutsTab'
 
-type Filter = 'All' | 'System' | 'My themes'
+/** The grid shows every theme, or one category's. */
+type Filter = 'all' | Id
+
+/** A category being named: a new one (and, from a theme's Move to, the theme to file in it), or one renamed. */
+type Naming = { mode: 'new'; theme: Theme | null } | { mode: 'rename'; category: ThemeCategory } | null
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -85,40 +94,37 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
   const openThemeEditor = useStore((s) => s.openThemeEditor)
   const refreshLibrary = useStore((s) => s.refreshLibrary)
   const patchSettings = useStore((s) => s.patchSettings)
+  const categories = useStore((s) => s.themeCategories)
+  const saveThemeCategory = useStore((s) => s.saveThemeCategory)
+  const deleteThemeCategory = useStore((s) => s.deleteThemeCategory)
   const settings = useSettings()
   const defaultThemeId = settings?.ui.defaultThemeId ?? null
   const { push } = useToast()
   const { menu, openAt } = useMenu()
   const resolveAsset = useAssetResolver()
 
-  const [filter, setFilter] = useState<Filter>('All')
+  const [filter, setFilter] = useState<Filter>('all')
   const [previewing, setPreviewing] = useState<Theme | null>(null)
   const [renaming, setRenaming] = useState<Theme | null>(null)
   const [deleting, setDeleting] = useState<Theme | null>(null)
+  const [naming, setNaming] = useState<Naming>(null)
+  const [removingCategory, setRemovingCategory] = useState<ThemeCategory | null>(null)
   const [busy, setBusy] = useState(false)
   // Made once per theme record: a new slide each render is new layer ids, and every card refitting its words.
   const samples = useMemo(() => new Map(themes.map((t) => [t, sampleSlide(t)])), [themes])
   const sampleOf = (t: Theme): Slide => samples.get(t) ?? sampleSlide(t)
 
-  const counts = {
-    All: themes.length,
-    System: themes.filter((t) => t.system).length,
-    'My themes': themes.filter((t) => !t.system).length
-  }
-  const visible = themes.filter((t) => (filter === 'All' ? true : filter === 'System' ? t.system : !t.system))
-
-  /*
-   * The choice setup offers — the themes shown in menus — plus the current
-   * default if it has since been hidden, so the field still says what it is.
-   */
-  const defaultOptions = [
-    { value: '', label: 'None' },
-    ...themes.filter((t) => t.active || t.id === defaultThemeId).map((t) => ({ value: t.id, label: t.name }))
-  ]
+  // Every category, with its themes: System and My themes are there even in a library read before they were stored.
+  const groups = useMemo(() => themesByCategory(themes, categories), [themes, categories])
+  const listed = groups.map((g) => g.category)
+  const shownCategory = filter === 'all' ? null : (listed.find((cat) => cat.id === filter) ?? null)
+  // A category deleted while it was chosen shows them all again.
+  const visible = shownCategory ? (groups.find((g) => g.category.id === shownCategory.id)?.themes ?? []) : themes
 
   const create = async (): Promise<void> => {
     try {
-      const theme = newTheme()
+      // Into the category on view, else My themes.
+      const theme = newTheme(shownCategory ? { categoryId: shownCategory.id } : {})
       await saveTheme(theme)
       openThemeEditor(theme.id)
     } catch (err) {
@@ -128,11 +134,13 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
   const duplicate = async (t: Theme): Promise<void> => {
     try {
+      // Beside the one it copies; a copy of one that ships is the church's, so it goes to My themes unless filed elsewhere.
       const copy = newTheme({
         ...t,
         id: newId(),
         name: `${t.name} copy`,
         system: false,
+        categoryId: t.categoryId ?? null,
         createdAt: Date.now(),
         updatedAt: Date.now()
       })
@@ -177,7 +185,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       const res = await window.autosermon['doc:import']()
       if (res.ok) {
         // What an import can add, and only the items it made: main's own event brings anything else it touched.
-        await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts', 'trash'], res.created.items)
+        await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates', 'trash'], res.created.items)
         push('success', `Imported ${res.created.themes.length} theme${res.created.themes.length === 1 ? '' : 's'}.`)
       } else if (res.error && res.error !== 'Cancelled') {
         // Closing the file picker is not a failure.
@@ -190,15 +198,72 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     }
   }
 
-  const themeMenu = (t: Theme): MenuItemSpec[] => [
-    { label: 'Preview', onSelect: () => setPreviewing(t) },
-    { label: 'Edit theme', onSelect: () => openThemeEditor(t.id) },
-    { label: 'Duplicate', onSelect: () => void duplicate(t) },
-    { label: 'Rename', onSelect: () => setRenaming(t) },
-    { sep: true },
-    { label: 'Export', onSelect: () => void exportTheme(t) },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
+  /** Files a theme in a category. */
+  const moveTo = (t: Theme, category: ThemeCategory): Promise<void> => change(t, 'move', { categoryId: category.id })
+
+  /** Makes a category, and files the theme it was asked for from in it. */
+  const makeCategory = async (name: string, theme: Theme | null): Promise<void> => {
+    try {
+      const now = Date.now()
+      const made = await saveThemeCategory({ id: newId(), name, createdAt: now, updatedAt: now })
+      if (theme) await moveTo(theme, made)
+      else setFilter(made.id)
+    } catch (err) {
+      push('error', `Could not make the category. ${errorText(err)}`)
+    }
+  }
+
+  const renameCategory = async (category: ThemeCategory, name: string): Promise<void> => {
+    try {
+      await saveThemeCategory({ ...category, name, updatedAt: Date.now() })
+    } catch (err) {
+      push('error', `Could not rename “${category.name}”. ${errorText(err)}`)
+    }
+  }
+
+  const removeCategory = async (category: ThemeCategory): Promise<void> => {
+    try {
+      await deleteThemeCategory(category.id)
+      if (filter === category.id) setFilter('all')
+    } catch (err) {
+      push('error', `Could not delete “${category.name}”. ${errorText(err)}`)
+    }
+  }
+
+  const categoryMenu = (category: ThemeCategory): MenuItemSpec[] => [
+    { label: 'Rename…', onSelect: () => setNaming({ mode: 'rename', category }) },
+    // System and My themes stay: every theme falls back to one of them.
+    ...(isFixedCategory(category.id)
+      ? []
+      : [{ label: 'Delete', danger: true, onSelect: () => setRemovingCategory(category) } satisfies MenuItemSpec])
   ]
+
+  const themeMenu = (t: Theme): MenuItemSpec[] => {
+    const filed = categoryOf(t, listed)
+    return [
+      { label: 'Preview', onSelect: () => setPreviewing(t) },
+      { label: 'Edit theme', onSelect: () => openThemeEditor(t.id) },
+      { label: 'Duplicate', onSelect: () => void duplicate(t) },
+      { label: 'Rename', onSelect: () => setRenaming(t) },
+      {
+        label: 'Move to',
+        items: [
+          ...listed.map((category) => ({
+            label: category.name,
+            checked: category.id === filed,
+            onSelect: () => {
+              if (category.id !== filed) void moveTo(t, category)
+            }
+          })),
+          { sep: true },
+          { label: 'New category…', onSelect: () => setNaming({ mode: 'new', theme: t }) }
+        ]
+      },
+      { sep: true },
+      { label: 'Export', onSelect: () => void exportTheme(t) },
+      { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
+    ]
+  }
 
   return (
     <>
@@ -227,36 +292,64 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       {/* Above the filters, which only narrow the grid below. */}
       <div style={{ marginBottom: 20 }}>
         <Card>
-          <SelectRow
-            label="Default theme for new items"
-            value={defaultOptions.some((o) => o.value === defaultThemeId) ? (defaultThemeId as string) : ''}
-            options={defaultOptions}
-            onChange={(id) =>
-              void patchSettings({ ui: { defaultThemeId: id || null } }).catch((err: unknown) =>
-                push('error', `Could not change the default theme. ${errorText(err)}`)
-              )
-            }
-          />
+          {/* The themes shown in menus, by category, and the default even if it has since been hidden, so the field still says what it is. */}
+          <Row label="Default theme for new items">
+            <ThemeSelect
+              value={defaultThemeId && themes.some((t) => t.id === defaultThemeId) ? defaultThemeId : null}
+              none="None"
+              aria-label="Default theme for new items"
+              data-default-theme="items"
+              style={{ width: 240 }}
+              onChange={(id) =>
+                void patchSettings({ ui: { defaultThemeId: id } }).catch((err: unknown) =>
+                  push('error', `Could not change the default theme. ${errorText(err)}`)
+                )
+              }
+            />
+          </Row>
         </Card>
       </div>
 
-      <div className={c.pills}>
-        {(['All', 'System', 'My themes'] as Filter[]).map((f) => (
+      {/* A chip per category; right-click one to rename or delete it. */}
+      <div className={c.pills} role="group" aria-label="Categories">
+        <button
+          type="button"
+          className={cx(c.pill, filter === 'all' && c.pillOn)}
+          aria-pressed={filter === 'all'}
+          data-category-chip="all"
+          onClick={() => setFilter('all')}
+        >
+          All
+          <span className={c.pillCount}>{themes.length}</span>
+        </button>
+        {groups.map(({ category, themes: filed }) => (
           <button
-            key={f}
+            key={category.id}
             type="button"
-            className={cx(c.pill, filter === f && c.pillOn)}
-            aria-pressed={filter === f}
-            onClick={() => setFilter(f)}
+            className={cx(c.pill, shownCategory?.id === category.id && c.pillOn)}
+            aria-pressed={shownCategory?.id === category.id}
+            data-category-chip={category.id}
+            title="Right-click for options"
+            onClick={() => setFilter(category.id)}
+            onContextMenu={(e) => openAt(e, categoryMenu(category))}
           >
-            {f}
-            <span className={c.pillCount}>{counts[f]}</span>
+            {category.name}
+            <span className={c.pillCount}>{filed.length}</span>
           </button>
         ))}
+        <button
+          type="button"
+          className={c.pill}
+          data-new-category=""
+          title="Make a category to file themes in"
+          onClick={() => setNaming({ mode: 'new', theme: null })}
+        >
+          + New category
+        </button>
       </div>
 
       <Stack>
-        <Card title={filter === 'All' ? 'All themes' : filter}>
+        <Card title={shownCategory ? shownCategory.name : 'All themes'}>
           {themes.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
@@ -332,7 +425,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
             </div>
           )}
           {themes.length > 0 && visible.length === 0 ? (
-            <NoteRow>No themes match this filter</NoteRow>
+            <NoteRow>No themes in this category</NoteRow>
           ) : null}
         </Card>
       </Stack>
@@ -386,6 +479,34 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
           if (deleting) void remove(deleting)
         }}
         onClose={() => setDeleting(null)}
+      />
+
+      <PromptDialog
+        open={naming !== null}
+        title={naming?.mode === 'rename' ? 'Rename category' : 'New category'}
+        label="Name"
+        placeholder="Christmas"
+        defaultValue={naming?.mode === 'rename' ? naming.category.name : ''}
+        confirmLabel={naming?.mode === 'rename' ? 'Rename' : 'Create'}
+        onSubmit={(name) => {
+          const n = naming
+          if (!n || !name.trim()) return
+          if (n.mode === 'rename') void renameCategory(n.category, name)
+          else void makeCategory(name, n.theme)
+        }}
+        onClose={() => setNaming(null)}
+      />
+
+      <ConfirmDialog
+        open={removingCategory !== null}
+        title={`Delete “${removingCategory?.name ?? ''}”?`}
+        danger
+        confirmLabel="Delete"
+        message="Its themes are kept. They move to My themes, or to System for those that come with the app."
+        onConfirm={() => {
+          if (removingCategory) void removeCategory(removingCategory)
+        }}
+        onClose={() => setRemovingCategory(null)}
       />
 
       {menu}

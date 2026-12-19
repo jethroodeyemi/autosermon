@@ -387,6 +387,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  /* No wider than its row: a long theme name ends in an ellipsis rather than pushing the rail sideways. */
+  min-width: 0;
+  max-width: 100%;
 }
 .slideRowOn .slideRowLabel {
   color: var(--fg);
@@ -473,6 +476,20 @@
 .entryRow[data-drop-target] .thumb {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+/* A category's name over its themes in the theme editor's rail. */
+.entryGroup {
+  flex: none;
+  padding: 6px 2px 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entryGroup:first-child {
+  padding-top: 0;
 }
 .entryDirty {
   width: 6px;

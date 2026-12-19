@@ -34,7 +34,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Right-click a screen',
           p: 'Right-click an output, or its tile at the top of the Display card, for:',
           list: [
-            'Edit “<screen>” scripture theme…, or Edit “<screen>” stage layout… on a stage screen.',
+            'Edit “<screen>” scripture theme…, which opens the theme that screen sets verses in, or Edit “<screen>” stage layout… on a stage screen.',
             'Turn off or Turn on.',
             'Black out or End blackout.',
             'Remove placeholder, on a placeholder, or Remove screen, on a screen whose monitor is unplugged.'
@@ -44,7 +44,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Placeholders',
           p: 'Add placeholder creates an output in a window with no monitor behind it. Move and resize it like any window.',
           list: [
-            'Ask the assistant to set up sample screens for four placeholders: Stage and Confidence monitor are stage screens on the Current & next layout, Livestream has the Lower third themes on a green background for keying, and Audience has the Clean slide theme. Asking again updates those four, found by name, rather than adding more.',
+            'Ask the assistant to set up sample screens for four placeholders: Stage and Confidence monitor are stage screens on the Current & next layout, Livestream has the Lower third themes on a green background for keying, and Audience has the Clean theme with the Upper half scripture and AI notes themes. Asking again updates those four, found by name, rather than adding more.',
             'A placeholder is removed with Remove beside its name. A monitor’s output can only be switched off, or removed once its monitor is unplugged (see Plugging and unplugging monitors).'
           ]
         },
@@ -69,7 +69,7 @@ export const OUTPUTS: DocGroup = {
           list: [
             'The button at the bottom right chooses what the preview shows: All outputs tiles every screen, or pick one. Web display turns the web display on or off, and Output settings… opens Settings → Outputs.',
             'The button beside it switches looks (see Looks).',
-            'Right-click the preview to clear a layer, Edit scripture theme, Open on Display <n> (puts the first output on that monitor and turns Audience on), or open Output settings….'
+            'Right-click the preview to clear a layer, Edit scripture theme (the theme the screen shown sets verses in), Open on Display <n> (puts the first output on that monitor and turns Audience on), or open Output settings….'
           ]
         },
         {
@@ -89,10 +89,11 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'Themes for each screen',
-          p: 'Each audience screen lays out scripture and AI notes with its own themes, and can restyle slides with a slide theme. Slides appear as designed unless the live look gives the screen a Slide theme (see Looks).',
+          p: 'Each audience screen sets verses and AI notes in themes of its own, and can restyle slides with a theme. Slides appear as designed unless the live look gives the screen a Theme (see Looks).',
           list: [
-            'Default themes, in Settings → Outputs → Screens, sets the scripture and AI notes themes for every screen without its own. Theme editor → Open opens the editor.',
-            'To change one screen’s scripture theme, right-click it and choose Edit “<screen>” scripture theme….',
+            'Default themes, in Settings → Outputs → Screens, sets the Scripture and AI notes themes for every screen set to Default. Each menu lists your categories, then the themes in each.',
+            'To give one screen its own themes, and choose the text boxes the verse, reference and note go in, use the Looks card (see Scripture and AI notes).',
+            'To edit the theme a screen sets verses in, right-click the screen and choose Edit “<screen>” scripture theme….',
             'To check every screen at once, choose All outputs in the menu under the Program preview.'
           ]
         },
@@ -161,8 +162,9 @@ export const OUTPUTS: DocGroup = {
           p: 'For each audience screen, a look keeps the layers it shows and the themes it uses.',
           list: [
             'Layers: Messages, Props, Slides, Media and Video input. Slides includes scripture and AI notes.',
-            'Slide theme: As designed, or a theme that restyles every slide on that screen.',
-            'Scripture theme and AI notes theme: Default, or a theme of their own (see Scripture themes).',
+            'Theme: As designed, or a theme that restyles every slide on that screen.',
+            'Scripture: Default, or the theme verses are set in on that screen. Verse and Reference, under it, choose the theme’s text boxes they go in (see Scripture and AI notes).',
+            'AI notes: Default, or the theme AI notes are set in, with Note and Label under it.',
             'Stage screens show their stage layout and are not part of a look. Neither is a screen’s Background colour.'
           ],
           note: 'The first look is called Default and holds the screens as they were. The web display shows the layers of the screen it mirrors.'
@@ -172,12 +174,12 @@ export const OUTPUTS: DocGroup = {
           p: 'Looks are on the Looks card in Settings → Outputs → Screens. The screens run across the top, and the layers and themes down the side.',
           steps: [
             'Press New look, name it, such as Worship, and press Create. It starts as the screens are now.',
-            'Choose a look in the list to edit it. Tick the layers each screen shows and choose its themes.',
+            'Choose a look in the list to edit it. Tick the layers each screen shows and choose its themes. Each theme menu lists your categories, then the themes in each.',
             'Press Use this look to put it on the screens. The look on the screens is marked Live.'
           ],
           list: [
             'Changes to the live look show on the screens at once. Changes to another look wait until it is used.',
-            'Changing a screen’s theme elsewhere, such as under Attached to in the theme editor, changes the live look too.',
+            'A screen’s themes changed elsewhere, such as by the assistant, change the live look too.',
             'Rename, Duplicate and Remove work on the look shown. The screens need one look, so the last one cannot be removed. Removing the live look puts the first one left on the screens.'
           ]
         },
@@ -193,58 +195,58 @@ export const OUTPUTS: DocGroup = {
     },
     {
       id: 'layouts',
-      title: 'Scripture themes',
-      crumb: 'Screens and outputs / Scripture themes',
-      lede: 'Choose where verses and AI notes sit on each screen and how they look, and put a timer on the screens that need one.',
+      title: 'Scripture and AI notes',
+      crumb: 'Screens and outputs / Scripture and AI notes',
+      lede: 'Set verses and AI notes in themes, choose the text boxes they go in on each screen, and put a timer on the screens that need one.',
       sections: [
         {
-          h: 'Open the editor',
-          p: 'A scripture theme lays out verses on an audience screen, and an AI notes theme lays out notes. Slide themes are in Settings → Themes, and stage screens use stage layouts instead (see Stage screens).',
+          h: 'Verses and notes in themes',
+          p: 'Verses and AI notes are set in themes, as slides are, and edited in the same theme editor. A theme can hold anything a slide can: a panel behind the verse, a camera beside it, a logo, words that build in. Stage screens use stage layouts instead (see Stage screens).',
           list: [
-            'Themes ▾ in the header lists every kind of theme: slide, scripture and AI notes themes, message themes, props and stage layouts. Click one to open it in its editor.',
-            'Scripture theme, beside the translation button on the Bible screen.',
-            'Output → Scripture Theme… in the menu bar.',
-            'Edit scripture theme, on the Program preview’s right-click menu.',
-            'Edit “<screen>” scripture theme…, on a screen’s right-click menu in Settings → Outputs → Screens, which opens on that screen’s theme.',
-            'Theme editor → Open, under Default themes in Settings → Outputs → Screens.'
+            'Each audience screen sets verses in one theme and AI notes in another, chosen in its look (see Looks). A screen set to Default uses the Default themes in Settings → Outputs → Screens.',
+            'Built in, in the Scripture category: Full screen, Lower third, Upper half, Left aligned and Minimal. In AI notes: Lower third, Full screen, Upper half and Quote. Screens start on Full screen for scripture and Lower third for AI notes.',
+            'None of them has a background, so the media layer, or the screen’s own color, shows behind the words.',
+            'Any theme can set verses or notes, not only these.',
+            'To edit one, choose it under Themes ▾ → Theme in the header, or in Settings → Themes. Edit “<screen>” scripture theme…, on a screen’s right-click menu in Settings → Outputs → Screens, opens the one that screen uses.'
           ]
         },
         {
-          h: 'Themes and screens',
-          p: 'Switch between Scripture and AI notes at the top of the editor; the list on the left shows the themes of that kind and the screens using each. Each audience screen uses one of each, and one theme can be on several screens. Save theme (Ctrl+S) keeps your changes; Cancel or Esc closes the editor and asks before discarding unsaved changes.',
+          h: 'Verse and Reference',
+          p: 'On the Looks card, under each screen’s Scripture theme, Verse and Reference choose which of the theme’s text boxes the verse and its reference go in. Each menu shows the theme with that box highlighted.',
           list: [
-            'Attached to: tick the screens that use this theme. The change applies at once, and the live look keeps it.',
-            'A slide theme can set verses too, with its own layers and animations, such as a full-screen verse for the livestream: in the theme editor’s Slide tab, under Verses, tick the screens that show Bible verses in it. Then move to, with a number of seconds, moves a verse on those screens to another theme once it has been up that long, such as from full screen to beside the camera. Under AI notes, tick the screens that show AI notes in it.',
-            'A screen with nothing ticked uses the Default themes, chosen in Settings → Outputs → Screens.',
-            'Click + to make a copy of the theme you are editing. New themes start as copies.',
-            'Right-click a theme to attach it to a screen, export it or delete it. The last theme of each kind cannot be deleted.',
-            'Built in, for scripture: Full screen, Lower third, Upper half, Left aligned and Minimal. For AI notes: Lower third, Full screen, Upper half and Quote. Screens start on Full screen for scripture and Lower third for AI notes.',
-            'None has a background, so the media layer, or the screen’s own colour, shows behind the words.',
-            'Reset puts back the first built-in design of the kind you are editing. Press Save theme to keep it.',
-            'Ctrl+Z undoes and Ctrl+Y redoes.'
+            'Left as they are, the verse goes in the theme’s Text box and the reference in its box named Reference.',
+            'In a theme with no Reference box, or with Verse and Reference in the same box, the reference shows under the verse.',
+            'Reference: None shows the verse alone. A licensed translation still shows its name after the verse.',
+            'Choosing another theme puts Verse and Reference back to the boxes named for them.',
+            'Under AI notes, Note and Label do the same for a note: the note goes in the Text box, and its label, such as Key point, in the box named Title. A theme with no Title box, or Label: None, shows the note alone.'
           ]
         },
         {
-          h: 'Regions',
-          p: 'A scripture theme has two regions, Scripture text and Reference. An AI notes theme has one, AI note. Click a region on the stage, or pick it under Editing, to select it.',
+          h: 'How verses read',
+          p: 'Settings → Bible & AI → General sets how verses read on every screen:',
           list: [
-            'Drag a region to move it, or drag its handles to resize it. It snaps to the edges and centre lines of the stage and of the other region, with a guide line where they meet; hold Alt (⌥ on Mac) to move it freely.',
-            'Arrow keys nudge the selected region by 1%, and Shift+arrow by 5%.',
-            'Show on output hides or shows the selected region.',
-            'Layout preset offers Lower third or Full screen / center. Moving a region makes the layout Custom.',
-            'Right-click a region to center it, fill the width, reset its position or hide it. Right-click the stage for the presets and Reset to default.'
+            'Verse numbers: Superscript, Inline or Hidden. Every verse is numbered, a single verse too.',
+            'Show translation: the translation after the reference, such as John 3:16 (KJV). A licensed translation always shows its name.',
+            'New words, in the theme editor’s Animations, sets how one verse gives way to the next in the same box: Cut, Cross-fade, or Exit, then entrance. The built-in scripture and AI notes themes cross-fade.'
           ]
         },
         {
-          h: 'Text, effects and background',
+          h: 'Moving to another theme',
+          p: 'A reading can move to another theme once it has been up a while, such as full screen as it is read out, then beside the camera. In the theme editor’s Slide tab, choose a theme under Then move to and set After (s).',
           list: [
-            'Font and Size. Auto shrinks the text to fit its box. Custom sets a size in pixels on a 1920×1080 screen; text that does not fit still shrinks.',
-            'Line height, alignment (left, center or right, and top, middle or bottom), text color, Bold and Italic.',
-            'Options: Show translation name and Show verse number (Superscript or Inline) for scripture, and Show AI note type for notes.',
-            'Fade when content changes fades each new verse or note in. Turn it off to cut instead. Verses the app shows by itself always cut.',
-            'Effects: Stroke / outline, with a width and color, and Text shadow, with X, Y, Blur and a color.',
-            'Text box: Box background puts a color behind the text, with its own Opacity.',
-            'Background: None, Solid, Gradient or Media. None lets the media layer show behind the verse. Media is a picture or a video, with a Fit (Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur, or Custom Fit with Scale, X and Y) and a Dim. A video has Loop and Muted, and keeps playing from one verse to the next.'
+            'A reading is the verses read one after another in a chapter. The time counts from its first verse, so later verses stay in the second theme, and the next reading starts in the first again.',
+            'It moves once: the second theme’s own Then move to is not followed.',
+            'Every screen that sets verses in the first theme moves.'
+          ]
+        },
+        {
+          h: 'Scripture themes from before',
+          p: 'Each scripture and AI notes theme from an earlier version is now a theme with the same name and look, in the Scripture or AI notes category. Every screen and look that used one uses it still.',
+          list: [
+            'Show verse number and Show translation name are now Verse numbers and Show translation in Settings → Bible & AI → General, taken from the scripture theme the screens used by default.',
+            'Fade when content changes is now the theme’s New words: Cross-fade where it was on, Cut where it was off.',
+            'A hidden region is a text box at 0% opacity.',
+            'Show AI note type is a box named Title above the note.'
           ]
         },
         {
@@ -404,10 +406,10 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'What it shows',
-          p: 'The web display follows the program: slides as designed, verses, AI notes, the media layer, props and messages. It stays black while Audience is off or the screens are blacked out, with a note in the corner saying why.',
+          p: 'The web display follows the program: slides, verses, AI notes, the media layer, props and messages. It stays black while Audience is off or the screens are blacked out, with a note in the corner saying why.',
           list: [
-            'Mirrors picks the screen whose layers and theme options it follows: verse numbers, translation name, note type, and whether verses and notes fade. First active screen by default.',
-            'Verses and notes use the web display’s own layout; only the options above follow the theme.',
+            'Mirrors picks the screen whose layers and themes it follows: the theme slides take, and the themes verses and AI notes are set in, in the text boxes its look chooses. First active screen by default.',
+            'Verse numbers and the translation follow Settings → Bible & AI → General. A reading stays in its first theme here: Then move to applies on the screens only.',
             'The timer appears along the bottom when Show timer is on in Settings → Outputs → Timer, at the Font size set there.'
           ]
         },

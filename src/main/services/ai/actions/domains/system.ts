@@ -103,7 +103,8 @@ export const checkSetting = (env: ActionEnv, path: string, raw: unknown): unknow
   return value
 }
 
-const DOC_KINDS: AutoSermonDocKind[] = ['item', 'service', 'theme', 'template', 'schedule', 'layout']
+// Scripture and AI notes layouts are themes since 1.0.14, exported as themes.
+const DOC_KINDS: AutoSermonDocKind[] = ['item', 'service', 'theme', 'template', 'schedule']
 
 const exportedFile = (env: ActionEnv, res: { canceled: boolean; path: string | null }, what: string, several = false) => {
   if (res.canceled || !res.path) return { summary: `The ${what} ${several ? 'were' : 'was'} cancelled` }
@@ -298,7 +299,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'export',
     domain: 'data',
-    summary: 'Save an item, a service (playlist with its items), a theme, templates, a schedule or a look as an AutoSermon file to share.',
+    summary: 'Save an item, a service (playlist with its items), a theme, templates or a schedule as an AutoSermon file to share.',
     risk: 'change',
     runs: 'main',
     ipc: ['doc:export'],
@@ -311,8 +312,7 @@ export const systemActions: ActionSpec[] = [
         else if (kind === 'service') resolved.push((await R.playlist(env, ref)).id)
         else if (kind === 'theme') resolved.push((await R.theme(env, ref)).id)
         else if (kind === 'template') resolved.push((await R.template(env, ref)).id)
-        else if (kind === 'schedule') resolved.push((await R.schedule(env, ref)).id)
-        else resolved.push((await R.layout(env, ref)).id)
+        else resolved.push((await R.schedule(env, ref)).id)
       }
       // Several items go one file each into the folder the operator picks, and the path is that folder.
       const several = kind === 'item' && resolved.length > 1
@@ -1038,7 +1038,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_theme_editor',
     domain: 'ui',
-    summary: 'Open the editor on a slide theme.',
+    summary: 'Open the editor on a theme, one that verses or AI notes are set in too.',
     risk: 'read',
     runs: 'renderer',
     store: ['openThemeEditor'],
@@ -1069,21 +1069,6 @@ export const systemActions: ActionSpec[] = [
     args: object({ layoutId: opt(id('Stage layout')), outputId: opt(id('Stage screen it is for')) }),
     async prepare(a, env) {
       return { layoutId: a.layoutId ? (await R.stageLayout(env, a.layoutId)).id : null, outputId: a.outputId ? (await R.output(env, a.outputId)).id : null }
-    }
-  },
-  {
-    name: 'open_layout_editor',
-    domain: 'ui',
-    summary: 'Open the scripture and AI notes look editor (on one look, or for a screen).',
-    risk: 'read',
-    runs: 'renderer',
-    store: ['setOverlay'],
-    args: object({ layoutId: opt(id('Scripture or AI notes look')), outputId: opt(id('Screen')) }),
-    async prepare(a, env) {
-      return {
-        layoutId: a.layoutId ? (await R.layout(env, a.layoutId)).id : null,
-        outputId: a.outputId ? (await R.output(env, a.outputId)).id : null
-      }
     }
   },
   {

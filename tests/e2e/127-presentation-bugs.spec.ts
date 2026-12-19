@@ -13,8 +13,8 @@
  * slide was deleted when nothing was; media shelves that silently ate
  * desktop files, or un-filed a tile the moment it touched "All media"; a
  * media dialog that invented a throwaway "Media" item instead of asking for
- * one; "Edit scripture theme" opening whichever output it was last opened
- * for; and the output picker claiming "All outputs" over a preview that had
+ * one; "Edit scripture theme" opening the theme of whichever output it was
+ * last opened for; and the output picker claiming "All outputs" over a preview that had
  * quietly fallen back to one. The coordinator asked that the same
  * double-click fix on the Bible screen's rows (VerseCard, DetectedPanel) be
  * proven here too, since it shares the Presentation deck's root cause.
@@ -511,7 +511,7 @@ test.describe('Add Media with nothing open on the deck', () => {
 })
 
 /* ======================================================================== */
-/*  9. Program panel: the output picker and the scripture theme editor      */
+/*  9. Program panel: the output picker and Edit scripture theme            */
 /* ======================================================================== */
 
 test.describe('program panel', () => {
@@ -533,30 +533,45 @@ test.describe('program panel', () => {
     await expect(h.page.getByTitle('Output to preview')).toContainText('All outputs')
   })
 
-  test('"Edit scripture theme" scopes to the output being previewed', async () => {
+  test('"Edit scripture theme" opens the theme editor on the theme of the output being previewed', async () => {
     await goTo(h.page, 'service')
+    // A scripture theme of the church's own for the second screen; the first keeps the one that ships.
+    const snap = await invoke<{ themes: Array<Record<string, unknown> & { id: string }> }>(h.page, 'library:snapshot')
+    const shipped = snap.themes.find((t) => t.id === 'layout-scripture')!
+    const own = { ...shipped, id: '127-own-scripture', name: '127 Own scripture', system: false, createdAt: Date.now(), updatedAt: Date.now() }
+    await invoke(h.page, 'library:saveTheme', own)
+    await expect
+      .poll(() => storeState<Array<{ id: string }>>(h.page, 'themes').then((t) => t.some((x) => x.id === own.id)))
+      .toBe(true)
+
     const outputs = await invoke<Array<{ id: string; name: string }>>(h.page, 'program:outputs')
     const a = outputs[0]
+    await invoke(h.page, 'program:updateOutput', a.id, { scriptureLayoutId: shipped.id })
     const b = await invoke<{ id: string; name: string }>(h.page, 'program:addOutput', '127 Theme B', null, {
       windowed: true
     })
+    await invoke(h.page, 'program:updateOutput', b.id, { scriptureLayoutId: own.id })
 
-    await h.page.getByTitle('Output to preview').click()
-    // The row's accessible name also carries its monitor hint ("Auto",
-    // "Display 1"...), so only the start of the name is matched.
-    await h.page.getByRole('menuitemcheckbox', { name: new RegExp(`^${a.name}`) }).click()
-    await h.page.locator('[data-program-preview]').click({ button: 'right' })
-    await h.page.getByRole('menuitem', { name: 'Edit scripture theme' }).click()
-    await expect.poll(() => storeState<string | null>(h.page, 'layoutOutputId')).toBe(a.id)
-    await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
+    const editFor = async (output: { name: string }): Promise<void> => {
+      await h.page.getByTitle('Output to preview').click()
+      // The row's accessible name also carries its monitor hint ("Auto",
+      // "Display 1"...), so only the start of the name is matched.
+      await h.page.getByRole('menuitemcheckbox', { name: new RegExp(`^${output.name}`) }).click()
+      await h.page.locator('[data-program-preview]').click({ button: 'right' })
+      await h.page.getByRole('menuitem', { name: 'Edit scripture theme' }).click()
+      await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
+    }
+    const close = (): Promise<void> => h.page.evaluate(() => window.__STORE__.getState().closeOverlays())
 
-    await h.page.getByTitle('Output to preview').click()
-    await h.page.getByRole('menuitemcheckbox', { name: new RegExp(`^${b.name}`) }).click()
-    await h.page.locator('[data-program-preview]').click({ button: 'right' })
-    await h.page.getByRole('menuitem', { name: 'Edit scripture theme' }).click()
-    await expect.poll(() => storeState<string | null>(h.page, 'layoutOutputId')).toBe(b.id)
-    await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
+    await editFor(a)
+    await expect.poll(() => storeState<string | null>(h.page, 'editorThemeId')).toBe(shipped.id)
+    await close()
+
+    await editFor(b)
+    await expect.poll(() => storeState<string | null>(h.page, 'editorThemeId')).toBe(own.id)
+    await close()
 
     await invoke(h.page, 'program:removeOutput', b.id)
+    await invoke(h.page, 'library:deleteTheme', own.id)
   })
 })

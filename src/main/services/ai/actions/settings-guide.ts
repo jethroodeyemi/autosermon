@@ -66,6 +66,8 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.general.paraphraseColor': g('bible', 'Colour of paraphrased verses.'),
   'bible.general.autoLiveThreshold': g('bible', 'How sure a paraphrase must be before Auto live sends it, 0–100.', { min: 0, max: 100 }),
   'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself (remove "verse" to stop verses going up by themselves, "song" for songs).', { items: ['song', 'verse', 'point', 'application', 'quote', 'summary'] }),
+  'bible.general.verseNumbers': g('bible', 'Verse numbers before each verse on the screens, whatever theme it is set in: small and raised, in line, or none.', { values: ['superscript', 'inline', 'hidden'] }),
+  'bible.general.showTranslation': g('bible', 'Show the translation after the reference on the screens ("John 3:16 (KJV)"); a licensed one always shows it.'),
   'bible.general.followOutsideSession': g('bible', 'Follow songs outside the session: while the app runs the service, a session with no playlist of its own sings from the service’s playlist (and one that does not sing, from the next session’s too). Off (the default), a session follows only the playlist and presentation it names, so one naming neither puts no song up; verses and notes are unaffected. Name a playlist on a session with update_session instead, to follow songs there only.'),
 
   /* AI providers */
@@ -203,8 +205,8 @@ export const SETTINGS_BY_ACTION: Record<string, string> = {
   'bible.defaultTranslation': 'set_translation',
   'bible.starred': 'star_translation',
   'display.displayId': 'set_output_display',
-  'display.scriptureLayoutId': 'set_default_layout',
-  'display.notesLayoutId': 'set_default_layout',
+  'display.scriptureLayoutId': 'set_scripture_theme',
+  'display.notesLayoutId': 'set_notes_theme',
   'display.outputs': 'update_output / add_output / remove_output',
   'recorder.cameraId': 'set_camera',
   'recorder.videoAudioId': 'set_recording_microphone',

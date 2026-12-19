@@ -1,7 +1,7 @@
 /**
  * Stage layout editor.
  *
- * A full-screen overlay like the scripture theme editor: the layouts down the
+ * A full-screen overlay like the theme editor: the layouts down the
  * left, the canvas in the middle — painted by the same StageView a stage
  * screen uses, so what is arranged here is what the platform sees — and the
  * objects and the inspector on the right. Edits happen on a working copy with
@@ -67,8 +67,7 @@ import { useAssetResolver } from '@/lib/assets'
 import { keyLabel } from '@/lib/chord'
 import { clipFrom, clipStageObjects, copyStageObjects } from '@/lib/editorClipboard'
 import { NO_SNAP, RegionBox, SnapLines, type SnapState } from './layout/RegionBox'
-import { HexField } from './layout/HexField'
-import { toHex, withAlpha } from './layout/LayoutInspector'
+import { HexField, toHex, withAlpha } from './layout/HexField'
 import { InspectorText } from './editor/InspectorText'
 import { discardAndLeave } from './editor/leave'
 import s from './layout/layout.module.css'
@@ -198,7 +197,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const closeStageEditor = useStore((x) => x.closeStageEditor)
   const program = useStore((x) => x.program)
   const themes = useStore((x) => x.themes)
-  const layouts = useStore((x) => x.layouts)
   const timer = useStore((x) => x.timer)
   const items = useStore((x) => x.items)
   const panels = useStore((x) => x.settings?.panels)
@@ -1020,7 +1018,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     state={program}
                     width={stageWidth}
                     themes={themes}
-                    layouts={layouts}
                     timerSeconds={timer.remaining}
                     timerActive={timer.running}
                     timerLabel={timer.currentSessionName ?? undefined}

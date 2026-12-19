@@ -265,11 +265,11 @@ export const SERVICE: DocGroup = {
       lede: 'Give items a consistent look, and choose how pasted text becomes slides.',
       sections: [
         {
-          h: 'Three different things',
+          h: 'Two different things',
           list: [
             'A theme is a slide look: a background, a text style and any extra layers such as a logo. You apply it to an item.',
             'A theme’s extra layers lie under the slide’s own words and pictures, so a banner sits behind the Title and a slide’s full-screen picture covers an accent bar. To keep one on top, such as a logo, select it in the theme editor and choose Bring to front.',
-            'Scripture and AI notes themes set how verses and notes look on a screen. You attach them to screens (see Scripture themes).',
+            'Verses and AI notes are set in themes too. Each screen’s look chooses the theme and the text boxes they go in (see Scripture and AI notes).',
             'A text import template decides how Quick import splits text into slides.'
           ]
         },
@@ -277,18 +277,23 @@ export const SERVICE: DocGroup = {
           h: 'Applying a theme to an item',
           steps: [
             'Open the item on the Presentation screen.',
-            'Click Theme ▾ above the slides, or ··· → Theme. It lists the themes with Show in menus ticked in Settings → Themes; the one new items start with is tagged Default. Manage themes… opens Settings → Themes.',
+            'Click Theme ▾ above the slides, or ··· → Theme. It lists your categories, then the themes in each with Show in menus ticked in Settings → Themes; the one new items start with is tagged Default. Manage themes… opens Settings → Themes.',
             'Choose a theme. Every slide in the item takes its background and layers, such as a logo, and each text box takes the theme’s text box of the same name (see Text boxes by name).',
             'To restyle only some slides, select them, right-click one and choose Theme.'
           ],
-          note: 'A theme changes the slides themselves, so choosing another later replaces it, layers included. A screen whose look sets a Slide theme (Settings → Outputs → Screens → Looks) shows slides in that theme instead, on that screen only.'
+          note: 'A theme changes the slides themselves, so choosing another later replaces it, layers included. A screen whose look sets a Theme (Settings → Outputs → Screens → Looks) shows slides in that theme instead, on that screen only.'
         },
         {
           h: 'Managing themes',
-          p: 'The Slides tab of Settings → Themes shows the built-in themes and your own, filtered by All, System or My themes. Each has Preview, Edit and Duplicate; right-click one for Rename, Export and Delete too. Built-in themes can be renamed and deleted like your own, and a deleted one stays deleted.',
+          p: 'The Slides tab of Settings → Themes shows the built-in themes and your own, filed in categories. Each has Preview, Edit and Duplicate; right-click one for Rename, Move to, Export and Delete too. Built-in themes can be renamed and deleted like your own, and a deleted one stays deleted.',
           list: [
-            'Built in: Clean, Lower third, Bold, Serif, Boxed and Gradient. Duplicate one to make it your own.',
-            '+ New theme opens a new theme in the slide editor.',
+            'Built in: Clean, Lower third, Bold, Serif, Boxed and Gradient, in System. The scripture and AI notes themes are in Scripture and AI notes. Duplicate one to make it your own.',
+            'Above the themes, All and each category, with how many themes it holds: System, My themes, Scripture, AI notes and your own. Click one to show its themes.',
+            'New category adds one. Right-click a category to Rename… or Delete it. System and My themes can be renamed but not deleted.',
+            'Deleting a category never deletes its themes: built-in ones go back to System, your own to My themes.',
+            'Move to, on a theme’s right-click menu, files it in another category.',
+            'Every theme menu lists your categories first, then the themes in each.',
+            '+ New theme opens a new theme in the slide editor, filed in the category shown, or in My themes when All is shown.',
             'Save as theme…, in the slide editor’s Save ▾ menu, makes a theme from the slide you are on.',
             'Import brings in .astheme files; Export writes one.',
             'Show in menus offers a theme in the Theme menus on the Presentation screen.',
@@ -300,7 +305,7 @@ export const SERVICE: DocGroup = {
           h: 'Editing a theme',
           p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the Text box to where the words should go, add any layers, and save. Each text box’s opacity, rotation and animations are kept too, and every slide that takes the theme gets them.',
           list: [
-            'Verses, in the Slide tab, shows Bible verses in this theme on the screens you tick (see Scripture themes).',
+            'Then move to, in the Slide tab, moves a reading set in this theme to another theme after a number of seconds, such as from full screen to beside the camera (see Scripture and AI notes).',
             'Look change, in Animations, sets how fast the layers this theme shares by name with a screen’s last theme move to their places here as the screen changes to it.'
           ]
         },
@@ -605,7 +610,7 @@ export const SERVICE: DocGroup = {
             '.assvc: a whole service, with its playlist, items, themes, media and order of service. File → Export… (Ctrl+Shift+E, ⇧⌘E on Mac) saves the open playlist as one.',
             '.asitem: one song or presentation, from Export… under ··· above the slides or on the item’s right-click menu.',
             '.astheme and .astpl: a theme or a text import template, exported from Settings → Themes and Settings → Text import templates.',
-            '.assched: an order of service. .aslayout: a scripture or AI notes theme, from Export… on its right-click menu in the theme editor.',
+            '.assched: an order of service. .aslayout: a scripture or AI notes theme from an earlier version, which comes in as a theme.',
             '.asbak: the whole library, from File → Back Up… (⌥⌘B on a Mac).',
             '.asbible: a Bible translation, imported on the Import tab of the Bible translations window rather than here.'
           ],

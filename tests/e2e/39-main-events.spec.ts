@@ -995,7 +995,7 @@ test.describe('menu:action', () => {
    *
    * `menu.ts` sends `slide:search`, `help:shortcuts`, `settings:open`,
    * `output:golive`, `output:clear`, `output:blackout`, `playlist:new`,
-   * `item:new`, `doc:*`, `output:layouts`, `output:display:*`, `help:*` and
+   * `item:new`, `doc:*`, `output:display:*`, `help:*` and
    * `app:checkUpdates`. `useMainEvents` switches on `search`, `assistant`,
    * `shortcuts`, `quickImport`, `clearOutput`, `goLive`, `blackout`,
    * `settings` and `onboarding`. The two sets do not intersect, so every item

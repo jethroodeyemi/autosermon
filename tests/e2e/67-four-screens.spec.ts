@@ -193,11 +193,8 @@ test('running it twice does not make eight screens', async () => {
   }
 })
 
-test('every screen has a theme and layouts that exist', async () => {
-  const snapshot = await invoke<{ themes: Theme[]; layouts: Array<{ id: string; target: string }> }>(
-    h.page,
-    'library:snapshot'
-  )
+test('every screen has a theme, and scripture and AI notes themes, that exist', async () => {
+  const snapshot = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
   const outputs = (await program()).outputs
 
   for (const name of AUDIENCE_SCREENS) {
@@ -205,10 +202,11 @@ test('every screen has a theme and layouts that exist', async () => {
     const theme = snapshot.themes.find((t) => t.id === output.themeId)
     expect(theme, `${name} points at a theme that does not exist`).toBeTruthy()
 
-    const scripture = snapshot.layouts.find((l) => l.id === output.scriptureLayoutId)
-    const notes = snapshot.layouts.find((l) => l.id === output.notesLayoutId)
-    expect(scripture?.target, `${name} scripture layout`).toBe('scripture')
-    expect(notes?.target, `${name} notes layout`).toBe('notes')
+    // Verses and notes are set in themes too, the ones that ship filed in Scripture and AI notes.
+    const scripture = snapshot.themes.find((t) => t.id === output.scriptureLayoutId)
+    const notes = snapshot.themes.find((t) => t.id === output.notesLayoutId)
+    expect(scripture?.categoryId, `${name} scripture theme`).toBe('category-scripture')
+    expect(notes?.categoryId, `${name} AI notes theme`).toBe('category-notes')
   }
 })
 

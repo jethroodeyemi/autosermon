@@ -4,17 +4,19 @@
  * Asked from the desk (7 Oct): reaching a theme's editor meant Settings ›
  * Themes and a tab. The header's Themes menu lists every kind with its
  * themes and opens the one clicked; a message's right-click menu opens the
- * theme it wears. And the Automatic switching control on the Stream page
- * filled its width with its three choices rather than leaving a gap.
+ * theme it wears. Themes come by category (19 Dec): Theme › a category › the
+ * theme, and the ones verses and AI notes are set in are themes like any
+ * other, in categories of their own, edited in the same editor. And the
+ * Automatic switching control on the Stream page filled its width with its
+ * three choices rather than leaving a gap.
  */
-import { expect, test, type Locator } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { expect, test } from '@playwright/test'
+import { goTo, invoke, launch, menuEntry, pickTheme, storeState, type Harness } from './helpers'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { DisplayLayout, Message, MessageTheme } from '../../src/shared/types'
+import type { Message, MessageTheme, Theme } from '../../src/shared/types'
 
 let h: Harness
-let asked: DisplayLayout
-let first: DisplayLayout
+let asked: Theme
 let corner: MessageTheme
 
 type Win = { __STORE__: { getState: () => Record<string, (...a: unknown[]) => unknown> } }
@@ -26,49 +28,71 @@ const closeEditors = async (): Promise<void> => {
     st.closeStageEditor()
   })
 }
-const themesMenu = async (kind: string, name: string): Promise<void> => {
+/** The header's Themes menu, open. */
+const openThemesMenu = async (): Promise<void> => {
   await h.page.locator('[data-themes-menu]').click()
-  await h.page.getByRole('menuitem', { name: new RegExp(`^${kind}`) }).hover()
-  await h.page.getByRole('menuitem', { name, exact: true }).click()
+  await expect(h.page.getByRole('menu').first()).toBeVisible()
 }
-const lookEditor = (): Locator => h.page.locator('[data-screen-label="Output theme editor"]')
-const lookShown = (): Promise<string | null> =>
-  lookEditor().locator('aside[aria-label="Themes"] button[aria-pressed="true"]').getAttribute('title')
+/** A kind other than themes (Message themes, Props, Stage layouts), then one of them. */
+const themesMenu = async (kind: string, name: string): Promise<void> => {
+  await openThemesMenu()
+  await menuEntry(h.page, kind).first().hover()
+  await menuEntry(h.page, name, h.page.locator(`[role="menu"][aria-label="${kind}"]`)).click()
+}
+/** Theme › a category › a theme. */
+const themeIn = async (category: string, name: string): Promise<void> => {
+  await openThemesMenu()
+  await menuEntry(h.page, 'Theme').first().hover()
+  await pickTheme(h.page, null, category, name)
+}
+const themeEditor = () => h.page.locator('[data-screen-label="Slide editor"]')
 
 test.beforeAll(async () => {
   h = await launch()
   const snap = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
-  first = snap.layouts.find((l) => l.target === 'scripture')!
-  // A second scripture theme, so the one asked for is not the one the editor opens on anyway.
-  asked = { ...first, id: 'e148-look', name: 'e148 Lower band', system: false } as DisplayLayout
-  await invoke(h.page, 'library:saveLayout', asked)
+  const first = snap.themes.find((t) => t.id === 'layout-scripture')!
+  // A scripture theme of the church's own, filed with the ones that ship.
+  asked = { ...first, id: 'e148-look', name: 'e148 Lower band', system: false, categoryId: 'category-scripture', createdAt: Date.now(), updatedAt: Date.now() }
+  await invoke(h.page, 'library:saveTheme', asked)
   corner = snap.messageThemes[snap.messageThemes.length - 1]!
-  await h.page.waitForTimeout(400)
+  await expect
+    .poll(() => storeState<Theme[]>(h.page, 'themes').then((t) => t.some((x) => x.id === asked.id)))
+    .toBe(true)
 })
 
 test.afterAll(async () => {
   await h?.close()
 })
 
-test('the header’s Themes menu opens the scripture theme clicked, and only that once', async () => {
+test('the header’s Themes menu lists the themes by category, and opens a scripture theme in the theme editor', async () => {
   await goTo(h.page, 'service')
-  await themesMenu('Scripture themes', asked.name)
-  await expect(lookEditor()).toBeVisible()
-  await expect.poll(lookShown).toBe(asked.name)
-  // Taken once: the editor opened another way lands where it always has.
-  expect(await storeState(h.page, 'layoutThemeId')).toBeNull()
+  await openThemesMenu()
+  // One entry for themes: no kinds of their own for verses and notes.
+  const kinds = (await h.page.getByRole('menu').first().locator(':scope > div > button[role^="menuitem"]').allTextContents()).map((t) =>
+    t.replace(/[\s›]+$/, '')
+  )
+  expect(kinds).toEqual(['Theme', 'Message themes', 'Props', 'Stage layouts', 'Manage themes…'])
+  await menuEntry(h.page, 'Theme').first().hover()
+  const themes = h.page.locator('[role="menu"][aria-label="Theme"]')
+  await expect(themes).toBeVisible()
+  const categories = (await themes.locator(':scope > div > button[role^="menuitem"]').allTextContents()).map((t) =>
+    t.replace(/[\s✓›]+$/, '')
+  )
+  expect(categories).toEqual(expect.arrayContaining(['System', 'Scripture', 'AI notes']))
+  await h.page.keyboard.press('Escape')
+
+  await themeIn('Scripture', asked.name)
+  await expect(themeEditor()).toBeVisible()
+  await expect.poll(() => storeState(h.page, 'editorThemeId')).toBe(asked.id)
   await closeEditors()
-  await expect(lookEditor()).toHaveCount(0)
-  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().setOverlay({ layoutOpen: true }))
-  await expect(lookEditor()).toBeVisible()
-  await expect.poll(lookShown).not.toBe(asked.name)
-  await closeEditors()
+  await expect(themeEditor()).toHaveCount(0)
 })
 
 test('and every other kind opens its own editor on the theme clicked', async () => {
   const snap = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
-  const slideTheme = snap.themes.find((t) => t.active)!
-  await themesMenu('Slide themes', slideTheme.name)
+  // A slide theme that ships, filed under System.
+  const slideTheme = snap.themes.find((t) => t.active && t.system && !t.categoryId)!
+  await themeIn('System', slideTheme.name)
   await expect.poll(() => storeState(h.page, 'editorThemeId')).toBe(slideTheme.id)
   await closeEditors()
 

@@ -423,15 +423,44 @@ export type SlideAction =
   | { id: Id; kind: 'switcher'; op: 'macro'; index: number }
   | { id: Id; kind: 'switcher'; op: 'black'; on: boolean }
 
+/**
+ * Which of a theme's text boxes a verse goes in, as ProPresenter's Bible
+ * panel maps them: Verse and Reference. Each names a box by its id among the
+ * theme's (shared/text-slots.ts themeSlots: "main" for its Text box, a named
+ * box's own id otherwise). A box the theme no longer has counts as absent.
+ */
+export interface VerseBoxes {
+  /** Absent: the theme's Text box. */
+  verse?: Id
+  /** Absent: the box called Reference (or one whose name says it is one), else beneath the words; null shows none. */
+  reference?: Id | null
+}
+
+/** Which of a theme's text boxes an AI note goes in: the note, and its label ("Key point"). */
+export interface NoteBoxes {
+  /** Absent: the theme's Text box. */
+  note?: Id
+  /** Absent: the box called Title (or one whose name says it is one), else none; null shows none. */
+  label?: Id | null
+}
+
 /** What one audience screen shows in a look. */
 export interface LookScreen {
   layers: OutputLayers
   /** The slide theme: words set in this look's style; null leaves slides as designed. */
   themeId: Id | null
-  /** null is the default scripture theme in Settings › Outputs. */
+  /**
+   * The theme verses are set in; null is the default in Settings › Outputs.
+   * A theme's id: verses had layouts of their own until 1.0.14, and each
+   * became a theme with the same id, so the name stays.
+   */
   scriptureLayoutId: Id | null
-  /** null is the default AI notes theme. */
+  /** Which of that theme's boxes take the verse and the reference; absent or null, the ones named for them. */
+  scriptureBoxes?: VerseBoxes | null
+  /** The theme AI notes are set in; null is the default. A theme's id, as scriptureLayoutId. */
   notesLayoutId: Id | null
+  /** Which of that theme's boxes take the note and its label. */
+  notesBoxes?: NoteBoxes | null
 }
 
 /**
@@ -704,7 +733,26 @@ export interface Theme {
    * share by name move to their places here at this pace. Absent, the usual.
    */
   move?: LookMove | null
+  /**
+   * The category it is filed in (ThemeCategory, Settings › Themes). Absent,
+   * or one since deleted: System for a theme that ships, My themes for any
+   * other (shared/theme-categories.ts).
+   */
+  categoryId?: Id | null
   sampleText: string
+  createdAt: number
+  updatedAt: number
+}
+
+/**
+ * A category themes are filed in, as the church sorts them: every theme menu
+ * lists the categories, then the themes in each.
+ */
+export interface ThemeCategory {
+  id: Id
+  name: string
+  /** System and My themes: what the themes that ship, and new ones, fall back to. Renamed, never deleted. */
+  system?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -1475,9 +1523,17 @@ export interface Output {
   windowed: boolean
   /** Off keeps the output configured without lighting it up. */
   enabled: boolean
-  /** Layout for each content family; null takes the first of that target. */
+  /**
+   * The theme verses are set in here, and the one AI notes are; null takes
+   * the default in Settings › Outputs. Themes' ids (named for the layouts
+   * they were until 1.0.14, which became themes with the same ids).
+   */
   scriptureLayoutId: Id | null
   notesLayoutId: Id | null
+  /** Which of the scripture theme's boxes take the verse and the reference (the look's Verse and Reference). */
+  scriptureBoxes?: VerseBoxes | null
+  /** Which of the AI notes theme's boxes take the note and its label. */
+  notesBoxes?: NoteBoxes | null
   /** Theme applied to slide content here. null leaves the slide as authored. */
   themeId: Id | null
   /** Cuts this screen alone. The program's own blackout cuts all of them. */
@@ -1759,7 +1815,7 @@ export interface ProgramState {
    */
   displayId: number | null
   /**
-   * The layouts Settings > Display picks, mirrored here.
+   * The scripture and AI notes themes Settings › Outputs picks, mirrored here.
    *
    * They are the default every output paints with; an output that names its
    * own overrides them. Mirrored onto the program rather than read from
@@ -1768,6 +1824,8 @@ export interface ProgramState {
    */
   scriptureLayoutId: Id | null
   notesLayoutId: Id | null
+  /** How verses read on every screen (Settings › Bible & AI), mirrored like the themes above. */
+  verseFormat?: VerseFormat
   /** Blackout across every output; an output can also cut itself. */
   blackout: boolean
   showTimer: boolean
@@ -1971,7 +2029,27 @@ export type ProgramContent =
   | { type: 'note'; note: AiNote }
   | { type: 'message'; text: string }
 
-/* ------------------------------------------------- display layout editor */
+/* ----------------------------------------------------- verses on screen */
+
+/** Verse numbers before each verse: small and raised, in line with the words, or none. */
+export type VerseNumberStyle = 'superscript' | 'inline' | 'hidden'
+
+/** How a verse reads on the screens, whatever theme it is set in (Settings › Bible & AI). */
+export interface VerseFormat {
+  numbers: VerseNumberStyle
+  /** The translation's abbreviation after the reference: "John 3:16 (KJV)". A licensed one always shows it. */
+  translation: boolean
+}
+
+/* ----------------------------------------- display layouts (before 1.0.14) */
+
+/*
+ * The scripture and AI notes layouts verses and notes were drawn in before
+ * 1.0.14, each edited in an editor of its own. They are general themes now,
+ * set up per screen in the look (LookScreen.scriptureBoxes). These types are
+ * kept to read what a library, a backup or an .aslayout file of then holds,
+ * which becomes a theme as it is read (shared/scripture-themes.ts).
+ */
 
 export type LayoutRegionKind = 'scripture' | 'reference' | 'note' | 'timer' | 'message'
 
@@ -2783,6 +2861,14 @@ export interface Settings {
        * service ran before.
        */
       followOutsideSession: boolean
+      /**
+       * Verse numbers on the screens, before each verse shown, in whatever
+       * theme it is set in. Each scripture layout had its own until 1.0.14;
+       * ProPresenter keeps these with the Bible, and so do we now.
+       */
+      verseNumbers: VerseNumberStyle
+      /** The translation after the reference on the screens; a licensed one always shows it. */
+      showTranslation: boolean
     }
   }
   display: {
@@ -2820,6 +2906,11 @@ export interface Settings {
      * 1080p; 'original' plays every file as it is.
      */
     videoPlayback: 'auto' | '720' | 'original'
+    /**
+     * The themes verses and AI notes are set in on a screen whose look names
+     * none (Settings › Outputs › Default themes). Themes' ids: verses had
+     * layouts of their own until 1.0.14, which became themes with the same ids.
+     */
     scriptureLayoutId: Id | null
     notesLayoutId: Id | null
     /** The audience surfaces. Empty until the first one is created. */
@@ -3033,9 +3124,9 @@ export type LibraryCollection =
   | 'playlists'
   | 'folders'
   | 'themes'
+  | 'themeCategories'
   | 'templates'
   | 'schedules'
-  | 'layouts'
   | 'props'
   | 'messages'
   | 'messageThemes'

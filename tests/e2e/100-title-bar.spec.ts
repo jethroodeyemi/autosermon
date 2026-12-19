@@ -83,12 +83,13 @@ test('Edit → Paste lands in the field being typed in', async () => {
 })
 
 test('a layer that fills the window starts below the row, which stays in view', async () => {
+  // The theme editor, over everything: a scripture theme is edited in it like any other.
   await h.page.evaluate(() =>
-    (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
+    (window as unknown as { __STORE__: { getState: () => { openThemeEditor: (id: string) => void } } }).__STORE__
       .getState()
-      .setOverlay({ layoutOpen: true })
+      .openThemeEditor('layout-scripture')
   )
-  const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+  const editor = h.page.locator('[data-screen-label="Slide editor"]')
   await expect(editor).toBeVisible()
   expect((await editor.boundingBox())?.y).toBeGreaterThanOrEqual(32)
   await expect(menuButton('File')).toBeVisible()

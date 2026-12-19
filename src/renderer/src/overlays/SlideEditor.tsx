@@ -74,13 +74,15 @@ import { LAYER_GLYPH, LayerList } from './editor/LayerList'
 import { pickLayers } from './editor/layer-select'
 import { InspectorText } from './editor/InspectorText'
 import { InspectorSlide } from './editor/InspectorSlide'
-import { ThemeVerses } from './editor/ThemeVerses'
+import { ThemeNext } from './editor/ThemeNext'
+import { themesByCategory } from '@shared/theme-categories'
 import { InspectorLayer, InspectorLayers } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import { discardAndLeave } from './editor/leave'
 import { titleBarKey } from './editor/titleBarKey'
+import { topEscapeLayer } from '@/components/ui/escape'
 import { aligned, restacked, type Restack } from './editor/layer-order'
 import { receiveEditorMedia, type EditorMediaPick, type PickOutcome } from './editor/media-pick'
 import { copiedLayerId, newSlideTheme, themeById, themeNewSlides } from '@/lib/theme'
@@ -639,9 +641,20 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const overlayMode = overlay !== undefined
   /** The kind the rail lists, or null on an item, whose rail is its slides. */
   const kind: EntryKind | null = overlay?.kind ?? (editorThemeId !== null ? 'theme' : null)
+  /** Themes by category, as every theme menu lists them (shared/theme-categories.ts). */
+  const themeCategories = useStore((st) => st.themeCategories)
+  const themeGroups = useMemo(
+    () => (kind === 'theme' ? themesByCategory(allThemes, themeCategories).filter((g) => g.themes.length > 0) : []),
+    [kind, allThemes, themeCategories]
+  )
+  const themeGroupOf = useMemo(
+    () => new Map(themeGroups.flatMap((g) => g.themes.map((t) => [t.id, g.category.name] as const))),
+    [themeGroups]
+  )
+  const groupedThemes = useMemo(() => themeGroups.flatMap((g) => g.themes), [themeGroups])
   /** Every entry of that kind, in the order the app lists them elsewhere. */
   const entryRecords: Array<Prop | MessageTheme | Theme> =
-    kind === 'prop' ? props : kind === 'messageTheme' ? messageThemes : kind === 'theme' ? allThemes : []
+    kind === 'prop' ? props : kind === 'messageTheme' ? messageThemes : kind === 'theme' ? groupedThemes : []
   /** An entry as the editor's document, from the library as it is now; null when it is gone. */
   const seedOf = (id: string): EditorDoc | null => {
     if (kind === 'prop') return overlayDoc(props.find((p) => p.id === id) ?? null)
@@ -725,21 +738,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const { push } = useToast()
   const { menu, openAt, openUnder, close: closeMenu, isOpen: menuOpen } = useMenu()
   /*
-   * A slide theme's Verses section (editor/ThemeVerses.tsx): the audience
-   * screens that set their verses in it, changed at once as the Themes
-   * window's "Attached to" is, and the theme a reading moves to, saved at once
-   * on the library's record so the editor's own Save (themeFrom) keeps it.
+   * A theme's Then move to (editor/ThemeNext.tsx): the theme a reading moves
+   * to, saved at once on the library's record so the editor's own Save
+   * (themeFrom) keeps it.
    */
-  const allOutputs = useStore((st) => st.program.outputs)
-  const audience = useMemo(() => allOutputs.filter((o) => o.role !== 'stage'), [allOutputs])
-  const attachVerses = async (outputId: string, target: 'scripture' | 'notes', on: boolean): Promise<void> => {
-    if (!theme) return
-    try {
-      await window.autosermon['program:updateOutput'](outputId, { [target === 'notes' ? 'notesLayoutId' : 'scriptureLayoutId']: on ? theme.id : null })
-    } catch (err) {
-      push('error', `Could not ${on ? 'attach' : 'detach'} “${theme.name}”. ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
   const saveNext = async (next: Theme['next']): Promise<void> => {
     const rec = theme && useStore.getState().themes.find((t) => t.id === theme.id)
     if (!rec) return
@@ -1413,7 +1415,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // What Save would call it.
       name: draft ? draft.name.trim() || r.name : r.name,
       slide: draft?.slides[0] ?? ('slide' in r ? r.slide : (themeSlides.get(r) ?? themeToSlide(r))),
-      dirty: dirtyIds.has(r.id)
+      dirty: dirtyIds.has(r.id),
+      group: kind === 'theme' ? themeGroupOf.get(r.id) : undefined
     }
   })
   /** On the discard prompts, which entries lose their changes, when it is more than the one in view. */
@@ -1895,6 +1898,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       closeMenu()
       return
     }
+    // A menu or popover of a field in the editor (Then move to's themes) closes first, and the editor stays.
+    if (e.key === 'Escape' && topEscapeLayer()) return
 
     if (e.key === 'Escape') {
       stop()
@@ -2537,13 +2542,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           }
           after={
             theme && (
-              <ThemeVerses
-                theme={theme}
-                themes={allThemes}
-                outputs={audience}
-                onAttach={(outputId, target, on) => void attachVerses(outputId, target, on)}
-                onNext={(next) => void saveNext(next)}
-              />
+              <ThemeNext theme={theme} onNext={(next) => void saveNext(next)} />
             )
           }
         />

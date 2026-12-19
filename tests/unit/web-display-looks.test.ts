@@ -1,6 +1,6 @@
 /**
  * The browser display paints as the screen it mirrors: in that screen's
- * theme, and verses and notes in that screen's looks.
+ * theme, and verses and notes in the themes its look sets them in.
  *
  * Settings → Outputs → Web display → Mirrors says it follows a screen's
  * theme, and it did not: it painted every slide as designed and every verse
@@ -11,15 +11,18 @@
  *  - the computer themes the slide exactly as the screens do, and sends it in
  *    the frame's display, naming the slide it is for;
  *  - the page paints that copy for that slide only;
- *  - a verse is drawn in the look's regions, with its numbers, reference and
- *    fill as the look says, and a note look with no note region shows none.
+ *  - a verse is set in the screen's scripture theme, in the boxes its look
+ *    maps, numbered and named as Settings › Bible & AI says; a note in its
+ *    AI notes theme, under its label where the theme has a box for one.
  */
 import { describe, expect, it } from 'vitest'
-import { lookOf, themedForDisplay, themedSlide } from '../../src/main/services/server/display'
+import { themedForDisplay, themedSlide } from '../../src/main/services/server/display'
 import { displayPage } from '../../src/main/services/server/pages'
 import { applyThemeToSlide } from '../../src/renderer/src/lib/theme'
-import { defaultLayouts, defaultTextStyle, textSlide } from '../../src/shared/defaults'
-import type { DisplayLayout, ProgramContent, Slide, Theme } from '../../src/shared/types'
+import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
+import { builtInScriptureThemes } from '../../src/shared/scripture-themes'
+import { verseSlide } from '../../src/shared/verse-slide'
+import type { ProgramContent, Slide, Theme } from '../../src/shared/types'
 
 const theme: Theme = {
   id: 'stream',
@@ -128,54 +131,54 @@ describe('the slide in the mirrored screen’s theme', () => {
   })
 })
 
-describe('verses and notes in the mirrored screen’s looks', () => {
-  const layouts = defaultLayouts()
-  const lower = layouts.find((l) => l.id === 'layout-scripture-lower-third') as DisplayLayout
+describe('verses and notes in the mirrored screen’s themes', () => {
+  const shipped = builtInScriptureThemes(0)
+  const lower = shipped.find((t) => t.id === 'layout-scripture-lower-third')!
+  const notes = shipped.find((t) => t.id === 'layout-notes')!
   const verse: ProgramContent = {
     type: 'scripture',
     ref: 'John 3:16',
     translation: 'KJV',
     verses: [{ ref: 'John 3:16', bookIndex: 42, book: 'John', chapter: 3, verse: 16, text: 'words of verse one', translation: 'KJV' }]
   }
+  const texts = (slide: Slide): string[] => slide.layers.flatMap((l) => (l.kind === 'text' ? [l.text] : []))
 
-  it('draws a verse in the look’s regions, with its reference and translation', () => {
-    const html = paint(live(verse), { scriptureLook: lookOf(lower) })
-    const [text, ref] = lower.regions
-    expect(html).toContain(`left:${text!.rect.x}%;top:${text!.rect.y}%;width:${text!.rect.w}%;height:${text!.rect.h}%`)
-    expect(html).toContain(`top:${ref!.rect.y}%`)
-    expect(html).toContain('data-max="54"')
-    expect(html).toContain('background:rgba(10,12,18,.8)')
-    expect(html).toContain('words of verse one')
+  it('sets a verse in the screen’s scripture theme exactly as the screens do, with its reference and translation', () => {
+    const themed = themedForDisplay(verse, undefined, { scripture: { theme: lower } })!
+    expect(themed.slideFor).toBe('scripture:John 3:16|KJV')
+    expect(themed.slide).toEqual(applyThemeToSlide(verseSlide(verse as never, lower), lower))
+    const html = paint(live(verse), { ...themed })
+    expect(words(html)).toContain('words of verse one')
     expect(words(html)).toContain('John 3:16 (KJV)')
-    // No full-screen box, and no fill: this look lets the picture through.
+    // The theme's bar, not a full-screen box: this theme lets the picture through.
+    expect(html).toContain('rgba(10,12,18,.8)')
     expect(html).not.toContain('class="script"')
-    expect(html).not.toContain('background:#000')
   })
 
-  it('sets a region’s capitals and lines as the screens do, and none for a look that names none', () => {
-    const [text, ...rest] = lower.regions
-    const styled = lookOf({ ...lower, regions: [{ ...text!, style: { ...text!.style, textTransform: 'uppercase', underline: true, strikethrough: true } }, ...rest] })
-    const html = paint(live(verse), { scriptureLook: styled })
-    expect(html).toContain('text-transform:uppercase')
-    expect(html).toContain('text-decoration:underline line-through')
-    const plain = paint(live(verse), { scriptureLook: lookOf(lower) })
-    expect(plain).not.toContain('text-transform:')
-    expect(plain).not.toContain('text-decoration:')
+  it('puts the verse in the box the look maps it to, reads it as Settings › Bible & AI says, and names a licensed translation', () => {
+    const boxes = { verse: 'main', reference: null }
+    const format = { numbers: 'hidden', translation: false } as const
+    const plain = themedForDisplay(verse, undefined, { scripture: { theme: lower, boxes, format } })!
+    expect(texts(plain.slide)).toEqual(['words of verse one'])
+    const licensed = themedForDisplay({ ...verse, licensed: true } as ProgramContent, undefined, { scripture: { theme: lower, boxes, format } })!
+    expect(texts(licensed.slide)).toEqual(['words of verse one (KJV)'])
+    // A copy for another verse is not this one's: the page paints that one as it is, not in the theme's bar.
+    const other: ProgramContent = { ...verse, ref: 'John 3:17' } as ProgramContent
+    expect(paint(live(verse), { ...plain })).toContain('rgba(10,12,18,.8)')
+    expect(paint(live(other), { ...plain })).not.toContain('rgba(10,12,18,.8)')
   })
 
-  it('leaves the translation off when the look does, unless the translation is licensed', () => {
-    const plain = lookOf({ ...lower, showTranslationName: false, showVerseNumber: false })
-    expect(paint(live(verse), { scriptureLook: plain })).not.toContain('(KJV)')
-    expect(paint(live(verse), { scriptureLook: plain })).not.toContain('<sup')
-    expect(words(paint(live({ ...verse, licensed: true } as ProgramContent), { scriptureLook: plain }))).toContain('John 3:16 (KJV)')
-  })
-
-  it('draws a note in its region, and none in a look that has no note region', () => {
-    const notes = layouts.find((l) => l.id === 'layout-notes') as DisplayLayout
+  it('sets a note in the screen’s AI notes theme, under its label only where the theme has a box for one', () => {
     const note: ProgramContent = { type: 'note', note: { id: 'n', type: 'point', text: 'Grace is free' } as never }
-    const html = paint(live(note), { notesLook: lookOf(notes) })
-    expect(html).toContain('Grace is free')
-    expect(html).toContain(`top:${notes.regions[0]!.rect.y}%`)
-    expect(paint(live(note), { notesLook: lookOf({ ...notes, regions: [] }) })).toBe('')
+    const themed = themedForDisplay(note, undefined, { notes: { theme: notes } })!
+    expect(themed.slideFor).toBe('note:n')
+    expect(words(paint(live(note), { ...themed }))).toContain('Grace is free')
+    expect(texts(themed.slide)).toEqual(['Grace is free'])
+    const titled: Theme = {
+      ...notes,
+      textSlots: [{ id: 'kind', name: 'Title', style: defaultTextStyle({ fontSize: 30 }), rect: { x: 100, y: 600, w: 800, h: 60 }, sampleText: 'Key point' }]
+    }
+    expect(texts(themedForDisplay(note, undefined, { notes: { theme: titled } })!.slide)).toEqual(['Key point', 'Grace is free'])
+    expect(texts(themedForDisplay(note, undefined, { notes: { theme: titled, boxes: { label: null } } })!.slide)).toEqual(['Grace is free'])
   })
 })

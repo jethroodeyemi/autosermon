@@ -453,7 +453,7 @@ export const TimerScreen: React.FC = () => {
         return
       }
       // What an import can add, and only the items it made: main's own event brings anything else it touched.
-      await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts', 'trash'], result.created.items)
+      await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates', 'trash'], result.created.items)
       const madeId = result.created.schedules[0]
       const made = useStore.getState().schedules.find((sch) => sch.id === madeId)
       if (made) {

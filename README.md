@@ -62,7 +62,7 @@ src/
         layout/          resizable PanelGroup with persisted sizes
         slide/           SlideView and ProgramView — the only slide renderers
       screens/         service · bible · timer · recorder · settings
-      overlays/        slide editor · layout editor · assistant · palette · modals
+      overlays/        slide editor · stage layout editor · assistant · palette · modals
     projection.tsx   the audience output window
 ```
 

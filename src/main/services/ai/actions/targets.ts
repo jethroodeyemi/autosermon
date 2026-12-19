@@ -1,6 +1,6 @@
 /**
  * The slide a layer action works on: a slide of an item, a prop, a message
- * theme, or the layers a slide theme stamps onto every slide. Each is saved
+ * theme, or the layers a theme stamps onto every slide. Each is saved
  * through its own handler, with what it was remembered for undo.
  */
 import type { AssistantLink, Layer, Slide } from '@shared/types'
@@ -23,7 +23,7 @@ export const TARGET_FIELDS = {
   slide: opt(int('0-based slide index in the item.', { minimum: 0 })),
   propId: opt(str('Prop (its one slide).')),
   messageThemeId: opt(str('Message theme (its one slide).')),
-  themeId: opt(str('Slide theme: its layers go on every slide that wears it.'))
+  themeId: opt(str('Theme: its layers go on every slide that wears it.'))
 }
 
 /** For actions that take a slide but not a theme. */
@@ -34,7 +34,7 @@ export const SLIDE_FIELDS = {
   messageThemeId: TARGET_FIELDS.messageThemeId
 }
 
-export const nullableTheme = nullable(str('Slide theme id; null for none.'))
+export const nullableTheme = nullable(str('Theme id; null for none.'))
 
 export const resolveTarget = async (args: Record<string, unknown>, env: ActionEnv): Promise<SlideTarget> => {
   const named = ['itemId', 'propId', 'messageThemeId', 'themeId'].filter((k) => typeof args[k] === 'string' && (args[k] as string).trim())

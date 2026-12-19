@@ -268,7 +268,7 @@ describe('a change names what it changed', () => {
     expect((await changed).collections).toEqual(['items'])
   })
 
-  it('a theme or a look edited reaches the browser display at once, before the write', async () => {
+  it('a theme edited reaches the browser display at once, before the write', async () => {
     let refreshed = 0
     services.server = { refreshDisplay: () => void (refreshed += 1) }
     const theme: Theme = { ...builtInThemes()[0]!, id: 'mine', name: 'Mine', system: false }
@@ -277,12 +277,13 @@ describe('a change names what it changed', () => {
     await call('library:deleteTheme', 'mine')
     expect(refreshed).toBe(2)
 
-    const look = (await call<{ layouts: Array<{ id: string; target: string }> }>('library:looks')).layouts[0]!
-    await call('library:saveLayout', { ...look, id: 'my-look', name: 'My look' })
+    // A scripture theme is a theme like any other: the verses on the browser display are set in it.
+    const verses: Theme = { ...builtInThemes()[0]!, id: 'my-verses', name: 'My verses', system: false }
+    await call('library:saveTheme', verses)
     expect(refreshed).toBe(3)
-    await call('library:deleteLayout', 'my-look')
+    await call('library:deleteTheme', 'my-verses')
     expect(refreshed).toBe(4)
-    expect(events.some((e) => e.collections?.some((name) => name === 'themes' || name === 'layouts'))).toBe(false)
+    expect(events.some((e) => e.collections?.some((name) => name === 'themes'))).toBe(false)
   })
 
   it('looks send every item name, none, or the ones asked for', async () => {

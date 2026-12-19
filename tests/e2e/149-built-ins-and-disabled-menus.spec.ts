@@ -36,11 +36,12 @@ test.afterAll(async () => {
 
 test('a built-in theme, scripture theme and stage layout can be deleted, and stay deleted after a restart', async () => {
   const before = await snap()
-  const theme = before.themes.find((t) => t.system)!
-  // A shipped scripture theme (known by its id), not the only one.
+  const theme = before.themes.find((t) => t.system && !t.categoryId)!
+  // A shipped scripture theme (known by its id, in the Scripture category), not the only one.
   const shipped = defaultLayouts().map((l) => l.id)
-  const look = before.layouts.find((l) => shipped.includes(l.id) && l.target === 'scripture')!
-  expect(before.layouts.filter((l) => l.target === 'scripture').length).toBeGreaterThan(1)
+  const scripture = before.themes.filter((t) => t.categoryId === 'category-scripture')
+  const look = scripture.find((t) => shipped.includes(t.id) && t.system)!
+  expect(scripture.length).toBeGreaterThan(1)
   const stage = before.stageLayouts.find((l) => l.system)!
 
   // Through Settings › Themes, as an operator does.
@@ -51,7 +52,7 @@ test('a built-in theme, scripture theme and stage layout can be deleted, and sta
   await h.page.getByRole('dialog').getByRole('button', { name: /^Delete/ }).click()
   await expect.poll(async () => (await snap()).themes.some((t) => t.id === theme.id)).toBe(false)
 
-  await invoke(h.page, 'library:deleteLayout', look.id)
+  await invoke(h.page, 'library:deleteTheme', look.id)
   await invoke(h.page, 'library:deleteStageLayout', stage.id)
   await h.page.waitForTimeout(800)
 
@@ -60,10 +61,10 @@ test('a built-in theme, scripture theme and stage layout can be deleted, and sta
   h = await launch({ userData })
   const after = await snap()
   expect(after.themes.some((t) => t.id === theme.id), 'the deleted built-in theme came back').toBe(false)
-  expect(after.layouts.some((l) => l.id === look.id), 'the deleted scripture theme came back').toBe(false)
+  expect(after.themes.some((t) => t.id === look.id), 'the deleted scripture theme came back').toBe(false)
   expect(after.stageLayouts.some((l) => l.id === stage.id), 'the deleted stage layout came back').toBe(false)
   // The others are all still there.
-  expect(after.themes.length).toBe(before.themes.length - 1)
+  expect(after.themes.length).toBe(before.themes.length - 2)
 })
 
 test('a built-in theme can be renamed', async () => {

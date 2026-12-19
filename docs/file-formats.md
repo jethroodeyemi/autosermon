@@ -57,14 +57,14 @@ assets/            media referenced by the payload (optional)
 | `.astheme` | `theme` | One theme |
 | `.astpl` | `template` | One text-import template |
 | `.assched` | `schedule` | One service schedule |
-| `.aslayout` | `layout` | One display layout |
+| `.aslayout` | `layout` | One scripture or AI notes layout, from before 1.0.14. Still imported, as a theme; no longer exported |
 | `.asbible` | `bible` | A Bible translation: metadata, book list, and flat verse rows |
 | `.asbak` | `backup` | Every collection plus settings — a full library backup |
 
 The payload shapes are the domain types in
 [`src/shared/types.ts`](../src/shared/types.ts): `ServiceDocument`,
-`ItemDocument`, `Theme`, `TextTemplate`, `Schedule`, `DisplayLayout`,
-`BibleDocument`.
+`ItemDocument`, `Theme`, `TextTemplate`, `Schedule`, `DisplayLayout` (the
+pre-1.0.14 layout), `BibleDocument`.
 
 ### `.assvc` example
 
@@ -78,6 +78,44 @@ The payload shapes are the domain types in
   "schedule": { "id": "sc_1", "name": "Sunday morning", "sessions": [ /* … */ ] }
 }
 ```
+
+### Themes, categories and screens
+
+Since 1.0.14, verses and AI notes are set in ordinary themes; the separate
+scripture and AI notes layouts are gone.
+
+- A `Theme` names the category it is filed in with `categoryId`. When it is
+  absent, or names a category that no longer exists, a built-in theme is in
+  System and any other in My themes.
+- An `.asbak` backup carries `themeCategories` and no `layouts`. A backup from
+  an earlier version still restores: each of its `layouts` becomes a theme with
+  the same id, so the screens and looks that named it still find it.
+- In a backup's settings, each screen in `display.outputs[]` and in
+  `display.looks[].screens[<output id>]` names its themes by theme id. The
+  fields keep their old names: `scriptureLayoutId` and `notesLayoutId`, with
+  `null` taking `display.scriptureLayoutId` / `display.notesLayoutId`, the
+  default themes. `scriptureBoxes` says which of the theme's text boxes take the
+  verse and the reference, and `notesBoxes` the note and its label:
+
+```json
+{
+  "scriptureLayoutId": "layout-scripture",
+  "scriptureBoxes": { "verse": "main", "reference": "layout-scripture-reference" },
+  "notesLayoutId": "layout-notes",
+  "notesBoxes": { "note": "main", "label": null }
+}
+```
+
+A box is named by its id: `main` for the theme's Text box, a named box's own id
+otherwise. An absent field, or a box the theme no longer has, falls back to the
+box named for it: Text for the verse and the note, Reference for the reference
+(else it goes under the verse), Title for the label (else none). `null` shows no
+reference, or no label.
+
+In the library folder, the categories are in `theme-categories.json` beside
+`themes.json`. A library from before 1.0.14 kept its layouts in
+`layouts.json`: the first launch of 1.0.14 reads it once, makes the themes
+(`themes.json` goes to version 5), and leaves the file for an older build.
 
 ---
 

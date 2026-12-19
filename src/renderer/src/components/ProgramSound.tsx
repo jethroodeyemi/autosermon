@@ -276,7 +276,6 @@ class SoundGuard extends React.Component<{ resetKey: unknown; children: React.Re
  */
 const ClipSound: React.FC = () => {
   const program = useStore((st) => st.program)
-  const layouts = useStore((st) => st.layouts)
   const themes = useStore((st) => st.themes)
   const resolveAsset = useAssetResolver()
   const [root, setRoot] = useState<ShadowRoot | null>(null)
@@ -297,7 +296,7 @@ const ClipSound: React.FC = () => {
         ? createPortal(
             <SoundGuard resetKey={`${program.contentAt ?? 0}|${program.mediaAt ?? 0}`}>
               <HeardOnly.Provider value>
-                <ProgramView state={program} layouts={layouts} themes={themes} width={192} resolveAsset={resolveAsset} soundAs={null} />
+                <ProgramView state={program} themes={themes} width={192} resolveAsset={resolveAsset} soundAs={null} />
               </HeardOnly.Provider>
             </SoundGuard>,
             root

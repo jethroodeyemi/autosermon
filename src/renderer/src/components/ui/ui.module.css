@@ -478,6 +478,12 @@
   text-align: left;
   cursor: pointer;
 }
+.menuItemTall {
+  height: auto;
+  min-height: 26px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
 .menuItem:hover:not(:disabled),
 .menuItemActive {
   background: var(--hover);

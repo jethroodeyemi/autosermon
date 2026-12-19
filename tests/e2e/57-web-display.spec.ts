@@ -10,7 +10,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
-import type { Output, ServerStatus } from '../../src/shared/types'
+import type { Output, ServerStatus, Theme } from '../../src/shared/types'
 
 let h: Harness
 let browser: Browser
@@ -164,9 +164,10 @@ test('the media layer reaches the browser under the slide', async () => {
 
 test('a verse fades or cuts as the mirrored screen’s theme says', async () => {
   /*
-   * "Fade when content changes" on the output theme is the one control for
-   * this now. The browser follows the theme of the screen it mirrors, the way
-   * each screen follows its own.
+   * Verses are set in themes, and whether a verse's words cross-fade as they
+   * change (the theme editor's Animations › New words) is the one control for
+   * this now. The browser follows the scripture theme of the screen it
+   * mirrors, the way each screen follows its own.
    */
   const verse = {
     type: 'scripture',
@@ -174,13 +175,13 @@ test('a verse fades or cuts as the mirrored screen’s theme says', async () => 
     translation: 'KJV',
     verses: [{ ref: 'John 3:16', bookIndex: 43, book: 'John', chapter: 3, verse: 16, text: '57 For God so loved', translation: 'KJV' }]
   }
-  const snap = await invoke<{ layouts: Array<{ id: string; target: string; fadeOnChange: boolean }> }>(
-    h.page,
-    'library:snapshot'
-  )
-  const base = snap.layouts.find((l) => l.target === 'scripture')!
-  const cut = { ...base, id: '57-layout-cut', name: '57 Cut', fadeOnChange: false }
-  await invoke(h.page, 'library:saveLayout', cut)
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === 'layout-scripture')!
+  expect(base.textMotion?.change, 'the scripture theme that ships cross-fades its words').toBe('fade')
+  // The same theme with its words cutting in.
+  const { textMotion: _fades, ...still } = base
+  const cut: Theme = { ...still, id: '57-theme-cut', name: '57 Cut', system: false }
+  await invoke(h.page, 'library:saveTheme', cut)
   const outputs = await invoke<Output[]>(h.page, 'program:outputs')
   const mirrored = outputs[0]!
   await invoke(h.page, 'settings:patch', { display: { web: { outputId: mirrored.id } } })
@@ -204,7 +205,7 @@ test('a verse fades or cuts as the mirrored screen’s theme says', async () => 
 
   await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
   await invoke(h.page, 'settings:patch', { display: { web: { outputId: null } } })
-  await invoke(h.page, 'library:deleteLayout', cut.id).catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', cut.id).catch(() => undefined)
   await invoke(h.page, 'program:clear')
 })
 

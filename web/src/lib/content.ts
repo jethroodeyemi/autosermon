@@ -173,13 +173,13 @@ export const FEATURE_ROWS: FeatureRow[] = [
     title: 'Looks and themes',
     body: 'A look saves what every audience screen shows: its layers, and its themes for slides, scripture and AI notes. Switch them all at once from a slide, the Output menu or the Program preview.',
     points: [
-      'Lower third and full-screen scripture layouts',
-      'Place the verse and its reference',
-      'Translation name and verse numbers on or off',
+      'Lower third and full-screen scripture themes',
+      'Choose the text boxes for the verse and its reference',
+      'Themes filed in categories you name',
       'Solid, gradient, image or video backgrounds',
       'Themes for props, messages and stage screens'
     ],
-    shot: 'Scripture theme editor',
+    shot: 'Theme editor',
     image: '/shots/theme-editor.png'
   },
   {

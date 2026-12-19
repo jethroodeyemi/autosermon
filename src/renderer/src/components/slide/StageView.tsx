@@ -16,7 +16,7 @@
  * when its words or its box change.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { DisplayLayout, Output, ProgramState, Slide, StageLayout, StageObject, TextStyle, Theme } from '@shared/types'
+import type { Output, ProgramState, Slide, StageLayout, StageObject, TextStyle, Theme } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { formatClock } from '@shared/messages'
 import {
@@ -52,7 +52,6 @@ export interface StageViewProps {
   output?: Output | null
   /** For the picture of the slide: the audience screen's theme and scripture layout. */
   themes?: Theme[]
-  layouts: DisplayLayout[]
   timerSeconds?: number
   timerActive?: boolean
   timerLabel?: string
@@ -413,7 +412,6 @@ const OutputBox = React.memo(function OutputBox({
   state,
   stageLayouts,
   themes,
-  layouts,
   timerSeconds,
   timerActive,
   timerLabel,
@@ -431,7 +429,6 @@ const OutputBox = React.memo(function OutputBox({
   state: ProgramState
   stageLayouts: StageLayout[]
   themes?: Theme[]
-  layouts: DisplayLayout[]
   timerSeconds: number
   timerActive: boolean
   timerLabel?: string
@@ -468,7 +465,6 @@ const OutputBox = React.memo(function OutputBox({
           output={output}
           themes={themes}
           width={fw}
-          layouts={layouts}
           timerSeconds={timerSeconds}
           timerActive={timerActive}
           timerLabel={timerLabel}
@@ -483,7 +479,6 @@ const OutputBox = React.memo(function OutputBox({
           output={output}
           themes={themes}
           width={fw}
-          layouts={layouts}
           timerSeconds={timerSeconds}
           timerActive={timerActive}
           timerLabel={timerLabel}
@@ -534,7 +529,6 @@ const StageScreen: React.FC<StageViewProps> = ({
   width,
   output = null,
   themes,
-  layouts,
   timerSeconds = 0,
   timerActive = false,
   timerLabel,
@@ -614,7 +608,6 @@ const StageScreen: React.FC<StageViewProps> = ({
               output={picture.output}
               themes={themes}
               width={Number(frame.width)}
-              layouts={layouts}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}
@@ -638,7 +631,6 @@ const StageScreen: React.FC<StageViewProps> = ({
                 output={picture.output}
                 themes={themes}
                 width={Number(frame.width)}
-                layouts={layouts}
                 timerSeconds={timerSeconds}
                 timerActive={timerActive}
                 timerLabel={timerLabel}
@@ -707,7 +699,6 @@ const StageScreen: React.FC<StageViewProps> = ({
             state={state}
             stageLayouts={stageLayouts}
             themes={themes}
-            layouts={layouts}
             timerSeconds={timerSeconds}
             timerActive={timerActive}
             timerLabel={timerLabel}

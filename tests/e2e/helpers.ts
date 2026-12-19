@@ -5,7 +5,7 @@
  * userData directory, so tests exercise the real main process, the real IPC
  * layer and the real on-disk library — not a mocked renderer.
  */
-import { _electron as electron, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
+import { _electron as electron, type CDPSession, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -415,6 +415,56 @@ export const nav = {
 export async function goTo(page: Page, screen: keyof typeof nav): Promise<void> {
   await page.click(nav[screen])
   await page.waitForTimeout(150)
+}
+
+/* ---------------------------------------------------------- theme menus */
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * An entry of an open menu by its words, exactly: a category's entry ends in
+ * a › and, when it holds the theme chosen, a ✓ (components/ui Menu).
+ */
+export const menuEntry = (page: Page, name: string, within?: Locator): Locator =>
+  (within ?? page.locator('[role="menu"]')).locator('button[role^="menuitem"]', {
+    hasText: new RegExp(`^\\s*${escapeRe(name)}[\\s✓›]*$`)
+  })
+
+/**
+ * Chooses a theme from a theme menu (components/ThemePicker.tsx) the way an
+ * operator does: the category, then the theme in it. `opener` is clicked
+ * first (a theme field, the header's Themes button); null for a menu that is
+ * already open.
+ */
+export async function pickTheme(page: Page, opener: Locator | null, category: string, theme: string): Promise<void> {
+  if (opener) await opener.click()
+  await menuEntry(page, category).first().hover()
+  await menuEntry(page, theme, page.locator(`[role="menu"][aria-label="${category}"]`)).click()
+}
+
+/** The themes a theme menu's category offers, by name, with the category hovered open. */
+export async function themesIn(page: Page, category: string): Promise<string[]> {
+  await menuEntry(page, category).first().hover()
+  const sub = page.locator(`[role="menu"][aria-label="${category}"]`)
+  await sub.waitFor()
+  return (await sub.locator('button[role^="menuitem"]').allTextContents()).map((t) => t.replace(/[\s✓›]+$/, '').trim())
+}
+
+/** The categories an open theme menu lists, in order (no None, no separators). */
+export async function categoriesIn(page: Page): Promise<string[]> {
+  const top = page.locator('[role="menu"]').first()
+  const names = await top.locator(':scope > div > button[role^="menuitem"]').allTextContents()
+  return names.filter((t) => /›\s*$/.test(t)).map((t) => t.replace(/[\s✓›]+$/, '').trim())
+}
+
+/**
+ * Chooses one of a theme's text boxes from a look's Verse, Reference, Note or
+ * Label field (ThemePicker's BoxSelect): by the box's id, or None.
+ */
+export async function pickBox(page: Page, opener: Locator, box: string | null): Promise<void> {
+  await opener.click()
+  if (box === null) await menuEntry(page, 'None').click()
+  else await page.locator(`[role="menu"] button[role^="menuitem"]:has([data-box="${box}"])`).click()
 }
 
 /* ------------------------------------------------------ fake ASR server */

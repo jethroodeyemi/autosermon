@@ -1,16 +1,30 @@
 /**
- * Verses set in a slide theme (shared/verse-slide.ts): the words and the
- * reference as a themed slide, the reading a verse belongs to, and the theme
- * a reading moves to after a while. Also the screens' hand-over when the
- * same thing gets a new look (handover.ts, mode 'same').
+ * Verses set in a theme (shared/verse-slide.ts): the words and the
+ * reference as a themed slide, in the boxes the screen's look maps them to
+ * (ProPresenter's Verse and Reference), numbered and named as Settings ›
+ * Bible & AI has it; an AI note and its label the same way; the reading a
+ * verse belongs to, and the theme a reading moves to after a while. Also the
+ * screens' hand-over when the same thing gets a new look (handover.ts, mode
+ * 'same').
  */
 import { describe, expect, it } from 'vitest'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import { coerceTheme } from '../../src/main/services/formats'
-import { readingOf, referenceWords, superscript, themeAfter, verseSlide, verseWords } from '../../src/shared/verse-slide'
+import {
+  NOTE_LABEL,
+  noteBoxesIn,
+  noteSlide,
+  readingOf,
+  referenceWords,
+  superscript,
+  themeAfter,
+  verseBoxesIn,
+  verseSlide,
+  verseWords
+} from '../../src/shared/verse-slide'
 import { planHandover } from '../../src/renderer/src/components/slide/handover'
 import { applyThemeToSlide } from '../../src/renderer/src/lib/theme'
-import type { Layer, ProgramContent, Slide, TextLayer, Theme, Verse } from '../../src/shared/types'
+import type { AiNote, Layer, ProgramContent, Slide, TextLayer, Theme, Verse } from '../../src/shared/types'
 
 type Scripture = Extract<ProgramContent, { type: 'scripture' }>
 
@@ -63,9 +77,14 @@ describe('verse words', () => {
     expect(superscript(0)).toBe('⁰')
   })
 
-  it('numbers the verses only when there is more than one', () => {
-    expect(verseWords([verse(3, 16, 'For God so loved the world')])).toBe('For God so loved the world')
+  it('numbers every verse, a single one too, so a reading followed a verse at a time can be read along', () => {
+    expect(verseWords([verse(3, 16, 'For God so loved the world')])).toBe('¹⁶\u2009For God so loved the world')
     expect(verseWords([verse(3, 16, 'One.'), verse(3, 17, 'Two.')])).toBe('¹⁶\u2009One. ¹⁷\u2009Two.')
+  })
+
+  it('numbers them in line, or not at all, as Settings › Bible & AI says', () => {
+    expect(verseWords([verse(3, 16, 'One.'), verse(3, 17, 'Two.')], 'inline')).toBe('16 One. 17 Two.')
+    expect(verseWords([verse(3, 16, 'One.'), verse(3, 17, 'Two.')], 'hidden')).toBe('One. Two.')
   })
 
   it('names the translation when asked, and always for a licensed one', () => {
@@ -82,8 +101,8 @@ describe('a verse as a themed slide', () => {
     expect(s.kind).toBe('scripture')
     expect(s.background.type).toBe('none')
     expect(texts(s).map((l) => [l.name, l.text])).toEqual([
-      ['Text', 'For God so loved the world'],
-      ['Reference', 'John 3:16']
+      ['Text', '¹⁶\u2009For God so loved the world'],
+      ['Reference', 'John 3:16 (KJV)']
     ])
     // Themed, each box takes the theme's place and style for its name.
     const shown = applyThemeToSlide(s, t)
@@ -96,7 +115,16 @@ describe('a verse as a themed slide', () => {
 
   it('puts the reference under the words when the theme has no box for it', () => {
     const s = verseSlide(scripture([verse(3, 16, 'For God so loved the world')], 'John 3:16', { translation: 'NIV', licensed: true }), theme('plain'))
-    expect(texts(s).map((l) => l.text)).toEqual(['For God so loved the world\n— John 3:16 (NIV)'])
+    expect(texts(s).map((l) => l.text)).toEqual(['¹⁶\u2009For God so loved the world\n— John 3:16 (NIV)'])
+  })
+
+  it('reads the verses as Settings › Bible & AI says: no numbers, no translation but a licensed one', () => {
+    const t = withReference('beside')
+    const plain = { numbers: 'hidden', translation: false } as const
+    const kjv = verseSlide(scripture([verse(3, 16, 'For God so loved the world')], 'John 3:16'), t, { format: plain })
+    expect(texts(kjv).map((l) => l.text)).toEqual(['For God so loved the world', 'John 3:16'])
+    const niv = verseSlide(scripture([verse(3, 16, 'For God so loved the world')], 'John 3:16', { translation: 'NIV', licensed: true }), t, { format: plain })
+    expect(texts(niv).map((l) => l.text)).toEqual(['For God so loved the world', 'John 3:16 (NIV)'])
   })
 
   it('gives each verse’s words their own ids, so an entrance plays for each verse', () => {
@@ -105,6 +133,59 @@ describe('a verse as a themed slide', () => {
     const b = verseSlide(scripture([verse(3, 17, 'Two.')], 'John 3:17'), t)
     expect(a.layers.map((l) => l.id)).not.toEqual(b.layers.map((l) => l.id))
     expect(a.id).not.toBe(b.id)
+  })
+})
+
+describe('the boxes a screen maps a verse and a note to', () => {
+  // A verse beside the camera: a Caption box for the words, a Source box for the reference, and a Title.
+  const beside = theme('beside', {
+    textSlots: [
+      { id: 'caption', name: 'Caption', style: defaultTextStyle({ fontSize: 48 }), rect: { x: 1000, y: 300, w: 800, h: 500 }, sampleText: 'Words' },
+      { id: 'source', name: 'Source', style: defaultTextStyle({ fontSize: 32 }), rect: { x: 1000, y: 850, w: 800, h: 80 }, sampleText: 'John 3:16' },
+      { id: 'title', name: 'Title', style: defaultTextStyle({ fontSize: 32 }), rect: { x: 1000, y: 200, w: 800, h: 80 }, sampleText: 'Key point' }
+    ]
+  })
+  const john = scripture([verse(3, 16, 'For God so loved the world')], 'John 3:16')
+
+  it('sets the verse and the reference in the boxes the look names, each drawn where that box is', () => {
+    const s = verseSlide(john, beside, { boxes: { verse: 'caption', reference: 'source' } })
+    expect(texts(s).map((l) => [l.name, l.text])).toEqual([
+      ['Caption', '¹⁶\u2009For God so loved the world'],
+      ['Source', 'John 3:16 (KJV)']
+    ])
+    const shown = applyThemeToSlide(s, beside)
+    expect(texts(shown).find((l) => l.text.includes('loved'))!.rect).toEqual(beside.textSlots![0].rect)
+    expect(texts(shown).find((l) => l.text.startsWith('John'))!.rect).toEqual(beside.textSlots![1].rect)
+  })
+
+  it('leaves the reference off when the look says None, and under the words when it names the verse’s box', () => {
+    expect(texts(verseSlide(john, beside, { boxes: { verse: 'caption', reference: null } })).map((l) => l.text)).toEqual([
+      '¹⁶\u2009For God so loved the world'
+    ])
+    expect(texts(verseSlide(john, beside, { boxes: { verse: 'caption', reference: 'caption' } })).map((l) => [l.name, l.text])).toEqual([
+      ['Caption', '¹⁶\u2009For God so loved the world\n— John 3:16 (KJV)']
+    ])
+  })
+
+  it('falls back to the Text box and the box called Reference for a box the theme no longer has', () => {
+    const t = withReference('full')
+    expect(verseBoxesIn(t, { verse: 'gone', reference: 'gone' })).toMatchObject({ verse: { name: 'Text' }, reference: { name: 'Reference' } })
+    expect(verseBoxesIn(t, null)).toMatchObject({ verse: { name: 'Text' }, reference: { name: 'Reference' } })
+    // A theme with no Reference box: the reference goes with the words.
+    expect(verseBoxesIn(theme('plain')).reference).toBeUndefined()
+  })
+
+  it('sets a note in the box the look names, and its label in the Title box unless the look says None', () => {
+    const note: AiNote = { id: 'n1', text: 'Grace is received', type: 'point', at: 0, starred: false, shared: true }
+    expect(noteBoxesIn(beside)).toMatchObject({ note: { name: 'Text' }, label: { name: 'Title' } })
+    const s = noteSlide(note, beside, { note: 'caption' })
+    expect(texts(s).map((l) => [l.name, l.text])).toEqual([
+      ['Title', NOTE_LABEL.point],
+      ['Caption', 'Grace is received']
+    ])
+    expect(texts(noteSlide(note, beside, { note: 'caption', label: null })).map((l) => l.name)).toEqual(['Caption'])
+    // A label in the note's own box is no label.
+    expect(noteBoxesIn(beside, { note: 'caption', label: 'caption' }).label).toBeNull()
   })
 })
 

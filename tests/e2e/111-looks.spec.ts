@@ -17,10 +17,10 @@ import { expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, menuEntry, pickTheme, type Harness } from './helpers'
 import { textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { DisplayLayout, Look, Output, ProgramState, ServiceItem, Settings, Theme } from '../../src/shared/types'
+import type { Look, Output, ProgramState, ServiceItem, Settings, Theme } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -57,7 +57,9 @@ const closeSettings = (): Promise<void> =>
 
 const matrix = () => h.page.locator('[data-layers-matrix]')
 const layerBox = (layer: string, outputId: string) => matrix().locator(`input[data-layer="${layer}"][data-screen="${outputId}"]`)
-const themeMenu = (outputId: string) => matrix().locator(`select[data-look-theme="themeId"][data-screen="${outputId}"]`)
+/** A screen's theme in the look: a menu of the categories, then the themes in each (components/ThemePicker.tsx). */
+const themeMenu = (outputId: string, key: 'themeId' | 'scriptureLayoutId' | 'notesLayoutId' = 'themeId') =>
+  matrix().locator(`[data-look-theme="${key}"][data-screen="${outputId}"]`)
 const picker = () => h.page.locator('select[data-look-picker]')
 
 /** Names a look in the dialog a button opened. */
@@ -167,7 +169,8 @@ test('the desk starts with one look, made from the screens as they are', async (
 test('a new look is made in Settings › Looks and edited without touching the screens until it is used', async () => {
   await openSettings()
   const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
-  theme = snap.themes.find((t) => t.active && t.id !== livestream.themeId)!
+  // One that ships with the app, so it is in System.
+  theme = snap.themes.find((t) => t.active && t.system && !t.categoryId && t.id !== livestream.themeId)!
   expect(theme, 'no second theme to choose').toBeTruthy()
 
   // The slide theme is the look's now: the screen's own card has none.
@@ -184,7 +187,8 @@ test('a new look is made in Settings › Looks and edited without touching the s
   await expect(matrix().locator(`[data-screen="${stage.id}"]`)).toHaveCount(0)
 
   await layerBox('media', livestream.id).uncheck()
-  await themeMenu(livestream.id).selectOption(theme.id)
+  await pickTheme(h.page, themeMenu(livestream.id), 'System', theme.name)
+  await expect(themeMenu(livestream.id)).toHaveAttribute('data-value', theme.id)
   await expect
     .poll(async () => (await lookNamed('Sermon'))?.screens[livestream.id])
     .toMatchObject({ layers: { media: false }, themeId: theme.id })
@@ -237,26 +241,38 @@ test('two checkboxes ticked before either save returns both stick', async () => 
   await expect.poll(async () => (await screen(livestream.id))?.layers).toMatchObject({ props: true, media: false })
 })
 
-test('the Scripture and AI notes theme selects set which layout the live screen uses', async () => {
-  const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
-  const scripture = snap.layouts.filter((l) => l.target === 'scripture')
-  const notes = snap.layouts.filter((l) => l.target === 'notes')
+test('the Scripture and AI notes theme menus set which theme the live screen sets verses and notes in', async () => {
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  // The themes verses and notes ship in, each in a category of its own.
+  const scripture = snap.themes.filter((t) => t.categoryId === 'category-scripture')
+  const notes = snap.themes.filter((t) => t.categoryId === 'category-notes')
   const current = await screen(livestream.id)
-  const scriptureChoice = scripture.find((l) => l.id !== current?.scriptureLayoutId)!
-  const notesChoice = notes.find((l) => l.id !== current?.notesLayoutId)!
-  expect(scriptureChoice, 'no second scripture layout to choose').toBeTruthy()
-  expect(notesChoice, 'no second notes layout to choose').toBeTruthy()
+  const scriptureChoice = scripture.find((t) => t.id !== current?.scriptureLayoutId)!
+  const notesChoice = notes.find((t) => t.id !== current?.notesLayoutId)!
+  expect(scriptureChoice, 'no second scripture theme to choose').toBeTruthy()
+  expect(notesChoice, 'no second notes theme to choose').toBeTruthy()
 
-  const scriptureSelect = matrix().locator(`select[data-look-theme="scriptureLayoutId"][data-screen="${livestream.id}"]`)
-  const notesSelect = matrix().locator(`select[data-look-theme="notesLayoutId"][data-screen="${livestream.id}"]`)
-  await scriptureSelect.selectOption(scriptureChoice.id)
+  const scriptureMenu = themeMenu(livestream.id, 'scriptureLayoutId')
+  const notesMenu = themeMenu(livestream.id, 'notesLayoutId')
+  await pickTheme(h.page, scriptureMenu, 'Scripture', scriptureChoice.name)
   await expect.poll(async () => (await screen(livestream.id))?.scriptureLayoutId).toBe(scriptureChoice.id)
-  await notesSelect.selectOption(notesChoice.id)
+  await expect(scriptureMenu).toHaveAttribute('data-value', scriptureChoice.id)
+  await pickTheme(h.page, notesMenu, 'AI notes', notesChoice.name)
   await expect.poll(async () => (await screen(livestream.id))?.notesLayoutId).toBe(notesChoice.id)
-  // The live look keeps the change, as the slide theme select does.
+  await expect(notesMenu).toHaveAttribute('data-value', notesChoice.id)
+  // The live look keeps the change, as the slide theme menu does.
   await expect
     .poll(async () => (await lookNamed((await liveName())!))?.screens[livestream.id])
     .toMatchObject({ scriptureLayoutId: scriptureChoice.id, notesLayoutId: notesChoice.id })
+
+  // Default hands the screen back to the theme Settings › Outputs names for every screen, then it is chosen again.
+  await scriptureMenu.click()
+  await menuEntry(h.page, 'Default').click()
+  await expect.poll(async () => (await screen(livestream.id))?.scriptureLayoutId ?? null).toBeNull()
+  await expect(scriptureMenu).toHaveAttribute('data-value', '')
+  await expect(scriptureMenu).toContainText('Default')
+  await pickTheme(h.page, scriptureMenu, 'Scripture', scriptureChoice.name)
+  await expect.poll(async () => (await screen(livestream.id))?.scriptureLayoutId).toBe(scriptureChoice.id)
 })
 
 test('the program panel switches looks and ticks the live one', async () => {

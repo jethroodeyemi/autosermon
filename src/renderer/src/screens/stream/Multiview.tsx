@@ -61,7 +61,6 @@ const FeedView: React.FC<{ feed: FeedState | undefined }> = ({ feed }) => {
  */
 const useProgramLooks = (): Omit<React.ComponentProps<typeof ProgramView>, 'width' | 'output'> => {
   const program = useStore((s) => s.program)
-  const layouts = useStore((s) => s.layouts)
   const themes = useStore((s) => s.themes)
   const timer = useStore(
     useShallow((s) => ({ remaining: s.timer.remaining, running: s.timer.running, name: s.timer.currentSessionName }))
@@ -69,7 +68,6 @@ const useProgramLooks = (): Omit<React.ComponentProps<typeof ProgramView>, 'widt
   const resolveAsset = useAssetResolver()
   return {
     state: program,
-    layouts,
     themes,
     timerSeconds: timer.remaining,
     timerActive: timer.running,

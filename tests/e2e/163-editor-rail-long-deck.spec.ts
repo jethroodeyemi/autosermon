@@ -1,6 +1,6 @@
 /**
- * The slide editor's rail on a long deck, and the Scripture theme editor's
- * regions as they are dragged.
+ * The slide editor's rail on a long deck, and the theme editor's rail by
+ * category.
  *
  * A deck of three hundred slides opened at slide 200: the rail opens with
  * that slide in view and marked, follows the arrow keys as they walk the
@@ -9,8 +9,9 @@
  * An edit redraws its own thumbnail; a countdown ticks in the thumbnail of
  * the slide that draws it.
  *
- * In the theme editor a region fits its words again when what they are drawn
- * with changes, and not on every frame of a drag of another region.
+ * In the theme editor the rail files the themes under their categories, as
+ * every theme menu does: a scripture theme under Scripture, one that ships
+ * for slides under System.
  *
  * Everything this spec writes carries the prefix 163.
  */
@@ -74,6 +75,7 @@ const seedItem = (): ServiceItem => {
 
 interface StoreApi {
   openEditor: (itemId?: string, slideIndex?: number) => void
+  openThemeEditor: (themeId: string) => void
   closeOverlays: () => void
   setOverlay: (patch: Record<string, unknown>) => void
   refreshLibrary: (collections?: string[], ids?: string[]) => Promise<void>
@@ -211,69 +213,33 @@ test('a running countdown ticks in the thumbnail of the slide that draws it', as
   await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlays())
 })
 
-/* ------------------------------------------------- Scripture theme editor */
+/* ---------------------------------------------------- theme editor's rail */
 
-const themeEditor = (): Locator => h.page.locator('[data-screen-label="Output theme editor"]')
-const region = (label: string): Locator => themeEditor().getByRole('button', { name: `${label} region`, exact: true })
-const fittedSize = (label: string): Promise<number> =>
-  region(label)
-    .locator('[class*="fitInner"]')
-    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
-
-async function openTheme(): Promise<void> {
-  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().setOverlay({ layoutOpen: true }))
-  await expect(themeEditor()).toBeVisible()
-  await expect(region('Scripture text')).toBeVisible()
-}
-
-test('dragging one region does not fit the words of another again', async () => {
-  await openTheme()
-  // Settled first: the fits of opening, and of any font arriving, are not the drag's.
-  await h.page.waitForTimeout(800)
-  // Every change to the Reference region's text size, while the Scripture region is dragged across the stage.
-  await region('Reference')
-    .locator('[class*="fitInner"]')
-    .evaluate((el) => {
-      const w = window as unknown as { __fits163?: number; __fitWatch163?: MutationObserver }
-      w.__fits163 = 0
-      w.__fitWatch163 = new MutationObserver((records) => {
-        w.__fits163! += records.length
-      })
-      w.__fitWatch163.observe(el, { attributes: true, attributeFilter: ['style'] })
-    })
-  const box = await region('Scripture text').boundingBox()
-  if (!box) throw new Error('the Scripture region is not on screen')
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  await h.page.mouse.move(x, y)
-  await h.page.mouse.down()
-  await h.page.mouse.move(x + 40, y + 10, { steps: 10 })
-  await h.page.mouse.move(x + 80, y + 20, { steps: 10 })
-  await h.page.mouse.up()
-  const fits = await h.page.evaluate(() => {
-    const w = window as unknown as { __fits163?: number; __fitWatch163?: MutationObserver }
-    w.__fitWatch163?.disconnect()
-    return w.__fits163 ?? -1
+test('the theme editor’s rail files the themes under their categories', async () => {
+  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().openThemeEditor('layout-scripture'))
+  await expect(editor()).toBeVisible()
+  const entries = editor().locator('[data-editor-entries]')
+  await expect(entries.locator('[data-editor-group="Scripture"]')).toBeVisible()
+  // Each theme's row under the heading above it.
+  const filed = await entries.evaluate((list) => {
+    const out: Record<string, string> = {}
+    let group = ''
+    for (const el of Array.from(list.querySelectorAll('[data-editor-group], [data-editor-entry]'))) {
+      const head = el.getAttribute('data-editor-group')
+      if (head !== null) group = head
+      else out[el.getAttribute('data-editor-entry')!] = group
+    }
+    return out
   })
-  expect(fits, 'the Reference region was fitted again during a drag of the Scripture region').toBe(0)
-  // Put back as it was.
-  await h.page.keyboard.press('ControlOrMeta+z')
-})
-
-test('a new font fits the words again, to the size a fresh open gives them', async () => {
-  const font = themeEditor().locator('select[title="Font family"]')
-  await region('Scripture text').click()
-  const current = await font.inputValue()
-  const families = await font.locator('option').evaluateAll((els) => els.map((el) => (el as HTMLOptionElement).value))
-  const next = families.includes('Georgia') && current !== 'Georgia' ? 'Georgia' : families.find((f) => f !== current)!
-  await font.selectOption(next)
-  // Settled: fonts load, and the fit follows.
-  await h.page.waitForTimeout(600)
-  const live = await fittedSize('Scripture text')
-  await themeEditor().getByRole('button', { name: 'Save theme' }).click()
-  await expect(themeEditor()).toHaveCount(0)
-  await openTheme()
-  await h.page.waitForTimeout(600)
-  expect(await fittedSize('Scripture text'), 'the size fitted after the change is not the one a fresh fit gives').toBeCloseTo(live, 1)
-  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().setOverlay({ layoutOpen: false }))
+  const themes = await storeState<Array<{ id: string; system?: boolean; categoryId?: string | null }>>(h.page, 'themes')
+  const slideTheme = themes.find((t) => t.system && !t.categoryId)!
+  expect(filed['layout-scripture'], 'the scripture theme that ships').toBe('Scripture')
+  expect(filed['layout-notes'], 'the AI notes theme that ships').toBe('AI notes')
+  expect(filed[slideTheme.id], 'a slide theme that ships').toBe('System')
+  // One heading a category, in the order the menus list them.
+  const heads = await entries.locator('[data-editor-group]').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-group')))
+  expect(new Set(heads).size).toBe(heads.length)
+  expect(heads.indexOf('System')).toBeLessThan(heads.indexOf('Scripture'))
+  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlays())
+  await expect(editor()).toHaveCount(0)
 })

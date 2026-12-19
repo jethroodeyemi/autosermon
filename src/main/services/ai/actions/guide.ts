@@ -50,11 +50,12 @@ export const LAYER_GUIDE =
   'icon: {glyph (one character or emoji), color}; html: {html, css}; ' +
   'videoInput: {inputId (a camera or capture card from read "inputs", shown live), fit? (contain|cover|fill), radius?, stroke? ({width, color} border), crop? ({scale (1 = as fitted, 2 = zoomed in twice), x, y (offset, % of the box)}: framing the shot)}. ' +
   'A ticker is usually a shape layer as the bar with a text layer over it with scroll: true. Layers are listed back to front. ' +
-  'A text box’s name is what a slide theme styles it by: name the words Text, a heading Title, then Subtitle or Reference.'
+  'A text box’s name is what a theme styles it by: name the words Text, a heading Title, then Subtitle or Reference.'
 
 export const THEME_GUIDE =
-  'A slide theme styles each text box of a slide by name: its main box, Text (textStyle, textRect and the text fields), and its named textBoxes (Title, Subtitle, Reference, or a church’s own names). ' +
-  'A slide’s box takes the theme box of the same name (case and dashes ignored), else one whose name says it is the same kind ("points-title" is a Title), else Text.'
+  'A theme styles each text box of a slide by name: its main box, Text (textStyle, textRect and the text fields), and its named textBoxes (Title, Subtitle, Reference, or a church’s own names). ' +
+  'A slide’s box takes the theme box of the same name (case and dashes ignored), else one whose name says it is the same kind ("points-title" is a Title), else Text. ' +
+  'A verse set in a theme goes in its Text box and its reference in the box called Reference, an AI note in Text and its label in Title, unless a screen chooses others (set_scripture_theme, set_notes_theme).'
 
 export const BACKGROUND_GUIDE =
   'A background: a CSS colour ("#0b1d3a"), a CSS gradient ("linear-gradient(…)"), "none" (see-through: the media layer or black shows), ' +
@@ -80,6 +81,8 @@ export const STAGE_OBJECT_GUIDE =
 /** Which guides an action's arguments need, by what they take. */
 export const guidesFor = (name: string, domain: string): string[] => {
   const out: string[] = []
+  // Filing themes and choosing the ones verses and notes are set in draw nothing.
+  if (/theme_category|^set_(scripture|notes)_theme$/.test(name)) return out
   const layered = /layer|prop|message_theme|theme|slide|item|stage_object|stage_layout/.test(name)
   if (layered || domain === 'stage') out.push(CANVAS_GUIDE)
   if (/layer|create_prop|create_message_theme|create_theme|add_slides|create_item|update_slide/.test(name)) out.push(LAYER_GUIDE)

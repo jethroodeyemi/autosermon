@@ -465,14 +465,14 @@ describe('the facts the model is given', () => {
     expect(JSON.parse(again.slice(again.indexOf('{', again.indexOf('The app now')))).autoLive).toMatchObject({ on: true, kinds: expect.any(Array) })
   })
 
-  it('names each audience screen’s theme and looks, and a stage screen’s layout', async () => {
+  it('names each audience screen’s theme and the themes its verses and notes are set in, and a stage screen’s layout', async () => {
     await app.call('program:setupScreens')
     script.push(say('Hi.'))
     await assistant.ask('hello', {}, 'facts')
     const system = (requests.at(-1) as AiCompletionRequest).messages[0].content
     const facts = JSON.parse(system.slice(system.indexOf('{', system.indexOf('The app now')))) as { screens: Array<Record<string, unknown>> }
     const live = facts.screens.find((s) => s.name === 'Livestream')
-    expect(live).toMatchObject({ role: 'audience', theme: expect.any(String), scriptureLook: expect.any(String), notesLook: expect.any(String) })
+    expect(live).toMatchObject({ role: 'audience', theme: expect.any(String), scriptureTheme: expect.any(String), notesTheme: expect.any(String) })
     expect(facts.screens.find((s) => s.role === 'stage')).toHaveProperty('stageLayout')
   })
 })

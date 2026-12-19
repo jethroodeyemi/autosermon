@@ -24,7 +24,6 @@ import type {
   Detection,
   DirectorState,
   DisplayInfo,
-  DisplayLayout,
   Folder,
   Id,
   ItemKind,
@@ -56,6 +55,7 @@ import type {
   MacroCollection,
   TextTemplate,
   Theme,
+  ThemeCategory,
   TimerState,
   TranscriptLine,
   TranscriptionStatus,
@@ -307,9 +307,9 @@ const LIBRARY_LISTS = [
   'playlists',
   'folders',
   'themes',
+  'themeCategories',
   'templates',
   'schedules',
-  'layouts',
   'media',
   'mediaFolders',
   'props',
@@ -368,9 +368,9 @@ const SHELL_PARTS: LibraryCollection[] = [
   'playlists',
   'folders',
   'themes',
+  'themeCategories',
   'templates',
   'schedules',
-  'layouts',
   'props',
   'messages',
   'messageThemes',
@@ -955,9 +955,10 @@ export interface AppState {
   playlists: Playlist[]
   folders: Folder[]
   themes: Theme[]
+  /** The categories themes are filed in, in the order every theme menu lists them (shared/theme-categories.ts). */
+  themeCategories: ThemeCategory[]
   templates: TextTemplate[]
   schedules: Schedule[]
-  layouts: DisplayLayout[]
   media: MediaAsset[]
   /** Shelves in the media dock; separate from the library's item folders. */
   mediaFolders: Folder[]
@@ -1114,19 +1115,6 @@ export interface AppState {
   editorOpen: boolean
   editorItemId: Id | null
   editorThemeId: Id | null
-  layoutOpen: boolean
-  /**
-   * The output the theme editor should open on.
-   *
-   * Editing a screen from Settings is a shortcut into the same editor with
-   * that screen's theme already in view, rather than a different editor.
-   */
-  layoutOutputId: Id | null
-  /**
-   * A scripture or AI notes theme the editor is to open on (the header's
-   * Themes menu, the assistant), taken once as it opens.
-   */
-  layoutThemeId: Id | null
   /**
    * Slides waiting for the operator to say where they go.
    *
@@ -1332,7 +1320,10 @@ export interface AppActions {
   applyTheme: (itemId: Id, themeId: Id) => Promise<void>
   saveTemplate: (t: TextTemplate) => Promise<void>
   deleteTemplate: (id: Id) => Promise<void>
-  saveLayout: (l: DisplayLayout) => Promise<void>
+  /** Makes or renames a category themes are filed in; resolves with it as stored. */
+  saveThemeCategory: (c: ThemeCategory) => Promise<ThemeCategory>
+  /** Deletes a category; its themes go back to System or My themes. */
+  deleteThemeCategory: (id: Id) => Promise<void>
   saveSchedule: (s: Schedule) => Promise<void>
 
   /* output */
@@ -1412,7 +1403,7 @@ export interface AppActions {
 
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
-    | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'layoutThemeId' | 'assistantOpen' | 'mediaModal'
+    | 'searchOpen' | 'editorOpen' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen' | 'unsavedWork' | 'reflow'>>) => void
@@ -1562,7 +1553,7 @@ const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>
       themes: shell.themes ?? [],
       templates: shell.templates ?? [],
       schedules,
-      layouts: shell.layouts ?? [],
+      themeCategories: shell.themeCategories ?? [],
       props: shell.props ?? [],
       messages: shell.messages ?? [],
       messageThemes: shell.messageThemes ?? [],
@@ -1663,7 +1654,7 @@ export const useStore = create<Store>()(
     themes: [],
     templates: [],
     schedules: [],
-    layouts: [],
+    themeCategories: [],
     media: [],
     mediaFolders: [],
     props: [],
@@ -1741,9 +1732,6 @@ export const useStore = create<Store>()(
     editorItemId: null,
     editorThemeId: null,
     reflow: null,
-    layoutOpen: false,
-    layoutOutputId: null,
-    layoutThemeId: null,
     addSlideTo: null,
     assistantOpen: false,
     mediaModal: null,
@@ -2818,12 +2806,28 @@ export const useStore = create<Store>()(
       set((st) => ({ templates: st.templates.filter((t) => t.id !== id) }))
     },
 
-    async saveLayout(l) {
-      const saved = await api()['library:saveLayout'](l)
+    async saveThemeCategory(c) {
+      const saved = await api()['library:saveThemeCategory'](c)
       set((st) => ({
-        layouts: st.layouts.some((x) => x.id === saved.id)
-          ? st.layouts.map((x) => (x.id === saved.id ? saved : x))
-          : [...st.layouts, saved]
+        themeCategories: st.themeCategories.some((x) => x.id === saved.id)
+          ? st.themeCategories.map((x) => (x.id === saved.id ? saved : x))
+          : [...st.themeCategories, saved]
+      }))
+      return saved
+    },
+
+    async deleteThemeCategory(id) {
+      await api()['library:deleteThemeCategory'](id)
+      // Its themes go back where they started, as main has them: none keeps the id.
+      set((st) => ({
+        themeCategories: st.themeCategories.filter((c) => c.id !== id),
+        themes: st.themes.some((t) => t.categoryId === id)
+          ? st.themes.map((t) => {
+              if (t.categoryId !== id) return t
+              const { categoryId: _gone, ...rest } = t
+              return rest
+            })
+          : st.themes
       }))
     },
 
@@ -3184,7 +3188,6 @@ export const useStore = create<Store>()(
     closeOverlays: (keepUnsaved) =>
       set((st) => ({
         searchOpen: false,
-        layoutOpen: keepUnsaved === true && st.layoutOpen && st.unsavedWork.includes('layout-editor'),
         mediaModal: null,
         translationsModal: false,
         quickImportOpen: false,

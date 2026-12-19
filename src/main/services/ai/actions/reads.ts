@@ -13,7 +13,10 @@
 import { formatPlanPrice, monthlyFigure, sellablePlans, type Plan } from '@shared/entitlements'
 import { messageFields } from '@shared/messages'
 import { describeSlideAction } from '@shared/slide-actions'
-import type { Layer, ProgramContent, Slide } from '@shared/types'
+import type { Layer, NoteBoxes, ProgramContent, Slide, Theme, VerseBoxes } from '@shared/types'
+import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
+import { themesByCategory } from '@shared/theme-categories'
+import { noteBoxesIn, verseBoxesIn } from '@shared/verse-slide'
 import { formatRef } from '../../bible/parser'
 import { actionNamesFor, layerSummary, slideWords } from './build'
 import * as R from './resolve'
@@ -64,14 +67,12 @@ export const MAIN_SCOPES: Record<string, string> = {
   message_themes: 'Message themes with their layers.',
   message_theme: 'One message theme (id).',
   macros: 'Macros with their actions, and the collections they are in, in order.',
-  themes: 'Slide themes. A screen or a look can also have no slide theme: As designed, slides as they were made.',
-  theme: 'One slide theme (id).',
-  layouts: 'Scripture and AI notes looks with their regions.',
-  layout: 'One look (id).',
+  themes: 'Themes by category, with their text boxes; Scripture and AI notes hold the ones made for verses and AI notes. A screen or a look can also have no theme for its slides: As designed, slides as they were made.',
+  theme: 'One theme (id).',
   stage_layouts: 'Stage layouts with their objects.',
   stage_layout: 'One stage layout (id).',
-  outputs: 'The screens: role, look, slide theme (As designed when it has none), stage layout, colour, layers, monitor.',
-  looks: 'Saved looks: each audience screen’s layers and themes (a slide theme of As designed is none: slides as they were made), and which one is live.',
+  outputs: 'The screens: role, theme (As designed when it has none), the themes verses and AI notes are set in with the boxes that take them, stage layout, colour, layers, monitor.',
+  looks: 'Saved looks: each audience screen’s layers, theme (As designed is none: slides as they were made) and the themes verses and AI notes are set in, and which one is live.',
   displays: 'Monitors connected.',
   program: 'What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message.',
   inputs: 'Video inputs (cameras and capture cards the screens show live) and audio inputs, from Settings → Inputs; read scope "devices" lists what is plugged in.',
@@ -118,6 +119,20 @@ const page = <T>(list: T[], p: ReadParams, fallback = 25): { total: number; offs
 const matches = (name: string, query?: string): boolean => !query || name.toLowerCase().includes(query.trim().toLowerCase())
 
 const words = (text: string, max = 160): string => (text.length > max ? `${text.slice(0, max)}…` : text)
+
+/** The theme a screen (or a look's screen) sets verses in, and the boxes that take the verse and the reference. */
+const versesIn = (themes: readonly Theme[], fallback: string | null, own: string | null, boxes: VerseBoxes | null | undefined): Record<string, unknown> => {
+  const theme = scriptureThemeOf(themes, own, fallback)
+  const { verse, reference } = verseBoxesIn(theme, boxes)
+  return { themeId: theme.id, theme: theme.name, ...(own ? {} : { fromDefault: true }), verseBox: verse.name, referenceBox: reference === null ? null : (reference?.name ?? 'under the verse') }
+}
+
+/** The same for AI notes: the note's box and its label's. */
+const notesIn = (themes: readonly Theme[], fallback: string | null, own: string | null, boxes: NoteBoxes | null | undefined): Record<string, unknown> => {
+  const theme = notesThemeOf(themes, own, fallback)
+  const { note, label } = noteBoxesIn(theme, boxes)
+  return { themeId: theme.id, theme: theme.name, ...(own ? {} : { fromDefault: true }), noteBox: note.name, labelBox: label?.name ?? null }
+}
 
 const slideBrief = (slide: Slide, index: number): Record<string, unknown> => ({
   index,
@@ -270,19 +285,40 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     }
     case 'themes': {
       const def = ctx.settings().ui.defaultThemeId
-      return (await R.themes(env)).map((t) => ({ id: t.id, name: t.name, ...(t.system ? { builtIn: true } : {}), ...(t.active ? {} : { hidden: true }), ...(t.id === def ? { defaultForNewItems: true } : {}), background: t.background.type === 'solid' || t.background.type === 'gradient' ? t.background.value : t.background.type, text: { fontFamily: t.textStyle.fontFamily, color: t.textStyle.color, fontSize: t.textStyle.fontSize, align: t.textStyle.align }, ...(t.textRect ? { textRect: t.textRect } : {}), ...(t.textOpacity !== undefined ? { textOpacity: t.textOpacity } : {}), ...(t.textRotation !== undefined ? { textRotation: t.textRotation } : {}), ...(t.textEntrance ? { textEntrance: t.textEntrance } : {}), ...(t.textMotion ? { textMotion: t.textMotion } : {}), ...(t.textSlots?.length ? { textBoxes: t.textSlots.map((s) => s.name) } : {}), ...(t.next ? { thenThemeId: t.next.themeId, thenAfter: t.next.after } : {}), ...(t.move ? { move: t.move } : {}), layers: t.layers.length }))
+      const display = ctx.settings().display
+      const [all, categories] = await Promise.all([R.themes(env), R.themeCategories(env)])
+      const brief = (t: Theme): Record<string, unknown> => ({
+        id: t.id,
+        name: t.name,
+        ...(t.system ? { builtIn: true } : {}),
+        ...(t.active ? {} : { hidden: true }),
+        ...(t.id === def ? { defaultForNewItems: true } : {}),
+        ...(t.id === display.scriptureLayoutId ? { defaultForVerses: true } : {}),
+        ...(t.id === display.notesLayoutId ? { defaultForNotes: true } : {}),
+        background: t.background.type === 'solid' || t.background.type === 'gradient' ? t.background.value : t.background.type,
+        text: { fontFamily: t.textStyle.fontFamily, color: t.textStyle.color, fontSize: t.textStyle.fontSize, align: t.textStyle.align },
+        ...(t.textRect ? { textRect: t.textRect } : {}),
+        ...(t.textOpacity !== undefined ? { textOpacity: t.textOpacity } : {}),
+        ...(t.textRotation !== undefined ? { textRotation: t.textRotation } : {}),
+        ...(t.textEntrance ? { textEntrance: t.textEntrance } : {}),
+        ...(t.textMotion ? { textMotion: t.textMotion } : {}),
+        ...(t.textSlots?.length ? { textBoxes: t.textSlots.map((s) => s.name) } : {}),
+        ...(t.next ? { thenThemeId: t.next.themeId, thenAfter: t.next.after } : {}),
+        ...(t.move ? { move: t.move } : {}),
+        layers: t.layers.length
+      })
+      // As every theme menu lists them: the categories, then the themes in each.
+      return themesByCategory(all, categories).map(({ category, themes }) => ({
+        categoryId: category.id,
+        category: category.name,
+        ...(category.system ? { deletable: false } : {}),
+        themes: themes.map(brief)
+      }))
     }
     case 'theme': {
       const t = await R.theme(env, p.id)
-      return p.full ? t : { ...t, layers: t.layers.map(layerSummary) }
-    }
-    case 'layouts': {
-      const d = ctx.settings().display
-      return (await R.layouts(env)).map((l) => ({ id: l.id, name: l.name, target: l.target, ...(l.id === d.scriptureLayoutId || l.id === d.notesLayoutId ? { default: true } : {}), regions: l.regions.map((r) => ({ kind: r.kind, rect: r.rect, visible: r.visible, fontSize: r.style.fontSize })) }))
-    }
-    case 'layout': {
-      const l = await R.layout(env, p.id)
-      return p.full ? l : { ...l, regions: l.regions.map((r) => ({ kind: r.kind, rect: r.rect, visible: r.visible, style: { fontFamily: r.style.fontFamily, fontSize: r.style.fontSize, color: r.style.color, align: r.style.align, boxBackground: r.style.boxBackground } })), note: 'rects are in percent of the screen' }
+      if (p.full) return t
+      return { ...t, category: R.categoryName(t, await R.themeCategories(env)), layers: t.layers.map(layerSummary) }
     }
     case 'stage_layouts':
       return (await R.stageLayouts(env)).map((l) => ({ id: l.id, name: l.name, ...(l.system ? { builtIn: true } : {}), background: l.background, objects: l.objects.map((o) => ({ id: o.id, kind: o.kind, rect: o.rect, ...(o.text ? { text: o.text } : {}) })) }))
@@ -366,7 +402,8 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       }
     }
     case 'looks': {
-      const [{ looks, liveLookId }, outputs, themes, layouts] = await Promise.all([env.ctx.invoke('program:looks'), R.outputs(env), R.themes(env), R.layouts(env)])
+      const [{ looks, liveLookId }, outputs, themes] = await Promise.all([env.ctx.invoke('program:looks'), R.outputs(env), R.themes(env)])
+      const display = ctx.settings().display
       const name = (list: Array<{ id: string; name: string }>, id: string | null): string | null => (id ? list.find((x) => x.id === id)?.name ?? null : null)
       return looks.map((l) => ({
         id: l.id,
@@ -376,16 +413,19 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
           outputId,
           screen: outputs.find((o) => o.id === outputId)?.name ?? null,
           layers: s.layers,
-          // No slide theme is the Slide theme menu's "As designed": slides as they were made.
+          // No theme is the Theme menu's "As designed": slides as they were made.
           themeId: s.themeId ?? null,
           theme: s.themeId ? name(themes, s.themeId) : 'As designed',
-          scriptureLayout: name(layouts, s.scriptureLayoutId),
-          notesLayout: name(layouts, s.notesLayoutId)
+          scriptureLayoutId: s.scriptureLayoutId,
+          verses: versesIn(themes, display.scriptureLayoutId, s.scriptureLayoutId, s.scriptureBoxes),
+          notesLayoutId: s.notesLayoutId,
+          notes: notesIn(themes, display.notesLayoutId, s.notesLayoutId, s.notesBoxes)
         }))
       }))
     }
     case 'outputs': {
-      const [outputs, themes, layouts, stage] = await Promise.all([R.outputs(env), R.themes(env), R.layouts(env), R.stageLayouts(env)])
+      const [outputs, themes, stage] = await Promise.all([R.outputs(env), R.themes(env), R.stageLayouts(env)])
+      const display = ctx.settings().display
       const name = (list: Array<{ id: string; name: string }>, id: string | null | undefined): string | null => (id ? list.find((x) => x.id === id)?.name ?? null : null)
       return outputs.map((o) => ({
         id: o.id,
@@ -396,7 +436,14 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         displayId: o.displayId,
         ...((o.role ?? 'audience') === 'stage'
           ? { stageLayoutId: o.stageLayoutId ?? null, stageLayout: name(stage, o.stageLayoutId ?? stage[0]?.id) }
-          : { themeId: o.themeId ?? null, theme: o.themeId ? name(themes, o.themeId) : 'As designed', scriptureLayoutId: o.scriptureLayoutId, scriptureLayout: name(layouts, o.scriptureLayoutId), notesLayoutId: o.notesLayoutId }),
+          : {
+              themeId: o.themeId ?? null,
+              theme: o.themeId ? name(themes, o.themeId) : 'As designed',
+              scriptureLayoutId: o.scriptureLayoutId,
+              verses: versesIn(themes, display.scriptureLayoutId, o.scriptureLayoutId, o.scriptureBoxes),
+              notesLayoutId: o.notesLayoutId,
+              notes: notesIn(themes, display.notesLayoutId, o.notesLayoutId, o.notesBoxes)
+            }),
         background: o.background ?? null,
         showTimer: o.showTimer,
         blackout: o.blackout,

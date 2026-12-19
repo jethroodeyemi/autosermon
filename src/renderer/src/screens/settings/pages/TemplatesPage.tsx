@@ -99,7 +99,7 @@ export const TemplatesPage: React.FC = () => {
       const res = await window.autosermon['doc:import'](picked.paths)
       if (res.ok) {
         // What an import can add, and only the items it made: main's own event brings anything else it touched.
-        await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'templates', 'layouts', 'trash'], res.created.items)
+        await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates', 'trash'], res.created.items)
         push('success', `Imported ${res.created.templates.length} template${res.created.templates.length === 1 ? '' : 's'}.`)
       } else if (res.error && res.error !== 'Cancelled') {
         push('error', res.error)

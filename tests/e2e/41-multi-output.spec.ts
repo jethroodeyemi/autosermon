@@ -17,11 +17,11 @@
  *   - an output's theme has to reach its own window and no other.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, menuEntry, pickTheme, storeState, type Harness } from './helpers'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { defaultTextStyle } from '../../src/shared/defaults'
-import type { DisplayLayout, Output, ProgramState, Settings, Theme } from '../../src/shared/types'
+import { CANVAS, defaultTextStyle } from '../../src/shared/defaults'
+import type { Output, ProgramState, Settings, Theme } from '../../src/shared/types'
 
 let h: Harness
 
@@ -560,12 +560,13 @@ test('the settings card adds, renames, configures and removes a placeholder', as
   }
 })
 
-test('the live look chooses a monitor’s slide theme, and right-clicking its settings edits its own theme', async () => {
+test('the live look chooses a monitor’s theme, and right-clicking its settings edits its own scripture theme', async () => {
   /*
    * The slide theme could only be set by "Set up four screens", though every
-   * output has one; it is the look's now (Settings › Looks). Right-clicking a
-   * screen's settings opened the theme editor without saying which screen,
-   * and offered a Remove that a monitor always refuses.
+   * output has one; it is the look's now (Settings › Looks), chosen from the
+   * theme categories. Right-clicking a screen's settings opened the theme
+   * editor without saying which screen, and offered a Remove that a monitor
+   * always refuses.
    */
   await h.page.evaluate(() => {
     const S = (window as unknown as {
@@ -578,17 +579,19 @@ test('the live look chooses a monitor’s slide theme, and right-clicking its se
   await expect(block).toBeVisible()
 
   const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
-  const theme = snap.themes.find((t) => t.active)!
-  const slideTheme = h.page.locator(`[data-layers-matrix] select[data-look-theme="themeId"][data-screen="${monitor.id}"]`)
-  await expect(slideTheme).toHaveAttribute('title', `Slide theme on ${monitor.name}`)
-  await slideTheme.selectOption(theme.id)
+  // One of the slide themes that ship, filed in System.
+  const theme = snap.themes.find((t) => t.active && t.system && !t.categoryId)!
+  const slideTheme = h.page.locator(`[data-layers-matrix] [data-look-theme="themeId"][data-screen="${monitor.id}"]`)
+  await expect(slideTheme).toHaveAttribute('title', `Theme on ${monitor.name}`)
+  await pickTheme(h.page, slideTheme, 'System', theme.name)
   await until(
     h.page,
     () => program().then((p) => p.outputs.find((o) => o.id === monitor.id)?.themeId ?? null),
     (id) => id === theme.id,
     'the Slide theme choice never reached the output'
   )
-  await slideTheme.selectOption('')
+  await slideTheme.click()
+  await menuEntry(h.page, 'As designed').click()
   await until(
     h.page,
     () => program().then((p) => p.outputs.find((o) => o.id === monitor.id)?.themeId ?? null),
@@ -596,18 +599,26 @@ test('the live look chooses a monitor’s slide theme, and right-clicking its se
     'As designed never cleared the slide theme'
   )
 
+  // A screen's verses are set in a theme like any other, so its entry opens the theme editor, on that screen's.
+  const own = snap.themes.find((t) => t.categoryId === 'category-scripture' && t.id !== 'layout-scripture')!
+  await invoke(h.page, 'program:updateOutput', monitor.id, { scriptureLayoutId: own.id })
+  await expect
+    .poll(() => storeState<Output[]>(h.page, 'program.outputs').then((all) => all?.find((o) => o.id === monitor.id)?.scriptureLayoutId ?? null))
+    .toBe(own.id)
+
   await block.click({ button: 'right', position: { x: 8, y: 8 } })
   const menu = h.page.locator('[role="menu"]').last()
   await expect(menu).toBeVisible()
   await expect(menu, 'a monitor cannot be removed, so it must not be offered').not.toContainText('Remove')
   await menu.getByText(`Edit “${monitor.name}” scripture theme…`).click()
-  await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
-  expect(await storeState<string | null>(h.page, 'layoutOutputId'), 'the editor must know which screen').toBe(monitor.id)
+  await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
+  expect(await storeState<string | null>(h.page, 'editorThemeId'), 'the editor must open on that screen’s scripture theme').toBe(own.id)
   await h.page.evaluate(() =>
     (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__
       .getState()
       .closeOverlays()
   )
+  await invoke(h.page, 'program:updateOutput', monitor.id, { scriptureLayoutId: null })
 })
 
 test('the output menu lists every screen by its name, monitors and placeholders alike', async () => {
@@ -644,27 +655,24 @@ test('the output menu lists every screen by its name, monitors and placeholders 
   await invoke(h.page, 'program:updateOutput', main.id, { name: 'Main screen' })
 })
 
-test('each output paints the scripture layout it was given', async () => {
+test('each output paints the scripture theme it was given', async () => {
   const first = await mainOutput()
-  const second = await placeholder(`${P} Alt layout`)
+  const second = await placeholder(`${P} Alt theme`)
   await invoke(h.page, 'program:setLive', true)
   const winA = await awaitWindow(first!.id, 'output one')
-  const winB = await awaitWindow(second.id, 'the alt-layout output')
+  const winB = await awaitWindow(second.id, 'the alt-theme output')
 
-  // A layout that names its translation, against one that does not.
-  const snap = await invoke<{ layouts: Array<{ id: string; target: string; showTranslationName: boolean }> }>(
-    h.page,
-    'library:snapshot'
-  )
-  const scripture = snap.layouts.filter((l) => l.target === 'scripture')
-  const base = scripture[0]!
-  const named = { ...base, id: `${P}-layout-named`, name: `${P} With translation`, showTranslationName: true }
-  const plain = { ...base, id: `${P}-layout-plain`, name: `${P} Without`, showTranslationName: false }
-  await invoke(h.page, 'library:saveLayout', named)
-  await invoke(h.page, 'library:saveLayout', plain)
+  // A theme with a box for the reference, against one with none, which puts it under the verse.
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === 'layout-scripture')!
+  expect(base.textSlots?.some((slot) => slot.name === 'Reference'), 'the theme that ships has a Reference box').toBe(true)
+  const boxed: Theme = { ...base, id: `${P}-theme-boxed`, name: `${P} Reference boxed`, system: false }
+  const under: Theme = { ...base, id: `${P}-theme-under`, name: `${P} Reference under`, system: false, textSlots: [] }
+  await invoke(h.page, 'library:saveTheme', boxed)
+  await invoke(h.page, 'library:saveTheme', under)
 
-  await invoke(h.page, 'program:updateOutput', first!.id, { scriptureLayoutId: plain.id })
-  await invoke(h.page, 'program:updateOutput', second.id, { scriptureLayoutId: named.id })
+  await invoke(h.page, 'program:updateOutput', first!.id, { scriptureLayoutId: under.id })
+  await invoke(h.page, 'program:updateOutput', second.id, { scriptureLayoutId: boxed.id })
 
   await invoke(h.page, 'program:show', {
     type: 'scripture',
@@ -673,29 +681,42 @@ test('each output paints the scripture layout it was given', async () => {
     translation: 'KJV'
   })
 
+  /** The words in each of a window's verse boxes: the verse's, and the reference's when it has one of its own. */
+  const boxes = (win: Page): Promise<{ verse: string; reference: string | null }> =>
+    win.evaluate(() => {
+      const text = (sel: string): string | null => {
+        const el = document.querySelector<HTMLElement>(`[data-program-content] ${sel}`)
+        return el ? el.innerText.replace(/\s+/g, ' ').trim() : null
+      }
+      return { verse: text('[data-slide-layer^="scripture:text:"]') ?? '', reference: text('[data-slide-layer^="scripture:reference:"]') }
+    })
+
   /*
-   * Poll the screen whose layout REMOVES something, not the one that adds it.
+   * Poll the screen whose theme TAKES AWAY the reference's box, not the one
+   * that has it.
    *
-   * A new layout only reaches the projection windows on `library:changed`,
+   * A new theme only reaches the projection windows on `library:changed`,
    * which the library emits after its debounced write. Until then both windows
-   * fall back to the one default scripture layout — which happens to name the
-   * translation, so "winB shows (KJV)" would pass on the fallback alone and
-   * prove nothing. winB losing it cannot happen by fallback.
+   * fall back to the default scripture theme — which has a Reference box, so
+   * "winB has a reference box" would pass on the fallback alone and prove
+   * nothing. winA losing it cannot happen by fallback.
    */
-  await until(
+  const a = await until(
     winA,
-    () => paintedText(winA),
-    (t) => t.includes('John 3:16') && !t.includes('(KJV)'),
-    'the plain layout never reached output one'
+    () => boxes(winA),
+    (b) => b.reference === null && b.verse.includes('— John 3:16 (KJV)'),
+    'the theme with no Reference box never reached output one'
   )
-  // The same verse, framed by two different layouts, on two screens at once.
-  await until(winB, () => paintedText(winB), (t) => t.includes('(KJV)'), 'the named layout never showed KJV')
-  expect(await paintedText(winB)).toContain(`${P} For God so loved the world`)
+  expect(a.verse, 'the reference under the verse').toContain(`${P} For God so loved the world`)
+  // The same verse, set in two different themes, on two screens at once.
+  const b = await until(winB, () => boxes(winB), (v) => v.reference === 'John 3:16 (KJV)', 'the boxed theme never showed the reference in its box')
+  expect(b.verse).toContain(`${P} For God so loved the world`)
+  expect(b.verse, 'the reference has a box of its own').not.toContain('John 3:16')
 
   await invoke(h.page, 'program:removeOutput', second.id)
   await invoke(h.page, 'program:updateOutput', first!.id, { scriptureLayoutId: null })
-  await invoke(h.page, 'library:deleteLayout', named.id).catch(() => undefined)
-  await invoke(h.page, 'library:deleteLayout', plain.id).catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', boxed.id).catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', under.id).catch(() => undefined)
 })
 
 test('a monitor whose id changed comes back as one screen, not two; an unplugged screen waits, disconnected', async () => {
@@ -1024,23 +1045,23 @@ test('a theme decides where content lands, and each output can have a different 
   const projector = await mainOutput()
   const foyer = await placeholder(`${P} Foyer`)
 
-  const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
-  const base = snap.layouts.find((l) => l.target === 'scripture')!
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const base = snap.themes.find((t) => t.id === 'layout-scripture')!
 
-  /** The same layout with its scripture region moved to a third of the frame. */
-  const band = (id: string, name: string, y: number, h: number): DisplayLayout => ({
+  /** The same theme with its Text box moved to a third of the frame, and its reference not seen. */
+  const band = (id: string, name: string, y: number, h: number): Theme => ({
     ...base,
     id,
     name,
-    regions: base.regions.map((r) =>
-      r.kind === 'scripture' ? { ...r, rect: { x: 6, y, w: 88, h }, visible: true } : { ...r, visible: false }
-    )
+    system: false,
+    textRect: { x: 0.06 * CANVAS.width, y: (y / 100) * CANVAS.height, w: 0.88 * CANVAS.width, h: (h / 100) * CANVAS.height },
+    textSlots: (base.textSlots ?? []).map((slot) => ({ ...slot, opacity: 0 }))
   })
 
   const lower = band(`${P}-lower`, `${P} Lower third`, 66, 30)
   const upper = band(`${P}-upper`, `${P} Upper third`, 4, 30)
-  await invoke(h.page, 'library:saveLayout', lower)
-  await invoke(h.page, 'library:saveLayout', upper)
+  await invoke(h.page, 'library:saveTheme', lower)
+  await invoke(h.page, 'library:saveTheme', upper)
 
   await invoke(h.page, 'program:updateOutput', projector.id, { scriptureLayoutId: lower.id })
   await invoke(h.page, 'program:updateOutput', foyer.id, { scriptureLayoutId: upper.id })
@@ -1061,8 +1082,7 @@ test('a theme decides where content lands, and each output can have a different 
   /** Where the painted verse sits, as a fraction of the window's height. */
   const verseAt = async (win: Page): Promise<number> =>
     win.evaluate(() => {
-      // The verse is split across nodes — a superscript number beside the
-      // text — so the text node itself is what gets measured.
+      // The verse's words themselves are measured, not the boxes around them.
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
       let node: Node | null
       while ((node = walker.nextNode())) {
@@ -1077,9 +1097,9 @@ test('a theme decides where content lands, and each output can have a different 
     })
 
   /*
-   * Wait for each band, not the first paint. A new layout reaches the screens
+   * Wait for each band, not the first paint. A new theme reaches the screens
    * on `library:changed`, after the library's debounced write; until then a
-   * screen draws the verse with the default layout, in the middle.
+   * screen draws the verse with the default theme, in the middle.
    */
   const low = await until(winA, () => verseAt(winA), (v) => v > 0.55, 'the projector never put the verse in its lower third')
   const high = await until(winB, () => verseAt(winB), (v) => v > 0 && v < 0.45, 'the foyer never put the verse in its upper third')
@@ -1094,8 +1114,8 @@ test('a theme decides where content lands, and each output can have a different 
 
   await invoke(h.page, 'program:updateOutput', projector.id, { scriptureLayoutId: null })
   await invoke(h.page, 'program:removeOutput', foyer.id)
-  await invoke(h.page, 'library:deleteLayout', lower.id).catch(() => undefined)
-  await invoke(h.page, 'library:deleteLayout', upper.id).catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', lower.id).catch(() => undefined)
+  await invoke(h.page, 'library:deleteTheme', upper.id).catch(() => undefined)
 })
 
 test('an output window carries a Content-Security-Policy, the same one the operator window has', async () => {

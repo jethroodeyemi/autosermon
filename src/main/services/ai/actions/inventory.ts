@@ -11,7 +11,7 @@ import type { ApiKey } from '@shared/ipc'
 
 /** Keys the read scopes go through. */
 export const READ_IPC: Partial<Record<ApiKey, string[]>> = {
-  'library:parts': ['library', 'items', 'item', 'playlists', 'playlist', 'folders', 'recovery', 'templates', 'props', 'messages', 'message_themes', 'themes', 'layouts', 'stage_layouts', 'schedules', 'media_shelves', 'macros'],
+  'library:parts': ['library', 'items', 'item', 'playlists', 'playlist', 'folders', 'recovery', 'templates', 'props', 'messages', 'message_themes', 'themes', 'stage_layouts', 'schedules', 'media_shelves', 'macros'],
   'library:search': ['search'],
   'program:outputs': ['outputs'],
   'program:looks': ['looks'],
@@ -83,7 +83,7 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'stream:graphicsCover': 'The graphics screen telling the stream whether a look fills it, for the cut to the ATEM’s graphics input; plumbing between windows (the settings are stream.atem.graphics*).',
   'settings:setSecret': 'Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant.',
   'library:snapshot': 'The whole library in one answer (tens of megabytes for a large church); the read scopes page it instead.',
-  'library:looks': 'What an output window paints with; read scopes themes, layouts and stage_layouts cover it.',
+  'library:looks': 'What an output window paints with; read scopes themes and stage_layouts cover it.',
   'library:saveItems': 'One change to a selection of items saved in one call; update_item and apply_theme make the same change to each.',
   'props:list': 'The props list; read scope props reads the same records with the rest of the library.',
   'doc:openDialog': 'A file picker for another screen’s flow. The assistant takes files as attachments, and the import actions open their own pickers.',
@@ -188,7 +188,8 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   applyTheme: by('apply_theme'),
   saveTemplate: by('create_template', 'update_template'),
   deleteTemplate: by('delete_template'),
-  saveLayout: by('create_layout', 'update_layout', 'update_layout_region', 'duplicate_layout'),
+  saveThemeCategory: by('create_theme_category', 'rename_theme_category'),
+  deleteThemeCategory: by('delete_theme_category'),
   saveSchedule: by('create_schedule', 'update_schedule', 'load_schedule'),
   goLive: by('show_scripture', 'show_detection', 'show_ai_note'),
   goLiveSlide: by('show_slide'),
@@ -227,7 +228,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   refreshTimer: no('The window following the Timer; it does so on every change.'),
   editTimer: by('set_timer'),
   resetTimer: by('reset_timer', 'set_timer'),
-  setOverlay: by('open_window', 'open_layout_editor'),
+  setOverlay: by('open_window'),
   closeOverlays: by('close_windows'),
   openEditor: by('open_editor'),
   openThemeEditor: by('open_theme_editor'),

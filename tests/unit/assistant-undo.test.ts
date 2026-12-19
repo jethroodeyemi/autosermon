@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ActionEnv, ActionOutcome, ConversationScope } from '../../src/main/services/ai/actions/types'
-import type { Folder, MediaAsset, Output, Playlist, ServiceItem, Look } from '../../src/shared/types'
+import type { Folder, MediaAsset, Output, Playlist, ServiceItem, Look, Theme, ThemeCategory } from '../../src/shared/types'
 
 const pick = vi.hoisted(() => ({ paths: [] as string[] }))
 
@@ -334,6 +334,34 @@ describe('a folder the assistant made', () => {
     const id = made.data?.playlistFolderId as string
     await act('undo_last')
     expect(((await parts('playlistFolders')) as Array<{ id: string }>).some((f) => f.id === id)).toBe(false)
+  })
+})
+
+describe('theme categories, and the boxes a screen’s verses go in', () => {
+  it('a deleted category comes back with its themes filed in it again', async () => {
+    const made = await act('create_theme_category', { name: 'Undo Easter' })
+    const categoryId = made.data?.categoryId as string
+    const theme = await act('create_theme', { name: 'Undo Easter morning', categoryId })
+    const themeId = theme.data?.themeId as string
+    await act('delete_theme_category', { categoryId })
+    expect(((await parts('themes')) as Theme[]).find((t) => t.id === themeId)?.categoryId).toBeUndefined()
+
+    const out = await act('undo_last')
+    expect(out.summary).toMatch(/^Undid: /)
+    expect(((await parts('themeCategories')) as ThemeCategory[]).find((c) => c.id === categoryId)).toMatchObject({ name: 'Undo Easter' })
+    expect(((await parts('themes')) as Theme[]).find((t) => t.id === themeId)?.categoryId).toBe(categoryId)
+  })
+
+  it('a screen’s verse theme and the boxes chosen with it go back, the boxes to none', async () => {
+    if (!(await outputs()).some((o) => o.name === 'Livestream')) await app.call('program:setupScreens')
+    const before = (await outputs()).find((o) => o.name === 'Livestream') as Output
+    await act('set_scripture_theme', { outputId: before.id, themeId: 'layout-scripture-upper-half', referenceBox: null })
+    expect((await outputs()).find((o) => o.id === before.id)).toMatchObject({ scriptureLayoutId: 'layout-scripture-upper-half', scriptureBoxes: { reference: null } })
+
+    await act('undo_last')
+    const after = (await outputs()).find((o) => o.id === before.id)
+    expect(after?.scriptureLayoutId).toBe(before.scriptureLayoutId)
+    expect(after?.scriptureBoxes ?? null).toEqual(before.scriptureBoxes ?? null)
   })
 })
 

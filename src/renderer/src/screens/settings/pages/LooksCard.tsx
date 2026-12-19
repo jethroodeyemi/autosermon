@@ -4,8 +4,11 @@
  *
  * Screens across the top; the program's layers down the side, top of the
  * stack first as they are drawn, then the themes each screen sets slides,
- * scripture and AI notes in. A church keeps a look for the sermon, one for
- * worship with the livestream's lyrics as a lower third, one for the
+ * scripture and AI notes in, each chosen from its category. Under the
+ * scripture theme, which of its text boxes take the verse and the reference,
+ * and under the AI notes theme the note and its label, as ProPresenter's
+ * Bible panel maps a theme's boxes. A church keeps a look for the sermon, one
+ * for worship with the livestream's lyrics as a lower third, one for the
  * announcements; switching is one click here, in the program panel, the
  * Output menu, or a slide's Look action.
  *
@@ -13,13 +16,16 @@
  * only that look until it is used.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { Look, LookScreen, Output, OutputLayers } from '@shared/types'
+import type { Look, LookScreen, Output, OutputLayers, Theme } from '@shared/types'
 import { lookScreenOf } from '@shared/looks'
 import { coerceOutputLayers } from '@shared/props'
 import { makeId } from '@shared/defaults'
 import { isStageOutput } from '@shared/stage'
+import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
+import { noteBoxesIn, verseBoxesIn } from '@shared/verse-slide'
 import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, PromptDialog, Select, useToast } from '@/components/ui'
+import { BoxSelect, ThemeSelect } from '@/components/ThemePicker'
 import { NoteRow, useSettings } from '../SettingsScreen'
 
 const ROWS: Array<[keyof OutputLayers, string]> = [
@@ -32,6 +38,10 @@ const ROWS: Array<[keyof OutputLayers, string]> = [
 
 const cell: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', borderTop: '1px solid var(--border)' }
 const rowHead: React.CSSProperties = { ...cell, textAlign: 'left', fontWeight: 500, whiteSpace: 'nowrap' }
+// A theme's boxes sit under it, without a rule between: they belong to the row above.
+const subCell: React.CSSProperties = { ...cell, borderTop: 0, paddingTop: 0 }
+const subHead: React.CSSProperties = { ...subCell, textAlign: 'left', fontWeight: 400, whiteSpace: 'nowrap', paddingLeft: 22, color: 'var(--fg-muted)' }
+const PICKER: React.CSSProperties = { width: 160 }
 
 type Naming = { mode: 'new' | 'duplicate' | 'rename'; look: Look | null } | null
 
@@ -50,7 +60,6 @@ export const LooksCard: React.FC = () => {
   const settings = useSettings()
   const outputs = useStore((st) => st.program.outputs)
   const themes = useStore((st) => st.themes)
-  const layouts = useStore((st) => st.layouts)
   const { push } = useToast()
   const looks = settings?.display.looks ?? []
   const liveLookId = settings?.display.liveLookId ?? null
@@ -110,44 +119,112 @@ export const LooksCard: React.FC = () => {
   }
 
   /*
-   * Verses and AI notes can also be set in a slide theme
-   * (shared/verse-slide.ts): a camera beside the words, a panel behind them.
-   * The slide themes follow the layouts under a heading of their own.
+   * Each theme chosen from its category (ThemePicker.tsx). Choosing another
+   * scripture or AI notes theme maps its boxes afresh: the boxes chosen were
+   * the last theme's.
    */
-  type Choice = { id: string; name: string; active?: boolean; disabled?: boolean }
-  const withSlideThemes = (list: Choice[]): Choice[] => [
-    ...list,
-    ...(themes.length > 0 ? [{ id: '__slide-themes__', name: 'Slide themes', disabled: true }, ...themes] : [])
-  ]
-  const scripture = withSlideThemes(layouts.filter((l) => l.target === 'scripture'))
-  const notes = withSlideThemes(layouts.filter((l) => l.target === 'notes'))
-  const themeSelect = (
-    o: Output,
-    key: 'themeId' | 'scriptureLayoutId' | 'notesLayoutId',
-    label: string,
-    none: string,
-    choices: Array<{ id: string; name: string; active?: boolean; disabled?: boolean }>
-  ): React.ReactNode => {
-    const value = screenOf(o)[key]
-    const known = value !== null && choices.some((c) => c.id === value && !c.disabled)
-    return (
-      <Select
-        value={known ? (value as string) : ''}
-        title={`${label} on ${o.name}`}
-        aria-label={`${label} on ${o.name}`}
-        data-look-theme={key}
-        data-screen={o.id}
-        onChange={(e) => setScreen(o, { [key]: e.target.value || null })}
-        options={[
-          { value: '', label: none },
-          ...choices
-            .filter((c) => c.active !== false || c.id === value)
-            .map((c) => ({ value: c.id, label: c.name, disabled: c.disabled }))
-        ]}
-        style={{ maxWidth: 160 }}
+  const themeSelect = (o: Output, key: 'themeId' | 'scriptureLayoutId' | 'notesLayoutId', label: string, none: string): React.ReactNode => (
+    <ThemeSelect
+      value={screenOf(o)[key]}
+      none={none}
+      title={`${label} on ${o.name}`}
+      aria-label={`${label} on ${o.name}`}
+      data-look-theme={key}
+      data-screen={o.id}
+      style={PICKER}
+      onChange={(id) =>
+        setScreen(
+          o,
+          key === 'scriptureLayoutId'
+            ? { scriptureLayoutId: id, scriptureBoxes: null }
+            : key === 'notesLayoutId'
+              ? { notesLayoutId: id, notesBoxes: null }
+              : { themeId: id }
+        )
+      }
+    />
+  )
+
+  /** The themes a screen sets verses and notes in: its own in this look, else the defaults above. */
+  const verseThemeOf = (o: Output): Theme => scriptureThemeOf(themes, screenOf(o).scriptureLayoutId, settings?.display.scriptureLayoutId)
+  const noteThemeOf = (o: Output): Theme => notesThemeOf(themes, screenOf(o).notesLayoutId, settings?.display.notesLayoutId)
+
+  type BoxKey = 'verse' | 'reference' | 'note' | 'label'
+  const BOX_LABEL: Record<BoxKey, string> = { verse: 'Verse', reference: 'Reference', note: 'Note', label: 'Label' }
+  /*
+   * One of the theme's text boxes, shown on a picture of it. A reference
+   * with no box of its own goes under the verse, in the verse's box, so
+   * that is what its menu shows; choosing the verse's box puts it there.
+   */
+  const boxSelect = (o: Output, key: BoxKey): React.ReactNode => {
+    const screen = screenOf(o)
+    const common = {
+      title: `${BOX_LABEL[key]} on ${o.name}`,
+      'aria-label': `${BOX_LABEL[key]} on ${o.name}`,
+      'data-look-box': key,
+      'data-screen': o.id,
+      style: PICKER
+    }
+    if (key === 'verse' || key === 'reference') {
+      const theme = verseThemeOf(o)
+      const into = verseBoxesIn(theme, screen.scriptureBoxes)
+      return key === 'verse' ? (
+        <BoxSelect
+          {...common}
+          theme={theme}
+          shown={into.verse}
+          onChange={(verse) => setScreen(o, (s) => ({ scriptureBoxes: { ...s.scriptureBoxes, verse: verse ?? undefined } }))}
+        />
+      ) : (
+        <BoxSelect
+          {...common}
+          theme={theme}
+          shown={into.reference === null ? null : (into.reference ?? into.verse)}
+          allowNone
+          onChange={(reference) => setScreen(o, (s) => ({ scriptureBoxes: { ...s.scriptureBoxes, reference } }))}
+        />
+      )
+    }
+    const theme = noteThemeOf(o)
+    const into = noteBoxesIn(theme, screen.notesBoxes)
+    return key === 'note' ? (
+      <BoxSelect
+        {...common}
+        theme={theme}
+        shown={into.note}
+        onChange={(note) => setScreen(o, (s) => ({ notesBoxes: { ...s.notesBoxes, note: note ?? undefined } }))}
+      />
+    ) : (
+      <BoxSelect
+        {...common}
+        theme={theme}
+        shown={into.label}
+        allowNone
+        omit={into.note.id}
+        onChange={(label) => setScreen(o, (s) => ({ notesBoxes: { ...s.notesBoxes, label } }))}
       />
     )
   }
+
+  /** A row of the matrix: a cell per screen, a dash on a stage screen, which paints its stage layout. */
+  const matrixRow = (key: string, label: string, sub: boolean, body: (o: Output) => React.ReactNode): React.ReactNode => (
+    <tr key={key}>
+      <th scope="row" style={sub ? subHead : rowHead}>
+        {label}
+      </th>
+      {outputs.map((o) =>
+        isStageOutput(o) ? (
+          <td key={o.id} style={{ ...(sub ? subCell : cell), color: 'var(--fg-faint)' }} title="Stage screen">
+            {sub ? '' : '–'}
+          </td>
+        ) : (
+          <td key={o.id} style={sub ? subCell : cell}>
+            {body(o)}
+          </td>
+        )
+      )}
+    </tr>
+  )
 
   return (
     <Card
@@ -234,30 +311,13 @@ export const LooksCard: React.FC = () => {
                     )}
                   </tr>
                 ))}
-                {(
-                  [
-                    ['themeId', 'Slide theme', 'As designed', themes],
-                    ['scriptureLayoutId', 'Scripture theme', 'Default', scripture],
-                    ['notesLayoutId', 'AI notes theme', 'Default', notes]
-                  ] as const
-                ).map(([key, label, none, choices]) => (
-                  <tr key={key}>
-                    <th scope="row" style={rowHead}>
-                      {label}
-                    </th>
-                    {outputs.map((o) =>
-                      isStageOutput(o) ? (
-                        <td key={o.id} style={{ ...cell, color: 'var(--fg-faint)' }} title="Stage screen">
-                          –
-                        </td>
-                      ) : (
-                        <td key={o.id} style={cell}>
-                          {themeSelect(o, key, label, none, choices as Array<{ id: string; name: string; active?: boolean; disabled?: boolean }>)}
-                        </td>
-                      )
-                    )}
-                  </tr>
-                ))}
+                {matrixRow('themeId', 'Theme', false, (o) => themeSelect(o, 'themeId', 'Theme', 'As designed'))}
+                {matrixRow('scriptureLayoutId', 'Scripture theme', false, (o) => themeSelect(o, 'scriptureLayoutId', 'Scripture theme', 'Default'))}
+                {matrixRow('verse', 'Verse', true, (o) => boxSelect(o, 'verse'))}
+                {matrixRow('reference', 'Reference', true, (o) => boxSelect(o, 'reference'))}
+                {matrixRow('notesLayoutId', 'AI notes theme', false, (o) => themeSelect(o, 'notesLayoutId', 'AI notes theme', 'Default'))}
+                {matrixRow('note', 'Note', true, (o) => boxSelect(o, 'note'))}
+                {matrixRow('label', 'Label', true, (o) => boxSelect(o, 'label'))}
               </tbody>
             </table>
           </div>
