@@ -12,7 +12,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open item’s slides (or, with a playlist open, all its items one after another) with the media dock under them in the middle, and the Program preview with the Props, Messages, Stage, Timer and Audio tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open item’s slides (or, with a playlist open, all its items one after another) with the media dock under them in the middle, and the Program preview with the Audio, Messages, Props, Stage, Timer and Macros tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Items and folders',
@@ -445,7 +445,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Media controls',
-          p: 'Above the Props, Messages, Stage, Timer and Audio tabs, the media controls show the video on the media layer, how far it has played and how long it is. Every audience screen and the browser display follow them. Drag the line above the tabs to make them taller or shorter.',
+          p: 'Above the Audio, Messages, Props, Stage, Timer and Macros tabs, the media controls show the video on the media layer, how far it has played and how long it is. Every audience screen and the browser display follow them. Drag the line above the tabs to make them taller or shorter.',
           list: [
             'Play and pause, Restart, and back or forward 10 seconds.',
             'Drag the position bar to go to any point in the video.',
