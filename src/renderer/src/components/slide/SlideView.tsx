@@ -1355,6 +1355,20 @@ export const SlideView: React.FC<SlideViewProps> = ({
   const live = handover?.state
   const boxed = handover !== undefined
   const root = useRef<HTMLDivElement>(null)
+  /*
+   * A prop or message that comes down is this same slide drawn again as it
+   * goes (OverlayStack), each layer the same element. A layer whose exit is
+   * its entrance played back — a wipe in, a wipe out — then keeps the
+   * browser's finished animation of that name, which only takes the new
+   * timing and cuts to its end. Each such one plays again from its start.
+   */
+  const going = Boolean(leaving)
+  useLayoutEffect(() => {
+    if (!going || !root.current) return
+    for (const a of root.current.getAnimations({ subtree: true })) {
+      if (a.playState === 'finished' && (a.effect as KeyframeEffect | null)?.getTiming().direction === 'reverse') a.currentTime = 0
+    }
+  }, [going])
   // A thumbnail far down a long list draws its pictures and videos once it comes near the view, as its words are fitted.
   const near = useNearView(root, Boolean(still && deferFit))
   const stills = useStills(Boolean(still), near)

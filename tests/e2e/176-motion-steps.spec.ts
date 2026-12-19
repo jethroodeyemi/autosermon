@@ -566,3 +566,36 @@ test('the theme editor’s Animations panel builds it: effects added together, a
   expect((await saved()).move).toEqual({ duration: 400, ease: 'linear' })
   await store('setOverlay', { editorOpen: false, mediaModal: null })
 })
+
+/* ------------------------------------------------------------ a prop goes */
+
+test('a prop that comes down plays an exit that is its entrance played back, rather than cutting', async () => {
+  await invoke(h.page, 'program:clear')
+  const id = `${P}-prop`
+  const layer = `${id}-bar`
+  const now = Date.now()
+  // A wipe in and the same wipe out: the one browser animation, finished as it went up, has to play again backwards.
+  const same: LayerMotion = {
+    in: [{ effect: 'wipe', side: 'left', delay: 0, duration: 300, ease: 'smooth' }],
+    out: [{ effect: 'wipe', side: 'left', delay: 0, duration: 600, ease: 'linear' }]
+  }
+  await invoke(h.page, 'props:save', { id, name: 'E2E 176 prop', createdAt: now, updatedAt: now, slide: slideOf(`${id}-slide`, [bar(layer, 'Bar', { x: 100, y: 800, w: 800, h: 200 }, same)]) })
+  await invoke(h.page, 'program:showProp', id)
+  await expect.poll(() => present(layer), { timeout: 5000 }).toBe(true)
+  await screen.waitForTimeout(700)
+
+  await invoke(h.page, 'program:hideProp', id)
+  await expect.poll(() => screen.evaluate((pid) => document.querySelector(`[data-program-prop="${pid}"][data-leaving]`) !== null, id), { timeout: 3000, intervals: [20] }).toBe(true)
+  await screen.waitForTimeout(150)
+  const going = await screen.evaluate((l) => {
+    const box = document.querySelector<HTMLElement>(`[data-slide-layer="${l}"] [data-motion-box="0"]`)
+    if (!box) return null
+    const a = box.getAnimations()[0]
+    return { state: a?.playState, direction: (a?.effect as KeyframeEffect | undefined)?.getTiming().direction, clip: getComputedStyle(box).clipPath }
+  }, layer)
+  expect(going, 'the prop was gone at once').not.toBeNull()
+  expect(going!.state, 'the exit did not play').toBe('running')
+  expect(going!.direction).toBe('reverse')
+  expect(going!.clip, 'the bar was cut rather than wiped away').not.toMatch(/100%/)
+  await expect.poll(() => present(layer), { timeout: 3000 }).toBe(false)
+})
