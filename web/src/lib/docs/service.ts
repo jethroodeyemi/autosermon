@@ -84,7 +84,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Slides and going live',
-          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide also has Go live and Edit buttons, and ▶ Present sends the first slide and turns Audience on. If the audience screens are off or blacked out, the slide is marked as held; hover it to see why.',
+          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide’s name, or its group, is under its thumbnail. Right-click a slide for Edit slide, or press E. ▶ Present sends the first slide and turns Audience on. If the audience screens are off or blacked out, the slide is marked as held; hover it to see why.',
           list: [
             'Space, → or Page Down: next slide, continuing into the next item in the playlist at the end.',
             'Backspace (⌫ on Mac), ← or Page Up: previous slide.',

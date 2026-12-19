@@ -381,7 +381,8 @@ test('a slide with no fill shows as see-through in the grid, and stays see-throu
   expect((await itemById(clear.id)).slides[0]!.background.type).toBe('none')
   await expect.poll(() => checkered(firstCard), { message: 'a slide with no fill looked black in the grid' }).toBe(true)
 
-  await h.page.locator(firstCard).getByRole('button', { name: 'Go live' }).click()
+  // A click on the card sends it live.
+  await h.page.locator(firstCard).click()
   await expect.poll(async () => (await invoke<{ content: unknown }>(h.page, 'program:state')).content).not.toBeNull()
   await expect
     .poll(() => checkered('[data-program-content]'), { message: 'the program drew the checkerboard over the media layer' })

@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.13'
+export const APP_VERSION = '1.0.14'
 
 export interface Download {
   os: string
@@ -363,6 +363,30 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.14',
+    date: 'December 19, 2026',
+    title: 'Macros, theme categories, and verses set in any theme',
+    items: [
+      { kind: 'NEW', text: 'Macros, a new tab on the right of the Presentation and Bible screens, runs a set of actions with one click, such as Clear all, a look and a walk-in track. Sort macros into collections, give each a color and an icon, and set Trigger on startup to run one each time AutoSermon opens. Right-click a macro to add an action, rename, duplicate or delete it.' },
+      { kind: 'NEW', text: 'Add action, on a slide’s menu, has Macro, so a slide can run one as it goes live, and Audio, Switcher (cut to a source, run an ATEM macro, fade to black), Video input and Capture (start or end the stream, start or stop recording).' },
+      { kind: 'NEW', text: 'Themes are filed in categories: System, My themes, Scripture, AI notes and any you make. Settings → Themes has a chip for each, + New category to make one, and Rename… and Delete on a chip’s right-click menu. Move to, on a theme’s menu, files it in another category, and deleting a category keeps its themes. Every theme menu lists the categories first.' },
+      { kind: 'NEW', text: 'Scripture and AI notes themes are made in the theme editor, like any theme: a panel behind the verse, a logo, a camera beside it. In Settings → Outputs → Looks, each screen’s Scripture theme has Verse and Reference, to choose the boxes they go in, and its AI notes theme has Note and Label.' },
+      { kind: 'NEW', text: 'Animations has a preview at the top that plays each change as you make it. Play entrance and Play exit play it there and on the canvas.' },
+      { kind: 'NEW', text: 'The local API lists macros at GET /macros and runs one with POST /macros/trigger. The assistant can make, change and run macros, and file themes in categories.' },
+      { kind: 'CHANGE', text: 'Slide themes, in the Themes menu, is now Theme. The scripture and AI notes theme editor is gone: those themes open in the theme editor. Every scripture and AI notes layout you had is carried over as a theme of the same name, in Scripture or AI notes, and every screen and look keeps it.' },
+      { kind: 'CHANGE', text: 'Verse numbers and Show translation are in Settings → Bible & AI → General, for every screen.' },
+      { kind: 'CHANGE', text: 'Light mode has darker text, clearer borders and buttons that stand out on white.' },
+      { kind: 'CHANGE', text: 'Slide cards and rows show the slide’s name under the thumbnail. A click sends a slide live, and Edit slide is on its right-click menu and the E key.' },
+      { kind: 'CHANGE', text: 'The tabs on the right go in layer order, top layer first: Audio, Messages, Props, Stage, Timer and Macros.' },
+      { kind: 'CHANGE', text: 'Whether the timer shows on a screen is set by the theme in use: Show on screens, in the Timer tab, and Hide from display, on the Timer screen, are gone.' },
+      { kind: 'CHANGE', text: 'Set up sample screens is no longer in Settings → Outputs. The assistant can still set them up.' },
+      { kind: 'FIX', text: 'The Animations menu scrolls when its settings are taller than the window.' },
+      { kind: 'FIX', text: 'A prop or message that leaves by the same effect it came in with, such as a wipe in and a wipe out, plays its exit instead of cutting out.' },
+      { kind: 'FIX', text: 'A layer of a prop with no exit of its own leaves as its entrance left it: a line whose tail took it off no longer comes back to fade out with the rest.' },
+      { kind: 'FIX', text: 'Escape in the theme editor closes an open menu before the editor, and a long theme name no longer pushes the editor’s list of themes sideways.' }
+    ]
+  },
   {
     v: '1.0.13',
     date: 'December 19, 2026',
