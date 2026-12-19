@@ -14,7 +14,8 @@
  * seconds.
  */
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
-import type { VideoInput } from '@shared/types'
+import type { MediaCrop, VideoInput } from '@shared/types'
+import { cropTransform } from '@shared/media-fit'
 import { resolutionSize } from '@shared/inputs'
 import { closeStream, deviceFailure, listDevices, openCamera, type DeviceFailure } from '@/stream/devices'
 import { CameraIcon } from '@/components/ui'
@@ -22,8 +23,19 @@ import { CameraIcon } from '@/components/ui'
 /**
  * The video inputs, and whether this surface opens them: the screens, the
  * operator's previews and the editor do; thumbnails do not.
+ *
+ * `hole`: on the screen plugged into a switcher, the capture device carrying
+ * that switcher's program. Shown there it would show the screen inside
+ * itself, a picture in a picture without end; it is drawn in the screen's
+ * background colour instead, which the switcher's key shows its own
+ * picture through.
  */
-export const VideoInputs = createContext<{ inputs: VideoInput[]; live: boolean; showMissing?: boolean }>({ inputs: [], live: false })
+export const VideoInputs = createContext<{
+  inputs: VideoInput[]
+  live: boolean
+  showMissing?: boolean
+  hole?: { device: string; index: number; color: string } | null
+}>({ inputs: [], live: false })
 
 const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
 
@@ -34,10 +46,13 @@ export const LiveInput: React.FC<{
   inputId: string | null
   fit: 'contain' | 'cover' | 'fill'
   radius?: number
+  /** Zoomed and moved in its box, to frame the shot (a slide's Video input layer). */
+  crop?: MediaCrop
   style?: React.CSSProperties
-}> = ({ inputId, fit, radius = 0, style }) => {
-  const { inputs, live, showMissing } = useContext(VideoInputs)
+}> = ({ inputId, fit, radius = 0, crop, style }) => {
+  const { inputs, live, showMissing, hole } = useContext(VideoInputs)
   const input = inputId ? (inputs.find((i) => i.id === inputId) ?? null) : null
+  const holed = Boolean(live && hole && input && input.device === hole.device && (input.deviceIndex ?? 0) === hole.index)
   const video = useRef<HTMLVideoElement>(null)
   const [failure, setFailure] = useState<DeviceFailure | null>(null)
   // Counted up to open the device again.
@@ -50,7 +65,8 @@ export const LiveInput: React.FC<{
    */
   const home = useRef<{ key: string; id: string } | null>(null)
 
-  const device = input?.device ?? ''
+  // A hole opens nothing.
+  const device = holed ? '' : (input?.device ?? '')
   const index = input?.deviceIndex ?? 0
   const resolution = input?.resolution ?? 'auto'
   const frameRate = input?.frameRate ?? 30
@@ -121,6 +137,7 @@ export const LiveInput: React.FC<{
   }, [live, device, index, resolution, frameRate, attempt])
 
   const box: React.CSSProperties = { ...FILL, overflow: 'hidden', borderRadius: radius, background: '#000', ...style }
+  if (holed && hole) return <div style={{ ...box, background: hole.color }} data-key-hole={input?.id} />
   // On the screens, a layer with no input, or one since removed, shows nothing; the operator's previews say where it goes.
   if (!input && live && !showMissing) return null
   if (!input || !live) {
@@ -141,7 +158,12 @@ export const LiveInput: React.FC<{
         autoPlay
         muted
         playsInline
-        style={{ ...FILL, objectFit: fit, transform: input.mirror ? 'scaleX(-1)' : undefined }}
+        style={{
+          ...FILL,
+          objectFit: fit,
+          // Zoomed in its box first, then turned round, so a mirrored camera still moves the way the operator drags it.
+          transform: [crop ? cropTransform(crop) : '', input.mirror ? 'scaleX(-1)' : ''].filter(Boolean).join(' ') || undefined
+        }}
       />
       {failure && device && showMissing && (
         <div style={{ ...FILL, display: 'grid', placeContent: 'center', gap: 2, padding: 6, textAlign: 'center', color: '#a1a1aa', fontSize: 12 }} data-video-input-failure={failure}>

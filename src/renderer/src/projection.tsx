@@ -32,6 +32,16 @@ reportErrors('output')
  */
 const OUTPUT_ID = new URLSearchParams(window.location.search).get('output')
 
+/** This screen, plugged into the ATEM for its graphics, tells the stream whether a look fills it (shared/cover.ts). */
+const reportCover = (covered: boolean): void => {
+  if (OUTPUT_ID) void window.autosermon['stream:graphicsCover'](OUTPUT_ID, covered).catch(() => undefined)
+}
+
+/** The switcher's program device, one object while it stays the same, so the picture is not drawn again for it. */
+let holeKept: { device: string; index: number } | null = null
+const holeOf = (device: string, index: number): { device: string; index: number } =>
+  holeKept && holeKept.device === device && holeKept.index === index ? holeKept : (holeKept = { device, index })
+
 /** How long a window that has just opened waits for its looks before painting with the defaults. */
 const LOOKS_WAIT_MS = 1500
 
@@ -252,6 +262,8 @@ const Projection: React.FC = () => {
    * worse than one more frame of the right thing.
    */
   const output = program.outputs.find((o) => o.id === OUTPUT_ID) ?? null
+  // Plugged into the ATEM for its graphics (Settings › Stream).
+  const feed = OUTPUT_ID && program.switcherFeed?.outputId === OUTPUT_ID ? program.switcherFeed : null
 
   // Letterbox the 16:9 canvas inside whatever the projector actually is.
   const width = Math.min(size.w, size.h * (16 / 9))
@@ -299,6 +311,8 @@ const Projection: React.FC = () => {
           resolveAsset={resolveAsset}
           // A clip is heard from the one screen the program names; from every screen it was heard two and three times, a beat apart.
           soundAs={OUTPUT_ID}
+          onCover={feed ? reportCover : undefined}
+          keyHole={feed?.programDevice ? holeOf(feed.programDevice, feed.programDeviceIndex) : null}
         />
       )}
       </ScreenGuard>

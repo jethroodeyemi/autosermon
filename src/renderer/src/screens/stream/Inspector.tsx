@@ -90,7 +90,13 @@ export const AutoSection: React.FC<{
               )}
             </div>
           ) : (
-            <span className={css.muted}>{auto.held === 'manual' ? 'Paused after a manual cut' : auto.held === 'shot' ? 'Holding the shot' : 'No change'}</span>
+            <span className={css.muted}>{auto.held === 'manual'
+                ? 'Paused after a manual cut'
+                : auto.held === 'shot'
+                  ? 'Holding the shot'
+                  : auto.held === 'graphics'
+                    ? 'A full-screen look is on air'
+                    : 'No change'}</span>
           )}
           {Object.keys(auto.signals).length > 0 && (
             <div className={css.signals} aria-label="What each source shows">

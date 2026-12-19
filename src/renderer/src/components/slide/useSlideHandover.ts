@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
 import type { Background, Slide } from '@shared/types'
 import { backgroundKey, changeBackdrop, coversScreen, planHandover, type Handover } from './handover'
+import { exitsOf, exitSpan } from '@shared/motion'
 
 export interface SlideHandover {
   /** The element each layer of the slide on screen is drawn as. */
@@ -98,13 +99,20 @@ export function useSlideHandover(
     const bg = changeBackdrop(showing, unseen, slide.background)
     const changes = bg.changes
     const waits = bg.waiting
+    /*
+     * The old layers that play an exit of their own as they go
+     * (shared/motion.ts): on a cut as on a fade, since the app's own shows
+     * cut. The new slide is up at once over them; they only take longer to go.
+     */
+    const leaving = h.slide ? h.slide.layers.filter((l) => plan.fadeOut.has(l.id) && exitsOf(l).length > 0) : []
+    const exits = leaving.length > 0
     const outgoing =
-      h.slide && ((fades && (plan.fadeOut.size > 0 || changes)) || waits)
+      h.slide && ((fades && (plan.fadeOut.size > 0 || changes)) || waits || exits)
         ? {
             slide: h.slide,
             keys: h.keys,
-            // A cut takes the old layers off at once; only the background is held.
-            layers: fades ? plan.fadeOut : NONE,
+            // A cut takes the old layers off at once, but for those that play an exit; only the background is held.
+            layers: fades ? plan.fadeOut : exits ? new Set(leaving.map((l) => l.id)) : NONE,
             backdrop: bg.going,
             backgroundFades: fades && changes && !coversScreen(slide.background),
             at: h.at
@@ -122,7 +130,7 @@ export function useSlideHandover(
         waiting: waits,
         outgoing
       },
-      hold: fades ? ms + 60 : 0,
+      hold: Math.max(fades ? ms + 60 : 0, exits ? exitSpan(leaving) + 60 : 0),
       turn: h.turn + 1,
       // The same background still unseen keeps the time it has been waited for.
       waitedFrom: waits && unseen && backgroundKey(unseen) === backgroundKey(slide.background) ? h.waitedFrom : now()
@@ -130,7 +138,30 @@ export function useSlideHandover(
   } else if (slide !== h.slide) {
     // The same slide, changed where it stands (an edit, a theme): drawn as it is now, at once.
     const plan = planHandover(h.slide, slide, h.keys, 'same')
-    held.current = { ...h, slide, keys: plan.keys, shown: { ...h.shown, keys: plan.keys } }
+    // Its layers the new look has no place for play their exits as they go (shared/motion.ts); the rest are gone at once.
+    const leaving = h.slide ? h.slide.layers.filter((l) => plan.fadeOut.has(l.id) && exitsOf(l).length > 0) : []
+    held.current =
+      leaving.length > 0 && h.slide
+        ? {
+            ...h,
+            slide,
+            keys: plan.keys,
+            shown: {
+              ...h.shown,
+              keys: plan.keys,
+              outgoing: {
+                slide: h.slide,
+                keys: h.keys,
+                layers: new Set(leaving.map((l) => l.id)),
+                backdrop: null,
+                backgroundFades: false,
+                at: h.at
+              }
+            },
+            hold: exitSpan(leaving) + 60,
+            turn: h.turn + 1
+          }
+        : { ...h, slide, keys: plan.keys, shown: { ...h.shown, keys: plan.keys } }
   }
 
   const ready = useCallback((background: string): void => {

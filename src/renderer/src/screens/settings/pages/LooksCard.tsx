@@ -109,17 +109,27 @@ export const LooksCard: React.FC = () => {
     void window.autosermon['program:applyLook'](id).catch(fail('switch looks'))
   }
 
-  const scripture = layouts.filter((l) => l.target === 'scripture')
-  const notes = layouts.filter((l) => l.target === 'notes')
+  /*
+   * Verses and AI notes can also be set in a slide theme
+   * (shared/verse-slide.ts): a camera beside the words, a panel behind them.
+   * The slide themes follow the layouts under a heading of their own.
+   */
+  type Choice = { id: string; name: string; active?: boolean; disabled?: boolean }
+  const withSlideThemes = (list: Choice[]): Choice[] => [
+    ...list,
+    ...(themes.length > 0 ? [{ id: '__slide-themes__', name: 'Slide themes', disabled: true }, ...themes] : [])
+  ]
+  const scripture = withSlideThemes(layouts.filter((l) => l.target === 'scripture'))
+  const notes = withSlideThemes(layouts.filter((l) => l.target === 'notes'))
   const themeSelect = (
     o: Output,
     key: 'themeId' | 'scriptureLayoutId' | 'notesLayoutId',
     label: string,
     none: string,
-    choices: Array<{ id: string; name: string; active?: boolean }>
+    choices: Array<{ id: string; name: string; active?: boolean; disabled?: boolean }>
   ): React.ReactNode => {
     const value = screenOf(o)[key]
-    const known = value !== null && choices.some((c) => c.id === value)
+    const known = value !== null && choices.some((c) => c.id === value && !c.disabled)
     return (
       <Select
         value={known ? (value as string) : ''}
@@ -130,7 +140,9 @@ export const LooksCard: React.FC = () => {
         onChange={(e) => setScreen(o, { [key]: e.target.value || null })}
         options={[
           { value: '', label: none },
-          ...choices.filter((c) => c.active !== false || c.id === value).map((c) => ({ value: c.id, label: c.name }))
+          ...choices
+            .filter((c) => c.active !== false || c.id === value)
+            .map((c) => ({ value: c.id, label: c.name, disabled: c.disabled }))
         ]}
         style={{ maxWidth: 160 }}
       />
@@ -240,7 +252,7 @@ export const LooksCard: React.FC = () => {
                         </td>
                       ) : (
                         <td key={o.id} style={cell}>
-                          {themeSelect(o, key, label, none, choices as Array<{ id: string; name: string; active?: boolean }>)}
+                          {themeSelect(o, key, label, none, choices as Array<{ id: string; name: string; active?: boolean; disabled?: boolean }>)}
                         </td>
                       )
                     )}

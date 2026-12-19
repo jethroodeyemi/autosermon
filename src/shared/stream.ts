@@ -10,7 +10,7 @@
  *
  * Pure: settings.ts reads stored settings through it, and the tests read it here.
  */
-import type { AutoSwitchSettings, StreamAppEvent, StreamCamera, StreamSettings, StreamSourceKey, SwitchRule } from './types'
+import type { AtemView, AutoSwitchSettings, StreamAppEvent, StreamCamera, StreamSettings, StreamSourceKey, SwitchRule } from './types'
 
 /** YouTube's primary ingest. A stream key on its own is all YouTube asks for. */
 export const YOUTUBE_RTMPS = 'rtmps://a.rtmps.youtube.com/live2'
@@ -63,7 +63,7 @@ export const defaultStreamSettings = (): StreamSettings => ({
   cameras: [],
   overlayOutputId: null,
   transition: { style: 'mix', durationMs: 500 },
-  atem: { address: '', multiviewDevice: '', programDevice: '' },
+  atem: { address: '', multiviewDevice: '', programDevice: '', graphicsOutputId: null, graphicsInput: null, cutToGraphics: true },
   auto: defaultAutoSwitch()
 })
 
@@ -216,11 +216,25 @@ export const coerceStreamSettings = (raw: unknown): StreamSettings => {
       multiviewDevice,
       ...(multiviewIndex ? { multiviewDeviceIndex: multiviewIndex } : {}),
       programDevice,
-      ...(programIndex ? { programDeviceIndex: programIndex } : {})
+      ...(programIndex ? { programDeviceIndex: programIndex } : {}),
+      graphicsOutputId: str(atem.graphicsOutputId, 200) || null,
+      graphicsInput:
+        typeof atem.graphicsInput === 'number' && Number.isInteger(atem.graphicsInput) && atem.graphicsInput >= 0 && atem.graphicsInput <= 65535
+          ? atem.graphicsInput
+          : null,
+      cutToGraphics: atem.cutToGraphics !== false
     },
     auto: coerceAutoSwitch(raw.auto)
   }
 }
+
+/**
+ * Whether the switcher keys this input on air: an upstream key on the
+ * program, or a downstream key. The graphics are cut to and back from only
+ * while it does, so the key covers both cuts.
+ */
+export const keyedOnAir = (view: Pick<AtemView, 'me' | 'dsks'>, input: number): boolean =>
+  Boolean(view.me?.keys.some((k) => k.onAir && k.fill === input)) || view.dsks.some((d) => d.onAir && d.fill === input)
 
 /** Where a stream goes: the server, with the key on the end as RTMP expects. */
 export const ingestUrl = (settings: Pick<StreamSettings, 'service' | 'serverUrl'>, key: string): string | null => {

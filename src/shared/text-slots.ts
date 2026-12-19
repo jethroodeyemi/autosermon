@@ -66,6 +66,7 @@ export const themeSlots = (theme: Theme): ThemeTextSlot[] => [
     ...(typeof theme.textOpacity === 'number' ? { opacity: theme.textOpacity } : {}),
     ...(typeof theme.textRotation === 'number' ? { rotation: theme.textRotation } : {}),
     ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
+    ...(theme.textMotion ? { motion: theme.textMotion } : {}),
     sampleText: theme.sampleText
   },
   ...(theme.textSlots ?? [])
@@ -113,11 +114,12 @@ export function matchSlots(layers: readonly Layer[], theme: Theme): Map<string, 
   return out
 }
 
-/** A slot's opacity, turn and entrance, each only when it sets one (absent leaves the slide's). */
-export const slotWords = (slot: ThemeTextSlot): Partial<Pick<Layer, 'opacity' | 'rotation' | 'entrance'>> => ({
+/** A slot's opacity, turn, entrance and motion, each only when it sets one (absent leaves the slide's). */
+export const slotWords = (slot: ThemeTextSlot): Partial<Pick<Layer, 'opacity' | 'rotation' | 'entrance' | 'motion'>> => ({
   ...(typeof slot.opacity === 'number' ? { opacity: slot.opacity } : {}),
   ...(typeof slot.rotation === 'number' ? { rotation: slot.rotation } : {}),
-  ...(slot.entrance ? { entrance: slot.entrance } : {})
+  ...(slot.entrance ? { entrance: slot.entrance } : {}),
+  ...(slot.motion ? { motion: slot.motion } : {})
 })
 
 /** A slide's text box as its theme box makes it: the style always; the place and the rest on the one it places. */

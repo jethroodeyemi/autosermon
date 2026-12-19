@@ -79,6 +79,7 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'stream:engineStatus': 'The stream window reporting its devices; plumbing between windows.',
   'stream:engineSignals': 'The stream window reporting what each camera shows; plumbing between windows.',
   'stream:engineFrame': 'The stream window sending a still to the online vision model; plumbing between windows.',
+  'stream:graphicsCover': 'The graphics screen telling the stream whether a look fills it, for the cut to the ATEM’s graphics input; plumbing between windows (the settings are stream.atem.graphics*).',
   'settings:setSecret': 'Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant.',
   'library:snapshot': 'The whole library in one answer (tens of megabytes for a large church); the read scopes page it instead.',
   'library:looks': 'What an output window paints with; read scopes themes, layouts and stage_layouts cover it.',

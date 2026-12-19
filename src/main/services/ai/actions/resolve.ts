@@ -130,6 +130,21 @@ export const layouts = async (env: ActionEnv): Promise<DisplayLayout[]> => (awai
 export const layout = async (env: ActionEnv, ref: unknown): Promise<DisplayLayout> =>
   pick(await layouts(env), ref, 'scripture or AI notes look', 'read scope "layouts" lists them.')
 
+/**
+ * What a screen sets its verses (or AI notes) in: a scripture (or notes)
+ * look, else a slide theme (shared/verse-slide.ts). The looks are searched
+ * first, so a name both have is the look it always was.
+ */
+export const verseLook = async (env: ActionEnv, ref: unknown, target: 'scripture' | 'notes' = 'scripture'): Promise<{ id: string; name: string }> => {
+  const key = typeof ref === 'string' ? ref.trim() : ''
+  const what = target === 'notes' ? 'AI notes look' : 'scripture look'
+  const own = (await layouts(env)).filter((l) => l.target === target)
+  const slide = await themes(env)
+  if (own.some((l) => l.id === key || norm(l.name) === norm(key))) return pick(own, ref, what)
+  if (slide.some((t) => t.id === key || norm(t.name) === norm(key))) return pick(slide, ref, 'slide theme')
+  return pick([...own, ...slide], ref, `${what} or slide theme`, 'read scopes "layouts" and "themes" list them.')
+}
+
 export const props = async (env: ActionEnv): Promise<Prop[]> => (await parts(env, ['props'])).props ?? []
 export const prop = async (env: ActionEnv, ref: unknown): Promise<Prop> =>
   pick(await props(env), ref, 'prop', 'read scope "props" lists them.')

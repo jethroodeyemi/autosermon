@@ -18,6 +18,7 @@ import { layerSummary, slideWords } from './build'
 import * as R from './resolve'
 import { SETTINGS_BY_ACTION, SETTINGS_GUIDE, redactSettings } from './settings-guide'
 import { ActionError, type ActionEnv } from './types'
+import { keyedOnAir } from '@shared/stream'
 
 export interface ReadParams {
   scope: string
@@ -258,7 +259,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     }
     case 'themes': {
       const def = ctx.settings().ui.defaultThemeId
-      return (await R.themes(env)).map((t) => ({ id: t.id, name: t.name, ...(t.system ? { builtIn: true } : {}), ...(t.active ? {} : { hidden: true }), ...(t.id === def ? { defaultForNewItems: true } : {}), background: t.background.type === 'solid' || t.background.type === 'gradient' ? t.background.value : t.background.type, text: { fontFamily: t.textStyle.fontFamily, color: t.textStyle.color, fontSize: t.textStyle.fontSize, align: t.textStyle.align }, ...(t.textRect ? { textRect: t.textRect } : {}), ...(t.textOpacity !== undefined ? { textOpacity: t.textOpacity } : {}), ...(t.textRotation !== undefined ? { textRotation: t.textRotation } : {}), ...(t.textEntrance ? { textEntrance: t.textEntrance } : {}), ...(t.textSlots?.length ? { textBoxes: t.textSlots.map((s) => s.name) } : {}), layers: t.layers.length }))
+      return (await R.themes(env)).map((t) => ({ id: t.id, name: t.name, ...(t.system ? { builtIn: true } : {}), ...(t.active ? {} : { hidden: true }), ...(t.id === def ? { defaultForNewItems: true } : {}), background: t.background.type === 'solid' || t.background.type === 'gradient' ? t.background.value : t.background.type, text: { fontFamily: t.textStyle.fontFamily, color: t.textStyle.color, fontSize: t.textStyle.fontSize, align: t.textStyle.align }, ...(t.textRect ? { textRect: t.textRect } : {}), ...(t.textOpacity !== undefined ? { textOpacity: t.textOpacity } : {}), ...(t.textRotation !== undefined ? { textRotation: t.textRotation } : {}), ...(t.textEntrance ? { textEntrance: t.textEntrance } : {}), ...(t.textMotion ? { textMotion: t.textMotion } : {}), ...(t.textSlots?.length ? { textBoxes: t.textSlots.map((s) => s.name) } : {}), ...(t.next ? { thenThemeId: t.next.themeId, thenAfter: t.next.after } : {}), ...(t.move ? { move: t.move } : {}), layers: t.layers.length }))
     }
     case 'theme': {
       const t = await R.theme(env, p.id)
@@ -335,8 +336,15 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
                   fadeToBlack: atem.me.fadeToBlack.black,
                   faderPercent: Math.round(atem.me.position * 100)
                 },
-                keys: atem.me?.keys.map((k, i) => ({ key: i + 1, onAir: k.onAir })),
-                downstreamKeys: atem.dsks.map((d, i) => ({ dsk: i + 1, onAir: d.onAir, tie: d.tie })),
+                keys: atem.me?.keys.map((k, i) => ({ key: i + 1, onAir: k.onAir, input: k.fill })),
+                downstreamKeys: atem.dsks.map((d, i) => ({ dsk: i + 1, onAir: d.onAir, input: d.fill, tie: d.tie })),
+                graphics: {
+                  screenId: s.atem.graphicsOutputId,
+                  input: s.atem.graphicsInput,
+                  cutToGraphics: s.atem.cutToGraphics,
+                  keyedOnAir: s.atem.graphicsInput !== null && keyedOnAir(atem, s.atem.graphicsInput),
+                  onAir: atem.me !== null && atem.me.program === s.atem.graphicsInput
+                },
                 streaming: atem.streaming,
                 recording: atem.recording,
                 macros: atem.macros.map((m) => ({ number: m.index + 1, name: m.name })),

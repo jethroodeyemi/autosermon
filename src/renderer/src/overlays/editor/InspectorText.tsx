@@ -6,6 +6,7 @@
  * canvas — which renders through the same SlideView the projector uses — shows
  * exactly what the audience will get.
  */
+import { FONTS } from '@/lib/fonts'
 import React, { useRef } from 'react'
 import type {
   Layer,
@@ -33,21 +34,8 @@ const sig = (st: Pick<TextStyle, 'color' | 'stroke' | 'shadow' | 'textTransform'
     st.textTransform
   ].join('|')
 
-export const FONTS: Array<{ value: string; label: string }> = [
-  { value: 'Geist', label: 'Default (Geist)' },
-  { value: 'Geist Mono', label: 'Geist Mono' },
-  { value: 'Inter', label: 'Inter' },
-  { value: 'Anton', label: 'Anton' },
-  { value: 'Georgia', label: 'Georgia' },
-  { value: 'Times New Roman', label: 'Times New Roman' },
-  { value: 'Playfair Display', label: 'Playfair Display' },
-  { value: 'Arial', label: 'Arial' },
-  { value: 'Helvetica', label: 'Helvetica' },
-  { value: 'Verdana', label: 'Verdana' },
-  { value: 'Trebuchet MS', label: 'Trebuchet MS' },
-  { value: 'Impact', label: 'Impact' },
-  { value: 'Courier New', label: 'Courier New' }
-]
+/** The fonts the text inspector offers (lib/fonts.ts). */
+export { FONTS }
 
 const BOX_BG = 'rgba(0,0,0,.55)'
 

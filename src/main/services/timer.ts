@@ -209,7 +209,8 @@ const save = async (): Promise<void> => {
     await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8')
     await rename(tmp, file)
   } catch (err) {
-    ctx.toast('warn', `Could not save the timer settings: ${errorText(err)}`)
+    // The service may have stopped while the file was written (the app quitting).
+    ctx?.toast('warn', `Could not save the timer settings: ${errorText(err)}`)
   }
 }
 

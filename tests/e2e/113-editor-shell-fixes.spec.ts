@@ -875,10 +875,10 @@ test.describe('the theme editor keeps only what a theme can store', () => {
 
     // An item has a slide transition to set; a theme has nothing to keep one in.
     await scope.getByRole('button', { name: 'Animations', exact: true }).click()
-    await expect(scope.getByText('Layer entrance', { exact: true })).toBeVisible()
+    await expect(scope.getByText('Layer animations', { exact: true })).toBeVisible()
     await expect(scope.getByText('Slide transition', { exact: true }), 'a theme offered a transition it cannot save').toHaveCount(0)
     await scope.getByRole('button', { name: 'Animations', exact: true }).click()
-    await expect(scope.getByText('Layer entrance', { exact: true })).toBeHidden()
+    await expect(scope.getByText('Layer animations', { exact: true })).toBeHidden()
 
     // The words are always shown, and cannot be renamed, hidden or deleted from the menu.
     const sample = row(scope, SAMPLE)

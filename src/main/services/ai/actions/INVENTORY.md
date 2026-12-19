@@ -694,6 +694,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stream:engineStatus` | — | The stream window reporting its devices; plumbing between windows. |
 | `stream:engineSignals` | — | The stream window reporting what each camera shows; plumbing between windows. |
 | `stream:engineFrame` | — | The stream window sending a still to the online vision model; plumbing between windows. |
+| `stream:graphicsCover` | — | The graphics screen telling the stream whether a look fills it, for the cut to the ATEM’s graphics input; plumbing between windows (the settings are stream.atem.graphics*). |
 | `atem:connect` | `connect_atem` |  |
 | `atem:disconnect` | `disconnect_atem` |  |
 | `atem:command` | `atem_fade_to_black`, `atem_key`, `atem_downstream_key`, `atem_transition`, `atem_fader`, `run_atem_macro`, `atem_recording`, `atem_audio`, `atem_multiview_window` |  |

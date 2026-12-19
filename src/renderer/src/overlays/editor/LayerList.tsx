@@ -20,7 +20,8 @@ export const LAYER_GLYPH: Record<LayerKind, React.ReactNode> = {
   image: '▣',
   video: '▶',
   // An icon, not ◉: that is the row's own visibility mark.
-  videoInput: <CameraIcon size={12} />
+  videoInput: <CameraIcon size={12} />,
+  qr: '▦'
 }
 
 /** A layer's kind in words: "video input", not its stored name. */
@@ -32,7 +33,8 @@ export const LAYER_KIND_NAME: Record<LayerKind, string> = {
   shape: 'shape',
   image: 'image',
   video: 'video',
-  videoInput: 'video input'
+  videoInput: 'video input',
+  qr: 'QR code'
 }
 
 export interface LayerListProps {

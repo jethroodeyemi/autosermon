@@ -247,7 +247,7 @@ test.describe('in one app', () => {
     await expect(page.getByText('Slide copied', { exact: true }), 'a prop said it copied a slide that cannot be pasted').toHaveCount(0)
 
     await editor.getByRole('button', { name: 'Animations', exact: true }).click()
-    await expect(editor.getByText('Layer entrance', { exact: true })).toBeVisible()
+    await expect(editor.getByText('Layer animations', { exact: true })).toBeVisible()
     await expect(editor.getByText('Slide transition', { exact: true })).toHaveCount(0)
     await expect(editor.getByLabel('Transition duration')).toHaveCount(0)
     await store(page, 'closeOverlayEditor')

@@ -228,6 +228,32 @@ export const fitFontSize = (
   base: number,
   options: { grow?: boolean } = {}
 ): number => {
+  /*
+   * Measured with the words at rest. Words that come in a piece at a time
+   * (shared/motion.ts) are each moved or scaled by their entrance, and the
+   * ink read mid-entrance is where the pieces are passing through: a line
+   * rising into a short bar measured as overflowing it, and the lyrics were
+   * fitted down to specks. While this attribute is on, an important rule in
+   * the motion sheet holds each piece's transform at none; an important
+   * declaration outranks an animation without restarting it.
+   */
+  inner.setAttribute(FITTING, '')
+  try {
+    return fitFontSizeAtRest(outer, inner, base, options)
+  } finally {
+    inner.removeAttribute(FITTING)
+  }
+}
+
+/** The attribute that holds a box's moving pieces at rest while it is measured (motion.ts motionKeyframes). */
+export const FITTING = 'data-fitting'
+
+const fitFontSizeAtRest = (
+  outer: HTMLElement,
+  inner: HTMLElement,
+  base: number,
+  options: { grow?: boolean }
+): number => {
   const anchor = verticalAnchor(outer)
   // Measured where the layout puts the text; the shift is applied afterwards.
   inner.style.position = 'relative'

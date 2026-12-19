@@ -27,8 +27,9 @@ import type {
   StreamState
 } from '../../../shared/types'
 import { decide, emptyMemory, heldBack, noteCut, noteEvent, observe, resolveRules, wanted, type SourceSignal, type SwitchChoice } from '../../../shared/autoswitch'
-import { RESOLUTIONS, YOUTUBE_RTMP, ingestUrl, sourceName } from '../../../shared/stream'
-import { closeStreamWindow, getStreamWindow, openStreamWindow } from '../../windows'
+import { RESOLUTIONS, YOUTUBE_RTMP, ingestUrl, keyedOnAir, sourceName } from '../../../shared/stream'
+import { KEY_SHARE_MAX, keyShare } from '../../../shared/cover'
+import { closeStreamWindow, getProjectionWindow, getStreamWindow, openStreamWindow } from '../../windows'
 import { addLeaveCheck } from '../../closeGuard'
 import { log } from '../../log'
 import { AtemController, type AtemLike } from './atem'
@@ -74,6 +75,15 @@ let offered: SwitchChoice | null = null
 /** The ATEM program this app last asked for: any other change came from the switcher's own panel. */
 let expectAtemProgram: number | null = null
 let lastAtemProgram: number | null = null
+/** The graphics screen's last word: a look fills it now. */
+let graphicsCovered = false
+/** What was on air before this app cut to the graphics input; null while the graphics are not on air by its cut. */
+let graphicsBack: number | null = null
+/** Counted up at each word from the graphics screen: a slow look at its picture acts only on the latest. */
+let coverSeq = 0
+let graphicsTimer: ReturnType<typeof setTimeout> | null = null
+/** Whether everything cutting to the graphics needs was there at the last look. */
+let graphicsReady = false
 let lastContent = ''
 let lastItemId: string | null = null
 let lastMedia = ''
@@ -229,6 +239,169 @@ const toProgram = async (key: StreamSourceKey, how: 'cut' | 'transition', by: By
   remember(key, by)
 }
 
+/* ------------------------------------------------ graphics on the ATEM */
+
+/*
+ * A look filling the screen plugged into the ATEM (a verse full screen, a
+ * title, the verse beside a camera box) goes to air as that input itself:
+ * the picture straight, not through the key. As the look goes, the program
+ * goes back to what was on air before. The screen says when a look fills it
+ * once its entrances have played, and that one no longer does the moment its
+ * content changes, before anything has moved (shared/cover.ts); the key,
+ * on air all the while, covers both cuts.
+ */
+
+/** How often a filled screen's picture is looked at again while it waits to go to air, and while it is on air. */
+const GRAPHICS_LOOK_MS = 500
+/** How long a filled screen's picture is waited on to show none of its key colour (a picture still loading). */
+const GRAPHICS_WAIT_MS = 5000
+const GRAPHICS_ON_AIR_MS = 1000
+
+/** The graphics screen and its key colour, from the settings; null when there is none. */
+const graphicsScreen = (): { input: number; outputId: string; key: string } | null => {
+  const g = settings().atem
+  if (g.graphicsInput === null || !g.graphicsOutputId) return null
+  const output = ctx?.services.program?.state().outputs.find((o) => o.id === g.graphicsOutputId)
+  if (!output?.enabled || !output.background) return null
+  return { input: g.graphicsInput, outputId: g.graphicsOutputId, key: output.background }
+}
+
+/** What cutting to the graphics needs: an ATEM that keys the graphics input on air, and a screen with a key colour. */
+const graphicsSetup = (): { input: number; outputId: string; key: string } | null => {
+  const s = settings()
+  if (s.switcher !== 'atem' || !s.atem.cutToGraphics || !atem?.connected) return null
+  const screen = graphicsScreen()
+  if (!screen || !state.atem.inputs.some((i) => i.id === screen.input)) return null
+  return keyedOnAir(state.atem, screen.input) ? screen : null
+}
+
+/**
+ * Whether the screen shows none of its key colour: what it says fills it,
+ * checked on the picture itself, as a picture not yet loaded, or one that
+ * is see-through, would show the key colour on air.
+ */
+const keyFree = async (outputId: string, key: string): Promise<boolean> => {
+  const win = getProjectionWindow(outputId)
+  if (!win) return false
+  try {
+    // The picture only: a screen not 16:9 has bars of its background colour beside it, which no switcher is sent.
+    const [w, h] = win.getContentSize()
+    const width = Math.floor(Math.min(w, (h * 16) / 9))
+    const height = Math.floor((width * 9) / 16)
+    if (width < 16 || height < 9) return false
+    const image = await win.webContents.capturePage({ x: Math.ceil((w - width) / 2), y: Math.ceil((h - height) / 2), width, height })
+    if (image.isEmpty()) return false
+    const small = image.resize({ width: 192 })
+    return keyShare(small.toBitmap(), key) <= KEY_SHARE_MAX
+  } catch {
+    return false
+  }
+}
+
+const stopGraphicsTimer = (): void => {
+  if (graphicsTimer) clearTimeout(graphicsTimer)
+  graphicsTimer = null
+}
+
+/** The filled screen to air, once its picture shows none of its key colour. */
+const cutToGraphics = async (seq: number, since: number): Promise<void> => {
+  graphicsTimer = null
+  if (seq !== coverSeq || !graphicsCovered || graphicsBack !== null) return
+  const g = graphicsSetup()
+  if (!g) return
+  const onAir = state.atem.me?.program ?? null
+  // Already there: the operator's own cut, theirs to take away.
+  if (onAir === null || onAir === g.input) return
+  if (!(await keyFree(g.outputId, g.key))) {
+    if (seq === coverSeq && Date.now() - since < GRAPHICS_WAIT_MS) graphicsTimer = setTimeout(() => void cutToGraphics(seq, since), GRAPHICS_LOOK_MS)
+    return
+  }
+  const from = state.atem.me?.program ?? null
+  if (seq !== coverSeq || !graphicsCovered || graphicsBack !== null || from === null || from === g.input || !atem?.connected) return
+  graphicsBack = from
+  expectAtemProgram = g.input
+  try {
+    await atem.command({ kind: 'program', input: g.input })
+  } catch (err) {
+    graphicsBack = null
+    log.warn(`stream: cut to the graphics failed: ${String(err)}`)
+    return
+  }
+  remember(`atem:${g.input}`, { ruleId: null, manual: false })
+  logChoice(`atem:${g.input}`, 'A look filled the graphics screen', true)
+  watchGraphics(seq)
+  publish()
+}
+
+/** While the graphics are on air: a picture that shows its key colour after all goes back to the key. */
+const watchGraphics = (seq: number): void => {
+  stopGraphicsTimer()
+  graphicsTimer = setTimeout(() => {
+    graphicsTimer = null
+    const screen = graphicsScreen()
+    if (seq !== coverSeq || graphicsBack === null) return
+    void (screen ? keyFree(screen.outputId, screen.key) : Promise.resolve(false)).then((clean) => {
+      if (seq !== coverSeq || graphicsBack === null) return
+      if (clean) watchGraphics(seq)
+      else void backFromGraphics()
+    })
+  }, GRAPHICS_ON_AIR_MS)
+}
+
+/** The look is going: back to what was on air before it, unless the operator has taken something else since. */
+const backFromGraphics = async (): Promise<void> => {
+  stopGraphicsTimer()
+  const back = graphicsBack
+  graphicsBack = null
+  if (back === null) return
+  const input = settings().atem.graphicsInput
+  if (!atem?.connected || state.atem.me?.program !== input || !state.atem.inputs.some((i) => i.id === back)) return publish()
+  expectAtemProgram = back
+  try {
+    await atem.command({ kind: 'program', input: back })
+  } catch (err) {
+    log.warn(`stream: back from the graphics failed: ${String(err)}`)
+    return publish()
+  }
+  remember(`atem:${back}`, { ruleId: null, manual: false })
+  logChoice(`atem:${back}`, 'The look left the graphics screen', true)
+  publish()
+}
+
+/** The graphics screen's word: whether a look fills it now. */
+const graphicsCover = async (outputId: unknown, covered: unknown): Promise<void> => {
+  if (typeof outputId !== 'string') return
+  const mine = outputId === settings().atem.graphicsOutputId
+  stopGraphicsTimer()
+  // Going back to the key is always safe: a screen no longer the graphics one still hands its look back.
+  if (covered !== true) {
+    if (mine) graphicsCovered = false
+    coverSeq++
+    return backFromGraphics()
+  }
+  if (!mine) return
+  graphicsCovered = true
+  const seq = ++coverSeq
+  return cutToGraphics(seq, Date.now())
+}
+
+/** After the switcher or the settings change: a cut away from the graphics by hand, or a look waiting on a key put on air. */
+const syncGraphics = (): void => {
+  const ready = graphicsSetup() !== null
+  const was = graphicsReady
+  graphicsReady = ready
+  if (graphicsBack !== null) {
+    // The operator has taken something else to air: the graphics are no longer this app's to give back.
+    const program = state.atem.me?.program
+    if (program !== undefined && program !== settings().atem.graphicsInput) {
+      graphicsBack = null
+      stopGraphicsTimer()
+    }
+    return
+  }
+  if (ready && !was && graphicsCovered && !graphicsTimer) void cutToGraphics(coverSeq, Date.now())
+}
+
 /* ------------------------------------------------- automatic switching */
 
 const logChoice = (source: StreamSourceKey, reason: string, taken: boolean): void => {
@@ -298,6 +471,13 @@ const look = (): void => {
     offered = null
     state.auto.suggestion = null
     state.auto.held = null
+    return
+  }
+  // A look filling the graphics screen is on air as that input: nothing cuts away from it until it goes.
+  if (graphicsBack !== null) {
+    offered = null
+    state.auto.suggestion = null
+    state.auto.held = 'graphics'
     return
   }
   const want = wanted(rules, memory, now, nameOf)
@@ -655,6 +835,7 @@ const onAtemView = (view: AtemView): void => {
     }
   }
   mirrorAtemStreaming(view)
+  syncGraphics()
   // Its inputs are the sources: automatic switching has something to switch once they arrive.
   syncTicking()
   if (was !== view.status) syncEngine()
@@ -673,6 +854,7 @@ const onSettings = (next: Settings): void => {
   settingsSeen = seen
   state.auto.mode = s.auto.mode
   syncBuses(s)
+  syncGraphics()
   syncTicking()
   syncEngine()
   publish()
@@ -684,6 +866,9 @@ const mod: ServiceModule = {
   register(context) {
     ctx = context
     state = initialState()
+    graphicsCovered = false
+    graphicsBack = null
+    graphicsReady = false
     if (!leaveCheckAdded) {
       leaveCheckAdded = true
       // The stream has its own window: closing the operator's (on a Mac) leaves it on air.
@@ -708,6 +893,7 @@ const mod: ServiceModule = {
     context.services.stream = { state: () => state }
 
     context.handle('stream:state', async () => state)
+    context.handle('stream:graphicsCover', graphicsCover)
     context.handle('stream:setKey', async (key: string) => {
       if (typeof key !== 'string' || !key.trim()) throw new Error('Paste the stream key.')
       if (key.trim().length > 400 || /\s/.test(key.trim())) throw new Error('That is not a valid stream key.')
@@ -832,6 +1018,7 @@ const mod: ServiceModule = {
     if (retryTimer) clearTimeout(retryTimer)
     if (mixTimer) clearTimeout(mixTimer)
     tickTimer = retryTimer = mixTimer = null
+    stopGraphicsTimer()
     const child = encoder
     encoder = null
     if (child) {

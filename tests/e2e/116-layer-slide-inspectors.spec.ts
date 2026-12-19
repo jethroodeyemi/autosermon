@@ -2012,7 +2012,7 @@ const stopWatching = (page: Page): Promise<Record<string, Frame[]>> =>
     return w.rows
   })
 
-test('the Animations popover: a layer entrance is chosen per layer, kept with it, and played on the screens; Play preview shows it in the editor', async () => {
+test('the Animations popover: a layer entrance is chosen per layer, kept with it, and played on the screens; Play entrance shows it in the editor', async () => {
   test.setTimeout(600_000)
   const at = (x: number) => ({ x, y: 400, w: 300, h: 200 })
   await rig.putItem(EN_ITEM, `${P} Entrance`, [
@@ -2035,23 +2035,27 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
 
   const animations = rig.page.getByRole('button', { name: 'Animations', exact: true })
   await animations.click()
-  const heading = rig.page.getByText('Layer entrance', { exact: true })
+  const heading = rig.page.getByText('Layer animations', { exact: true })
   await expect(heading).toBeVisible()
-  const entrance = (id: string) => rig.page.getByTitle(`Entrance for ${id}`, { exact: true })
-  const playButton = rig.page.getByRole('button', { name: 'Play preview' })
-  await expect(rig.page.getByText('Played on the screens as the slide appears', { exact: true })).toBeVisible()
-
-  // One choice per layer, every layer starting on None, and the four choices offered.
-  for (const id of ids) {
-    await expect(entrance(id)).toHaveValue('none')
-    expect(await entrance(id).locator('option').allTextContents()).toEqual(['None', 'Fade in', 'Rise', 'Zoom'])
+  /** The layer's entrance: its row in the popover's list picked, then the effect shown for it. */
+  const entrance = async (id: string) => {
+    await rig.page.locator('[data-motion-panel] [role="option"]').filter({ hasText: id }).click()
+    return rig.page.getByTitle(`Entrance for ${id}`, { exact: true })
   }
-  await entrance(EN.fade).selectOption({ label: 'Fade in' })
-  await entrance(EN.rise).selectOption({ label: 'Rise' })
-  await entrance(EN.zoom).selectOption({ label: 'Zoom' })
-  await expect(entrance(EN.fade)).toHaveValue('fade')
-  await expect(entrance(EN.rise)).toHaveValue('rise')
-  await expect(entrance(EN.zoom)).toHaveValue('zoom')
+  const playButton = rig.page.getByRole('button', { name: 'Play entrance' })
+  await expect(rig.page.getByText('Played on the screens as the slide comes up and goes', { exact: true })).toBeVisible()
+
+  // One choice per layer, every layer starting on None, and the effects offered.
+  for (const id of ids) {
+    await expect(await entrance(id)).toHaveValue('none')
+    expect(await (await entrance(id)).locator('option').allTextContents()).toEqual(['None', 'Fade', 'Rise', 'Drop', 'Slide', 'Wipe', 'Grow', 'Zoom', 'Scale', 'Pop', 'Turn', 'Blur', 'Flicker'])
+  }
+  await (await entrance(EN.fade)).selectOption({ label: 'Fade' })
+  await (await entrance(EN.rise)).selectOption({ label: 'Rise' })
+  await (await entrance(EN.zoom)).selectOption({ label: 'Zoom' })
+  await expect(await entrance(EN.fade)).toHaveValue('fade')
+  await expect(await entrance(EN.rise)).toHaveValue('rise')
+  await expect(await entrance(EN.zoom)).toHaveValue('zoom')
 
   // A choice is the layer's own: an unsaved change, and Undo takes it back.
   await expect(rig.page.getByText('Unsaved changes', { exact: true })).toBeVisible()
@@ -2060,7 +2064,7 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
 
   /** Plays the preview once and returns what the canvas and the output painted while it ran. */
   const play = async (): Promise<{ canvas: Record<string, Frame[]>; output: Record<string, Frame[]> }> => {
-    await startWatching(rig.page, CANVAS, ids)
+    await startEntranceWatch(rig.page, CANVAS, ids)
     await startWatching(rig.out, OUTPUT, ids)
     await playButton.click()
     await rig.page.waitForTimeout(1_300)
@@ -2133,7 +2137,7 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
   await rig.push()
   await rig.page.waitForTimeout(1_300)
   const room = await stopWatching(rig.out)
-  expect((await rig.savedSlide()).layers.map((l) => l.entrance ?? 'none')).toEqual(['none', 'fade', 'rise', 'zoom'])
+  expect((await rig.savedSlide()).layers.map((l) => l.motion?.in?.[0]?.effect ?? l.entrance ?? 'none')).toEqual(['none', 'fade', 'rise', 'zoom'])
   for (const id of ids) expect(room[id].length, `${id} sampled on the output`).toBeGreaterThan(20)
   for (const f of room[EN.none]) near(f.opacity, 1, 0.001)
   for (const id of [EN.fade, EN.rise, EN.zoom]) {
@@ -2150,14 +2154,14 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
   // Kept for the next time the item is edited; None takes one away, and Undo puts it back.
   await rig.openEditor(EN_ITEM)
   await rig.page.getByRole('button', { name: 'Animations', exact: true }).click()
-  await expect(entrance(EN.none)).toHaveValue('none')
-  await expect(entrance(EN.fade)).toHaveValue('fade')
-  await expect(entrance(EN.rise)).toHaveValue('rise')
-  await expect(entrance(EN.zoom)).toHaveValue('zoom')
-  await entrance(EN.fade).selectOption({ label: 'None' })
-  await expect(entrance(EN.fade)).toHaveValue('none')
+  await expect(await entrance(EN.none)).toHaveValue('none')
+  await expect(await entrance(EN.fade)).toHaveValue('fade')
+  await expect(await entrance(EN.rise)).toHaveValue('rise')
+  await expect(await entrance(EN.zoom)).toHaveValue('zoom')
+  await (await entrance(EN.fade)).selectOption({ label: 'None' })
+  await expect(await entrance(EN.fade)).toHaveValue('none')
   await rig.page.getByRole('button', { name: 'Undo', exact: true }).click()
   // The click on Undo closes the popover, as any click outside it does.
-  if (!(await entrance(EN.fade).isVisible())) await animations.click()
-  await expect(entrance(EN.fade)).toHaveValue('fade')
+  if (!(await heading.isVisible())) await animations.click()
+  await expect(await entrance(EN.fade)).toHaveValue('fade')
 })

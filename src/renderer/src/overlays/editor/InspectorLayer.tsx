@@ -4,7 +4,9 @@
  * layer when you need exact numbers.
  */
 import React from 'react'
-import type { Layer, LayerCondition, LayerShowWhen, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
+import type { Layer, LayerCondition, LayerShadow, LayerShowWhen, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
+import { isGradientFill } from '@shared/shape-geometry'
+import { QR_TEXT_MAX } from '@shared/qr'
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
 import { LAYER_GLYPH, LAYER_KIND_NAME } from './LayerList'
@@ -16,6 +18,24 @@ import { normaliseAngle } from './rotate'
 import { useStore } from '@/store'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { AssetSelect } from './AssetSelect'
+
+/** The layer with some of its fields set; one set to undefined is taken off. */
+export const withPatch = (layer: Layer, patch: Partial<Record<string, unknown>>): Layer => {
+  const next: Record<string, unknown> = { ...layer }
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete next[k]
+    else next[k] = v
+  }
+  return next as unknown as Layer
+}
+
+/** A two-color gradient as the inspector edits it, read from a shape's fill when it is one it wrote. */
+const GRADIENT = /^linear-gradient\(\s*(-?\d+(?:\.\d+)?)deg\s*,\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))\s*,\s*(#[0-9a-f]{3,8}|rgba?\([^)]*\))\s*\)$/i
+const gradientOf = (fill: string): { angle: number; from: string; to: string } | null => {
+  const m = GRADIENT.exec(fill.trim())
+  return m ? { angle: Number(m[1]), from: m[2], to: m[3] } : null
+}
+const gradientCss = (g: { angle: number; from: string; to: string }): string => `linear-gradient(${g.angle}deg, ${g.from}, ${g.to})`
 
 export interface InspectorLayerProps {
   layer: Layer | null
@@ -48,6 +68,8 @@ export interface InspectorLayerProps {
   boxNames: string[]
   /** The layer's Visibility (shared/visibility.ts); null is Always. */
   onShowWhen: (next: LayerShowWhen | null) => void
+  /** Any of the layer's own fields: its shadow, a camera's zoom, a QR code's link. Undefined takes one off. */
+  onPatch?: (patch: Partial<Record<string, unknown>>, coalesce?: string) => void
 }
 
 export const InspectorLayer: React.FC<InspectorLayerProps> = ({
@@ -66,7 +88,8 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   onShowWhen,
   onDuplicate,
   onDelete,
-  onVideoInput
+  onVideoInput,
+  onPatch
 }) => {
   const videoInputs = useStore((st) => st.settings?.inputs?.video) ?? []
   const pickAsset = useStableCallback((assetId: string) => onMedia({ assetId }))
@@ -81,8 +104,19 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
   const fill =
     layer.kind === 'shape' ? layer.fill : layer.kind === 'icon' ? layer.color : layer.kind === 'text' || layer.kind === 'timer' ? layer.style.color : null
-  const stroke = layer.kind === 'shape' ? layer.stroke : layer.kind === 'text' || layer.kind === 'timer' ? layer.style.stroke : null
-  const strokeable = layer.kind === 'shape' || layer.kind === 'text' || layer.kind === 'timer'
+  const framed = layer.kind === 'image' || layer.kind === 'video' || layer.kind === 'videoInput'
+  const stroke =
+    layer.kind === 'shape'
+      ? layer.stroke
+      : layer.kind === 'text' || layer.kind === 'timer'
+        ? layer.style.stroke
+        : framed
+          ? (layer.stroke ?? null)
+          : null
+  const strokeable = layer.kind === 'shape' || layer.kind === 'text' || layer.kind === 'timer' || framed
+  // A shape's fill can be a gradient of two colors.
+  const gradient = layer.kind === 'shape' && isGradientFill(layer.fill) ? gradientOf(layer.fill) : null
+  const patch = (p: Partial<Record<string, unknown>>, key?: string): void => onPatch?.(p, key && `${key}:${layer.id}`)
   // Round shapes and outlines have no corners to round: a radius field there would do nothing.
   const radius =
     layer.kind === 'image' ||
@@ -186,7 +220,25 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       {(fill !== null || strokeable) && (
         <div className={s.section}>
           <div className={s.secLabel}>Fill &amp; stroke</div>
-          {fill !== null && (
+          {layer.kind === 'shape' && onPatch && (
+            <div className={s.group} role="group" aria-label="Fill type">
+              {(['color', 'gradient'] as const).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  className={cx(s.groupBtn, (kind === 'gradient') === isGradientFill(layer.fill) && s.groupBtnOn)}
+                  onClick={() => {
+                    if (kind === 'gradient' && !isGradientFill(layer.fill))
+                      patch({ fill: gradientCss({ angle: 90, from: /^#|^rgb/i.test(layer.fill) ? layer.fill : '#3b82f6', to: '#111827' }) })
+                    if (kind === 'color' && isGradientFill(layer.fill)) patch({ fill: gradient?.from ?? '#ffffff' })
+                  }}
+                >
+                  {kind === 'color' ? 'Color' : 'Gradient'}
+                </button>
+              ))}
+            </div>
+          )}
+          {fill !== null && !(layer.kind === 'shape' && isGradientFill(layer.fill)) && (
             <ColorField
               value={fill === 'transparent' ? '#ffffff' : fill}
               title={layer.kind === 'icon' ? 'Icon color' : 'Fill color'}
@@ -194,15 +246,36 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               onChange={onFill}
             />
           )}
+          {layer.kind === 'shape' && isGradientFill(layer.fill) && (
+            gradient ? (
+              <div className={s.inline}>
+                <ColorField value={gradient.from} title="Gradient start color" width={80} onChange={(hex) => patch({ fill: gradientCss({ ...gradient, from: hex }) }, 'gradfrom')} />
+                <ColorField value={gradient.to} title="Gradient end color" width={80} onChange={(hex) => patch({ fill: gradientCss({ ...gradient, to: hex }) }, 'gradto')} />
+                <NumberInput
+                  className={s.numInput}
+                  style={{ width: 64 }}
+                  title="Gradient angle, degrees"
+                  aria-label="Gradient angle"
+                  value={gradient.angle}
+                  min={-360}
+                  max={360}
+                  decimals={0}
+                  onCommit={(n) => n !== null && patch({ fill: gradientCss({ ...gradient, angle: n }) }, 'gradangle')}
+                />
+              </div>
+            ) : (
+              <Input mono value={layer.fill} aria-label="Gradient" title="CSS gradient" onChange={(e) => patch({ fill: e.target.value }, 'gradcss')} style={{ height: 28 }} />
+            )
+          )}
           {strokeable && (
             <>
               <label className={s.check}>
                 <input
                   type="checkbox"
                   checked={stroke !== null}
-                  onChange={(e) => onStroke(e.target.checked ? { width: 3, color: '#ffffff' } : null)}
+                  onChange={(e) => onStroke(e.target.checked ? { width: framed ? 6 : 3, color: '#ffffff' } : null)}
                 />
-                Stroke
+                {framed ? 'Border' : 'Stroke'}
               </label>
               {stroke && (
                 <div className={s.inline}>
@@ -345,6 +418,76 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
         </div>
       )}
 
+      {layer.kind === 'videoInput' && onPatch && (
+        <div className={s.section}>
+          <div className={s.secLabel}>Framing</div>
+          <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+            {(
+              [
+                ['Zoom', 'scale', 1, 1, 8, 2],
+                ['X %', 'x', 0, -100, 100, 1],
+                ['Y %', 'y', 0, -100, 100, 1]
+              ] as const
+            ).map(([label, key, rest, min, max, places]) => (
+              <label key={key} className={s.fieldLabel}>
+                {label}
+                <NumberInput
+                  className={s.numInput}
+                  aria-label={`Camera ${key === 'scale' ? 'zoom' : key}`}
+                  value={layer.crop?.[key] ?? rest}
+                  min={min}
+                  max={max}
+                  decimals={places}
+                  onCommit={(n) => {
+                    if (n === null) return
+                    const crop: MediaCrop = { scale: 1, x: 0, y: 0, ...layer.crop, [key]: n }
+                    patch({ crop: crop.scale === 1 && crop.x === 0 && crop.y === 0 ? undefined : crop }, 'crop')
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {layer.kind === 'qr' && onPatch && (
+        <div className={s.section}>
+          <div className={s.secLabel}>QR code</div>
+          <label className={s.fieldLabel}>
+            Link or text
+            <Input
+              value={layer.text}
+              maxLength={QR_TEXT_MAX}
+              aria-label="QR code link"
+              placeholder="https://"
+              onChange={(e) => patch({ text: e.target.value }, 'qrtext')}
+              style={{ height: 28 }}
+            />
+          </label>
+          <div className={s.inline}>
+            <ColorField value={layer.color} title="Code color" width={96} onChange={(hex) => patch({ color: hex }, 'qrcolor')} />
+            <label className={s.check}>
+              <input
+                type="checkbox"
+                checked={layer.background !== null}
+                aria-label="QR code background"
+                onChange={(e) => patch({ background: e.target.checked ? '#ffffff' : null })}
+              />
+              Background
+            </label>
+            {layer.background !== null && (
+              <ColorField value={layer.background} title="Background color" width={96} onChange={(hex) => patch({ background: hex }, 'qrbg')} />
+            )}
+          </div>
+          <label className={s.fieldLabel}>
+            Margin (squares)
+            <NumberInput className={s.numInput} aria-label="QR code margin" value={layer.margin} min={0} max={8} decimals={0} onCommit={(n) => n !== null && patch({ margin: n })} />
+          </label>
+        </div>
+      )}
+
+      {onPatch && <ShadowFields shadow={layer.shadow ?? null} onChange={(shadow, key) => patch({ shadow: shadow ?? undefined }, key)} />}
+
       {/* A theme's text box is where slides' words go, and shows with them: a theme keeps no Visibility for it. */}
       {!themeBox?.on && <LayerVisibility layer={layer} boxNames={boxNames} onShowWhen={onShowWhen} />}
 
@@ -359,6 +502,48 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
     </>
   )
 }
+
+/** A drop shadow that follows the layer's outline. */
+const ShadowFields: React.FC<{ shadow: LayerShadow | null; onChange: (next: LayerShadow | null, coalesce?: string) => void }> = ({ shadow, onChange }) => (
+  <div className={s.section}>
+    <label className={s.check}>
+      <input
+        type="checkbox"
+        aria-label="Shadow"
+        checked={shadow !== null}
+        onChange={(e) => onChange(e.target.checked ? { x: 0, y: 12, blur: 32, color: 'rgba(0,0,0,0.55)' } : null)}
+      />
+      Shadow
+    </label>
+    {shadow && (
+      <>
+        <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+          {(
+            [
+              ['X', 'x', -500, 500],
+              ['Y', 'y', -500, 500],
+              ['Blur', 'blur', 0, 500]
+            ] as const
+          ).map(([label, key, min, max]) => (
+            <label key={key} className={s.fieldLabel}>
+              {label}
+              <NumberInput
+                className={s.numInput}
+                aria-label={`Shadow ${key}`}
+                value={shadow[key]}
+                min={min}
+                max={max}
+                decimals={0}
+                onCommit={(n) => n !== null && onChange({ ...shadow, [key]: n }, `shadow${key}`)}
+              />
+            </label>
+          ))}
+        </div>
+        <ColorField value={shadow.color} title="Shadow color" width={150} onChange={(hex) => onChange({ ...shadow, color: hex }, 'shadowcolor')} />
+      </>
+    )}
+  </div>
+)
 
 /**
  * Visibility, as ProPresenter's: the layer shows on the screens only while

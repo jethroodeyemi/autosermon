@@ -103,8 +103,8 @@ const OUTPUT_FIELDS = {
   enabled: opt(bool('On or off (off keeps it set up without lighting it).')),
   role: opt(oneOf(['audience', 'stage'], 'audience paints the program through its theme; stage faces the platform and shows a stage layout.')),
   themeId: opt(nullable(id('Slide theme for this screen; null is As designed (no slide theme: slides appear as they were made, the Slide theme menu’s first choice)'))),
-  scriptureLayoutId: opt(nullable(id('Scripture look; null uses the default'))),
-  notesLayoutId: opt(nullable(id('AI notes look; null uses the default'))),
+  scriptureLayoutId: opt(nullable(id('Scripture look, or a slide theme to set verses in (its Text and Reference boxes, with its camera and panels); null uses the default'))),
+  notesLayoutId: opt(nullable(id('AI notes look, or a slide theme to set notes in (its Text box, and its Title box for the label); null uses the default'))),
   stageLayoutId: opt(nullable(id('Stage layout (stage screens)'))),
   background: opt(nullable(str('The screen’s own colour behind everything; null is black. "Green" for a livestream means its keying green, #00b140, not CSS green.'))),
   showTimer: opt(bool('Show the timer on this screen.')),
@@ -129,14 +129,14 @@ const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, curr
   }
   if (a.themeId !== undefined) patch.themeId = a.themeId ? (await R.theme(env, a.themeId)).id : null
   if (a.scriptureLayoutId !== undefined) {
-    const l = a.scriptureLayoutId ? await R.layout(env, a.scriptureLayoutId) : null
-    if (l && l.target !== 'scripture') throw new ActionError(`${q(l.name)} is an AI notes look, not a scripture one.`)
-    patch.scriptureLayoutId = l?.id ?? null
+    const notes = a.scriptureLayoutId ? (await R.layouts(env)).find((l) => l.id === a.scriptureLayoutId && l.target === 'notes') : undefined
+    if (notes) throw new ActionError(`${q(notes.name)} is an AI notes look, not a scripture one.`)
+    patch.scriptureLayoutId = a.scriptureLayoutId ? (await R.verseLook(env, a.scriptureLayoutId)).id : null
   }
   if (a.notesLayoutId !== undefined) {
-    const l = a.notesLayoutId ? await R.layout(env, a.notesLayoutId) : null
-    if (l && l.target !== 'notes') throw new ActionError(`${q(l.name)} is a scripture look, not an AI notes one.`)
-    patch.notesLayoutId = l?.id ?? null
+    const scripture = a.notesLayoutId ? (await R.layouts(env)).find((l) => l.id === a.notesLayoutId && l.target === 'scripture') : undefined
+    if (scripture) throw new ActionError(`${q(scripture.name)} is a scripture look, not an AI notes one.`)
+    patch.notesLayoutId = a.notesLayoutId ? (await R.verseLook(env, a.notesLayoutId, 'notes')).id : null
   }
   if (a.stageLayoutId !== undefined) patch.stageLayoutId = a.stageLayoutId ? (await R.stageLayout(env, a.stageLayoutId)).id : null
   if (a.background !== undefined) patch.background = typeof a.background === 'string' && a.background.trim() ? a.background.trim() : null
@@ -529,8 +529,8 @@ export const outputActions: ActionSpec[] = [
       outputId: opt(id('Audience screen to change in this look')),
       layers: opt(anyObject('{videoInput, media, slides, props, messages}: true/false each, for that screen.')),
       themeId: opt(nullable(id('Slide theme for that screen in this look; null is As designed (no slide theme: slides appear as they were made, the Slide theme menu’s first choice)'))),
-      scriptureLayoutId: opt(nullable(id('Scripture look for that screen; null uses the default'))),
-      notesLayoutId: opt(nullable(id('AI notes look for that screen; null uses the default')))
+      scriptureLayoutId: opt(nullable(id('Scripture look for that screen, or a slide theme to set verses in; null uses the default'))),
+      notesLayoutId: opt(nullable(id('AI notes look for that screen, or a slide theme to set notes in; null uses the default')))
     }),
     async run(a, env) {
       const look = await savedLook(env, a.lookId)
@@ -550,8 +550,8 @@ export const outputActions: ActionSpec[] = [
         next.screens[output.id] = {
           layers: a.layers !== undefined ? { ...screen.layers, ...(a.layers as object) } : screen.layers,
           themeId: a.themeId !== undefined ? (a.themeId ? (await R.theme(env, a.themeId)).id : null) : screen.themeId,
-          scriptureLayoutId: a.scriptureLayoutId !== undefined ? (a.scriptureLayoutId ? (await R.layout(env, a.scriptureLayoutId)).id : null) : screen.scriptureLayoutId,
-          notesLayoutId: a.notesLayoutId !== undefined ? (a.notesLayoutId ? (await R.layout(env, a.notesLayoutId)).id : null) : screen.notesLayoutId
+          scriptureLayoutId: a.scriptureLayoutId !== undefined ? (a.scriptureLayoutId ? (await R.verseLook(env, a.scriptureLayoutId)).id : null) : screen.scriptureLayoutId,
+          notesLayoutId: a.notesLayoutId !== undefined ? (a.notesLayoutId ? (await R.verseLook(env, a.notesLayoutId, 'notes')).id : null) : screen.notesLayoutId
         }
       } else if (next.name === look.name) throw new ActionError('Nothing to change: give a name, or an outputId with what to change on it.')
       remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))

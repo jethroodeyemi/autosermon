@@ -7,6 +7,9 @@
 import { CANVAS, defaultTextStyle, makeId, stageTextStyle } from '@shared/defaults'
 import { themedItem } from '@shared/theming'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
+import { coerceLookMove, coerceMotion } from '@shared/motion'
+import { LOOK_MOVE_GUIDE, MOTION_GUIDE } from '../guide'
+import { NEXT_THEME_MAX_S } from '@shared/verse-slide'
 import { STAGE_OBJECT_KINDS, newStageObject } from '@shared/stage'
 import type { DisplayLayout, LayoutRegion, LayoutRegionKind, StageLayout, StageObject, StageObjectKind, Theme, ThemeTextSlot } from '@shared/types'
 import { coerceLayout, coerceStageLayout, coerceTheme } from '../../../formats'
@@ -46,16 +49,47 @@ const THEME_FIELDS = {
   textOpacity: opt(nullable(num('The words’ opacity, 0 to 1; null leaves each slide’s own.'))),
   textRotation: opt(nullable(num('The words’ turn in degrees, clockwise; null leaves each slide’s own.'))),
   textEntrance: opt(nullable(oneOf(['fade', 'rise', 'zoom', 'none'], 'How the words come on as a slide appears; none or null leaves each slide’s own.'))),
+  textMotion: opt(
+    nullable(
+      anyObject(
+        `How the words move by themselves: ${MOTION_GUIDE} null leaves each slide’s own.`
+      )
+    )
+  ),
   textBoxes: opt(
     list(
       anyObject(
-        'A named text box: {name, textStyle?, rect? or position + size?, opacity?, rotation?, entrance?, sampleText?}. A slide’s text box of that name, or one whose name says it is the same kind (title, subtitle, reference), takes its style and place. Changes the box of that name, or adds it; rect null leaves each slide’s box where it is.'
+        'A named text box: {name, textStyle?, rect? or position + size?, opacity?, rotation?, entrance?, motion? (as textMotion), sampleText?}. A slide’s text box of that name, or one whose name says it is the same kind (title, subtitle, reference), takes its style and place. Changes the box of that name, or adds it; rect null leaves each slide’s box where it is.'
       ),
       'The theme’s named text boxes beside its main one, Text (which textStyle, textRect and the text fields change).'
     )
   ),
   removeTextBoxes: opt(list(str('A named text box.'), 'Named text boxes to take off the theme.')),
-  active: opt(bool('Shown in the theme menus.'))
+  move: opt(nullable(anyObject(LOOK_MOVE_GUIDE))),
+  active: opt(bool('Shown in the theme menus.')),
+  thenThemeId: opt(
+    nullable(
+      id('For verses set in this theme (a screen’s scriptureLayoutId): the slide theme a reading moves to after thenAfter seconds — full screen, then beside the camera. null stays in this one.')
+    )
+  ),
+  thenAfter: opt(num(`Seconds before the reading moves to thenThemeId, 0 to ${NEXT_THEME_MAX_S}; 8 when not given.`))
+}
+
+/** The theme a reading moves to, with these arguments (Theme.next). */
+const withNext = async (a: Record<string, unknown>, env: ActionEnv, theme: Theme): Promise<Theme> => {
+  if (a.thenThemeId === undefined && a.thenAfter === undefined) return theme
+  const next = { ...theme }
+  if (a.thenThemeId === null) {
+    next.next = null
+    return next
+  }
+  const themeId = a.thenThemeId !== undefined ? (await R.theme(env, a.thenThemeId)).id : theme.next?.themeId
+  if (!themeId) throw new ActionError('thenAfter needs thenThemeId: the theme the reading moves to.')
+  if (themeId === theme.id) throw new ActionError('thenThemeId must be another theme.')
+  const after = typeof a.thenAfter === 'number' ? a.thenAfter : (theme.next?.after ?? 8)
+  if (after < 0 || after > NEXT_THEME_MAX_S) throw new ActionError(`thenAfter goes from 0 to ${NEXT_THEME_MAX_S} seconds.`)
+  next.next = { themeId, after }
+  return next
 }
 
 /** The theme's named text boxes with these arguments: added or changed by name, or taken off. */
@@ -95,6 +129,12 @@ const withBoxes = (a: Record<string, unknown>, theme: Theme): Theme => {
       if (spec.entrance === null || spec.entrance === 'none') delete next.entrance
       else if (spec.entrance === 'fade' || spec.entrance === 'rise' || spec.entrance === 'zoom') next.entrance = spec.entrance
       else if (spec.entrance !== undefined) throw new ActionError(`${path}.entrance must be fade, rise, zoom or none.`)
+      if (spec.motion === null) delete next.motion
+      else if (spec.motion !== undefined) {
+        const motion = coerceMotion(spec.motion)
+        if (!motion) throw new ActionError(`${path}.motion must be {in?, out?, change?, again?, loop?} with at least one, or null.`)
+        next.motion = motion
+      }
       if (typeof spec.sampleText === 'string') next.sampleText = spec.sampleText
       if (at >= 0) slots[at] = next
       else slots.push(next)
@@ -117,6 +157,19 @@ const withWords = (a: Record<string, unknown>, theme: Theme): Theme => {
   else if (typeof a.textRotation === 'number') next.textRotation = a.textRotation
   if (a.textEntrance === null || a.textEntrance === 'none') delete next.textEntrance
   else if (a.textEntrance === 'fade' || a.textEntrance === 'rise' || a.textEntrance === 'zoom') next.textEntrance = a.textEntrance
+  if (a.textMotion === null) delete next.textMotion
+  else if (a.textMotion !== undefined) {
+    const motion = coerceMotion(a.textMotion)
+    if (!motion) throw new ActionError('textMotion must be {in?, out?, change?, again?, loop?} with at least one, or null.')
+    next.textMotion = motion
+  }
+  // How the layers it shares with the look before it move into their places here (shared/motion.ts).
+  if (a.move === null) delete next.move
+  else if (a.move !== undefined) {
+    const move = coerceLookMove(a.move)
+    if (!move) throw new ActionError('move must be {duration (ms), ease, curve?} or null.')
+    next.move = move
+  }
   return next
 }
 
@@ -255,7 +308,7 @@ export const lookActions: ActionSpec[] = [
         updatedAt: now
       }
       base.textRect = textRectFrom(a, null)
-      const clean = coerceTheme(withBoxes(a, withWords(a, base)))
+      const clean = coerceTheme(await withNext(a, env, withBoxes(a, withWords(a, base))))
       if (!clean) throw new ActionError('That theme could not be made.')
       const saved = await saveTheme(env, clean, null)
       return { summary: `Made the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
@@ -285,7 +338,7 @@ export const lookActions: ActionSpec[] = [
     },
     async run(a, env) {
       const before = await R.theme(env, a.themeId)
-      const next = themeAfter(a, env, before)
+      const next = await withNext(a, env, themeAfter(a, env, before))
       const saved = await saveTheme(env, next, before)
       return { summary: `Updated the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
     }

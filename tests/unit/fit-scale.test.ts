@@ -74,6 +74,8 @@ function rig(m: Model): { outer: HTMLElement; inner: HTMLElement } {
   const inner = {
     style,
     parentElement: outer,
+    setAttribute: () => undefined,
+    removeAttribute: () => undefined,
     getBoundingClientRect: () => {
       const { top, height } = layout()
       return drawn(rect(m.pad, top, m.w - m.pad, top + height))

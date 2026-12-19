@@ -74,7 +74,8 @@ import { MESSAGE_THEMES_ADDED_IN, sampleMessageThemes, sampleMessages } from '@s
 import { BLUR_BLEED, backgroundSizeOf, blurRadius, cropTransform, layeredFit, objectFitOf } from '@shared/media-fit'
 import { boxFill } from '@shared/box-fill'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
-import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
+import { isGradientFill, isPolygonShape, polygonClip, polygonPoints } from '@shared/shape-geometry'
+import { qrSvg } from '@shared/qr'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import {
@@ -752,7 +753,16 @@ const layeredPictureHtml = (src: string, fit: 'blur' | 'custom', crop: unknown, 
 const boxCss = (layer: Layer): string =>
   `left:${num(layer.rect.x, 0)}px;top:${num(layer.rect.y, 0)}px;` +
   `width:${num(layer.rect.w, EXPORT_WIDTH)}px;height:${num(layer.rect.h, EXPORT_HEIGHT)}px;` +
-  `opacity:${num(layer.opacity, 1)};transform:rotate(${num(layer.rotation, 0)}deg);`
+  `opacity:${num(layer.opacity, 1)};transform:rotate(${num(layer.rotation, 0)}deg);` +
+  (layer.shadow
+    ? `filter:drop-shadow(${num(layer.shadow.x, 0)}px ${num(layer.shadow.y, 0)}px ${Math.max(0, num(layer.shadow.blur, 0))}px ${cssSafe(layer.shadow.color) || 'rgba(0,0,0,.5)'});`
+    : '')
+
+/** A border over a picture, video or camera, inside its box and round its corners. */
+const frameStrokeHtml = (stroke: { width: number; color: string } | null | undefined, radius: number): string =>
+  stroke && num(stroke.width, 0) > 0
+    ? `<div style="position:absolute;inset:0;border:${num(stroke.width, 0)}px solid ${cssSafe(stroke.color) || '#fff'};border-radius:${radius}px"></div>`
+    : ''
 
 const textCss = (style: TextStyle): string => {
   let out = `justify-content:${V_ALIGN[style.verticalAlign] ?? 'center'};`
@@ -860,7 +870,25 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
     )
   }
 
+  if (layer.kind === 'qr') {
+    return `<div class="ly" style="${box}">${qrSvg(layer.text, cssSafe(layer.color) || '#000', layer.background ? cssSafe(layer.background) || null : null, layer.margin)}</div>`
+  }
+
   if (layer.kind === 'shape') {
+    if (isPolygonShape(layer.shape) && isGradientFill(layer.fill)) {
+      // A gradient is a box cut to the outline, as the slide renderer draws it.
+      const w = num(layer.rect.w, EXPORT_WIDTH)
+      const h = num(layer.rect.h, EXPORT_HEIGHT)
+      const sw = layer.stroke ? Math.max(0, num(layer.stroke.width, 0)) : 0
+      const stroke = sw
+        ? `<svg width="100%" height="100%" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="position:absolute;inset:0;display:block">` +
+          `<polygon points="${polygonPoints(layer.shape, w, h, sw)}" fill="none" stroke="${esc(cssSafe(layer.stroke?.color) || '#000')}" stroke-width="${sw}" stroke-linejoin="round"/></svg>`
+        : ''
+      return (
+        `<div class="ly" style="${box}"><div style="position:absolute;inset:0;background:${cssSafe(layer.fill)};` +
+        `clip-path:${polygonClip(layer.shape, w, h)}"></div>${stroke}</div>`
+      )
+    }
     if (isPolygonShape(layer.shape)) {
       // A polygon with its stroke inside the box, as the slide renderer draws it (shape-geometry.ts).
       const w = num(layer.rect.w, EXPORT_WIDTH)
@@ -906,7 +934,8 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
 
   if (layer.kind === 'videoInput') {
     // A live camera has no still to export: its box, as a video's plate.
-    return `<div class="ly" style="${box}background:#000;border-radius:${Math.max(0, num(layer.radius, 0))}px"></div>`
+    const r = Math.max(0, num(layer.radius, 0))
+    return `<div class="ly" style="${box}background:#000;border-radius:${r}px">${frameStrokeHtml(layer.stroke, r)}</div>`
   }
 
   const src = mediaUrl(layer.assetId, layer.url, assets)
@@ -920,12 +949,13 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   if (layeredFit(layer.fit)) {
     return (
       `<div class="ly" style="${box}border-radius:${radius}px;overflow:hidden">` +
-      `${layeredPictureHtml(src, layer.fit, layer.crop, num(layer.rect.w, EXPORT_WIDTH), num(layer.rect.h, EXPORT_HEIGHT))}</div>`
+      `${layeredPictureHtml(src, layer.fit, layer.crop, num(layer.rect.w, EXPORT_WIDTH), num(layer.rect.h, EXPORT_HEIGHT))}` +
+      `${frameStrokeHtml(layer.stroke, radius)}</div>`
     )
   }
   return (
     `<div class="ly" style="${box}border-radius:${radius}px;overflow:hidden">` +
-    `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:${objectFitOf(layer.fit)}"></div>`
+    `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:${objectFitOf(layer.fit)}">${frameStrokeHtml(layer.stroke, radius)}</div>`
   )
 }
 

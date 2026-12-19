@@ -34,6 +34,7 @@ import type {
   VerseRef
 } from '../../../shared/types'
 import { messageFields, messageValuesFrom, missingFields } from '../../../shared/messages'
+import { QR_TEXT_MAX, qrSvg } from '../../../shared/qr'
 import { browsableMedia } from '../../../shared/media'
 import { quickSearchMode } from '../../../shared/bible-search'
 import { LAN_LICENSED_PER_REQUEST, VerseBudget } from '../bible/licensed'
@@ -696,6 +697,25 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       return
     }
     res.type('html').send(displayPage({ version: deps.version, display: deps.displayConfig() }))
+  })
+
+  /*
+   * A QR code layer's picture, for the web display: the page has no encoder of
+   * its own, and this is the same code the app's screens draw (shared/qr.ts).
+   * Behind the display's own gate, as the page that asks for it is.
+   */
+  app.get('/qr.svg', (req, res) => {
+    if (!displayGate().allowed) {
+      res.status(403).end()
+      return
+    }
+    const one = (v: unknown): string => (typeof v === 'string' ? v : '')
+    const color = /^[#\w(),.%\s-]{1,40}$/.test(one(req.query.c)) ? one(req.query.c) : '#000000'
+    const bg = one(req.query.b)
+    const background = bg && /^[#\w(),.%\s-]{1,40}$/.test(bg) ? bg : null
+    const margin = Math.max(0, Math.min(8, Number.parseInt(one(req.query.m), 10) || 0))
+    const svg = qrSvg(one(req.query.t).slice(0, QR_TEXT_MAX), color, background, margin)
+    res.set('Cache-Control', 'public, max-age=3600').type('image/svg+xml').send(svg || '<svg xmlns="http://www.w3.org/2000/svg"/>')
   })
 
   /* ----------------------------------------------------------- remote */

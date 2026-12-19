@@ -223,7 +223,10 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
       const w = getComputedStyle(wrap)
       // Past the box an entrance or a fade runs on (always there on the screens), to what the layer draws.
       const outer = wrap.firstElementChild as HTMLElement | null
-      const first = (outer?.hasAttribute('data-layer-motion') ? outer.firstElementChild : outer) as HTMLElement | null
+      let first = (outer?.hasAttribute('data-layer-motion') ? outer.firstElementChild : outer) as HTMLElement | null
+      // And past the boxes its motion's steps, its loop and its new words are drawn in (shared/motion.ts).
+      while (first && (first.hasAttribute('data-words-out') || first.hasAttribute('data-motion-box') || first.hasAttribute('data-motion-loop') || first.hasAttribute('data-words-in')))
+        first = (first.hasAttribute('data-words-out') ? first.nextElementSibling : first.firstElementChild) as HTMLElement | null
       const box: Record<string, string> = {}
       if (first) {
         const c = getComputedStyle(first) as unknown as Record<string, string>

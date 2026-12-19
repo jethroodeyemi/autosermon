@@ -17,6 +17,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Background,
+  QrLayer,
   HtmlLayer,
   IconLayer,
   Layer,
@@ -40,7 +41,7 @@ import type {
 import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
 import { MAIN_SLOT, MAIN_SLOT_ID, TEXT_NAMES, freeName, isPlainStack, normalName, roleOf, stackKey, themeStack } from '@shared/text-slots'
 import { withActions } from '@shared/slide-actions'
-import type { SlideAction } from '@shared/types'
+import type { LookMove, SlideAction } from '@shared/types'
 import { useStore } from '@/store'
 import { markUnsavedWork, useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { newId } from '@/lib/id'
@@ -62,7 +63,9 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
-import { boundsOf as canvasBoundsOf, EditorCanvas, ENTRANCES, KEEP_ON_PAGE, PAGE, SURFACE, type Entrance, type ZoomMode } from './editor/EditorCanvas'
+import { boundsOf as canvasBoundsOf, EditorCanvas, KEEP_ON_PAGE, PAGE, SURFACE, type ZoomMode } from './editor/EditorCanvas'
+import { MotionPanel } from './editor/MotionPanel'
+import { withPatch } from './editor/InspectorLayer'
 import { keepOnPage } from '@shared/snap'
 import { SlideList } from './editor/SlideList'
 import { EntryList, type EntryRow } from './editor/EntryList'
@@ -70,6 +73,7 @@ import { LAYER_GLYPH, LayerList } from './editor/LayerList'
 import { pickLayers } from './editor/layer-select'
 import { InspectorText } from './editor/InspectorText'
 import { InspectorSlide } from './editor/InspectorSlide'
+import { ThemeVerses } from './editor/ThemeVerses'
 import { InspectorLayer, InspectorLayers } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
@@ -114,7 +118,8 @@ const SHAPES: Array<{ name: string; shape: ShapeName; radius: string; corner: nu
   { name: 'Ellipse', shape: 'ellipse', radius: '50%', corner: 0 },
   { name: 'Triangle', shape: 'triangle', radius: '0', corner: 0 },
   { name: 'Star', shape: 'star', radius: '0', corner: 0 },
-  { name: 'Arrow', shape: 'arrow', radius: '0', corner: 0 }
+  { name: 'Arrow', shape: 'arrow', radius: '0', corner: 0 },
+  { name: 'Parallelogram', shape: 'parallelogram', radius: '0', corner: 0 }
 ]
 
 const TRANSITIONS: Array<{ value: TransitionKind; label: string }> = [
@@ -201,6 +206,7 @@ const themeToSlide = (theme: Theme): Slide => ({
       visible: true,
       locked: false,
       ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
+      ...(theme.textMotion ? { motion: theme.textMotion } : {}),
       text: theme.sampleText || 'This is a line of text',
       style: theme.textStyle,
       highlights: [],
@@ -218,6 +224,7 @@ const themeToSlide = (theme: Theme): Slide => ({
         visible: true,
         locked: false,
         ...(slot.entrance ? { entrance: slot.entrance } : {}),
+        ...(slot.motion ? { motion: slot.motion } : {}),
         text: slot.sampleText || slot.name,
         style: slot.style,
         highlights: [],
@@ -286,6 +293,7 @@ const slotsFrom = (layers: readonly Layer[]): ThemeTextSlot[] | undefined => {
       opacity: l.opacity,
       rotation: l.rotation,
       ...(l.entrance ? { entrance: l.entrance } : {}),
+      ...(l.motion ? { motion: l.motion } : {}),
       sampleText: l.text
     })
   )
@@ -372,7 +380,8 @@ const wordsFrom = (base: Theme, sample: TextLayer | undefined): Partial<Theme> =
   return {
     textOpacity: typeof base.textOpacity === 'number' || sample.opacity !== 1 ? sample.opacity : undefined,
     textRotation: typeof base.textRotation === 'number' || sample.rotation !== 0 ? sample.rotation : undefined,
-    textEntrance: sample.entrance
+    textEntrance: sample.entrance,
+    textMotion: sample.motion
   }
 }
 
@@ -504,6 +513,22 @@ const makeVideoInput = (inputId: string | null): VideoInputLayer => ({
   inputId,
   fit: 'cover',
   radius: 0
+})
+
+/** A QR code: a link a phone pointed at the stream or the screen can open. */
+const makeQr = (): QrLayer => ({
+  id: newId(),
+  kind: 'qr',
+  name: 'QR code',
+  rect: centred(360, 360),
+  rotation: 0,
+  opacity: 1,
+  visible: true,
+  locked: false,
+  text: 'https://example.org',
+  color: '#000000',
+  background: '#ffffff',
+  margin: 2
 })
 
 /** What a pick from the media window is for; see the round-trip in the editor. */
@@ -698,6 +723,41 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const itemTheme = themeMode ? null : newSlideTheme(item?.themeId, defaultThemeId, (id) => themeById(themes, id))
   const { push } = useToast()
   const { menu, openAt, openUnder, close: closeMenu, isOpen: menuOpen } = useMenu()
+  /*
+   * A slide theme's Verses section (editor/ThemeVerses.tsx): the audience
+   * screens that set their verses in it, changed at once as the Themes
+   * window's "Attached to" is, and the theme a reading moves to, saved at once
+   * on the library's record so the editor's own Save (themeFrom) keeps it.
+   */
+  const allOutputs = useStore((st) => st.program.outputs)
+  const audience = useMemo(() => allOutputs.filter((o) => o.role !== 'stage'), [allOutputs])
+  const attachVerses = async (outputId: string, target: 'scripture' | 'notes', on: boolean): Promise<void> => {
+    if (!theme) return
+    try {
+      await window.autosermon['program:updateOutput'](outputId, { [target === 'notes' ? 'notesLayoutId' : 'scriptureLayoutId']: on ? theme.id : null })
+    } catch (err) {
+      push('error', `Could not ${on ? 'attach' : 'detach'} “${theme.name}”. ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  const saveNext = async (next: Theme['next']): Promise<void> => {
+    const rec = theme && useStore.getState().themes.find((t) => t.id === theme.id)
+    if (!rec) return
+    try {
+      await saveTheme({ ...rec, next, updatedAt: Date.now() })
+    } catch (err) {
+      push('error', `Could not change “${rec.name}”. ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  /** A theme's Look change (Animations): how the layers it shares with the last look move in, saved at once on the library's record as Then move to is. */
+  const saveMove = async (move: LookMove | null): Promise<void> => {
+    const rec = theme && useStore.getState().themes.find((t) => t.id === theme.id)
+    if (!rec) return
+    try {
+      await saveTheme({ ...rec, move, updatedAt: Date.now() })
+    } catch (err) {
+      push('error', `Could not change “${rec.name}”. ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   /** What this editor is called to the rest of the app while it holds unsaved edits (hooks/useUnsavedWork.ts). */
   const unsavedKey = overlayMode ? 'overlay-editor' : 'slide-editor'
   /** Closes this editor: a prop or message theme editor closes on its own. */
@@ -725,6 +785,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const [pop, setPop] = useState<null | 'icon' | 'shape' | 'anim'>(null)
   const [iconQuery, setIconQuery] = useState('')
   const [playToken, setPlayToken] = useState(0)
+  // What the last Play played: the layers' entrances, or their exits.
+  const [playMode, setPlayMode] = useState<'in' | 'out'>('in')
   const [exporting, setExporting] = useState(false)
   const [saving, setSaving] = useState(false)
   /** A new prop or theme is being made from the rail. */
@@ -1715,6 +1777,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             opacity: l.opacity,
             rotation: l.rotation,
             ...(l.entrance ? { entrance: l.entrance } : {}),
+            ...(l.motion ? { motion: l.motion } : {}),
             sampleText: l.text
           }
         })
@@ -2182,6 +2245,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     { label: 'Add timer', onSelect: () => insertLayer(makeTimer()) },
     { label: 'Add HTML layer', onSelect: () => insertLayer(makeHtml()) },
     { label: 'Add video input', onSelect: () => insertLayer(makeVideoInput(firstInput)) },
+    { label: 'Add QR code', onSelect: () => insertLayer(makeQr()) },
     { sep: true },
     { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(), onSelect: () => pasteLayers() },
     {
@@ -2241,7 +2305,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
     { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
     { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) },
-    { glyph: <CameraIcon size={14} />, title: 'Video input', onClick: () => insertLayer(makeVideoInput(firstInput)) }
+    { glyph: <CameraIcon size={14} />, title: 'Video input', onClick: () => insertLayer(makeVideoInput(firstInput)) },
+    { glyph: '▦', title: 'QR code', onClick: () => insertLayer(makeQr()) }
   ]
 
   const iconMatches = ICONS.filter(([, name]) => name.includes(iconQuery.trim().toLowerCase()))
@@ -2382,11 +2447,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               (l) => {
                 if (l.kind === 'shape') return { ...l, stroke }
                 if (l.kind === 'text' || l.kind === 'timer') return { ...l, style: { ...l.style, stroke } } as Layer
+                // A border round a picture, a video or a camera.
+                if (l.kind === 'image' || l.kind === 'video' || l.kind === 'videoInput') return { ...l, stroke } as Layer
                 return l
               },
               coalesce
             )
           }}
+          onPatch={(patch, coalesce) =>
+            primaryLayer && updateLayer(primaryLayer.id, (l) => withPatch(l, patch), coalesce)
+          }
           onRadius={(radius, coalesce) =>
             primaryLayer &&
             updateLayer(
@@ -2451,6 +2521,17 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             item && !themeMode && !overlayMode
               ? (actions: SlideAction[]) => updateSlideAt(slideIndex, (sl) => withActions(sl, actions))
               : undefined
+          }
+          after={
+            theme && (
+              <ThemeVerses
+                theme={theme}
+                themes={allThemes}
+                outputs={audience}
+                onAttach={(outputId, target, on) => void attachVerses(outputId, target, on)}
+                onNext={(next) => void saveNext(next)}
+              />
+            )
           }
         />
       )
@@ -2609,7 +2690,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             open={pop === 'anim'}
             onClose={() => setPop(null)}
             className={s.pop}
-            style={{ top: 36, right: 0, width: 300, zIndex: 80 }}
+            style={{ top: 36, right: 0, width: 360, zIndex: 80 }}
           >
             {/* A theme has no transition to keep, and a prop or a message comes up at the screens' prop fade, so their editors offer none. */}
             {!single && (<>
@@ -2655,41 +2736,20 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             </>)}
 
             <div className={s.popTitle} style={{ paddingTop: single ? 0 : 12 }}>
-              Layer entrance
+              Layer animations
             </div>
-            {layers.length === 0 ? (
-              <p className={s.note}>No layers</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflow: 'auto' }}>
-                {layers.map((l) => (
-                  <div key={l.id} className={s.inline}>
-                    <span className={s.layerGlyph}>{LAYER_GLYPH[l.kind]}</span>
-                    <span className={cx(s.layerName, 'truncate')} style={{ fontSize: 12 }}>
-                      {l.name}
-                    </span>
-                    <Select
-                      value={l.entrance ?? 'none'}
-                      title={`Entrance for ${l.name}`}
-                      style={{ height: 26, width: 110 }}
-                      onChange={(e) => {
-                        const next = e.target.value as Entrance
-                        updateLayer(l.id, (x) => {
-                          const { entrance: _was, ...rest } = x
-                          return (next === 'none' ? rest : { ...rest, entrance: next }) as Layer
-                        })
-                      }}
-                      options={ENTRANCES.map((x) => ({ value: x.value, label: x.label }))}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-            <p className={s.note} style={{ paddingTop: 8 }}>
-              Played on the screens as the slide appears
-            </p>
-            <Button block size="md" style={{ marginTop: 8 }} onClick={() => setPlayToken((t) => t + 1)}>
-              ▶ Play preview
-            </Button>
+            <MotionPanel
+              layers={layers}
+              selectedId={selection[0] ?? null}
+              onSelect={(id) => setSelection([id])}
+              onChange={(id, next) => updateLayer(id, () => next)}
+              onPlay={(mode) => {
+                setPlayMode(mode)
+                setPlayToken((t) => t + 1)
+              }}
+              glyph={(l) => LAYER_GLYPH[l.kind]}
+              look={theme ? { move: allThemes.find((t) => t.id === theme.id)?.move ?? null, onChange: (move) => void saveMove(move) } : undefined}
+            />
           </Popover>
         </div>
 
@@ -2837,6 +2897,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               hand={hand}
               resolveAsset={resolveAsset}
               playToken={playToken}
+              playMode={playMode}
               transitions={!single}
               onSelect={selectLayer}
               onEditLayer={setEditingLayerId}

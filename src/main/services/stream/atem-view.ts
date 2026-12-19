@@ -163,7 +163,7 @@ const meView = (state: AtemState): AtemView['me'] => {
       inTransition: me.fadeToBlack?.inTransition ?? false,
       rate: me.fadeToBlack?.rate ?? 25
     },
-    keys: Array.from({ length: keyCount }, (_, k) => ({ onAir: me.upstreamKeyers[k]?.onAir ?? false }))
+    keys: Array.from({ length: keyCount }, (_, k) => ({ onAir: me.upstreamKeyers[k]?.onAir ?? false, fill: me.upstreamKeyers[k]?.fillSource ?? 0 }))
   }
 }
 
@@ -261,6 +261,7 @@ export const atemView = (state: AtemState, address: string): AtemView => {
     me: meView(state),
     dsks: state.video.downstreamKeyers.map((d) => ({
       onAir: d?.onAir ?? false,
+      fill: d?.sources?.fillSource ?? 0,
       tie: d?.properties?.tie ?? false,
       inTransition: d?.inTransition ?? false,
       rate: d?.properties?.rate ?? 25

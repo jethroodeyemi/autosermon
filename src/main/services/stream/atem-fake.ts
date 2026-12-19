@@ -241,6 +241,14 @@ export class FakeAtem extends EventEmitter implements AtemLike {
     if (address === 'nobody') return
     setTimeout(() => {
       this.state = miniExtremeState()
+      // A chroma key of this input on air, as a church keying AutoSermon's graphics has it.
+      const keyed = Number(process.env.AUTOSERMON_FAKE_ATEM_KEY)
+      const k = this.me.upstreamKeyers[0] as { fillSource: number; mixEffectKeyType: number; onAir: boolean } | undefined
+      if (k && Number.isInteger(keyed) && keyed > 0) {
+        k.fillSource = keyed
+        k.mixEffectKeyType = Enums.MixEffectKeyType.Chroma
+        k.onAir = true
+      }
       this.emit('connected')
       this.changed('info')
     }, 40)

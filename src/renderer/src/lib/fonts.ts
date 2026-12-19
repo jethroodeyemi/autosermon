@@ -34,3 +34,20 @@ export const preloadSlideFonts = (options: { every?: boolean } = {}): void => {
     void (text === undefined ? document.fonts.load(font) : document.fonts.load(font, text)).catch(() => undefined)
   }
 }
+
+/** The fonts a text box can be set in: the bundled faces and the common system ones. */
+export const FONTS: Array<{ value: string; label: string }> = [
+  { value: 'Geist', label: 'Default (Geist)' },
+  { value: 'Geist Mono', label: 'Geist Mono' },
+  { value: 'Inter', label: 'Inter' },
+  { value: 'Anton', label: 'Anton' },
+  { value: 'Georgia', label: 'Georgia' },
+  { value: 'Times New Roman', label: 'Times New Roman' },
+  { value: 'Playfair Display', label: 'Playfair Display' },
+  { value: 'Arial', label: 'Arial' },
+  { value: 'Helvetica', label: 'Helvetica' },
+  { value: 'Verdana', label: 'Verdana' },
+  { value: 'Trebuchet MS', label: 'Trebuchet MS' },
+  { value: 'Impact', label: 'Impact' },
+  { value: 'Courier New', label: 'Courier New' }
+]

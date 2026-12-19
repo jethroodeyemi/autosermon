@@ -11,7 +11,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Layer, Rect, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
+import { ENTRANCE_MS, ENTRANCE_STAGGER_MS } from '@shared/entrance'
+import { entrancesOf, exitSpan, stepsSpan } from '@shared/motion'
 import { ClockedSlideView } from './clock'
 import { SilentMedia } from '@/components/slide/MediaFrame'
 import { VideoInputs } from '@/components/slide/LiveInput'
@@ -37,14 +38,6 @@ export const SURFACE: Surface = { width: CANVAS.width, height: CANVAS.height }
 
 export type ZoomMode = 'fit' | 0.5 | 1 | 2
 
-export type Entrance = 'none' | 'fade' | 'rise' | 'zoom'
-
-export const ENTRANCES: Array<{ value: Entrance; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'fade', label: 'Fade in' },
-  { value: 'rise', label: 'Rise' },
-  { value: 'zoom', label: 'Zoom' }
-]
 
 /** Doc -> surface mapping: the 16:9 document, letterboxed into the surface. */
 interface Mapping {
@@ -172,6 +165,8 @@ export interface EditorCanvasProps {
   resolveAsset: (id: string) => string | undefined
   /** Bumped by the Animations popover to replay the entrance preview. */
   playToken: number
+  /** What Play plays: the layers' entrances, or their exits. */
+  playMode?: 'in' | 'out'
   /** False where the screens play no slide transition (a theme, a prop, a message theme): the preview plays none either. */
   transitions?: boolean
   onSelect: (ids: string[]) => void
@@ -197,6 +192,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   hand,
   resolveAsset,
   playToken,
+  playMode = 'in',
   transitions = true,
   onSelect,
   onEditLayer,
@@ -216,7 +212,6 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const [avail, setAvail] = useState({ w: 0, h: 0 })
   const [marquee, setMarquee] = useState<Rect | null>(null)
   const [guides, setGuides] = useState<SnapGuide[]>([])
-  const [playT, setPlayT] = useState<number | null>(null)
 
   /* ------------------------------------------------------- measurement */
 
@@ -591,58 +586,33 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
   /* ------------------------------------------------- entrance playback */
 
+  /*
+   * Play draws the slide as the screens do, entrances or exits and all, by
+   * the same keyframes (shared/motion.ts), for as long as the slowest takes;
+   * then it is the slide being edited again.
+   */
+  const [playing, setPlaying] = useState<'in' | 'out' | null>(null)
   useEffect(() => {
     if (!playToken || !slide) return
-    const count = slide.layers.length
-    const total = ENTRANCE_MS + ENTRANCE_STAGGER_MS * Math.max(0, count - 1)
-    const start = performance.now()
-    let raf = 0
-    const step = (now: number): void => {
-      const t = now - start
-      if (t >= total) {
-        setPlayT(null)
-        return
-      }
-      setPlayT(t)
-      raf = requestAnimationFrame(step)
-    }
-    raf = requestAnimationFrame(step)
+    const shown = slide.layers.filter((l) => l.visible !== false)
+    const total =
+      playMode === 'out'
+        ? exitSpan(shown)
+        : shown.reduce((most, l, i) => {
+            const steps = entrancesOf(l)
+            if (steps.length) return Math.max(most, stepsSpan(steps, l))
+            return l.entrance && !l.motion ? Math.max(most, ENTRANCE_MS + i * ENTRANCE_STAGGER_MS) : most
+          }, 0)
+    setPlaying(playMode)
+    const id = window.setTimeout(() => setPlaying(null), total + 250)
     return () => {
-      cancelAnimationFrame(raf)
-      setPlayT(null)
+      window.clearTimeout(id)
+      setPlaying(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playToken])
 
-  const previewSlide = useMemo<Slide | null>(() => {
-    if (!slide) return null
-    if (playT === null) return slide
-    const eased = (p: number): number => 1 - Math.pow(1 - Math.min(1, Math.max(0, p)), 3)
-    return {
-      ...slide,
-      layers: slide.layers.map((l, i) => {
-        // The layer's own entrance, by the numbers the screens use (shared/entrance.ts).
-        const kind = l.entrance
-        if (!kind) return l
-        const p = eased((playT - i * ENTRANCE_STAGGER_MS) / ENTRANCE_MS)
-        const opacity = l.opacity * p
-        if (kind === 'fade') return { ...l, opacity } as Layer
-        if (kind === 'rise')
-          return { ...l, opacity, rect: { ...l.rect, y: l.rect.y + (1 - p) * ENTRANCE_RISE } } as Layer
-        const k = ENTRANCE_ZOOM_FROM + (1 - ENTRANCE_ZOOM_FROM) * p
-        return {
-          ...l,
-          opacity,
-          rect: {
-            x: l.rect.x + (l.rect.w * (1 - k)) / 2,
-            y: l.rect.y + (l.rect.h * (1 - k)) / 2,
-            w: l.rect.w * k,
-            h: l.rect.h * k
-          }
-        } as Layer
-      })
-    }
-  }, [slide, playT])
+  const previewSlide = slide
 
   /* ------------------------------------------------------------ render */
 
@@ -755,6 +725,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   <ClockedSlideView transparency
                     // A layer the screens hide by its Visibility still has to be seen here to be edited.
                     allLayers
+                    entrances={playing === 'in'}
+                    leaving={playing === 'out' ? {} : undefined}
                     slide={previewSlide}
                     width={docW}
                     resolveAsset={resolveAsset}

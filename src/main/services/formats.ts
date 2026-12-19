@@ -22,6 +22,9 @@ import { coerceDismiss } from '@shared/messages'
 import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
 import { coerceSlideActions } from '@shared/slide-actions'
 import { isLayerEntrance } from '@shared/entrance'
+import { coerceLookMove, coerceMotion } from '@shared/motion'
+import { QR_TEXT_MAX } from '@shared/qr'
+import { NEXT_THEME_MAX_S } from '@shared/verse-slide'
 import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
@@ -184,9 +187,9 @@ const FITS = MEDIA_FITS
  * the operator had turned the fill off on.
  */
 const BG_TYPES = ['none', 'solid', 'gradient', 'image', 'video'] as const
-const LAYER_KINDS = ['text', 'timer', 'html', 'icon', 'shape', 'image', 'video', 'videoInput'] as const
+const LAYER_KINDS = ['text', 'timer', 'html', 'icon', 'shape', 'image', 'video', 'videoInput', 'qr'] as const
 const SLIDE_KINDS = ['text', 'timer', 'image', 'video', 'scripture', 'blank'] as const
-const SHAPES = ['rectangle', 'rounded', 'circle', 'ellipse', 'triangle', 'star', 'arrow'] as const
+const SHAPES = ['rectangle', 'rounded', 'circle', 'ellipse', 'triangle', 'star', 'arrow', 'parallelogram'] as const
 const TRANSITIONS = ['none', 'fade', 'slide', 'zoom'] as const
 const REGION_KINDS = ['scripture', 'reference', 'note', 'timer', 'message'] as const
 const MEDIA_KINDS = ['image', 'video', 'audio'] as const
@@ -276,6 +279,9 @@ export const coerceLayer = (v: unknown): Layer | null => {
     visible: bool(v.visible, true),
     locked: bool(v.locked, false),
     ...(isLayerEntrance(v.entrance) ? { entrance: v.entrance } : {}),
+    // Its entrance and exit, only when it has one (shared/motion.ts).
+    ...(coerceMotion(v.motion) ? { motion: coerceMotion(v.motion) } : {}),
+    ...(coerceShadow(v.shadow) ? { shadow: coerceShadow(v.shadow) } : {}),
     // Its Visibility conditions, only when it has any (shared/visibility.ts).
     ...(coerceLayerShowWhen(v.showWhen) ? { showWhen: coerceLayerShowWhen(v.showWhen) } : {})
   }
@@ -308,13 +314,27 @@ export const coerceLayer = (v: unknown): Layer | null => {
       return { ...base, kind: 'html', html: str(v.html), css: str(v.css) }
     case 'icon':
       return { ...base, kind: 'icon', glyph: str(v.glyph, '★'), color: str(v.color, '#ffffff') }
-    case 'videoInput':
+    case 'videoInput': {
+      const crop = coerceCrop(v.crop)
+      const stroke = coerceStroke(v.stroke)
       return {
         ...base,
         kind: 'videoInput',
         inputId: nullableStr(v.inputId),
         fit: oneOf(v.fit, ['contain', 'cover', 'fill'] as const, 'cover'),
-        radius: num(v.radius, 0)
+        radius: num(v.radius, 0),
+        ...(stroke ? { stroke } : {}),
+        ...(crop ? { crop } : {})
+      }
+    }
+    case 'qr':
+      return {
+        ...base,
+        kind: 'qr',
+        text: str(v.text).slice(0, QR_TEXT_MAX),
+        color: str(v.color, '#000000'),
+        background: v.background === null ? null : str(v.background, '#ffffff'),
+        margin: clamp(Math.round(num(v.margin, 1)), 0, 8)
       }
     case 'shape':
       return {
@@ -327,6 +347,7 @@ export const coerceLayer = (v: unknown): Layer | null => {
       }
     default: {
       const crop = coerceCrop(v.crop)
+      const stroke = coerceStroke(v.stroke)
       return {
         ...base,
         kind,
@@ -337,7 +358,8 @@ export const coerceLayer = (v: unknown): Layer | null => {
         loop: bool(v.loop, kind === 'video'),
         autoplay: bool(v.autoplay, kind === 'video'),
         muted: bool(v.muted, true),
-        radius: num(v.radius, 0)
+        radius: num(v.radius, 0),
+        ...(stroke ? { stroke } : {})
       }
     }
   }
@@ -530,6 +552,15 @@ export const coerceTheme = (v: unknown): Theme | null => {
   if (typeof v.textOpacity === 'number' && Number.isFinite(v.textOpacity)) theme.textOpacity = clamp(v.textOpacity, 0, 1)
   if (typeof v.textRotation === 'number' && Number.isFinite(v.textRotation)) theme.textRotation = v.textRotation
   if (isLayerEntrance(v.textEntrance)) theme.textEntrance = v.textEntrance
+  const textMotion = coerceMotion(v.textMotion)
+  if (textMotion) theme.textMotion = textMotion
+  // The theme a reading hands over to, and after how long (shared/verse-slide.ts).
+  if (isRecord(v.next) && typeof v.next.themeId === 'string' && v.next.themeId.trim() && v.next.themeId !== theme.id) {
+    theme.next = { themeId: v.next.themeId, after: clamp(num(v.next.after, 6), 0, NEXT_THEME_MAX_S) }
+  }
+  // How the layers it shares with another look move into their places here (shared/motion.ts).
+  const move = coerceLookMove(v.move)
+  if (move) theme.move = move
   const slots = coerceTextSlots(v.textSlots)
   if (slots.length > 0) theme.textSlots = slots
   // Its pieces back to front: only keys a theme writes, each once.
@@ -565,6 +596,8 @@ const coerceTextSlots = (v: unknown): ThemeTextSlot[] => {
     if (typeof raw.opacity === 'number' && Number.isFinite(raw.opacity)) slot.opacity = clamp(raw.opacity, 0, 1)
     if (typeof raw.rotation === 'number' && Number.isFinite(raw.rotation)) slot.rotation = raw.rotation
     if (isLayerEntrance(raw.entrance)) slot.entrance = raw.entrance
+    const motion = coerceMotion(raw.motion)
+    if (motion) slot.motion = motion
     out.push(slot)
   }
   return out

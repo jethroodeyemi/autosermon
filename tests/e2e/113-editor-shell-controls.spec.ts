@@ -282,6 +282,13 @@ test.beforeEach(reset)
 const animations = (scope: Locator): Locator => scope.getByRole('button', { name: 'Animations', exact: true })
 /** The popover: the one box that holds the "Slide transition" title. */
 const transitionPop = (scope: Locator): Locator => scope.getByText('Slide transition', { exact: true }).locator('xpath=..')
+/** A layer's row in the popover's list of layers. */
+const motionRow = (scope: Locator, name: string): Locator => scope.locator('[data-motion-panel] [role="option"]').filter({ hasText: name })
+/** A layer's entrance effect: its row picked, then the effect shown for it. */
+const entranceFor = async (scope: Locator, name: string): Promise<Locator> => {
+  await motionRow(scope, name).click()
+  return scope.locator(`select[title="Entrance for ${name}"]`)
+}
 
 test.describe('Animations', () => {
   test('the button opens the transition and entrance lists, and a second click shuts them', async () => {
@@ -290,9 +297,9 @@ test.describe('Animations', () => {
 
     await animations(scope).click()
     await expect(scope.getByText('Slide transition', { exact: true })).toBeVisible()
-    await expect(scope.getByText('Layer entrance', { exact: true })).toBeVisible()
+    await expect(scope.getByText('Layer animations', { exact: true })).toBeVisible()
     // Every layer of the slide has its own entrance to set.
-    for (const name of [`${P} words`, `${P} A`, `${P} B`]) await expect(scope.locator(`select[title="Entrance for ${name}"]`)).toBeVisible()
+    for (const name of [`${P} words`, `${P} A`, `${P} B`]) await expect(await entranceFor(scope, name)).toBeVisible()
 
     await animations(scope).click()
     await expect(scope.getByText('Slide transition', { exact: true })).toBeHidden()
@@ -347,7 +354,7 @@ test.describe('Animations', () => {
   test('a layer’s entrance is an edit of the slide: one undo step, saved with that layer alone, and None takes it off', async () => {
     const scope = await openItemEditor()
     await animations(scope).click()
-    const entrance = scope.locator(`select[title="Entrance for ${P} A"]`)
+    const entrance = await entranceFor(scope, `${P} A`)
     await expect(entrance).toHaveValue('none')
     await entrance.selectOption('fade')
     await expect(entrance).toHaveValue('fade')
@@ -359,26 +366,26 @@ test.describe('Animations', () => {
     await expect(toast('Saved 2 slides')).toBeVisible()
     const layers = (await savedItem()).slides[0].layers
     expect(layers.map((l) => l.id)).toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
-    expect(layers.map((l) => l.entrance ?? 'none')).toEqual(['none', 'fade', 'none'])
+    expect(layers.map((l) => l.motion?.in?.[0]?.effect ?? l.entrance ?? 'none')).toEqual(['none', 'fade', 'none'])
 
     // None takes the field off again, rather than saving "none".
     await animations(scope).click()
-    await scope.locator(`select[title="Entrance for ${P} A"]`).selectOption('none')
+    await (await entranceFor(scope, `${P} A`)).selectOption('none')
     await saveButton(scope).click()
-    await expect.poll(async () => JSON.stringify((await savedItem()).slides[0].layers)).not.toMatch(/entrance/)
+    await expect.poll(async () => JSON.stringify((await savedItem()).slides[0].layers)).not.toMatch(/entrance|"motion"/)
   })
 
-  test('Play preview fades the chosen layer in on the canvas and puts the slide back', async () => {
+  test('Play entrance fades the chosen layer in on the canvas and puts the slide back', async () => {
     const scope = await openItemEditor()
     const a = await onScreen(250, 600) // layer A
     const words = await onScreen(400, 300) // the words, whose entrance stays None
 
     await animations(scope).click()
-    await scope.locator(`select[title="Entrance for ${P} A"]`).selectOption('fade')
+    await (await entranceFor(scope, `${P} A`)).selectOption('fade')
     // Saved first, so what the preview leaves behind can be told from the edit itself.
     await saveButton(scope).click()
     await expect(unsaved(scope)).toHaveCount(0)
-    if (!(await scope.getByText('Layer entrance', { exact: true }).isVisible())) await animations(scope).click()
+    if (!(await scope.getByText('Layer animations', { exact: true }).isVisible())) await animations(scope).click()
 
     /*
      * The preview lasts well under a second, so it is watched from inside the
@@ -390,14 +397,15 @@ test.describe('Animations', () => {
       ([ax, ay, wx, wy]) =>
         new Promise<{ a: number[]; w: number[] }>((resolve) => {
           const clip = document.querySelector('[class*="frameClip"]')!
+          // The entrance is a CSS animation, so what is painted is the computed opacity.
           const opacityAt = (x: number, y: number): number =>
             document
               .elementsFromPoint(x, y)
-              .filter((el): el is HTMLElement => el instanceof HTMLElement && clip.contains(el) && el.style.opacity !== '')
-              .reduce((product, el) => product * Number(el.style.opacity), 1)
+              .filter((el): el is HTMLElement => el instanceof HTMLElement && clip.contains(el))
+              .reduce((product, el) => product * Number(getComputedStyle(el).opacity), 1)
           const out = { a: [] as number[], w: [] as number[] }
-          const play = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Play preview'))
-          if (!play) throw new Error('there is no Play preview button')
+          const play = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Play entrance'))
+          if (!play) throw new Error('there is no Play entrance button')
           out.a.push(opacityAt(ax, ay))
           out.w.push(opacityAt(wx, wy))
           play.click()

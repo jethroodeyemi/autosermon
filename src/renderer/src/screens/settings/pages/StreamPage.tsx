@@ -9,7 +9,7 @@
  */
 import React, { useMemo, useState } from 'react'
 import type { StreamAppEvent, StreamSettings, StreamSourceKey, SwitchRule } from '@shared/types'
-import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, coerceServerUrl, sourceName } from '@shared/stream'
+import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, coerceServerUrl, keyedOnAir, sourceName } from '@shared/stream'
 import { isStageOutput } from '@shared/stage'
 import { makeId } from '@shared/defaults'
 import { useStore } from '@/store'
@@ -28,6 +28,7 @@ import {
   SelectRow,
   Stack,
   StatusRow,
+  SwitchRow,
   TextRow,
   useSettings,
   useSettingsTab
@@ -263,6 +264,67 @@ const CamerasCard: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettin
   )
 }
 
+/**
+ * The screen plugged into the ATEM for its graphics: keyed there on its
+ * background colour, and taken straight to air while a look fills it.
+ */
+const GraphicsCard: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void; cameras: DeviceChoice[] }> = ({ s, patch, cameras }) => {
+  const atem = useStore((st) => st.stream?.atem)
+  const outputs = useStore((st) => st.program.outputs)
+  const audience = outputs.filter((o) => !isStageOutput(o))
+  const g = s.atem
+  const set = (next: Partial<StreamSettings['atem']>): void => patch({ atem: { ...g, ...next } })
+  const screen = audience.find((o) => o.id === g.graphicsOutputId) ?? null
+  const connected = atem?.status === 'connected'
+  const inputs = connected ? atem.inputs.filter((i) => i.kind === 'external') : []
+  const chosen = g.graphicsInput
+  const inputName = (chosen !== null && inputs.find((i) => i.id === chosen)?.long) || `input ${chosen}`
+  const inputOptions = [
+    { value: '', label: 'Choose…' },
+    ...inputs.map((i) => ({ value: String(i.id), label: i.long || i.short || `Input ${i.id}` })),
+    ...(chosen !== null && !inputs.some((i) => i.id === chosen) ? [{ value: String(chosen), label: `Input ${chosen}` }] : [])
+  ]
+  const needs = !screen?.background
+    ? 'Needs a background color on the screen (Settings → Outputs)'
+    : connected && chosen !== null && !keyedOnAir(atem, chosen)
+      ? `Needs a key of ${inputName} on air`
+      : 'Back to the key as the look goes'
+  return (
+    <Card title="Graphics">
+      <SelectRow
+        label="Screen"
+        desc="Plugged into the ATEM, keyed on its background color"
+        value={g.graphicsOutputId ?? ''}
+        options={[{ value: '', label: 'None' }, ...audience.map((o) => ({ value: o.id, label: o.name }))]}
+        onChange={(id) => set({ graphicsOutputId: id || null })}
+      />
+      {g.graphicsOutputId && (
+        <>
+          <SelectRow
+            label="Input"
+            desc="Where it comes in on the ATEM"
+            value={chosen === null ? '' : String(chosen)}
+            options={inputOptions}
+            onChange={(v) => set({ graphicsInput: v ? Number(v) : null })}
+          />
+          <SwitchRow label="Cut to it for full-screen looks" desc={needs} checked={g.cutToGraphics} onChange={(cutToGraphics) => set({ cutToGraphics })} />
+          {s.sender !== 'app' && (
+            <DeviceRow
+              label="Program"
+              desc="Capture device carrying the ATEM’s program; never shown on this screen"
+              list={cameras}
+              device={g.programDevice}
+              index={g.programDeviceIndex}
+              none="None"
+              onChange={(programDevice, programDeviceIndex) => set({ programDevice, programDeviceIndex })}
+            />
+          )}
+        </>
+      )}
+    </Card>
+  )
+}
+
 const SwitcherTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void; cameras: DeviceChoice[] }> = ({ s, patch, cameras }) => {
   const stream = useStore((st) => st.stream)
   const outputs = useStore((st) => st.program.outputs)
@@ -330,6 +392,7 @@ const SwitcherTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettin
               onChange={(multiviewDevice, multiviewDeviceIndex) => patch({ atem: { ...s.atem, multiviewDevice, multiviewDeviceIndex } })}
             />
           </Card>
+          <GraphicsCard s={s} patch={patch} cameras={cameras} />
           <Card title="Sending">
             <SegRow
               label="Sent by"

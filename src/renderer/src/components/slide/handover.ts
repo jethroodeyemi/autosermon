@@ -17,6 +17,21 @@
  * until it is covered, so the screen never dips on the way.
  */
 import type { Background, Layer, Slide, TextLayer } from '@shared/types'
+import { entrancesOf } from '@shared/motion'
+
+/**
+ * A layer that plays its entrance on every slide it is on, never carrying on:
+ * the older kind of entrance (shared/entrance.ts), and one set to build again
+ * with every slide (a lower third that goes and builds afresh for each
+ * point). One with motion of its own (shared/motion.ts) otherwise carries on
+ * when the next slide has the same layer — a theme's lower-third bar stays up
+ * from line to line rather than building in again with each — and plays it
+ * when it is new.
+ */
+const replays = (l: Layer): boolean => (!l.motion && Boolean(l.entrance)) || l.motion?.again === true
+
+/** A layer that comes in with an entrance of either kind. */
+const enters = (l: Layer): boolean => replays(l) || entrancesOf(l).length > 0
 
 export interface Handover {
   /** The element each of the new slide's layers is drawn as: the one an old layer it carries on was drawn as, else one of its own. */
@@ -112,10 +127,10 @@ export function planHandover(
   const old = shown(from)
   const used = new Set<string>()
   const keyOf = (l: Layer): string => oldKeys.get(l.id) ?? l.id
-  // A layer with an entrance makes it on every slide, as it always has: it never carries on to the next.
+  // A layer with an older entrance makes it on every slide, as it always has: it never carries on to the next.
   const carries = (n: Layer, o: Layer): boolean =>
     mode === 'same' ||
-    (!n.entrance && (mode === 'cut' || look(n) === look(o) || (box(n) !== null && box(n) === box(o))))
+    (!replays(n) && (mode === 'cut' || look(n) === look(o) || (box(n) !== null && box(n) === box(o))))
 
   const matched = new Map<string, Layer>()
   for (const n of next) {
@@ -125,9 +140,27 @@ export function planHandover(
       used.add(o.id)
     }
   }
+  /*
+   * The same thing on screen in a new look — the screen's theme changed, say
+   * from a verse full screen to the verse beside the camera: a layer of the
+   * same name and kind in both is the same element, moved where the new look
+   * has it (SlideView animates the move), so a camera is not opened again
+   * and a panel slides into its new place rather than cutting.
+   */
+  if (mode === 'same') {
+    for (const n of next) {
+      if (matched.has(n.id)) continue
+      const o = old.find((x) => !used.has(x.id) && x.kind === n.kind && x.name.trim() !== '' && x.name === n.name)
+      if (o) {
+        matched.set(n.id, o)
+        used.add(o.id)
+      }
+    }
+  }
   for (const n of next) {
     if (matched.has(n.id)) continue
-    const o = n.entrance
+    // One with an entrance is new unless it is the very layer (by id) that was up.
+    const o = enters(n)
       ? undefined
       : (old.find((x) => !used.has(x.id) && look(x) === look(n)) ??
         (box(n) !== null ? old.find((x) => !used.has(x.id) && box(x) === box(n)) : undefined))
@@ -150,7 +183,7 @@ export function planHandover(
   }
   for (const n of next) {
     if (matched.has(n.id)) continue
-    const fresh = mode === 'fade' || Boolean(n.entrance)
+    const fresh = mode === 'fade' || enters(n)
     let k = n.id
     for (let i = 2; taken.has(k) || (fresh && drawn.has(k)); i++) k = `${n.id}~${i}`
     keys.set(n.id, k)

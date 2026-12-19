@@ -940,6 +940,8 @@ export interface ApiSchema {
   'stream:take': () => Promise<void>
   'stream:setOverlay': (on: boolean) => Promise<void>
   'stream:setAutoMode': (mode: import('./types').AutoSwitchSettings['mode']) => Promise<void>
+  /** The screen plugged into the ATEM for its graphics: whether a look fills it edge to edge now. */
+  'stream:graphicsCover': (outputId: string, covered: boolean) => Promise<void>
   /** For the stream window: the person detector's runtime and model, downloaded the first time. */
   'stream:visionFiles': () => Promise<{ loader: string; wasm: ArrayBuffer; model: ArrayBuffer }>
   /** The Stream page is open (or not): its cameras and suggestions need the stream window running. */
@@ -1083,7 +1085,7 @@ export const API_KEYS: ApiKey[] = [
   'recorder:openFolder', 'recorder:devices',
   'stream:state', 'stream:setKey', 'stream:clearKey', 'stream:start', 'stream:stop', 'stream:installEncoder',
   'stream:preview', 'stream:program', 'stream:cut', 'stream:transition', 'stream:take', 'stream:setOverlay',
-  'stream:setAutoMode', 'stream:watch', 'stream:visionFiles', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame',
+  'stream:setAutoMode', 'stream:graphicsCover', 'stream:watch', 'stream:visionFiles', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame',
   'atem:connect', 'atem:disconnect', 'atem:command',
   'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',
   'ai:assistantConfirm', 'ai:assistantAttach', 'ai:assistantStop',

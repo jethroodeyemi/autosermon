@@ -335,7 +335,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await expect(unsaved()).toBeVisible()
   await page().locator('button[title^="Save ("]').click()
   await expect(unsaved()).toHaveCount(0)
-  expect(await savedTheme()).toMatchObject({ textOpacity: 0.5, textRotation: 10, textEntrance: 'rise' })
+  expect(await savedTheme()).toMatchObject({ textOpacity: 0.5, textRotation: 10, textMotion: { in: [{ effect: 'rise' }] } })
 
   // Opened again, the words are as they were left.
   await openTheme()
@@ -353,7 +353,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await expect
     .poll(async () => {
       const words = (await rig.saved(item)).slides[0].layers.find((l) => l.kind === 'text') as TextLayer
-      return { opacity: words.opacity, rotation: words.rotation, entrance: words.entrance }
+      return { opacity: words.opacity, rotation: words.rotation, entrance: words.motion?.in?.[0]?.effect ?? words.entrance }
     })
     .toEqual({ opacity: 0.5, rotation: 10, entrance: 'rise' })
 
@@ -370,6 +370,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await expect(unsaved()).toHaveCount(0)
   const plain = await savedTheme()
   expect(plain.textEntrance).toBeUndefined()
+  expect(plain.textMotion).toBeUndefined()
   expect(plain).toMatchObject({ textOpacity: 1, textRotation: 0 })
   await rig.closeEditor()
 })

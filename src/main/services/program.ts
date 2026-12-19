@@ -119,6 +119,11 @@ const publishedSettings = (s: Settings): string =>
     s.inputs?.video,
     s.integrations?.proPresenter,
     s.integrations?.proPresenterFolder,
+    // The screen plugged into the ATEM for its graphics, and the device carrying the ATEM's program.
+    s.stream?.switcher,
+    s.stream?.atem.graphicsOutputId,
+    s.stream?.atem.programDevice,
+    s.stream?.atem.programDeviceIndex,
     // The screens as written: one this service changes without publishing (a monitor plugged in) is published as it lands.
     s.display.outputs
   ])
@@ -827,6 +832,12 @@ const publish = (): void => {
   state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
   // The video inputs, for every screen to open the one it shows; one removed from Settings comes down.
   state.videoInputs = ctx.settings().inputs?.video ?? []
+  // The screen plugged into the ATEM for its graphics, and the device carrying the ATEM's program (Settings › Stream).
+  const stream = ctx.settings().stream
+  const feed = stream?.switcher === 'atem' && stream.atem.graphicsOutputId ? stream.atem : null
+  state.switcherFeed = feed
+    ? { outputId: feed.graphicsOutputId!, programDevice: feed.programDevice, programDeviceIndex: feed.programDeviceIndex ?? 0 }
+    : null
   if (state.videoInput && !state.videoInputs.some((i) => i.id === state.videoInput!.inputId)) state.videoInput = null
   // When this media went up: the same background sent again keeps its time (see ProgramState.mediaAt).
   const media = mediaKey(state.media)

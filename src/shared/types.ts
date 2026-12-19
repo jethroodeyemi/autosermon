@@ -15,7 +15,7 @@ export type Id = string
 
 export type SlideKind = 'text' | 'timer' | 'image' | 'video' | 'scripture' | 'blank'
 
-export type LayerKind = 'text' | 'timer' | 'html' | 'icon' | 'shape' | 'image' | 'video' | 'videoInput'
+export type LayerKind = 'text' | 'timer' | 'html' | 'icon' | 'shape' | 'image' | 'video' | 'videoInput' | 'qr'
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify'
 export type VerticalAlign = 'top' | 'middle' | 'bottom'
@@ -114,8 +114,98 @@ export interface LayerBase {
   locked: boolean
   /** How it comes onto the screens as its slide appears (shared/entrance.ts); none when absent. */
   entrance?: 'fade' | 'rise' | 'zoom'
+  /**
+   * Its entrance and exit, with their own timing (shared/motion.ts). Set, it
+   * is what the screens play, in place of `entrance`.
+   */
+  motion?: LayerMotion
+  /** A drop shadow that follows its outline: a box, a shape, a picture's own edges. */
+  shadow?: LayerShadow | null
   /** Shown on the screens only while these hold (shared/visibility.ts); absent is always. */
   showWhen?: LayerShowWhen | null
+}
+
+/** How a layer moves (shared/motion.ts): the effect of one step of its entrance or exit. */
+export type MotionEffect = 'fade' | 'rise' | 'drop' | 'slide' | 'wipe' | 'grow' | 'zoom' | 'scale' | 'pop' | 'turn' | 'blur' | 'flicker'
+/** Where a slide, wipe or grow comes in from or leaves by; for a zoom, scale, pop or turn, the point it is about. */
+export type MotionSide = 'left' | 'right' | 'top' | 'bottom' | 'center' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+/** A text box's words moved whole, or one line, word or letter after another. */
+export type MotionPieces = 'box' | 'line' | 'word' | 'letter'
+/** Which pieces go first: from the first, from the last, in no order, or from the middle out. */
+export type MotionOrder = 'forward' | 'backward' | 'random' | 'middle'
+/** The curve a step moves on; custom is the step's own `curve`. */
+export type MotionEase = 'smooth' | 'snappy' | 'gentle' | 'swift' | 'bounce' | 'linear' | 'custom'
+
+/** One effect of an entrance or exit. A layer's steps play together, each on its own clock. */
+export interface MotionStep {
+  effect: MotionEffect
+  /** Slide, wipe, grow: where it comes from. Zoom, scale, pop, turn: the point it is about. Absent is the usual for the effect. */
+  side?: MotionSide
+  /** Text boxes: the words in pieces, one after another. Absent is the box whole. */
+  pieces?: MotionPieces
+  /** Which pieces go first; absent is from the first. */
+  order?: MotionOrder
+  /** Milliseconds from one piece to the next; absent takes the usual for the pieces. */
+  stagger?: number
+  /** Milliseconds after its slide comes up, or after it starts to go. */
+  delay: number
+  /** Milliseconds it takes (each piece, for pieces). */
+  duration: number
+  ease: MotionEase
+  /** For a custom ease: cubic-bezier(x1, y1, x2, y2). */
+  curve?: [number, number, number, number]
+  /** Slide, rise, drop: how far it travels, in slide units. Absent: its own size for a slide, a short way for a rise or drop. */
+  distance?: number
+  /** Zoom, scale, pop: the size it starts at, 1 being its own (0.7 is 70%). */
+  size?: number
+  /** Turn: the angle it starts at, in degrees clockwise (negative turns it from the left). */
+  angle?: number
+  /** Wipe: a soft edge rather than a hard one. */
+  soft?: boolean
+  /** Wipe: the tail follows the edge this many milliseconds behind, so it runs across and is gone (a line that runs round a box). */
+  trail?: number
+  /** Kept inside its own box: it comes from behind the box's edge rather than crossing it. */
+  clip?: boolean
+}
+
+/** How a text box that stays up from slide to slide takes its new words. */
+export type MotionChange = 'cut' | 'fade' | 'again'
+
+/** Moving while it is up, over and over. */
+export type MotionLoopEffect = 'pulse' | 'float' | 'spin' | 'breathe' | 'shine'
+export interface MotionLoop {
+  effect: MotionLoopEffect
+  /** Milliseconds for one round. */
+  period: number
+}
+
+/** A layer's entrance and exit, and how it moves while it is up. Each part may be absent: it is simply there, or simply gone. */
+export interface LayerMotion {
+  /** Its entrance: the effects played together as its slide comes up. */
+  in?: MotionStep[]
+  /** Its exit: the effects played together, backwards, as it goes. */
+  out?: MotionStep[]
+  /** Text boxes that stay up: new words cut in (absent), cross-fade, or leave by the exit as the new ones come by the entrance. */
+  change?: MotionChange
+  /** Comes in again with every slide, rather than staying up from one slide to the next. */
+  again?: boolean
+  /** Moves while it is up, once its entrance is over. */
+  loop?: MotionLoop
+}
+
+/** How the layers two looks share move from one place to the other as a screen changes look (Theme.move). */
+export interface LookMove {
+  duration: number
+  ease: MotionEase
+  curve?: [number, number, number, number]
+}
+
+/** A drop shadow, in canvas units: its offset, its blur and its colour. */
+export interface LayerShadow {
+  x: number
+  y: number
+  blur: number
+  color: string
 }
 
 /** A layer's Visibility in the Layer tab, as ProPresenter's: all of the conditions, or any of them. */
@@ -196,7 +286,7 @@ export interface IconLayer extends LayerBase {
   color: string
 }
 
-export type ShapeName = 'rectangle' | 'rounded' | 'circle' | 'ellipse' | 'triangle' | 'star' | 'arrow'
+export type ShapeName = 'rectangle' | 'rounded' | 'circle' | 'ellipse' | 'triangle' | 'star' | 'arrow' | 'parallelogram'
 
 export interface ShapeLayer extends LayerBase {
   kind: 'shape'
@@ -218,6 +308,8 @@ export interface MediaLayer extends LayerBase {
   autoplay: boolean
   muted: boolean
   radius: number
+  /** A border round the frame. */
+  stroke?: { width: number; color: string } | null
 }
 
 /**
@@ -231,9 +323,31 @@ export interface VideoInputLayer extends LayerBase {
   inputId: Id | null
   fit: 'contain' | 'cover' | 'fill'
   radius: number
+  /** A border round the box. */
+  stroke?: { width: number; color: string } | null
+  /**
+   * The picture zoomed and moved in its box, to frame the preacher: 1 is the
+   * fit's own size. Absent is the fit as it is.
+   */
+  crop?: MediaCrop
 }
 
-export type Layer = TextLayer | TimerLayer | HtmlLayer | IconLayer | ShapeLayer | MediaLayer | VideoInputLayer
+/**
+ * A QR code: a giving page, a sign-up form, the church's website, read by a
+ * phone pointed at the stream or the screen.
+ */
+export interface QrLayer extends LayerBase {
+  kind: 'qr'
+  /** What a phone reads from it: a link, or any words. */
+  text: string
+  color: string
+  /** The square it sits on; null is none (the colour must then stand out from what is behind). */
+  background: string | null
+  /** The clear border round the code, in modules (squares); 1 or 2 is plenty on a coloured square. */
+  margin: number
+}
+
+export type Layer = TextLayer | TimerLayer | HtmlLayer | IconLayer | ShapeLayer | MediaLayer | VideoInputLayer | QrLayer
 
 export interface SlideCanvas {
   width: number
@@ -514,6 +628,8 @@ export interface Theme {
   textRotation?: number
   /** How the words come on as a slide appears (shared/entrance.ts), or absent to leave each slide's own. */
   textEntrance?: 'fade' | 'rise' | 'zoom'
+  /** How the words come and go (shared/motion.ts), or absent to leave each slide's own. */
+  textMotion?: LayerMotion
   /**
    * The theme's other text boxes, by name: a Title, a Reference, or the
    * names a church's own slides use ("points-title"). A slide's text box of
@@ -530,6 +646,18 @@ export interface Theme {
    * in front of a box (a logo meant to stay on top). See shared/text-slots.ts.
    */
   stack?: string[]
+  /**
+   * For verses (shared/verse-slide.ts): after this many seconds of a reading,
+   * the screen sets it in another theme — up full screen as it is read out,
+   * then beside the preacher. Absent, it stays in this one.
+   */
+  next?: { themeId: Id; after: number } | null
+  /**
+   * As a screen changes to this look from another while something is up (the
+   * squeeze from full screen to beside the preacher), the layers the two
+   * share by name move to their places here at this pace. Absent, the usual.
+   */
+  move?: LookMove | null
   sampleText: string
   createdAt: number
   updatedAt: number
@@ -547,6 +675,7 @@ export interface ThemeTextSlot {
   opacity?: number
   rotation?: number
   entrance?: 'fade' | 'rise' | 'zoom'
+  motion?: LayerMotion
   /** The words the theme editor and previews show in it. */
   sampleText: string
 }
@@ -1531,6 +1660,15 @@ export interface ProgramState {
   audio: ProgramAudio | null
   /** The video inputs (Settings → Inputs), mirrored so every screen can open the one it shows. */
   videoInputs?: VideoInput[]
+  /**
+   * The screen plugged into an ATEM for its graphics (Settings › Stream),
+   * and the capture device carrying that switcher's program, '' if none is
+   * named. That screen says when a look fills it; a camera from that device
+   * would show the screen inside itself there, so it is drawn in the
+   * screen's background colour, and the switcher's own picture shows
+   * through the key.
+   */
+  switcherFeed?: { outputId: Id; programDevice: string; programDeviceIndex: number } | null
   /** How long a prop or a message takes to fade in or out, in ms; mirrored from settings. */
   propsFadeMs?: number
   /** Wall-clock time the slide layer's content went up, for scrolling text on a slide. */
@@ -2268,6 +2406,16 @@ export interface StreamSettings {
     programDevice: string
     /** Which of the devices with that name, from 0; absent is the first. */
     programDeviceIndex?: number
+    /** The screen plugged into the switcher for its graphics, keyed on its background colour; null for none. */
+    graphicsOutputId: Id | null
+    /** The switcher input that screen comes in on; null until chosen. */
+    graphicsInput: number | null
+    /**
+     * While a look fills that screen (a verse full screen, a title), the
+     * program cuts to its input, and back as it goes: the picture straight,
+     * not through the key. Only while the switcher keys that input on air.
+     */
+    cutToGraphics: boolean
   }
   auto: AutoSwitchSettings
 }
@@ -2306,9 +2454,10 @@ export interface AtemView {
     /** What the next transition takes: the background, and each upstream key. */
     next: { background: boolean; keys: boolean[] }
     fadeToBlack: { black: boolean; inTransition: boolean; rate: number }
-    keys: Array<{ onAir: boolean }>
+    /** Each upstream key: on air, and the input it keys (its fill). */
+    keys: Array<{ onAir: boolean; fill: number }>
   } | null
-  dsks: Array<{ onAir: boolean; tie: boolean; inTransition: boolean; rate: number }>
+  dsks: Array<{ onAir: boolean; fill: number; tie: boolean; inTransition: boolean; rate: number }>
   multiview: { windowCount: number; layout: number; swapped: boolean; windows: Array<{ index: number; source: number }> } | null
   streaming: {
     state: 'idle' | 'connecting' | 'streaming' | 'stopping'
@@ -2406,7 +2555,8 @@ export interface StreamState {
     mode: AutoSwitchSettings['mode']
     /** What the rules want on air, and why; null when it is already on. */
     suggestion: { source: StreamSourceKey; reason: string } | null
-    held: 'manual' | 'shot' | null
+    /** Why the change wanted is not made: a manual cut, the shot too young, or a full-screen look on the graphics input. */
+    held: 'manual' | 'shot' | 'graphics' | null
     /** People and movement on each source, as last measured. */
     signals: Record<StreamSourceKey, { people: number | null; motion: number }>
     vision: { state: 'off' | 'starting' | 'running' | 'failed'; error: string | null }

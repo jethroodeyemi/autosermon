@@ -9,6 +9,11 @@
  * Entries are keyed on their id and the moment they went up, never on their
  * contents: a prop edited while it is up, or a message whose timer ticks,
  * re-renders in place, and a ticker inside it keeps running.
+ *
+ * One whose layers move by themselves (shared/motion.ts) — a lower third
+ * that wipes in and slides away — is not faded as a whole: its layers play
+ * their own entrances and exits, those with none fading at the same pace, and
+ * it is kept until the slowest exit is over (`exitMs`).
  */
 import React, { useEffect, useState } from 'react'
 
@@ -25,6 +30,14 @@ interface Shown<T> {
 }
 
 const keyOf = (e: OverlayEntry): string => `${e.id}:${e.at}`
+
+/** How an entry is drawn: as it comes up and stays, or as it goes; `fade` is the stack's fade, in ms. */
+export interface OverlayPhase {
+  leaving: boolean
+  fade: number
+  /** Its layers move by themselves: the entry is not faded as a whole. */
+  own: boolean
+}
 
 /** What is on screen next: everything up, in the order it went up, plus what is still fading out. */
 const settle = <T extends OverlayEntry>(before: Shown<T>[], entries: readonly T[], keepLeaving: boolean): Shown<T>[] => {
@@ -44,7 +57,8 @@ export function OverlayStack<T extends OverlayEntry>({
   instant,
   hidden,
   kind,
-  render
+  render,
+  motion
 }: {
   entries: readonly T[]
   /** How long each fades in and out; 0 cuts. */
@@ -54,9 +68,16 @@ export function OverlayStack<T extends OverlayEntry>({
   /** Blacked out: hidden, but left running so nothing starts over when it comes back. */
   hidden: boolean
   kind: 'prop' | 'message'
-  render: (entry: T) => React.ReactNode
+  render: (entry: T, phase: OverlayPhase) => React.ReactNode
+  /**
+   * Whether an entry's layers move by themselves, and how long its slowest
+   * exit takes, in ms. Absent, every entry fades as a whole.
+   */
+  motion?: (entry: T) => { own: boolean; exitMs: number }
 }): React.ReactElement | null {
   const fade = instant ? 0 : Math.max(0, fadeMs)
+  // How long each one that has come down is kept: its fade, or its slowest exit.
+  const keepFor = (entry: T): number => (instant ? 0 : Math.max(fade, motion?.(entry).exitMs ?? 0))
   const [shown, setShown] = useState<Shown<T>[]>(() => settle([], entries, false))
   const [seen, setSeen] = useState(entries)
 
@@ -68,23 +89,25 @@ export function OverlayStack<T extends OverlayEntry>({
    */
   if (seen !== entries) {
     setSeen(entries)
-    setShown((before) => settle(before, entries, fade > 0))
+    setShown((before) => settle(before, entries, !instant).filter((s) => s.leftAt === null || keepFor(s.entry) > 0))
   }
 
-  // Drops each one that has finished fading out.
+  // Drops each one that has finished going.
   const fading = shown.filter((s) => s.leftAt !== null)
-  const nextGone = fading.reduce<number | null>(
-    (soonest, s) => (s.leftAt !== null && (soonest === null || s.leftAt < soonest) ? s.leftAt : soonest),
-    null
-  )
+  const nextGone = fading.reduce<number | null>((soonest, s) => {
+    if (s.leftAt === null) return soonest
+    const end = s.leftAt + keepFor(s.entry)
+    return soonest === null || end < soonest ? end : soonest
+  }, null)
   useEffect(() => {
     if (nextGone === null) return
-    const wait = Math.max(0, nextGone + fade - Date.now())
+    const wait = Math.max(0, nextGone - Date.now())
     const id = window.setTimeout(() => {
       const now = Date.now()
-      setShown((list) => list.filter((s) => s.leftAt === null || now - s.leftAt < fade))
+      setShown((list) => list.filter((s) => s.leftAt === null || now - s.leftAt < keepFor(s.entry)))
     }, wait + 16)
     return () => window.clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nextGone, fade])
 
   if (shown.length === 0) return null
@@ -94,20 +117,24 @@ export function OverlayStack<T extends OverlayEntry>({
       data-program-overlays={kind}
       style={{ position: 'absolute', inset: 0, pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }}
     >
-      {shown.map((s) => (
-        <div
-          key={s.key}
-          {...{ [`data-program-${kind}`]: s.entry.id }}
-          data-leaving={s.leftAt !== null || undefined}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            animation: fade > 0 ? `${s.leftAt !== null ? 'overlayOut' : 'overlayIn'} ${fade}ms ease both` : undefined
-          }}
-        >
-          {render(s.entry)}
-        </div>
-      ))}
+      {shown.map((s) => {
+        const own = !instant && (motion?.(s.entry).own ?? false)
+        const leaving = s.leftAt !== null
+        return (
+          <div
+            key={s.key}
+            {...{ [`data-program-${kind}`]: s.entry.id }}
+            data-leaving={leaving || undefined}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              animation: fade > 0 && !own ? `${leaving ? 'overlayOut' : 'overlayIn'} ${fade}ms ease both` : undefined
+            }}
+          >
+            {render(s.entry, { leaving, fade, own })}
+          </div>
+        )
+      })}
     </div>
   )
 }

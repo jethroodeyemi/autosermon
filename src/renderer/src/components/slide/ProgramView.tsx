@@ -25,10 +25,15 @@ import { CANVAS } from '@shared/defaults'
 import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
 import { messageParts } from '@shared/messages'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
-import { SlideView, backgroundMedia, bgStyle } from './SlideView'
+import { SlideView, backgroundMedia, bgStyle, type SlideViewProps } from './SlideView'
 import { HeardOnly, MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
 import { LiveInput, VideoInputs } from './LiveInput'
-import { OverlayStack } from './OverlayStack'
+import { OverlayStack, type OverlayPhase } from './OverlayStack'
+import { useLeavingSlide } from './useLeavingSlide'
+import { noteSlide, readingOf, themeAfter, verseSlide } from '@shared/verse-slide'
+import { exitSpan, movesByItself } from '@shared/motion'
+import { shownLayers } from '@shared/visibility'
+import { backgroundPart, coverKey, slideParts, solidBackground, type SolidPart } from '@shared/cover'
 import type { MediaUp } from './handover'
 import { stillBackground, stillVideo, useStills, type Stills } from './posters'
 import { useMediaHandover } from './useMediaHandover'
@@ -77,6 +82,20 @@ export interface ProgramViewProps {
    * says otherwise.
    */
   soundAs?: Id | null
+  /**
+   * The screen plugged into a switcher for its graphics (Settings › Stream):
+   * told whether a look fills it edge to edge, once its entrances have
+   * played, and told it no longer does the moment the content changes, so
+   * the switcher can take the picture straight and give it back to the key.
+   */
+  onCover?: (covered: boolean) => void
+  /**
+   * On that screen, a camera from the capture device carrying the switcher's
+   * program would show the screen inside itself: it is drawn in the
+   * screen's background colour, and the switcher's key shows its own picture
+   * there instead.
+   */
+  keyHole?: { device: string; index: number } | null
   className?: string
   style?: React.CSSProperties
 }
@@ -423,9 +442,16 @@ const ProgramScreen: React.FC<ProgramViewProps> = (props) => {
   // A copy that is only heard opens no camera: a video input's sound is ProgramSound's own.
   const heardOnly = useContext(HeardOnly)
   const live = !props.still && !heardOnly
+  const keyColor = props.output?.background ?? '#000'
+  const hole = props.keyHole
   const videoInputs = useMemo(
-    () => ({ inputs: inputs ?? [], live, showMissing: Boolean(props.preview) }),
-    [inputs, live, props.preview]
+    () => ({
+      inputs: inputs ?? [],
+      live,
+      showMissing: Boolean(props.preview),
+      hole: hole?.device ? { device: hole.device, index: hole.index, color: keyColor } : null
+    }),
+    [inputs, live, props.preview, hole?.device, hole?.index, keyColor]
   )
   return (
     <SilentMedia.Provider value={silent}>
@@ -437,6 +463,78 @@ const ProgramScreen: React.FC<ProgramViewProps> = (props) => {
 }
 
 export const ProgramView = React.memo(ProgramScreen, samePicture)
+
+/** The longest a look's entrances are waited for before the screen says it is filled. */
+const SETTLE_MAX_MS = 5000
+
+const nextFrame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()))
+
+/** Once every entrance and fade on the screen has played (a ticker's endless scroll aside) and the frame after is drawn. */
+const settled = async (el: HTMLElement | null): Promise<void> => {
+  // A frame first: the change's own animations have begun by then.
+  await nextFrame()
+  const running = (el?.getAnimations({ subtree: true }) ?? []).filter((a) => {
+    const end = a.effect?.getComputedTiming().endTime
+    return typeof end === 'number' && Number.isFinite(end)
+  })
+  await Promise.race([Promise.allSettled(running.map((a) => a.finished)), new Promise((done) => setTimeout(done, SETTLE_MAX_MS))])
+  await nextFrame()
+}
+
+/**
+ * Tells the screen's switcher whether a look fills it: filled once its
+ * entrances have played and it is drawn whole; no longer the moment the
+ * content changes, before anything has moved, unless what filled it stays
+ * where it was (verse to verse: the same panel, new words).
+ */
+const useCoverReport = (onCover: ((covered: boolean) => void) | undefined, parts: SolidPart[], root: React.RefObject<HTMLElement>): void => {
+  const told = useRef<SolidPart[] | null>(null)
+  const latest = useRef(parts)
+  latest.current = parts
+  const key = parts
+    .map((p) => p.key)
+    .sort()
+    .join('\n')
+  // A screen going away, or no longer the switcher's, is no longer filled: told before the effect below runs again.
+  useLayoutEffect(
+    () => () => {
+      if (!told.current) return
+      told.current = null
+      onCover?.(false)
+    },
+    [onCover]
+  )
+  useLayoutEffect(() => {
+    if (!onCover) return
+    const now = latest.current
+    const was = told.current
+    if (coverKey(now) === null) {
+      if (was) {
+        told.current = null
+        onCover(false)
+      }
+      return
+    }
+    if (was) {
+      const still = new Set(now.map((p) => p.key))
+      if (coverKey(was.filter((p) => still.has(p.key))) !== null) {
+        told.current = now
+        return
+      }
+      told.current = null
+      onCover(false)
+    }
+    let gone = false
+    void settled(root.current).then(() => {
+      if (gone) return
+      told.current = now
+      onCover(true)
+    })
+    return () => {
+      gone = true
+    }
+  }, [onCover, key, root])
+}
 
 const ProgramPicture: React.FC<ProgramViewProps> = ({
   state,
@@ -452,6 +550,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   preview,
   still = false,
   soundAs,
+  onCover,
+  keyHole,
   className,
   style
 }) => {
@@ -489,12 +589,39 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   const slideTheme = output?.themeId ? (themes?.find((t) => t.id === output.themeId) ?? null) : null
   usePredecoded(content, state.next, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
   useReadAhead(state.afterNext, slideTheme, resolveAsset, Boolean(preview) || still || heardOnly)
-  const liveSlide = useMemo(
-    () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : null),
-    [content, slideTheme]
+  /*
+   * Verses set in a slide theme (shared/verse-slide.ts): this screen's
+   * scripture theme is one of the slide themes rather than a scripture
+   * layout. A theme can hand over to another a while into a reading.
+   */
+  const scriptureId = output?.scriptureLayoutId ?? state.scriptureLayoutId ?? null
+  const verseChosen =
+    content?.type === 'scripture' && scriptureId ? (themes?.find((t) => t.id === scriptureId) ?? null) : null
+  const reading = useReadingStart(content, state.contentAt)
+  const handsOverAt = verseChosen?.next && reading ? reading.at + Math.max(0, verseChosen.next.after) * 1000 : null
+  useWakeAt(handsOverAt)
+  const verseTheme =
+    verseChosen && reading ? themeAfter(verseChosen, themes ?? [], (Date.now() - reading.at) / 1000) : verseChosen
+  const verseUp = useMemo(
+    () => (content?.type === 'scripture' && verseTheme ? applyThemeToSlide(verseSlide(content, verseTheme), verseTheme) : null),
+    [content, verseTheme]
   )
+  // AI notes the same way: a sermon point as the theme's lower third, under its label.
+  const notesId = output?.notesLayoutId ?? state.notesLayoutId ?? null
+  const noteTheme = content?.type === 'note' && notesId ? (themes?.find((t) => t.id === notesId) ?? null) : null
+  const noteUp = useMemo(
+    () => (content?.type === 'note' && noteTheme ? applyThemeToSlide(noteSlide(content.note, noteTheme), noteTheme) : null),
+    [content, noteTheme]
+  )
+  const liveSlide = useMemo(
+    () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : (verseUp ?? noteUp)),
+    [content, slideTheme, verseUp, noteUp]
+  )
+  // The theme it is drawn in: a change of it moves what stays up to its new place (SlideView), at that theme's pace.
+  const lookTheme = content?.type === 'slide' ? slideTheme : content?.type === 'scripture' ? verseTheme : content?.type === 'note' ? noteTheme : null
+  const look = lookTheme?.id ?? ''
   const kind = state.transition?.kind ?? 'fade'
-  const handover = content?.type === 'slide' && (preview || kind === 'fade' || kind === 'none')
+  const handover = liveSlide !== null && (preview || kind === 'fade' || kind === 'none')
   // A blackout hides the slide rather than taking it down, so lifting it brings back what was there, as it was.
   const hand = useSlideHandover(
     handover && layers.slides ? liveSlide : null,
@@ -502,6 +629,17 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     !preview && kind === 'fade',
     state.transition?.duration ?? 0,
     state.contentAt
+  )
+  /*
+   * A slide taken down, or given way to a verse, a note or a message, while
+   * its layers play their exits (shared/motion.ts). Not on the operator's
+   * previews, which show what is up and nothing else.
+   */
+  const leavingSlide = useLeavingSlide(
+    handover && layers.slides ? liveSlide : null,
+    contentKey,
+    state.contentAt,
+    !preview && !still
   )
   // The media layer as one background gives way to the next, with no black between them (handover.ts).
   const media = useMediaHandover(layers.media ? state.media : null, state.mediaAt, state.mediaPausedAt)
@@ -550,6 +688,31 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   /** A layer's clips make no sound here: blacked out, or heard from another screen. */
   const silentOn = (layer: SoundLayer): boolean => quiet || blacked || (sounds !== null && sounds[layer] !== soundAs)
 
+  /*
+   * On the screen plugged into a switcher for its graphics: what is drawn
+   * solid on it (shared/cover.ts), and whether that fills it edge to edge.
+   */
+  const root = useRef<HTMLDivElement>(null)
+  const solid = useMemo((): SolidPart[] => {
+    if (!onCover || blacked) return []
+    const inputs = state.videoInputs ?? []
+    const camera = (inputId: string): boolean => {
+      const input = inputs.find((i) => i.id === inputId)
+      if (!input) return false
+      return !(keyHole?.device && input.device === keyHole.device && (input.deviceIndex ?? 0) === keyHole.index)
+    }
+    const parts: SolidPart[] = []
+    if (layers.videoInput !== false && state.videoInput && camera(state.videoInput.inputId)) {
+      parts.push({ key: `input|${state.videoInput.inputId}`, rect: { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height } })
+    }
+    if (layers.media && state.media && solidBackground(state.media)) parts.push(backgroundPart(state.media, 'media'))
+    if (layers.slides && content) parts.push(...slideParts(liveSlide, 'slide', camera))
+    if (layers.props) for (const p of state.props ?? []) parts.push(...slideParts(p.slide, `prop:${p.id}`, camera))
+    if (layers.messages) for (const m of state.messages ?? []) parts.push(...slideParts(m.slide, `message:${m.id}`, camera))
+    return parts
+  }, [onCover, blacked, state.videoInputs, state.videoInput, state.media, state.props, state.messages, keyHole, layers.videoInput, layers.media, layers.slides, layers.props, layers.messages, content, liveSlide])
+  useCoverReport(onCover, solid, root)
+
   /**
    * The media layer, beneath every slide.
    *
@@ -597,9 +760,10 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     // Slides covers everything on the slide layer: scripture and notes too.
     if (!content || !layers.slides) return null
 
-    if (content.type === 'slide') {
-      // An output's theme restyles the slide on the way to this screen only.
-      const slide = liveSlide ?? content.slide
+    if (content.type === 'slide' || liveSlide) {
+      // An output's theme restyles the slide on the way to this screen only; a verse set in a slide theme is one too.
+      const slide = liveSlide ?? (content.type === 'slide' ? content.slide : null)
+      if (!slide) return null
       return (
         <SlideView
           slide={slide}
@@ -614,6 +778,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           still={still}
           // What carries on, and the last slide going beneath this one (handover.ts).
           handover={handover ? { state: hand, fadeIn, fadeOut } : undefined}
+          look={look}
+          move={lookTheme?.move}
         />
       )
     }
@@ -721,9 +887,13 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
    */
   const themed: DisplayLayout | undefined =
     content?.type === 'scripture'
-      ? layoutFor('scripture')
+      ? verseUp
+        ? undefined
+        : layoutFor('scripture')
       : content?.type === 'note'
-        ? layoutFor('notes')
+        ? noteUp
+          ? undefined
+          : layoutFor('notes')
         : undefined
   const painted =
     content?.type === 'note' ? (themed?.regions.some((r) => r.kind === 'note') ? themed : undefined) : themed
@@ -765,6 +935,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
 
   return (
     <div
+      ref={root}
       className={className}
       style={{
         position: 'relative',
@@ -785,6 +956,23 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       {/* The media controls' sound for the slide's own video, while no clip is on the media layer. */}
       <SlideSound.Provider value={state.slideSound ?? null}>
         {backdrop()}
+
+        {leavingSlide && (
+          <div key={leavingSlide.key} data-program-leaving="" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...hidden }}>
+            <SlideView
+              // Only its layers go: its background went with the clear.
+              slide={{ ...leavingSlide.slide, background: { type: 'none', value: '' } }}
+              width={width}
+              leaving={{}}
+              clock={leavingSlide.at}
+              timerSeconds={timerSeconds}
+              timerLabel={timerLabel}
+              timerActive={timerActive}
+              timerHidden={timerHidden}
+              resolveAsset={resolveAsset}
+            />
+          </div>
+        )}
 
         <Lane
           key={preview ? undefined : lane}
@@ -812,11 +1000,13 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
             instant={preview}
             hidden={blacked}
-            render={(prop) => (
+            motion={(prop) => overlayMotion(prop.slide)}
+            render={(prop, phase) => (
               <SlideView
                 slide={prop.slide}
                 width={width}
                 entrances={!preview}
+                {...overlayPhase(phase)}
                 clock={prop.at}
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
@@ -837,11 +1027,13 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
             instant={preview}
             hidden={blacked}
-            render={(message) => (
+            motion={(message) => overlayMotion(message.slide)}
+            render={(message, phase) => (
               <SlideView
                 slide={message.slide}
                 width={width}
                 entrances={!preview}
+                {...overlayPhase(phase)}
                 clock={message.at}
                 message={{ layerId: message.textLayerId, text: message.text, values: message.values }}
                 timerSeconds={timerSeconds}
@@ -920,6 +1112,49 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       )}
     </div>
   )
+}
+
+/** Whether a prop's or message's layers move by themselves, and how long its slowest exit takes. */
+const overlayMotion = (slide: Slide): { own: boolean; exitMs: number } => {
+  const shown = shownLayers(slide.layers)
+  return { own: shown.some(movesByItself), exitMs: exitSpan(shown) }
+}
+
+/** A prop or message whose layers move by themselves: those with no entrance or exit of their own come and go at the props' fade. */
+const overlayPhase = (phase: OverlayPhase): Pick<SlideViewProps, 'arriving' | 'leaving'> => {
+  if (!phase.own) return {}
+  const fade = phase.fade > 0 ? phase.fade : 0
+  return phase.leaving
+    ? { leaving: { fade: fade ? `overlayOut ${fade}ms ease both` : undefined } }
+    : { arriving: fade ? `overlayIn ${fade}ms ease both` : undefined }
+}
+
+/**
+ * When the reading on screen began: the first verse of it, shown after
+ * something else or from another chapter. Verses read on through a chapter
+ * keep the time the reading began. Null while no verse is up.
+ */
+function useReadingStart(content: ProgramContent | null, at: number | undefined): { key: string; at: number } | null {
+  const held = useRef<{ key: string; at: number } | null>(null)
+  if (content?.type !== 'scripture') {
+    held.current = null
+    return null
+  }
+  const key = readingOf(content)
+  if (held.current?.key !== key) held.current = { key, at: at ?? Date.now() }
+  return held.current
+}
+
+/** Draws again at a moment, wall-clock ms, so something due then is shown then. */
+function useWakeAt(at: number | null): void {
+  const [, wake] = useState(0)
+  useEffect(() => {
+    if (at === null) return
+    const wait = at - Date.now()
+    if (wait <= 0) return
+    const id = window.setTimeout(() => wake((n) => n + 1), wait + 5)
+    return () => window.clearTimeout(id)
+  }, [at])
 }
 
 /** The timer's size when settings have not said, matching the default setting. */

@@ -18,14 +18,37 @@ export const STYLE_GUIDE =
   'list (none|bullet|number), autofit (off|both|shrink), padding (px), boxBackground (CSS colour behind the words, or null), boxOpacity (0–100), boxRadius (px, rounds the background’s corners), ' +
   'stroke ({width, color} or null), shadow ({x, y, blur, color} or null), highlightColor.'
 
+/** How a layer moves by itself (shared/motion.ts): a layer's motion, a theme's textMotion, its text boxes' motion. */
+export const MOTION_GUIDE =
+  '{in?, out?, change?, again?, loop?}: how it moves by itself on the screens. ' +
+  'in: its entrance as its slide or prop comes up, a list of steps played together, each on its own clock (one step alone is read as a list of one); ' +
+  'out: its exit as it goes, its steps played backwards (a wipe in from the left leaves to the left). ' +
+  'A step: {effect: fade|rise|drop|slide|wipe|grow|zoom|scale|pop|turn|blur|flicker, ' +
+  'side? (slide: the edge or corner it comes from; wipe: the edge, corner or center it is uncovered from; grow: the edge, corner or center it grows out of; zoom, scale, pop, turn: the point it is about), ' +
+  'delay (ms), duration (ms), ease: smooth|snappy|gentle|swift|bounce|linear|custom, curve? ([x1, y1, x2, y2] as in a CSS cubic-bezier, with custom), ' +
+  'pieces? (text: line|word|letter, one after another), order? (with pieces: forward|backward|random|middle), stagger? (ms between pieces), ' +
+  'distance? (rise, drop, slide: how far it travels, in pixels; a slide without one comes from off its own size), size? (zoom, scale, pop: the size it starts at, 0.7 = 70%), angle? (turn: the degrees it starts turned), ' +
+  'soft? (wipe from an edge: a soft edge), trail? (wipe: ms its tail runs behind the edge, taking it away again, so it crosses and is gone: a runner ahead of a panel), clip? (true: kept inside its own box, so a step that moves it is cut at its edges)}. ' +
+  'Steps add up: a slide with a scale; a box growing out of a corner while a wipe uncovers it. ' +
+  'change? (a text box that stays up from slide to slide, how new words come: cut|fade|again; again plays the old words’ exit, then the new words’ entrance). ' +
+  'again? (true: built in again on every slide rather than staying up). ' +
+  'loop? ({effect: pulse|float|spin|breathe|shine, period (ms a round)}: how it moves while it is up, once its entrance is over). ' +
+  'A layer with motion that is on the next slide too (a theme’s bar) stays up rather than coming in again. In a change, a field given null is taken away;'
+
+/** How the layers two looks share move from one to the other (Theme.move). */
+export const LOOK_MOVE_GUIDE =
+  'How the layers this theme shares with the look before it (same name and kind: a camera box, a panel) move to their places here when a screen changes to it with something up — a verse going from full screen to beside the camera: ' +
+  '{duration (ms; 0 cuts), ease: smooth|snappy|gentle|swift|bounce|linear|custom, curve? ([x1, y1, x2, y2] with custom)}; null: the usual, 670 ms swift.'
+
 export const LAYER_GUIDE =
-  'A layer: {kind, name?, rect | position+size+margin, rotation? (degrees clockwise), opacity? (0–1), visible?, locked? (stays where it is in the editor), entrance? (fade|rise|zoom|none: how it comes on as its slide appears, after the layers under it), showWhen? (its Visibility: {match: all|any, conditions: [{box: a text box’s name, test: has-text|no-text}]}, shown on the screens only while they hold, e.g. a theme’s accent bar with {match: all, conditions: [{box: Text, test: has-text}]}; null: always)} plus, by kind — ' +
+  'A layer: {kind, name?, rect | position+size+margin, rotation? (degrees clockwise), opacity? (0–1), visible?, locked? (stays where it is in the editor), entrance? (fade|rise|zoom|none: how it comes on as its slide appears, after the layers under it), motion? (' + MOTION_GUIDE + ' null: none), shadow? ({x, y, blur, color} drop shadow following its outline, or null), showWhen? (its Visibility: {match: all|any, conditions: [{box: a text box’s name, test: has-text|no-text}]}, shown on the screens only while they hold, e.g. a theme’s accent bar with {match: all, conditions: [{box: Text, test: has-text}]}; null: always)} plus, by kind — ' +
   'text: {text, style?, scroll? (true for a left-running ticker, or {direction: left|right|up|down, speed (px/s, 10–800), repeat, gap, joinLines, separator, featherStart, featherEnd, start: auto|visible}), highlights? (phrases in highlightColor), linkedKey?}; ' +
-  'image / video: {assetId (from an attachment or read "media"), fit? (contain = scale to fit, cover = fill, fill = stretch, blur, custom), crop?, radius?, and for video loop?, autoplay?, muted? (false plays its sound on the audience screens)}; ' +
-  'shape: {shape (rectangle|rounded|circle|ellipse|triangle|star|arrow), fill (CSS), stroke? ({width, color} or null), radius?}; ' +
+  'image / video: {assetId (from an attachment or read "media"), fit? (contain = scale to fit, cover = fill, fill = stretch, blur, custom), crop?, radius?, stroke? ({width, color} border, or null), and for video loop?, autoplay?, muted? (false plays its sound on the audience screens)}; ' +
+  'shape: {shape (rectangle|rounded|circle|ellipse|triangle|star|arrow|parallelogram), fill (CSS colour or linear-gradient(…)), stroke? ({width, color} or null), radius?}; ' +
+  'qr: {text (the link or words a phone reads), color, background (CSS colour, or null for none), qrMargin? (clear squares round it, 0–8)}; ' +
   'timer: {format (ms|hms), showSessionName?, hideWhenInactive?, onEnd (zero|hide), onOverrun (color|blink), style?} — shows the app’s timer; ' +
   'icon: {glyph (one character or emoji), color}; html: {html, css}; ' +
-  'videoInput: {inputId (a camera or capture card from read "inputs", shown live), fit? (contain|cover|fill), radius?}. ' +
+  'videoInput: {inputId (a camera or capture card from read "inputs", shown live), fit? (contain|cover|fill), radius?, stroke? ({width, color} border), crop? ({scale (1 = as fitted, 2 = zoomed in twice), x, y (offset, % of the box)}: framing the shot)}. ' +
   'A ticker is usually a shape layer as the bar with a text layer over it with scroll: true. Layers are listed back to front. ' +
   'A text box’s name is what a slide theme styles it by: name the words Text, a heading Title, then Subtitle or Reference.'
 

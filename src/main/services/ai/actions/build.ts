@@ -8,7 +8,8 @@
  * right", "small") rather than pixels, and an image placed by asset gets the
  * picture's own proportions.
  */
-import { LAYER_ENTRANCES, isLayerEntrance } from '@shared/entrance'
+import { ENTRANCE_MS, LAYER_ENTRANCES, isLayerEntrance } from '@shared/entrance'
+import { coerceMotion } from '@shared/motion'
 import { coerceShowWhen } from '@shared/visibility'
 import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
 import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
@@ -280,18 +281,19 @@ export const assetFor = (env: ActionEnv, ref: unknown, path: string): MediaAsset
 
 /* --------------------------------------------------------------- layers */
 
-const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html', 'videoInput'] as const
+const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html', 'videoInput', 'qr'] as const
 
-const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'showWhen', 'id']
+const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'motion', 'shadow', 'showWhen', 'id']
 const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
   text: ['text', 'style', 'scroll', 'highlights', 'linkedKey'],
-  image: ['assetId', 'url', 'fit', 'crop', 'radius'],
-  video: ['assetId', 'url', 'fit', 'crop', 'radius', 'loop', 'autoplay', 'muted'],
+  image: ['assetId', 'url', 'fit', 'crop', 'radius', 'stroke'],
+  video: ['assetId', 'url', 'fit', 'crop', 'radius', 'loop', 'autoplay', 'muted', 'stroke'],
   shape: ['shape', 'fill', 'stroke', 'radius'],
   timer: ['format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'style'],
   icon: ['glyph', 'color'],
   html: ['html', 'css'],
-  videoInput: ['inputId', 'fit', 'radius']
+  videoInput: ['inputId', 'fit', 'radius', 'stroke', 'crop'],
+  qr: ['text', 'color', 'background', 'qrMargin']
 }
 
 const centred = (w: number, h: number): Rect => ({ x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h })
@@ -322,6 +324,8 @@ const starter = (kind: (typeof LAYER_KINDS)[number]): Record<string, unknown> =>
       return { ...base, name: 'HTML', rect: centred(1200, 400), html: '', css: '' }
     case 'videoInput':
       return { ...base, name: 'Video input', rect: centred(960, 540), inputId: null, fit: 'cover', radius: 0 }
+    case 'qr':
+      return { ...base, name: 'QR code', rect: centred(360, 360), text: '', color: '#000000', background: '#ffffff', margin: 2 }
     default:
       return {
         ...base,
@@ -373,8 +377,45 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
   const base: Record<string, unknown> = existing ? structuredClone(existing) as unknown as Record<string, unknown> : starter(kind)
   const next: Record<string, unknown> = { ...base }
 
-  for (const key of ['name', 'rotation', 'opacity', 'visible', 'locked', 'text', 'highlights', 'linkedKey', 'url', 'crop', 'radius', 'loop', 'autoplay', 'muted', 'shape', 'fill', 'stroke', 'format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'glyph', 'color', 'html', 'css']) {
+  for (const key of ['name', 'rotation', 'opacity', 'visible', 'locked', 'text', 'highlights', 'linkedKey', 'url', 'crop', 'radius', 'loop', 'autoplay', 'muted', 'shape', 'fill', 'stroke', 'format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'glyph', 'color', 'html', 'css', 'background']) {
     if (spec[key] !== undefined) next[key] = spec[key]
+  }
+  // A QR code's clear border, in squares (a layer's own `margin` places it on the slide).
+  if (kind === 'qr' && spec.qrMargin !== undefined) next.margin = spec.qrMargin
+  // How it moves by itself (shared/motion.ts, MOTION_GUIDE): laid over what it has, a field given null taken away; null takes it all away.
+  if (spec.motion !== undefined) {
+    if (spec.motion === null) delete next.motion
+    else {
+      if (!isRecord(spec.motion)) throw new ActionError(`${path}.motion must be {in?, out?, change?, again?, loop?} or null.`)
+      const raw = spec.motion
+      const merged: Record<string, unknown> = { ...(isRecord(base.motion) ? base.motion : {}) }
+      // The older entrance becomes a step of its own once the layer has motion, as the editor makes it, rather than being lost.
+      if (merged.in === undefined && isLayerEntrance(base.entrance)) merged.in = [{ effect: base.entrance, delay: 0, duration: ENTRANCE_MS, ease: 'smooth' }]
+      for (const [key, value] of Object.entries(raw)) {
+        if (value === null) delete merged[key]
+        else merged[key] = value
+      }
+      const motion = coerceMotion(merged)
+      const known = ['in', 'out', 'change', 'again', 'loop']
+      const unknown = Object.keys(raw).filter((key) => !known.includes(key))
+      if (unknown.length) throw new ActionError(`${path}.motion has ${unknown.join(', ')}; it takes in, out, change, again and loop.`)
+      for (const key of ['in', 'out'] as const) {
+        const given = raw[key]
+        if (given !== undefined && given !== null && (!motion?.[key] || motion[key]!.length !== (Array.isArray(given) ? given.length : 1)))
+          throw new ActionError(`${path}.motion.${key} must be a list of at most 8 steps, each with an effect (fade, rise, drop, slide, wipe, grow, zoom, scale, pop, turn, blur, flicker).`)
+      }
+      if (raw.loop !== undefined && raw.loop !== null && !motion?.loop) throw new ActionError(`${path}.motion.loop must be {effect: pulse|float|spin|breathe|shine, period}.`)
+      if (motion) {
+        next.motion = motion
+        // Its motion stands for the older kind.
+        delete next.entrance
+      } else delete next.motion
+    }
+  }
+  // A drop shadow that follows its outline; null takes it away.
+  if (spec.shadow !== undefined) {
+    if (spec.shadow === null) delete next.shadow
+    else if (!isRecord(spec.shadow)) throw new ActionError(`${path}.shadow must be {x, y, blur, color} or null.`)
   }
   if (spec.fit !== undefined) {
     const fits: readonly unknown[] = kind === 'videoInput' ? ['contain', 'cover', 'fill'] : MEDIA_FITS

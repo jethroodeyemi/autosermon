@@ -8,7 +8,7 @@
  * at every size — the reason a 240px thumbnail and a 4K projector agree.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Autofit, Background, Layer, Slide, TextLayer, TimerLayer } from '@shared/types'
+import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, TextLayer, TimerLayer } from '@shared/types'
 import { shownLayers } from '@shared/visibility'
 import { CANVAS } from '@shared/defaults'
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
@@ -27,7 +27,34 @@ import { hms, timerDisplay } from '@/lib/format'
 import { everySecond } from '@/lib/wallClock'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
-import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
+import { isGradientFill, isPolygonShape, polygonClip, polygonPoints } from '@shared/shape-geometry'
+import {
+  FLOAT_TRAVEL,
+  WORDS_FADE_MS,
+  SHINE_MASK,
+  type MotionBox,
+  clipsToBox,
+  easeCss,
+  entrancesOf,
+  exitsOf,
+  lookMoveOf,
+  loopAnimation,
+  motionAnimation,
+  motionBoxes,
+  motionDepth,
+  motionKeyframes,
+  originOf,
+  pieceCount,
+  pieceRanks,
+  pieceSteps,
+  piecesOf,
+  shines,
+  splitPieces,
+  staggerOf,
+  stepVars,
+  stepsSpan
+} from '@shared/motion'
+import { qrDrawing } from '@shared/qr'
 import { slideTextCss } from './textCss'
 import { ScrollingText } from './ScrollingText'
 import { MediaFrame, whenSeen } from './MediaFrame'
@@ -35,6 +62,151 @@ import { LiveInput } from './LiveInput'
 import { backgroundKey } from './handover'
 import { drawnPx, stillBackground, stillPicture, stillVideo, useStills, type Stills } from './posters'
 import type { SlideHandover } from './useSlideHandover'
+import { useWordTurns } from './useWordTurns'
+
+/** The motion keyframes, in this window's style sheet once (shared/motion.ts): the browser display's are the same text. */
+let motionSheetAdded = false
+const motionSheet = (): void => {
+  if (motionSheetAdded || typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.head) return
+  motionSheetAdded = true
+  if (typeof document.querySelector === 'function' && document.querySelector('style[data-motion-keyframes]')) return
+  const el = document.createElement('style')
+  el.setAttribute('data-motion-keyframes', '')
+  el.textContent = motionKeyframes()
+  document.head.appendChild(el)
+}
+
+/** No steps: a layer standing still. */
+const NO_STEPS: MotionStep[] = []
+
+const sameRect = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+
+/** Names a layer's move to a new look's place, so a second change of look can take it on from where it is. */
+const LOOK_MOVE_ID = 'look-move'
+
+/**
+ * A layer moved from `was` to `now` (slide units), drawn `scale` times its
+ * size, at the pace of the look it moves to. A box goes there by its size and
+ * place, so a camera or a picture keeps its fit all the way (a camera is
+ * cropped afresh as its box changes shape); words keep their new lines and
+ * are scaled from the old box's size, so they never spill out of it on the
+ * way. A move already under way is taken on from where the layer is, never
+ * from where it was going.
+ */
+const morph = (box: HTMLElement, was: Rect, now: Rect, scale: number, words: boolean, move: LookMove): void => {
+  if (typeof box.animate !== 'function') return
+  const running = typeof box.getAnimations === 'function' ? box.getAnimations().filter((a) => a.id === LOOK_MOVE_ID) : []
+  let from = was
+  if (running.length > 0) {
+    const parent = box.offsetParent as HTMLElement | null
+    const r = box.getBoundingClientRect()
+    const o = parent?.getBoundingClientRect()
+    if (o && scale > 0) from = { x: (r.left - o.left) / scale, y: (r.top - o.top) / scale, w: r.width / scale, h: r.height / scale }
+    for (const a of running) a.cancel()
+  }
+  const timing: KeyframeAnimationOptions = { duration: Math.max(1, move.duration), easing: easeCss(move.ease, move.curve), id: LOOK_MOVE_ID }
+  if (!words) {
+    const px = (r: Rect): Keyframe => ({ left: `${r.x * scale}px`, top: `${r.y * scale}px`, width: `${r.w * scale}px`, height: `${r.h * scale}px` })
+    box.animate([px(from), px(now)], timing)
+    return
+  }
+  const k = Math.min(from.w / Math.max(1, now.w), from.h / Math.max(1, now.h))
+  const dx = (from.x + from.w / 2 - (now.x + now.w / 2)) * scale
+  const dy = (from.y + from.h / 2 - (now.y + now.h / 2)) * scale
+  box.animate(
+    [
+      { transform: `translate(${dx}px, ${dy}px) scale(${k})`, transformOrigin: 'center' },
+      { transform: 'none', transformOrigin: 'center' }
+    ],
+    timing
+  )
+}
+
+/** A text box's words moving in pieces: the steps that move them, in what pieces, whether it is the exit, and the slide's scale. */
+interface PieceMotion {
+  steps: MotionStep[]
+  pieces: Exclude<MotionPieces, 'box'>
+  out: boolean
+  scale: number
+}
+
+/** The highlighted stretches of a box's words, as [start, end) offsets: the same phrases renderHighlighted colours. */
+const highlightRanges = (text: string, highlights: string[] | undefined): Array<[number, number]> => {
+  const phrases = (highlights ?? []).filter((h) => typeof h === 'string' && h.trim().length > 1)
+  if (phrases.length === 0) return []
+  const escaped = phrases
+    .slice()
+    .sort((a, b) => b.length - a.length)
+    .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const re = new RegExp(escaped.join('|'), 'gi')
+  const out: Array<[number, number]> = []
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m[0].length === 0) {
+      re.lastIndex++
+      continue
+    }
+    out.push([m.index, m.index + m[0].length])
+  }
+  return out
+}
+
+/**
+ * A box's words as pieces that each play the steps, in their places in line
+ * (`ranks`, one list a step, by piece from the first of the box) from
+ * `first`. Each step is a span of its own around the piece, so a rise and a
+ * flicker add up. The gaps between them stay as text, so the words wrap where
+ * they would standing still.
+ */
+function pieceNodes(
+  text: string,
+  motion: PieceMotion,
+  first: number,
+  ranks: number[][],
+  ranges: Array<[number, number]>,
+  color: string
+): { nodes: React.ReactNode[]; next: number } {
+  let i = first
+  const tint = (at: number): string | undefined => (ranges.some(([a, b]) => at >= a && at < b) ? color : undefined)
+  const moving = (content: React.ReactNode, at: number, letter: boolean): React.ReactNode => {
+    const n = i++
+    let node = content
+    for (let k = motion.steps.length - 1; k >= 0; k--) {
+      const step = motion.steps[k]
+      const extra = staggerOf(step, motion.pieces) * (ranks[k]?.[n] ?? n)
+      node = (
+        <span
+          data-motion-piece=""
+          style={
+            {
+              display: 'inline-block',
+              whiteSpace: letter ? 'pre' : undefined,
+              animation: motionAnimation(step, motion.out, extra),
+              transformOrigin: originOf(step),
+              color: k === 0 ? tint(at) : undefined,
+              ...stepVars(step, motion.scale)
+            } as React.CSSProperties
+          }
+        >
+          {node}
+        </span>
+      )
+    }
+    return node
+  }
+  const nodes = splitPieces(text, motion.pieces).map((p, k) => {
+    if (p.kind === 'gap') return <React.Fragment key={k}>{p.text}</React.Fragment>
+    if (p.letters)
+      return (
+        <span key={k} style={{ display: 'inline-block', whiteSpace: 'nowrap' }}>
+          {p.letters.map((l, j) => (
+            <React.Fragment key={j}>{moving(l.text, l.at, true)}</React.Fragment>
+          ))}
+        </span>
+      )
+    return <React.Fragment key={k}>{moving(p.text, p.at, false)}</React.Fragment>
+  })
+  return { nodes, next: i }
+}
 
 /** A message's words, going into one text box of its theme. */
 export interface MessageFill {
@@ -112,6 +284,26 @@ export interface SlideViewProps {
    * `fadeOut` are the animations they come and go with.
    */
   handover?: { state: SlideHandover; fadeIn: string; fadeOut: string }
+  /**
+   * Names the look the slide is drawn in (its theme). A layer that stays up as
+   * the look changes moves to its new place; one moved by an edit of the slide
+   * or its theme is drawn there at once.
+   */
+  look?: string
+  /** How the layers it shares with the last look move to their places in this one (Theme.move); absent, the usual. */
+  move?: LookMove | null
+  /**
+   * The slide is going: each layer plays its exit (shared/motion.ts), and one
+   * with none goes with `fade`, or at once without one. The screens keep it
+   * drawn until the slowest exit is over.
+   */
+  leaving?: { fade?: string }
+  /**
+   * The animation a layer with no entrance of its own comes in with, as its
+   * slide appears: a prop whose other layers move by themselves fades these
+   * in at the props' fade rather than fading as a whole.
+   */
+  arriving?: string
   /**
    * Every layer, whatever its Visibility conditions say: the editor's canvas,
    * where a layer that would be hidden on the screens still has to be seen to
@@ -452,7 +644,8 @@ const TextLayerView: React.FC<{
   timerSeconds: number
   timerHidden?: boolean
   deferFit?: boolean
-}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds, timerHidden, deferFit }) => {
+  pieces?: PieceMotion
+}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds, timerHidden, deferFit, pieces }) => {
   const scroll = editing ? null : activeScroll(layer)
   if (scroll) {
     const words = scrollingText(message ? message.text : layer.text, scroll)
@@ -473,6 +666,7 @@ const TextLayerView: React.FC<{
       timerSeconds={timerSeconds}
       timerHidden={timerHidden}
       deferFit={deferFit}
+      pieces={editing || message ? undefined : pieces}
     />
   )
 }
@@ -486,7 +680,9 @@ const StillText: React.FC<{
   timerSeconds: number
   timerHidden?: boolean
   deferFit?: boolean
-}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds, timerHidden, deferFit }) => {
+  /** The words moving in pieces (shared/motion.ts). */
+  pieces?: PieceMotion
+}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds, timerHidden, deferFit, pieces }) => {
   /*
    * A message's words stand in for the box's own. For fitting, the live
    * values count as placeholders of their usual width: the fit follows what
@@ -573,6 +769,8 @@ const StillText: React.FC<{
       >
         {message ? (
           <MessageBody text={message.text} values={message.values} timerSeconds={timerSeconds} timerHidden={timerHidden} reserve={false} />
+        ) : pieces ? (
+          <PiecedText layer={layer} motion={pieces} />
         ) : layer.style.list === 'none'
           ? renderHighlighted(layer.text, layer.highlights, layer.style.highlightColor)
           : (
@@ -592,6 +790,34 @@ const StillText: React.FC<{
       </div>
       )}
     </div>
+  )
+}
+
+/** A text box's words in pieces, a list's lines included, numbered on from one line to the next. */
+const PiecedText: React.FC<{ layer: TextLayer; motion: PieceMotion }> = ({ layer, motion }) => {
+  const color = layer.style.highlightColor
+  // Each step's order over every piece of the box, a list's lines and all.
+  const n = pieceCount(layer.text, motion.pieces)
+  const ranks = motion.steps.map((step) => pieceRanks(n, step.order, layer.text))
+  if (layer.style.list === 'none') {
+    return <>{pieceNodes(layer.text, motion, 0, ranks, highlightRanges(layer.text, layer.highlights), color).nodes}</>
+  }
+  let next = 0
+  return (
+    <ul
+      style={{
+        margin: 0,
+        paddingLeft: '1.4em',
+        listStyleType: layer.style.list === 'bullet' ? 'disc' : 'decimal',
+        textAlign: layer.style.align
+      }}
+    >
+      {layer.text.split('\n').filter(Boolean).map((line, i) => {
+        const drawn = pieceNodes(line, motion, next, ranks, highlightRanges(line, layer.highlights), color)
+        next = drawn.next
+        return <li key={i}>{drawn.nodes}</li>
+      })}
+    </ul>
   )
 }
 
@@ -813,7 +1039,9 @@ const LayerView: React.FC<{
   /** A still's media: from posters, once near the view. */
   stills?: Stills
   deferFit?: boolean
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, timerHidden, resolveAsset, editing, onEditText, clock, message, still, stills, deferFit }) => {
+  /** A text box's words moving in pieces. */
+  pieces?: PieceMotion
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, timerHidden, resolveAsset, editing, onEditText, clock, message, still, stills, deferFit, pieces }) => {
   switch (layer.kind) {
     case 'text':
       return (
@@ -827,6 +1055,7 @@ const LayerView: React.FC<{
           timerSeconds={timerSeconds}
           timerHidden={timerHidden}
           deferFit={deferFit}
+          pieces={pieces}
         />
       )
 
@@ -862,9 +1091,31 @@ const LayerView: React.FC<{
 
     case 'videoInput':
       // A camera or capture card, live on the screens, previews and in the editor; a placeholder in a thumbnail.
-      return <LiveInput inputId={layer.inputId} fit={layer.fit} radius={layer.radius * scale} />
+      return (
+        <>
+          <LiveInput inputId={layer.inputId} fit={layer.fit} radius={layer.radius * scale} crop={layer.crop} />
+          <FrameStroke stroke={layer.stroke} radius={layer.radius} scale={scale} />
+        </>
+      )
+
+    case 'qr':
+      return <QrView layer={layer} />
 
     case 'shape': {
+      if (isPolygonShape(layer.shape) && isGradientFill(layer.fill)) {
+        // An SVG polygon cannot paint a CSS gradient: the gradient is a box cut to the outline, its stroke drawn over it.
+        const sw = layer.stroke && layer.stroke.width > 0 ? layer.stroke.width : 0
+        return (
+          <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+            <div style={{ position: 'absolute', inset: 0, background: layer.fill, clipPath: polygonClip(layer.shape, layer.rect.w, layer.rect.h) }} />
+            {sw > 0 && (
+              <svg width="100%" height="100%" viewBox={`0 0 ${layer.rect.w} ${layer.rect.h}`} preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, display: 'block', overflow: 'visible' }}>
+                <polygon points={polygonPoints(layer.shape, layer.rect.w, layer.rect.h, sw)} fill="none" stroke={layer.stroke?.color} strokeWidth={sw} strokeLinejoin="round" />
+              </svg>
+            )}
+          </div>
+        )
+      }
       if (isPolygonShape(layer.shape)) {
         // Drawn as a polygon in canvas units so the stroke follows the outline (a clip-path cut it off).
         const sw = layer.stroke && layer.stroke.width > 0 ? layer.stroke.width : 0
@@ -934,19 +1185,22 @@ const LayerView: React.FC<{
       const poster = stills && layer.kind === 'video' ? stillVideo(layer.assetId, stills.poster) : undefined
       if (!src || poster === false) return null
       return (
-        <MediaFrame
-          kind={layer.kind}
-          src={src}
-          fit={layer.fit}
-          crop={layer.crop}
-          autoPlay={layer.autoplay}
-          loop={layer.loop}
-          muted={layer.muted}
-          still={still}
-          poster={poster}
-          radius={layer.radius * scale}
-          tag="layer"
-        />
+        <>
+          <MediaFrame
+            kind={layer.kind}
+            src={src}
+            fit={layer.fit}
+            crop={layer.crop}
+            autoPlay={layer.autoplay}
+            loop={layer.loop}
+            muted={layer.muted}
+            still={still}
+            poster={poster}
+            radius={layer.radius * scale}
+            tag="layer"
+          />
+          <FrameStroke stroke={layer.stroke} radius={layer.radius} scale={scale} />
+        </>
       )
     }
 
@@ -954,6 +1208,51 @@ const LayerView: React.FC<{
       return null
   }
 }
+
+/** A border drawn over a picture, video or camera, inside its box and round its corners. */
+const FrameStroke: React.FC<{ stroke?: { width: number; color: string } | null; radius: number; scale: number }> = ({ stroke, radius, scale }) =>
+  stroke && stroke.width > 0 ? (
+    <div
+      data-frame-stroke=""
+      style={{
+        position: 'absolute',
+        inset: 0,
+        border: `${stroke.width * scale}px solid ${stroke.color}`,
+        borderRadius: radius * scale,
+        pointerEvents: 'none'
+      }}
+    />
+  ) : null
+
+/** A QR code, square in the middle of its box. */
+const QrView: React.FC<{ layer: QrLayer }> = ({ layer }) => {
+  const qr = qrDrawing(layer.text, layer.margin)
+  if (!qr) {
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', border: '1px dashed rgba(255,255,255,.5)', color: '#a1a1a1', fontSize: 12 }}>
+        QR code
+      </div>
+    )
+  }
+  return (
+    <svg
+      data-qr=""
+      width="100%"
+      height="100%"
+      viewBox={`0 0 ${qr.size} ${qr.size}`}
+      preserveAspectRatio="xMidYMid meet"
+      shapeRendering="crispEdges"
+      style={{ display: 'block' }}
+    >
+      {layer.background && <rect width={qr.size} height={qr.size} fill={layer.background} />}
+      <path d={qr.path} fill={layer.color} />
+    </svg>
+  )
+}
+
+/** A drop shadow as a CSS filter, scaled to the slide: it follows whatever the layer paints. */
+const shadowFilter = (shadow: LayerShadow | null | undefined, scale: number): string | undefined =>
+  shadow ? `drop-shadow(${shadow.x * scale}px ${shadow.y * scale}px ${Math.max(0, shadow.blur) * scale}px ${shadow.color})` : undefined
 
 /**
  * A background on the screens, in a box of its own: the slide's, or the last
@@ -1044,8 +1343,13 @@ export const SlideView: React.FC<SlideViewProps> = ({
   className,
   style,
   handover,
+  look,
+  move,
+  leaving,
+  arriving,
   allLayers
 }) => {
+  motionSheet()
   const scale = width / CANVAS.width
   const height = width * (CANVAS.height / CANVAS.width)
   const live = handover?.state
@@ -1125,11 +1429,21 @@ export const SlideView: React.FC<SlideViewProps> = ({
     </>
   )
 
+  /*
+   * Text boxes that stay up while their words change, whose new words move
+   * rather than cut (useWordTurns): each is followed by the element it is
+   * drawn as, so a box carried on from slide to slide is the same one.
+   */
+  const keyOfLayer = (layer: Layer): string => live?.keys.get(layer.id) ?? layer.id
+  const wordTurns = useWordTurns(allLayers ? slide.layers : shownLayers(slide.layers), keyOfLayer, Boolean(handover) && !still && Boolean(entrances))
+
   /**
    * One layer's box. `going` is the last slide's, fading out. On the screens
    * it always has the inner box its entrance or its fade is on: added only
    * while it faded, its picture, video or camera was made again each time the
-   * fade began and ended.
+   * fade began and ended. Inside that, one box for each step of its motion
+   * (shared/motion.ts), as many as its entrance or its exit has, whichever is
+   * more, so the layer is the same element coming and going.
    */
   const layerBox = (
     layer: Layer,
@@ -1139,30 +1453,135 @@ export const SlideView: React.FC<SlideViewProps> = ({
     going: boolean,
     at: number | undefined
   ): React.ReactNode => {
-    // Back to front, one after another, as the editor's preview plays them.
-    const enter = !going && entrances && !still && layer.entrance ? layer.entrance : null
-    // A layer with an entrance makes that entrance; otherwise it fades in as the slide changes.
-    const animation = enter
-      ? `layerEnter-${enter} ${ENTRANCE_MS}ms ${ENTRANCE_EASING} ${order * ENTRANCE_STAGGER_MS}ms both`
-      : fade
-    const view = (
+    const moves = !still
+    // The way it goes: a going layer of the last slide (handover.ts), or any layer of a slide that is leaving.
+    const exits = moves && (going || leaving) ? exitsOf(layer) : NO_STEPS
+    // Its entrance (shared/motion.ts), else the older kind, back to front one after another as the editor's preview plays them.
+    const enters = moves && !going && !leaving && entrances ? entrancesOf(layer) : NO_STEPS
+    const enter = !going && !leaving && !layer.motion && entrances && !still && layer.entrance ? layer.entrance : null
+    const out = exits.length > 0
+    const played = out ? exits : enters
+    const depth = moves ? motionDepth(layer) : 0
+    const boxes = depth > 0 ? motionBoxes(played, layer, out, scale, depth) : []
+    const pieced = pieceSteps(played, layer)
+    const pieces: PieceMotion | undefined =
+      pieced.length > 0 ? { steps: pieced, pieces: piecesOf(pieced[0], layer) as Exclude<MotionPieces, 'box'>, out, scale } : undefined
+    let animation: string | undefined
+    if (played.length > 0) animation = undefined
+    else if (leaving) animation = leaving.fade
+    else if (enter) animation = `layerEnter-${enter} ${ENTRANCE_MS}ms ${ENTRANCE_EASING} ${order * ENTRANCE_STAGGER_MS}ms both`
+    else animation = fade
+    // A layer with no exit of its own goes at once with its slide when there is no fade to go with.
+    const gone = Boolean(leaving) && !out && !leaving?.fade
+    const loop = moves && entrances ? layer.motion?.loop : undefined
+    const turn = !going && !leaving ? wordTurns.turns.get(key) : undefined
+    const turnNo = wordTurns.counts.get(key) ?? 0
+    const changes = moves && layer.kind === 'text' && (layer.motion?.change === 'fade' || layer.motion?.change === 'again')
+    /*
+     * Each turn draws the new words afresh: cross-fading, only the words, so
+     * the box around them stays as it is; by exit and entrance, the box's
+     * steps too, so its entrance plays again for them.
+     */
+    const fadeNo = layer.motion?.change === 'fade' ? turnNo : 0
+    const againNo = layer.motion?.change === 'again' ? turnNo : 0
+    const viewOf = (drawn: Layer, own: PieceMotion | undefined, copy = false): React.ReactNode => (
       <LayerView
-        layer={layer}
+        layer={drawn}
         scale={scale}
         timerSeconds={timerSeconds}
         timerLabel={timerLabel}
         timerActive={timerActive}
         timerHidden={timerHidden}
         resolveAsset={resolveAsset}
-        editing={!going && editingLayerId === layer.id}
+        editing={!copy && !going && editingLayerId === layer.id}
         onEditText={onEditText}
         clock={at}
         message={!going && message && layer.id === messageLayerId ? message : undefined}
         still={still}
         stills={stills}
         deferFit={deferFit}
+        pieces={own}
       />
     )
+    /** Steps' boxes around what the layer draws, the first step's outermost. */
+    const nest = (list: readonly MotionBox[], inner: React.ReactNode, first = false): React.ReactNode =>
+      list.reduceRight<React.ReactNode>(
+        (child, box, i) => (
+          <div
+            data-motion-box={i}
+            data-layer-entrance={first && i === 0 && !out && played.length > 0 ? played[0].effect : undefined}
+            data-layer-exit={first && i === 0 && out ? played[0].effect : undefined}
+            style={{ position: 'absolute', inset: 0, animation: box.animation, transformOrigin: box.origin, ...box.vars } as React.CSSProperties}
+          >
+            {child}
+          </div>
+        ),
+        inner
+      )
+    // While it is up: a loop of its own once its entrance is over; a shine is a bright copy seen through a moving band.
+    const after = stepsSpan(entrancesOf(layer), layer)
+    const looped = (inner: React.ReactNode): React.ReactNode =>
+      loop ? (
+        <div data-motion-loop={loop.effect} style={{ position: 'absolute', inset: 0, animation: loop.effect === 'shine' ? undefined : loopAnimation(loop, after), '--mo-float': `${FLOAT_TRAVEL * scale}px` } as React.CSSProperties}>
+          {inner}
+          {loop.effect === 'shine' && shines(layer) && (
+            <div
+              aria-hidden
+              data-motion-shine=""
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                filter: 'brightness(1.9) saturate(1.1)',
+                WebkitMaskImage: SHINE_MASK,
+                maskImage: SHINE_MASK,
+                WebkitMaskSize: '300% 100%',
+                maskSize: '300% 100%',
+                WebkitMaskRepeat: 'no-repeat',
+                maskRepeat: 'no-repeat',
+                animation: loopAnimation(loop, after)
+              }}
+            >
+              {viewOf(layer, undefined, true)}
+            </div>
+          )}
+        </div>
+      ) : (
+        inner
+      )
+    // New words: cross-fading in over the old, or the box's entrance played again for them.
+    const fresh = changes ? (
+      <div key={fadeNo} data-words-in="" style={{ position: 'absolute', inset: 0, animation: turn?.mode === 'fade' ? `mo-words-in ${WORDS_FADE_MS}ms linear 0ms 1 normal both` : undefined }}>
+        {looped(viewOf(layer, pieces))}
+      </div>
+    ) : (
+      looped(viewOf(layer, pieces))
+    )
+    // The old words going as the new come.
+    let leavingWords: React.ReactNode = null
+    if (turn) {
+      if (turn.mode === 'fade') {
+        leavingWords = (
+          <div data-words-out="" style={{ position: 'absolute', inset: 0, animation: `mo-fade ${WORDS_FADE_MS}ms linear 0ms 1 reverse both` }}>
+            {viewOf(turn.old, undefined, true)}
+          </div>
+        )
+      } else {
+        const goes = exitsOf(turn.old)
+        const oldPieced = pieceSteps(goes, turn.old)
+        leavingWords =
+          goes.length > 0 ? (
+            <div data-words-out="" style={{ position: 'absolute', inset: 0 }}>
+              {nest(
+                motionBoxes(goes, turn.old, true, scale, Math.max(1, motionDepth(turn.old))),
+                viewOf(turn.old, oldPieced.length > 0 ? { steps: oldPieced, pieces: piecesOf(oldPieced[0], turn.old) as Exclude<MotionPieces, 'box'>, out: true, scale } : undefined, true)
+              )}
+            </div>
+          ) : null
+      }
+    }
+    const inner = nest(boxes, fresh, true)
+    const wrapped = Boolean(handover || animation || depth > 0 || loop || changes)
     const picks = !going && onSelectLayer
     return (
       <div
@@ -1185,6 +1604,10 @@ export const SlideView: React.FC<SlideViewProps> = ({
           height: layer.rect.h * scale,
           opacity: layer.opacity,
           transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
+          filter: shadowFilter(layer.shadow, scale),
+          visibility: gone ? 'hidden' : undefined,
+          // Steps kept inside the box: it comes from behind its edges rather than across them.
+          overflow: moves && clipsToBox(layer) ? 'hidden' : undefined,
           outline: !going && selectedLayerId === layer.id ? '1px solid #8b9cf5' : undefined,
           cursor: picks ? (layer.locked ? 'default' : 'move') : undefined,
           pointerEvents: picks ? 'auto' : 'none',
@@ -1192,12 +1615,12 @@ export const SlideView: React.FC<SlideViewProps> = ({
           zIndex: handover && !going ? 1 : undefined
         }}
       >
-        {handover || animation ? (
+        {wrapped ? (
           // Inside the layer, so a fade ends at the layer's own opacity rather than replacing it.
           <div
             data-layer-motion=""
             data-layer-entrance={enter ?? undefined}
-            data-layer-fade={!enter && fade ? '' : undefined}
+            data-layer-fade={!enter && played.length === 0 && fade ? '' : undefined}
             style={
               {
                 position: 'absolute',
@@ -1207,10 +1630,11 @@ export const SlideView: React.FC<SlideViewProps> = ({
               } as React.CSSProperties
             }
           >
-            {view}
+            {leavingWords}
+            <React.Fragment key={againNo}>{inner}</React.Fragment>
           </div>
         ) : (
-          view
+          inner
         )}
       </div>
     )
@@ -1218,7 +1642,14 @@ export const SlideView: React.FC<SlideViewProps> = ({
 
   const layers = (allLayers ? slide.layers : shownLayers(slide.layers)).map((layer, order) =>
     layer.visible
-      ? layerBox(layer, order, live?.keys.get(layer.id) ?? layer.id, live?.fadeIn.has(layer.id) ? handover?.fadeIn : undefined, false, clock)
+      ? layerBox(
+          layer,
+          order,
+          live?.keys.get(layer.id) ?? layer.id,
+          live ? (live.fadeIn.has(layer.id) ? handover?.fadeIn : undefined) : arriving,
+          false,
+          clock
+        )
       : null
   )
   /*
@@ -1232,6 +1663,33 @@ export const SlideView: React.FC<SlideViewProps> = ({
       layers.push(layerBox(layer, 0, out.keys.get(layer.id) ?? layer.id, handover.fadeOut, true, out.at))
     }
   }
+
+  /*
+   * On the screens, a layer that stays up as the look around it changes
+   * moves to its new place rather than jumping there (handover.ts matches it
+   * by name). Each element's place is kept from one drawing to the next; an
+   * edit in the same look is drawn where it now is, at once.
+   */
+  const placed = useRef(new Map<string, Rect>())
+  const placedLook = useRef(look)
+  const moves = Boolean(handover) && !still && Boolean(entrances)
+  useLayoutEffect(() => {
+    const before = placed.current
+    const after = new Map<string, Rect>()
+    const el = root.current
+    const restyled = look !== placedLook.current
+    placedLook.current = look
+    for (const layer of allLayers ? slide.layers : shownLayers(slide.layers)) {
+      if (!layer.visible) continue
+      const key = live?.keys.get(layer.id) ?? layer.id
+      after.set(key, layer.rect)
+      const was = before.get(key)
+      if (!moves || !restyled || !el || !was || sameRect(was, layer.rect) || layer.rotation) continue
+      const box = el.querySelector(`[data-slide-layer="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(layer.id) : layer.id}"]`)
+      if (box instanceof HTMLElement) morph(box, was, layer.rect, scale, layer.kind === 'text', lookMoveOf(move))
+    }
+    placed.current = after
+  })
 
   return (
     <div

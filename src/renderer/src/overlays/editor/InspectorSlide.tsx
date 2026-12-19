@@ -40,6 +40,8 @@ export interface InspectorSlideProps {
   onPickMedia: (kind: 'image' | 'video' | 'media') => void
   /** The slide's actions; only an item's slides have them, so a theme, prop or message theme passes nothing. */
   onActions?: (actions: SlideAction[]) => void
+  /** A section of the caller's after the slide's own (a theme's Verses). */
+  after?: React.ReactNode
 }
 
 const FIELDS: Array<{ key: keyof SlideMeta; label: string; ph: string }> = [
@@ -90,7 +92,8 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   onBackground,
   onHighlight,
   onPickMedia,
-  onActions
+  onActions,
+  after
 }) => {
   const bg = slide?.background
   // What the Fill box turns back on: the fill it turned off, on this slide, else the first preset.
@@ -338,6 +341,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
       </div>
 
       {onActions && <InspectorActions actions={slide.actions ?? []} onChange={onActions} />}
+      {after}
     </>
   )
 }

@@ -10,6 +10,7 @@
  */
 
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '../../../shared/entrance'
+import { EASE_CSS, FLOAT_TRAVEL, MOTION_BLUR, MOTION_TRAVEL, MOTION_ZOOM_FROM, SHINE_MASK, SIZE_FROM, TURN_FROM, motionKeyframes } from '../../../shared/motion'
 import { MAIN_SLOT, ROLE_PATTERNS, normalName } from '../../../shared/text-slots'
 
 /** HTML-escape for text interpolated into a page. */
@@ -285,6 +286,8 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 @keyframes le-fade{from{opacity:0}}
 @keyframes le-rise{from{opacity:0;transform:translateY(var(--rise))}}
 @keyframes le-zoom{from{opacity:0;transform:scale(var(--zoom))}}
+/* A layer's own entrance (shared/motion.ts): the very keyframes the app's screens draw. */
+__MOTION__
 </style></head><body>
 <div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="tbar"></div><div id="black"></div></div>
 <div id="net"><i></i><span>Reconnecting</span></div>
@@ -684,18 +687,98 @@ function startScroll(el,clock){
     ' linear '+secs(ld)+' infinite both">'+copies+'</div></div>';
 }
 
+/* A layer's own entrance (shared/motion.ts), by the app's numbers (CFG.motion):
+   each step in a box of its own, nested, the first outermost, as the app's
+   screens draw them; its words come in whole here. Then its loop, if it has one. */
+var EDGE=['left','right','top','bottom'],ALLS=EDGE.concat(['center','top-left','top-right','bottom-left','bottom-right']);
+var SIDES={slide:EDGE.concat(['top-left','top-right','bottom-left','bottom-right']),wipe:ALLS,grow:ALLS,zoom:ALLS,scale:ALLS,pop:ALLS,turn:ALLS};
+var ABOUT={zoom:1,scale:1,pop:1,turn:1};
+var ORIGIN={left:'left center',right:'right center',top:'center top',bottom:'center bottom',center:'center','top-left':'left top','top-right':'right top','bottom-left':'left bottom','bottom-right':'right bottom'};
+function moSide(st){
+  var ok=SIDES[st.effect];
+  if(!ok)return 'left';
+  if(ok.indexOf(st.side)>=0)return st.side;
+  return ABOUT[st.effect]?'center':(st.effect==='slide'?'bottom':'left');
+}
+function moName(st){
+  var side=moSide(st);
+  if(st.effect==='slide')return 'mo-'+(typeof st.distance==='number'?'move':'slide')+'-'+side;
+  if(st.effect==='wipe')return 'mo-'+(st.soft===true&&EDGE.indexOf(side)>=0?'soft':'wipe')+'-'+side;
+  if(st.effect==='grow')return (side==='top'||side==='bottom')?'mo-grow-y':(side.indexOf('-')>0?'mo-grow-xy':'mo-grow-x');
+  return 'mo-'+st.effect;
+}
+function moEase(st){
+  var m=CFG.motion,c=st.curve;
+  if(st.ease==='custom'&&c&&c.length===4)return 'cubic-bezier('+c.join(',')+')';
+  return m.ease[st.ease]||m.ease.smooth;
+}
+function moTrail(st){return st.effect==='wipe'&&num(st.trail,0)>0&&moSide(st)!=='center'?num(st.trail,0):0;}
+function moVars(st){
+  var m=CFG.motion,v='';
+  if(st.effect==='rise'||st.effect==='drop')v+='--mo-travel:'+(typeof st.distance==='number'?st.distance:m.travel)+'px;';
+  if(st.effect==='slide'&&typeof st.distance==='number')v+='--mo-dist:'+st.distance+'px;';
+  if(st.effect==='blur')v+='--mo-blur:'+m.blur+'px;';
+  if(m.size[st.effect]!==undefined)v+='--mo-size:'+(typeof st.size==='number'?st.size:m.size[st.effect])+';';
+  if(st.effect==='turn')v+='--mo-angle:'+(typeof st.angle==='number'?st.angle:m.turn)+'deg;';
+  return v;
+}
+function moAnim(st,name,extra){
+  return name+' '+Math.max(1,Math.round(num(st.duration,600)))+'ms '+moEase(st)+' '+Math.round(num(st.delay,0)+(extra||0))+'ms 1 normal both';
+}
+function moSteps(raw){
+  var list=Array.isArray(raw)?raw:(raw&&raw.effect?[raw]:[]),out=[];
+  for(var i=0;i<list.length;i++)if(list[i]&&list[i].effect)out.push(list[i]);
+  return out;
+}
 /* A layer with an entrance comes in as the app's screens bring it in: after the
    ones under it, by the same numbers (CFG.entrance). */
 function layer(l,fill,order){
-  var h=layerBody(l,fill),e=CFG.entrance;
+  var h=layerBody(l,fill),e=CFG.entrance,mo=l&&l.motion,steps=moSteps(mo&&mo['in']),loop=mo&&mo.loop;
+  if(h&&mo&&(steps.length||(loop&&loop.effect))){
+    var r=l.rect||{},x=num(r.x,0),y=num(r.y,0),w=num(r.w,W),ht=num(r.h,H),span=0,clip=false,i;
+    /* The box is where the layer is, so a slide or a wipe moves and cuts by its own size. */
+    var body='<div style="position:absolute;left:'+(-x)+'px;top:'+(-y)+'px;width:'+W+'px;height:'+H+'px">'+h+'</div>',out=body;
+    var full='position:absolute;left:0;top:0;width:100%;height:100%;';
+    for(i=0;i<steps.length;i++){
+      var st=steps[i],t=moTrail(st);
+      span=Math.max(span,num(st.delay,0)+num(st.duration,600)+t);
+      if(st.clip===true)clip=true;
+    }
+    if(loop&&loop.effect){
+      var la='mo-loop-'+loop.effect+' '+Math.max(200,num(loop.period,3000))+'ms '+(loop.effect==='spin'||loop.effect==='shine'?'linear':'ease-in-out')+' '+Math.round(span)+'ms infinite both';
+      /* A shine is a bright copy of the layer seen through a moving band; a video, a camera or a page is not drawn twice. */
+      if(loop.effect==='shine'){
+        if(!/^(video|videoInput|html)$/.test(l.kind))out+='<div style="'+full+'pointer-events:none;filter:brightness(1.9) saturate(1.1);-webkit-mask-image:'+CFG.motion.shine+';mask-image:'+CFG.motion.shine+
+          ';-webkit-mask-size:300% 100%;mask-size:300% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:'+la+'">'+body+'</div>';
+      }else out='<div style="'+full+'--mo-float:'+CFG.motion.float+'px;animation:'+la+'">'+out+'</div>';
+    }
+    for(i=steps.length-1;i>=0;i--){
+      var s2=steps[i],tr=moTrail(s2),o=(s2.effect==='grow'||ABOUT[s2.effect])?ORIGIN[moSide(s2)]:'center';
+      if(tr)out='<div style="'+full+'animation:'+moAnim(s2,'mo-tail-'+moSide(s2),tr)+'">'+out+'</div>';
+      out='<div style="'+full+'transform-origin:'+o+';'+moVars(s2)+'animation:'+moAnim(s2,moName(s2),0)+'">'+out+'</div>';
+    }
+    return '<div style="position:absolute;left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+ht+'px;'+(clip?'overflow:hidden;':'')+'">'+out+'</div>';
+  }
+  if(l&&l.motion)return h;
   if(!h||!e||!l.entrance||!/^(fade|rise|zoom)$/.test(l.entrance))return h;
   var r=l.rect||{},cx=num(r.x,0)+num(r.w,W)/2,cy=num(r.y,0)+num(r.h,H)/2;
   return '<div class="enter" style="transform-origin:'+cx+'px '+cy+'px;--rise:'+e.rise+'px;--zoom:'+e.zoomFrom+
     ';animation:le-'+l.entrance+' '+e.ms+'ms '+e.easing+' '+(num(order,0)*e.stagger)+'ms both">'+h+'</div>';
 }
+/* A drop shadow that follows the layer's outline, as the app's screens draw it. */
+function shadowCss(l){
+  var d=l&&l.shadow;
+  if(!d)return '';
+  return 'filter:drop-shadow('+num(d.x,0)+'px '+num(d.y,0)+'px '+Math.max(0,num(d.blur,0))+'px '+(css(d.color)||'rgba(0,0,0,.5)')+');';
+}
+/* A border over a picture, video or camera, inside its box. */
+function frameStroke(st,r){
+  if(!st||num(st.width,0)<=0)return '';
+  return '<div style="position:absolute;inset:0;border:'+num(st.width,0)+'px solid '+(css(st.color)||'#fff')+';border-radius:'+r+'px"></div>';
+}
 function layerBody(l,fill){
   if(!l||l.visible===false)return '';
-  var b=box(l),h='';
+  var b=box(l)+shadowCss(l),h='';
   if(l.kind==='text'){
     var here=fill&&fill.layerId===l.id?fill:null;
     if(l.scroll&&l.scroll.enabled)return scrollHtml(l,l.scroll,here,b);
@@ -709,10 +792,20 @@ function layerBody(l,fill){
       '" data-hide="'+(l.hideWhenInactive?'1':'0')+'" data-end="'+(l.onEnd==='hide'?'hide':'zero')+
       '" data-over="'+(l.onOverrun==='blink'?'blink':'color')+'" style="'+tCss(l.style)+'font-size:'+mt.max+'px">--:--</div></div>';
   }
+  if(l.kind==='qr'){
+    if(!l.text)return '';
+    var q='/qr.svg?t='+encodeURIComponent(String(l.text))+'&c='+encodeURIComponent(String(l.color||'#000'))+
+      (l.background?'&b='+encodeURIComponent(String(l.background)):'')+'&m='+Math.max(0,Math.min(8,num(l.margin,1)));
+    return '<div class="ly" style="'+b+'"><img src="'+esc(q)+'" alt="" style="width:100%;height:100%;object-fit:contain"></div>';
+  }
   if(l.kind==='shape'){
     var s='background:'+(css(l.fill)||'#ffffff')+';';
-    if(l.stroke&&num(l.stroke.width,0)>0)s+='border:'+num(l.stroke.width,0)+'px solid '+(css(l.stroke.color)||'#000')+';';
-    if(l.shape==='circle'||l.shape==='ellipse')s+='border-radius:50%;';
+    if(l.stroke&&num(l.stroke.width,0)>0&&l.shape!=='parallelogram')s+='border:'+num(l.stroke.width,0)+'px solid '+(css(l.stroke.color)||'#000')+';';
+    if(l.shape==='parallelogram'){
+      var pr=l.rect||{},pw=Math.max(1,num(pr.w,W)),ph=Math.max(1,num(pr.h,H)),lean=Math.min(ph*0.45,pw*0.3)/pw*100;
+      s+='clip-path:polygon('+lean+'% 0,100% 0,'+(100-lean)+'% 100%,0 100%);';
+    }
+    else if(l.shape==='circle'||l.shape==='ellipse')s+='border-radius:50%;';
     else if(l.shape==='triangle')s+='clip-path:polygon(50% 0,100% 100%,0 100%);';
     else if(l.shape==='star')s+='clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);';
     else if(l.shape==='arrow')s+='clip-path:polygon(0 30%,62% 30%,62% 4%,100% 50%,62% 96%,62% 70%,0 70%);';
@@ -728,11 +821,12 @@ function layerBody(l,fill){
     var u=src(l);
     if(!u)return '';
     var ir=l.rect||{};
+    var irr=Math.max(0,num(l.radius,0));
     if(layered(l.fit))
-      return '<div class="ly" style="'+b+'border-radius:'+Math.max(0,num(l.radius,0))+'px">'+
-        framed('image',u,l.fit,l.crop,num(ir.w,W),num(ir.h,H),'')+'</div>';
-    return '<div class="ly" style="'+b+'border-radius:'+Math.max(0,num(l.radius,0))+'px"><img src="'+esc(u)+
-      '" alt="" style="width:100%;height:100%;object-fit:'+fitOf(l.fit)+'"></div>';
+      return '<div class="ly" style="'+b+'border-radius:'+irr+'px">'+
+        framed('image',u,l.fit,l.crop,num(ir.w,W),num(ir.h,H),'')+frameStroke(l.stroke,irr)+'</div>';
+    return '<div class="ly" style="'+b+'border-radius:'+irr+'px"><img src="'+esc(u)+
+      '" alt="" style="width:100%;height:100%;object-fit:'+fitOf(l.fit)+'">'+frameStroke(l.stroke,irr)+'</div>';
   }
   if(l.kind==='video'){
     var vu=src(l);
@@ -1295,8 +1389,10 @@ export const displayPage = (v: DisplayVars): string =>
     CFG: embed({
       version: v.version,
       display: v.display,
-      entrance: { ms: ENTRANCE_MS, stagger: ENTRANCE_STAGGER_MS, rise: ENTRANCE_RISE, zoomFrom: ENTRANCE_ZOOM_FROM, easing: ENTRANCE_EASING }
-    })
+      entrance: { ms: ENTRANCE_MS, stagger: ENTRANCE_STAGGER_MS, rise: ENTRANCE_RISE, zoomFrom: ENTRANCE_ZOOM_FROM, easing: ENTRANCE_EASING },
+      motion: { ease: EASE_CSS, travel: MOTION_TRAVEL, blur: MOTION_BLUR, zoomFrom: MOTION_ZOOM_FROM, size: SIZE_FROM, turn: TURN_FROM, float: FLOAT_TRAVEL, shine: SHINE_MASK }
+    }),
+    MOTION: motionKeyframes()
   })
 
 /* -------------------------------------------------------------- remote */
