@@ -488,7 +488,10 @@ export async function startFakeAsr(): Promise<FakeAsr> {
     async close() {
       for (const c of wss.clients) c.terminate()
       await new Promise<void>((resolve) => wss.close(() => resolve()))
-      await new Promise<void>((resolve) => http.close(() => resolve()))
+      // The app's driver reconnects, and a socket it opened meanwhile would hold close() open for as long as the app runs.
+      const closed = new Promise<void>((resolve) => http.close(() => resolve()))
+      http.closeAllConnections()
+      await closed
     }
   }
 }
