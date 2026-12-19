@@ -52,7 +52,7 @@ import {
   withPropShown
 } from '../../shared/props'
 import { syncProPresenter } from './propresenter'
-import { runSlideActions, type ActionTargets } from './slide-actions'
+import { runMacro, runSlideActions, type ActionTargets, type SwitcherCall } from './slide-actions'
 import { log } from '../log'
 import { displayColor } from '@shared/display-colors'
 import {
@@ -1546,8 +1546,103 @@ const actionTargets = (): ActionTargets => ({
   })(),
   timer: ctx?.services.timer,
   applyLook: applyLookById,
+  macro: (id) => ctx?.services.library?.getMacro(id),
+  videoInput: (id) => (ctx?.settings().inputs?.video ?? []).some((input) => input.id === id),
+  showVideoInput,
+  playAudio: (asset) => playAudio(asset.id),
+  capture: runCapture,
+  switcher: runSwitcher,
   log: (message) => log.info(`program: ${message}`)
 })
+
+/** An action's call to another part of the app that went wrong: logged, and said once, since the operator asked for it. */
+const actionFailed = (what: string) => (err: unknown): void => {
+  const why = err instanceof Error ? err.message : String(err)
+  log.warn(`program: ${what} from an action failed: ${why}`)
+  ctx?.toast('warn', `${what}. ${why}`)
+}
+
+/**
+ * A Capture action. The stream is the Stream page's, started and ended as its
+ * Go live and End buttons do; a recording is the Recorder's, which lives in
+ * the operator window with the encoder, so that window is asked to do it.
+ */
+const runCapture = (target: 'stream' | 'recording', op: 'start' | 'stop'): void => {
+  if (!ctx) return
+  if (target === 'recording') {
+    ctx.emit({ type: 'recorder:command', op })
+    return
+  }
+  void ctx.invoke(op === 'start' ? 'stream:start' : 'stream:stop').catch(actionFailed(op === 'start' ? 'Could not start the stream' : 'Could not end the stream'))
+}
+
+/**
+ * A Switcher action, on the Stream page's switcher as its own buttons work
+ * it. False when it cannot be done now: a source the switcher does not offer,
+ * or an ATEM's own button with no ATEM connected or no such macro.
+ */
+const runSwitcher = (call: SwitcherCall): boolean => {
+  const stream = ctx?.services.stream?.state()
+  if (!ctx || !stream) return false
+  if (call.op === 'cut') {
+    if (!stream.sources.some((source) => source.key === call.source)) return false
+    void ctx.invoke('stream:program', call.source).catch(actionFailed('Could not cut the switcher'))
+    return true
+  }
+  const atem = stream.atem
+  if (atem.status !== 'connected') return false
+  if (call.op === 'macro') {
+    if (!atem.macros.some((m) => m.index === call.index)) return false
+    void ctx.invoke('atem:command', { kind: 'macro', index: call.index }).catch(actionFailed('Could not run the ATEM macro'))
+    return true
+  }
+  // Fade to black is one button that toggles: pressed only when the program is not already as asked.
+  if ((atem.me?.fadeToBlack.black ?? false) !== call.on) {
+    void ctx.invoke('atem:command', { kind: 'fadeToBlack' }).catch(actionFailed('Could not fade the ATEM to black'))
+  }
+  return true
+}
+
+/**
+ * Runs a macro's actions as one change to the screens. A slide one of them
+ * puts up cannot run its own: there is no Show slide action, and the guard is
+ * the one a slide's actions use.
+ */
+const triggerMacro = (id: unknown): number => {
+  const macro = typeof id === 'string' && id ? ctx?.services.library?.getMacro(id) : undefined
+  if (!macro) throw new Error('That macro is no longer in the library.')
+  const targets = actionTargets()
+  return batched(() => {
+    const was = runningActions
+    runningActions = true
+    try {
+      return runMacro(macro, targets)
+    } finally {
+      runningActions = was
+    }
+  })
+}
+
+/** Whether this launch's Trigger on Startup macros have run: once per launch, however often a window reloads. */
+let startupRan = false
+
+/** The macros marked Trigger on Startup, in the library's order, once per launch. Says how many ran. */
+const runStartupMacros = (): number => {
+  if (startupRan || !ctx) return 0
+  startupRan = true
+  let ran = 0
+  for (const macro of ctx.services.library?.macros() ?? []) {
+    if (!macro.startup) continue
+    try {
+      triggerMacro(macro.id)
+      ran += 1
+    } catch (err) {
+      log.warn(`program: startup macro “${macro.name}” failed`, err)
+    }
+  }
+  if (ran > 0) log.info(`program: ran ${ran} startup macro(s)`)
+  return ran
+}
 
 /** What a slide-layer show is, for telling a new one from the same one again. */
 const contentKey = (c: ProgramContent): string => {
@@ -2227,6 +2322,10 @@ const mod: ServiceModule = {
     context.handle('program:clearProps', async () => {
       clearProps()
     })
+
+    context.handle('program:triggerMacro', async (id) => triggerMacro(id))
+
+    context.handle('program:runStartupMacros', async () => runStartupMacros())
 
     /** A message and the theme it shows in, or a readable refusal. */
     const messageById = (id: unknown): { message: Message; theme: MessageTheme } => {

@@ -20,6 +20,28 @@
   border-bottom: 1px solid var(--border);
 }
 
+/*
+ * Six tabs share the column: they close up, and a narrow column shortens
+ * their names rather than pushing the last one out of sight.
+ */
+.railTabs {
+  flex: 1;
+  min-width: 0;
+  gap: 0;
+}
+.railTabs > [role='tab'] {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.railTabs > [role='tab'] > span {
+  left: 7px;
+  right: 7px;
+}
+
 .toolbar {
   flex: none;
   display: flex;
@@ -70,6 +92,10 @@
 .iconBtn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+/* Greyed toward white fades more than toward black (see ui.module.css .btn:disabled). */
+:global(:root[data-theme='light']) .iconBtn:disabled {
+  opacity: 0.64;
 }
 .iconBtnOn {
   background: var(--hover);
@@ -510,6 +536,9 @@
 .transportBtn:disabled {
   opacity: 0.4;
   cursor: default;
+}
+:global(:root[data-theme='light']) .transportBtn:disabled {
+  opacity: 0.64;
 }
 .transportPlay {
   min-width: 34px;

@@ -68,7 +68,6 @@ export const RUNNING: DocGroup = {
           list: [
             'Start and Pause run the clock (Shift+S). Reset returns it to the time you set.',
             'A new type, time or target time takes effect when you press Reset.',
-            'Hide from display takes the countdown off every screen until you choose Show on display.',
             'Start on a row runs that item. Shift+N (Stage go next) starts the next item.',
             'An item counts down to the end the order of service gives it, however late it began: its Start time plus its Duration, or with Use durations off the next item’s Start time. Dynamic adjustment, below, moves those ends. An item with no Start time runs its Duration from when it began; when Auto moves to it, that is when the room began it, not when Auto was sure.',
             'Auto play starts the next item when the current one runs out.',
@@ -82,7 +81,7 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'The Timer tab',
-          p: 'The Timer tab, beside Props, Messages, Stage and Audio on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type and Time, Allows overrun and Show on screens, then Start, Pause or Reset it; a new Type or Time takes effect when you press Reset. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
+          p: 'The Timer tab, beside Audio, Messages, Props, Stage and Macros on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type, Time and Allows overrun, then Start, Pause or Reset it; a new Type or Time takes effect when you press Reset. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
         },
         {
           h: 'Timer on screens',

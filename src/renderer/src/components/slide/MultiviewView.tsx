@@ -25,7 +25,6 @@ export interface MultiviewProps {
   themes?: Theme[]
   timerSeconds?: number
   timerActive?: boolean
-  timerHidden?: boolean
   /** The session running now, beside the time, as the screens show it. */
   timerLabel?: string
   resolveAsset?: (id: string) => string | undefined
@@ -57,7 +56,6 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
   themes,
   timerSeconds = 0,
   timerActive = false,
-  timerHidden = false,
   timerLabel,
   resolveAsset,
   preview,
@@ -143,7 +141,6 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               itemName={itemName}
               preview={preview}
               stageLayouts={stageLayouts}
-              timerHidden={timerHidden}
               still={!moving.has(output.id)}
             />
           ) : (
@@ -156,7 +153,6 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}
-              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
               preview={preview}
               still={!moving.has(output.id)}

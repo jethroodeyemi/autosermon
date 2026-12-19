@@ -185,6 +185,13 @@
   opacity: 0.45;
   pointer-events: none;
 }
+/*
+ * Greyed toward white fades more than toward black (see ui.module.css
+ * .btn:disabled): the light theme keeps a greyed row's description at 3:1.
+ */
+:global(:root[data-theme='light']) .disabledBlock {
+  opacity: 0.7;
+}
 
 /* --------------------------------------------------------- pills */
 

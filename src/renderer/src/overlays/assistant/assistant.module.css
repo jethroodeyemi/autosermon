@@ -325,6 +325,10 @@
   pointer-events: none;
   z-index: 3;
 }
+/* Dark ink under the light theme's dark words would grey them out: a pale veil instead. */
+:global(:root[data-theme='light']) .dropZone {
+  background: rgba(255, 255, 255, 0.75);
+}
 
 /* -------------------------------------------------------- footer */
 

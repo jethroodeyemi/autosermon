@@ -224,6 +224,47 @@ next item within 5 seconds; try again.
 
 ---
 
+## Macros
+
+### `GET /macros`
+
+Every macro, with the collections it is in.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://10.0.0.154:9876/api/v1/macros
+```
+
+```json
+{
+  "ok": true,
+  "macros": [
+    { "id": "m_…", "name": "Walk in", "color": "#b91c1c", "actions": 3, "startup": false, "collections": ["Default collection"] }
+  ]
+}
+```
+
+`actions` is how many actions the macro has.
+
+### `POST /macros/trigger`
+
+Runs a macro, as a click on it in the Macros tab does. Name it by `id`, or by
+`name` (any case).
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Walk in"}' http://10.0.0.154:9876/api/v1/macros/trigger
+```
+
+```json
+{ "ok": true, "id": "m_…", "actions": 3 }
+```
+
+`actions` is how many actions ran, with those of any macro it runs. Returns
+`400` with neither `id` nor `name`, and `404` when there is no such macro.
+The phone remote's PIN does not reach these: they need the token.
+
+---
+
 ## Timer
 
 ### `GET /timer`
@@ -233,7 +274,7 @@ next item within 5 seconds; try again.
   "ok": true,
   "timer": {
     "mode": "countdown", "running": true, "remaining": 412, "duration": 600,
-    "hidden": false, "currentSessionId": "se_…"
+    "currentSessionId": "se_…"
   }
 }
 ```

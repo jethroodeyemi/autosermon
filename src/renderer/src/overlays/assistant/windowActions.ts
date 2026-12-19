@@ -10,7 +10,7 @@
  * goes back to the model.
  */
 import type { AssistantTarget, AssistantUiCall, Id, Schedule } from '@shared/types'
-import { assistantWindowFacts, useStore, type Screen } from '@/store'
+import { RAIL_TABS, assistantWindowFacts, useStore, type RailTab, type Screen } from '@/store'
 import { deckEntry } from '@/lib/runningOrder'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
@@ -405,10 +405,10 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         return done('Changed the slide view')
       case 'show_rail_tab': {
         const tab = str(a.tab)
-        if (tab !== 'props' && tab !== 'messages' && tab !== 'stage' && tab !== 'timer' && tab !== 'audio') return fail(`There is no tab "${tab}".`)
+        if (!(RAIL_TABS as readonly string[]).includes(tab)) return fail(`There is no tab "${tab}".`)
         // The column is on the Presentation and Bible screens.
         if (st.screen !== 'service' && st.screen !== 'verses') st.setScreen('service')
-        st.setRailTab(tab)
+        st.setRailTab(tab as RailTab)
         return done(`Opened ${tab[0].toUpperCase()}${tab.slice(1)}`)
       }
       case 'set_bible_tab':

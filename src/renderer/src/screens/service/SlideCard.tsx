@@ -13,7 +13,7 @@ import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
 import { useAssetResolver } from '@/lib/assets'
 import { useStore } from '@/store'
-import { Button, cx } from '@/components/ui'
+import { cx } from '@/components/ui'
 import { SlideActionBadges } from './slideActions'
 import { CARD_FRAME, deckSized } from './deckSize'
 import s from './service.module.css'
@@ -33,6 +33,9 @@ export const slideMatches = (slide: Slide, q: string): boolean =>
   slideText(slide).toLowerCase().includes(q) ||
   (slide.title ?? '').toLowerCase().includes(q) ||
   (slide.group ?? '').toLowerCase().includes(q)
+
+/** The name shown under a slide's thumbnail: its own label, else its group's, else Timer for a timer slide; none otherwise. */
+export const slideName = (slide: Slide): string => slide.title?.trim() || slide.group || (slide.kind === 'timer' ? 'Timer' : '')
 
 /** A one-line excerpt for the list view and menus. */
 export const slideExcerpt = (slide: Slide): string => {
@@ -81,7 +84,6 @@ export interface SlideCardProps {
   inOpenItem?: boolean
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
-  onEdit: (index: number) => void
   onContext: (index: number, e: React.MouseEvent) => void
   onDragStart: (index: number, e: React.DragEvent) => void
   onDragOver: (index: number, e: React.DragEvent) => void
@@ -150,7 +152,6 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   inOpenItem = true,
   onSelect,
   onGoLive,
-  onEdit,
   onContext,
   onDragStart,
   onDragOver,
@@ -158,9 +159,8 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   onDragEnd
 }) => {
   const num = String(index + 1).padStart(2, '0')
-  const tip = held
-    ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · hidden while ${held}`
-    : slide.title
+  const name = slideName(slide)
+  const tip = held ? `Slide ${index + 1}${name ? ` · ${name}` : ''} · hidden while ${held}` : name || undefined
   // The picture inside the frame, at the canvas's shape.
   const picture = width - CARD_FRAME
   const pictureHeight = picture * (CANVAS.height / CANVAS.width)
@@ -213,38 +213,15 @@ const SlideCardView: React.FC<SlideCardProps> = ({
         {slide.actions?.length ? <SlideActionBadges actions={slide.actions} /> : null}
       </div>
 
+      {/* As ProPresenter's: the slide's number and its name, in its group's colour. A click puts it up; Edit slide is on its menu and E. */}
       <div className={s.cardMeta}>
         <span className={s.num}>{num}</span>
-        {slide.group && (
-          <span className={s.groupChip}>
-            <span className={s.groupDot} style={{ background: groupColor ?? 'var(--fg-subtle)' }} />
-            {slide.group}
+        {name && (
+          <span className={s.groupChip} data-slide-name="">
+            {slide.group && <span className={s.groupDot} style={{ background: groupColor ?? 'var(--fg-subtle)' }} />}
+            <span className={s.slideName}>{name}</span>
           </span>
         )}
-        <span className="spacer" />
-        <Button
-          variant="golive"
-          onClick={(e) => {
-            e.stopPropagation()
-            // Once for a double-click, as the card itself.
-            if (e.detail < 2) onGoLive(index)
-          }}
-          onDoubleClick={(e) => e.stopPropagation()}
-        >
-          Go live
-        </Button>
-        <Button
-          variant="subtle"
-          size="xs"
-          title="Open in slide editor"
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit(index)
-          }}
-          onDoubleClick={(e) => e.stopPropagation()}
-        >
-          Edit
-        </Button>
       </div>
     </div>
   )

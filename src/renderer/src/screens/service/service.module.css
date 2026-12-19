@@ -791,6 +791,13 @@
   flex: none;
 }
 
+.slideName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .newTile {
   aspect-ratio: 16 / 9;
   border: 1px dashed var(--border-strong);
@@ -867,13 +874,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-muted);
-}
-
-.listActions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
 }
 
 .listDropAbove::after,
@@ -1450,6 +1450,10 @@
   color: var(--fg-muted);
   background: var(--row-hover, rgba(255, 255, 255, 0.04));
 }
+/* A white wash does not show on white: the light theme's is ink. */
+:global(:root[data-theme='light']) .segmentMarkOwn:hover {
+  background: var(--row-hover, rgba(0, 0, 0, 0.04));
+}
 .segmentMarkOwn:active {
   cursor: grabbing;
 }
@@ -1476,6 +1480,10 @@
   font-size: 11px;
   color: var(--fg-subtle);
   min-height: 22px;
+}
+/* A white wash does not show on white: the light theme's is ink. Before the rule below, which outranks it. */
+:global(:root[data-theme='light']) .heardTag {
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.06));
 }
 /* What it did reads louder than what it declined to do. */
 .heardRow[data-decision='acted'] .heardTag {

@@ -29,7 +29,6 @@ const clock = (over: Partial<TimerState> = {}): TimerState => ({
   remaining: 600,
   duration: 600,
   targetTime: '10:00',
-  hidden: false,
   currentSessionId: null,
   currentSessionName: null,
   autoPlay: false,

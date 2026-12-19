@@ -12,7 +12,7 @@ import { makeId } from '@shared/defaults'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
 import { assetSrc } from '@shared/media'
 import type { Layer, ServiceItem, Slide, SlideAction } from '@shared/types'
-import { buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
+import { SLIDE_ACTION_SHAPES, buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
 import { andList, clone, editItem, fieldChanges, gist, indices, q, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, anyValue, bool, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
@@ -368,13 +368,11 @@ export const slideActions: ActionSpec[] = [
   {
     name: 'set_slide_actions',
     domain: 'slides',
-    summary: 'Set what else happens when a slide goes live: clear a layer, show media, a prop or a message, drive the timer, switch stage screens.',
+    summary: 'Set what else happens when a slide goes live: clear a layer, show media, a prop or a message, drive the timer, switch stage screens, run a macro.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem'],
-    notes:
-      'actions replaces the list ([] clears it). Kinds: clear {target: all|slide|media|props|messages|videoInput|audio}; media {assetId}; prop {propId, show}; message {messageId, show}; ' +
-      'timer {op: start|pause|reset|next, sessionId (start only: that session of the loaded schedule)}; stage-layout {layoutId, outputId (null: every stage screen)}; stage-message {text, null to take it down}.',
+    notes: `actions replaces the list ([] clears it). Kinds: ${SLIDE_ACTION_SHAPES}`,
     args: object({ itemId: id('Item'), slide: int('0-based slide index.'), actions: list(anyObject('A slide action.'), 'The actions, in order.') }),
     // The list is replaced: an action the slide had and the new list lacks goes.
     async loses(a, env) {

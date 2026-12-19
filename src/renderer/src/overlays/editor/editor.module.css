@@ -114,6 +114,9 @@
 .toolBtn {
   width: 30px;
   height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -130,6 +133,10 @@
 .toolBtn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+/* Greyed toward white fades more than toward black (see ui.module.css .btn:disabled). */
+:global(:root[data-theme='light']) .toolBtn:disabled {
+  opacity: 0.64;
 }
 .toolBtnOn {
   background: var(--hover);
@@ -171,6 +178,10 @@
   background: var(--inverted-hover);
   border-color: var(--inverted-hover);
 }
+/* The split in the button: a pale line on the light theme's black button is a stripe, not a seam. */
+:global(:root[data-theme='light']) .saveCaret {
+  border-left-color: #525252;
+}
 
 /* ----------------------------------------------------------- popovers */
 
@@ -180,6 +191,27 @@
   border-radius: var(--r-lg);
   padding: 10px;
   box-shadow: var(--shadow-menu);
+}
+/* The Animations menu's preview and its Play buttons, kept in view as the menu scrolls. */
+.motionHead {
+  position: sticky;
+  top: -10px;
+  z-index: 2;
+  margin: -10px -10px 10px;
+  padding: 10px 10px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.motionPreview {
+  position: relative;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--checker);
+  pointer-events: none;
 }
 .popTitle {
   display: flex;
@@ -322,6 +354,9 @@
 .miniBtn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+:global(:root[data-theme='light']) .miniBtn:disabled {
+  opacity: 0.64;
 }
 
 /* --------------------------------------------------------- slide list */
@@ -558,12 +593,18 @@
   cursor: pointer;
 }
 
+/* Letters and drawn icons alike, centred in one box, so a column of them lines up. */
 .layerGlyph {
   font-family: var(--font-mono);
   color: var(--fg-subtle);
   width: 22px;
+  height: 16px;
   flex: none;
   font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .layerName {
   flex: 1;

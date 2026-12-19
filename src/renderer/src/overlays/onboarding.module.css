@@ -59,6 +59,10 @@
   mask-image: radial-gradient(ellipse at center, #000 30%, transparent 75%);
   -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 75%);
 }
+/* The same faint lines on white: #111 there is a black grid. */
+:global(:root[data-theme='light']) .grid {
+  background-image: linear-gradient(#ededed 1px, transparent 1px), linear-gradient(90deg, #ededed 1px, transparent 1px);
+}
 .glow {
   position: absolute;
   width: 640px;
@@ -91,6 +95,9 @@
   text-align: center;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
   overflow: hidden;
+}
+:global(:root[data-theme='light']) .screen {
+  box-shadow: var(--shadow-canvas);
 }
 .screenWash {
   position: absolute;
@@ -133,6 +140,10 @@
   animation: obBeam 9s ease-in-out infinite;
   mask-image: linear-gradient(#000, transparent);
   -webkit-mask-image: linear-gradient(#000, transparent);
+}
+/* A pale beam is lost on white; a faint shade of ink carries it. */
+:global(:root[data-theme='light']) .beam {
+  border-bottom-color: rgba(0, 0, 0, 0.035);
 }
 
 .bible {
@@ -789,7 +800,7 @@
   height: 14px;
   flex: none;
   border-radius: 50%;
-  border: 1px solid #333;
+  border: 1px solid var(--border-mid);
   background: transparent;
 }
 .trOn .radio,
@@ -851,6 +862,10 @@
   cursor: default;
   opacity: 0.55;
 }
+/* Greyed toward white fades more than toward black (see ui.module.css .btn:disabled). */
+:global(:root[data-theme='light']) .row:disabled {
+  opacity: 0.7;
+}
 .rowOn {
   border-color: var(--fg);
   background: var(--surface);
@@ -862,7 +877,7 @@
   width: 44px;
   height: 28px;
   flex: none;
-  border: 1px solid #333;
+  border: 1px solid var(--border-mid);
   border-radius: 3px;
   background: var(--surface);
   display: grid;

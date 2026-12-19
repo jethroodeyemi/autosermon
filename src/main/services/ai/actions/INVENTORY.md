@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (271)
+## Actions (277)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -119,6 +119,18 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `update_message_theme` | change | main | Rename a message theme, change its background, or which text box takes the words. Layers change with the layer actions (messageThemeId). | `messages:saveTheme` |
 | `delete_message_theme` | destructive | main | Delete a message theme; its messages show in the first theme left. | `messages:deleteTheme` |
 
+### macros — Macros: actions run together at one click, and their collections
+
+| Action | Risk | Runs | Does | Through |
+| --- | --- | --- | --- | --- |
+| `create_macro` | change | main | Make a macro: actions run together at one click on its tile (clear, a look, a prop, media, the timer, the switcher, recording…). | `macros:save` |
+| `update_macro` | change | main | Rename a macro, change its colour, icon or startup, replace its actions or add to them. | `macros:save` |
+| `duplicate_macro` | change | main | Copy a macro, into the collections it is in. | `macros:save`, `macros:saveCollections` |
+| `delete_macro` | destructive | main | Delete a macro, out of every collection. Slides and macros that run it skip it. | `macros:delete` |
+| `run_macro` | live | main | Run a macro now, as a click on its tile does. | `program:triggerMacro` |
+| `macro_collection` | change | main | Make, rename or delete a macro collection. Deleting one keeps its macros in the others. | `macros:saveCollections` |
+| `place_macro` | change | main | Add a macro to a collection, move it to one, take it out of one, or put it at a place in one. | `macros:saveCollections` |
+
 ### output — What the screens show, and the screens themselves
 
 | Action | Risk | Runs | Does | Through |
@@ -159,7 +171,6 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `pause_timer` | live | main | Pause the timer. | `timer:pause` |
 | `reset_timer` | live | main | Reset the timer to its length. | `timer:reset` |
 | `timer_next` | live | main | Move the Timer on to the next session of the schedule (its trigger slide goes up). | `timer:next` |
-| `hide_timer` | live | main | Hide the timer from the screens, or show it again. | `timer:hide` |
 | `set_timer_options` | change | main | The Timer’s switches: auto play into the next session, allow overrun, use durations, trigger once, what overruns do. | `timer:set` |
 | `reset_triggers` | change | main | Re-arm every session’s slide trigger. | `timer:resetTriggers` |
 | `start_session` | live | main | Start one session of the loaded schedule (moves a running service there too). | `timer:startSession` |
@@ -378,7 +389,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
 | `close_windows` | read | renderer | Close every open window and editor, except an editor with unsaved edits. | store.closeOverlays |
 | `set_view` | change | renderer | Show slides as a grid or a list, and how big the thumbnails are. | store.setView, store.setThumbWidth |
-| `show_rail_tab` | read | renderer | Show Props, Messages, Stage, Timer or Audio in the right column of the Presentation and Bible screens. | store.setRailTab, store.setScreen |
+| `show_rail_tab` | read | renderer | Show Audio, Messages, Props, Stage, Timer or Macros in the right column of the Presentation and Bible screens. | store.setRailTab, store.setScreen |
 | `set_bible_tab` | read | renderer | Switch the Bible screen between its chapter browser and the chat search. | store.setVerseTab, store.setScreen |
 
 ### assistant — The assistant itself
@@ -391,7 +402,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (62)
+## Read scopes (63)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -410,6 +421,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `messages` | main | Messages, their words, fill-ins and themes. |
 | `message_themes` | main | Message themes with their layers. |
 | `message_theme` | main | One message theme (id). |
+| `macros` | main | Macros with their actions, and the collections they are in, in order. |
 | `themes` | main | Slide themes. |
 | `theme` | main | One slide theme (id). |
 | `layouts` | main | Scripture and AI notes looks with their regions. |
@@ -458,7 +470,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (257)
+## IPC keys (261)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -509,7 +521,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `settings:import` | `import_settings` |  |
 | `service:import` | `import_service_documents` |  |
 | `library:snapshot` | — | The whole library in one answer (tens of megabytes for a large church); the read scopes page it instead. |
-| `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `layouts`, read `stage_layouts`, read `schedules`, read `media_shelves` |  |
+| `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `layouts`, read `stage_layouts`, read `schedules`, read `media_shelves`, read `macros` |  |
 | `library:looks` | — | What an output window paints with; read scopes themes, layouts and stage_layouts cover it. |
 | `library:saveItem` | `create_item`, `update_item`, `recap_slides`, `add_slides`, `add_media_slides`, `update_slide`, `delete_slides`, `move_slide`, `duplicate_slide`, `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `set_slide_actions`, `add_slide_action`, `remove_slide_action`, `apply_theme`, `import_files`, `import_text` |  |
 | `library:saveItems` | — | One change to a selection of items saved in one call; update_item and apply_theme make the same change to each. |
@@ -536,6 +548,9 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library:saveStageLayout` | `create_stage_layout`, `update_stage_layout`, `add_stage_object`, `update_stage_object`, `remove_stage_object` |  |
 | `library:deleteStageLayout` | `delete_stage_layout` |  |
 | `library:duplicateStageLayout` | `duplicate_stage_layout` |  |
+| `macros:save` | `create_macro`, `update_macro`, `duplicate_macro` |  |
+| `macros:delete` | `delete_macro` |  |
+| `macros:saveCollections` | `duplicate_macro`, `macro_collection`, `place_macro` |  |
 | `props:list` | — | The props list; read scope props reads the same records with the rest of the library. |
 | `props:save` | `update_slide`, `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `create_prop`, `update_prop`, `duplicate_prop` |  |
 | `props:delete` | `delete_prop` |  |
@@ -626,6 +641,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:hideProp` | `hide_prop` |  |
 | `program:toggleProp` | `toggle_prop` |  |
 | `program:clearProps` | `clear` |  |
+| `program:triggerMacro` | `run_macro` |  |
+| `program:runStartupMacros` | — | Runs the macros set to run at startup, once, as the window first opens; run_macro runs any one of them. |
 | `program:showMessage` | `show_message` |  |
 | `program:hideMessage` | `hide_message` |  |
 | `program:toggleMessage` | `toggle_message` |  |
@@ -660,7 +677,6 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `timer:start` | `set_timer`, `start_timer` |  |
 | `timer:pause` | `pause_timer` |  |
 | `timer:reset` | `reset_timer` |  |
-| `timer:hide` | `hide_timer` |  |
 | `timer:startSession` | `start_session` |  |
 | `timer:next` | `timer_next` |  |
 | `timer:setSchedule` | `create_schedule`, `update_schedule`, `add_session`, `update_session`, `remove_session`, `move_session`, `load_schedule`, `delete_schedule`, `schedule_from_playlist`, `schedule_from_peer`, `schedule_from_image` |  |
@@ -723,7 +739,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (116)
+## Store actions (120)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -781,6 +797,10 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `deleteMessage` | `delete_message` | |
 | `saveMessageTheme` | `create_message_theme`, `update_message_theme` | |
 | `deleteMessageTheme` | `delete_message_theme` | |
+| `saveMacro` | `create_macro`, `update_macro`, `duplicate_macro` | |
+| `deleteMacro` | `delete_macro` | |
+| `saveMacroCollections` | `macro_collection`, `place_macro` | |
+| `triggerMacro` | `run_macro` | |
 | `saveStageLayout` | `create_stage_layout`, `update_stage_layout`, `add_stage_object`, `update_stage_object`, `remove_stage_object` | |
 | `deleteStageLayout` | `delete_stage_layout` | |
 | `duplicateStageLayout` | `duplicate_stage_layout` | |

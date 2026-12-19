@@ -349,7 +349,7 @@ const StepFields: React.FC<{
                 Soft edge
               </label>
               {sideOf(step) !== 'center' && (
-                <Row label="Tail (ms)" title="The tail follows the edge, so it runs across and is gone">
+                <Row label="Tail (ms)" title="A trailing edge follows, so it passes through">
                   <NumberInput
                     className={s.numInput}
                     style={{ width: 130 }}
@@ -375,7 +375,7 @@ const StepFields: React.FC<{
               onCommit={(n) => set({ stagger: n ?? PIECE_STAGGER[pieces] })}
             />
           )}
-          <label className={s.check} title="It comes from behind the edges of its box rather than across them">
+          <label className={s.check} title="Clipped to its own box">
             <input type="checkbox" checked={step.clip === true} aria-label={`${label} inside its box`} onChange={(e) => (e.target.checked ? set({ clip: true }) : without('clip'))} />
             Inside its box
           </label>
@@ -456,7 +456,7 @@ const Timeline: React.FC<{
           className={cx(s.groupBtn, l.id === selectedId && s.groupBtnOn)}
           style={{
             display: 'grid',
-            gridTemplateColumns: '18px minmax(0, 1fr) 96px',
+            gridTemplateColumns: '22px minmax(0, 1fr) 96px',
             alignItems: 'center',
             gap: 8,
             padding: '0 8px',
@@ -505,16 +505,20 @@ export const MotionPanel: React.FC<{
   selectedId: string | null
   onSelect: (id: string) => void
   onChange: (id: string, next: Layer) => void
-  onPlay: (mode: 'in' | 'out') => void
+  /** A change was made: the preview plays what it touched, the exit or the entrance. */
+  onReplay: (mode: 'in' | 'out') => void
   glyph: (layer: Layer) => React.ReactNode
   /** In a theme: how the layers it shares with another look move into their places in this one. */
   look?: { move: LookMove | null; onChange: (move: LookMove | null) => void }
-}> = ({ layers, selectedId, onSelect, onChange, onPlay, glyph, look }) => {
+}> = ({ layers, selectedId, onSelect, onChange, onReplay, glyph, look }) => {
   if (layers.length === 0) return <p className={s.note}>No layers</p>
   const index = Math.max(0, layers.findIndex((l) => l.id === selectedId))
   const layer = layers[index]
   const isText = layer.kind === 'text'
-  const set = (patch: Partial<LayerMotion>): void => onChange(layer.id, withMotion(layer, index, patch))
+  const set = (patch: Partial<LayerMotion>): void => {
+    onChange(layer.id, withMotion(layer, index, patch))
+    onReplay('out' in patch ? 'out' : 'in')
+  }
   const loop = layer.motion?.loop ?? null
   const move = look?.move ?? null
   const shownMove = move ?? LOOK_MOVE
@@ -560,7 +564,7 @@ export const MotionPanel: React.FC<{
       )}
       {isText && (
         <div className={s.rowBetween}>
-          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }} title="When this box stays up from slide to slide and only its words change">
+          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }} title="When only the words change between slides">
             New words
           </span>
           <Select
@@ -572,14 +576,14 @@ export const MotionPanel: React.FC<{
           />
         </div>
       )}
-      <label className={s.check} title="It goes and builds in afresh with every slide, rather than staying up from one to the next">
+      <label className={s.check}>
         <input type="checkbox" checked={layer.motion?.again === true} aria-label="Build again on each slide" onChange={(e) => set({ again: e.target.checked || undefined })} />
         Build again on each slide
       </label>
       {look && (
         <div data-look-move="" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
           <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Look change</span>
-          <p className={s.note}>Layers this theme shares by name with the last look move to their places here</p>
+          <p className={s.note}>Layers with matching names move here from the last look</p>
           <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr' }}>
             <Num
               label="Duration (ms)"
@@ -606,15 +610,6 @@ export const MotionPanel: React.FC<{
           {shownMove.ease === 'custom' && <CurveFields label="Look change" curve={shownMove.curve ?? DEFAULT_CURVE} onChange={(curve) => look.onChange({ ...shownMove, curve })} />}
         </div>
       )}
-      <p className={s.note}>Played on the screens as the slide comes up and goes</p>
-      <div className={s.two}>
-        <button type="button" className={cx(s.groupBtn)} style={{ border: '1px solid var(--border-strong)', borderRadius: 'var(--r)' }} onClick={() => onPlay('in')}>
-          ▶ Play entrance
-        </button>
-        <button type="button" className={cx(s.groupBtn)} style={{ border: '1px solid var(--border-strong)', borderRadius: 'var(--r)' }} onClick={() => onPlay('out')}>
-          ▶ Play exit
-        </button>
-      </div>
     </div>
   )
 }

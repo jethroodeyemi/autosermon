@@ -15,6 +15,8 @@ import type {
   Folder,
   Id,
   LibraryCollection,
+  Macro,
+  MacroCollection,
   MediaAsset,
   Message,
   MessageTheme,
@@ -148,6 +150,12 @@ export const verseLook = async (env: ActionEnv, ref: unknown, target: 'scripture
 export const props = async (env: ActionEnv): Promise<Prop[]> => (await parts(env, ['props'])).props ?? []
 export const prop = async (env: ActionEnv, ref: unknown): Promise<Prop> =>
   pick(await props(env), ref, 'prop', 'read scope "props" lists them.')
+
+export const macros = async (env: ActionEnv): Promise<Macro[]> => (await parts(env, ['macros'])).macros ?? []
+export const macro = async (env: ActionEnv, ref: unknown): Promise<Macro> => pick(await macros(env), ref, 'macro', 'read scope "macros" lists them.')
+export const macroCollections = async (env: ActionEnv): Promise<MacroCollection[]> => (await parts(env, ['macroCollections'])).macroCollections ?? []
+export const macroCollection = async (env: ActionEnv, ref: unknown): Promise<MacroCollection> =>
+  pick(await macroCollections(env), ref, 'macro collection', 'read scope "macros" lists them.')
 
 export const messages = async (env: ActionEnv): Promise<Message[]> => (await parts(env, ['messages'])).messages ?? []
 export const message = async (env: ActionEnv, ref: unknown): Promise<Message> =>

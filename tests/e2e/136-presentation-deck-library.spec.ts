@@ -515,6 +515,34 @@ test.describe('deck keys', () => {
 /* ======================================================================== */
 
 test.describe('slide menu', () => {
+  test('a card names its slide under the thumbnail (its label, else its group, else Timer) and has no Go live or Edit of its own', async () => {
+    const it = await saveItem(
+      item('136 Card Names', [
+        textSlide('Labelled', { title: 'Welcome', group: 'Chorus' }),
+        textSlide('Grouped', { group: 'Chorus' }),
+        textSlide('Plain'),
+        { ...textSlide(''), kind: 'timer' }
+      ])
+    )
+    await open(it)
+    const names = await Promise.all([0, 1, 2, 3].map((i) => card(i).locator('[data-slide-name]').allTextContents()))
+    expect(names).toEqual([['Welcome'], ['Chorus'], [], ['Timer']])
+    // The group's colour mark stays with a slide of a group, whatever its name.
+    await expect(card(0).locator('[data-slide-name] [class*="groupDot"]')).toHaveCount(1)
+    await expect(card(3).locator('[data-slide-name] [class*="groupDot"]')).toHaveCount(0)
+    for (const i of [0, 1, 2, 3]) {
+      await expect(card(i).getByRole('button', { name: 'Go live' })).toHaveCount(0)
+      await expect(card(i).getByRole('button', { name: 'Edit' })).toHaveCount(0)
+    }
+    // A click still puts it up.
+    await invoke(h.page, 'program:clear')
+    await card(1).click()
+    await expect
+      .poll(async () => (await invoke<{ content: { itemId?: string; slideIndex?: number } | null }>(h.page, 'program:state')).content)
+      .toMatchObject({ itemId: it.id, slideIndex: 1 })
+    await invoke(h.page, 'program:clear')
+  })
+
   test('Edit slide opens the editor', async () => {
     const it = await saveItem(item('136 Slide Menu Edit', [textSlide('Edit me')]))
     await open(it)
@@ -602,7 +630,7 @@ test.describe('deck background menu', () => {
 /* ======================================================================== */
 
 test.describe('list view', () => {
-  test('row click, Go live, Edit, and "+ New slide" all work in List', async () => {
+  test('row click goes live, Edit slide on its menu, and "+ New slide" all work in List, with no buttons of the row’s own', async () => {
     const it = await saveItem(item('136 List View', [textSlide('Row one'), textSlide('Row two')]))
     await open(it)
     await deck().getByRole('tab', { name: 'List', exact: true }).click()
@@ -613,13 +641,16 @@ test.describe('list view', () => {
     await expect.poll(() => storeState<number>(h.page, 'selectedSlideIndex')).toBe(1)
 
     await invoke(h.page, 'program:clear')
-    await rows.nth(0).getByRole('button', { name: 'Go live' }).click()
+    await expect(rows.nth(0).getByRole('button', { name: 'Go live' })).toHaveCount(0)
+    await expect(rows.nth(0).getByRole('button', { name: 'Edit' })).toHaveCount(0)
+    await rows.nth(0).click()
     await expect
       .poll(async () => (await invoke<{ content: { itemId?: string; slideIndex?: number } | null }>(h.page, 'program:state')).content)
       .toMatchObject({ itemId: it.id, slideIndex: 0 })
     await invoke(h.page, 'program:clear')
 
-    await rows.nth(0).getByRole('button', { name: 'Edit' }).click()
+    await rows.nth(0).click({ button: 'right' })
+    await h.page.getByRole('menuitem', { name: 'Edit slide' }).first().click()
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
     await h.page.evaluate(() => window.__STORE__.getState().closeOverlays())
 

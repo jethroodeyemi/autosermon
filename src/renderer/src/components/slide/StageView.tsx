@@ -63,13 +63,8 @@ export interface StageViewProps {
   preview?: boolean
   /** Names what each empty object would show, for designing a layout. */
   placeholders?: boolean
-  /**
-   * For Output objects: every stage layout, so a stage screen shown in one
-   * paints its own; and the Timer screen's "Hide from display", which an
-   * audience screen shown in one honours as the screen itself does.
-   */
+  /** For Output objects: every stage layout, so a stage screen shown in one paints its own. */
   stageLayouts?: StageLayout[]
-  timerHidden?: boolean
   /** How many Output objects deep this is; set by the Output object that paints it. */
   depth?: number
   /**
@@ -376,7 +371,7 @@ const PicturePlaceholder: React.FC<{ label: string; width: number }> = ({ label,
 type NextSlideProps = Omit<SlideViewProps, 'slide' | 'still'> & { slide: Slide; theme: Theme | null }
 
 /** What only the countdown reads: a slide without one draws the same picture whatever they are. */
-const CLOCK_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive', 'timerHidden'])
+const CLOCK_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive'])
 
 /**
  * The same next slide: every prop the same, the clock's left out while
@@ -422,7 +417,6 @@ const OutputBox = React.memo(function OutputBox({
   timerSeconds,
   timerActive,
   timerLabel,
-  timerHidden,
   resolveAsset,
   itemName,
   preview,
@@ -441,7 +435,6 @@ const OutputBox = React.memo(function OutputBox({
   timerSeconds: number
   timerActive: boolean
   timerLabel?: string
-  timerHidden: boolean
   resolveAsset?: (id: string) => string | undefined
   itemName?: (id: string) => string | undefined
   preview?: boolean
@@ -479,7 +472,6 @@ const OutputBox = React.memo(function OutputBox({
           timerSeconds={timerSeconds}
           timerActive={timerActive}
           timerLabel={timerLabel}
-          timerHidden={timerHidden}
           resolveAsset={resolveAsset}
           preview={preview}
           still={quiet}
@@ -495,7 +487,6 @@ const OutputBox = React.memo(function OutputBox({
           timerSeconds={timerSeconds}
           timerActive={timerActive}
           timerLabel={timerLabel}
-          timerHidden={timerHidden}
           resolveAsset={resolveAsset}
           itemName={itemName}
           preview={preview}
@@ -552,7 +543,6 @@ const StageScreen: React.FC<StageViewProps> = ({
   preview,
   placeholders,
   stageLayouts = [],
-  timerHidden = false,
   depth = 0,
   still = false,
   className,
@@ -628,8 +618,6 @@ const StageScreen: React.FC<StageViewProps> = ({
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}
-              // The audience's picture: a countdown hidden from the display is hidden here too.
-              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
               preview={preview}
               still={still}
@@ -654,7 +642,6 @@ const StageScreen: React.FC<StageViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerActive={timerActive}
                 timerLabel={timerLabel}
-                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
                 preview
                 still
@@ -667,7 +654,6 @@ const StageScreen: React.FC<StageViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
                 timerActive={timerActive}
-                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
               />
             ) : null}
@@ -725,7 +711,6 @@ const StageScreen: React.FC<StageViewProps> = ({
             timerSeconds={timerSeconds}
             timerActive={timerActive}
             timerLabel={timerLabel}
-            timerHidden={timerHidden}
             resolveAsset={resolveAsset}
             itemName={itemName}
             preview={preview}

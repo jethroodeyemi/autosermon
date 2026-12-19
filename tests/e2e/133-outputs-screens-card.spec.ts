@@ -1,6 +1,6 @@
 /**
  * Settings → Outputs › Screens tab: the controls spec 133-outputs-display-card
- * does not already cover — Default themes, "Set up sample screens", the
+ * does not already cover — Default themes, the sample screens (the assistant's, with no button of their own), the
  * right-click menu, a stage output's own controls, and the background
  * colour picker.
  *
@@ -223,15 +223,17 @@ test('B6: Default themes "Theme editor" always opens the default, not whatever s
   await invoke(h.page, 'program:removeOutput', out.id)
 })
 
-test('Set up sample screens creates the four standard screens, and running it twice does not double them', async () => {
+test('the sample screens: no button of their own; set up (as the assistant does) they are the four standard screens, and twice does not double them', async () => {
+  await expect(h.page.getByRole('button', { name: 'Identify' }), 'the Screens tab is not showing').toBeVisible()
+  await expect(h.page.getByRole('button', { name: 'Set up sample screens' })).toHaveCount(0)
   const before = (await program()).outputs.length
-  await h.page.getByRole('button', { name: 'Set up sample screens' }).click()
-  await until(() => program().then((p) => p.outputs.length), (n) => n >= before + 4, 'Set up sample screens never added screens')
+  await invoke(h.page, 'program:setupScreens')
+  await until(() => program().then((p) => p.outputs.length), (n) => n >= before + 4, 'setting up the sample screens never added screens')
   const names = (await program()).outputs.map((o) => o.name)
   for (const n of ['Stage', 'Confidence monitor', 'Livestream', 'Audience']) expect(names).toContain(n)
 
   const afterFirst = (await program()).outputs.length
-  await h.page.getByRole('button', { name: 'Set up sample screens' }).click()
+  await invoke(h.page, 'program:setupScreens')
   await h.page.waitForTimeout(500)
   expect((await program()).outputs.length, 'running it again must update, not duplicate, the four screens').toBe(afterFirst)
 

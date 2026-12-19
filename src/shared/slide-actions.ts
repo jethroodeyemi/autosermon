@@ -1,17 +1,19 @@
 /**
- * Slide actions: what else happens when a slide goes live.
+ * Slide actions: what else happens when a slide goes live, and what a macro
+ * does.
  *
  * ProPresenter's slide actions, for the things this app has: clear a layer,
  * put a picture or video on the media layer, show or hide a prop or a message,
- * drive the timer, change what the stage screens show, and switch every
- * audience screen to a look.
+ * drive the timer, change what the stage screens show, switch every audience
+ * screen to a look, put up a video input, play an audio file, run a macro,
+ * start or stop the stream or a recording, and drive the stream's switcher.
  *
  * One reading of them for every side. A slide's actions arrive from files on
  * disk, from the operator's window, from the LAN API and from another desk, so
  * the main process reads them through `coerceSlideActions` before it keeps or
  * runs any; the renderer names them with `describeSlideAction`.
  */
-import type { Id, Slide, SlideAction } from './types'
+import type { Id, Macro, Slide, SlideAction } from './types'
 import { makeId } from './defaults'
 
 /** More than any slide needs; a list longer than this is not one an operator built. */
@@ -22,9 +24,14 @@ const STAGE_TEXT_MAX = 500
 
 const CLEAR_TARGETS = ['all', 'slide', 'media', 'props', 'messages', 'videoInput', 'audio'] as const
 const TIMER_OPS = ['start', 'pause', 'reset', 'next'] as const
+const CAPTURE_TARGETS = ['stream', 'recording'] as const
+const CAPTURE_OPS = ['start', 'stop'] as const
+/** An ATEM numbers its macros from 0, and has at most a hundred. */
+const ATEM_MACROS = 100
 
 type ClearTarget = Extract<SlideAction, { kind: 'clear' }>['target']
 type TimerOp = Extract<SlideAction, { kind: 'timer' }>['op']
+type CaptureAction = Extract<SlideAction, { kind: 'capture' }>
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -82,6 +89,35 @@ export const coerceSlideAction = (raw: unknown): SlideAction | null => {
       const lookId = ref(raw.lookId)
       return lookId ? { id, kind: 'look', lookId } : null
     }
+    case 'macro': {
+      const macroId = ref(raw.macroId)
+      return macroId ? { id, kind: 'macro', macroId } : null
+    }
+    case 'video-input': {
+      const inputId = ref(raw.inputId)
+      return inputId ? { id, kind: 'video-input', inputId } : null
+    }
+    case 'audio': {
+      const assetId = ref(raw.assetId)
+      return assetId ? { id, kind: 'audio', assetId } : null
+    }
+    case 'capture':
+      return (CAPTURE_TARGETS as readonly unknown[]).includes(raw.target) && (CAPTURE_OPS as readonly unknown[]).includes(raw.op)
+        ? { id, kind: 'capture', target: raw.target as CaptureAction['target'], op: raw.op as CaptureAction['op'] }
+        : null
+    case 'switcher':
+      if (raw.op === 'cut') {
+        const source = ref(raw.source)
+        return source ? { id, kind: 'switcher', op: 'cut', source } : null
+      }
+      if (raw.op === 'macro') {
+        const index = raw.index
+        return typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < ATEM_MACROS
+          ? { id, kind: 'switcher', op: 'macro', index }
+          : null
+      }
+      if (raw.op === 'black') return typeof raw.on === 'boolean' ? { id, kind: 'switcher', op: 'black', on: raw.on } : null
+      return null
     default:
       return null
   }
@@ -146,6 +182,17 @@ export interface ActionNames {
   stageLayout?: (id: Id) => string | undefined
   output?: (id: Id) => string | undefined
   look?: (id: Id) => string | undefined
+  macro?: (id: Id) => string | undefined
+  videoInput?: (id: Id) => string | undefined
+  /** A switcher source by its key: "Camera 2", "Slides". */
+  source?: (key: string) => string | undefined
+  /** An ATEM macro by its index. */
+  atemMacro?: (index: number) => string | undefined
+}
+
+const CAPTURE_LABEL: Record<CaptureAction['target'], Record<CaptureAction['op'], string>> = {
+  stream: { start: 'Start stream', stop: 'End stream' },
+  recording: { start: 'Start recording', stop: 'Stop recording' }
 }
 
 const CLEAR_LABEL: Record<ClearTarget, string> = {
@@ -182,7 +229,72 @@ export const describeSlideAction = (action: SlideAction, names: ActionNames = {}
       return action.text ? `Stage message “${action.text}”` : 'Hide stage message'
     case 'look':
       return `Look ${quoted(names.look?.(action.lookId))}`
+    case 'macro':
+      return `Macro ${quoted(names.macro?.(action.macroId))}`
+    case 'video-input':
+      return `Video input ${quoted(names.videoInput?.(action.inputId))}`
+    case 'audio':
+      return `Audio ${quoted(names.asset?.(action.assetId))}`
+    case 'capture':
+      return CAPTURE_LABEL[action.target][action.op]
+    case 'switcher':
+      if (action.op === 'cut') return `Cut to ${quoted(names.source?.(action.source))}`
+      if (action.op === 'macro') {
+        const name = names.atemMacro?.(action.index)
+        return `ATEM macro ${name ? `“${name}”` : action.index + 1}`
+      }
+      return action.on ? 'Fade to black' : 'Up from black'
   }
+}
+
+/** The most actions a macro run does, macros within it included: past this one runs itself in circles. */
+export const MAX_EXPANDED_ACTIONS = 200
+/** How deep macros may run macros. */
+const MAX_MACRO_DEPTH = 8
+
+/**
+ * Actions with each Macro action replaced by that macro's own actions, all
+ * the way down, so a slide's Clear all inside a macro still runs before the
+ * slide and the rest after it.
+ *
+ * `trail` holds the macros already being run: one that runs itself, however
+ * far down, is left out rather than run for ever. A macro that has been
+ * deleted is left out too. `log` hears why.
+ */
+export const expandMacros = (
+  actions: readonly SlideAction[],
+  macroOf: ((id: Id) => Macro | undefined) | undefined,
+  log: (why: string) => void,
+  trail: ReadonlySet<Id> = new Set()
+): SlideAction[] => {
+  const out: SlideAction[] = []
+  let full = false
+  const walk = (list: readonly SlideAction[], seen: ReadonlySet<Id>, depth: number): void => {
+    for (const action of list) {
+      if (full) return
+      if (out.length >= MAX_EXPANDED_ACTIONS) {
+        full = true
+        log(`actions past the first ${MAX_EXPANDED_ACTIONS} left out`)
+        return
+      }
+      if (action.kind !== 'macro') {
+        out.push(action)
+        continue
+      }
+      const macro = macroOf?.(action.macroId)
+      if (!macro) {
+        log(`macro ${action.macroId} is no longer in the library`)
+        continue
+      }
+      if (seen.has(macro.id) || depth >= MAX_MACRO_DEPTH) {
+        log(`macro “${macro.name}” runs itself, so it was not run again`)
+        continue
+      }
+      walk(coerceSlideActions(macro.actions), new Set([...seen, macro.id]), depth + 1)
+    }
+  }
+  walk(actions, trail, 0)
+  return out
 }
 
 /** Every action on a slide, for a tooltip: "Clear media · Show prop “Welcome”". */

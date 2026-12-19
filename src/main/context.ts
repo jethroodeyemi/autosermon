@@ -100,6 +100,12 @@ export interface Services {
     getMessage: (id: string) => import('../shared/types').Message | undefined
     /** A stage layout by id: a slide's stage action skips one that has been deleted. */
     getStageLayout: (id: string) => import('../shared/types').StageLayout | undefined
+    /** A macro by id: running one, or a slide's Macro action. */
+    getMacro: (id: string) => import('../shared/types').Macro | undefined
+    /** Every macro, in the library's order: startup runs them, the LAN API lists them. */
+    macros: () => import('../shared/types').Macro[]
+    /** The collections the Macros tab lists them in: the LAN API names each macro's. */
+    macroCollections: () => import('../shared/types').MacroCollection[]
     /** Every message, in the library's order: the LAN API and the phone page list them. */
     messages: () => import('../shared/types').Message[]
     /** The theme a message is shown in: its own, else the first there is. */

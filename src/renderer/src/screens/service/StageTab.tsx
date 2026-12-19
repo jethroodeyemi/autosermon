@@ -39,7 +39,7 @@ interface StageRowProps {
   themes: Theme[]
   layouts: DisplayLayout[]
   stageLayouts: StageLayout[]
-  timer: { remaining: number; running: boolean; label: string | null; hidden: boolean }
+  timer: { remaining: number; running: boolean; label: string | null }
   resolveAsset: (id: string) => string | undefined
   itemName: (id: string) => string | undefined
   onPick: (e: React.MouseEvent, output: Output) => void
@@ -82,7 +82,6 @@ const StageRowView: React.FC<StageRowProps> = ({
         preview
         still
         stageLayouts={stageLayouts}
-        timerHidden={timer.hidden}
       />
     </span>
     <span className={r.rowText}>
@@ -117,8 +116,7 @@ export const StageTab: React.FC = () => {
     useShallow((st) => ({
       remaining: st.timer.remaining,
       running: st.timer.running,
-      label: st.timer.currentSessionName,
-      hidden: st.timer.hidden
+      label: st.timer.currentSessionName
     }))
   )
   /*

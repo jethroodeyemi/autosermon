@@ -91,8 +91,7 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
     useShallow((st) => ({
       remaining: st.timer.remaining,
       running: st.timer.running,
-      label: st.timer.currentSessionName ?? undefined,
-      hidden: st.timer.hidden
+      label: st.timer.currentSessionName ?? undefined
     }))
   )
   /*
@@ -125,7 +124,6 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
         timerSeconds={timer.remaining}
         timerActive={timer.running}
         timerLabel={timer.label}
-        timerHidden={timer.hidden}
         resolveAsset={resolveAsset}
         preview
         live={1}
@@ -150,7 +148,6 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
         itemName={itemName}
         preview
         stageLayouts={stageLayouts}
-        timerHidden={timer.hidden}
       />
     )
   }
@@ -164,7 +161,6 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
       timerSeconds={timer.remaining}
       timerLabel={timer.label}
       timerActive={timer.running}
-      timerHidden={timer.hidden}
       resolveAsset={resolveAsset}
       preview
     />

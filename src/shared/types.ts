@@ -406,6 +406,22 @@ export type SlideAction =
   | { id: Id; kind: 'stage-message'; text: string | null }
   /** Every audience screen switches to a look: its layers and its themes. */
   | { id: Id; kind: 'look'; lookId: Id }
+  /** Runs a macro: its actions, in its order, as a click on it in the Macros tab does. */
+  | { id: Id; kind: 'macro'; macroId: Id }
+  /** Puts a video input (Settings → Inputs) on the video input layer. */
+  | { id: Id; kind: 'video-input'; inputId: Id }
+  /** Plays an audio file from the media library on the audio layer, from the start. */
+  | { id: Id; kind: 'audio'; assetId: Id }
+  /** Capture: the live stream (the Stream page) or a recording (the Recorder), started or stopped. */
+  | { id: Id; kind: 'capture'; target: 'stream' | 'recording'; op: 'start' | 'stop' }
+  /**
+   * The Stream page's switcher: a source cut to air (a camera, the slides, an
+   * ATEM input), or on an ATEM one of its macros run, or its program faded to
+   * black (`on`) or back up.
+   */
+  | { id: Id; kind: 'switcher'; op: 'cut'; source: string }
+  | { id: Id; kind: 'switcher'; op: 'macro'; index: number }
+  | { id: Id; kind: 'switcher'; op: 'black'; on: boolean }
 
 /** What one audience screen shows in a look. */
 export interface LookScreen {
@@ -530,6 +546,36 @@ export interface Prop {
   slide: Slide
   createdAt: number
   updatedAt: number
+}
+
+/* --------------------------------------------------------------- macros */
+
+/**
+ * Actions run together at one click, as ProPresenter's macros are: the
+ * service's start (the welcome prop, the timer, the stream), the sermon's (the
+ * speaker's name, the stage screens on notes). They are the actions a slide
+ * can carry; a slide can run a macro, and a macro another.
+ */
+export interface Macro {
+  id: Id
+  name: string
+  /** The tile's colour, #rrggbb. */
+  color: string
+  /** The tile's picture: one of MACRO_ICONS (shared/macros.ts). */
+  icon: string
+  /** What it does, in order. */
+  actions: SlideAction[]
+  /** Runs each time the app opens (Trigger on Startup). */
+  startup: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+/** Macros under a name, in an order of their own; a macro can be in several, and is always in one. */
+export interface MacroCollection {
+  id: Id
+  name: string
+  macroIds: Id[]
 }
 
 /** A prop on the screens. */
@@ -1291,7 +1337,6 @@ export interface TimerState {
    * tomorrow as a time of day typed on the Timer is. Absent from an older desk.
    */
   targetAt?: number | null
-  hidden: boolean
   currentSessionId: Id | null
   /**
    * The name of the item being timed.
@@ -2996,6 +3041,8 @@ export type LibraryCollection =
   | 'messageThemes'
   | 'playlistFolders'
   | 'stageLayouts'
+  | 'macros'
+  | 'macroCollections'
   | 'trash'
   | 'media'
 
@@ -3021,6 +3068,11 @@ export type MainEvent =
   | { type: 'settings:changed'; settings: Settings }
   | { type: 'server:status'; running: boolean; url: string | null }
   | { type: 'recorder:status'; status: RecorderStatus }
+  /**
+   * A macro or a slide's Capture action starting or stopping a recording:
+   * the operator window records (the encoder lives there), so it does it.
+   */
+  | { type: 'recorder:command'; op: 'start' | 'stop' }
   | { type: 'stream:state'; state: StreamState }
   | { type: 'update:status'; status: UpdateStatus }
   | { type: 'propresenter:progress'; progress: ProPresenterProgress }

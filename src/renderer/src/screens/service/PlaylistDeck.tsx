@@ -58,7 +58,6 @@ export interface DeckHandlers {
   onScrolledTo: (entry: number, item: ServiceItem) => void
   onSelect: (entry: number, item: ServiceItem, index: number, e: React.MouseEvent) => void
   onGoLive: (entry: number, item: ServiceItem, index: number) => void
-  onEdit: (entry: number, item: ServiceItem, index: number) => void
   onSlideContext: (entry: number, item: ServiceItem, index: number, e: React.MouseEvent) => void
   /** A right-click on the space around an item's slides. */
   onSectionContext: (entry: number, item: ServiceItem, e: React.MouseEvent) => void
@@ -182,7 +181,6 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
   const drawn = useMemo(() => (from === 0 && to === entries.length ? entries : entries.slice(from, to)), [entries, from, to])
   const select = useStableCallback((i: number, e: React.MouseEvent) => h.onSelect(entry, item, i, e))
   const goLive = useStableCallback((i: number) => h.onGoLive(entry, item, i))
-  const edit = useStableCallback((i: number) => h.onEdit(entry, item, i))
   const context = useStableCallback((i: number, e: React.MouseEvent) => h.onSlideContext(entry, item, i, e))
   const move = useStableCallback((from: number, to: number) => h.onMove(entry, item, from, to))
   // A slide picked up to move is in the item being worked in, which is drawn however far the deck scrolls.
@@ -271,7 +269,6 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
           inOpenItem={open}
           onSelect={select}
           onGoLive={goLive}
-          onEdit={edit}
           onContext={context}
           onMove={move}
           onDragStart={dragStart}

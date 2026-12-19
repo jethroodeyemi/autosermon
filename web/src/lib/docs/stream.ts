@@ -18,7 +18,7 @@ export const STREAM: DocGroup = {
             'Under Quality, choose the Resolution and Frame rate. Video bitrate changes to YouTube’s suggestion for them; lower it if the connection is slow.',
             'Under Sound, choose the Input that carries the sound desk’s mix.',
             'On the Switcher tab, set Switch with to This computer. Press Add camera for each camera, then name it, such as Pulpit or Choir, and check its device.',
-            'Under Overlay, choose the Screen whose lyrics, scripture and props go over the cameras, such as the Livestream screen from Set up sample screens in Settings → Outputs.'
+            'Under Overlay, choose the Screen whose lyrics, scripture and props go over the cameras, such as a Livestream placeholder in Settings → Outputs.'
           ],
           note: 'For another server, set Service to Custom server and enter its RTMP or RTMPS address under Server. Remove, beside Stream key, deletes the saved key.'
         },

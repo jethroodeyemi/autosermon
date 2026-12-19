@@ -1030,7 +1030,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     placeholders
                     output={canvasOutput}
                     stageLayouts={stageLayouts}
-                    timerHidden={timer.hidden}
                     style={{ position: 'absolute', inset: 0, background: 'transparent' }}
                   />
                 )}

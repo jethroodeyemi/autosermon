@@ -80,7 +80,7 @@ const displayRig = () => {
   return {
     /** The computer's frame: the second its screens show from now. */
     frame: (remaining: number, running = true): void =>
-      send('timer', { state: { remaining, running, hidden: false, allowOverrun: true, mode: 'countdown', duration: 600 } }),
+      send('timer', { state: { remaining, running, allowOverrun: true, mode: 'countdown', duration: 600 } }),
     /** What the bar and the {Timer} say once the page has painted, `ms` after the frame. */
     after: (ms: number): { bar: string; over: boolean; token: string } => {
       vi.setSystemTime(Date.now() + ms)

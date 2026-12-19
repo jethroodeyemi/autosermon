@@ -54,6 +54,8 @@ import type {
   Id,
   ItemKind,
   Layer,
+  Macro,
+  MacroCollection,
   MediaAsset,
   Message,
   MessageTheme,
@@ -70,6 +72,7 @@ import type {
   Theme
 } from '@shared/types'
 import { PROPS_ADDED_IN, PROPS_RENAMED, sampleProps } from '@shared/props'
+import { coerceMacro, coerceMacroCollection, settleMacroCollections } from '@shared/macros'
 import { MESSAGE_THEMES_ADDED_IN, sampleMessageThemes, sampleMessages } from '@shared/messages'
 import { BLUR_BLEED, backgroundSizeOf, blurRadius, cropTransform, layeredFit, objectFitOf } from '@shared/media-fit'
 import { boxFill } from '@shared/box-fill'
@@ -189,6 +192,8 @@ type CollectionName =
   | 'messages'
   | 'messageThemes'
   | 'stageLayouts'
+  | 'macros'
+  | 'macroCollections'
   | 'playlistFolders'
   | 'trash'
 
@@ -204,6 +209,8 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   messages: 'messages.json',
   messageThemes: 'message-themes.json',
   stageLayouts: 'stage-layouts.json',
+  macros: 'macros.json',
+  macroCollections: 'macro-collections.json',
   playlistFolders: 'playlist-folders.json',
   trash: 'trash.json'
 }
@@ -221,6 +228,8 @@ const COLLECTION_LABELS: Record<CollectionName, string> = {
   messages: 'messages',
   messageThemes: 'message themes',
   stageLayouts: 'stage layouts',
+  macros: 'macros',
+  macroCollections: 'macro collections',
   playlistFolders: 'playlist folders',
   trash: 'deleted items'
 }
@@ -1092,6 +1101,8 @@ class LibraryStore {
   messages: Message[] = []
   messageThemes: MessageTheme[] = []
   stageLayouts: StageLayout[] = []
+  macros: Macro[] = []
+  macroCollections: MacroCollection[] = []
   playlistFolders: PlaylistFolder[] = []
   trash: TrashEntry[] = []
 
@@ -1256,7 +1267,7 @@ class LibraryStore {
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, journal] =
+    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, macros, macroCollections, journal] =
       await Promise.all([
         this.loadCollection('items', coerceItem),
         this.loadCollection('playlists', coercePlaylist),
@@ -1271,6 +1282,8 @@ class LibraryStore {
         this.loadCollection('stageLayouts', coerceStageLayout),
         this.loadCollection('trash', coerceTrashEntry),
         this.loadCollection('playlistFolders', coercePlaylistFolder),
+        this.loadCollection('macros', coerceMacro),
+        this.loadCollection('macroCollections', coerceMacroCollection),
         readJournal(this.journalFile())
       ])
     this.playlistFolders = playlistFolders.records
@@ -1381,6 +1394,16 @@ class LibraryStore {
       this.stageLayouts.push(layout)
       this.markDirty('stageLayouts')
     }
+
+    /*
+     * Macros, and the collections they are in. None ship: a library starts
+     * with the empty Default collection, written only once there is something
+     * in it. A collection file that lost a macro, or a macro whose collection
+     * went, is put right here (settleMacroCollections), so every macro can be
+     * found in the Macros tab.
+     */
+    this.macros = macros.records
+    this.macroCollections = this.settledMacroCollections(macroCollections.records)
 
     /*
      * Built-ins that now ship with no fill, so a background from the media
@@ -1610,6 +1633,10 @@ class LibraryStore {
         return this.messageThemes
       case 'stageLayouts':
         return this.stageLayouts
+      case 'macros':
+        return this.macros
+      case 'macroCollections':
+        return this.macroCollections
       case 'playlistFolders':
         return this.playlistFolders
       default:
@@ -1825,6 +1852,22 @@ class LibraryStore {
     return this.messageThemes.find((theme) => theme.id === id)
   }
 
+  getMacro(id: Id): Macro | undefined {
+    return this.macros.find((macro) => macro.id === id)
+  }
+
+  /**
+   * The collections kept to their rules against the macros there are now
+   * (settleMacroCollections), and written when anything had to move. An
+   * empty library's empty Default collection is not written: there is
+   * nothing in it to keep.
+   */
+  settledMacroCollections(list: readonly MacroCollection[]): MacroCollection[] {
+    const settled = settleMacroCollections(this.macros, list)
+    if (settled.changed && (this.macros.length > 0 || list.length > 0)) this.markDirty('macroCollections')
+    return settled.collections
+  }
+
   getStageLayout(id: Id): StageLayout | undefined {
     return this.stageLayouts.find((layout) => layout.id === id)
   }
@@ -1932,6 +1975,8 @@ class LibraryStore {
       messages: [...this.messages],
       messageThemes: [...this.messageThemes],
       stageLayouts: [...this.stageLayouts],
+      macros: [...this.macros],
+      macroCollections: [...this.macroCollections],
       playlistFolders: [...this.playlistFolders],
       deleted: this.deletedList()
     }
@@ -1984,6 +2029,8 @@ class LibraryStore {
     if (want.has('messages')) out.messages = [...this.messages]
     if (want.has('messageThemes')) out.messageThemes = [...this.messageThemes]
     if (want.has('stageLayouts')) out.stageLayouts = [...this.stageLayouts]
+    if (want.has('macros')) out.macros = [...this.macros]
+    if (want.has('macroCollections')) out.macroCollections = [...this.macroCollections]
     if (want.has('playlistFolders')) out.playlistFolders = [...this.playlistFolders]
     if (want.has('media')) {
       out.media = mediaStore()?.list() ?? []
@@ -2705,6 +2752,9 @@ const mod: ServiceModule = {
       getProp: (id) => library.getProp(id),
       getMessage: (id) => library.getMessage(id),
       getStageLayout: (id) => library.getStageLayout(id),
+      getMacro: (id) => library.getMacro(id),
+      macros: () => [...library.macros],
+      macroCollections: () => [...library.macroCollections],
       messages: () => [...library.messages],
       messageThemeFor: (message) => library.messageThemeFor(message),
       rememberMessageValues: (id, values) => {
@@ -3310,6 +3360,43 @@ const mod: ServiceModule = {
         }
       }
       ctx.services.server?.refreshDisplay?.()
+    })
+
+    /* ----------------------------------------------------------- macros */
+
+    ctx.handle('macros:save', async (raw, collectionId) => {
+      const incoming = coerceMacro(raw)
+      if (!incoming) throw new Error('That macro could not be saved.')
+      const existing = library.getMacro(incoming.id)
+      const saved: Macro = { ...incoming, createdAt: existing?.createdAt ?? incoming.createdAt, updatedAt: nowStamp() }
+      upsert(library.macros, saved)
+      library.markDirty('macros')
+      if (!existing) {
+        // A new one goes where it was made: the collection open in the Macros tab, else the first.
+        const list = library.macroCollections
+        const into = list.find((c) => c.id === collectionId) ?? list[0]
+        library.macroCollections = library.settledMacroCollections(
+          list.map((c) => (c === into && !c.macroIds.includes(saved.id) ? { ...c, macroIds: [...c.macroIds, saved.id] } : c))
+        )
+        library.markDirty('macroCollections')
+      }
+      return saved
+    })
+
+    ctx.handle('macros:delete', async (id) => {
+      if (typeof id !== 'string' || !id) return
+      if (!removeById(library.macros, id)) return
+      library.markDirty('macros')
+      library.macroCollections = library.settledMacroCollections(library.macroCollections)
+      library.markDirty('macroCollections')
+    })
+
+    ctx.handle('macros:saveCollections', async (raw) => {
+      if (!Array.isArray(raw)) throw new Error('Those macro collections could not be saved.')
+      const list = raw.map(coerceMacroCollection).filter((c): c is MacroCollection => c !== null)
+      library.macroCollections = library.settledMacroCollections(list)
+      library.markDirty('macroCollections')
+      return [...library.macroCollections]
     })
 
     /* ------------------------------------------------------------ props */
@@ -4224,6 +4311,11 @@ const mod: ServiceModule = {
           if (!library.stageLayouts.some((existing) => existing.id === layout.id)) library.stageLayouts.push(layout)
         }
       }
+      // A backup from before macros says nothing about them: the ones here stay.
+      if (backup.macros) {
+        library.macros = backup.macros
+        library.macroCollections = library.settledMacroCollections(backup.macroCollections ?? [])
+      }
       library.trash = []
 
       /*
@@ -4275,6 +4367,8 @@ const mod: ServiceModule = {
         'messages',
         'messageThemes',
         'stageLayouts',
+        'macros',
+        'macroCollections',
         'playlistFolders',
         'trash'
       )
@@ -4483,7 +4577,7 @@ const mod: ServiceModule = {
     log.info(
       `library: ${library.items.length} item(s), ${library.playlists.length} service(s), ` +
         `${library.themes.length} theme(s), ${library.templates.length} template(s), ` +
-        `${library.schedules.length} schedule(s), ${library.props.length} prop(s), ${library.trash.length} in recovery`
+        `${library.schedules.length} schedule(s), ${library.props.length} prop(s), ${library.macros.length} macro(s), ${library.trash.length} in recovery`
     )
   },
 
@@ -4532,6 +4626,8 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     messages: library.messages,
     messageThemes: library.messageThemes,
     stageLayouts: library.stageLayouts,
+    macros: library.macros,
+    macroCollections: library.macroCollections,
     playlistFolders: library.playlistFolders
   }
 }

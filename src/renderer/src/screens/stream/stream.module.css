@@ -335,6 +335,10 @@
   opacity: 0.4;
   cursor: default;
 }
+/* Greyed toward white fades more than toward black (see ui.module.css .btn:disabled). */
+:global(:root[data-theme='light']) .key:disabled {
+  opacity: 0.5;
+}
 
 .keyProgram {
   background: var(--danger);
@@ -364,6 +368,10 @@
 
 .keyOn:hover:not(:disabled) {
   background: var(--warning);
+}
+/* The light theme's amber is deep enough for white words, and too deep for black. */
+:global(:root[data-theme='light']) .keyOn {
+  color: #fff;
 }
 
 .keySuggest {

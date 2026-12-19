@@ -1,19 +1,29 @@
 /**
- * Running a slide's actions as it goes live.
+ * Running a slide's actions as it goes live, and a macro's when it is run.
  *
  * The program service decides when (only for a slide that is sent live, never
  * for a repaint or a sync peer's mirror) and in which phase; this file does
  * each action through the same calls the desk's own buttons make — Clear all,
- * the media dock, the Props and Messages panes, the Timer's transport and the
- * stage controls. Everything it reaches arrives as `ActionTargets`, so the
- * order and the skipping can be tested without a program behind them.
+ * the media dock, the Props and Messages panes, the Timer's transport, the
+ * stage controls, the Audio tab, the Stream page and the Recorder.
+ * Everything it reaches arrives as `ActionTargets`, so the order and the
+ * skipping can be tested without a program behind them.
  *
- * An action whose target has gone — a deleted prop, message, picture, session
- * or stage screen — is skipped and logged, never shouted about mid-service.
+ * A Macro action is the macro's own actions, in place (expandMacros), so a
+ * slide that runs a macro with a Clear all in it still keeps the slide up.
+ *
+ * An action whose target has gone — a deleted prop, message, picture, session,
+ * macro, input or stage screen — is skipped and logged, never shouted about
+ * mid-service.
  */
-import type { Background, Id, MediaAsset, Message, MessageTheme, Prop, SlideAction } from '../../shared/types'
-import { coerceSlideActions, runsBefore } from '../../shared/slide-actions'
+import type { Background, Id, Macro, MediaAsset, Message, MessageTheme, Prop, SlideAction } from '../../shared/types'
+import { coerceSlideActions, expandMacros, runsBefore } from '../../shared/slide-actions'
 import { assetBackground } from '../../shared/media'
+
+type SwitcherAction = Extract<SlideAction, { kind: 'switcher' }>
+
+/** What a Switcher action asks of the Stream page's switcher: the action without its id and kind. */
+export type SwitcherCall = SwitcherAction extends infer A ? (A extends SwitcherAction ? Omit<A, 'id' | 'kind'> : never) : never
 
 export interface ActionTargets {
   /* The program's layers. */
@@ -51,6 +61,17 @@ export interface ActionTargets {
     startSession: (id: Id, timing?: { began?: number }, options?: { screens?: boolean }) => void
     hasSession: (id: Id) => boolean
   }
+  /** A macro by id, for a Macro action; absent where there are none. */
+  macro?: (id: Id) => Macro | undefined
+  /** Whether a video input is still in Settings → Inputs, and putting one up. */
+  videoInput?: (id: Id) => boolean
+  showVideoInput?: (id: Id) => void
+  /** Plays an audio file from the media library from the start. */
+  playAudio?: (asset: MediaAsset) => void
+  /** The stream or a recording, started or stopped; how it went is the Stream page's and the Recorder's to show. */
+  capture?: (target: 'stream' | 'recording', op: 'start' | 'stop') => void
+  /** The Stream page's switcher; false when it cannot (no such source, no ATEM). */
+  switcher?: (call: SwitcherCall) => boolean
 
   log: (message: string) => void
 }
@@ -138,6 +159,37 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
     case 'look':
       if (!t.applyLook) return skip('there are no looks to switch to')
       return t.applyLook(action.lookId) || skip(`look ${action.lookId} is no longer saved`)
+
+    case 'video-input':
+      if (!t.showVideoInput || !t.videoInput?.(action.inputId)) return skip(`video input ${action.inputId} is no longer in Settings → Inputs`)
+      t.showVideoInput(action.inputId)
+      return true
+
+    case 'audio': {
+      const asset = t.asset(action.assetId)
+      if (!asset) return skip(`audio ${action.assetId} is no longer in the library`)
+      if (asset.kind !== 'audio') return skip(`${asset.name} is not an audio file`)
+      if (!t.playAudio) return skip('there is no audio layer here')
+      t.playAudio(asset)
+      return true
+    }
+
+    case 'capture':
+      if (!t.capture) return skip('there is nothing to capture with here')
+      t.capture(action.target, action.op)
+      return true
+
+    case 'switcher': {
+      if (!t.switcher) return skip('there is no switcher here')
+      const call: SwitcherCall =
+        action.op === 'cut' ? { op: 'cut', source: action.source } : action.op === 'macro' ? { op: 'macro', index: action.index } : { op: 'black', on: action.on }
+      const what = action.op === 'cut' ? `cut to ${action.source}` : action.op === 'macro' ? `run ATEM macro ${action.index + 1}` : 'fade to black'
+      return t.switcher(call) || skip(`the switcher cannot ${what} now`)
+    }
+
+    case 'macro':
+      // Expanded before anything runs (expandMacros); one left here is a macro that has gone.
+      return skip(`macro ${action.macroId} could not be run`)
   }
 }
 
@@ -151,12 +203,31 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
  */
 export const runSlideActions = (phase: ActionPhase, raw: unknown, targets: ActionTargets): number => {
   let ran = 0
-  for (const action of coerceSlideActions(raw)) {
+  const actions = expandMacros(coerceSlideActions(raw), targets.macro, (why) => targets.log(`slide action skipped: ${why}`))
+  for (const action of actions) {
     if (runsBefore(action) !== (phase === 'before')) continue
     try {
       if (runOne(action, targets)) ran += 1
     } catch (err) {
       targets.log(`slide action ${action.kind} failed: ${describe(err)}`)
+    }
+  }
+  return ran
+}
+
+/**
+ * Runs a macro: every action, in its order, macros within it included, and
+ * returns how many ran. There is no slide to keep up, so a Clear all runs
+ * where the macro lists it. One that fails is logged and the rest still run.
+ */
+export const runMacro = (macro: Macro, targets: ActionTargets): number => {
+  let ran = 0
+  const actions = expandMacros(coerceSlideActions(macro.actions), targets.macro, (why) => targets.log(`macro “${macro.name}”: ${why}`), new Set([macro.id]))
+  for (const action of actions) {
+    try {
+      if (runOne(action, targets)) ran += 1
+    } catch (err) {
+      targets.log(`macro “${macro.name}”: ${action.kind} failed: ${describe(err)}`)
     }
   }
   return ran

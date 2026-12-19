@@ -78,6 +78,23 @@
   color: var(--inverted-fg);
   border-color: var(--inverted);
 }
+/*
+ * Fading toward white costs more contrast than fading toward black: at 45% a
+ * greyed label is about 4:1 in the dark theme and 3:1 or less in the light one,
+ * 2:1 for the grey and red buttons. The light theme fades each kind only as far
+ * as keeps its label at 3:1.
+ */
+:global(:root[data-theme='light']) .btn:disabled {
+  opacity: 0.5;
+}
+:global(:root[data-theme='light']) .ghost:disabled,
+:global(:root[data-theme='light']) .subtle:disabled,
+:global(:root[data-theme='light']) .golive:disabled {
+  opacity: 0.64;
+}
+:global(:root[data-theme='light']) .danger:disabled {
+  opacity: 0.7;
+}
 
 .sizeXs {
   height: 20px;
@@ -271,7 +288,7 @@
   width: 100%;
 }
 .toggleRow:hover {
-  background: #0f0f0f;
+  background: var(--hover-subtle);
 }
 
 /* ------------------------------------------------------ segmented */
@@ -532,7 +549,7 @@
   position: fixed;
   /* Below the window’s own title bar, which stays in view (TitleBar.tsx). */
   inset: var(--titlebar-h) 0 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
   z-index: var(--z-modal);
   display: flex;

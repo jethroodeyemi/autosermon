@@ -268,13 +268,6 @@ export const OutputsCard: React.FC = () => {
       title="Display"
       actions={
         <>
-          {/*
-            The rig almost every church has, in one press.
-            Stage, back screen, livestream and audience is where operators end
-            up anyway, and getting there by hand is four placeholders, four
-            themes and eight layouts chosen from menus. Existing screens are
-            matched by name, so pressing it twice is not eight screens.
-          */}
           {/* ProPresenter's Identify: each monitor shows its number, colour and name, to match the wall to the map. */}
           <Button
             size="sm"
@@ -284,19 +277,6 @@ export const OutputsCard: React.FC = () => {
             onClick={() => void run('Could not identify the screens.', () => window.autosermon['program:identifyScreens']())}
           >
             Identify
-          </Button>
-          <Button
-            size="sm"
-            variant="subtle"
-            disabled={busy}
-            title="Adds stage, confidence monitor, livestream and audience screens"
-            onClick={() =>
-              void run('Could not set up the sample screens.', () =>
-                window.autosermon['program:setupScreens']()
-              )
-            }
-          >
-            Set up sample screens
           </Button>
           {/*
             There is no "add screen": a screen is a monitor, and you add one of

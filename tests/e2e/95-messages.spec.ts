@@ -188,15 +188,6 @@ test('the Timer fill-in counts down on the screens', async () => {
   await expect.poll(token, { timeout: 10_000 }).not.toBe('5:00')
   expect(await token()).toMatch(/^4:5\d$/)
 
-  // The Timer screen's "Hide from display" takes the {Timer} fill-in off
-  // every screen too, the way it already takes the corner timer off.
-  await invoke(h.page, 'timer:hide', true)
-  await expect
-    .poll(async () => win.evaluate(() => document.querySelector('[data-program-message] [data-token="timer"]') === null))
-    .toBe(true)
-  await invoke(h.page, 'timer:hide', false)
-  await expect.poll(token, { timeout: 10_000 }).toMatch(/^4:5\d$/)
-
   await invoke(h.page, 'timer:pause')
   await invoke(h.page, 'timer:reset')
   await invoke(h.page, 'program:clear')

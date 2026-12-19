@@ -23,6 +23,7 @@ import type { ServiceContext } from '../../context'
 import type { LibrarySnapshot } from '../../../shared/ipc'
 import type {
   Id,
+  Macro,
   MediaTransport,
   Message,
   ProgramContent,
@@ -126,6 +127,10 @@ export interface Controls {
   /** Becomes the clock another desk is running: its mode, length, target and place (sync). */
   timerAdopt: (state: TimerState) => Promise<void>
   timerSession: (sessionId: Id) => Promise<void>
+  /** The library's macros, for the API. */
+  macros: () => Macro[]
+  /** Runs a macro as a click on its tile does: the number of actions run, or null when there is no such macro. */
+  triggerMacro: (id: Id) => Promise<number | null>
 }
 
 export interface HttpDeps {
@@ -1255,6 +1260,40 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     guard(async (_req, res) => {
       await controls.clearProps()
       json(res, 200, { ok: true })
+    })
+  )
+
+  /*
+   * The library's macros, from a script or a stream deck button: listed, and
+   * one run by id as a click on its tile runs it.
+   */
+  api.get('/macros', (_req, res) => {
+    const collections = ctx.services.library?.macroCollections() ?? []
+    json(res, 200, {
+      ok: true,
+      macros: controls.macros().map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        actions: m.actions.length,
+        startup: m.startup,
+        collections: collections.filter((c) => c.macroIds.includes(m.id)).map((c) => c.name)
+      }))
+    })
+  })
+
+  api.post(
+    '/macros/trigger',
+    guard(async (req, res) => {
+      const payload = body(req)
+      const id = str(payload.id)
+      const name = str(payload.name)
+      if (!id && !name) return fail(res, 400, 'id or name is required')
+      const macro = id ? controls.macros().find((m) => m.id === id) : controls.macros().find((m) => m.name.toLowerCase() === name!.toLowerCase())
+      if (!macro) return fail(res, 404, 'macro not found')
+      const ran = await controls.triggerMacro(macro.id)
+      if (ran === null) return fail(res, 404, 'macro not found')
+      json(res, 200, { ok: true, id: macro.id, actions: ran })
     })
   )
 

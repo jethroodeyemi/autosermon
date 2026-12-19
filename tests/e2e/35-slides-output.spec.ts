@@ -397,36 +397,6 @@ test.describe('a slide’s own timer layer', () => {
     expect(await painted()).toMatch(/^-00:00:\d{2}$/)
   })
 
-  test('the Timer screen’s "Hide from display" takes a slide’s own timer layer off too', async () => {
-    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
-    const item = await saveItem(`${P}-timerhide`, `${P} timer hide`, [
-      slide(`${P}-thd0`, [
-        {
-          id: `${P}-thd-layer`,
-          kind: 'timer',
-          name: 'Timer',
-          rect: { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 },
-          rotation: 0,
-          opacity: 1,
-          visible: true,
-          locked: false,
-          format: 'ms',
-          showSessionName: false,
-          hideWhenInactive: false,
-          onEnd: 'zero',
-          onOverrun: 'color',
-          style: style()
-        } as Layer
-      ])
-    ])
-    await show(asSlide(item, 0), '5:00')
-    expect(await painted()).toBe('5:00')
-
-    await invoke(h.page, 'timer:hide', true)
-    await expect.poll(painted, { timeout: 10_000 }).toBe('')
-    await invoke(h.page, 'timer:hide', false)
-    await expect.poll(painted, { timeout: 10_000 }).toBe('5:00')
-  })
 })
 
 /* ============================================== nothing is ever clipped */

@@ -205,13 +205,6 @@
 .ghostBtn:hover {
   background: var(--hover);
 }
-.ghostBtnMuted {
-  color: var(--fg-muted);
-}
-.ghostBtnMuted:hover {
-  color: var(--fg);
-}
-
 /* ------------------------------------------------------ clock pane */
 
 .clockPane {

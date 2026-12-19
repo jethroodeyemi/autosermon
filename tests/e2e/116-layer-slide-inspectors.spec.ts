@@ -2043,7 +2043,7 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
     return rig.page.getByTitle(`Entrance for ${id}`, { exact: true })
   }
   const playButton = rig.page.getByRole('button', { name: 'Play entrance' })
-  await expect(rig.page.getByText('Played on the screens as the slide comes up and goes', { exact: true })).toBeVisible()
+  await expect(rig.page.locator('[data-motion-preview]'), 'the menu has no preview of its own').toBeVisible()
 
   // One choice per layer, every layer starting on None, and the effects offered.
   for (const id of ids) {

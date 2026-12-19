@@ -105,7 +105,6 @@ export const TimerCard: React.FC<{ startOpen?: boolean; where?: 'rail' | 'messag
               <span className={r.rowName}>{timer.currentSessionName ?? 'Timer'}</span>
               <span className={r.rowSub}>
                 {summary}
-                {timer.hidden ? ' · hidden' : ''}
               </span>
             </span>
             <span className={cx(r.timerDigits, live < 0 && r.timerOver)} data-rail-timer-time="">
@@ -183,14 +182,6 @@ export const TimerCard: React.FC<{ startOpen?: boolean; where?: 'rail' | 'messag
               <label className={r.timerCheck}>
                 <input type="checkbox" checked={timer.allowOverrun} onChange={(e) => set({ allowOverrun: e.target.checked }, 'change overrun')} />
                 Allows overrun
-              </label>
-              <label className={r.timerCheck}>
-                <input
-                  type="checkbox"
-                  checked={!timer.hidden}
-                  onChange={(e) => act(e.target.checked ? 'show the timer' : 'hide the timer', () => api['timer:hide'](!e.target.checked))}
-                />
-                Show on screens
               </label>
             </div>
           )}

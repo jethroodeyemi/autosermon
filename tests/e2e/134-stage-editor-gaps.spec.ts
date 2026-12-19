@@ -490,7 +490,6 @@ test('Shape: a timer’s Format and Overrun colour paint on the real stage', asy
   await reset()
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 1 })
   await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'timer:hide', false)
   await row('tm').click()
   await inspector().locator('select[title="Timer format"]').selectOption('hms')
   await setHex(inspector().getByLabel('Overrun color', { exact: true }), '00ff00')

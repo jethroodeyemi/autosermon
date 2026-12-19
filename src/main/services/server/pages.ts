@@ -1312,7 +1312,7 @@ function paintTokens(){
 function paintTimer(){
   paintTokens();
   var rem=remaining();
-  var visible=!!(prog&&prog.live&&!(prog.blackout||disp.blackout)&&(disp.showTimer==null?prog.showTimer:disp.showTimer)&&tmr&&!tmr.hidden&&rem!==null);
+  var visible=!!(prog&&prog.live&&!(prog.blackout||disp.blackout)&&(disp.showTimer==null?prog.showTimer:disp.showTimer)&&tmr&&rem!==null);
   tbar.style.opacity=visible?'1':'0';
   if(visible){
     tbar.textContent=fmt(rem,'auto');

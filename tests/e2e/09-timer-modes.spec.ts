@@ -132,19 +132,6 @@ test.describe('transport', () => {
     expect((await state()).remaining).toBeLessThan(held)
     await invoke(h.page, 'timer:pause')
   })
-
-  test('hiding the timer does not stop it', async () => {
-    await set({ mode: 'countdown', duration: 300 })
-    await invoke(h.page, 'timer:reset')
-    await invoke(h.page, 'timer:start')
-    await set({ hidden: true })
-
-    expect((await state()).hidden).toBe(true)
-    expect((await state()).running).toBe(true)
-
-    await set({ hidden: false })
-    await invoke(h.page, 'timer:pause')
-  })
 })
 
 test.describe('overrun', () => {

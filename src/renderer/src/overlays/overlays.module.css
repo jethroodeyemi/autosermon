@@ -13,7 +13,7 @@
   position: fixed;
   /* Below the window’s own title bar, which stays in view (TitleBar.tsx). */
   inset: var(--titlebar-h) 0 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--scrim);
   backdrop-filter: blur(6px);
   z-index: var(--z-modal);
   display: flex;
@@ -318,7 +318,7 @@
   transition: border-color 0.12s;
 }
 .transRow:hover {
-  border-color: #333;
+  border-color: var(--border-mid);
 }
 .transMain {
   flex: 1;
@@ -481,6 +481,10 @@
   color: var(--fg);
   font-size: 12px;
   pointer-events: none;
+}
+/* The same veil in the light theme's own surface, or the hint is dark on dark. */
+:global(:root[data-theme='light']) .qiDropOn::after {
+  background: rgba(250, 250, 250, 0.9);
 }
 .qiPreview {
   display: flex;
@@ -684,7 +688,7 @@
   cursor: pointer;
 }
 .linkButton:hover {
-  color: #fff;
+  color: var(--fg-strong);
 }
 
 /* ------------------------------------------------ media: network */

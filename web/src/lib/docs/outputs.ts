@@ -44,8 +44,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Placeholders',
           p: 'Add placeholder creates an output in a window with no monitor behind it. Move and resize it like any window.',
           list: [
-            'Set up sample screens adds four placeholders. Stage and Confidence monitor are stage screens on the Current & next layout. Livestream has the Lower third themes on a green background, for keying. Audience has the Clean slide theme with the Upper half scripture and AI notes themes.',
-            'Running Set up sample screens again updates those four, found by name, rather than adding more.',
+            'Ask the assistant to set up sample screens for four placeholders: Stage and Confidence monitor are stage screens on the Current & next layout, Livestream has the Lower third themes on a green background for keying, and Audience has the Clean slide theme. Asking again updates those four, found by name, rather than adding more.',
             'A placeholder is removed with Remove beside its name. A monitor’s output can only be switched off, or removed once its monitor is unplugged (see Plugging and unplugging monitors).'
           ]
         },
@@ -255,7 +254,6 @@ export const OUTPUTS: DocGroup = {
             'Show timer, in Settings → Outputs → Timer, turns the timer on or off for every screen at once.',
             'Timer on this screen, on each audience screen in Settings → Outputs → Screens, then sets it for that screen alone.',
             'Font size, in Settings → Outputs → Timer, sets the countdown’s size on every screen and the web display, in pixels on a 1920×1080 screen: 150 by default.',
-            'Hide from display, on the Timer screen, takes the countdown off every screen until you choose Show on display.',
             'A stage screen shows the timer through a Timer object in its stage layout.'
           ]
         }
@@ -531,6 +529,8 @@ export const OUTPUTS: DocGroup = {
             'POST /messages/show with {"id": "…", "values": {"Child": "Sam"}} shows a message. Give one value per fill-in; with no values, the ones typed last are used. A fill-in left empty is refused.',
             'POST /messages/hide with {"id": "…"} takes a message down. POST /output/clear-messages takes every message down and leaves the props.',
             'POST /output/blackout with {"on": true} or {"on": false}. With no body, it toggles blackout.',
+            'GET /macros: every macro, with its id, name, color, number of actions and collections.',
+            'POST /macros/trigger with {"id": "…"} or {"name": "…"} runs a macro, as a click on it does.',
             'GET /timer returns the timer. POST /timer/start, /timer/pause and /timer/reset control it; start and reset take an optional {"seconds": 300}. POST /timer/session with {"sessionId": "…"} starts a schedule item.',
             'GET /schedule: the schedule loaded on the Timer screen.',
             'GET /bible/verses?ref=John%203:16 reads verses, and GET /bible/search?q=… searches the Bible. Both take an optional translation; search also takes a limit (25 by default, up to 100).',

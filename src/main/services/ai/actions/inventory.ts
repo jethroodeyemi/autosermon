@@ -11,7 +11,7 @@ import type { ApiKey } from '@shared/ipc'
 
 /** Keys the read scopes go through. */
 export const READ_IPC: Partial<Record<ApiKey, string[]>> = {
-  'library:parts': ['library', 'items', 'item', 'playlists', 'playlist', 'folders', 'recovery', 'templates', 'props', 'messages', 'message_themes', 'themes', 'layouts', 'stage_layouts', 'schedules', 'media_shelves'],
+  'library:parts': ['library', 'items', 'item', 'playlists', 'playlist', 'folders', 'recovery', 'templates', 'props', 'messages', 'message_themes', 'themes', 'layouts', 'stage_layouts', 'schedules', 'media_shelves', 'macros'],
   'library:search': ['search'],
   'program:outputs': ['outputs'],
   'program:looks': ['looks'],
@@ -53,6 +53,7 @@ export const INTAKE_IPC: ApiKey[] = ['media:import', 'media:previews']
 /** Keys deliberately not offered, and why. */
 export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'app:menu': 'The title bar’s menu. Every entry in it is an action of its own here.',
+  'program:runStartupMacros': 'Runs the macros set to run at startup, once, as the window first opens; run_macro runs any one of them.',
   'app:menuClick': 'The title bar’s menu. Every entry in it is an action of its own here.',
   'app:edit': 'Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly.',
   'account:signIn': 'The browser sign-in shows the operator a code to enter; it is started from Settings › Account, which sign_in opens.',
@@ -167,6 +168,10 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   arrangePlaylists: by('move_playlist'),
   saveTheme: by('create_theme', 'update_theme', 'duplicate_theme'),
   saveProp: by('create_prop', 'update_prop', 'duplicate_prop'),
+  saveMacro: by('create_macro', 'update_macro', 'duplicate_macro'),
+  deleteMacro: by('delete_macro'),
+  saveMacroCollections: by('macro_collection', 'place_macro'),
+  triggerMacro: by('run_macro'),
   deleteProp: by('delete_prop'),
   saveMessage: by('create_message', 'update_message'),
   deleteMessage: by('delete_message'),

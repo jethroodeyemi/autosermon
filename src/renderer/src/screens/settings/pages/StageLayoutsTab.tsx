@@ -32,7 +32,6 @@ const StagePreview = React.memo(function StagePreview({ layout }: { layout: Stag
   const timerSeconds = useStore((st) => st.timer.remaining)
   const timerActive = useStore((st) => st.timer.running)
   const timerLabel = useStore((st) => st.timer.currentSessionName ?? undefined)
-  const timerHidden = useStore((st) => st.timer.hidden)
   const resolveAsset = useAssetResolver()
   const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
   return (
@@ -50,7 +49,6 @@ const StagePreview = React.memo(function StagePreview({ layout }: { layout: Stag
       placeholders
       still
       stageLayouts={stageLayouts}
-      timerHidden={timerHidden}
     />
   )
 })

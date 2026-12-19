@@ -64,8 +64,6 @@ export interface ProgramViewProps {
   timerSeconds?: number
   timerLabel?: string
   timerActive?: boolean
-  /** "Hide from display" on the Timer screen: the corner countdown stays off every screen. */
-  timerHidden?: boolean
   resolveAsset?: (id: string) => string | undefined
   /** Preview mode softens the black and skips the fade, so the operator sees changes instantly. */
   preview?: boolean
@@ -413,7 +411,7 @@ const showsTimer = ({ state, output, themes }: ProgramViewProps): boolean => {
   )
 }
 
-const TIMER_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive', 'timerHidden'])
+const TIMER_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive'])
 
 /**
  * The same picture: every prop the same, the timer's left out while nothing
@@ -545,7 +543,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   timerSeconds = 0,
   timerLabel,
   timerActive = false,
-  timerHidden = false,
   resolveAsset,
   preview,
   still = false,
@@ -773,7 +770,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           timerSeconds={timerSeconds}
           timerLabel={timerLabel}
           timerActive={timerActive}
-          timerHidden={timerHidden}
           resolveAsset={resolveAsset}
           still={still}
           // What carries on, and the last slide going beneath this one (handover.ts).
@@ -968,7 +964,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
               timerActive={timerActive}
-              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
             />
           </div>
@@ -1011,7 +1006,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
                 timerActive={timerActive}
-                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
                 still={still}
               />
@@ -1039,7 +1033,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
                 timerActive={timerActive}
-                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
                 still={still}
               />
@@ -1056,11 +1049,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         is the default: it is written to every output when it changes, so both
         controls are real and the more specific one wins.
       */}
-      {/*
-        "Hide from display" on the Timer screen takes it off every screen,
-        this one included; it used to reach only the browser display.
-      */}
-      {(output ? output.showTimer : state.showTimer) && !timerHidden && !blacked && (
+      {(output ? output.showTimer : state.showTimer) && !blacked && (
         <div
           data-program-timer=""
           style={{

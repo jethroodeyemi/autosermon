@@ -222,6 +222,9 @@ export interface LibrarySnapshot {
   messageThemes: MessageTheme[]
   /** What stage screens show. */
   stageLayouts: StageLayout[]
+  /** Macros, and the collections they are in. */
+  macros: import('./types').Macro[]
+  macroCollections: import('./types').MacroCollection[]
   /** Folders of playlists. */
   playlistFolders: import('./types').PlaylistFolder[]
   /**
@@ -495,6 +498,17 @@ export interface ApiSchema {
   'library:deleteStageLayout': (id: Id) => Promise<void>
   /** A copy of the church's own, named "… copy". */
   'library:duplicateStageLayout': (id: Id) => Promise<StageLayout>
+  /* Macros, stored with the library. */
+  /** Saves a macro. A new one goes into `collectionId`, or the first collection. */
+  'macros:save': (macro: import('./types').Macro, collectionId?: Id) => Promise<import('./types').Macro>
+  /** Deletes a macro, out of every collection. A slide or macro that ran it skips it, as it skips a deleted prop. */
+  'macros:delete': (id: Id) => Promise<void>
+  /**
+   * Every collection at once, as the window has changed them (new, renamed,
+   * deleted, a macro added or moved, a new order). Returned as kept: never
+   * none, every macro in at least one (shared/macros.ts).
+   */
+  'macros:saveCollections': (collections: import('./types').MacroCollection[]) => Promise<import('./types').MacroCollection[]>
   /* Props, stored with the library. */
   'props:list': () => Promise<Prop[]>
   /** Saves a prop; one that is on the screens shows the saved version there. */
@@ -785,6 +799,18 @@ export interface ApiSchema {
   /** Takes every prop down, leaving the slide and the media. */
   'program:clearProps': () => Promise<void>
   /**
+   * Runs a macro's actions, in its order, as one change to the screens.
+   * Resolves to how many ran: one whose prop, input or file has gone is
+   * skipped. Rejects when there is no such macro.
+   */
+  'program:triggerMacro': (id: Id) => Promise<number>
+  /**
+   * The macros marked Trigger on Startup, run once per launch: the operator
+   * window asks once it is up, so a recording one of them starts has a window
+   * to record in. Later calls run nothing. Resolves to how many ran.
+   */
+  'program:runStartupMacros': () => Promise<number>
+  /**
    * The messages layer, above the props.
    *
    * By id, with the values typed for its fill-ins; the main process reads the
@@ -883,7 +909,6 @@ export interface ApiSchema {
   'timer:start': () => Promise<void>
   'timer:pause': () => Promise<void>
   'timer:reset': () => Promise<void>
-  'timer:hide': (hidden: boolean) => Promise<void>
   'timer:startSession': (sessionId: Id) => Promise<void>
   'timer:next': () => Promise<void>
   'timer:setSchedule': (schedule: Schedule) => Promise<void>
@@ -1051,6 +1076,7 @@ export const API_KEYS: ApiKey[] = [
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',
   'library:deleteLayout', 'library:search',
   'library:saveStageLayout', 'library:deleteStageLayout', 'library:duplicateStageLayout',
+  'macros:save', 'macros:delete', 'macros:saveCollections',
   'props:list', 'props:save', 'props:delete',
   'messages:save', 'messages:delete', 'messages:saveTheme', 'messages:deleteTheme',
   'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
@@ -1073,13 +1099,13 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
   'program:show', 'program:clear', 'program:showVideoInput', 'program:clearVideoInput', 'program:playAudio', 'program:audioTransport', 'program:clearAudio', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:mediaTransport', 'program:clearSlide', 'program:setLive', 'program:setStageLive', 'program:blackout', 'program:setDisplay',
   'program:stageMessage', 'program:stageLayout',
-  'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
+  'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps', 'program:triggerMacro', 'program:runStartupMacros',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:identifyScreens', 'program:state', 'program:snapshot',
   'program:looks', 'program:applyLook', 'program:saveLook', 'program:newLook', 'program:removeLook',
   'director:state', 'director:start', 'director:stop', 'director:autoLive', 'director:use', 'director:goToSegment', 'director:resume',
-  'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
+  'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist', 'timer:scheduleFromPeer',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
   'recorder:openFolder', 'recorder:devices',

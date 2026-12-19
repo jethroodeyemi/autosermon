@@ -6,14 +6,18 @@
 .screen {
   /* Local tokens for the handful of design colours that are not global. */
   --verse-body: #d4d4d4;
-  --row-hover: #0f0f0f;
+  --row-hover: var(--hover-subtle);
   --live-bg: rgba(70, 167, 88, 0.08);
   --live-border: rgba(70, 167, 88, 0.45);
-  --pop-ground: #000000;
+  --pop-ground: var(--bg);
 
   flex: 1;
   min-height: 0;
   min-width: 0;
+}
+/* A verse's words a step under --fg in the light theme too: #d4d4d4 is all but white on white. */
+:global(:root[data-theme='light']) .screen {
+  --verse-body: #333333;
 }
 
 /* =========================================================== detected */

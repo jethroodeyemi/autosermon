@@ -201,20 +201,6 @@ test.describe('program output', () => {
 /* --------------------------------------------------------------- timer */
 
 test.describe('timer transport', () => {
-  test('hide and show do not disturb the clock', async () => {
-    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
-    await invoke(h.page, 'timer:reset')
-    const before = (await invoke<TimerState>(h.page, 'timer:state')).remaining
-
-    await invoke(h.page, 'timer:hide', true)
-    expect((await invoke<TimerState>(h.page, 'timer:state')).hidden).toBe(true)
-    await invoke(h.page, 'timer:hide', false)
-
-    const after = await invoke<TimerState>(h.page, 'timer:state')
-    expect(after.hidden).toBe(false)
-    expect(Math.abs(after.remaining - before)).toBeLessThanOrEqual(1)
-  })
-
   test('setSchedule replaces the running schedule', async () => {
     const schedule: Schedule = {
       id: `sched-${Date.now()}`,

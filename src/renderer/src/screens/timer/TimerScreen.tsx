@@ -360,15 +360,6 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
-  const toggleHidden = async (): Promise<void> => {
-    try {
-      await api['timer:hide'](!timer.hidden)
-      await refreshTimer()
-    } catch (err) {
-      push('error', `The audience display did not respond. ${errText(err)}`)
-    }
-  }
-
   const resetTriggers = async (): Promise<void> => {
     try {
       // The timer clears the flags and saves them back to the library.
@@ -711,19 +702,9 @@ export const TimerScreen: React.FC = () => {
       ? 'rgba(229,72,77,.06)'
       : 'rgba(70,167,88,.05)'
     : 'var(--bg)'
-  const clockColor = timer.hidden
-    ? 'var(--fg-ghost)'
-    : overrunning || nearlyUp
-      ? 'var(--danger)'
-      : 'var(--fg)'
+  const clockColor = overrunning || nearlyUp ? 'var(--danger)' : 'var(--fg)'
   const currentName = currentSession ? currentSession.name : 'No session running'
-  const hint = timer.hidden
-    ? 'Hidden from audience display'
-    : overrunning
-      ? 'Overrunning · visible on display'
-      : timer.running
-        ? 'Running · visible on display'
-        : 'Not running'
+  const hint = overrunning ? 'Overrunning' : timer.running ? 'Running' : 'Not running'
   const nextLine = nextSession
     ? `Next · ${nextSession.name}${nextSession.start ? ` at ${nextSession.start}` : ''} · ${minutes(nextSession.duration)}`
     : sessions.length
@@ -1072,13 +1053,6 @@ export const TimerScreen: React.FC = () => {
                 onClick={() => void resetTimer()}
               >
                 Reset
-              </button>
-              <button
-                type="button"
-                className={cx(css.ghostBtn, css.ghostBtnMuted)}
-                onClick={() => void toggleHidden()}
-              >
-                {timer.hidden ? 'Show on display' : 'Hide from display'}
               </button>
             </div>
             {draft && <div className={css.pendingHint}>Press Reset to use the new time</div>}

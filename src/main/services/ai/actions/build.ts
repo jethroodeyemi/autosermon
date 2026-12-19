@@ -15,7 +15,7 @@ import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
 import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
 import { MEDIA_FITS } from '@shared/media-fit'
 import { assetSrc } from '@shared/media'
-import { coerceSlideAction } from '@shared/slide-actions'
+import { coerceSlideAction, type ActionNames } from '@shared/slide-actions'
 import type {
   Background,
   Layer,
@@ -550,9 +550,54 @@ export const withText = (slide: Slide, text: string): Slide => {
 
 /* -------------------------------------------------------- slide actions */
 
-export const SLIDE_ACTION_KINDS = ['clear', 'media', 'prop', 'message', 'timer', 'stage-layout', 'stage-message', 'look'] as const
+export const SLIDE_ACTION_KINDS = [
+  'clear',
+  'media',
+  'prop',
+  'message',
+  'timer',
+  'stage-layout',
+  'stage-message',
+  'look',
+  'audio',
+  'video-input',
+  'macro',
+  'capture',
+  'switcher'
+] as const
+
+/** Every kind with its fields: the notes of the actions that take them, and the error a wrong one gets. */
+export const SLIDE_ACTION_SHAPES =
+  'clear {target: all|slide|media|props|messages|videoInput|audio}; media {assetId}; prop {propId, show}; message {messageId, show}; ' +
+  'timer {op: start|pause|reset|next, sessionId (start only: that session of the loaded schedule)}; stage-layout {layoutId, outputId (null: every stage screen)}; ' +
+  'stage-message {text, null to take it down}; look {lookId}; audio {assetId: an audio file}; video-input {inputId}; macro {macroId}; ' +
+  'capture {target: stream|recording, op: start|stop}; switcher {op: cut, source} | {op: macro, index: an ATEM macro} | {op: black, on}.'
 
 /** A slide action from a description, with what it points at checked against the library. */
+/** Names for what slide actions point at, as the window's menus show them, for the model to read. */
+export const actionNamesFor = async (env: ActionEnv): Promise<ActionNames> => {
+  const { ctx } = env
+  const library = ctx.services.library
+  const [looks, outputs] = await Promise.all([
+    ctx.invoke('program:looks').then((l) => l.looks, () => []),
+    ctx.invoke('program:outputs').catch(() => [])
+  ])
+  const sources = ctx.services.stream?.state().sources ?? []
+  return {
+    asset: (id) => ctx.services.media?.get(id)?.name,
+    prop: (id) => library?.getProp(id)?.name,
+    message: (id) => library?.getMessage(id)?.name,
+    // A session's name is in the schedule the Timer has loaded; its id is enough to find it there.
+    session: (id) => id,
+    stageLayout: (id) => library?.getStageLayout(id)?.name,
+    output: (id) => outputs.find((o) => o.id === id)?.name,
+    look: (id) => looks.find((l) => l.id === id)?.name,
+    macro: (id) => library?.getMacro(id)?.name,
+    videoInput: (id) => ctx.settings().inputs?.video.find((v) => v.id === id)?.name,
+    source: (key) => sources.find((s) => s.key === key)?.name
+  }
+}
+
 export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action'): SlideAction => {
   if (!isRecord(spec)) throw new ActionError(`${path} must be an object with a kind (${SLIDE_ACTION_KINDS.join(', ')}).`)
   const raw: Record<string, unknown> = { ...spec }
@@ -593,16 +638,42 @@ export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action')
       }
       break
     }
+    case 'audio': {
+      const asset = assetFor(env, raw.assetId, `${path}.assetId`)
+      if (asset.kind !== 'audio') throw new ActionError(`${path}.assetId: “${asset.name}” is not an audio file. read scope "media" (kind: audio) lists them.`)
+      raw.assetId = asset.id
+      break
+    }
+    case 'video-input': {
+      const ref = String(raw.inputId ?? '')
+      const inputs = env.ctx.settings().inputs?.video ?? []
+      const input = inputs.find((v) => v.id === ref) ?? inputs.find((v) => v.name.toLowerCase() === ref.toLowerCase())
+      if (!input) throw new ActionError(`${path}.inputId: there is no video input "${ref}". read scope "inputs" lists them.`)
+      raw.inputId = input.id
+      break
+    }
+    case 'macro': {
+      const ref = String(raw.macroId ?? '')
+      const macro = library?.getMacro(ref) ?? library?.macros().find((m) => m.name.toLowerCase() === ref.toLowerCase())
+      if (!macro) throw new ActionError(`${path}.macroId: there is no macro "${ref}". read scope "macros" lists them.`)
+      raw.macroId = macro.id
+      break
+    }
+    case 'switcher': {
+      if (raw.op === 'cut') {
+        const ref = String(raw.source ?? '')
+        const sources = env.ctx.services.stream?.state().sources ?? []
+        const source = sources.find((s) => s.key === ref) ?? sources.find((s) => s.name.toLowerCase() === ref.toLowerCase())
+        if (!source) throw new ActionError(`${path}.source: the switcher has no source "${ref}". read scope "stream" lists them.`)
+        raw.source = source.key
+      }
+      break
+    }
     default:
       break
   }
   const action = coerceSlideAction({ ...raw, id: makeId() })
-  if (!action) {
-    throw new ActionError(
-      `${path} is not a slide action. Kinds: clear {target: all|slide|media|props|messages|videoInput|audio}; media {assetId}; prop {propId, show}; ` +
-        'message {messageId, show}; timer {op: start|pause|reset|next, sessionId? (start only)}; stage-layout {layoutId, outputId? (null: every stage screen)}; stage-message {text, or null to take it down}; look {lookId: a saved look, every audience screen switches to it}.'
-    )
-  }
+  if (!action) throw new ActionError(`${path} is not a slide action. Kinds: ${SLIDE_ACTION_SHAPES}`)
   return action
 }
 

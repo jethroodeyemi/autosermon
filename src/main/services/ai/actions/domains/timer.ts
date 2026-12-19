@@ -380,19 +380,6 @@ export const timerActions: ActionSpec[] = [
     }
   },
   {
-    name: 'hide_timer',
-    domain: 'timer',
-    summary: 'Hide the timer from the screens, or show it again.',
-    risk: 'live',
-    runs: 'main',
-    ipc: ['timer:hide'],
-    args: object({ hidden: bool('true hides it.') }),
-    async run(a, env) {
-      await env.ctx.invoke('timer:hide', a.hidden === true)
-      return { summary: a.hidden ? 'Hid the timer' : 'Showed the timer' }
-    }
-  },
-  {
     name: 'set_timer_options',
     domain: 'timer',
     summary: 'The Timer’s switches: auto play into the next session, allow overrun, use durations, trigger once, what overruns do.',

@@ -38,7 +38,9 @@ const controls = {
   timerStart: async () => undefined,
   timerPause: async () => undefined,
   timerReset: async () => undefined,
-  timerSession: async () => undefined
+  timerSession: async () => undefined,
+  macros: () => [],
+  triggerMacro: async () => null
 } satisfies Controls
 
 const ALLOWED: GateResult = { allowed: true, reason: 'ok', needs: null, message: '' }

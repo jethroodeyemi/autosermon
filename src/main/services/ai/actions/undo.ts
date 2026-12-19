@@ -17,7 +17,7 @@
  * written over.
  */
 import { createHash } from 'node:crypto'
-import type { Folder, Id, Look, LibraryCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
+import type { Folder, Id, Look, LibraryCollection, Macro, MacroCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
 import type { ServiceContext } from '../../../context'
 import { assetsInUse, assetsOnScreen } from '../../media-use'
 
@@ -39,6 +39,9 @@ export type UndoKind =
   | 'media'
   /** Every saved look and the live one, as one record: id is 'looks'. */
   | 'looks'
+  | 'macro'
+  /** The Macros tab's collections, as one record: id is 'macroCollections'. */
+  | 'macroCollections'
 
 export interface UndoChange {
   kind: UndoKind
@@ -189,7 +192,8 @@ const COLLECTIONS: Partial<Record<UndoKind, LibraryCollection>> = {
   stageLayout: 'stageLayouts',
   message: 'messages',
   messageTheme: 'messageThemes',
-  template: 'templates'
+  template: 'templates',
+  macro: 'macros'
 }
 
 /** Reads a record as it is now; undefined when it is not there. A collection is read once per reader. */
@@ -207,6 +211,8 @@ const reader = (ctx: ServiceContext) => {
         return ctx.services.media?.get(id)
       case 'looks':
         return ctx.invoke('program:looks')
+      case 'macroCollections':
+        return (await ctx.invoke('library:parts', ['macroCollections'], null)).macroCollections
       default: {
         const collection = COLLECTIONS[kind]
         if (!collection) return undefined
@@ -236,12 +242,14 @@ const NOUN: Record<UndoKind, string> = {
   settings: 'some settings',
   output: 'a screen',
   media: 'a media file',
-  looks: 'the saved looks'
+  looks: 'the saved looks',
+  macro: 'a macro',
+  macroCollections: 'the macro collections'
 }
 
 /** What to call a record when the undo says what it left alone: its name in quotes, else what kind of thing it is. */
 const nameOf = (kind: UndoKind, current: unknown, before: unknown): string => {
-  if (kind === 'settings' || kind === 'looks') return NOUN[kind]
+  if (kind === 'settings' || kind === 'looks' || kind === 'macroCollections') return NOUN[kind]
   for (const record of [current, before]) {
     const r = record as { name?: unknown; title?: unknown } | null | undefined
     if (typeof r?.name === 'string' && r.name.trim()) return `“${r.name.trim()}”`
@@ -364,6 +372,13 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
     case 'prop':
       if (before === null) await ctx.invoke('props:delete', id)
       else await ctx.invoke('props:save', before as Prop)
+      return 'done'
+    case 'macro':
+      if (before === null) await ctx.invoke('macros:delete', id)
+      else await ctx.invoke('macros:save', before as Macro)
+      return 'done'
+    case 'macroCollections':
+      await ctx.invoke('macros:saveCollections', before as MacroCollection[])
       return 'done'
     case 'theme':
       if (before === null) await ctx.invoke('library:deleteTheme', id)

@@ -6,6 +6,7 @@
 import { inputActions } from './domains/inputs'
 import { libraryActions } from './domains/library'
 import { lookActions } from './domains/looks'
+import { macroActions } from './domains/macros'
 import { outputActions } from './domains/output'
 import { overlayActions } from './domains/overlays'
 import { slideActions } from './domains/slides'
@@ -23,6 +24,7 @@ export const ACTIONS: ActionSpec[] = [
   ...slideActions,
   ...lookActions,
   ...overlayActions,
+  ...macroActions,
   ...outputActions,
   ...inputActions,
   ...timerActions,
@@ -67,7 +69,7 @@ export const resolveAlias = (name: string, args: Record<string, unknown>): { act
   return { action: alias.action, args: alias.args ? alias.args(args) : args }
 }
 
-const DOMAIN_ORDER: Domain[] = ['library', 'slides', 'props', 'messages', 'themes', 'layouts', 'stage', 'output', 'timer', 'bible', 'transcription', 'recorder', 'stream', 'media', 'settings', 'data', 'network', 'midi', 'account', 'app', 'ui', 'assistant']
+const DOMAIN_ORDER: Domain[] = ['library', 'slides', 'props', 'messages', 'macros', 'themes', 'layouts', 'stage', 'output', 'timer', 'bible', 'transcription', 'recorder', 'stream', 'media', 'settings', 'data', 'network', 'midi', 'account', 'app', 'ui', 'assistant']
 
 const mark = (a: ActionSpec): string => (a.risk === 'destructive' || a.confirm ? '!' : a.risk === 'live' ? '~' : a.loses ? '^' : '')
 

@@ -114,9 +114,28 @@ export const SERVICE: DocGroup = {
             'Props and Message: show or hide one. A message shows with the words last typed into it.',
             'Timer: Start, Pause, Reset or Next session, or start a session from the loaded schedule.',
             'Look: switch every audience screen to a saved look (see Looks).',
-            'Stage, Stage message… and Hide stage message: change what the stage screens show.'
+            'Stage, Stage message… and Hide stage message: change what the stage screens show.',
+            'Audio: play a track from the Audio tab.',
+            'Switcher: cut the livestream to a source, run an ATEM macro, fade to black, or come up from black.',
+            'Video input: put a camera or capture card up (see Video inputs).',
+            'Macro: run a macro (see Macros).',
+            'Capture: start or end the stream, or start or stop recording.'
           ],
-          note: 'Actions run however the slide is sent live: a click, a key, the phone remote or Auto. Clear All runs before the slide goes up; the rest run after it, in order. To remove one, use Actions on the same menu, or the Slide tab of the slide editor. An action whose prop, message, look or file has been deleted is skipped.'
+          note: 'Actions run however the slide is sent live: a click, a key, the phone remote or Auto. Clear All runs before the slide goes up; the rest run after it, in order. To remove one, use Actions on the same menu, or the Slide tab of the slide editor. An action whose prop, message, look, macro or file has been deleted is skipped.'
+        },
+        {
+          h: 'Macros',
+          p: 'A macro is a set of actions run together with one click, such as Clear all, a look and a walk-in track. Macros are in the Macros tab, on the right of the Presentation and Bible screens.',
+          list: [
+            'Click a macro to run it. + makes a new one and opens it.',
+            'Edit… opens the macro: its name, color, icon, Trigger on startup, and its actions. Add action offers the same actions as a slide; the arrows change their order.',
+            'Right-click a macro to add an action, change its color or icon, rename, duplicate, cut, copy, paste or delete it.',
+            'Trigger on startup runs the macro each time AutoSermon opens.',
+            'Collections sort macros, as playlists sort items. Add to puts a macro in another collection too; Move to moves it. The ··· beside the collection makes, renames or deletes one.',
+            'Drag a macro to change its place. Grid and List switch the view, and Tile size sets how big the tiles are.',
+            'A slide can run a macro as it goes live: Add action → Macro (see Slide actions).'
+          ],
+          note: 'A macro that runs another macro runs its actions in place. One that would run itself is skipped.'
         },
         {
           h: 'Removing and restoring',
@@ -193,7 +212,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Animations',
-          p: 'Animations, at the top of the slide, theme, prop and message theme editors, sets how each layer moves on the screens. Choose a layer in its list, then set:',
+          p: 'Animations, at the top of the slide, theme, prop and message theme editors, sets how each layer moves on the screens. The preview at the top of it plays each change as you make it; Play entrance and Play exit play it again there and on the canvas. Choose a layer in its list, then set:',
           list: [
             'Entrance and Exit: the effects played as the slide comes up and as it goes, together, each on its own clock. + Add entrance effect or + Add exit effect adds another, such as a Wipe with a Scale; Remove takes one off. An exit plays its effects backwards.',
             'Each effect: Fade, Rise, Drop, Slide, Wipe, Grow, Zoom, Scale, Pop, Turn, Blur or Flicker, with its Delay (ms), Duration (ms) and Ease: Smooth, Snappy, Gentle, Swift, Bounce, Linear, or Custom for a cubic-bezier curve of your own.',
@@ -482,7 +501,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Audio tab',
-          p: 'The Audio tab is on the right of the Presentation and Bible screens, beside Props, Messages, Stage and Timer. It lists the audio files in the media library, A–Z.',
+          p: 'The Audio tab is the first tab on the right of the Presentation and Bible screens, before Messages, Props, Stage, Timer and Macros. It lists the audio files in the media library, A–Z.',
           list: [
             'The + adds audio files from this computer. Files dragged from your desktop onto the list are added too.',
             'Filter narrows the list by name.',

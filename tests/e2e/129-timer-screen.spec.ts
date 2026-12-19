@@ -58,7 +58,6 @@ test.afterAll(async () => {
 test.afterEach(async () => {
   await invoke(page, 'timer:pause').catch(() => undefined)
   await invoke(page, 'timer:reset').catch(() => undefined)
-  await invoke(page, 'timer:hide', false).catch(() => undefined)
   await invoke(page, 'program:clear').catch(() => undefined)
   // A dialog or menu left open by a failed assertion must not hold the next test.
   await page.keyboard.press('Escape')
@@ -437,7 +436,7 @@ test.describe('the clock and its buttons', () => {
     expect(await storeState(page, 'timerDraft')).toBeNull()
   })
 
-  test('Start runs it and becomes Pause; Reset rewinds; Hide and Show switch the audience display', async () => {
+  test('Start runs it and becomes Pause; Reset rewinds', async () => {
     await page.getByLabel('Hours', { exact: true }).fill('0')
     await page.getByLabel('Minutes', { exact: true }).fill('2')
     await page.getByLabel('Seconds', { exact: true }).fill('0')
@@ -446,7 +445,7 @@ test.describe('the clock and its buttons', () => {
 
     await page.getByRole('button', { name: 'Start', exact: true }).first().click()
     await expect.poll(async () => (await timerState()).running).toBe(true)
-    await expect(page.getByText('Running · visible on display')).toBeVisible()
+    await expect(page.getByText('Running', { exact: true })).toBeVisible()
     await page.waitForTimeout(1500)
     await page.getByRole('button', { name: 'Pause', exact: true }).click()
     await expect.poll(async () => (await timerState()).running).toBe(false)
@@ -458,12 +457,7 @@ test.describe('the clock and its buttons', () => {
     await expect.poll(async () => (await timerState()).remaining).toBe(120)
     expect((await timerState()).running).toBe(false)
 
-    await page.getByRole('button', { name: 'Hide from display' }).click()
-    await expect.poll(async () => (await timerState()).hidden).toBe(true)
-    await expect(page.getByText('Hidden from audience display')).toBeVisible()
-    await page.getByRole('button', { name: 'Show on display' }).click()
-    await expect.poll(async () => (await timerState()).hidden).toBe(false)
-    await expect(page.getByRole('button', { name: 'Hide from display' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /display/i })).toHaveCount(0)
   })
 
   test('the divider between the controls and the clock is dragged and the size is kept', async () => {
@@ -519,7 +513,8 @@ test.describe('the schedule table', () => {
     expect(state.mode).toBe('countto')
     expect(state.running).toBe(true)
     expect(state.duration).toBe(1200)
-    await expect(page.getByText('Running · visible on display')).toBeVisible()
+    // Past the session's end at the hour the spec runs, it is already overrunning.
+    await expect(page.getByText(/^(Running|Overrunning)$/)).toBeVisible()
 
     await row('Start Sermon').focus()
     await page.keyboard.press('Enter')

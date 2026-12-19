@@ -314,6 +314,14 @@ const controls: Controls = {
     program.setStageMessage(text)
   },
 
+  macros: () => ctxOrThrow().services.library?.macros() ?? [],
+
+  triggerMacro: async (id) => {
+    const ctx = ctxOrThrow()
+    if (!ctx.services.library?.getMacro(id)) return null
+    return ctx.invoke('program:triggerMacro', id)
+  },
+
   showProp: async (id) => {
     const ctx = ctxOrThrow()
     const program = ctx.services.program

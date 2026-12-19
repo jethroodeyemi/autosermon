@@ -300,6 +300,10 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+/* Greyed toward white fades more than toward black (see ui.module.css .btn:disabled). */
+:global(:root[data-theme='light']) .round:disabled {
+  opacity: 0.64;
+}
 .roundOn {
   border-color: var(--info);
   color: var(--info);

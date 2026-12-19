@@ -1383,9 +1383,6 @@ export const ServiceScreen: React.FC = () => {
   const goLiveAt = useStableCallback((i: number) => {
     if (item) void goLiveSlide(item.id, i)
   })
-  const editAt = useStableCallback((i: number) => {
-    if (item) openEditor(item.id, i)
-  })
   const slideContext = useStableCallback((i: number, e: React.MouseEvent) => {
     if (!item) return
     const kept = selection.includes(i)
@@ -1434,10 +1431,6 @@ export const ServiceScreen: React.FC = () => {
   const deckGoLive = useStableCallback((entry: number, target: ServiceItem, index: number) => {
     void goLiveSlide(target.id, index, entry)
   })
-  const deckEdit = useStableCallback((entry: number, target: ServiceItem, index: number) => {
-    openWithSlide(entry, target, index)
-    openEditor(target.id, index)
-  })
   const deckSlideContext = useStableCallback((entry: number, target: ServiceItem, index: number, e: React.MouseEvent) => {
     if (openWithSlide(entry, target, index)) {
       openAt(e, slideMenu(target, index, [index]))
@@ -1478,7 +1471,6 @@ export const ServiceScreen: React.FC = () => {
       onScrolledTo: deckScrolledTo,
       onSelect: deckSelect,
       onGoLive: deckGoLive,
-      onEdit: deckEdit,
       onSlideContext: deckSlideContext,
       onSectionContext: deckSectionContext,
       onItemMenu: deckItemMenu,
@@ -1490,7 +1482,6 @@ export const ServiceScreen: React.FC = () => {
     [
       deckAddContent,
       deckDropMedia,
-      deckEdit,
       deckGoLive,
       deckItemMenu,
       deckMove,
@@ -1671,7 +1662,6 @@ export const ServiceScreen: React.FC = () => {
           groupColorOf={groupColorOf}
           onSelect={selectAt}
           onGoLive={goLiveAt}
-          onEdit={editAt}
           onSlideContext={slideContext}
           onBackgroundContext={backgroundContext}
           onNewSlide={newSlideAtEnd}

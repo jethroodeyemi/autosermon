@@ -27,9 +27,9 @@ test.afterAll(async () => {
   await h?.close()
 })
 
-test('the Timer tab sits beside Props, Messages and Stage, and is remembered', async () => {
+test('the Timer tab sits beside the other rail tabs, and is remembered', async () => {
   const tabs = h.page.getByRole('tablist', { name: 'Rail' }).getByRole('tab')
-  await expect(tabs).toHaveText(['Props', 'Messages', 'Stage', 'Timer', 'Audio'])
+  await expect(tabs).toHaveText(['Audio', 'Messages', 'Props', 'Stage', 'Timer', 'Macros'])
   await tabs.filter({ hasText: 'Timer' }).click()
   await expect(card()).toBeVisible()
   expect(await storeState<string>(h.page, 'railTab')).toBe('timer')
@@ -96,13 +96,8 @@ test('countdown to a time, overrun and showing on the screens', async () => {
   await overrun.click()
   await expect.poll(async () => (await timer()).allowOverrun).toBe(before)
 
-  const shown = card().getByLabel('Show on screens')
-  await expect(shown).toBeChecked()
-  await shown.uncheck()
-  await expect.poll(async () => (await timer()).hidden).toBe(true)
-  await expect(card()).toContainText('hidden')
-  await shown.check()
-  await expect.poll(async () => (await timer()).hidden).toBe(false)
+  // Where the timer shows is the theme's to say: the card has no switch of its own for it.
+  await expect(card().getByLabel('Show on screens')).toHaveCount(0)
 
   // Folded, the card keeps its name, readout and buttons.
   await card().getByRole('button', { name: 'Hide the timer’s settings' }).click()

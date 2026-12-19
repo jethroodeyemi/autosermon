@@ -11,9 +11,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Layer, Rect, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { ENTRANCE_MS, ENTRANCE_STAGGER_MS } from '@shared/entrance'
-import { entrancesOf, exitSpan, stepsSpan } from '@shared/motion'
 import { ClockedSlideView } from './clock'
+import { playSpan, transitionClass } from './MotionPreview'
 import { SilentMedia } from '@/components/slide/MediaFrame'
 import { VideoInputs } from '@/components/slide/LiveInput'
 import { useStore } from '@/store'
@@ -594,17 +593,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const [playing, setPlaying] = useState<'in' | 'out' | null>(null)
   useEffect(() => {
     if (!playToken || !slide) return
-    const shown = slide.layers.filter((l) => l.visible !== false)
-    const total =
-      playMode === 'out'
-        ? exitSpan(shown)
-        : shown.reduce((most, l, i) => {
-            const steps = entrancesOf(l)
-            if (steps.length) return Math.max(most, stepsSpan(steps, l))
-            return l.entrance && !l.motion ? Math.max(most, ENTRANCE_MS + i * ENTRANCE_STAGGER_MS) : most
-          }, 0)
     setPlaying(playMode)
-    const id = window.setTimeout(() => setPlaying(null), total + 250)
+    const id = window.setTimeout(() => setPlaying(null), playSpan(slide, playMode) + 250)
     return () => {
       window.clearTimeout(id)
       setPlaying(null)
@@ -620,15 +610,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const selBounds = boundsOf(selected)
   const single = selected.length === 1 ? selected[0] : null
 
-  const transClass = !transitions
-    ? undefined
-    : slide?.transition.kind === 'fade'
-      ? s.transFade
-      : slide?.transition.kind === 'slide'
-        ? s.transSlide
-        : slide?.transition.kind === 'zoom'
-          ? s.transZoom
-          : undefined
+  const transClass = transitions ? transitionClass(slide) : undefined
 
   const tickStep = ((): number => {
     const options = [50, 100, 200, 500, 1000, 2000]

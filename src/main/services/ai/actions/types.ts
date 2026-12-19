@@ -25,6 +25,7 @@ export type Domain =
   | 'stage'
   | 'props'
   | 'messages'
+  | 'macros'
   | 'output'
   | 'timer'
   | 'bible'
@@ -49,6 +50,7 @@ export const DOMAIN_LABELS: Record<Domain, string> = {
   stage: 'Stage layouts, stage message',
   props: 'Props',
   messages: 'Messages and message themes',
+  macros: 'Macros: actions run together at one click, and their collections',
   output: 'What the screens show, and the screens themselves',
   timer: 'Timer, schedules (orders of service), running a service',
   bible: 'Bible translations, scripture search and display',

@@ -883,55 +883,6 @@ test('a verse sent from the Bible screen shows the next verse on the stage scree
   await invoke(h.page, 'program:clear')
 })
 
-test('the Current slide picture hides a countdown the Timer screen hides from the display', async () => {
-  const stage = await awaitWindow(STAGE.id)
-  await invoke(h.page, 'program:stageLayout', STAGE.id, 'stage-pictures')
-  await expect.poll(() => stageLayoutOn(stage), { timeout: 10_000 }).toBe('stage-pictures')
-
-  const base = textSlide(`${P} countdown`, { id: `${P}-cd1`, transition: { kind: 'none', duration: 0 } })
-  const countdown: TimerLayer = {
-    id: `${P}-cd-timer`,
-    kind: 'timer',
-    name: 'Timer',
-    rect: { x: 96, y: 640, w: 1728, h: 300 },
-    rotation: 0,
-    opacity: 1,
-    visible: true,
-    locked: false,
-    format: 'ms',
-    showSessionName: false,
-    hideWhenInactive: false,
-    onEnd: 'zero',
-    onOverrun: 'color',
-    style: (base.layers[0] as TextLayer).style
-  }
-  const item: ServiceItem = {
-    ...song,
-    id: `${P}-countdown`,
-    name: `${P} Countdown`,
-    slides: [{ ...base, layers: [...base.layers, countdown] }]
-  }
-  await invoke(h.page, 'library:saveItem', item)
-  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
-  await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: item.slides[0] })
-
-  // The picture is the audience's: what the display hides is hidden in it too.
-  const picture = (): Promise<string> =>
-    stage.evaluate(
-      () => document.querySelector<HTMLElement>('[data-stage-picture="current"]')?.innerText.replace(/\s+/g, ' ') ?? ''
-    )
-  await expect.poll(picture, { timeout: 10_000 }).toContain('5:00')
-  expect(await picture()).toContain(`${P} countdown`)
-  try {
-    await invoke(h.page, 'timer:hide', true)
-    await expect.poll(picture, { timeout: 10_000 }).not.toContain('5:00')
-    expect(await picture()).toContain(`${P} countdown`)
-  } finally {
-    await invoke(h.page, 'timer:hide', false)
-    await invoke(h.page, 'program:clear')
-  }
-})
-
 test('the Item object follows a rename of the song up, and a song made while the screen faced the audience', async () => {
   const stage = await awaitWindow(STAGE.id)
   const words = defaultStageLayouts().find((l) => l.id === 'stage-words')!

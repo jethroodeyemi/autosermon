@@ -200,7 +200,6 @@ test('B5: the browser follows the mirrored screen’s own blackout and timer swi
   await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
   await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'timer:hide', false)
 
   await display.goto(`http://127.0.0.1:${PORT}/display`)
   const scene = () =>
@@ -291,7 +290,6 @@ test('#41/#42: Show timer and Font size reach the browser display', async () => 
   await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
   await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'timer:hide', false)
 
   await openPage(h, 'display', 'Timer')
   await switchRow(h.page, 'Show timer').click()
@@ -325,7 +323,6 @@ test('with no audience screen to follow, the browser keeps to the program-wide S
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:setStageLive', true)
   await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'timer:hide', false)
   await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
 
   await display.goto(`http://127.0.0.1:${PORT}/display`)

@@ -63,6 +63,15 @@
   overflow: hidden;
   box-shadow: var(--shadow-canvas);
 }
+/*
+ * A theme with no background lets the editor's ground show through, which is
+ * near black in the dark theme and near white in the light one, where white
+ * words vanish. The light theme shows what slides show for no fill: the dark
+ * checkerboard. A background the theme does have is set on the element and wins.
+ */
+:global(:root[data-theme='light']) .stage {
+  background: var(--checker);
+}
 
 .stageLayer {
   position: absolute;
@@ -191,6 +200,10 @@
   letter-spacing: 0.02em;
   white-space: nowrap;
   pointer-events: none;
+}
+/* The light theme's blue is deep enough for white words, and too deep for near-black. */
+:global(:root[data-theme='light']) .regionTag {
+  color: #fff;
 }
 .handle {
   position: absolute;
@@ -542,6 +555,10 @@
   overflow: hidden auto;
   background: var(--sunken);
   border-right: 1px solid var(--border);
+}
+/* The rail's grey stopped under its last entry, a block on the light theme's white. */
+:global(:root[data-theme='light']) .screens {
+  flex: 1;
 }
 .screensHead {
   padding: 0 6px 6px;

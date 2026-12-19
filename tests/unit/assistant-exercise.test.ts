@@ -25,10 +25,13 @@ import type {
   AssistantReply,
   DisplayLayout,
   Folder,
+  Macro,
+  MacroCollection,
   MediaAsset,
   Message,
   MessageTheme,
   Playlist,
+  ProgramState,
   Prop,
   Schedule,
   ServiceItem,
@@ -592,6 +595,75 @@ describe('props', () => {
 
     await exercise('delete_prop', { propId: copy.result.propId })
     expect(await prop(copy.result.propId as string)).toBeUndefined()
+  })
+})
+
+describe('macros', () => {
+  it('create_macro, update_macro, duplicate_macro, place_macro, macro_collection, run_macro, delete_macro', async () => {
+    const prop = await exercise('create_prop', { name: 'Ex macro prop', layers: [{ kind: 'text', text: 'Hi', position: 'top-left', size: 'small' }] })
+    const propId = prop.result.propId as string
+    const macro = async (id: string): Promise<Macro | undefined> => (await parts<Macro>('macros')).find((m) => m.id === id)
+    const holding = async (id: string): Promise<string[]> => (await parts<MacroCollection>('macroCollections')).filter((c) => c.macroIds.includes(id)).map((c) => c.id)
+
+    // A colour by its menu name; the model reads back what each action does, by name.
+    const made = await exercise('create_macro', { name: 'Ex macro', color: 'Red', icon: 'star', actions: [{ kind: 'clear', target: 'all' }, { kind: 'prop', propId, show: true }] })
+    const macroId = made.result.macroId as string
+    expect(made.result.actions).toEqual(['Clear all', 'Show prop “Ex macro prop”'])
+    expect(await macro(macroId)).toMatchObject({ name: 'Ex macro', color: '#b91c1c', icon: 'star', startup: false, actions: [{ kind: 'clear', target: 'all' }, { kind: 'prop', propId, show: true }] })
+    expect(await holding(macroId)).toHaveLength(1)
+
+    await exercise('update_macro', { macroId, name: 'Ex macro 2', startup: true, add: [{ kind: 'stage-message', text: 'Doors open' }], at: 1 })
+    expect(await macro(macroId)).toMatchObject({ name: 'Ex macro 2', startup: true })
+    expect((await macro(macroId))?.actions.map((a) => a.kind)).toEqual(['stage-message', 'clear', 'prop'])
+
+    // Taking an action out asks first, naming it.
+    const cut = await exercise('update_macro', { macroId, remove: [1] })
+    expect(cut.card).toContain('Stage message “Doors open”')
+    expect((await macro(macroId))?.actions.map((a) => a.kind)).toEqual(['clear', 'prop'])
+
+    const made2 = await exercise('macro_collection', { op: 'create', name: 'Ex collection' })
+    const collectionId = made2.result.collectionId as string
+    await exercise('place_macro', { macroId, collectionId })
+    expect(await holding(macroId)).toHaveLength(2)
+
+    // The copy goes just after the original, in each collection it is in.
+    const copy = await exercise('duplicate_macro', { macroId })
+    const copyId = copy.result.macroId as string
+    expect(await macro(copyId)).toMatchObject({ name: 'Ex macro 2 copy', actions: [{ kind: 'clear' }, { kind: 'prop', propId }] })
+    for (const c of await parts<MacroCollection>('macroCollections')) {
+      if (c.macroIds.includes(macroId)) expect(c.macroIds.indexOf(copyId)).toBe(c.macroIds.indexOf(macroId) + 1)
+    }
+
+    await exercise('place_macro', { macroId: copyId, collectionId, mode: 'remove' })
+    expect(await holding(copyId)).not.toContain(collectionId)
+    await exercise('place_macro', { macroId: copyId, collectionId, mode: 'move', at: 1 })
+    expect(await holding(copyId)).toEqual([collectionId])
+    expect((await parts<MacroCollection>('macroCollections')).find((c) => c.id === collectionId)?.macroIds).toEqual([copyId, macroId])
+    await exercise('macro_collection', { op: 'rename', collectionId, name: 'Ex renamed' })
+    expect((await parts<MacroCollection>('macroCollections')).find((c) => c.id === collectionId)?.name).toBe('Ex renamed')
+
+    // Run: what it does happens on the screens.
+    const ran = await exercise('run_macro', { macroId }, { explicit: true })
+    expect(ran.result.actions).toBe(2)
+    expect((await app.call<ProgramState>('program:state')).props.map((p) => p.id)).toContain(propId)
+    await app.call('program:clearProps')
+
+    // Deleted, then undone: back with its actions, in each collection where it was.
+    const before = await parts<MacroCollection>('macroCollections')
+    const gone = await exercise('delete_macro', { macroId })
+    expect(gone.card).toContain('Ex macro 2')
+    expect(await macro(macroId)).toBeUndefined()
+    expect(await holding(macroId)).toEqual([])
+    await exercise('undo_last')
+    expect(await macro(macroId)).toMatchObject({ name: 'Ex macro 2', actions: [{ kind: 'clear' }, { kind: 'prop' }] })
+    expect(await parts<MacroCollection>('macroCollections')).toEqual(before)
+
+    // A collection deleted keeps its macros in the others.
+    await exercise('macro_collection', { op: 'delete', collectionId })
+    expect((await parts<MacroCollection>('macroCollections')).some((c) => c.id === collectionId)).toBe(false)
+    expect((await holding(copyId)).length).toBeGreaterThan(0)
+    await exercise('delete_macro', { macroId: copyId })
+    await exercise('delete_macro', { macroId })
   })
 })
 

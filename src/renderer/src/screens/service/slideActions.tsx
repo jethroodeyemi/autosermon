@@ -1,7 +1,8 @@
 /**
  * Slide actions on the desk: the Add action and Actions entries of a slide's
  * right-click menu, the badges on a slide card, and the names actions are
- * described by everywhere they are listed.
+ * described by everywhere they are listed. A macro's Add action is the same
+ * menu (`useActionChoices`), as ProPresenter's is.
  *
  * The actions themselves live on the slide and run in the main process when
  * the slide goes live (main/services/slide-actions.ts). Adding or removing one
@@ -59,6 +60,14 @@ const unpack = (packed: string): Array<[Id, string]> =>
       })
     : []
 
+/**
+ * The switcher's sources and the ATEM's macros, packed as `useOutputNames`
+ * packs the screens: the stream state is replaced many times a second while
+ * it sends.
+ */
+const useSourceNames = (): string => useStore((s) => (s.stream?.sources ?? []).map((x) => `${x.key}${SEP}${x.name}`).join(ROW))
+const useAtemMacroNames = (): string => useStore((s) => (s.stream?.atem.macros ?? []).map((m) => `${m.index}${SEP}${m.name}`).join(ROW))
+
 /** The names actions are described by, from the library as the store has it. */
 export function useActionNames(): ActionNames {
   const props = useStore((s) => s.props)
@@ -67,24 +76,32 @@ export function useActionNames(): ActionNames {
   const sessions = useStore((s) => s.schedule?.sessions)
   const stageLayouts = useStore((s) => s.stageLayouts)
   const looks = useStore((s) => s.settings?.display.looks)
+  const macros = useStore((s) => s.macros)
+  const videoInputs = useStore((s) => s.settings?.inputs?.video)
   const outputNames = useOutputNames()
-  return useMemo(
-    () => ({
+  const sourceNames = useSourceNames()
+  const atemMacroNames = useAtemMacroNames()
+  return useMemo(() => {
+    const atem = lookup(unpack(atemMacroNames))
+    return {
       asset: lookup(media.map((a) => [a.id, a.name])),
       prop: lookup(props.map((p) => [p.id, p.name])),
       message: lookup(messages.map((m) => [m.id, m.name])),
       session: lookup((sessions ?? []).map((x) => [x.id, x.name])),
       stageLayout: lookup((stageLayouts ?? []).map((l) => [l.id, l.name])),
       output: lookup(unpack(outputNames)),
-      look: lookup((looks ?? []).map((l) => [l.id, l.name]))
-    }),
-    [looks, media, messages, outputNames, props, sessions, stageLayouts]
-  )
+      look: lookup((looks ?? []).map((l) => [l.id, l.name])),
+      macro: lookup(macros.map((m) => [m.id, m.name])),
+      videoInput: lookup((videoInputs ?? []).map((v) => [v.id, v.name])),
+      source: lookup(unpack(sourceNames)),
+      atemMacro: (index: number) => atem(String(index))
+    }
+  }, [atemMacroNames, looks, macros, media, messages, outputNames, props, sessions, sourceNames, stageLayouts, videoInputs])
 }
 
 /* ------------------------------------------------------------ badges */
 
-type BadgeKind = 'clear' | 'media' | 'prop' | 'message' | 'timer' | 'stage' | 'look'
+type BadgeKind = Exclude<SlideAction['kind'], 'stage-layout' | 'stage-message'> | 'stage'
 
 const badgeOf = (a: SlideAction): BadgeKind =>
   a.kind === 'stage-layout' || a.kind === 'stage-message' ? 'stage' : a.kind
@@ -144,6 +161,34 @@ const ICONS: Record<BadgeKind, React.JSX.Element> = {
       <rect x="7" y="3" width="14" height="10" rx="2" />
       <rect x="3" y="9" width="14" height="10" rx="2" />
     </>
+  ),
+  macro: glyph(<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />),
+  'video-input': glyph(
+    <>
+      <rect x="2" y="6" width="14" height="12" rx="2" />
+      <path d="M16 10l6-3v10l-6-3z" />
+    </>
+  ),
+  audio: glyph(
+    <>
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </>
+  ),
+  capture: glyph(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="3.5" fill="currentColor" />
+    </>
+  ),
+  // A cut from one source to the next.
+  switcher: glyph(
+    <>
+      <rect x="2" y="5" width="8" height="14" rx="1.5" />
+      <rect x="14" y="5" width="8" height="14" rx="1.5" />
+      <path d="M10 12h4" />
+    </>
   )
 }
 
@@ -182,6 +227,178 @@ export const SlideActionBadges: React.FC<{ actions: SlideAction[]; inline?: bool
 const idsOf = (item: ServiceItem, targets: number[]): Id[] =>
   targets.flatMap((i) => (item.slides[i] ? [item.slides[i].id] : []))
 
+/** What a menu that adds actions needs beyond the actions themselves. */
+export interface ActionChoiceHooks {
+  /** Adds the drafted action. */
+  to: (draft: ActionDraft) => () => void
+  /** Media…: the media window, to pick what is put up. */
+  pickMedia: () => void
+  /** Stage message…: asks for the words. */
+  askStageMessage: () => void
+  /** The macro being added to: left out of Macro, so it cannot run itself, and Clear offers Slide. */
+  macroId?: Id
+}
+
+/**
+ * The Add action menu, as ProPresenter orders it: Clear, Look, Stage, Timer,
+ * Props, Message, Media, Audio, Switcher, Video input, Macro and Capture. The
+ * slide menu and a macro's menu both build theirs with it.
+ */
+export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[] {
+  const props = useStore((s) => s.props)
+  const messages = useStore((s) => s.messages)
+  const media = useStore((s) => s.media)
+  const sessions = useStore((s) => s.schedule?.sessions)
+  const stageLayouts = useStore((s) => s.stageLayouts)
+  const looks = useStore((s) => s.settings?.display.looks)
+  const macros = useStore((s) => s.macros)
+  const videoInputs = useStore((s) => s.settings?.inputs?.video)
+  const stageNames = useOutputNames(true)
+  const sourceNames = useSourceNames()
+  const atemMacroNames = useAtemMacroNames()
+  return useCallback(
+    ({ to, pickMedia, askStageMessage, macroId }: ActionChoiceHooks): MenuItemSpec[] => {
+      const none = (label: string): MenuItemSpec[] => [{ label, disabled: true }]
+      const showHide = (show: ActionDraft, hide: ActionDraft): MenuItemSpec[] => [
+        { label: 'Show', onSelect: to(show) },
+        { label: 'Hide', onSelect: to(hide) }
+      ]
+
+      const stageScreens = unpack(stageNames).map(([id, name]) => ({ id, name }))
+      const stage: MenuItemSpec[] =
+        (stageLayouts ?? []).length === 0
+          ? none('No stage layouts')
+          : stageLayouts.map((layout) =>
+              stageScreens.length > 1
+                ? {
+                    label: layout.name,
+                    items: [
+                      {
+                        label: 'All stage screens',
+                        onSelect: to({ kind: 'stage-layout', outputId: null, layoutId: layout.id })
+                      },
+                      { sep: true },
+                      ...stageScreens.map((o) => ({
+                        label: o.name,
+                        onSelect: to({ kind: 'stage-layout', outputId: o.id, layoutId: layout.id })
+                      }))
+                    ]
+                  }
+                : { label: layout.name, onSelect: to({ kind: 'stage-layout', outputId: null, layoutId: layout.id }) }
+            )
+
+      const audio = media.filter((a) => a.kind === 'audio')
+      const sources = unpack(sourceNames)
+      const atemMacros = unpack(atemMacroNames)
+      const others = macros.filter((m) => m.id !== macroId)
+
+      return [
+        {
+          label: 'Clear',
+          items: [
+            { label: 'All', onSelect: to({ kind: 'clear', target: 'all' }) },
+            ...(macroId !== undefined ? [{ label: 'Slide', onSelect: to({ kind: 'clear', target: 'slide' }) }] : []),
+            { label: 'Media', onSelect: to({ kind: 'clear', target: 'media' }) },
+            { label: 'Props', onSelect: to({ kind: 'clear', target: 'props' }) },
+            { label: 'Messages', onSelect: to({ kind: 'clear', target: 'messages' }) },
+            { label: 'Video input', onSelect: to({ kind: 'clear', target: 'videoInput' }) },
+            { label: 'Audio', onSelect: to({ kind: 'clear', target: 'audio' }) }
+          ]
+        },
+        {
+          label: 'Look',
+          items:
+            (looks ?? []).length === 0
+              ? none('No looks')
+              : (looks ?? []).map((l) => ({ label: l.name, onSelect: to({ kind: 'look', lookId: l.id }) }))
+        },
+        { label: 'Stage', items: stage },
+        { label: 'Stage message…', onSelect: askStageMessage },
+        { label: 'Hide stage message', onSelect: to({ kind: 'stage-message', text: null }) },
+        {
+          label: 'Timer',
+          items: [
+            { label: 'Start', onSelect: to({ kind: 'timer', op: 'start' }) },
+            { label: 'Pause', onSelect: to({ kind: 'timer', op: 'pause' }) },
+            { label: 'Reset', onSelect: to({ kind: 'timer', op: 'reset' }) },
+            { label: 'Next session', onSelect: to({ kind: 'timer', op: 'next' }) },
+            ...((sessions ?? []).length > 0 ? [{ sep: true } as MenuItemSpec] : []),
+            ...(sessions ?? []).map((s) => ({
+              label: `Start “${s.name}”`,
+              onSelect: to({ kind: 'timer', op: 'start', sessionId: s.id })
+            }))
+          ]
+        },
+        {
+          label: 'Props',
+          items:
+            props.length === 0
+              ? none('No props')
+              : props.map((p) => ({
+                  label: p.name,
+                  items: showHide({ kind: 'prop', propId: p.id, show: true }, { kind: 'prop', propId: p.id, show: false })
+                }))
+        },
+        {
+          label: 'Message',
+          items:
+            messages.length === 0
+              ? none('No messages')
+              : messages.map((m) => ({
+                  label: m.name,
+                  items: showHide({ kind: 'message', messageId: m.id, show: true }, { kind: 'message', messageId: m.id, show: false })
+                }))
+        },
+        { label: 'Media…', onSelect: pickMedia },
+        {
+          label: 'Audio',
+          items: audio.length === 0 ? none('No audio') : audio.map((a) => ({ label: a.name, onSelect: to({ kind: 'audio', assetId: a.id }) }))
+        },
+        {
+          label: 'Switcher',
+          items: [
+            {
+              label: 'Cut to',
+              items: sources.length === 0 ? none('No sources') : sources.map(([key, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'cut', source: key }) }))
+            },
+            {
+              label: 'ATEM macro',
+              items:
+                atemMacros.length === 0
+                  ? none('No ATEM macros')
+                  : atemMacros.map(([index, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'macro', index: Number(index) }) }))
+            },
+            { label: 'Fade to black', onSelect: to({ kind: 'switcher', op: 'black', on: true }) },
+            { label: 'Up from black', onSelect: to({ kind: 'switcher', op: 'black', on: false }) }
+          ]
+        },
+        {
+          label: 'Video input',
+          items:
+            (videoInputs ?? []).length === 0
+              ? none('No video inputs')
+              : (videoInputs ?? []).map((v) => ({ label: v.name, onSelect: to({ kind: 'video-input', inputId: v.id }) }))
+        },
+        {
+          label: 'Macro',
+          items: others.length === 0 ? none('No macros') : others.map((m) => ({ label: m.name, dot: m.color, onSelect: to({ kind: 'macro', macroId: m.id }) }))
+        },
+        {
+          label: 'Capture',
+          items: [
+            { label: 'Start stream', onSelect: to({ kind: 'capture', target: 'stream', op: 'start' }) },
+            { label: 'End stream', onSelect: to({ kind: 'capture', target: 'stream', op: 'stop' }) },
+            { sep: true },
+            { label: 'Start recording', onSelect: to({ kind: 'capture', target: 'recording', op: 'start' }) },
+            { label: 'Stop recording', onSelect: to({ kind: 'capture', target: 'recording', op: 'stop' }) }
+          ]
+        }
+      ]
+    },
+    [atemMacroNames, looks, macros, media, messages, props, sessions, sourceNames, stageLayouts, stageNames, videoInputs]
+  )
+}
+
 /**
  * The slide menu's action entries, and the prompt one of them opens.
  *
@@ -198,13 +415,8 @@ export function useSlideActionMenu(): {
 } {
   const updateSlides = useStore((s) => s.updateSlides)
   const setOverlay = useStore((s) => s.setOverlay)
-  const props = useStore((s) => s.props)
-  const messages = useStore((s) => s.messages)
-  const sessions = useStore((s) => s.schedule?.sessions)
-  const stageLayouts = useStore((s) => s.stageLayouts)
-  const looks = useStore((s) => s.settings?.display.looks)
-  const stageNames = useOutputNames(true)
   const names = useActionNames()
+  const choices = useActionChoices()
   const [stagePrompt, setStagePrompt] = useState<{ itemId: Id; slideIds: Id[] } | null>(null)
 
   /**
@@ -248,98 +460,13 @@ export function useSlideActionMenu(): {
   const entries = useCallback(
     (item: ServiceItem, targets: number[]): MenuItemSpec[] => {
       const slideIds = idsOf(item, targets)
-      const to = (draft: ActionDraft) => (): void => add(item.id, slideIds, draft)
-      const showHide = (show: ActionDraft, hide: ActionDraft): MenuItemSpec[] => [
-        { label: 'Show', onSelect: to(show) },
-        { label: 'Hide', onSelect: to(hide) }
-      ]
-
-      const stageScreens = unpack(stageNames).map(([id, name]) => ({ id, name }))
-      const stage: MenuItemSpec[] =
-        (stageLayouts ?? []).length === 0
-          ? [{ label: 'No stage layouts', disabled: true }]
-          : stageLayouts.map((layout) =>
-              stageScreens.length > 1
-                ? {
-                    label: layout.name,
-                    items: [
-                      {
-                        label: 'All stage screens',
-                        onSelect: to({ kind: 'stage-layout', outputId: null, layoutId: layout.id })
-                      },
-                      { sep: true },
-                      ...stageScreens.map((o) => ({
-                        label: o.name,
-                        onSelect: to({ kind: 'stage-layout', outputId: o.id, layoutId: layout.id })
-                      }))
-                    ]
-                  }
-                : { label: layout.name, onSelect: to({ kind: 'stage-layout', outputId: null, layoutId: layout.id }) }
-            )
-
       const addAction: MenuItemSpec = {
         label: 'Add action',
-        items: [
-          {
-            label: 'Clear',
-            items: [
-              { label: 'All', onSelect: to({ kind: 'clear', target: 'all' }) },
-              { label: 'Media', onSelect: to({ kind: 'clear', target: 'media' }) },
-              { label: 'Props', onSelect: to({ kind: 'clear', target: 'props' }) },
-              { label: 'Messages', onSelect: to({ kind: 'clear', target: 'messages' }) },
-              { label: 'Video input', onSelect: to({ kind: 'clear', target: 'videoInput' }) },
-              { label: 'Audio', onSelect: to({ kind: 'clear', target: 'audio' }) }
-            ]
-          },
-          { label: 'Media…', onSelect: () => pickMedia(item, targets) },
-          {
-            label: 'Props',
-            items:
-              props.length === 0
-                ? [{ label: 'No props', disabled: true }]
-                : props.map((p) => ({
-                    label: p.name,
-                    items: showHide({ kind: 'prop', propId: p.id, show: true }, { kind: 'prop', propId: p.id, show: false })
-                  }))
-          },
-          {
-            label: 'Message',
-            items:
-              messages.length === 0
-                ? [{ label: 'No messages', disabled: true }]
-                : messages.map((m) => ({
-                    label: m.name,
-                    items: showHide(
-                      { kind: 'message', messageId: m.id, show: true },
-                      { kind: 'message', messageId: m.id, show: false }
-                    )
-                  }))
-          },
-          {
-            label: 'Timer',
-            items: [
-              { label: 'Start', onSelect: to({ kind: 'timer', op: 'start' }) },
-              { label: 'Pause', onSelect: to({ kind: 'timer', op: 'pause' }) },
-              { label: 'Reset', onSelect: to({ kind: 'timer', op: 'reset' }) },
-              { label: 'Next session', onSelect: to({ kind: 'timer', op: 'next' }) },
-              ...((sessions ?? []).length > 0 ? [{ sep: true } as MenuItemSpec] : []),
-              ...(sessions ?? []).map((s) => ({
-                label: `Start “${s.name}”`,
-                onSelect: to({ kind: 'timer', op: 'start', sessionId: s.id })
-              }))
-            ]
-          },
-          {
-            label: 'Look',
-            items:
-              (looks ?? []).length === 0
-                ? [{ label: 'No looks', disabled: true }]
-                : (looks ?? []).map((l) => ({ label: l.name, onSelect: to({ kind: 'look', lookId: l.id }) }))
-          },
-          { label: 'Stage', items: stage },
-          { label: 'Stage message…', onSelect: () => setStagePrompt({ itemId: item.id, slideIds }) },
-          { label: 'Hide stage message', onSelect: to({ kind: 'stage-message', text: null }) }
-        ]
+        items: choices({
+          to: (draft) => (): void => add(item.id, slideIds, draft),
+          pickMedia: () => pickMedia(item, targets),
+          askStageMessage: () => setStagePrompt({ itemId: item.id, slideIds })
+        })
       }
 
       /*
@@ -378,7 +505,7 @@ export function useSlideActionMenu(): {
 
       return [addAction, { label: 'Media action…', onSelect: () => pickMedia(item, targets) }, ...listed]
     },
-    [add, change, looks, messages, names, pickMedia, props, sessions, stageLayouts, stageNames]
+    [add, change, choices, names, pickMedia]
   )
 
   const dialogs = (

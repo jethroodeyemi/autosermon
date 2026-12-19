@@ -15,6 +15,10 @@
   background: rgba(0, 0, 0, 0.66);
   animation: tourFade 0.18s ease;
 }
+/* A white window needs less black to step back behind the spotlight. */
+:global(:root[data-theme='light']) .shade {
+  background: rgba(0, 0, 0, 0.5);
+}
 
 @keyframes tourFade {
   from {
@@ -51,6 +55,9 @@
   background: var(--surface);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
   animation: tourCard 0.18s ease;
+}
+:global(:root[data-theme='light']) .card {
+  box-shadow: var(--shadow-modal);
 }
 
 @keyframes tourCard {

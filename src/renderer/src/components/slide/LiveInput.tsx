@@ -143,7 +143,8 @@ export const LiveInput: React.FC<{
   if (!input || !live) {
     // A thumbnail, or a layer with no input picked: where it goes, and which.
     return (
-      <div style={{ ...box, display: 'grid', placeItems: 'center', background: '#111' }} data-video-input-placeholder="">
+      // Its own size container, so the name is sized by the box it is in, not by the window: a thumbnail's was as large as the canvas's.
+      <div style={{ ...box, display: 'grid', placeItems: 'center', background: '#111', containerType: 'size' }} data-video-input-placeholder="">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5em', color: '#a1a1aa', fontSize: 'max(10px, 4cqmin)', textAlign: 'center', padding: 4 }}>
           <CameraIcon size={14} />
           {input?.name ?? 'Video input'}

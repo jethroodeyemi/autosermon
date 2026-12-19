@@ -713,10 +713,39 @@ export const Popover: React.FC<
   // Escape closes it and nothing under it: a dialog it sits in heard the key first and closed instead.
   useEscapeLayer(open, onClose)
 
+  /*
+   * Never past the window's bottom edge: a popover taller than the room under
+   * it (the editor's Animations with a layer's every step open) scrolls inside
+   * instead of running off the window with its last controls out of reach.
+   * Only then: one that fits keeps overflow visible, so a picker that opens
+   * from inside it is not clipped. scrollHeight is the content's whole height
+   * whether it is clipped or not, so setting the limit never feeds back.
+   */
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!open || !el) return
+    const fit = (): void => {
+      const room = Math.max(160, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 8))
+      const tall = el.scrollHeight + 2 > room
+      el.style.maxHeight = tall ? `${room}px` : ''
+      el.style.overflowY = tall ? 'auto' : ''
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    watch.observe(el)
+    for (const child of el.children) watch.observe(child)
+    window.addEventListener('resize', fit)
+    return () => {
+      watch.disconnect()
+      window.removeEventListener('resize', fit)
+    }
+  }, [open])
+
   if (!open) return null
   return (
     <div
       ref={ref}
+      data-popover=""
       className={cx('fade-in', className)}
       style={{
         position: 'absolute',

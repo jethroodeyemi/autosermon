@@ -357,7 +357,6 @@ test('the timer bar follows the clock, the font size and the Show timer setting'
   await invoke(h.page, 'settings:patch', { display: { timer: { show: true, fontSize: 200 } } })
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
   await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'timer:hide', false)
   await expect.poll(tbar, { timeout: 10_000 }).toEqual({ shown: true, text: '1:30', over: false, size: '200px' })
 
   await invoke(h.page, 'timer:start')
@@ -366,11 +365,6 @@ test('the timer bar follows the clock, the font size and the Show timer setting'
   const stopped = (await tbar()).text
   await display.waitForTimeout(1500)
   expect((await tbar()).text, 'the bar kept counting after Pause').toBe(stopped)
-
-  await invoke(h.page, 'timer:hide', true)
-  await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(false)
-  await invoke(h.page, 'timer:hide', false)
-  await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(true)
 
   await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
   await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(false)

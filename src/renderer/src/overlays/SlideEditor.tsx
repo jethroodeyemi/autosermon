@@ -65,6 +65,7 @@ import {
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import { boundsOf as canvasBoundsOf, EditorCanvas, KEEP_ON_PAGE, PAGE, SURFACE, type ZoomMode } from './editor/EditorCanvas'
 import { MotionPanel } from './editor/MotionPanel'
+import { MotionPreview, type MotionPlay, type PlayMode } from './editor/MotionPreview'
 import { withPatch } from './editor/InspectorLayer'
 import { keepOnPage } from '@shared/snap'
 import { SlideList } from './editor/SlideList'
@@ -787,6 +788,18 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const [playToken, setPlayToken] = useState(0)
   // What the last Play played: the layers' entrances, or their exits.
   const [playMode, setPlayMode] = useState<'in' | 'out'>('in')
+  // The Animations menu's own preview: played by its Play buttons, and again shortly after each change made in the menu.
+  const [preview, setPreview] = useState<MotionPlay>({ mode: 'in', token: 0 })
+  const replayTimer = useRef<number | undefined>(undefined)
+  const playPreview = useCallback((mode: PlayMode): void => {
+    window.clearTimeout(replayTimer.current)
+    setPreview((p) => ({ mode, token: p.token + 1 }))
+  }, [])
+  const replaySoon = useCallback((mode: PlayMode): void => {
+    window.clearTimeout(replayTimer.current)
+    replayTimer.current = window.setTimeout(() => setPreview((p) => ({ mode, token: p.token + 1 })), 350)
+  }, [])
+  useEffect(() => () => window.clearTimeout(replayTimer.current), [])
   const [exporting, setExporting] = useState(false)
   const [saving, setSaving] = useState(false)
   /** A new prop or theme is being made from the rail. */
@@ -2692,6 +2705,27 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             className={s.pop}
             style={{ top: 36, right: 0, width: 360, zIndex: 80 }}
           >
+            <div className={s.motionHead}>
+              <MotionPreview slide={slide} play={preview} transitions={!single} resolveAsset={resolveAsset} />
+              <div className={s.two}>
+                {(['in', 'out'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={s.groupBtn}
+                    style={{ border: '1px solid var(--border-strong)', borderRadius: 'var(--r)' }}
+                    disabled={!slide}
+                    onClick={() => {
+                      playPreview(mode)
+                      setPlayMode(mode)
+                      setPlayToken((t) => t + 1)
+                    }}
+                  >
+                    ▶ {mode === 'in' ? 'Play entrance' : 'Play exit'}
+                  </button>
+                ))}
+              </div>
+            </div>
             {/* A theme has no transition to keep, and a prop or a message comes up at the screens' prop fade, so their editors offer none. */}
             {!single && (<>
             <div className={s.popTitle}>Slide transition</div>
@@ -2702,9 +2736,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                   type="button"
                   className={cx(s.groupBtn, slide?.transition.kind === t.value && s.groupBtnOn)}
                   disabled={!slide}
-                  onClick={() =>
+                  onClick={() => {
                     updateSlideAt(slideIndex, (sl) => ({ ...sl, transition: { ...sl.transition, kind: t.value } }))
-                  }
+                    replaySoon('in')
+                  }}
                 >
                   {t.label}
                 </button>
@@ -2723,13 +2758,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 value={slide?.transition.duration ?? 220}
                 aria-label="Transition duration"
                 disabled={!slide}
-                onChange={(e) =>
+                onChange={(e) => {
                   updateSlideAt(
                     slideIndex,
                     (sl) => ({ ...sl, transition: { ...sl.transition, duration: Number(e.target.value) } }),
                     'trans'
                   )
-                }
+                  replaySoon('in')
+                }}
                 style={{ width: '100%' }}
               />
             </div>
@@ -2743,10 +2779,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               selectedId={selection[0] ?? null}
               onSelect={(id) => setSelection([id])}
               onChange={(id, next) => updateLayer(id, () => next)}
-              onPlay={(mode) => {
-                setPlayMode(mode)
-                setPlayToken((t) => t + 1)
-              }}
+              onReplay={replaySoon}
               glyph={(l) => LAYER_GLYPH[l.kind]}
               look={theme ? { move: allThemes.find((t) => t.id === theme.id)?.move ?? null, onChange: (move) => void saveMove(move) } : undefined}
             />

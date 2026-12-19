@@ -1140,11 +1140,11 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'show_rail_tab',
     domain: 'ui',
-    summary: 'Show Props, Messages, Stage, Timer or Audio in the right column of the Presentation and Bible screens.',
+    summary: 'Show Audio, Messages, Props, Stage, Timer or Macros in the right column of the Presentation and Bible screens.',
     risk: 'read',
     runs: 'renderer',
     store: ['setRailTab', 'setScreen'],
-    args: object({ tab: oneOf(['props', 'messages', 'stage', 'timer', 'audio'], 'Which tab.') })
+    args: object({ tab: oneOf(['audio', 'messages', 'props', 'stage', 'timer', 'macros'], 'Which tab.') })
   },
   {
     name: 'set_bible_tab',

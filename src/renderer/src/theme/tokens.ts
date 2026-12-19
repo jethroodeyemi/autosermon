@@ -17,6 +17,8 @@ export const color = {
   hover: '#1a1a1a',
   /** Selected row fill in nav lists. */
   selected: '#111111',
+  /** The faintest hover, for rows in long lists (toggle rows, detected verses). */
+  hoverSubtle: '#0f0f0f',
 
   /** Panel and section borders. */
   border: '#1f1f1f',
@@ -28,6 +30,8 @@ export const color = {
   borderHover: '#3a3a3a',
   /** Focused input border. */
   borderFocus: '#555555',
+  /** An outline that has to show on its own: a radio, a screen's icon, a row under the pointer. */
+  borderMid: '#333333',
 
   /** Primary text. */
   fg: '#ededed',
@@ -39,6 +43,10 @@ export const color = {
   fgFaint: '#555555',
   /** Lowest — inactive icons. */
   fgGhost: '#444444',
+  /** A step past fg: a link under the pointer. */
+  fgStrong: '#ffffff',
+  /** The header's screens that are not open. */
+  navFg: '#888888',
 
   /** Inverted surface for primary buttons. */
   inverted: '#ededed',
@@ -52,10 +60,56 @@ export const color = {
   info: '#8b9cf5',
   accent: '#7c3aed',
 
+  /** The account button's disc. */
+  avatar: 'linear-gradient(135deg, #333, #111)',
+  /** Behind a dialog: the window dimmed. */
+  scrim: 'rgba(0,0,0,.6)',
+
   /** Direct scripture reference. */
   scriptureDirect: '#22c55e',
   /** Paraphrase reference. */
   scriptureParaphrase: '#f97316'
+} as const
+
+/**
+ * The light theme's values, where they differ from `color` and `shadow`
+ * (global.css, :root[data-theme='light']).
+ *
+ * Pulled darker than a mirror of the dark ramp: grey on white reads fainter
+ * than the same step on black. fgSubtle and up are at least 4.5:1 on every
+ * ground (hover and selected included), fgFaint at least 3:1, fgGhost 3:1 on
+ * bg and surface. The status colours are the deeper shades of the same hues,
+ * readable as text on white and under white text as fills.
+ */
+export const lightColor = {
+  bg: '#ffffff',
+  surface: '#fafafa',
+  sunken: '#f5f5f5',
+  hover: '#e8e8e8',
+  selected: '#ededed',
+  hoverSubtle: '#f2f2f2',
+  border: '#e0e0e0',
+  borderStrong: '#cccccc',
+  borderSubtle: '#ebebeb',
+  borderHover: '#a3a3a3',
+  borderFocus: '#737373',
+  borderMid: '#a3a3a3',
+  fg: '#171717',
+  fgMuted: '#525252',
+  fgSubtle: '#666666',
+  fgFaint: '#7a7a7a',
+  fgGhost: '#8f8f8f',
+  fgStrong: '#000000',
+  navFg: '#5c5c5c',
+  inverted: '#171717',
+  invertedHover: '#404040',
+  invertedFg: '#ffffff',
+  danger: '#ce2c31',
+  success: '#2a7e3b',
+  warning: '#ad5700',
+  info: '#4c5fd5',
+  avatar: 'linear-gradient(135deg, #f2f2f2, #dcdcdc)',
+  scrim: 'rgba(0,0,0,.4)'
 } as const
 
 /** Song section colours, from the design's GROUPS table. */
@@ -139,6 +193,14 @@ export const shadow = {
   modal: '0 24px 80px rgba(0,0,0,.7)',
   drawer: '-20px 0 60px rgba(0,0,0,.5)',
   canvas: '0 30px 80px rgba(0,0,0,.6)'
+} as const
+
+/** The light theme's: black at the dark theme's strength muddies a white window. */
+export const lightShadow = {
+  menu: '0 8px 28px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.06)',
+  modal: '0 24px 64px rgba(0,0,0,.18), 0 2px 8px rgba(0,0,0,.06)',
+  drawer: '-16px 0 48px rgba(0,0,0,.12)',
+  canvas: '0 18px 50px rgba(0,0,0,.16)'
 } as const
 
 export const z = {

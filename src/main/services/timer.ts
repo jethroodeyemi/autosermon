@@ -83,7 +83,6 @@ const config = {
    * typed on the Timer is. Null when the clock counts to a time typed by hand.
    */
   targetAt: null as number | null,
-  hidden: false,
   currentSessionId: null as Id | null,
   autoPlay: false,
   allowOverrun: true,
@@ -175,7 +174,6 @@ const snapshotState = (): TimerState => ({
   duration: config.duration,
   targetTime: config.targetTime,
   targetAt: config.mode === 'countto' ? targetAt : null,
-  hidden: config.hidden,
   currentSessionId: config.currentSessionId,
   currentSessionName: schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null,
   autoPlay: config.autoPlay,
@@ -245,8 +243,7 @@ const load = async (): Promise<void> => {
     if (typeof p.allowOverrun === 'boolean') config.allowOverrun = p.allowOverrun
     if (typeof p.useDurations === 'boolean') config.useDurations = p.useDurations
     if (typeof p.triggerOnce === 'boolean') config.triggerOnce = p.triggerOnce
-    // Saved with the rest and never read back: a stage timer hidden on Sunday was showing again on Monday.
-    if (typeof p.hidden === 'boolean') config.hidden = p.hidden
+    // A `hidden` saved by an older version is not read: whether a screen shows the timer is its theme's to say.
     if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
       config.overrunPolicy = p.overrunPolicy
     }
@@ -282,7 +279,6 @@ const applyBehaviourPatch = (patch: unknown): void => {
   if (typeof p.allowOverrun === 'boolean') config.allowOverrun = p.allowOverrun
   if (typeof p.useDurations === 'boolean') config.useDurations = p.useDurations
   if (typeof p.triggerOnce === 'boolean') config.triggerOnce = p.triggerOnce
-  if (typeof p.hidden === 'boolean') config.hidden = p.hidden
   if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
     config.overrunPolicy = p.overrunPolicy
   }
@@ -1049,12 +1045,6 @@ const mod: ServiceModule = {
 
     context.handle('timer:reset', async () => {
       resetClock()
-    })
-
-    context.handle('timer:hide', async (hidden) => {
-      config.hidden = hidden
-      publish()
-      persist()
     })
 
     context.handle('timer:startSession', async (sessionId) => {

@@ -636,7 +636,7 @@ test.describe('the stage, props and messages on the screens', () => {
 test.describe('the Timer and running a service', () => {
   let schedule: Schedule
 
-  test('set_timer, pause_timer, start_timer, reset_timer, hide_timer', async () => {
+  test('set_timer, pause_timer, start_timer, reset_timer', async () => {
     await d.exercise('set_timer', { minutes: 2 }, { explicit: true })
     expect(await timer()).toMatchObject({ mode: 'countdown', duration: 120, running: true })
 
@@ -650,10 +650,6 @@ test.describe('the Timer and running a service', () => {
     await d.exercise('reset_timer', {}, { explicit: true })
     expect((await timer()).remaining).toBe(120)
 
-    await d.exercise('hide_timer', { hidden: true }, { explicit: true })
-    expect((await timer()).hidden).toBe(true)
-    await d.exercise('hide_timer', { hidden: false }, { explicit: true })
-    expect((await timer()).hidden).toBe(false)
     await invoke(h.page, 'timer:pause')
   })
 

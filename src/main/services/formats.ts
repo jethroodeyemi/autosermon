@@ -21,6 +21,7 @@ import { coerceScroll } from '@shared/props'
 import { coerceDismiss } from '@shared/messages'
 import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
 import { coerceSlideActions } from '@shared/slide-actions'
+import { coerceMacro, coerceMacroCollection } from '@shared/macros'
 import { isLayerEntrance } from '@shared/entrance'
 import { coerceLookMove, coerceMotion } from '@shared/motion'
 import { QR_TEXT_MAX } from '@shared/qr'
@@ -964,6 +965,9 @@ export interface BackupPayload {
   messageThemes?: MessageTheme[]
   /** Stage layouts; absent in older backups, read the same way as props. */
   stageLayouts?: StageLayout[]
+  /** Macros and their collections; absent in older backups, read the same way as props. */
+  macros?: import('../../shared/types').Macro[]
+  macroCollections?: import('../../shared/types').MacroCollection[]
   /** Playlist folders; absent in older backups, read the same way as props. */
   playlistFolders?: PlaylistFolder[]
 }
@@ -1098,6 +1102,10 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
           : {}),
         ...(Array.isArray(raw.stageLayouts)
           ? { stageLayouts: raw.stageLayouts.map(coerceStageLayout).filter(notNull) }
+          : {}),
+        ...(Array.isArray(raw.macros) ? { macros: raw.macros.map(coerceMacro).filter(notNull) } : {}),
+        ...(Array.isArray(raw.macroCollections)
+          ? { macroCollections: raw.macroCollections.map(coerceMacroCollection).filter(notNull) }
           : {}),
         ...(Array.isArray(raw.playlistFolders)
           ? { playlistFolders: raw.playlistFolders.map(coercePlaylistFolder).filter(notNull) }

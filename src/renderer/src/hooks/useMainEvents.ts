@@ -6,6 +6,7 @@ import type { EditCommand } from '@shared/chrome'
 import { runEdit } from '@/lib/edit'
 import { dialogOpen, isTypingTarget } from '@/lib/typing'
 import { useToast } from '@/components/ui'
+import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /** Bridges main-process pushes into the store, and toasts into the UI. */
 export function useMainEvents(): void {
@@ -17,6 +18,19 @@ export function useMainEvents(): void {
     return window.autosermon.on((event) => {
       if (event.type === 'toast') {
         push(event.level, event.message)
+        return
+      }
+      // A macro's or a slide's Capture action: the recorder's encoder is this window's, as the Record key's is.
+      if (event.type === 'recorder:command') {
+        const rec = useStore.getState().recorder
+        const busy = (['video', 'audio'] as const).filter((k) => rec[k].state !== 'idle')
+        if (event.op === 'stop') {
+          if (busy.length) void stopTakes([...busy])
+        } else if (!busy.length) {
+          void window.autosermon['recorder:start']('both', { video: pickMimeType('video'), audio: pickMimeType('audio') }).catch((err: unknown) =>
+            push('warn', `Could not start recording. ${err instanceof Error ? err.message : String(err)}`)
+          )
+        }
         return
       }
       if (event.type === 'menu:action') {

@@ -12,9 +12,10 @@
  */
 import { formatPlanPrice, monthlyFigure, sellablePlans, type Plan } from '@shared/entitlements'
 import { messageFields } from '@shared/messages'
+import { describeSlideAction } from '@shared/slide-actions'
 import type { Layer, ProgramContent, Slide } from '@shared/types'
 import { formatRef } from '../../bible/parser'
-import { layerSummary, slideWords } from './build'
+import { actionNamesFor, layerSummary, slideWords } from './build'
 import * as R from './resolve'
 import { SETTINGS_BY_ACTION, SETTINGS_GUIDE, redactSettings } from './settings-guide'
 import { ActionError, type ActionEnv } from './types'
@@ -62,6 +63,7 @@ export const MAIN_SCOPES: Record<string, string> = {
   messages: 'Messages, their words, fill-ins and themes.',
   message_themes: 'Message themes with their layers.',
   message_theme: 'One message theme (id).',
+  macros: 'Macros with their actions, and the collections they are in, in order.',
   themes: 'Slide themes. A screen or a look can also have no slide theme: As designed, slides as they were made.',
   theme: 'One slide theme (id).',
   layouts: 'Scripture and AI notes looks with their regions.',
@@ -253,6 +255,15 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       return (await R.messages(env)).map((m) => ({ id: m.id, name: m.name, text: m.text, fields: messageFields(m.text), themeId: m.themeId, dismiss: m.dismiss, ...(m.phonePage ? { phonePage: true } : {}) }))
     case 'message_themes':
       return (await R.messageThemes(env)).map((t) => ({ id: t.id, name: t.name, textLayerId: t.textLayerId, layers: t.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name })) }))
+    case 'macros': {
+      const [macros, collections, names] = await Promise.all([R.macros(env), R.macroCollections(env), actionNamesFor(env)])
+      return {
+        macros: macros
+          .filter((m) => matches(m.name, p.query))
+          .map((m) => ({ id: m.id, name: m.name, color: m.color, icon: m.icon, ...(m.startup ? { startup: true } : {}), actions: m.actions.map((x, i) => `${i + 1}. ${describeSlideAction(x, names)}`) })),
+        collections: collections.map((c) => ({ id: c.id, name: c.name, macroIds: c.macroIds }))
+      }
+    }
     case 'message_theme': {
       const t = await R.messageTheme(env, p.id)
       return p.full ? t : { id: t.id, name: t.name, textLayerId: t.textLayerId, background: t.slide.background, layers: t.slide.layers.map(layerSummary) }

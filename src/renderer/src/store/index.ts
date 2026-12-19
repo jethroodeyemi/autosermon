@@ -52,6 +52,8 @@ import type {
   AutoLiveKind,
   Slide,
   StageLayout,
+  Macro,
+  MacroCollection,
   TextTemplate,
   Theme,
   TimerState,
@@ -314,6 +316,8 @@ const LIBRARY_LISTS = [
   'messages',
   'messageThemes',
   'stageLayouts',
+  'macros',
+  'macroCollections',
   'playlistFolders',
   'deleted'
 ] as const
@@ -371,6 +375,8 @@ const SHELL_PARTS: LibraryCollection[] = [
   'messages',
   'messageThemes',
   'stageLayouts',
+  'macros',
+  'macroCollections',
   'playlistFolders',
   'trash'
 ]
@@ -816,8 +822,8 @@ const pendingDraft = (draft: TimerDraft, timer: TimerState): TimerDraft | null =
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
 
 /** The tabs of the right column's pane (screens/service/RailPane). */
-export type RailTab = 'props' | 'messages' | 'stage' | 'timer' | 'audio'
-export const RAIL_TABS: readonly RailTab[] = ['props', 'messages', 'stage', 'timer', 'audio']
+export type RailTab = 'props' | 'messages' | 'stage' | 'timer' | 'audio' | 'macros'
+export const RAIL_TABS: readonly RailTab[] = ['audio', 'messages', 'props', 'stage', 'timer', 'macros']
 const RAIL_TAB_KEY = 'autosermon.rail.tab'
 /** The tab this computer last had open, or Props. */
 const savedRailTab = (): RailTab => {
@@ -962,6 +968,9 @@ export interface AppState {
   playlistFolders: PlaylistFolder[]
   /** What stage screens show. */
   stageLayouts: StageLayout[]
+  /** Macros (the rail's Macros tab), and the collections they are listed in. */
+  macros: Macro[]
+  macroCollections: MacroCollection[]
   deleted: import('@shared/ipc').LibrarySnapshot['deleted']
 
   /* ----------------------------------------------- navigation / ui */
@@ -1306,6 +1315,13 @@ export interface AppActions {
   saveStageLayout: (l: StageLayout) => Promise<StageLayout>
   deleteStageLayout: (id: Id) => Promise<void>
   duplicateStageLayout: (id: Id) => Promise<StageLayout>
+  /* macros */
+  /** Saved; a new one goes into `collectionId`, or the first collection. */
+  saveMacro: (m: Macro, collectionId?: Id) => Promise<Macro>
+  deleteMacro: (id: Id) => Promise<void>
+  saveMacroCollections: (list: MacroCollection[]) => Promise<MacroCollection[]>
+  /** Runs a macro's actions now; the number run. */
+  triggerMacro: (id: Id) => Promise<number>
   /** Opens the stage layout editor, on this layout or the first. */
   /** `outputId` is the stage screen it was opened for, when there is one: its Output objects cannot show it. */
   openStageEditor: (layoutId?: Id | null, outputId?: Id | null) => void
@@ -1457,7 +1473,6 @@ const emptyTimer: TimerState = {
   remaining: 300,
   duration: 300,
   targetTime: '11:00',
-  hidden: false,
   currentSessionId: null,
   currentSessionName: null,
   autoPlay: false,
@@ -1552,6 +1567,8 @@ const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>
       messages: shell.messages ?? [],
       messageThemes: shell.messageThemes ?? [],
       stageLayouts: shell.stageLayouts ?? [],
+      macros: shell.macros ?? [],
+      macroCollections: shell.macroCollections ?? [],
       playlistFolders: shell.playlistFolders ?? [],
       deleted: shell.deleted ?? [],
       displays,
@@ -1586,6 +1603,8 @@ const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>
       ...resumedService(resume, heard),
       shellReady: true
     })
+    // Macros set to run at startup: once a launch, however many windows ask (main keeps count).
+    void api()['program:runStartupMacros']().catch(() => undefined)
     keepAutoLive(get().autoLive)
     // The director holds songs by the switch as this window shows it, a window started again included.
     void api()['director:autoLive'](get().autoLive).catch(() => undefined)
@@ -1652,6 +1671,8 @@ export const useStore = create<Store>()(
     messageThemes: [],
     playlistFolders: [],
     stageLayouts: [],
+    macros: [],
+    macroCollections: [],
     deleted: [],
 
     // Bible, not Service: a service starts with scripture on the screen, and
@@ -2348,6 +2369,8 @@ export const useStore = create<Store>()(
         messages: snapshot.messages ?? [],
         messageThemes: snapshot.messageThemes ?? [],
         stageLayouts: snapshot.stageLayouts ?? [],
+        macros: snapshot.macros ?? [],
+        macroCollections: snapshot.macroCollections ?? [],
         playlistFolders: snapshot.playlistFolders ?? []
       })
       const items = shareItems(st.items, snapshot.items)
@@ -2747,6 +2770,25 @@ export const useStore = create<Store>()(
       set((st) => ({ stageLayouts: upsertBy(st.stageLayouts, copy) }))
       return copy
     },
+
+    async saveMacro(m, collectionId) {
+      const saved = await api()['macros:save'](m, collectionId)
+      set((st) => ({ macros: upsertBy(st.macros, saved) }))
+      return saved
+    },
+
+    async deleteMacro(id) {
+      await api()['macros:delete'](id)
+      set((st) => ({ macros: st.macros.filter((m) => m.id !== id) }))
+    },
+
+    async saveMacroCollections(list) {
+      const saved = await api()['macros:saveCollections'](list)
+      set({ macroCollections: saved })
+      return saved
+    },
+
+    triggerMacro: (id) => api()['program:triggerMacro'](id),
 
     openStageEditor: (layoutId = null, outputId = null) => set({ stageEditor: { layoutId, outputId } }),
     closeStageEditor: () => set({ stageEditor: null }),

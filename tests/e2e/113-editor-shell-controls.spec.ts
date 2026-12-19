@@ -427,6 +427,82 @@ test.describe('Animations', () => {
     expect(Math.min(...seen.w), 'a layer set to None was animated').toBe(1)
     expect(await unsaved(scope).count(), 'playing a preview made unsaved work').toBe(0)
   })
+
+  test('the menu’s own preview plays an entrance as it is chosen, Play plays it there and on the canvas, and the menu scrolls with the preview kept in view', async () => {
+    const scope = await openItemEditor()
+    await animations(scope).click()
+    const pop = h.page.locator('[data-popover]').filter({ has: h.page.locator('[data-motion-panel]') })
+    const preview = pop.locator('[data-motion-preview]')
+    await expect(preview).toBeVisible()
+    await expect(preview).toHaveAttribute('data-motion-preview', 'rest')
+    const box = (await preview.boundingBox())!
+    expect(box.width / box.height, 'the preview is not drawn at the slide’s shape').toBeCloseTo(16 / 9, 1)
+    await expect(preview.locator(`[data-slide-layer="${P}-a"]`), 'the preview does not draw the slide’s layers').toHaveCount(1)
+
+    /** Samples layer A's painted opacity, in the preview and on the canvas, every frame until read. */
+    const watch = (): Promise<void> =>
+      h.page.evaluate((id) => {
+        const opacity = (root: string): number => {
+          const wrap = document.querySelector<HTMLElement>(`${root} [data-slide-layer="${id}"]`)
+          if (!wrap) return -1
+          const inner = wrap.querySelector<HTMLElement>('[data-layer-entrance]')
+          return parseFloat(getComputedStyle(wrap).opacity) * (inner ? parseFloat(getComputedStyle(inner).opacity) : 1)
+        }
+        const seen = { preview: [] as number[], canvas: [] as number[], states: [] as string[] }
+        const tick = (): void => {
+          seen.preview.push(opacity('[data-motion-preview]'))
+          seen.canvas.push(opacity('[class*="frameClip"]'))
+          seen.states.push(document.querySelector('[data-motion-preview]')?.getAttribute('data-motion-preview') ?? '')
+          ;(window as unknown as { __motion: number }).__motion = requestAnimationFrame(tick)
+        }
+        ;(window as unknown as { __seen: typeof seen }).__seen = seen
+        tick()
+      }, `${P}-a`)
+    const read = (): Promise<{ preview: number[]; canvas: number[]; states: string[] }> =>
+      h.page.evaluate(() => {
+        const w = window as unknown as { __motion: number; __seen: { preview: number[]; canvas: number[]; states: string[] } }
+        cancelAnimationFrame(w.__motion)
+        return w.__seen
+      })
+
+    // A change made in the menu plays in the preview, and leaves the canvas being edited still.
+    const entrance = await entranceFor(scope, `${P} A`)
+    await watch()
+    await entrance.selectOption('fade')
+    await expect(preview, 'the preview did not play the change').toHaveAttribute('data-motion-preview', 'in')
+    await expect(preview, 'the preview did not come back to rest').toHaveAttribute('data-motion-preview', 'rest', { timeout: 5_000 })
+    let seen = await read()
+    expect(Math.min(...seen.preview.filter((o) => o >= 0)), 'the layer never faded in the preview').toBeLessThan(0.5)
+    expect(seen.preview[seen.preview.length - 1], 'the preview left the layer faded').toBe(1)
+    expect(Math.min(...seen.canvas), 'the canvas played a change made in the menu').toBe(1)
+
+    // Play entrance plays it in both.
+    await watch()
+    await pop.getByRole('button', { name: 'Play entrance' }).click()
+    await expect(preview).toHaveAttribute('data-motion-preview', 'rest', { timeout: 5_000 })
+    await h.page.waitForTimeout(400)
+    seen = await read()
+    expect(seen.states, 'Play entrance did not play the preview').toContain('in')
+    expect(Math.min(...seen.preview.filter((o) => o >= 0)), 'Play entrance did not fade the layer in the preview').toBeLessThan(0.5)
+    expect(Math.min(...seen.canvas), 'Play entrance did not fade the layer on the canvas').toBeLessThan(0.5)
+
+    // Grown past the window with more effects, it stops at the window's edge and scrolls, the preview kept at its top.
+    for (let i = 0; i < 4; i++) await pop.getByRole('button', { name: '+ Add entrance effect' }).click()
+    await expect(pop.locator('[data-motion-steps="in"] [data-motion-step="in"]')).toHaveCount(5)
+    const room = await h.page.evaluate(() => window.innerHeight)
+    const popBox = (await pop.boundingBox())!
+    expect(popBox.y + popBox.height, 'the menu runs past the window’s bottom').toBeLessThanOrEqual(room)
+    expect(await pop.evaluate((el) => el.scrollHeight > el.clientHeight + 4), 'the menu does not scroll').toBe(true)
+    await pop.evaluate((el) => (el.scrollTop = el.scrollHeight))
+    const last = pop.getByRole('checkbox', { name: 'Build again on each slide' })
+    const lastBox = (await last.boundingBox())!
+    expect(lastBox.y + lastBox.height, 'the last control is out of reach').toBeLessThanOrEqual(popBox.y + popBox.height)
+    const kept = (await preview.boundingBox())!
+    expect(kept.y, 'the preview scrolled away with the menu').toBeGreaterThanOrEqual(popBox.y - 1)
+    expect(kept.y + kept.height).toBeLessThan(popBox.y + popBox.height)
+    await last.check()
+    await expect(last).toBeChecked()
+  })
 })
 
 /* ---------------------------------------------------------- Save menu */

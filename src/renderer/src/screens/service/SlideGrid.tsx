@@ -45,7 +45,6 @@ export interface SlideGridProps {
   groupColorOf: (group: string | undefined) => string | undefined
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
-  onEdit: (index: number) => void
   onSlideContext: (index: number, e: React.MouseEvent) => void
   onBackgroundContext: (e: React.MouseEvent) => void
   onNewSlide: () => void
@@ -118,7 +117,6 @@ interface SlideRowProps {
   inOpenItem: boolean
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
-  onEdit: (index: number) => void
   onContext: (index: number, e: React.MouseEvent) => void
   onDragStart: (index: number, e: React.DragEvent) => void
   onDragOver: (index: number, e: React.DragEvent) => void
@@ -140,7 +138,6 @@ const SlideRowView: React.FC<SlideRowProps> = ({
   inOpenItem,
   onSelect,
   onGoLive,
-  onEdit,
   onContext,
   onDragStart,
   onDragOver,
@@ -194,30 +191,6 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     )}
     <span className={s.listText}>{slideExcerpt(slide)}</span>
     {slide.actions?.length ? <SlideActionBadges actions={slide.actions} inline /> : null}
-    <span className={s.listActions}>
-      <Button
-        variant="golive"
-        onClick={(e) => {
-          e.stopPropagation()
-          if (e.detail < 2) onGoLive(index)
-        }}
-        onDoubleClick={(e) => e.stopPropagation()}
-      >
-        Go live
-      </Button>
-      <Button
-        variant="subtle"
-        size="xs"
-        title="Open in slide editor"
-        onClick={(e) => {
-          e.stopPropagation()
-          onEdit(index)
-        }}
-        onDoubleClick={(e) => e.stopPropagation()}
-      >
-        Edit
-      </Button>
-    </span>
   </div>
 )
 
@@ -241,7 +214,6 @@ export interface SlideBodyProps {
   inOpenItem: boolean
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
-  onEdit: (index: number) => void
   onContext: (index: number, e: React.MouseEvent) => void
   onMove: (from: number, to: number) => void
   /** A slide picked up to move, before anything else hears of it: a playlist's deck opens its item. */
@@ -283,7 +255,6 @@ const SlideBodyView: React.FC<SlideBodyProps> = ({
   inOpenItem,
   onSelect,
   onGoLive,
-  onEdit,
   onContext,
   onMove,
   onDragStart,
@@ -370,7 +341,6 @@ const SlideBodyView: React.FC<SlideBodyProps> = ({
             inOpenItem={inOpenItem}
             onSelect={onSelect}
             onGoLive={onGoLive}
-            onEdit={onEdit}
             onContext={onContext}
             onDragStart={cardDragStart}
             onDragOver={rowDragOver}
@@ -401,7 +371,6 @@ const SlideBodyView: React.FC<SlideBodyProps> = ({
           inOpenItem={inOpenItem}
           onSelect={onSelect}
           onGoLive={onGoLive}
-          onEdit={onEdit}
           onContext={onContext}
           onDragStart={cardDragStart}
           onDragOver={cardDragOver}
@@ -471,7 +440,6 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   groupColorOf,
   onSelect,
   onGoLive,
-  onEdit,
   onSlideContext,
   onBackgroundContext,
   onNewSlide,
@@ -493,7 +461,6 @@ const SlideGridView: React.FC<SlideGridProps> = ({
    */
   const cardSelect = useStableCallback(onSelect)
   const cardGoLive = useStableCallback(onGoLive)
-  const cardEdit = useStableCallback(onEdit)
   const cardContext = useStableCallback(onSlideContext)
   const cardMove = useStableCallback(onMove)
 
@@ -597,7 +564,6 @@ const SlideGridView: React.FC<SlideGridProps> = ({
       inOpenItem
       onSelect={cardSelect}
       onGoLive={cardGoLive}
-      onEdit={cardEdit}
       onContext={cardContext}
       onMove={cardMove}
       onMediaOver={media.onDragOver}

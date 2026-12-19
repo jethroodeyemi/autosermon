@@ -305,10 +305,9 @@ const Engine: React.FC = () => {
   const timerSeconds = timer?.remaining ?? 0
   const timerActive = timer?.running ?? false
   const timerLabel = timer?.currentSessionName ?? undefined
-  const timerHidden = timer?.hidden ?? false
   const viewProps = useMemo(
-    () => (program ? { state: program, width, layouts, themes, timerSeconds, timerActive, timerLabel, timerHidden, resolveAsset } : null),
-    [program, width, layouts, themes, timerSeconds, timerActive, timerLabel, timerHidden, resolveAsset]
+    () => (program ? { state: program, width, layouts, themes, timerSeconds, timerActive, timerLabel, resolveAsset } : null),
+    [program, width, layouts, themes, timerSeconds, timerActive, timerLabel, resolveAsset]
   )
 
   if (!settings || !s || !stream || !viewProps) return null
