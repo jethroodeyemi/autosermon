@@ -311,7 +311,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `backup` | change | main | Back up the whole library, media and settings to one file. | `doc:backup` |
+| `backup` | change | main | Back up the whole library, media and settings to one file; without the media files it is a few megabytes, for a computer that already has them. | `doc:backup` |
 | `restore_backup` | destructive | main | Restore a backup (attached, or picked by the operator); the library is replaced by the backup’s. | `doc:restore` |
 | `export` | change | main | Save an item, a service (playlist with its items), a theme, templates or a schedule as an AutoSermon file to share. | `doc:export` |
 | `export_slide_images` | change | main | Save every slide of an item as a picture. | `doc:exportSlideImages` |

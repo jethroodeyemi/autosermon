@@ -287,10 +287,15 @@ test.describe('File', () => {
     expect(existsSync(target), `${target} was not written`).toBe(true)
   })
 
-  test('Back Up… writes the whole library, and says so', async () => {
+  test('Back Up… asks whether the media files go in, then writes the whole library, and says so', async () => {
     const target = join(E2E_DIR, 'backup.asbak')
     rmSync(target, { force: true })
     await chooseMenu('File', 'Back Up…')
+    const dialog = h.page.getByRole('dialog', { name: 'Back Up' })
+    // On each time: the backup to keep holds everything.
+    await expect(dialog.getByRole('switch', { name: 'Include media files' })).toHaveAttribute('aria-checked', 'true')
+    await dialog.getByRole('button', { name: 'Back Up…' }).click()
+    await expect(dialog).toBeHidden()
     await expect(toast(/^Exported backup\.asbak/)).toBeVisible()
     expect(existsSync(target), `${target} was not written`).toBe(true)
   })

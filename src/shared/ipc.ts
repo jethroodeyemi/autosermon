@@ -567,7 +567,12 @@ export interface ApiSchema {
     multi?: boolean | { multi?: boolean; directory?: boolean }
   ) => Promise<OpenDialogResult>
   'doc:readTextFile': (path: string) => Promise<string>
-  'doc:backup': () => Promise<SaveDialogResult>
+  /**
+   * `media: false` leaves the media files out: a file of a few megabytes, for
+   * a computer that already has them. It still lists them, so a restore can
+   * name any that are missing.
+   */
+  'doc:backup': (options?: { media?: boolean }) => Promise<SaveDialogResult>
   /** Restores from `path`, or opens a picker when none is given. */
   'doc:restore': (path?: string) => Promise<ImportResult>
 

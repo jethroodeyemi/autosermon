@@ -31,7 +31,7 @@ export function useHotkeys(): void {
       // Escape always closes the topmost overlay, even while typing.
       if (e.key === 'Escape') {
         if (s.searchOpen || s.editorOpen || s.mediaModal || s.translationsModal ||
-            s.quickImportOpen || s.quickTimerOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
+            s.quickImportOpen || s.quickTimerOpen || s.backupOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
           e.preventDefault()
           s.closeOverlays(true)
           return

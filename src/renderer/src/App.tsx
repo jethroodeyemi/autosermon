@@ -17,6 +17,7 @@ import { TranslationsModal } from '@/overlays/TranslationsModal'
 import { MediaModal } from '@/overlays/MediaModal'
 import { QuickImportModal } from '@/overlays/QuickImportModal'
 import { QuickTimerModal } from '@/overlays/QuickTimerModal'
+import { BackUpModal } from '@/overlays/BackUpModal'
 import { DraftRecoveryModal } from '@/overlays/DraftRecoveryModal'
 import { TranscriptHistoryModal } from '@/overlays/TranscriptHistoryModal'
 import { CompareModal } from '@/overlays/CompareModal'
@@ -330,6 +331,7 @@ const AppInner: React.FC = () => {
       <MediaModal />
       <QuickImportModal />
       <QuickTimerModal />
+      <BackUpModal />
       <DraftRecoveryModal />
       <TranscriptHistoryModal />
       <CompareModal />

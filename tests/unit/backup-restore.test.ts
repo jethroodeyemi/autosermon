@@ -46,6 +46,7 @@ vi.stubGlobal('__APP_VERSION__', '0.0.0-test')
 
 const { default: library } = await import('../../src/main/services/library')
 const { default: mediaModule, mediaStore } = await import('../../src/main/services/media')
+const { readDocument } = await import('../../src/main/services/formats')
 
 type Handler = (...args: unknown[]) => unknown
 
@@ -212,6 +213,67 @@ describe('a backup with a file the disk has lost', () => {
     await start(second)
     expect((await call<{ ok: boolean }>('doc:restore', file)).ok).toBe(true)
     expect(store().list().map((asset) => asset.id)).toEqual([long.id])
+    // Its slide still names it: the restore says it is not here.
+    expect(toasts.filter((t) => t.kind === 'warn').at(-1)?.text).toBe(
+      'A media file this backup uses is not on this computer: Sunrise.png. Add the same file to Media to bring it back.'
+    )
+  }, 30_000)
+})
+
+describe('a backup without its media files', () => {
+  const light = async (root: string): Promise<string> => {
+    answers.file = join(root, 'light.asbak')
+    const done = await call<{ canceled: boolean; path: string | null }>('doc:backup', { media: false })
+    expect(done.canceled).toBe(false)
+    return done.path!
+  }
+
+  it('holds none of them, and still lists them all', async () => {
+    const root = fresh()
+    await start(root)
+    const { pic, long } = await fill(root)
+    const file = await light(root)
+    expect(toasts.find((t) => t.kind === 'success')?.text).toMatch(/^Exported light\.asbak · [\d.]+ (KB|MB)\.$/)
+    const read = await readDocument(file)
+    expect(read.assets).toEqual([])
+    const listed = read.body.kind === 'backup' ? read.body.backup.media.map((asset) => asset.id) : []
+    expect(listed.sort()).toEqual([pic.id, long.id].sort())
+  }, 30_000)
+
+  it('restored on the computer it came from, keeps every file and says nothing of them', async () => {
+    const root = fresh()
+    await start(root)
+    const { pic, long } = await fill(root)
+    const file = await light(root)
+    toasts.length = 0
+    const restored = await call<{ ok: boolean; error?: string }>('doc:restore', file)
+    expect(restored.error ?? '').toBe('')
+    expect(toasts.filter((t) => t.kind !== 'success')).toEqual([])
+    expect(store().get(pic.id)).toMatchObject({ name: 'Sunrise.png', folderId: 'shelf' })
+    expect(store().get(long.id)).toMatchObject({ name: 'Long Song.mp3' })
+    const items = (await call<{ items: ServiceItem[] }>('library:parts', ['items'], null)).items
+    const bg = items.find((item) => item.id === 'grace')?.slides[0].background
+    expect(bg?.type === 'image' && bg.assetId).toBe(pic.id)
+  }, 30_000)
+
+  it('restored where the files are not, names the ones it uses, and the same file added comes back', async () => {
+    const first = fresh()
+    await start(first)
+    const { pic } = await fill(first)
+    const file = await light(first)
+
+    const second = fresh()
+    await start(second)
+    toasts.length = 0
+    const restored = await call<{ ok: boolean; error?: string }>('doc:restore', file)
+    expect(restored.error ?? '').toBe('')
+    expect(restored.ok).toBe(true)
+    // The long song is in no item: only the picture the song uses is missed.
+    expect(toasts.filter((t) => t.kind === 'warn').map((t) => t.text)).toEqual([
+      'A media file this backup uses is not on this computer: Sunrise.png. Add the same file to Media to bring it back.'
+    ])
+    const again = await store().importBuffer('Copied over.png', Buffer.concat([PNG, Buffer.from('sunrise')]))
+    expect(again.id).toBe(pic.id)
   }, 30_000)
 })
 

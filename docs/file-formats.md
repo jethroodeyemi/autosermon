@@ -87,6 +87,11 @@ scripture and AI notes layouts are gone.
 - A `Theme` names the category it is filed in with `categoryId`. When it is
   absent, or names a category that no longer exists, a built-in theme is in
   System and any other in My themes.
+- An `.asbak` made with **Include media files** off has an empty `assets` list
+  and no `assets/` folder. Its payload's `media` still lists every file, and
+  since a media id is the first 32 hex digits of the file's SHA-256, a restore
+  finds the ones the computer already has. It names any the restored library
+  uses that are missing; adding the same file to Media brings it back.
 - An `.asbak` backup carries `themeCategories` and no `layouts`. A backup from
   an earlier version still restores: each of its `layouts` becomes a theme with
   the same id, so the screens and looks that named it still find it.

@@ -80,7 +80,8 @@ export function useMainEvents(): void {
             break
           case 'doc:import': void window.autosermon['doc:import'](); break
           case 'doc:restore': void window.autosermon['doc:restore'](); break
-          case 'doc:backup': void window.autosermon['doc:backup'](); break
+          // Asks first whether the media files go in (BackUpModal).
+          case 'doc:backup': setOverlay({ backupOpen: true }); break
           case 'doc:export': {
             // The playlist that is open, as a service; else the item that is.
             const target: ['service' | 'item', string] | null = s.activePlaylistId

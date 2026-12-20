@@ -1132,6 +1132,8 @@ export interface AppState {
   quickImportOpen: boolean | 'song' | 'ai'
   /** Quick timer: a countdown started from any screen (QuickTimerModal). */
   quickTimerOpen: boolean
+  /** File → Back Up…, asking whether the media files go in (BackUpModal). */
+  backupOpen: boolean
   /** The tab open in the right column's pane: Props, Messages, Stage or Timer (RailPane). Kept on this computer. */
   railTab: RailTab
   /** A kept draft the editor opening now restores at once, chosen in the recovery window (DraftRecoveryModal). */
@@ -1404,7 +1406,7 @@ export interface AppActions {
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
     | 'searchOpen' | 'editorOpen' | 'assistantOpen' | 'mediaModal'
-    | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
+    | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'backupOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen' | 'unsavedWork' | 'reflow'>>) => void
   /** Closes every overlay; `keepUnsaved` leaves the slide, theme or reflow editor open while it holds edits not yet saved. */
@@ -1738,6 +1740,7 @@ export const useStore = create<Store>()(
     translationsModal: false,
     quickImportOpen: false,
     quickTimerOpen: false,
+    backupOpen: false,
     recoverDraftKey: null,
     railTab: savedRailTab(),
     setRailTab: (railTab) => {
@@ -3192,6 +3195,7 @@ export const useStore = create<Store>()(
         translationsModal: false,
         quickImportOpen: false,
         quickTimerOpen: false,
+        backupOpen: false,
         draftRecoveryOpen: false,
         transcriptHistoryOpen: false,
         compareOpen: null,

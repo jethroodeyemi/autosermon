@@ -270,14 +270,14 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'backup',
     domain: 'data',
-    summary: 'Back up the whole library, media and settings to one file.',
+    summary: 'Back up the whole library, media and settings to one file; without the media files it is a few megabytes, for a computer that already has them.',
     risk: 'change',
     runs: 'main',
     ipc: ['doc:backup'],
     notes: 'The operator chooses where in the save dialog that opens.',
-    args: object({}),
-    async run(_a, env) {
-      return exportedFile(env, await env.ctx.invoke('doc:backup'), 'backup')
+    args: object({ media: opt(bool('Include the media files (on unless false). Off still lists them, so a restore names any the other computer lacks.')) }),
+    async run(a, env) {
+      return exportedFile(env, await env.ctx.invoke('doc:backup', { media: a.media !== false }), a.media === false ? 'backup without media' : 'backup')
     }
   },
   {

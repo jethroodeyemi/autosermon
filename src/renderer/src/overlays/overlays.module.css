@@ -907,3 +907,21 @@
   font-size: 12px;
   color: var(--fg-subtle);
 }
+
+/* Back Up: the media switch, its label and what the media comes to. */
+.backupRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.backupLabel {
+  flex: 1;
+}
+.backupSize {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}

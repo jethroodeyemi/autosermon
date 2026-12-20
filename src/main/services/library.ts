@@ -139,7 +139,7 @@ import { pdfText } from './docs/pdf-text'
 import { buildService, type SourceDocument } from './docs/service-build'
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, OffscreenRenderer, VIDEO_EXTENSIONS, mediaStore, type MediaStore } from './media'
 import { GRAB_TITLE } from './media-previews'
-import { itemAssets, powerPointOnly, type AssetHolders } from './media-use'
+import { assetsInUse, itemAssets, powerPointOnly, type AssetHolders } from './media-use'
 import { retireBuiltIns, settleSamples } from './retired-builtins'
 import { mergeLayouts } from './layouts-to-themes'
 import { SCRIPTURE_THEME_IDS, builtInScriptureThemes, layoutTheme } from '@shared/scripture-themes'
@@ -3703,7 +3703,7 @@ const mod: ServiceModule = {
       return { canceled: false, path: folder }
     }
 
-    const exportDocument = async (kind: AutoSermonDocKind, ids: Id[]): Promise<SaveDialogResult> => {
+    const exportDocument = async (kind: AutoSermonDocKind, ids: Id[], options: { media?: boolean } = {}): Promise<SaveDialogResult> => {
       const extension = DOC_EXTENSIONS[kind]
       const assetIds = new Set<Id>()
       let payload: unknown = null
@@ -3803,8 +3803,10 @@ const mod: ServiceModule = {
         }
         case 'backup': {
           const media = mediaStore()?.list() ?? []
-          for (const asset of media) assetIds.add(asset.id)
-          name = `AutoSermon-backup-${dateStamp()}`
+          // Without its files the backup still lists them: a restore names any the computer lacks.
+          const withMedia = options.media !== false
+          if (withMedia) for (const asset of media) assetIds.add(asset.id)
+          name = `AutoSermon-backup-${dateStamp()}${withMedia ? '' : '-no-media'}`
           payload = backupPayload(ctx, library, media)
           break
         }
@@ -3860,7 +3862,9 @@ const mod: ServiceModule = {
       return exportDocument(safeKind, safeIds)
     })
 
-    ctx.handle('doc:backup', async () => exportDocument('backup', []))
+    ctx.handle('doc:backup', async (options) =>
+      exportDocument('backup', [], { media: !(options && typeof options === 'object' && options.media === false) })
+    )
 
     /* ------------------------------------------------------------ import */
 
@@ -4520,6 +4524,25 @@ const mod: ServiceModule = {
         ctx.toast(
           'warn',
           `${names.length === 1 ? 'A media file' : `${names.length} media files`} could not be restored: ${someNames(names)}. Check disk space, or restore another backup.`
+        )
+      }
+      /*
+       * What the restored library uses that this computer has not got: a
+       * backup made without its media, restored where the files never were.
+       * Said here, not found out at the service. Ids are content hashes, so
+       * adding the same file to Media puts it back on every slide.
+       */
+      const failedIds = new Set(absorbed.failed.map((asset) => asset.id))
+      const absent = media ? [...assetsInUse(library.assetHolders())].filter((id) => !media.has(id) && !failedIds.has(id)) : []
+      if (absent.length > 0) {
+        const names = absent.map((id) => listed.get(id)?.name).filter((name): name is string => Boolean(name))
+        const one = absent.length === 1
+        log.warn(`library: ${absent.length} media files the restored library uses are not on this computer`)
+        ctx.toast(
+          'warn',
+          `${one ? 'A media file' : `${absent.length} media files`} this backup uses ${one ? 'is' : 'are'} not on this computer${
+            names.length > 0 ? `: ${someNames(names)}` : ''
+          }. Add the same ${one ? 'file' : 'files'} to Media to bring ${one ? 'it' : 'them'} back.`
         )
       }
       log.info(`library: restored from ${file}`)
