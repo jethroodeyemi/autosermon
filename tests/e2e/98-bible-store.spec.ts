@@ -185,8 +185,11 @@ test('export is refused, and nothing is written', async () => {
   const result = await invoke<{ canceled: boolean; path: string | null }>(h.page, 'doc:export', 'bible', ['TST'])
   expect(result).toEqual({ canceled: true, path: null })
   expect(readdirSync(biblesDir).sort()).toEqual(before)
-  // A backup carries the library, never a translation's text.
-  expect(JSON.stringify(await invoke(h.page, 'library:snapshot'))).not.toContain('For God so loved')
+  // A backup carries the library, never a translation's text. A scripture
+  // theme's sample words (John 3:16 as it ships, shown while it is designed)
+  // are its own, not read from any translation, so they are left out here.
+  const library = JSON.stringify(await invoke(h.page, 'library:snapshot'), (key, value) => (key === 'sampleText' ? undefined : value))
+  expect(library).not.toContain('For God so loved')
 })
 
 test('a refund removes it at the next revalidation, and the default moves off it', async () => {

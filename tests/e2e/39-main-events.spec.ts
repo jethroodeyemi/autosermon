@@ -298,6 +298,7 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'settings:changed',
   'server:status',
   'recorder:status',
+  'recorder:command',
   'stream:state',
   'update:status',
   'account:changed',
@@ -545,6 +546,44 @@ test.describe('recorder:status', () => {
     await expect
       .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).audio.state)
       .toBe('idle')
+  })
+
+  test('a Capture action asks the operator window to record, and to stop, and the recorder does', async () => {
+    const now = Date.now()
+    const macro = (id: string, op: 'start' | 'stop') => ({
+      id,
+      name: `Spec 39 ${op} recording`,
+      color: '#2563eb',
+      icon: 'record',
+      actions: [{ id: `${id}-a`, kind: 'capture' as const, target: 'recording' as const, op }],
+      startup: false,
+      createdAt: now,
+      updatedAt: now
+    })
+    await invoke(h.page, 'macros:save', macro('spec39-rec-start', 'start'))
+    await invoke(h.page, 'macros:save', macro('spec39-rec-stop', 'stop'))
+
+    await clearEvents(h.page)
+    await invoke(h.page, 'program:triggerMacro', 'spec39-rec-start')
+    const asked = await waitFor(h.page, 'recorder:command', (e) => e.op === 'start')
+    expect(asked.op).toBe('start')
+    // As the Record key does: a take of the program video, and of the audio too when Audio only is on.
+    await expect
+      .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).video.state, { timeout: 20_000 })
+      .toBe('recording')
+
+    await clearEvents(h.page)
+    await invoke(h.page, 'program:triggerMacro', 'spec39-rec-stop')
+    await waitFor(h.page, 'recorder:command', (e) => e.op === 'stop')
+    await expect
+      .poll(async () => {
+        const rec = await storeState<RecorderStatus>(h.page, 'recorder')
+        return [rec.audio.state, rec.video.state]
+      }, { timeout: 30_000 })
+      .toEqual(['idle', 'idle'])
+
+    await invoke(h.page, 'macros:delete', 'spec39-rec-start')
+    await invoke(h.page, 'macros:delete', 'spec39-rec-stop')
   })
 })
 
