@@ -367,11 +367,13 @@ export const RUNNING: DocGroup = {
           h: 'Backing up',
           steps: [
             'Choose File → Back Up… (⌥⌘B on a Mac).',
-            'Choose where to save it. The file is named with the date, such as AutoSermon-backup-2026-09-27.asbak.'
+            'Leave Include media files on to keep everything, or turn it off to leave out your pictures, videos and audio.',
+            'Click Back Up…, then choose where to save it. The file is named with the date, such as AutoSermon-backup-2026-09-27.asbak.'
           ],
           list: [
             'Included: every item, playlist and folder, themes and their categories, props, messages and message themes, stage layouts, text import templates, schedules, media and its folders, and your settings, looks included.',
-            'Not included: Bible translations, speech models, transcripts, recordings, your sign-in, API keys and the stream key.'
+            'Not included: Bible translations, speech models, transcripts, recordings, your sign-in, API keys and the stream key.',
+            'Without media files, a backup is a few megabytes and its name ends in -no-media. Use it to move your changes to a computer that already has the same media, such as from a laptop to the church computer.'
           ],
           note: 'Keep a backup somewhere other than this computer, such as a USB drive or a cloud folder. A Microsoft Store copy keeps its data in the Store’s own folder for the app, and uninstalling deletes it, so back up first. Settings → Version → App data folder → Open folder shows where the library is.'
         },
@@ -381,7 +383,7 @@ export const RUNNING: DocGroup = {
             'Choose File → Restore from Backup….',
             'Pick the .asbak file.'
           ],
-          p: 'The backup replaces the whole library and your settings, and empties Recovery. It does not ask first. The library it replaces is saved, without its media, as a pre-restore backup in the library folder.',
+          p: 'The backup replaces the whole library and your settings, and empties Recovery. It does not ask first. The library it replaces is saved, without its media, as a pre-restore backup in the library folder. If the backup uses media files this computer does not have, AutoSermon names them: add the same files to Media and they are back wherever they were used.',
           note: 'To add a backup’s contents alongside your library instead, open it with File → Import…. For a service, item or theme file, use File → Import… too.'
         },
         {

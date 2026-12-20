@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.14'
+export const APP_VERSION = '1.0.15'
 
 export interface Download {
   os: string
@@ -363,6 +363,16 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.15',
+    date: 'December 20, 2026',
+    title: 'Backups without media files',
+    items: [
+      { kind: 'NEW', text: 'File → Back Up… asks whether to include the media files. With Include media files off, the backup has every item, look and setting but none of your pictures, videos and audio, so it is a few megabytes: made to move your changes to a computer that already has the same media. Its name ends in -no-media.' },
+      { kind: 'NEW', text: 'Restoring a backup names any media file its slides, themes, props and messages use that this computer does not have. Add the same file to Media and it is back wherever it was used.' },
+      { kind: 'NEW', text: 'The assistant can make a backup without the media files.' }
+    ]
+  },
   {
     v: '1.0.14',
     date: 'December 19, 2026',
