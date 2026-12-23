@@ -1,13 +1,15 @@
 /**
- * The session dialog's pickers list the whole library under its folders, A to
+ * The session dialog's one link, and its trigger.
+ *
+ * Its pickers list the whole library under its folders, A to
  * Z in each. They are built with one collator made once rather than one made
  * at every comparison, which on a library of thousands of songs took a
  * quarter of a second; the order has to be the one the library shows.
  */
 import { describe, expect, it } from 'vitest'
-import type { Folder, ServiceItem, Session } from '../../src/shared/types'
+import type { Folder, Playlist, ServiceItem } from '../../src/shared/types'
 import { byName, folderTree } from '../../src/renderer/src/lib/folders'
-import { itemOptions, triggerShown } from '../../src/renderer/src/screens/timer/SessionDialog'
+import { itemOptions, linkChosen, linkOptions, linkValue, playlistOptions, triggerOptions } from '../../src/renderer/src/screens/schedule/SessionDialog'
 
 const folder = (id: string, name: string, parentId: string | null = null): Folder => ({ id, name, parentId }) as Folder
 const item = (id: string, name: string, folderId: string | null = null, kind = 'song'): ServiceItem =>
@@ -44,31 +46,55 @@ describe('the session dialog’s item picker', () => {
     expect(group('i0-5')).toBe('Other')
   })
 
-  it('says what kind each item is when asked', () => {
-    const options = itemOptions([item('p', 'Sermon', 'f1', 'presentation')], folders, (i) => i.kind)
-    expect(options).toEqual([{ value: 'p', label: 'Sermon', group: 'Hymns', sub: 'presentation' }])
+  it('says something of each item when asked', () => {
+    const options = itemOptions([item('p', 'Sermon', 'f1', 'presentation')], folders, (i) => `${i.slides.length} slides`)
+    expect(options).toEqual([{ value: 'p', label: 'Sermon', group: 'Hymns', sub: '0 slides' }])
   })
 })
 
-describe('the session dialog’s Trigger fields beside a Songs list', () => {
-  const session = (over: Partial<Session>): Session =>
-    ({ id: 's', name: 'Praise', duration: 600, triggered: false, ...over }) as Session
+/*
+ * One picker for what a session is linked to (22 Dec 2026). The session still
+ * keeps a playlist and a presentation apart, and an older schedule can have
+ * both, which stays as it is until something else is chosen.
+ */
+describe('what a session is linked to, in one picker', () => {
+  const none = { playlistId: '', presentationId: '' }
+  const lists = playlistOptions([{ id: 'pl', name: 'Sunday', itemIds: ['h', 'a', 'b'], separators: [{ id: 'h', name: 'Praise' }] }, { id: 'one', name: 'Evening', itemIds: ['a'] }] as Playlist[], [])
+  const items = itemOptions([item('a', 'Amazing Grace', 'f1'), item('b', 'Firm Ground', 'f2', 'presentation')], folders)
 
-  it('shows them with no list, and hides them once a list is chosen on a new session', () => {
-    expect(triggerShown('', null)).toBe(true)
-    expect(triggerShown('worship', null)).toBe(false)
+  it('holds a playlist, a presentation or nothing, and gives back the same', () => {
+    for (const link of [none, { playlistId: 'pl', presentationId: '' }, { playlistId: '', presentationId: 'a' }]) {
+      expect(linkChosen(linkValue(link))).toEqual(link)
+    }
+    expect(linkValue(none)).toBe('')
   })
 
-  it('keeps the trigger of a session that came with its list, while that list stays', () => {
-    // As the importer and Build one from a playlist make them: editing the start time keeps both.
-    const imported = session({ playlistId: 'worship', triggerItemId: 'song-1', triggerSlideIndex: 0 })
-    expect(triggerShown('worship', imported)).toBe(true)
-    expect(triggerShown('', imported)).toBe(true)
-    // Another list chosen here: the follower finds the slide, so the trigger goes.
-    expect(triggerShown('thanks', imported)).toBe(false)
+  it('takes the place of the other when one is chosen', () => {
+    expect(linkChosen('item:b')).toEqual({ playlistId: '', presentationId: 'b' })
+    expect(linkChosen('playlist:pl')).toEqual({ playlistId: 'pl', presentationId: '' })
   })
 
-  it('hides them on a session with a list and no trigger', () => {
-    expect(triggerShown('worship', session({ playlistId: 'worship', triggerItemId: null }))).toBe(false)
+  it('lists the playlists, with how many are in each and no heading counted, then every presentation under its folder', () => {
+    expect(linkOptions(lists, items, none)).toEqual([
+      { value: 'playlist:pl', label: 'Sunday', group: 'Playlists', sub: '2 presentations' },
+      { value: 'playlist:one', label: 'Evening', group: 'Playlists', sub: '1 presentation' },
+      { value: 'item:a', label: 'Amazing Grace', group: 'Hymns' },
+      { value: 'item:b', label: 'Firm Ground', group: 'Sundays' }
+    ])
+  })
+
+  it('shows a pair from an older schedule as it is, and leaves it be until another is chosen', () => {
+    const both = { playlistId: 'pl', presentationId: 'b' }
+    expect(linkOptions(lists, items, both)[0]).toEqual({ value: linkValue(both), label: 'Sunday + Firm Ground', group: 'Linked now' })
+    expect(linkChosen(linkValue(both)), 'chosen again, nothing changes').toBeNull()
+  })
+
+  it('puts what is linked first among the trigger’s presentations, each once', () => {
+    expect(triggerOptions(items, []).map((o) => o.value)).toEqual(['a', 'b'])
+    const options = triggerOptions(items, ['b', 'gone'])
+    expect(options.map((o) => [o.value, o.group])).toEqual([
+      ['b', 'Linked'],
+      ['a', 'Hymns']
+    ])
   })
 })

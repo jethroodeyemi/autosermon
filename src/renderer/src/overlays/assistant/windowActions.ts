@@ -5,12 +5,15 @@
  * handlers the screens use. These are the ones only this window can do: see
  * the microphones and cameras, record (the encoder lives here), move between
  * screens and open editors, act on what only the store holds (detected
- * verses, notes, Auto live), and keep the Timer screen in step with a
+ * verses, notes, Auto live), and keep the Schedule screen in step with a
  * schedule the main process saved. Each call answers with what happened, which
  * goes back to the model.
  */
 import type { AssistantTarget, AssistantUiCall, Id, Schedule } from '@shared/types'
+import { BUNDLED_FONTS } from '@shared/fonts'
 import { RAIL_TABS, assistantWindowFacts, useStore, type RailTab, type Screen } from '@/store'
+import { saveUnsavedWork } from '@/hooks/useUnsavedWork'
+import { readInstalledFonts } from '@/lib/fonts'
 import { deckEntry } from '@/lib/runningOrder'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
@@ -26,7 +29,7 @@ const done = (summary: string, extra: Record<string, unknown> = {}): UiOutcome =
 const fail = (error: string): UiOutcome => ({ ok: false, error })
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Timer', recorder: 'Recorder', stream: 'Stream', settings: 'Settings' }
+const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Schedule', recorder: 'Recorder', stream: 'Stream', settings: 'Settings' }
 
 /* ------------------------------------------------------------- devices */
 
@@ -114,8 +117,6 @@ const readUi = (): Record<string, unknown> => {
     libraryView: st.libraryView,
     bibleTab: st.verseTab,
     chapter: st.bibleRef,
-    // A type, length or time typed on the Timer screen or tab, on the clock once Reset is pressed.
-    ...(st.timerDraft ? { timerAwaitingReset: st.timerDraft } : {}),
     ...assistantWindowFacts(st),
     open: {
       ...(st.editorOpen ? { editor: st.editorThemeId ? { themeId: st.editorThemeId } : { itemId: st.editorItemId } } : {}),
@@ -147,6 +148,8 @@ const read = async (scope: string): Promise<UiOutcome> => {
         }
       }
     }
+    case 'fonts':
+      return { ok: true, result: { included: BUNDLED_FONTS, installed: await readInstalledFonts() } }
     case 'ui':
       return { ok: true, result: readUi() }
     case 'detections':
@@ -206,7 +209,7 @@ const stopRecording = async (what?: string): Promise<UiOutcome> => {
 
 /* ------------------------------------------------------------- the rest */
 
-/** Keeps the Timer screen on the schedule the main process loaded (null: none loaded). */
+/** Keeps the Schedule screen on the schedule the main process loaded (null: none loaded). */
 const loadSchedule = async (id: Id | null): Promise<void> => {
   if (!id) {
     useStore.setState({ schedule: null })
@@ -218,7 +221,7 @@ const loadSchedule = async (id: Id | null): Promise<void> => {
 }
 
 /**
- * Loads a schedule into the Timer, as main has it now: the assistant may have
+ * Loads a schedule, as main has it now: the assistant may have
  * just changed it. Nothing is written to the library.
  */
 const showSchedule = async (id: Id): Promise<void> => {
@@ -238,12 +241,9 @@ const openWindow = (which: string): UiOutcome => {
     case 'translations':
       st.setOverlay({ translationsModal: true })
       return done('Opened the translations window')
-    case 'quick_import':
+    case 'import_text':
       st.setOverlay({ quickImportOpen: true })
-      return done('Opened Quick import')
-    case 'new_song':
-      st.setOverlay({ quickImportOpen: 'song' })
-      return done('Opened New song')
+      return done('Opened Import text')
     case 'ai_slides':
       st.setOverlay({ quickImportOpen: 'ai' })
       return done('Opened the AI slide builder')
@@ -308,7 +308,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         return done('Opened Settings → Account for signing in')
       case 'open_item': {
         const item = st.items.find((i) => i.id === a.itemId)
-        if (!item) return fail('That item is not in the library.')
+        if (!item) return fail('That presentation is not in the library.')
         const playlist = st.playlists.find((p) => p.id === st.activePlaylistId)
         const entry = typeof a.entry === 'number' ? a.entry : null
         if (entry !== null && playlist?.itemIds[entry] !== item.id) {
@@ -321,17 +321,18 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'select_slide': {
         const item = st.items.find((i) => i.id === st.activeItemId)
         const slide = Number(a.slide)
-        if (!item) return fail('No item is open.')
+        if (!item) return fail('No presentation is open.')
         if (!Number.isInteger(slide) || slide < 0 || slide >= item.slides.length) return fail(`${item.name} has slides 0 to ${item.slides.length - 1}.`)
         st.selectSlide(slide)
         return done(`Selected slide ${slide + 1} of ${item.name}`)
       }
       case 'open_editor': {
         const id = str(a.itemId)
-        if (!st.items.some((i) => i.id === id)) return fail('That item is not in the library.')
-        // One editor on the words at a time: the reflow editor's edits are the operator's to save or let go.
-        if (st.reflow && st.unsavedWork.includes('reflow-editor')) return fail('The reflow editor has unsaved changes. Save or close it first.')
-        if (st.reflow) st.setOverlay({ reflow: null })
+        if (!st.items.some((i) => i.id === id)) return fail('That presentation is not in the library.')
+        // One editor on the words at a time, and what the one open holds is saved before another takes its place.
+        if (!(await saveUnsavedWork('reflow-editor'))) return fail('The reflow editor could not save its changes.')
+        if (!(await saveUnsavedWork('slide-editor'))) return fail('The slide editor could not save its changes.')
+        if (useStore.getState().reflow) st.setOverlay({ reflow: null })
         st.setScreen('service')
         st.setActiveItem(id)
         st.openEditor(id, typeof a.slide === 'number' ? a.slide : 0)
@@ -340,13 +341,13 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_reflow_editor': {
         const id = str(a.itemId)
         const item = st.items.find((i) => i.id === id)
-        if (!item) return fail('That item is not in the library.')
+        if (!item) return fail('That presentation is not in the library.')
         const slide = typeof a.slide === 'number' ? a.slide : undefined
         const already = st.reflow?.itemId === id
-        // Another item's words in place of the operator's unsaved ones would drop them without asking.
-        if (st.reflow && !already && st.unsavedWork.includes('reflow-editor')) return fail('The reflow editor has unsaved changes. Save or close it first.')
-        if (st.editorOpen && st.unsavedWork.includes('slide-editor')) return fail('The slide editor has unsaved changes. Save or close it first.')
-        if (st.editorOpen) st.setOverlay({ editorOpen: false, editorThemeId: null })
+        // Another item's words in place of the operator's: theirs are saved first.
+        if (!already && !(await saveUnsavedWork('reflow-editor'))) return fail('The reflow editor could not save its changes.')
+        if (!(await saveUnsavedWork('slide-editor'))) return fail('The slide editor could not save its changes.')
+        if (useStore.getState().editorOpen) st.setOverlay({ editorOpen: false, editorThemeId: null })
         st.setScreen('service')
         // Open on this item already: its draft stays, and only a slide asked for moves it.
         if (already && slide === undefined) return done(`The reflow editor is already open on ${item.name}`)
@@ -354,12 +355,14 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         return done(already ? `Moved to slide ${(slide ?? 0) + 1} in the reflow editor` : 'Opened the reflow editor')
       }
       case 'open_prop_editor':
-        st.openOverlayEditor('prop', str(a.propId))
-        return done('Opened the prop in the editor')
-      case 'open_message_theme_editor':
-        st.openOverlayEditor('messageTheme', str(a.messageThemeId))
-        return done('Opened the message theme in the editor')
+      case 'open_message_theme_editor': {
+        if (!(await saveUnsavedWork('overlay-editor'))) return fail('The editor could not save its changes.')
+        if (call.name === 'open_prop_editor') st.openOverlayEditor('prop', str(a.propId))
+        else st.openOverlayEditor('messageTheme', str(a.messageThemeId))
+        return done(call.name === 'open_prop_editor' ? 'Opened the prop in the editor' : 'Opened the message theme in the editor')
+      }
       case 'open_theme_editor':
+        if (!(await saveUnsavedWork('slide-editor'))) return fail('The slide editor could not save its changes.')
         st.openThemeEditor(str(a.themeId))
         return done('Opened the theme editor')
       case 'open_template_editor':
@@ -380,19 +383,21 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       case 'open_window':
         return openWindow(str(a.window))
       case 'close_windows': {
-        // An editor with unsaved edits stays: closing it is the operator's to confirm.
-        const held = st.unsavedWork
-        const kept = held.filter(
+        // Each editor saves what it holds first. One that cannot stays open: closing it is the operator's to confirm.
+        for (const key of st.unsavedWork) await saveUnsavedWork(key)
+        const now = useStore.getState()
+        const held = now.unsavedWork
+        const kept = held.some(
           (k) =>
-            (k === 'slide-editor' && st.editorOpen) ||
-            (k === 'overlay-editor' && !!st.overlayEditor) ||
-            (k === 'reflow-editor' && !!st.reflow) ||
-            (k === 'stage-editor' && !!st.stageEditor)
-        ).length
-        st.closeOverlays(true)
+            (k === 'slide-editor' && now.editorOpen) ||
+            (k === 'overlay-editor' && !!now.overlayEditor) ||
+            (k === 'reflow-editor' && !!now.reflow) ||
+            (k === 'stage-editor' && !!now.stageEditor)
+        )
+        st.closeOverlays('unsaved')
         if (!held.includes('overlay-editor')) st.closeOverlayEditor()
         if (!held.includes('stage-editor')) st.closeStageEditor()
-        return done(kept ? 'Closed the open windows, except an editor with unsaved edits' : 'Closed the open windows')
+        return done(kept ? 'Closed the open windows, except an editor whose changes could not be saved' : 'Closed the open windows')
       }
       case 'set_view':
         if (a.view === 'grid' || a.view === 'list') st.setView(a.view)
@@ -501,7 +506,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       /* steps that keep the window in step (effects) */
       case 'load_schedule':
         await loadSchedule((a.id as string | null) ?? null)
-        return done('The Timer shows the schedule')
+        return done('The Schedule page shows it')
       default:
         return fail(`The window does not know how to ${call.name.replace(/_/g, ' ')}.`)
     }
@@ -548,14 +553,14 @@ export function openAssistantTarget(target: AssistantTarget, say?: (level: 'warn
       return
     case 'schedule': {
       /*
-       * The Timer shows the schedule it has loaded, and the assistant can make
+       * The page shows the schedule that is loaded, and the assistant can make
        * or change one without loading it: bring the one named up first, as the
-       * palette does. A running timer keeps its schedule.
+       * palette does. One with a session running stays.
        */
       const id = target.id && target.id !== st.schedule?.id ? target.id : null
       const name = st.schedules.find((x) => x.id === id)?.name
-      if (id && st.timer.running) {
-        say?.('warn', `The Timer is running another schedule. Stop it to show ${name ? `“${name}”` : 'this one'}.`)
+      if (id && st.timer.running && st.timer.label) {
+        say?.('warn', `Another schedule is running. Stop its timer to show ${name ? `“${name}”` : 'this one'}.`)
       } else if (id) {
         void showSchedule(id).catch((err: unknown) =>
           say?.('error', `Could not open the schedule. ${err instanceof Error ? err.message : ''}`.trim())
@@ -566,6 +571,9 @@ export function openAssistantTarget(target: AssistantTarget, say?: (level: 'warn
     }
     case 'screen':
       st.setScreen(target.screen)
+      return
+    case 'rail':
+      void runAssistantCall({ name: 'show_rail_tab', args: { tab: target.tab } })
       return
     case 'settings':
       st.setSettingsPage(target.page, target.tab ?? null)

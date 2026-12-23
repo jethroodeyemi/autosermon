@@ -4,11 +4,12 @@
  * Three resizable panes: the running order on the left, the slide deck in the
  * middle, and the program preview on the right. This
  * file owns the stage chrome (header, toolbar, footer), multi-selection, the
- * clipboard and every menu the design specifies for slides and service items;
+ * clipboard and every menu for slides and presentations;
  * the panes themselves live in their own components.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { ItemKind, LibraryCollection, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
+import type { MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
+import { POWERPOINT_FILTERS, type FileFilter } from '@shared/import-files'
 import { DECK_SIZES, PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
@@ -22,19 +23,21 @@ import { PanelGroup, type PanelSpec } from '@/components/layout/Panels'
 import {
   Badge,
   Button,
+  ClockIcon,
   ConfirmDialog,
-  Dot,
   Empty,
   InputGroup,
   PromptDialog,
   SearchIcon,
   Segmented,
+  cx,
   useMenu,
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
 import { DestinationDialog, type Destination } from '@/overlays/DestinationDialog'
 import { slideForAsset } from '@/components/media/shared'
+import { IMPORTED, pickAndImport } from '@/lib/importFiles'
 import { MediaDock } from './MediaDock'
 import { HeardRail } from './HeardRail'
 import { LibrarySidebar } from './LibrarySidebar'
@@ -47,6 +50,7 @@ import { DECK_PAD, fittedCardWidth, lastDeckWidth, subscribeDeckWidth } from './
 import { shiftRange, shownSelection, toggleSlide } from './deckSelection'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { useSlideActionMenu } from './slideActions'
+import { goToNextTime, useGoToNextMenu } from './goToNext'
 import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
@@ -78,26 +82,6 @@ const STAGE_PANELS: PanelSpec[] = [
   MEDIA_DOCK
 ]
 const STAGE_PANEL_IDS = STAGE_PANELS.map((p) => p.id)
-
-const QUICK_OUTPUTS = 'Quick outputs'
-
-/**
- * What an import can add to the library, read again once it is done rather
- * than the whole library. Not its pictures: main names them with the items
- * when an import brought any, and the deck asks for each one it draws, so
- * reading the whole media list again after a text file was work for nothing.
- * Imports leave the trash alone.
- */
-const IMPORTED: LibraryCollection[] = ['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates']
-
-/** Song files the importers read as songs; see importers.ts. */
-const SONG_FILES = { name: 'Song files', extensions: ['txt', 'md', 'xml', 'pro', 'pro6', 'pro5', 'pdf', 'docx'] }
-
-/** The two kinds an operator moves an item between; the rest are made by what imports them. */
-const ITEM_TYPES: Array<{ kind: ItemKind; label: string }> = [
-  { kind: 'song', label: 'Song' },
-  { kind: 'presentation', label: 'Presentation' }
-]
 
 /**
  * Whether the deck's key handler acts on a key (ServiceScreen onKeyDown): the
@@ -261,12 +245,10 @@ export const ServiceScreen: React.FC = () => {
   const setOverlay = useStore((st) => st.setOverlay)
   const openEditor = useStore((st) => st.openEditor)
   const openReflowEditor = useStore((st) => st.openReflowEditor)
-  const setScreen = useStore((st) => st.setScreen)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const setActiveItem = useStore((st) => st.setActiveItem)
   const createItem = useStore((st) => st.createItem)
   const updateItem = useStore((st) => st.updateItem)
-  const savePlaylist = useStore((st) => st.savePlaylist)
   const deleteItem = useStore((st) => st.deleteItem)
   const deleteItems = useStore((st) => st.deleteItems)
   const addSlides = useStore((st) => st.addSlides)
@@ -277,12 +259,12 @@ export const ServiceScreen: React.FC = () => {
   const moveSlide = useStore((st) => st.moveSlide)
   const applyTheme = useStore((st) => st.applyTheme)
   const goLiveSlide = useStore((st) => st.goLiveSlide)
-  const setAudience = useStore((st) => st.setAudience)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
   const setActivePlaylist = useStore((st) => st.setActivePlaylist)
 
   const { menu, openAt, openUnder } = useMenu()
   const slideActions = useSlideActionMenu()
+  const goToNext = useGoToNextMenu()
   const { push } = useToast()
   const { initialSizes, onSizes } = useRailPanelSizes('service', PANEL_IDS, 'sidebar')
   // Its own group id, so the dock's height is remembered apart from the
@@ -291,6 +273,7 @@ export const ServiceScreen: React.FC = () => {
 
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
   const item = (activeItemId ? itemById.get(activeItemId) : undefined) ?? null
+  const nextTime = goToNextTime(item)
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
   /*
    * Where the deck shows the open item: among the rest of the open playlist,
@@ -483,7 +466,6 @@ export const ServiceScreen: React.FC = () => {
   const [placing, setPlacing] = useState<{
     title: string
     what: string
-    kind?: ItemKind
     run: (destination: Destination) => Promise<void>
   } | null>(null)
 
@@ -505,7 +487,7 @@ export const ServiceScreen: React.FC = () => {
             .map((p) => p.name)
             .join(', ')}.`
         : ''
-    const what = deleteTarget.length === 1 ? `“${deleteTarget[0].name}” and its` : `${deleteTarget.length} items and their`
+    const what = deleteTarget.length === 1 ? `“${deleteTarget[0].name}” and its` : `${deleteTarget.length} presentations and their`
     return `Delete ${what} ${slides} slide${slides === 1 ? '' : 's'}?${also}`
   }, [deleteTarget, playlists])
   /** The slides a Delete is asking about, and the item they are in. */
@@ -649,29 +631,6 @@ export const ServiceScreen: React.FC = () => {
     [item, push, updateItem]
   )
 
-  const addToQuickOutputs = useCallback(
-    async (index: number, from: ServiceItem | null = item): Promise<void> => {
-      const slide = from?.slides[index]
-      if (!slide) return
-      const existing = items.find((i) => i.name === QUICK_OUTPUTS)
-      /*
-       * A library-only container: not filed into whatever running order is
-       * open, and not switched to on the deck. The first use of this used to
-       * do both, so sending a slide to quick outputs mid-service silently
-       * added the container to that Sunday's order and moved the deck to it.
-       */
-      const target =
-        existing ??
-        (await createItem(
-          { name: QUICK_OUTPUTS, kind: 'assets', color: '#f0a24b', playlistId: null },
-          { activate: false }
-        ))
-      await addSlides(target.id, [cloneSlide(slide)])
-      push('success', `Added to “${QUICK_OUTPUTS}”.`)
-    },
-    [addSlides, createItem, item, items, push]
-  )
-
   const confirmDeleteSlides = useCallback(async (): Promise<void> => {
     if (!deleteSlides) return
     const { itemId, indices } = deleteSlides
@@ -718,7 +677,7 @@ export const ServiceScreen: React.FC = () => {
             ? {
                 label: (
                   <>
-                    {t.name} <Badge title="New items start with this theme">Default</Badge>
+                    {t.name} <Badge title="New presentations start with this theme">Default</Badge>
                   </>
                 )
               }
@@ -800,7 +759,7 @@ export const ServiceScreen: React.FC = () => {
     (assets: MediaAsset[], target: ServiceItem | null = item) => {
       if (assets.length === 0) return
       if (!target) {
-        push('warn', 'Open a service item first.')
+        push('warn', 'Open a presentation first.')
         return
       }
       void addSlides(target.id, assets.map(slideForAsset))
@@ -809,43 +768,28 @@ export const ServiceScreen: React.FC = () => {
     [addSlides, item, push]
   )
 
+  /** `toolbar` is the menu above the slides, beside its own Theme, Edit slide and Reflow buttons. */
   const itemMenuFor = useCallback(
-    (target: ServiceItem, opts?: { canDelete?: boolean }): MenuItemSpec[] => [
+    (target: ServiceItem, opts?: { canDelete?: boolean; toolbar?: boolean }): MenuItemSpec[] => [
       {
         label: 'Copy slides',
         onSelect: () => {
           copySlideObjects(target.slides)
-          push('info', `${target.slides.length} slides copied.`)
+          push('info', target.slides.length === 1 ? '1 slide copied.' : `${target.slides.length} slides copied.`)
         }
       },
       { label: 'Download slide images', onSelect: () => void downloadImages(target) },
       // One item as a .asitem file. File → Export… exports the open playlist instead.
       { label: 'Export…', onSelect: () => void exportItem(target) },
-      { label: 'Edit service item', onSelect: () => openEditor(target.id, 0) },
-      // Every slide's words in one list, as ProPresenter's Reflow.
-      { label: 'Reflow', onSelect: () => openReflowEditor(target.id, 0) },
+      ...(opts?.toolbar
+        ? []
+        : [
+            { label: 'Edit slide', onSelect: () => openEditor(target.id, 0) },
+            // Every slide's words in one list, as ProPresenter's Reflow.
+            { label: 'Reflow', onSelect: () => openReflowEditor(target.id, 0) }
+          ]),
       { label: 'Edit name', onSelect: () => setRenameTarget(target) },
-      /*
-       * Song or presentation, changed after the fact.
-       *
-       * Only a song is followed while the service runs, and before this the
-       * kind was fixed by whatever made the item — so lyrics pasted through
-       * Quick import were a presentation for good, and nothing said so.
-       */
-      {
-        label: 'Type',
-        items: ITEM_TYPES.map((t) => ({
-          label: t.label,
-          checked: target.kind === t.kind,
-          onSelect: () => {
-            if (target.kind === t.kind) return
-            void updateItem(target.id, (it) => ({ ...it, kind: t.kind })).then(() =>
-              push('success', `“${target.name}” is now a ${t.label.toLowerCase()}.`)
-            )
-          }
-        }))
-      },
-      { label: 'Theme', items: themeItems(target) },
+      ...(opts?.toolbar ? [] : [{ label: 'Theme', items: themeItems(target) }]),
       /*
        * Named for what it does, and only offered where it makes sense.
        *
@@ -865,28 +809,14 @@ export const ServiceScreen: React.FC = () => {
   )
 
   /**
-   * The same menu for several items picked in the library: their type and
-   * theme set together, exported as one file each, or deleted together.
+   * The same menu for several items picked in the library: their theme set
+   * together, exported as one file each, or deleted together.
    */
   const itemsMenuFor = useCallback(
     (targets: ServiceItem[], opts?: { canDelete?: boolean }): MenuItemSpec[] => {
       const shared = (pick: (t: ServiceItem) => string | null): string | null =>
         targets.every((t) => pick(t) === pick(targets[0]!)) ? pick(targets[0]!) : null
-      const kind = shared((t) => t.kind)
       return [
-        {
-          label: 'Type',
-          items: ITEM_TYPES.map((t) => ({
-            label: t.label,
-            checked: kind === t.kind,
-            onSelect: () => {
-              void updateItemsWith(
-                targets.map((x) => x.id),
-                (it) => (it.kind === t.kind ? it : { ...it, kind: t.kind })
-              ).then(() => push('success', `${targets.length} items are now ${t.label.toLowerCase()}s.`))
-            }
-          }))
-        },
         {
           label: 'Theme',
           // What the store's applyTheme does to one item, done to all of them in one update.
@@ -894,7 +824,7 @@ export const ServiceScreen: React.FC = () => {
             void updateItemsWith(
               targets.map((x) => x.id),
               (it) => ({ ...it, themeId: theme.id, slides: it.slides.map((sl) => themeItemSlide(sl, theme)) })
-            ).then(() => push('success', `Applied “${theme.name}” to ${targets.length} items.`))
+            ).then(() => push('success', `Applied “${theme.name}” to ${targets.length} presentations.`))
           })
         },
         {
@@ -908,59 +838,19 @@ export const ServiceScreen: React.FC = () => {
           ? []
           : [
               { sep: true },
-              { label: `Delete ${targets.length} items from library`, right: isMac ? keyLabel('Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget(targets) }
+              { label: `Delete ${targets.length} presentations from library`, right: isMac ? keyLabel('Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget(targets) }
             ])
       ]
     },
     [push, themeRows]
   )
 
-  /**
-   * Imports files into the folder the operator said.
-   *
-   * Everything used to land by kind and the operator went looking. Now the
-   * answer is taken first and main makes the items there: in that folder,
-   * and as songs when song files were asked for.
-   */
-  const importDocuments = useCallback(
-    async (destination?: Destination, only?: { name: string; extensions: string[] }, kind?: ItemKind): Promise<void> => {
-      try {
-        // A kind of file asked for by name gets a picker showing only that kind.
-        let paths: string[] | undefined
-        if (only) {
-          const picked = await window.autosermon['doc:openDialog']([only], true)
-          if (picked.canceled || picked.paths.length === 0) return
-          paths = picked.paths
-        }
-        /*
-         * Main is told where the items go, so it makes them there. Song files
-         * are songs: a lyrics file without section labels is read as a
-         * presentation, and only a song is followed while the service runs.
-         */
-        const into: { folderId?: string; kind?: ItemKind } = {}
-        if (destination) into.folderId = destination.folderId
-        if (kind === 'song') into.kind = kind
-        // The import says what went wrong itself, in a toast of its own.
-        const res = await window.autosermon['doc:import'](paths, into)
-        if (!res.ok) return
-        // Only what an import can make is read again, and of the items only the new ones.
-        await refreshLibrary(IMPORTED, res.created.items)
-        if (destination) {
-          if (destination.playlistId) {
-            const pl = useStore.getState().playlists.find((p) => p.id === destination.playlistId)
-            if (pl) {
-              const fresh = res.created.items.filter((id) => !pl.itemIds.includes(id))
-              if (fresh.length) await savePlaylist({ ...pl, itemIds: [...pl.itemIds, ...fresh] })
-            }
-          }
-        }
-        // The import already said what it made; a second toast here repeated it.
-        if (res.created.items[0]) setActiveItem(res.created.items[0])
-      } catch (err) {
-        push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
-      }
+  /** Files of this kind, or any Import reads: picked, then asked about (ImportDialog). */
+  const importPicked = useCallback(
+    (filters?: FileFilter[]): void => {
+      void pickAndImport(filters).catch((err: unknown) => push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim()))
     },
-    [push, refreshLibrary, savePlaylist, setActiveItem]
+    [push]
   )
 
   /**
@@ -988,28 +878,14 @@ export const ServiceScreen: React.FC = () => {
     }
   }, [push, refreshLibrary, setActivePlaylist])
 
-  /** Asks where imported files go, then runs the import. */
-  const askThenImport = useCallback(
-    (kind: ItemKind, only?: { name: string; extensions: string[] }) =>
-      setPlacing({
-        title: 'Import into',
-        what: 'Imported',
-        kind,
-        run: (destination) => importDocuments(destination, only, kind)
-      }),
-    [importDocuments]
-  )
-
   const newPresentation = useCallback(
     () =>
       setPlacing({
         title: 'New presentation',
-        what: 'Untitled item',
-        kind: 'presentation',
+        what: 'Untitled presentation',
         run: async (d) => {
           const made = await createItem({
             name: d.newItemName,
-            kind: 'presentation',
             folderId: d.folderId,
             playlistId: d.playlistId,
             slides: [textSlide('Click to add text')]
@@ -1020,7 +896,7 @@ export const ServiceScreen: React.FC = () => {
     [createItem, setActiveItem]
   )
 
-  // File ▸ New item in the menu bar, the same as a blank presentation here.
+  // File ▸ New Presentation in the menu bar, the same as New presentation here.
   const menuRequest = useStore((st) => st.menuRequest)
   useEffect(() => {
     if (menuRequest !== 'item:new') return
@@ -1029,32 +905,22 @@ export const ServiceScreen: React.FC = () => {
   }, [menuRequest, newPresentation, setOverlay])
 
   /*
-   * One entry per thing it does. Three song entries used to open the same
-   * file picker, and Quick import sat here twice under two names. Only what
-   * adds content: the web display has its switch in the Program panel's menu,
-   * and other computers are listed in Settings → Network.
+   * One entry per thing it does, and only what adds content here. New song
+   * and Quick import were one window under two names, Song files took any
+   * text, and Bible verse only went to the Bible page (22 Dec).
    */
   const addContentItems = useCallback(
     (): MenuItemSpec[] => [
-      { label: 'New song', onSelect: () => setOverlay({ quickImportOpen: 'song' }) },
       { label: 'New presentation', onSelect: newPresentation },
-      { label: 'Quick import', right: keyLabel('Shift+I'), onSelect: () => setOverlay({ quickImportOpen: true }) },
       { sep: true },
-      {
-        label: 'Import a service…',
-        onSelect: () => void importService()
-      },
-      {
-        label: 'PowerPoint…',
-        onSelect: () =>
-          askThenImport('presentation', { name: 'PowerPoint', extensions: ['pptx', 'ppsx', 'ppt', 'pps'] })
-      },
-      { label: 'Song files…', onSelect: () => askThenImport('song', SONG_FILES) },
+      { label: 'Import text…', right: keyLabel('Shift+I'), onSelect: () => setOverlay({ quickImportOpen: true }) },
+      { label: 'Import files…', onSelect: () => importPicked() },
+      { label: 'Import PowerPoint…', onSelect: () => importPicked(POWERPOINT_FILTERS) },
+      { label: 'Import a service…', onSelect: () => void importService() },
       { sep: true },
-      { label: 'Media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
-      { label: 'Bible verse', onSelect: () => setScreen('verses') }
+      { label: 'Media…', onSelect: () => setOverlay({ mediaModal: 'media' }) }
     ],
-    [askThenImport, importService, newPresentation, setOverlay, setScreen]
+    [importPicked, importService, newPresentation, setOverlay]
   )
 
   const openAddContent = useCallback(
@@ -1115,14 +981,16 @@ export const ServiceScreen: React.FC = () => {
         },
         // E belongs to a song's Ending while section keys are on; Ctrl+E (⌘E) always opens the editor.
         { label: 'Edit slide', right: isSectionKey('e', target) ? keyLabel('Mod+E') : 'E', onSelect: () => openEditor(target.id, index) },
-        { label: 'Reflow', right: keyLabel('Mod+R'), onSelect: () => openReflowEditor(target.id, index) },
-        { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(target.id, index) },
         { label: many ? `Copy ${sel.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? sel : [index], target) },
         { label: 'Rename…', onSelect: () => setSlideRename(index) },
-        { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index, target) },
+        // As ProPresenter's: with a selection part disabled, Disable takes the rest too, and then Enable is offered.
+        targets.every((i) => target.slides[i]?.disabled)
+          ? { label: many ? `Enable ${count} slides` : 'Enable', onSelect: () => forEach(({ disabled: _off, ...sl }) => sl) }
+          : { label: many ? `Disable ${count} slides` : 'Disable', onSelect: () => forEach((sl) => ({ ...sl, disabled: true })) },
         { sep: true },
-        // What the slides do as they go live, as ProPresenter's Add Action and Add Media Action.
+        // What the slides do as they go live, as ProPresenter's Add Action.
         ...slideActions.entries(target, targets),
+        goToNext.slideEntry(target, targets),
         { sep: true },
         {
           label: many ? `Group ${count} slides` : 'Group',
@@ -1167,15 +1035,13 @@ export const ServiceScreen: React.FC = () => {
       ]
     },
     [
-      addToQuickOutputs,
       askDelete,
       copySlides,
       duplicateSlides,
-      goLiveSlide,
+      goToNext,
       groupOptions,
       isSectionKey,
       openEditor,
-      openReflowEditor,
       setOverlay,
       slideActions,
       slideThemeItems,
@@ -1367,16 +1233,6 @@ export const ServiceScreen: React.FC = () => {
 
   /* ---------------------------------------------------------- render */
 
-  const present = useCallback(() => {
-    if (!item || item.slides.length === 0) {
-      push('info', 'Add a slide before presenting.')
-      return
-    }
-    void goLiveSlide(item.id, 0)
-      .then(() => setAudience(true))
-      .catch((err: unknown) => push('error', `Could not present. ${err instanceof Error ? err.message : ''}`.trim()))
-  }, [goLiveSlide, item, push, setAudience])
-
   /*
    * The deck's handlers, each one function for the life of the screen.
    *
@@ -1535,12 +1391,11 @@ export const ServiceScreen: React.FC = () => {
       <div className={s.stageHeader}>
         <div className={s.titleWrap}>
           <span className={s.itemName} title={item?.name}>
-            {item?.name ?? 'No service item'}
+            {item?.name ?? 'No presentation'}
           </span>
-          <span className={s.itemMeta}>
-            {item ? `${item.slides.length} slides` : '0 slides'}
-            {playlist ? ` · in ${playlist.name}` : ''}
-          </span>
+          {/* Each whole or not at all: what does not fit the row goes to a line below, out of sight. */}
+          <span className={s.itemMeta}>{`${item?.slides.length ?? 0} ${item?.slides.length === 1 ? 'slide' : 'slides'}`}</span>
+          {playlist && <span className={s.itemMeta}>{`· in ${playlist.name}`}</span>}
         </div>
         <Button onClick={openAddContent}>
           + Add content <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
@@ -1549,7 +1404,6 @@ export const ServiceScreen: React.FC = () => {
           title={!slideBuilder.allowed ? slideBuilder.message : aiProvider.ready ? undefined : AI_PROVIDER_NEEDED}
           onClick={() => setOverlay({ quickImportOpen: 'ai' })}
         >
-          <Dot color={slideBuilder.allowed && aiProvider.ready ? 'var(--accent)' : 'var(--fg-ghost)'} />
           AI slide builder
           <LockBadge gate={slideBuilder} />
         </Button>
@@ -1573,17 +1427,17 @@ export const ServiceScreen: React.FC = () => {
         <Button
           icon
           variant="subtle"
-          title="Item options"
-          aria-label="Service item options"
+          title="Presentation options"
+          aria-label="Presentation options"
           disabled={!item}
-          onClick={(e) => item && openUnder(e, itemMenuFor(item))}
+          onClick={(e) => item && openUnder(e, itemMenuFor(item, { toolbar: true }))}
         >
           ···
         </Button>
       </div>
 
       <div className={s.toolbar}>
-        <InputGroup style={{ width: 240 }}>
+        <InputGroup className={s.slideFilter}>
           <SearchIcon size={12} color="var(--fg-subtle)" />
           <input
             value={slideFilter}
@@ -1604,6 +1458,17 @@ export const ServiceScreen: React.FC = () => {
           )}
         </InputGroup>
         <span className="spacer" />
+        <Button
+          disabled={!item || item.slides.length === 0}
+          title="Go to next timer"
+          aria-label={nextTime ? `Go to next: ${nextTime}` : 'Go to next'}
+          onClick={(e) => item && openUnder(e, goToNext.itemEntries(item), 200)}
+        >
+          <ClockIcon />
+          <span className={s.toolWords}>{nextTime ? 'Go to next:' : 'Go to next'}</span>
+          {nextTime}
+          <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
+        </Button>
         <Segmented
           value={view}
           onChange={setView}
@@ -1612,11 +1477,8 @@ export const ServiceScreen: React.FC = () => {
             { value: 'list', label: 'List' }
           ]}
         />
-        <span className={s.sizeLabel}>Size</span>
+        <span className={cx(s.sizeLabel, s.toolWords)}>Size</span>
         <SizeSlider deck={deckRef} />
-        <Button size="md" style={{ marginLeft: 8 }} title="Present from the first slide" onClick={present}>
-          ▶ Present
-        </Button>
       </div>
 
       {/*
@@ -1681,7 +1543,7 @@ export const ServiceScreen: React.FC = () => {
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <p style={{ margin: 0, maxWidth: 380, lineHeight: 1.6 }} className="pretty">
-                {items.length === 0 ? 'Your library is empty' : 'No service item selected'}
+                {items.length === 0 ? 'Your library is empty' : 'No presentation selected'}
               </p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" size="md" onClick={openAddContent}>
@@ -1728,7 +1590,7 @@ export const ServiceScreen: React.FC = () => {
 
       <PromptDialog
         open={renameTarget !== null}
-        title="Rename service item"
+        title="Rename presentation"
         label="Name"
         defaultValue={renameTarget?.name ?? ''}
         confirmLabel="Rename"
@@ -1758,7 +1620,6 @@ export const ServiceScreen: React.FC = () => {
         open={placing !== null}
         title={placing?.title ?? ''}
         what={placing?.what ?? ''}
-        kind={placing?.kind}
         confirmLabel="Continue"
         onConfirm={(destination) => {
           const pending = placing
@@ -1795,6 +1656,7 @@ export const ServiceScreen: React.FC = () => {
       />
 
       {slideActions.dialogs}
+      {goToNext.dialogs}
       {menu}
     </>
   )

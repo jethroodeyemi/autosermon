@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { doneButton, saveNow } from './saving'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { MediaAsset, MediaCrop, MediaFit, MediaLayer, Output, ProgramState, ServiceItem, Slide } from '../../src/shared/types'
 
@@ -138,7 +139,7 @@ async function chooseFit(fit: MediaFit, crop?: MediaCrop): Promise<void> {
 }
 
 async function save(): Promise<void> {
-  await h.page.locator('button[title^="Save ("]').click()
+  await saveNow(h.page)
 }
 
 /** Puts the first slide of the item live, as it is saved. */
@@ -356,6 +357,23 @@ test('a picture layer takes every fit from the inspector, on the canvas and on t
 
 /* ------------------------------------------------------------- backgrounds */
 
+test('a picture shorter than a line of text fills its box on the output', async () => {
+  const item = await saved()
+  const [slide] = item.slides
+  const thin = { ...(slide.layers[0] as MediaLayer), rect: { x: 480, y: 520, w: 960, h: 8 }, fit: 'fill' as const }
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: ITEM, slideIndex: 0, slide: { ...slide, layers: [thin] } })
+  const drawn = out.locator(`${OUTPUT} img[data-media="layer"]`)
+  await expect(drawn).toBeVisible()
+  const off = await drawn.evaluate((img) => {
+    const a = img.getBoundingClientRect()
+    const b = img.parentElement!.getBoundingClientRect()
+    return { box: b.height, top: a.top - b.top, bottom: a.bottom - b.bottom }
+  })
+  expect(off.box, 'the box is not thinner than a line of text').toBeLessThan(12)
+  expect(Math.abs(off.top), JSON.stringify(off)).toBeLessThan(0.5)
+  expect(Math.abs(off.bottom), JSON.stringify(off)).toBeLessThan(0.5)
+})
+
 test('a slide background takes every fit from the inspector, on the canvas and on the output', async () => {
   test.setTimeout(120_000)
   await openEditor()
@@ -394,7 +412,7 @@ test('a slide background takes every fit from the inspector, on the canvas and o
 
 test('both are kept: closing and reopening the editor shows them as they were set', async () => {
   // Nothing unsaved, so the editor closes without asking.
-  await h.page.locator('[data-screen-label="Slide editor"]').getByRole('button', { name: 'Close', exact: true }).click()
+  await doneButton(h.page.locator('[data-screen-label="Slide editor"]')).click()
   await expect.poll(() => storeState<boolean>(h.page, 'editorOpen'), { timeout: 5000 }).toBe(false)
 
   const item = await saved()

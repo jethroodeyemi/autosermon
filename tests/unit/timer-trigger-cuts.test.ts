@@ -18,7 +18,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ServiceContext } from '../../src/main/context'
 import { defaultSettings } from '../../src/shared/defaults'
-import type { Schedule, Session, Settings } from '../../src/shared/types'
+import type { Schedule, Session } from '../../src/shared/types'
+import { startTimers, type TimerRig } from './timer-rig'
 
 vi.mock('electron', () => {
   const display = {
@@ -79,11 +80,9 @@ describe('a slide the app puts up with a cut and no claim', () => {
 describe('the timer starting a session with a trigger slide', () => {
   const T0 = new Date(2026, 11, 20, 10, 0, 0).getTime()
   let root = ''
-  let timer: Awaited<typeof import('../../src/main/services/timer')>['default']
-  const handlers = new Map<string, (...args: unknown[]) => unknown>()
-  const call = async <T,>(key: string, ...args: unknown[]): Promise<T> => (await handlers.get(key)!(...args)) as T
+  let rig: TimerRig
+  const call = <T,>(key: string, ...args: unknown[]): Promise<T> => rig.call<T>(key, ...args)
   const shows: Array<{ itemId: string; opts: Record<string, unknown> | undefined }> = []
-  const settings: Settings = defaultSettings()
   let ctx: ServiceContext
   const items: Record<string, unknown> = {
     'item-b': { id: 'item-b', slides: [slideOf('sb')], arrangement: [] },
@@ -94,28 +93,16 @@ describe('the timer starting a session with a trigger slide', () => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
     root = mkdtempSync(join(tmpdir(), 'timer-trigger-'))
-    ctx = {
-      paths: { root },
-      handle: (key: string, fn: (...args: unknown[]) => unknown) => void handlers.set(key, fn),
-      emit: () => undefined,
-      toast: () => undefined,
-      settings: () => settings,
-      services: {
-        // A schedule the library does not hold: the timer writes nothing back.
-        library: { getItem: (id: string) => items[id], getSchedule: () => undefined },
-        program: {
-          state: () => ({ stageMessage: null }),
-          setStageMessage: () => undefined,
-          clearSlide: () => undefined,
-          show: (content: { itemId: string }, opts?: Record<string, unknown>) => {
-            shows.push({ itemId: content.itemId, opts })
-            return true
-          }
+    rig = await startTimers(root, {
+      library: { getItem: (id: string) => items[id] },
+      program: {
+        show: (content: { itemId: string }, opts?: Record<string, unknown>) => {
+          shows.push({ itemId: content.itemId, opts })
+          return true
         }
       }
-    } as unknown as ServiceContext
-    timer = (await import('../../src/main/services/timer')).default
-    await timer.register(ctx)
+    })
+    ctx = rig.ctx
     const parts: Session[] = [
       { id: 'a', name: 'a', duration: 10, triggered: false },
       { id: 'b', name: 'b', duration: 60, triggered: false, triggerItemId: 'item-b', triggerSlideIndex: 0 },
@@ -126,7 +113,7 @@ describe('the timer starting a session with a trigger slide', () => {
   })
 
   afterAll(async () => {
-    await timer.dispose?.()
+    await rig.close()
     vi.useRealTimers()
     rmSync(root, { recursive: true, force: true })
   })

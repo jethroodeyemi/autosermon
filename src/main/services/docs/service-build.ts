@@ -203,7 +203,7 @@ export const buildService = (
     for (const sheet of mine) {
       if (sessions.some((s) => (s.kind ?? 'other') === sheet.segment)) continue
       warnings.push(
-        `${plan.name} has no ${sheet.segment} item. ${sheet.items.length === 1 ? '1 song was' : `${sheet.items.length} songs were`} added at the end.`
+        `${plan.name} has no ${sheet.segment} session. ${sheet.items.length === 1 ? '1 song was' : `${sheet.items.length} songs were`} added at the end.`
       )
       for (const item of sheet.items) {
         const copy = plans.length > 1 ? copyItem(item, plan.name) : item

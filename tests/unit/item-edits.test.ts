@@ -102,6 +102,36 @@ describe('updateItemsWith', () => {
     expect(calls).toEqual([['c']])
   })
 
+  it('takes back what the library would not save, and leaves alone an item changed again since', async () => {
+    const w = (globalThis as unknown as { window: { autosermon: Record<string, unknown> } }).window
+    w.autosermon['library:saveItems'] = async () => {
+      await gate
+      throw new Error('The disk is full.')
+    }
+    const before = useStore.getState().items
+    const failed = updateItemsWith(['a', 'b'], (it) => ({ ...it, folderId: 'f3' }))
+    expect(useStore.getState().items.map((i) => i.folderId)).toEqual(['f3', 'f3', 'f1'])
+    // Changed again while the first save is still out: this one is the newer.
+    const newer = { ...useStore.getState().items[1], name: 'item two' }
+    useStore.setState((st) => ({ items: st.items.map((i) => (i.id === 'b' ? newer : i)) }))
+    release()
+    await expect(failed).rejects.toThrow('The disk is full.')
+    expect(useStore.getState().items[0]).toBe(before[0])
+    expect(useStore.getState().items[1]).toBe(newer)
+  })
+
+  it('shows an item as the library has it when saving the one item fails', async () => {
+    const w = (globalThis as unknown as { window: { autosermon: Record<string, unknown> } }).window
+    w.autosermon['library:saveItem'] = async () => {
+      throw new Error('The disk is full.')
+    }
+    const before = useStore.getState().items
+    const failed = useStore.getState().updateItem('a', (it) => ({ ...it, name: 'item one' }))
+    expect(useStore.getState().items[0].name).toBe('item one')
+    await expect(failed).rejects.toThrow('The disk is full.')
+    expect(useStore.getState().items[0]).toBe(before[0])
+  })
+
   it('leaves alone, in the store action, an item handed back as it was given', async () => {
     release()
     const saved = await useStore.getState().updateItems(['a', 'b'], (it) => (it.id === 'a' ? { ...it, name: 'item one' } : it))

@@ -1,6 +1,7 @@
 /**
- * Settings pages for the machine itself: folders, account, permissions,
- * recovery, features, version, recorder, integrations.
+ * Settings pages for the machine itself: folders, account, access to the
+ * microphone and camera, recovery, General (pages, setup, version), recorder,
+ * integrations.
  *
  * Each test drives the control the way an operator does (a click, a typed
  * value, a key) and asserts what it does underneath: the setting main holds,
@@ -23,11 +24,11 @@ import {
   failIpc,
   flip,
   ipcCalls,
+  mediaAccess,
   numberRow,
   openPage,
   recordShell,
   setAccount,
-  setOnline,
   setting,
   shellCalls,
   spyIpc,
@@ -207,68 +208,51 @@ test.describe('Account', () => {
   })
 })
 
-/* ---------------------------------------------------------- permissions */
+/* --------------------------------------------------------------- access */
 
-test.describe('Permissions', () => {
+test.describe('Microphone and camera access', () => {
   test.beforeAll(async () => {
     await spyIpc(h, ['system:permissions', 'system:requestPermission'])
   })
-
-  test('Re-check reads the permissions again', async () => {
-    await openPage(h, 'permissions')
-    await expect(button(h.page, 'Re-check')).toBeEnabled()
-    const before = (await ipcCalls(h, 'system:permissions')).length
-
-    await button(h.page, 'Re-check').click()
-
-    await expect.poll(async () => (await ipcCalls(h, 'system:permissions')).length).toBeGreaterThan(before)
+  test.afterAll(async () => {
+    await mediaAccess(h, 'granted')
   })
 
-  test('a failed read shows a note, and Retry reads again and clears it', async () => {
-    await openPage(h, 'permissions')
-    await expect(button(h.page, 'Re-check')).toBeEnabled()
-    await failIpc(h, 'system:permissions', 1)
-
-    await button(h.page, 'Re-check').click()
-    const note = h.page.getByText('Could not read permissions.')
-    await expect(note).toBeVisible()
-
-    await button(h.page, 'Retry').click()
-    await expect(note).toBeHidden()
-  })
-
-  for (const [what, privacy] of [
-    ['Microphone', 'ms-settings:privacy-microphone'],
-    ['Camera', 'ms-settings:privacy-webcam']
+  for (const [what, page, privacy] of [
+    ['Microphone', 'transcription', 'ms-settings:privacy-microphone'],
+    ['Camera', 'inputs', 'ms-settings:privacy-webcam']
   ] as const) {
-    test(`${what} → Request asks main for ${what.toLowerCase()} access${process.platform === 'win32' ? ' and opens the Windows privacy settings' : ''}`, async () => {
+    test(`${what} access → Allow asks main for ${what.toLowerCase()} access${process.platform === 'win32' ? ' and opens the Windows privacy settings' : ''}`, async () => {
       test.skip(process.platform === 'darwin', 'macOS shows its own prompt, which a spec cannot answer')
+      await mediaAccess(h, 'denied')
       await recordShell(h)
-      await openPage(h, 'permissions')
-      await expect(button(h.page, 'Request').first()).toBeEnabled()
-      const row = h.page.locator('div').filter({ has: h.page.getByText(what, { exact: true }) }).filter({ has: button(h.page, 'Request') }).last()
+      await openPage(h, 'version')
+      await openPage(h, page)
+      const row = h.page.locator('div').filter({ has: h.page.getByText(`${what} access`, { exact: true }) }).filter({ has: button(h.page, 'Allow') }).last()
       const before = (await ipcCalls(h, 'system:requestPermission')).length
 
-      await row.getByRole('button', { name: 'Request' }).click()
+      await row.getByRole('button', { name: 'Allow' }).click()
 
       await expect
         .poll(async () => (await ipcCalls(h, 'system:requestPermission')).slice(before).map((args) => args[0]))
         .toEqual([what.toLowerCase()])
       if (process.platform === 'win32') await expect.poll(async () => (await shellCalls(h)).external).toEqual([privacy])
+      await expect(h.page.getByText(`${what} access`, { exact: true }), 'still not given, so still offered').toBeVisible()
+
+      // Given in the system's settings; the window coming back to the front reads it.
+      await mediaAccess(h, 'granted')
+      await h.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(h.page.getByText(`${what} access`, { exact: true })).toHaveCount(0)
     })
   }
 
-  test('Network → Check reports whether the computer is online', async () => {
-    await openPage(h, 'permissions')
-    const row = h.page.locator('div').filter({ has: h.page.getByText('Network', { exact: true }) }).filter({ has: button(h.page, 'Check') }).last()
-
-    await setOnline(h, false)
-    await row.getByRole('button', { name: 'Check' }).click()
-    await expect(row.getByText('Offline')).toBeVisible()
-
-    await setOnline(h, true)
-    await row.getByRole('button', { name: 'Check' }).click()
-    await expect(row.getByText('Online')).toBeVisible()
+  test('a failed read shows nothing to do rather than an error', async () => {
+    await mediaAccess(h, 'denied')
+    await openPage(h, 'version')
+    await failIpc(h, 'system:permissions', 1)
+    await openPage(h, 'transcription')
+    await expect(h.page.locator('select[title="Microphone"]')).toBeVisible()
+    await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)
   })
 })
 
@@ -377,29 +361,29 @@ test.describe('Recovery', () => {
   })
 })
 
-/* ------------------------------------------------------------- features */
+/* ---------------------------------------------------------------- pages */
 
-test.describe('Features', () => {
+test.describe('General → Pages', () => {
   const tab = (name: string) => h.page.locator(`header nav button:has-text("${name}")`)
 
   for (const [label, key, screen] of [
     ['Presentation', 'slides', 'service'],
-    ['Timer', 'timer', 'timer'],
+    ['Schedule', 'timer', 'timer'],
     ['Bible', 'bible', 'verses'],
     ['Recorder', 'recorder', 'recorder'],
     ['Stream', 'stream', 'stream']
   ] as const) {
     test(`${label} switch hides the ${label} tab and the screen, and turning it on brings both back`, async () => {
-      await openPage(h, 'features')
+      await openPage(h, 'version')
       await expect(tab(label)).toBeVisible()
 
       await flip(h.page, label)
       await expect.poll(() => setting<boolean>(h, `features.${key}`)).toBe(false)
       await expect(tab(label)).toBeHidden()
       await h.page.evaluate((s) => window.__STORE__.getState().setScreen(s), screen)
-      await expect(h.page.getByText(new RegExp(`The ${label} workspace is turned off`, 'i'))).toBeVisible()
+      await expect(h.page.getByText(`The ${label} page is turned off`)).toBeVisible()
 
-      await openPage(h, 'features')
+      await openPage(h, 'version')
       await flip(h.page, label)
       await expect.poll(() => setting<boolean>(h, `features.${key}`)).toBe(true)
       await expect(tab(label)).toBeVisible()
@@ -413,7 +397,7 @@ test.describe('Features', () => {
     await h.page.evaluate(() => window.__STORE__.getState().setScreen('stream'))
     await expect.poll(streamWindows, { timeout: 20_000 }).toBe(1)
 
-    await openPage(h, 'features')
+    await openPage(h, 'version')
     await flip(h.page, 'Stream')
 
     await expect.poll(streamWindows, { timeout: 20_000 }).toBe(0)
@@ -422,16 +406,29 @@ test.describe('Features', () => {
   })
 })
 
+/* ------------------------------------------------------- page to page */
+
+test('a page opens at its top, not where the last one was scrolled to', async () => {
+  const content = h.page.locator('section[class*="content"]:visible')
+  const top = (): Promise<number> => content.evaluate((el) => el.scrollTop)
+  await openPage(h, 'display')
+  await content.evaluate((el) => el.scrollTo(0, 300))
+  await expect.poll(top).toBe(300)
+  await h.page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI providers', exact: true }).click()
+  await expect(content.getByText('Anthropic', { exact: true }).last()).toBeVisible()
+  expect(await top()).toBe(0)
+})
+
 /* -------------------------------------------------------------- version */
 
-test.describe('Version', () => {
+test.describe('General → Version', () => {
   test('there is one release track: no update channel row, and a profile that still holds a channel works as before', async () => {
     await invoke(h.page, 'settings:patch', { version_channel: 'beta' })
     await openPage(h, 'version')
 
     await expect(h.page.locator('select[title="Update channel"]')).toHaveCount(0)
     await expect(h.page.getByText('Update channel')).toHaveCount(0)
-    await button(h.page, 'Check now').click()
+    await button(h.page, 'Check for updates').click()
     await expect(h.page.getByText('Updates are disabled in development builds.').first()).toBeVisible()
   })
 
@@ -458,13 +455,13 @@ test.describe('Version', () => {
     await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ tourOpen: false }))
   })
 
-  test('Check now, Download, Install and restart and Try again each ask main for their own step', async () => {
+  test('Check for updates, Download, Install and restart and Try again each ask main for their own step', async () => {
     await spyIpc(h, ['app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate'])
     const count = async (key: string): Promise<number> => (await ipcCalls(h, key)).length
     const setUpdate = (update: object): Promise<void> => h.page.evaluate((u) => window.__STORE__.setState({ update: u }), update)
     await openPage(h, 'version')
 
-    await button(h.page, 'Check now').click()
+    await button(h.page, 'Check for updates').click()
     await expect.poll(() => count('app:checkUpdates')).toBe(1)
 
     await setUpdate({ state: 'available', version: '9.9.9' })

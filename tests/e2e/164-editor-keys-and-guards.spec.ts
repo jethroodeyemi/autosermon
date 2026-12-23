@@ -7,8 +7,8 @@
  * the slide editor's tooltips name did nothing, a slide copied in one editor
  * was gone in the next, a prop editor offered a slide transition no screen
  * plays, a theme's text box offered a Visibility the theme never kept, and
- * closing the window over a theme or stage layout's edits dropped them
- * without asking. A scripture theme is a theme (19 Dec), edited in the same
+ * closing the window over a theme or stage layout's edits dropped them, where
+ * it now saves them. A scripture theme is a theme (19 Dec), edited in the same
  * editor, so the theme editor's tests here are run on one.
  *
  * Driven the way an operator does it. Everything this spec writes carries
@@ -17,6 +17,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { Rig, slideOf, textLayer, shapeLayer } from './editor-kit'
+import { doneButton, moreButton, refuseSaves } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Prop, StageLayout, StageObject, Theme } from '../../src/shared/types'
@@ -55,12 +56,13 @@ async function openThemeEditor(page: Page, id: string): Promise<void> {
   await blur(page)
 }
 
-/** Leaves the theme editor with nothing kept: its Close, and Discard when it asks. */
+/** Leaves the theme editor with its edits let go: Discard changes, then Done. */
 async function leaveThemeEditor(page: Page): Promise<void> {
-  await themeEditor(page).getByRole('button', { name: 'Close', exact: true }).click()
-  const discard = page.getByRole('button', { name: 'Discard and close' })
-  await expect.poll(async () => (await themeEditor(page).count()) === 0 || (await discard.isVisible())).toBe(true)
-  if (await discard.isVisible()) await discard.click()
+  await moreButton(themeEditor(page)).click()
+  await page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await expect(unsavedBadge(page)).toHaveCount(0)
+  await doneButton(themeEditor(page)).click()
   await expect(themeEditor(page)).toHaveCount(0)
 }
 
@@ -220,7 +222,7 @@ test.describe('in one app', () => {
     const words = editor.locator(`[data-editor-layer="theme:${THEME}:text"] button[class*="layerMain"]`)
     await expect(words).toBeVisible()
     await words.click()
-    await expect(editor.locator('select[title="Font family"]')).toBeVisible()
+    await expect(editor.getByRole('combobox', { name: 'Font family' })).toBeVisible()
     await expect(editor.getByLabel('Linked text (shared across slides)')).toHaveCount(0)
     await editor.getByRole('button', { name: 'Layer', exact: true }).click()
     await expect(editor.getByLabel('Styles slides’ text of this name')).toBeVisible()
@@ -255,36 +257,54 @@ const closeWindow = (page: Page): Promise<void> =>
     .evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']())
     .catch(() => undefined) // the window can be gone before it answers
 
+/** The app again, on the profile the last one left. */
+async function startAgain(old: Harness): Promise<Harness> {
+  // Its renderer and GPU processes take a moment to follow it.
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  return launch({ userData: old.userData })
+}
+
 test.describe('closing the window over a theme or a stage layout’s edits', () => {
   // A Mac's window closing leaves the app in its Dock, which is another question.
   test.skip(process.platform === 'darwin', 'a Mac app stays in the Dock when its window closes')
 
-  test('the theme editor, on a scripture theme, asks first, and Cancel keeps the edits', async () => {
-    const h = await launch()
+  test('the theme editor saves a scripture theme’s edits and goes, and asks only when it cannot', async () => {
+    test.setTimeout(120_000)
+    let h = await launch()
+    const left = async (): Promise<number> => (await themesOf(h.page)).find((t) => t.id === 'layout-scripture')!.textRect!.x
     try {
+      const was = await left()
       await openThemeEditor(h.page, 'layout-scripture')
+      await refuseSaves(h, true, ['library:saveTheme'])
       await nudgeTheme(h.page, 'layout-scripture')
       await expect.poll(() => storeState<string[]>(h.page, 'unsavedWork')).toContain('slide-editor')
 
       await closeWindow(h.page)
-      await expect(question(h.page), 'the window closed over the theme’s edits without asking').toBeVisible()
+      await expect(question(h.page), 'the window closed over edits it could not save').toBeVisible()
       expect(h.app.process().exitCode).toBeNull()
       await question(h.page).getByRole('button', { name: 'Cancel' }).click()
       await expect(question(h.page)).toHaveCount(0)
       await expect(unsavedBadge(h.page)).toBeVisible()
+      expect(await left()).toBe(was)
 
-      await closeWindow(h.page)
-      await expect(question(h.page)).toBeVisible()
+      await refuseSaves(h, false)
       const gone = exitWithin(h, 20_000)
-      await h.page.getByRole('button', { name: 'Discard and quit' }).click()
-      expect(await gone, 'Discard and quit did not end the app').not.toBe('running')
+      await closeWindow(h.page)
+      expect(await gone, 'the window stayed though the theme could be saved').not.toBe('running')
+      h = await startAgain(h)
+      expect(await left(), 'the theme’s edits went with the window').toBeGreaterThan(was)
+      await h.page.waitForTimeout(1500) // an absence has to be waited for
+      await expect(h.page.getByRole('dialog', { name: 'Recovered changes' })).toHaveCount(0)
     } finally {
       await h.close()
     }
   })
 
-  test('the stage layout editor asks first, and a saved layout lets the window go', async () => {
-    const h = await launch()
+  test('the stage layout editor saves its layout and goes, and asks only when it cannot', async () => {
+    test.setTimeout(120_000)
+    let h = await launch()
+    const left = async (): Promise<number> =>
+      (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).stageLayouts.find((l) => l.id === STAGE)!.objects[0].rect.x
     try {
       const now = Date.now()
       const words = {
@@ -300,25 +320,26 @@ test.describe('closing the window over a theme or a stage layout’s edits', () 
       await store(h.page, 'openStageEditor', STAGE, null)
       const editor = h.page.locator('[data-stage-editor]')
       await expect(editor.locator(`[data-stage-layout="${STAGE}"]`)).toHaveAttribute('aria-pressed', 'true')
+      await refuseSaves(h, true, ['library:saveStageLayout'])
       await editor.locator(`[data-stage-object-row-id="${P}-words"] button[title]`).last().click()
       await blur(h.page)
       await h.page.keyboard.press('ArrowRight')
-      await expect(editor.getByText('Unsaved', { exact: true })).toBeVisible()
+      await expect(editor.getByText('Unsaved changes', { exact: true })).toBeVisible()
       await expect.poll(() => storeState<string[]>(h.page, 'unsavedWork')).toContain('stage-editor')
 
       await closeWindow(h.page)
-      await expect(question(h.page), 'the window closed over the layout’s edits without asking').toBeVisible()
+      await expect(question(h.page), 'the window closed over a layout it could not save').toBeVisible()
       expect(h.app.process().exitCode).toBeNull()
       await question(h.page).getByRole('button', { name: 'Cancel' }).click()
-      await expect(editor.getByText('Unsaved', { exact: true })).toBeVisible()
+      await expect(editor.getByText('Unsaved changes', { exact: true })).toBeVisible()
+      expect(await left()).toBe(100)
 
-      // Saved, nothing is held, and closing goes straight through.
-      await h.page.keyboard.press('ControlOrMeta+s')
-      await expect(editor.getByText('Unsaved', { exact: true })).toHaveCount(0)
-      await expect.poll(async () => (await storeState<string[]>(h.page, 'unsavedWork')).length).toBe(0)
+      await refuseSaves(h, false)
       const gone = exitWithin(h, 20_000)
       await closeWindow(h.page)
-      expect(await gone, 'closing with nothing unsaved did not quit').not.toBe('running')
+      expect(await gone, 'the window stayed though the layout could be saved').not.toBe('running')
+      h = await startAgain(h)
+      expect(await left(), 'the layout’s edits went with the window').toBeGreaterThan(100)
     } finally {
       await h.close()
     }

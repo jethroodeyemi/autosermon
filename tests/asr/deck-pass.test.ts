@@ -38,7 +38,7 @@ import type { MainEvent, Playlist, ProgramContent, Schedule, ServiceItem, Sessio
 import { segmentSings, type SegmentKind } from '../../src/shared/types'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
-import { endsParagraph, longestParagraph } from '../../src/main/services/transcription/paragraphs'
+import { MAX_PARAGRAPH_SECONDS, endsParagraph } from '../../src/main/services/transcription/paragraphs'
 import { createDetector, type Detector } from '../../src/main/services/transcription/detect'
 import { createReadingFollower } from '../../src/main/services/transcription/reading'
 import { parseReferences } from '../../src/main/services/bible/parser'
@@ -60,7 +60,6 @@ const AUDIOFEAT = process.env.AUDIOFEAT ?? ''
 const FROM = Number(process.env.FROM ?? 0)
 const UNTIL = Number(process.env.UNTIL ?? Infinity)
 const SETTLE_CAP_MS = Number(process.env.SETTLE_CAP_MS ?? 600)
-const SILENCE = 8
 
 interface Row {
   k: string
@@ -88,8 +87,8 @@ class Paragraphs {
     const clean = text.replace(/\s+/g, ' ').trim()
     if (!clean) return
     const gap = this.lastAudio !== null ? at - this.lastAudio : 0
-    const overlong = this.active !== null && at - (this.activeAt ?? at) > longestParagraph(SILENCE)
-    const breaking = endsParagraph({ open: this.active !== null, final, ahead: true, committed: this.committed, overlong, gap, silence: SILENCE, measured: true })
+    const overlong = this.active !== null && at - (this.activeAt ?? at) > MAX_PARAGRAPH_SECONDS
+    const breaking = endsParagraph({ open: this.active !== null, final, ahead: true, committed: this.committed, overlong, gap, measured: true })
     if (breaking) {
       if (this.active && !this.active.final) this.active.text = this.committed
       this.finalise()

@@ -11,16 +11,19 @@
  *     canvas and on the screens; a turned box resizes from its far side.
  *   - A theme keeps its words' opacity, turn and entrance, and gives them to
  *     the slides that wear it.
- *   - Unsaved edits survive the app being killed: the next start offers them
- *     back (Open, Later, Discard, Discard all), the editor offers them under
- *     its header, and Save or Discard lets them go.
+ *   - Edits the library could not take survive the app being killed: the next
+ *     start offers them back (Open, Later, Discard, Discard all), the editor
+ *     offers them under its header, and Save or Discard lets them go.
  *
  * A video's Play sound, Autoplay and Loop (layer and background) are in 116,
  * with the media fixtures; the assistant's side in the unit exercise and 108.
  */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { CANVAS, Rig, near, shapeLayer, slideOf, textLayer } from './editor-kit'
+import { edited, refuseSaves, saveNow } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { EditorDraftRecord, Layer, ShapeLayer, TextLayer, Theme, TimerState } from '../../src/shared/types'
 
@@ -156,7 +159,7 @@ test('a layer locked from its row stays put: no handles, no Delete, no fields, n
   await lock.click()
   const unlock = row(BOX).getByRole('button', { name: `Unlock ${BOX}`, exact: true })
   await expect(unlock).toHaveAttribute('aria-pressed', 'true')
-  await expect(unsaved()).toBeVisible()
+  await expect(edited(page())).toBeVisible()
 
   // Picked, it has no handles to pull and no rotate handle, and its place cannot be typed.
   await rig.select(BOX)
@@ -333,7 +336,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await page().locator('select[title="Entrance for Text"]').selectOption('rise')
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
   await expect(unsaved()).toBeVisible()
-  await page().locator('button[title^="Save ("]').click()
+  await saveNow(page())
   await expect(unsaved()).toHaveCount(0)
   expect(await savedTheme()).toMatchObject({ textOpacity: 0.5, textRotation: 10, textMotion: { in: [{ effect: 'rise' }] } })
 
@@ -366,7 +369,7 @@ test('a theme keeps its words’ opacity, turn and entrance, and the slides that
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
   await page().locator('select[title="Entrance for Text"]').selectOption('none')
   await page().getByRole('button', { name: 'Animations', exact: true }).click()
-  await page().locator('button[title^="Save ("]').click()
+  await saveNow(page())
   await expect(unsaved()).toHaveCount(0)
   const plain = await savedTheme()
   expect(plain.textEntrance).toBeUndefined()
@@ -427,7 +430,7 @@ test('a theme’s named text boxes: added, renamed, saved, and taken by slides�
   await expect(page().getByText('This theme already has a text box called “Text”.')).toBeVisible()
   await expect(boxes.first()).toContainText('points-title')
 
-  await page().locator('button[title^="Save ("]').click()
+  await saveNow(page())
   await expect(unsaved()).toHaveCount(0)
   const saved = await savedTheme2(PTS)
   expect(saved.textSlots).toHaveLength(1)
@@ -466,14 +469,14 @@ test('a theme’s named text boxes: added, renamed, saved, and taken by slides�
   const asBox = rig.pane.getByLabel('Styles slides’ text of this name')
   await asBox.uncheck()
   await expect(boxes).toHaveCount(0)
-  await page().locator('button[title^="Save ("]').click()
+  await saveNow(page())
   await expect(unsaved()).toHaveCount(0)
   const fixed = await savedTheme2(PTS)
   expect(fixed.textSlots).toBeUndefined()
   expect(fixed.layers.filter((l) => l.kind === 'text').map((l) => l.name)).toEqual(['points-title'])
   await rig.pane.getByLabel('Styles slides’ text of this name').check()
   await expect(boxes).toHaveCount(1)
-  await page().locator('button[title^="Save ("]').click()
+  await saveNow(page())
   await expect(unsaved()).toHaveCount(0)
   expect((await savedTheme2(PTS)).textSlots?.map((s) => s.name)).toEqual(['points-title'])
   await rig.closeEditor()
@@ -496,8 +499,9 @@ const OTHER_NAME = `${P} Draft two`
 const drafts = (): Promise<EditorDraftRecord[]> => invoke<EditorDraftRecord[]>(page(), 'editor:drafts')
 const recovery = (): Locator => page().getByRole('dialog', { name: 'Recovered changes' })
 
-/** The box on the item's slide turned in the editor, and kept on disk, without a Save. */
+/** The box on the item's slide turned in the editor with the library refusing the save, so the edit is kept on disk. The library refuses on until the app ends. */
 async function editWithoutSaving(itemId: string, deg: number): Promise<void> {
+  await refuseSaves(rig.h, true)
   await rig.openEditor(itemId)
   await rig.select(itemId === DRAFT_ITEM ? DRAFT_BOX : `${itemId}-box`)
   await rig.tab('Layer')
@@ -551,7 +555,7 @@ async function killAndRestart(): Promise<Harness> {
 const savedTurn = async (itemId: string): Promise<number> =>
   ((await rig.saved(itemId)).slides[0].layers.find((l) => l.kind === 'shape') as ShapeLayer).rotation
 
-test('unsaved edits survive the app being killed, and Open in the next start restores them', async () => {
+test('edits the library would not take survive the app being killed, and Open in the next start restores and saves them', async () => {
   test.setTimeout(240_000)
   await rig.putItem(DRAFT_ITEM, DRAFT_NAME, [slideOf(`${P}-draft-0`, [shapeLayer(DRAFT_BOX, 'rectangle', { x: 700, y: 400, w: 300, h: 200 })])])
   await editWithoutSaving(DRAFT_ITEM, 45)
@@ -565,21 +569,19 @@ test('unsaved edits survive the app being killed, and Open in the next start res
   await expect(entry).toContainText('Presentation')
   expect(await savedTurn(DRAFT_ITEM), 'the library took the unsaved edit').toBe(0)
 
-  // Open: the editor, with the edit back and still unsaved.
+  // Open: the editor, with the edit back.
   await recovery().getByRole('button', { name: `Open ${DRAFT_NAME}`, exact: true }).click()
   await expect(recovery()).toHaveCount(0)
   await page().waitForSelector('text=Slide editor', { timeout: 10_000 })
   rig.itemId = DRAFT_ITEM
   rig.slideIndex = 0
-  await expect(unsaved()).toBeVisible()
   await expect(page().locator('[data-editor-recover]'), 'what was chosen in the window was offered again').toHaveCount(0)
   await rig.select(DRAFT_BOX)
   await rig.tab('Layer')
   await expect(rig.field('Rotation')).toHaveValue('45')
 
-  // Saved, it is the library's, and nothing is kept any more.
-  await rig.save()
-  expect(await savedTurn(DRAFT_ITEM)).toBe(45)
+  // Saved by itself, it is the library's, and nothing is kept any more.
+  await expect.poll(() => savedTurn(DRAFT_ITEM), 'what was restored was not saved').toBe(45)
   await expect.poll(async () => (await drafts()).length).toBe(0)
   await rig.closeEditor()
 })
@@ -600,17 +602,19 @@ test('Later leaves them for the editor to offer; Restore takes them back, Discar
   await expect(unsaved(), 'the offer is not yet an edit').toHaveCount(0)
   await bar.getByRole('button', { name: 'Restore', exact: true }).click()
   await expect(bar).toHaveCount(0)
-  await expect(unsaved()).toBeVisible()
   await rig.select(DRAFT_BOX)
   await rig.tab('Layer')
   await expect(rig.field('Rotation')).toHaveValue('60')
+  await expect.poll(() => savedTurn(DRAFT_ITEM), 'what was restored was not saved').toBe(60)
+  await expect.poll(async () => (await drafts()).length).toBe(0)
 
-  // Closed with Discard: the edit goes, from the window and from the disk.
-  await page().locator('button[title="Back (Esc)"]').click()
+  // Closed with Discard over an edit the library will not take: it goes, from the window and from the disk.
+  await editWithoutSaving(DRAFT_ITEM, 70)
+  await page().getByRole('button', { name: 'Done', exact: true }).click()
   await page().getByRole('button', { name: 'Discard and close', exact: true }).click()
   await expect(page().locator('text=Slide editor')).toHaveCount(0)
   await expect.poll(async () => (await drafts()).length).toBe(0)
-  expect(await savedTurn(DRAFT_ITEM)).toBe(45)
+  expect(await savedTurn(DRAFT_ITEM)).toBe(60)
 
   // The editor's own Discard lets an offer go without taking it.
   await editWithoutSaving(DRAFT_ITEM, 75)
@@ -624,7 +628,7 @@ test('Later leaves them for the editor to offer; Restore takes them back, Discar
   await expect.poll(async () => (await drafts()).length).toBe(0)
   await rig.select(DRAFT_BOX)
   await rig.tab('Layer')
-  await expect(rig.field('Rotation')).toHaveValue('45')
+  await expect(rig.field('Rotation')).toHaveValue('60')
   await rig.closeEditor()
 })
 
@@ -660,7 +664,7 @@ test('Discard and Discard all in the window; a draft whose item is gone is let g
   await recovery().getByRole('button', { name: 'Discard all', exact: true }).click()
   await expect(recovery()).toHaveCount(0)
   await expect.poll(async () => (await drafts()).length).toBe(0)
-  expect(await savedTurn(DRAFT_ITEM)).toBe(45)
+  expect(await savedTurn(DRAFT_ITEM)).toBe(60)
   expect(await savedTurn(OTHER_ITEM)).toBe(0)
 
   // A start with nothing kept opens no window.
@@ -672,6 +676,71 @@ test('Discard and Discard all in the window; a draft whose item is gone is let g
   await expect(recovery()).toContainText('No unsaved changes were kept.')
   await recovery().getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(recovery()).toHaveCount(0)
+})
+
+test('Done leaves nothing to recover, and what is left for later is not asked about at every start', async () => {
+  test.setTimeout(240_000)
+  // Kept on disk while the library refuses it, then saved by the Done that takes the editor away in the same step.
+  await editWithoutSaving(DRAFT_ITEM, 50)
+  await refuseSaves(rig.h, false)
+  await page().getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(page().locator('text=Slide editor')).toHaveCount(0)
+  expect(await savedTurn(DRAFT_ITEM)).toBe(50)
+  await expect.poll(async () => (await drafts()).length, { message: 'a saved edit was still kept to be recovered' }).toBe(0)
+
+  // One left by a version that kept it: just what is saved, its fields in another order.
+  const turned = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v
+  const { slides, name } = await rig.saved(DRAFT_ITEM)
+  await invoke(page(), 'editor:keepDraft', {
+    key: `item:${DRAFT_ITEM}`,
+    kind: 'item',
+    id: DRAFT_ITEM,
+    name: DRAFT_NAME,
+    doc: turned({ slides, name, artist: '', copyright: '', ccli: '' }),
+    at: Date.now()
+  })
+  // And one with a change in it.
+  await editWithoutSaving(OTHER_ITEM, 25)
+  await killAndRestart()
+  await expect(recovery()).toBeVisible({ timeout: 15_000 })
+  await expect(recovery().locator('[data-draft]'), 'what was already saved was offered back').toHaveCount(1)
+  await expect(recovery().locator(`[data-draft="item:${OTHER_ITEM}"]`)).toBeVisible()
+  await expect.poll(async () => (await drafts()).map((d) => d.key)).toEqual([`item:${OTHER_ITEM}`])
+
+  // Later: kept, offered by its editor, and no start asks again.
+  await recovery().getByRole('button', { name: 'Later', exact: true }).click()
+  await expect.poll(async () => (await drafts())[0]?.later).toBe(true)
+  await killAndRestart()
+  await page().waitForTimeout(1500) // an absence has to be waited for
+  await expect(recovery(), 'a start asked again about what was left for later').toHaveCount(0)
+  await rig.openEditor(OTHER_ITEM)
+  const bar = page().locator('[data-editor-recover]')
+  await expect(bar).toContainText('Unsaved changes from')
+  await bar.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect.poll(async () => (await drafts()).length).toBe(0)
+  await rig.closeEditor()
+})
+
+test('an edit the library has leaves nothing to recover when the app is killed', async () => {
+  test.setTimeout(120_000)
+  await rig.openEditor(DRAFT_ITEM)
+  await rig.select(DRAFT_BOX)
+  await rig.tab('Layer')
+  await rig.type(rig.field('Rotation'), '80')
+  await expect.poll(() => savedTurn(DRAFT_ITEM), 'the edit was not saved by itself').toBe(80)
+  expect(await drafts(), 'an edit that was saved was kept to be recovered').toEqual([])
+  // The library writes to the disk a moment after it has an edit, and only what is written outlives a kill.
+  const written = (): string =>
+    ['items.json', 'items.journal']
+      .map((name) => join(rig.h.userData, 'library', name))
+      .map((file) => (existsSync(file) ? readFileSync(file, 'utf8') : ''))
+      .join('\n')
+  await expect.poll(() => /"rotation":\s*80\b/.test(written()), 'the edit never reached the disk').toBe(true)
+  await killAndRestart()
+  await page().waitForTimeout(1500) // an absence has to be waited for
+  await expect(recovery()).toHaveCount(0)
+  expect(await savedTurn(DRAFT_ITEM)).toBe(80)
 })
 
 /* ----------------------------------------------------------- slide names */

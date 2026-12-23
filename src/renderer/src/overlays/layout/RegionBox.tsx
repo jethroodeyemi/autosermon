@@ -12,6 +12,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LayoutRegion, Rect } from '@shared/types'
 import { cx } from '@/components/ui'
 import { fitFontSize } from '@/lib/fit'
+import { fontCss } from '@shared/fonts'
 import { snapAxis, type SnapBox, type SnapGuide } from '@shared/snap'
 import s from './layout.module.css'
 
@@ -417,8 +418,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
     justifyContent: st.align === 'left' ? 'flex-start' : st.align === 'right' ? 'flex-end' : 'center',
     textAlign: st.align,
     color: st.color,
-    fontFamily:
-      st.fontFamily === 'Geist Mono' ? "'Geist Mono', monospace" : `${st.fontFamily}, Geist, sans-serif`,
+    fontFamily: fontCss(st.fontFamily),
     fontWeight: st.fontWeight,
     fontStyle: st.italic ? 'italic' : undefined,
     lineHeight: st.lineHeight,

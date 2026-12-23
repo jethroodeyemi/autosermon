@@ -45,22 +45,30 @@ test('one row with the menus, and no system menu strip', async () => {
 })
 
 test('an entry does what the system menu did, and its tick shows as it is now', async () => {
-  await invoke(h.page, 'program:blackout', false)
+  await invoke(h.page, 'program:setLive', false)
+  const live = async (): Promise<boolean> => (await invoke<ProgramState>(h.page, 'program:state')).live
   await menuButton('Output').click()
   const output = dropdown('Output')
   await expect(output).toBeVisible()
   if (SHOTS) await h.page.screenshot({ path: `${SHOTS}/title-bar-output.png`, clip: { x: 0, y: 0, width: 700, height: 420 } })
-  await expect(output.getByRole('menuitemcheckbox', { name: /Blackout/ })).toHaveAttribute('aria-checked', 'false')
   await expect(output.getByRole('menuitem', { name: /Clear Output/ })).toContainText('Ctrl+Shift+X')
+  await expect(output.getByText('Blackout'), 'Audience Off is the one entry for it').toHaveCount(0)
 
-  await output.getByRole('menuitemcheckbox', { name: /Blackout/ }).click()
+  await output.getByRole('menuitem', { name: /^Audience On/ }).click()
   await expect(output).toBeHidden()
-  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).blackout).toBe(true)
-
+  await expect.poll(live).toBe(true)
   await menuButton('Output').click()
-  await expect(dropdown('Output').getByRole('menuitemcheckbox', { name: /Blackout/ })).toHaveAttribute('aria-checked', 'true')
-  await dropdown('Output').getByRole('menuitemcheckbox', { name: /Blackout/ }).click()
-  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).blackout).toBe(false)
+  await output.getByRole('menuitem', { name: /^Audience Off/ }).click()
+  await expect.poll(live).toBe(false)
+
+  // The tick is on the look the screens are in.
+  const { looks, liveLookId } = await invoke<{ looks: Array<{ id: string; name: string }>; liveLookId: string }>(h.page, 'program:looks')
+  await menuButton('Output').click()
+  await output.getByRole('menuitem', { name: /^Looks/ }).hover()
+  await expect(dropdown('Looks').getByRole('menuitemradio', { name: looks.find((l) => l.id === liveLookId)!.name })).toHaveAttribute('aria-checked', 'true')
+  await h.page.keyboard.press('Escape')
+  await h.page.keyboard.press('Escape')
+  await expect(output).toBeHidden()
 })
 
 test('Alt and a menu’s letter opens it; arrows move across; Escape closes', async () => {

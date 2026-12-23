@@ -9,7 +9,9 @@
  */
 import { expect, test } from '@playwright/test'
 import { CANVAS, OUTPUT, Rig, probeLayer, rgba, near, slideOf, textLayer, timerLayer, type LayerProbe } from './editor-kit'
-import { invoke, storeState } from './helpers'
+import { invoke, pickFont, storeState } from './helpers'
+import { saveNow } from './saving'
+import { BUNDLED_FONTS } from '../../src/shared/fonts'
 import type { Layer, Schedule, TextLayer, TimerLayer, TimerState } from '../../src/shared/types'
 
 const P = '115'
@@ -155,14 +157,31 @@ test('alignment, vertical alignment and case', async () => {
 
 test('font family and colour', async () => {
   test.setTimeout(180_000)
-  const family = rig.pane.locator('select[title="Font family"]')
-  for (const name of ['Georgia', 'Anton', 'Geist Mono', 'Geist']) {
+  for (const name of ['Playfair Display', 'Anton', 'Geist Mono', 'Geist']) {
     await drive(
-      () => family.selectOption(name).then(() => undefined),
+      () => pickFont(rig.pane, name),
       (l) => expect(l.style.fontFamily).toBe(name),
       (p) => expect(p.box.fontFamily).toContain(name === 'Geist Mono' ? 'Geist Mono' : name)
     )
   }
+
+  // And one of the computer's own, which the list names after AutoSermon's.
+  const list = rig.pane.getByRole('combobox', { name: 'Font family' })
+  await list.click()
+  const options = rig.page.locator('[role="listbox"][aria-label="Font family"] [role="option"]')
+  await expect(options.first()).toBeVisible()
+  const own = (await options.evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.value ?? ''))).filter(
+    (name) => !BUNDLED_FONTS.includes(name)
+  )
+  expect(own.length, 'no font of this computer is listed').toBeGreaterThan(0)
+  await rig.page.keyboard.press('Escape')
+  await expect(options).toHaveCount(0)
+  await drive(
+    () => pickFont(rig.pane, own[own.length - 1]),
+    (l) => expect(l.style.fontFamily).toBe(own[own.length - 1]),
+    (p) => expect(p.box.fontFamily).toContain(own[own.length - 1])
+  )
+  await pickFont(rig.pane, 'Geist')
 
   const swatch = rig.pane.locator('input[type="color"][title="Text color"]')
   const hex = rig.pane.locator('input[title="Text color"]:not([type="color"])')
@@ -504,11 +523,11 @@ test('the looks set the type they show', async () => {
   // The box's own font, alignment and line height, which no look touches.
   await rig.pane.locator('button[title="Align right"]').click()
   await rig.pane.locator('button[title="Align top"]').click()
-  await rig.pane.locator('select[title="Font family"]').selectOption('Georgia')
+  await pickFont(rig.pane, 'Playfair Display')
   await rig.pane.getByLabel('Line height', { exact: true }).fill('1.5')
   await rig.push()
   const own = (await rig.savedLayer<TextLayer>(T)).style
-  expect(own).toMatchObject({ align: 'right', verticalAlign: 'top', fontFamily: 'Georgia', lineHeight: 1.5 })
+  expect(own).toMatchObject({ align: 'right', verticalAlign: 'top', fontFamily: 'Playfair Display', lineHeight: 1.5 })
 
   for (const look of looks) {
     const button = rig.pane.locator(`button[title^="${look.name} — "]`)
@@ -572,7 +591,7 @@ test('the looks set the type they show', async () => {
     (p) => expect(p.box.justifyContent).toBe('center')
   )
   await drive(
-    () => rig.pane.locator('select[title="Font family"]').selectOption('Geist').then(() => undefined),
+    () => pickFont(rig.pane, 'Geist'),
     (l) => expect(l.style.fontFamily).toBe('Geist'),
     (p) => expect(p.box.fontFamily).toContain('Geist')
   )
@@ -635,9 +654,9 @@ test('timer: format, name, visibility, end and overrun', async () => {
 
   // The Text inspector's own controls act on the digits: the family, the alignment, the size, the tracking and the colour.
   await drive<TimerLayer>(
-    () => rig.pane.locator('select[title="Font family"]').selectOption('Georgia').then(() => undefined),
-    (l) => expect(l.style.fontFamily).toBe('Georgia'),
-    (p) => expect(p.box.fontFamily).toContain('Georgia'),
+    () => pickFont(rig.pane, 'Playfair Display'),
+    (l) => expect(l.style.fontFamily).toBe('Playfair Display'),
+    (p) => expect(p.box.fontFamily).toContain('Playfair Display'),
     TM
   )
   for (const [title, value, items] of [
@@ -680,8 +699,9 @@ test('timer: format, name, visibility, end and overrun', async () => {
   )
   await rig.type(rig.pane.getByLabel('Tracking', { exact: true }), '0')
 
-  // When the timer ends: a clock at zero shows 0:00, or nothing.
-  await invoke(rig.page, 'timer:set', { duration: 0 })
+  // When the timer ends: a clock that has run out shows 0:00, or nothing.
+  await invoke(rig.page, 'timer:set', { duration: 1, allowOverrun: false })
+  await invoke(rig.page, 'timer:start')
   await expect.poll(async () => (await rig.onCanvas(TM)).timer?.text).toBe('0:00')
   const onEnd = rig.select_(/^When timer ends/)
   await drive<TimerLayer>(
@@ -716,7 +736,7 @@ test('timer: format, name, visibility, end and overrun', async () => {
   await expect.poll(async () => (await timerState()).running).toBe(true)
   const clock = /^\d+:\d\d$/
 
-  const name = rig.pane.getByLabel('Show session name')
+  const name = rig.pane.getByLabel('Show name')
   await drive<TimerLayer>(
     () => name.check(),
     (l) => expect(l.showSessionName).toBe(true),
@@ -1224,7 +1244,7 @@ test('a message theme puts the message in one text box, which is moved by choosi
 
   await rig.closeEditor()
   await rig.store('openOverlayEditor', 'messageTheme', MT)
-  await expect(rig.page.locator('button[title^="Save ("]')).toBeVisible()
+  await expect(rig.page.getByRole('button', { name: 'Done', exact: true })).toBeVisible()
   const mine = rig.pane.getByLabel('Message text goes here')
   const savedTheme = async (): Promise<string | null | undefined> =>
     (await rig.snapshot()).messageThemes.find((t) => t.id === MT)?.textLayerId
@@ -1246,7 +1266,7 @@ test('a message theme puts the message in one text box, which is moved by choosi
   await rig.select(MA)
   await expect(mine).not.toBeChecked()
   await expect(mine).toBeEnabled()
-  await rig.page.locator('button[title^="Save ("]').click()
+  await saveNow(rig.page)
   await expect.poll(savedTheme).toBe(MB)
 
   // On the output the words land in the second box, and the first keeps its own.
@@ -1257,7 +1277,7 @@ test('a message theme puts the message in one text box, which is moved by choosi
 
   // And back: choose the first.
   await mine.check()
-  await rig.page.locator('button[title^="Save ("]').click()
+  await saveNow(rig.page)
   await expect.poll(savedTheme).toBe(MA)
   await invoke(rig.page, 'program:hideMessage', MSG)
   await expect.poll(() => rig.out.locator(`[data-program-message="${MSG}"]`).count(), { timeout: 10_000 }).toBe(0)

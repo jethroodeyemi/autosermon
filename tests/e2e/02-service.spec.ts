@@ -188,7 +188,9 @@ test('right-clicking a slide opens the slide menu with real actions', async () =
 
   const menu = page.locator('[role="menu"]')
   await expect(menu).toBeVisible()
-  await expect(menu).toContainText('Go live')
+  await expect(menu).toContainText('Quick edit')
+  // A click on the slide sends it live; the menu holds what a click does not do.
+  await expect(menu).not.toContainText('Go live')
   await expect(menu).toContainText('Duplicate')
   await expect(menu).toContainText('Delete')
 

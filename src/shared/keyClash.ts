@@ -16,7 +16,7 @@ export type KeyPlatform = 'win32' | 'darwin' | 'linux'
 /** A key the app answers to whatever Settings says. */
 export interface FixedChord {
   chord: string
-  /** What it does, as the page names it: "New Item", "the File menu". */
+  /** What it does, as the page names it: "New Presentation", "the File menu". */
   use: string
   /** The hotkey it belongs to: Next slide may be set to →, the key that already means it. */
   owner?: string
@@ -36,7 +36,7 @@ const NOT_MAC: KeyPlatform[] = ['win32', 'linux']
  */
 export const FIXED_CHORDS: FixedChord[] = [
   { chord: 'Mod+Shift+N', use: 'New Playlist' },
-  { chord: 'Mod+N', use: 'New Item' },
+  { chord: 'Mod+N', use: 'New Presentation' },
   { chord: 'Mod+O', use: 'Import' },
   { chord: 'Mod+Shift+E', use: 'Export' },
   { chord: 'Mod+Alt+B', use: 'Back Up', platforms: ['darwin'] },
@@ -57,7 +57,6 @@ export const FIXED_CHORDS: FixedChord[] = [
   { chord: 'F11', use: 'Toggle Full Screen', platforms: NOT_MAC },
   { chord: 'Mod+Enter', use: 'Audience On' },
   { chord: 'Mod+Shift+X', use: 'Clear Output' },
-  { chord: 'Mod+Shift+B', use: 'Blackout' },
   { chord: 'Mod+/', use: 'Keyboard Shortcuts' },
   { chord: 'Mod+Q', use: 'Quit', platforms: ['darwin', 'linux'] },
   { chord: 'Mod+H', use: 'Hide', platforms: ['darwin'] },
@@ -112,7 +111,7 @@ export function normaliseChord(chord: string): string {
   return [...held, named].join('+')
 }
 
-/** What has the chord, named for the toast: "Chorus", "New Item", or the hotkey's label. */
+/** What has the chord, named for the toast: "Chorus", "New Presentation", or the hotkey's label. */
 export const clashName = (clash: Clash, hotkeyName: (id: string) => string): string =>
   clash.kind === 'hotkey' ? hotkeyName(clash.id) : clash.kind === 'fixed' ? clash.use : clash.name
 

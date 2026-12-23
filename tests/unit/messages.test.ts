@@ -27,14 +27,17 @@ import {
   programMessageOf,
   sampleMessageThemes,
   sampleMessages,
+  timerToken,
   withMessageHidden,
-  withMessageShown
+  withMessageShown,
+  withTimerRenamed
 } from '../../src/shared/messages'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import { coerceMessage, coerceMessageTheme } from '../../src/main/services/formats'
 import { displayPage } from '../../src/main/services/server/pages'
 
-const live = { timer: '4:05', clock: '10:30 AM' }
+const named = (name: string): string => (name.toLowerCase() === 'new year' ? '1:02:03' : '')
+const live = { timer: '4:05', clock: '10:30 AM', named }
 
 describe('reading a message', () => {
   it('splits words, fill-ins and live values in order', () => {
@@ -57,6 +60,26 @@ describe('reading a message', () => {
     expect(messageFields('{Child} {child} {Room} {Timer} {clock}')).toEqual(['Child', 'Room'])
     expect(messageIsLive('{Timer}')).toBe(true)
     expect(messageIsLive('{Child}')).toBe(false)
+  })
+
+  it('a named timer is live, and is never asked for as a fill-in', () => {
+    expect(messageParts('{Timer: New Year} to go')).toEqual([
+      { kind: 'live', token: 'timer', timer: 'New Year' },
+      { kind: 'text', text: ' to go' }
+    ])
+    expect(messageFields('{timer:new year} {Name}')).toEqual(['Name'])
+    expect(messageIsLive('{Timer: New Year}')).toBe(true)
+    expect(fillMessage('{Timer: New Year} | {TIMER : new year} | {Timer}', {}, live)).toBe('1:02:03 | 1:02:03 | 4:05')
+    // One that has been deleted leaves its place empty.
+    expect(fillMessage('In {Timer: Gone}', {}, live)).toBe('In ')
+    expect(timerToken('New Year')).toBe('{Timer: New Year}')
+    expect(timerToken()).toBe('{Timer}')
+  })
+
+  it('a renamed timer keeps its place in the words', () => {
+    expect(withTimerRenamed('{Timer: Doors} then {timer:doors} not {Timer: Doors 2} or {Timer}', 'Doors', 'Doors open')).toBe(
+      '{Timer: Doors open} then {Timer: Doors open} not {Timer: Doors 2} or {Timer}'
+    )
   })
 
   it('fills the typed values and the live ones', () => {
@@ -241,7 +264,7 @@ const lift = (source: string, name: string): string => {
 describe('the browser display fills a message the same way', () => {
   const html = displayPage({ version: 'test', display: {} })
   const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'))
-  const tokens = script.slice(script.indexOf('var TOKRX='), script.indexOf(';', script.indexOf('var TOKRX=')) + 1)
+  const tokens = ['TOKRX', 'OWNRX'].map((name) => script.slice(script.indexOf(`var ${name}=`), script.indexOf(';', script.indexOf(`var ${name}=`)) + 1)).join('\n')
   const port = new Function(
     [
       tokens,
@@ -250,7 +273,7 @@ describe('the browser display fills a message the same way', () => {
       lift(script, 'fieldVal'),
       lift(script, 'tfmt'),
       // The live values, fixed for the comparison.
-      'function tokenNow(key){return key==="clock"?"10:30 AM":"4:05"}',
+      'function tokenNow(key,name){return key==="clock"?"10:30 AM":name?(name.toLowerCase()==="new year"?"1:02:03":""):"4:05"}',
       lift(script, 'msgBody')
     ].join('\n') + '\nreturn { msgBody: msgBody, tfmt: tfmt }'
   )() as { msgBody: (text: string, values: Record<string, string>, reserve: boolean) => string; tfmt: (s: number) => string }
@@ -260,7 +283,8 @@ describe('the browser display fills a message the same way', () => {
       ['Parent of {Child}, please come', { Child: 'Sam' }],
       ['{Timer} left at {Clock}', {}],
       ['{ } braces {a, b} stay', {}],
-      ['Case {CHILD}', { child: 'Ada' }]
+      ['Case {CHILD}', { child: 'Ada' }],
+      ['{Timer: New Year}, {timer :new year}, {Timer: Gone} and {Timer:}', {}]
     ]
     for (const [text, values] of cases) {
       const painted = port.msgBody(text, values, false).replace(/<[^>]+>/g, '')

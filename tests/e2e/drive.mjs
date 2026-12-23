@@ -212,8 +212,8 @@ await step('Settings screen', async () => {
   await shot('09-settings-account')
 
   const pages = [
-    'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs',
-    'recovery', 'templates', 'integrations', 'recorder', 'network', 'features',
+    'transcription', 'bible', 'ai', 'display', 'themes', 'songs',
+    'recovery', 'templates', 'integrations', 'recorder', 'network',
     'midi', 'hotkeys', 'version'
   ]
   for (const id of pages) {

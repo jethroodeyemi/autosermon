@@ -55,6 +55,9 @@ const controls = {
   timerReset: async () => undefined,
   timerSession: async () => undefined,
   timerAdopt: async () => undefined,
+  timers: () => [],
+  timersRun: async () => undefined,
+  timersAdopt: async () => undefined,
   macros: () => macros,
   triggerMacro: async (id: string) => {
     const macro = macros.find((m) => m.id === id)

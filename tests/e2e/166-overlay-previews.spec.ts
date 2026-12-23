@@ -3,7 +3,7 @@
  *
  * The Media window's library grid put every file in the page, and a video
  * with no poster yet opened a player per tile; above 150 files it now holds
- * only the rows near the view, as the media dock does. Quick import drew
+ * only the rows near the view, as the media dock does. Import text drew
  * every thumbnail again after each pause in the typing; a new split now keeps
  * the thumbnails of slides it did not change. The command palette's preview
  * follows the highlight a step behind, and its buttons act on what it shows.
@@ -119,8 +119,8 @@ test.describe('the Media window with a long library', () => {
   })
 })
 
-test.describe('Quick import', () => {
-  const dialog = (): Locator => h.page.getByRole('dialog', { name: 'Quick import' })
+test.describe('Import text', () => {
+  const dialog = (): Locator => h.page.getByRole('dialog', { name: 'Import text' })
   const thumbs = (): Locator => dialog().locator('[data-fit-root] > [data-fit-cell]')
   const paragraphs = (changed?: number): string =>
     Array.from({ length: 40 }, (_, i) => (i === changed ? `paragraph ${i + 1} of the made-up notes, changed` : `paragraph ${i + 1} of the made-up notes`)).join('\n\n')
@@ -133,6 +133,7 @@ test.describe('Quick import', () => {
     await callStore('setOverlay', { quickImportOpen: true })
     await expect(dialog()).toBeVisible()
     const box = dialog().getByLabel('Text to import')
+    // Notes, not lyrics: a paragraph a slide.
     await box.fill(paragraphs())
     await expect(dialog().getByText('40 slides ready')).toBeVisible({ timeout: 5000 })
     await expect(thumbs()).toHaveCount(40)

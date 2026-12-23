@@ -40,7 +40,7 @@ const dropdown = (name: string) => h.page.getByRole('menu', { name, exact: true 
 /** The entry a menu has highlighted (the arrows and the hover move it). */
 const highlighted = (menu: string) => dropdown(menu).locator('[class*="menuItemActive"]').first()
 const press = (key: string): Promise<void> => h.page.keyboard.press(key)
-const blackout = async (): Promise<boolean> => (await invoke<ProgramState>(h.page, 'program:state')).blackout
+const live = async (): Promise<boolean> => (await invoke<ProgramState>(h.page, 'program:state')).live
 const store = (fn: string, ...args: unknown[]): Promise<void> =>
   h.page.evaluate(
     ([name, a]) => {
@@ -132,7 +132,7 @@ test('the arrows go across the bar and down a menu, and wrap', async () => {
   await press('Alt+f')
   await expect(highlighted('File')).toContainText('New Playlist')
   await press('ArrowDown')
-  await expect(highlighted('File')).toContainText('New Item')
+  await expect(highlighted('File')).toContainText('New Presentation')
   await press('ArrowUp')
   await expect(highlighted('File')).toContainText('New Playlist')
   await press('ArrowUp')
@@ -153,73 +153,73 @@ test('the arrows go across the bar and down a menu, and wrap', async () => {
 })
 
 test('Enter and Space choose the highlighted entry', async () => {
-  await invoke(h.page, 'program:blackout', false)
-  await expect.poll(blackout).toBe(false)
+  await invoke(h.page, 'program:setLive', false)
+  await expect.poll(live).toBe(false)
 
   await press('Alt+o')
-  for (let i = 0; i < 5; i += 1) await press('ArrowDown')
-  await expect(highlighted('Output')).toContainText('Blackout')
+  await expect(highlighted('Output')).toContainText('Audience On')
   await press('Enter')
   await expect(dropdown('Output')).toBeHidden()
-  await expect.poll(blackout, { message: 'Enter chose nothing' }).toBe(true)
+  await expect.poll(live, { message: 'Enter chose nothing' }).toBe(true)
 
   await press('Alt+o')
-  await expect(dropdown('Output').getByRole('menuitemcheckbox', { name: /Blackout/ })).toHaveAttribute('aria-checked', 'true')
-  for (let i = 0; i < 5; i += 1) await press('ArrowDown')
-  await expect(highlighted('Output')).toContainText('Blackout')
+  await press('ArrowDown')
+  await expect(highlighted('Output')).toContainText('Audience Off')
   await press(' ')
   await expect(dropdown('Output')).toBeHidden()
-  await expect.poll(blackout, { message: 'Space chose nothing' }).toBe(false)
+  await expect.poll(live, { message: 'Space chose nothing' }).toBe(false)
 })
 
+interface Looks {
+  looks: Array<{ id: string; name: string }>
+  liveLookId: string
+}
+const savedLooks = (): Promise<Looks> => invoke<Looks>(h.page, 'program:looks')
+
 test('Right opens a submenu and Left closes it; Escape closes the submenu, then the menu', async () => {
+  const { looks } = await savedLooks()
   await press('Alt+o')
-  for (let i = 0; i < 6; i += 1) await press('ArrowDown')
-  await expect(highlighted('Output')).toContainText('Choose Display')
+  for (let i = 0; i < 5; i += 1) await press('ArrowDown')
+  await expect(highlighted('Output')).toContainText('Looks')
   await press('ArrowRight')
-  await expect(dropdown('Choose Display')).toBeVisible()
-  await expect(highlighted('Choose Display')).toContainText('Pick Automatically')
+  await expect(dropdown('Looks')).toBeVisible()
+  await expect(highlighted('Looks')).toContainText(looks[0]!.name)
   await press('ArrowLeft')
-  await expect(dropdown('Choose Display')).toBeHidden()
+  await expect(dropdown('Looks')).toBeHidden()
   await expect(dropdown('Output'), 'Left from a submenu closed the menu too').toBeVisible()
 
   await press('ArrowRight')
-  await expect(dropdown('Choose Display')).toBeVisible()
+  await expect(dropdown('Looks')).toBeVisible()
   await press('Escape')
-  await expect(dropdown('Choose Display')).toBeHidden()
+  await expect(dropdown('Looks')).toBeHidden()
   await expect(dropdown('Output')).toBeVisible()
   await press('Escape')
   await expect(dropdown('Output')).toBeHidden()
 })
 
-test('a submenu opens on hover, and a monitor chosen from it takes the first output', async () => {
-  const displays = await invoke<Array<{ id: number }>>(h.page, 'program:displays')
-  test.skip(displays.length === 0, 'needs a monitor')
-  const chosen = (): Promise<number | null> =>
-    invoke<{ display: { displayId: number | null } }>(h.page, 'settings:get').then((s) => s.display.displayId)
-
-  await invoke(h.page, 'program:setDisplay', null)
-  await expect.poll(chosen).toBeNull()
+test('a submenu opens on hover, and a look chosen from it is the one the screens are in', async () => {
+  const chosen = (): Promise<string> => savedLooks().then((l) => l.liveLookId)
+  const first = await chosen()
+  const second = await invoke<{ id: string; name: string }>(h.page, 'program:newLook', '122 Another look')
+  await invoke(h.page, 'program:applyLook', first)
 
   await menuButton('Output').click()
-  await dropdown('Output').getByRole('menuitem', { name: /^Choose Display/ }).hover()
-  const monitors = dropdown('Choose Display')
-  await expect(monitors).toBeVisible()
-  await expect(monitors.getByRole('menuitemradio', { name: /Pick Automatically/ })).toHaveAttribute('aria-checked', 'true')
-  // The first monitor listed is the entry after the separator.
-  await monitors.getByRole('menuitemradio').nth(1).click()
+  await dropdown('Output').getByRole('menuitem', { name: /^Looks/ }).hover()
+  const entry = dropdown('Looks').getByRole('menuitemradio', { name: second.name })
+  await expect(entry).toHaveAttribute('aria-checked', 'false')
+  await entry.click()
   await expect(dropdown('Output')).toBeHidden()
-  await expect.poll(chosen, { message: 'a monitor in the menu chose nothing' }).not.toBeNull()
-  expect(displays.map((d) => d.id)).toContain(await chosen())
-  const first = (await invoke<ProgramState>(h.page, 'program:state')).outputs[0]!
-  expect(first.displayId, 'the first output did not go to the monitor chosen').toBe(await chosen())
+  await expect.poll(chosen, { message: 'a look in the menu chose nothing' }).toBe(second.id)
 
   await menuButton('Output').click()
-  await dropdown('Output').getByRole('menuitem', { name: /^Choose Display/ }).hover()
-  await expect(dropdown('Choose Display').getByRole('menuitemradio', { name: /Pick Automatically/ })).toHaveAttribute('aria-checked', 'false')
-  await expect(dropdown('Choose Display').getByRole('menuitemradio').nth(1)).toHaveAttribute('aria-checked', 'true')
-  await dropdown('Choose Display').getByRole('menuitemradio', { name: /Pick Automatically/ }).click()
-  await expect.poll(chosen).toBeNull()
+  await dropdown('Output').getByRole('menuitem', { name: /^Looks/ }).hover()
+  await expect(entry).toHaveAttribute('aria-checked', 'true')
+  await press('Escape')
+  await press('Escape')
+  await expect(dropdown('Output')).toBeHidden()
+
+  await invoke(h.page, 'program:applyLook', first)
+  await invoke(h.page, 'program:removeLook', second.id)
 })
 
 test('a Ctrl chord pressed with a menu open closes it and is still that chord', async () => {
@@ -241,7 +241,7 @@ test.describe('while an editor is open', () => {
     await press('Alt+f')
     await expect(highlighted('File')).toContainText('New Playlist')
     await press('ArrowDown')
-    await expect(highlighted('File'), 'the arrow went to the editor').toContainText('New Item')
+    await expect(highlighted('File'), 'the arrow went to the editor').toContainText('New Presentation')
     await press('ArrowRight')
     await expect(dropdown('Edit'), 'the arrow went to the editor').toBeVisible()
     await press('Escape')

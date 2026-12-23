@@ -432,6 +432,9 @@ export const lookMoveOf = (move: LookMove | null | undefined): LookMove => (move
 
 /* ------------------------------------------------------------- keyframes */
 
+/** The pop of a timer's digits as a second comes, as a CSS animation. */
+export const TICK_ANIMATION = 'mo-tick 420ms cubic-bezier(.16,1,.3,1) both'
+
 /**
  * Every keyframe a step can draw. The screens and the browser display put
  * this one text in a style sheet, so the two cannot drift apart.
@@ -495,6 +498,8 @@ export const motionKeyframes = (): string => {
     // A box whose words move in pieces is there from its step's start, and gone at its end.
     '@keyframes mo-show{from{visibility:hidden}to{visibility:visible}}',
     // While it is up.
+    // A timer's digits as a second comes (TimerLayer.pulse).
+    '@keyframes mo-tick{from{opacity:.65;transform:scale(1.14)}to{opacity:1;transform:none}}',
     '@keyframes mo-loop-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}',
     '@keyframes mo-loop-float{0%,100%{transform:translateY(0)}50%{transform:translateY(calc(-1 * var(--mo-float,8px)))}}',
     '@keyframes mo-loop-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}',
@@ -503,7 +508,7 @@ export const motionKeyframes = (): string => {
     // New words cross-fading with the old.
     k('mo-words-in', hidden),
     // Words being fitted are measured at rest (renderer lib/fit.ts): important outranks an animation without restarting it.
-    '[data-fitting] [data-motion-piece]{transform:none!important}'
+    '[data-fitting] [data-motion-piece],[data-fitting] [data-timer-pulse]{transform:none!important}'
   ].join('\n')
 }
 

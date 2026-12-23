@@ -9,25 +9,8 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Card, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
-import { recordingBaseName, type RecordingNaming } from '@shared/recording-name'
-import {
-  ActionRow,
-  PageBusy,
-  PageHead,
-  SelectRow,
-  Stack,
-  SwitchRow,
-  TextRow,
-  useSettings
-} from '../SettingsScreen'
-
-/**
- * The file-name examples are the recorder's own naming function run on a
- * sample, so they cannot drift from the names it writes. They once read
- * "worship_2026-01-17_10-30-00" beside files called "Worship-2026-…".
- */
-const EXAMPLE_SESSION = 'Worship'
-const EXAMPLE_TIME = new Date(2026, 0, 17, 10, 30, 0)
+import { AccessRow } from '../AccessRow'
+import { PageBusy, PageHead, SelectRow, Stack, SwitchRow, TextRow, useSettings } from '../SettingsScreen'
 
 const BITRATES = [
   { value: '2000000', label: '2 Mbps — small files' },
@@ -44,21 +27,22 @@ export const RecorderPage: React.FC = () => {
   const recorder = useStore((s) => s.recorder)
   const { push } = useToast()
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
-  const [needsPermission, setNeedsPermission] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const enumerate = useCallback(async () => {
     try {
-      const list = await navigator.mediaDevices.enumerateDevices()
-      setDevices(list)
-      setNeedsPermission(list.length > 0 && list.every((d) => !d.label))
+      setDevices(await navigator.mediaDevices.enumerateDevices())
     } catch {
       setDevices([])
     }
   }, [])
 
+  // Read again as one is plugged in or taken out.
   useEffect(() => {
     void enumerate()
+    const changed = (): void => void enumerate()
+    navigator.mediaDevices.addEventListener('devicechange', changed)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', changed)
   }, [enumerate])
 
   /*
@@ -81,16 +65,6 @@ export const RecorderPage: React.FC = () => {
       current = false
     }
   }, [folderNow, push])
-
-  const grant = async (): Promise<void> => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
-      stream.getTracks().forEach((t) => t.stop())
-      await enumerate()
-    } catch (err) {
-      push('error', `Access was not granted. ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
 
   const chooseFolder = async (): Promise<void> => {
     setBusy(true)
@@ -126,28 +100,10 @@ export const RecorderPage: React.FC = () => {
 
   return (
     <>
-      <PageHead
-        id="recorder"
-        actions={
-          <Button onClick={() => void enumerate()}>
-            Refresh devices
-          </Button>
-        }
-      />
+      <PageHead id="recorder" />
       <Stack>
-        {needsPermission ? (
-          <Card title="Devices">
-            <ActionRow
-              label="Allow capture devices"
-              desc="Needed to show device names"
-              button="Allow access"
-              title="Request camera and microphone access"
-              onClick={() => void grant()}
-            />
-          </Card>
-        ) : null}
-
         <Card title="Video">
+          <AccessRow kind="camera" onGranted={() => void enumerate()} />
           <SelectRow
             label="Camera"
             desc={cameras.length === 1 ? 'No cameras found' : undefined}
@@ -171,6 +127,7 @@ export const RecorderPage: React.FC = () => {
         </Card>
 
         <Card title="Audio">
+          <AccessRow kind="microphone" onGranted={() => void enumerate()} />
           <SelectRow
             label="Microphone"
             desc="Used for audio-only recordings"
@@ -189,37 +146,26 @@ export const RecorderPage: React.FC = () => {
         <Card title="Output">
           <TextRow
             label="Output folder"
+            desc={space ? `${bytes(space.free)} free of ${bytes(space.total)}` : undefined}
             value={r.outputFolder}
             placeholder="Choose a folder"
             onCommit={(outputFolder) => void patchSettings({ recorder: { outputFolder } })}
             right={
-              <Button disabled={busy} onClick={() => void chooseFolder()}>
-                Browse
-              </Button>
+              <>
+                <Button disabled={busy} onClick={() => void chooseFolder()}>
+                  Browse
+                </Button>
+                <Button
+                  onClick={() => {
+                    void window.autosermon['recorder:openFolder']().catch(() =>
+                      push('error', 'The recordings folder is not available yet.')
+                    )
+                  }}
+                >
+                  Open folder
+                </Button>
+              </>
             }
-          />
-          <SelectRow
-            label="File name"
-            desc="Session is the running schedule item"
-            value={r.naming}
-            options={[
-              {
-                value: 'session-timestamp',
-                label: `Session and time (${recordingBaseName('session-timestamp', EXAMPLE_SESSION, EXAMPLE_TIME)})`
-              },
-              { value: 'timestamp', label: `Time only (${recordingBaseName('timestamp', '', EXAMPLE_TIME)})` }
-            ]}
-            onChange={(naming) => void patchSettings({ recorder: { naming: naming as RecordingNaming } })}
-          />
-          <ActionRow
-            label="Recordings folder"
-            desc={space ? `${bytes(space.free)} free of ${bytes(space.total)}` : undefined}
-            button="Open folder"
-            onClick={() => {
-              void window.autosermon['recorder:openFolder']().catch(() =>
-                push('error', 'The recordings folder is not available yet.')
-              )
-            }}
           />
         </Card>
       </Stack>

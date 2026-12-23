@@ -1,13 +1,17 @@
 /**
- * Quick import, New song and the AI slide builder: one dialog, driven by hand.
+ * Import text and the AI slide builder: one dialog, driven by hand.
  *
  * Each test opens it the way an operator does (Shift+I, the "+ Add content"
  * menu, the AI slide builder button), uses a control, and reads what it did:
  * the item and its slides in the library, the playlist, the toast, the model's
- * request log. Before this spec nothing but New song's happy path was driven,
+ * request log. Before this spec nothing but a song's happy path was driven,
  * which let two faults through: Cancel did not cancel an import that was
  * waiting on the AI (the slides arrived in the library afterwards), and an
  * Import clicked just after a keystroke brought in the text as it was before.
+ *
+ * It was two menu entries, New song and Quick import, until 22 Dec, and then
+ * asked for a Type. The words say now whether they are lyrics, and lyrics and
+ * other text each keep their own template, Lines per slide and folder.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -104,12 +108,16 @@ test.afterAll(async () => {
 test.beforeEach(async () => {
   model.answer = undefined
   /*
-   * Each test opens the dialog as a first Quick import does. What the last
-   * one chose is offered again (172-add-content-remembers covers that), and
-   * the tests here choose a template or a new item one after another.
+   * Each test opens the dialog as it does after notes were added to the open
+   * item. What the last one chose is offered again (172-add-content-remembers
+   * covers that), and the tests here choose a template or a new item one
+   * after another.
    */
-  await invoke(page, 'settings:patch', { ui: { quickImport: { templates: { text: null, song: null, ai: null }, dest: null, kind: null } } })
-  await expect.poll(() => storeState(page, 'settings.ui.quickImport.dest')).toBeNull()
+  await invoke(page, 'settings:patch', {
+    ui: { quickImport: { templates: { text: null, song: null, ai: null }, dest: 'active', kind: 'presentation', lines: { text: 0, song: 2, ai: 0 } } }
+  })
+  await expect.poll(() => storeState(page, 'settings.ui.quickImport.dest')).toBe('active')
+  await expect.poll(() => storeState(page, 'settings.ui.quickImport.lines.song')).toBe(2)
   await page.evaluate(
     ([active]) => {
       const st = (window as unknown as { __STORE__: { getState: () => Record<string, (...a: unknown[]) => void>; setState: (p: object) => void } }).__STORE__
@@ -123,21 +131,29 @@ test.beforeEach(async () => {
 
 /* ---------------------------------------------------------------- helpers */
 
-const dialog = (title = 'Quick import'): Locator => page.getByRole('dialog', { name: title })
+const dialog = (title = 'Import text'): Locator => page.getByRole('dialog', { name: title })
 
-/** "+ Add content", then one of its entries. */
-async function openFromMenu(entry: 'Quick import' | 'New song', title = entry): Promise<Locator> {
+/** "+ Add content" → Import text…. */
+async function openFromMenu(): Promise<Locator> {
   await page.getByRole('button', { name: /Add content/ }).first().click()
-  await page.getByRole('menuitem').filter({ hasText: new RegExp(`^${entry}`) }).first().click()
-  const d = dialog(title)
+  await page.getByRole('menuitem').filter({ hasText: /^Import text/ }).first().click()
+  const d = dialog()
   await expect(d).toBeVisible()
   return d
 }
 
+/** Plainly lyrics, and plainly not: what the window goes by (shared/lyrics.ts). */
+const LYRICS = '[Verse 1]\nMorning light upon the hill\nEvery valley singing still\n\n[Chorus]\nHoly, holy\nGlory be'
+const NOTICES = [
+  'Welcome to church this morning, please find a seat near the front.',
+  'Offering: give online or in the box at the back.',
+  '1. Parents may collect their children from the hall after the service.',
+  'Tea and coffee: downstairs from 11:30.'
+].join('\n\n')
+
 const textBox = (d: Locator): Locator => d.getByLabel('Text to import')
 const importButton = (d: Locator): Locator => d.getByRole('button', { name: 'Import', exact: true })
 const field = (d: Locator, label: RegExp): Locator => d.locator('label', { hasText: label }).locator('select, input')
-const ready = (d: Locator): Locator => d.getByText(/\d+ slides? ready/)
 const toast = (text: string | RegExp): Locator => page.locator('[role="status"]', { hasText: text }).last()
 
 /** Chooses where the slides go; "Import into" starts on the open item. */
@@ -148,7 +164,7 @@ const viewport = (): Promise<[number, number]> => page.evaluate(() => [innerWidt
 
 /* ------------------------------------------------------------ opening */
 
-test('Shift+I opens Quick import with nothing to import; Esc closes it without importing', async () => {
+test('Shift+I opens Import text with nothing to import; Esc closes it without importing', async () => {
   const before = await snapshot()
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press('Shift+I')
@@ -170,20 +186,36 @@ test('Shift+I opens Quick import with nothing to import; Esc closes it without i
   await expect(textBox(d)).toHaveValue('')
 })
 
-test('"+ Add content" opens Quick import and New song, and the AI slide builder button opens its own', async () => {
-  const plain = await openFromMenu('Quick import')
+test('the words decide what a new presentation is offered, and the AI slide builder button opens its own', async () => {
+  const songs = (await snapshot()).folders.find((f) => f.name === 'Songs')!
+  const plain = await openFromMenu()
   await expect(field(plain, /^Template/)).toHaveValue('')
   await expect(field(plain, /^Import into/)).toHaveValue('active')
+  await expect(plain.getByLabel('Item type'), 'it asks what type the text is').toHaveCount(0)
+  await expect(textBox(plain)).toHaveAttribute('placeholder', /Paste lyrics or text/)
+
+  // With nothing in the box: as for the last text, which was notes.
+  await importInto(plain, 'new')
+  await expect(plain.getByText('Name', { exact: true })).toBeVisible()
+  await expect(plain.getByLabel('Library folder'), 'notes were offered the songs folder').not.toHaveValue(songs.id)
+  await expect(field(plain, /^Lines per slide/)).toHaveValue('0')
+
+  await textBox(plain).fill(LYRICS)
+  await expect(plain.getByLabel('Library folder')).toHaveValue(songs.id)
+  await expect(field(plain, /^Lines per slide/)).toHaveValue('2')
+  await textBox(plain).fill(NOTICES)
+  await expect(plain.getByLabel('Library folder'), 'notices were offered the songs folder').not.toHaveValue(songs.id)
+  await expect(field(plain, /^Lines per slide/)).toHaveValue('0')
+
+  // What was set by hand stays as the words change.
+  await field(plain, /^Lines per slide/).selectOption('4')
+  await plain.getByLabel('Library folder').selectOption(FOLDER)
+  await textBox(plain).fill(LYRICS)
+  await expect(plain.getByText('2 slides ready')).toBeVisible({ timeout: 5000 })
+  await expect(field(plain, /^Lines per slide/)).toHaveValue('4')
+  await expect(plain.getByLabel('Library folder')).toHaveValue(FOLDER)
   await page.keyboard.press('Escape')
   await expect(plain).toBeHidden()
-
-  const song = await openFromMenu('New song')
-  await expect(song.getByLabel('Item type'), 'a new song asked what type it is').toHaveCount(0)
-  await expect(field(song, /^Import into/), 'a new song offered to append to the open item').toHaveCount(0)
-  const songs = (await snapshot()).folders.find((f) => f.name === 'Songs')!
-  await expect(song.getByLabel('Library folder')).toHaveValue(songs.id)
-  await page.keyboard.press('Escape')
-  await expect(song).toBeHidden()
 
   await page.getByRole('button', { name: /AI slide builder/ }).click()
   const builder = dialog('AI slide builder')
@@ -193,17 +225,17 @@ test('"+ Add content" opens Quick import and New song, and the AI slide builder 
   expect(template?.processing, 'the AI slide builder did not start on an AI template').toBe('ai')
   await expect(builder.getByText(`${template!.name} uses AI`)).toBeVisible()
 
-  // Each way in starts on its own template: Quick import does not inherit the builder's.
+  // Each way in starts on its own template: Import text does not inherit the builder's.
   await page.keyboard.press('Escape')
   await expect(builder).toBeHidden()
-  const again = await openFromMenu('Quick import')
-  await expect(field(again, /^Template/), 'Quick import opened on the builder’s AI template').toHaveValue('')
+  const again = await openFromMenu()
+  await expect(field(again, /^Template/), 'Import text opened on the builder’s AI template').toHaveValue('')
 })
 
 /* ------------------------------------------------------------ preview */
 
 test('typing shows the slides before anything is imported, and the count reads right for one', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await textBox(d).fill('First\n\nSecond\n\nThird')
   await expect(d.getByText('3 slides ready')).toBeVisible({ timeout: 5000 })
   for (const n of ['01', '02', '03']) await expect(d.getByText(n, { exact: true })).toBeVisible()
@@ -215,7 +247,7 @@ test('typing shows the slides before anything is imported, and the count reads r
 })
 
 test('the template decides how the text is split', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await textBox(d).fill('one\ntwo\nthree')
   await expect(d.getByText('1 slide ready', { exact: true })).toBeVisible({ timeout: 5000 })
   await field(d, /^Template/).selectOption({ label: 'Prayer Points' })
@@ -224,8 +256,54 @@ test('the template decides how the text is split', async () => {
   await expect(d.getByText('1 slide ready', { exact: true })).toBeVisible({ timeout: 5000 })
 })
 
+test('a song’s pasted lyrics split two lines a slide, and its Lines per slide is kept for next time', async () => {
+  const lyrics = ['[Verse 1]', 'Morning light upon the hill', 'Every valley singing still', 'Rivers run to meet the sea', 'Chorus:', 'Holy, holy', 'Glory be'].join('\n')
+  let d = await openFromMenu()
+  await importInto(d, 'new')
+  const lines = field(d, /^Lines per slide/)
+  await textBox(d).fill(lyrics)
+  await expect(lines, 'a song did not start at two lines a slide').toHaveValue('2')
+  // Two lines, the third alone (the label after it starts the Chorus), then the Chorus's two.
+  await expect(d.getByText('3 slides ready')).toBeVisible({ timeout: 5000 })
+  await lines.selectOption('1')
+  await expect(d.getByText('5 slides ready')).toBeVisible({ timeout: 5000 })
+  await lines.selectOption('0')
+  await expect(d.getByText('1 slide ready', { exact: true })).toBeVisible({ timeout: 5000 })
+  await lines.selectOption('3')
+  await expect(d.getByText('2 slides ready')).toBeVisible({ timeout: 5000 })
+
+  // A template does its own splitting, so Lines per slide goes away with one chosen.
+  await field(d, /^Template/).selectOption({ label: 'Prayer Points' })
+  await expect(lines).toHaveCount(0)
+  await field(d, /^Template/).selectOption('')
+  await expect(field(d, /^Lines per slide/)).toHaveValue('3')
+
+  await d.getByLabel('Presentation name').fill(`Qi Lines Song ${stamp}`)
+  await expect(d.getByText('2 slides ready')).toBeVisible({ timeout: 5000 })
+  await importButton(d).click()
+  await expect(d).toBeHidden()
+  await expect.poll(async () => (await itemNamed(`Qi Lines Song ${stamp}`))?.slides.length, { timeout: 6000 }).toBe(2)
+  const song = (await itemNamed(`Qi Lines Song ${stamp}`))!
+  expect(song.kind).toBe('song')
+  expect(song.slides.map((sl) => sl.group)).toEqual(['Verse 1', 'Chorus'])
+  expect(song.slides.map(textOf)).toEqual([
+    'Morning light upon the hill\nEvery valley singing still\nRivers run to meet the sea',
+    'Holy, holy\nGlory be'
+  ])
+  await expect.poll(() => storeState(page, 'settings.ui.quickImport.lines.song')).toBe(3)
+
+  d = await openFromMenu()
+  await expect(field(d, /^Import into/), 'the next song was offered to the song just made').toHaveValue('new')
+  await expect(field(d, /^Lines per slide/), 'a song forgot its Lines per slide').toHaveValue('3')
+  // Anything else keeps its own: a whole block a slide until it is changed there.
+  await textBox(d).fill(NOTICES)
+  await expect(field(d, /^Lines per slide/)).toHaveValue('0')
+  await page.keyboard.press('Escape')
+  await expect(d).toBeHidden()
+})
+
 test('dropping a .md file fills the box and gives a new item the file name', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await importInto(d, 'new')
   const target = textBox(d)
   const drop = (type: 'dragover' | 'drop' | 'dragleave'): Promise<void> =>
@@ -243,7 +321,7 @@ test('dropping a .md file fills the box and gives a new item the file name', asy
   await drop('drop')
   await expect(d.locator('[class*="qiDropOn"]')).toHaveCount(0)
   await expect(target).toHaveValue('Dropped line one\n\nDropped line two')
-  await expect(d.getByLabel('New item name')).toHaveValue('Sunday Notes')
+  await expect(d.getByLabel('Presentation name')).toHaveValue('Sunday Notes')
   await expect(d.getByText('2 slides ready')).toBeVisible({ timeout: 5000 })
 
   // A drag that leaves without dropping puts the light out.
@@ -256,7 +334,7 @@ test('dropping a .md file fills the box and gives a new item the file name', asy
 /* ------------------------------------------------------- where it goes */
 
 test('Import into the open item appends the slides and says how many', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await textBox(d).fill('Appended one\n\nAppended two')
   await expect(d.getByText('2 slides ready')).toBeVisible({ timeout: 5000 })
   await importButton(d).click()
@@ -269,12 +347,11 @@ test('Import into the open item appends the slides and says how many', async () 
   expect(await storeState<string>(page, 'screen')).toBe('service')
 })
 
-test('Import into a new item takes its name, folder and playlist from the dialog', async () => {
-  const d = await openFromMenu('Quick import')
+test('Import into a new presentation takes its name, folder and playlist from the dialog', async () => {
+  const d = await openFromMenu()
   await textBox(d).fill('Made one\n\nMade two')
   await importInto(d, 'new')
-  await expect(d.getByLabel('Item type')).toHaveValue('presentation')
-  await d.getByLabel('New item name').fill('Qi Made Deck')
+  await d.getByLabel('Presentation name').fill('Qi Made Deck')
   await d.getByLabel('Library folder').selectOption(FOLDER)
   await d.getByLabel('Playlist').selectOption(LIST)
   await importButton(d).click()
@@ -290,28 +367,25 @@ test('Import into a new item takes its name, folder and playlist from the dialog
   expect(await storeState<string>(page, 'activeItemId')).toBe(made.id)
 })
 
-test('Type Song makes a song, and "Not in a playlist" keeps it out of every playlist', async () => {
-  const d = await openFromMenu('Quick import')
+test('lyrics make a song, and "Not in a playlist" keeps it out of every playlist', async () => {
+  const d = await openFromMenu()
   await textBox(d).fill('[Verse 1]\nSong line one\n\n[Chorus]\nSong line two')
   await importInto(d, 'new')
-  await d.getByLabel('Item type').selectOption('song')
-  await expect(d.getByText('Song title', { exact: true })).toBeVisible()
-  await d.getByLabel('New item name').fill('Qi Made Song')
+  await d.getByLabel('Presentation name').fill('Qi Made Song')
   await d.getByLabel('Playlist').selectOption('')
   await importButton(d).click()
   await expect(toast('Imported 2 slides.')).toBeVisible()
 
   const made = (await itemNamed('Qi Made Song'))!
   expect(made.kind).toBe('song')
-  expect(made.color, 'a song takes the songs colour').toBe('#e0407a')
   for (const list of (await snapshot()).playlists) expect(list.itemIds, `"${list.name}" got the song`).not.toContain(made.id)
 })
 
 test('a new item with no name is named for its first line, and a section label is not a name', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await textBox(d).fill('[Chorus]\nHow great is our God')
   await importInto(d, 'new')
-  await expect(d.getByLabel('New item name')).toHaveAttribute('placeholder', 'How great is our God')
+  await expect(d.getByLabel('Presentation name')).toHaveAttribute('placeholder', 'How great is our God')
   await importButton(d).click()
   await expect(toast('Imported 1 slide.')).toBeVisible()
   expect((await itemNamed('How great is our God'))?.slides.length).toBe(1)
@@ -319,7 +393,7 @@ test('a new item with no name is named for its first line, and a section label i
 
 test('the playlist that is open is the one the new item is offered', async () => {
   await page.evaluate(([list]) => (window as unknown as { __STORE__: { setState: (p: object) => void } }).__STORE__.setState({ activePlaylistId: list }), [LIST])
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await importInto(d, 'new')
   await expect(d.getByLabel('Playlist')).toHaveValue(LIST)
 })
@@ -331,7 +405,7 @@ test('Preview with AI asks the model once, and Import uses that preview instead 
   const before = (await activeItem()).slides.length
   const asked = model.requests.length
 
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await field(d, /^Template/).selectOption({ label: 'Sermon Notes · AI' })
   await textBox(d).fill('A sermon about faith.\n\nAnd about hope.')
   await expect(d.getByText('Preview with AI to see the slides')).toBeVisible()
@@ -352,7 +426,7 @@ test('Preview with AI asks the model once, and Import uses that preview instead 
 test('Import without a preview asks the model for the slides itself', async () => {
   model.answer = () => ({ content: slidesReply('Straight in') })
   const before = (await activeItem()).slides.length
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await field(d, /^Template/).selectOption({ label: 'Sermon Notes · AI' })
   await textBox(d).fill('No preview first')
   await importButton(d).click()
@@ -382,7 +456,7 @@ for (const [name, close] of routes) {
     const slidesBefore = (await activeItem()).slides.length
     const asked = model.requests.length
 
-    const d = await openFromMenu('Quick import')
+    const d = await openFromMenu()
     await field(d, /^Template/).selectOption({ label: 'Sermon Notes · AI' })
     await textBox(d).fill('Cancel me')
     await importButton(d).click()
@@ -406,14 +480,14 @@ test('reopening after a cancelled import gives a fresh dialog that the old impor
   model.answer = () => ({ content: slidesReply('Ghost slide'), delayMs: 1800 })
   const asked = model.requests.length
   const slidesBefore = (await activeItem()).slides.length
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await field(d, /^Template/).selectOption({ label: 'Sermon Notes · AI' })
   await textBox(d).fill('Cancel then reopen')
   await importButton(d).click()
   await expect.poll(() => model.requests.length).toBe(asked + 1)
   await d.getByRole('button', { name: 'Cancel' }).click()
 
-  const again = await openFromMenu('Quick import')
+  const again = await openFromMenu()
   await expect(textBox(again)).toHaveValue('')
   await page.waitForTimeout(2600)
   await expect(again, 'the old import closed the new dialog').toBeVisible()
@@ -427,7 +501,7 @@ test('reopening after a cancelled import gives a fresh dialog that the old impor
 
 test('Import clicked just after a keystroke imports the text as it now stands', async () => {
   const before = (await activeItem()).slides.length
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await textBox(d).fill('Alpha')
   await expect(d.getByText('1 slide ready', { exact: true })).toBeVisible({ timeout: 5000 })
 
@@ -449,7 +523,7 @@ test('Import clicked just after a keystroke imports the text as it now stands', 
 })
 
 test('changing the template and importing at once uses the new template', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await textBox(d).fill('red\ngreen\nblue')
   await expect(d.getByText('1 slide ready', { exact: true })).toBeVisible({ timeout: 5000 })
   await page.evaluate(() => {
@@ -482,7 +556,7 @@ test('Import is refused for an AI template the plan does not allow: nothing is m
     return saved
   })
   try {
-    const d = await openFromMenu('Quick import')
+    const d = await openFromMenu()
     await field(d, /^Template/).selectOption({ label: 'Sermon Notes · AI' })
     await textBox(d).fill('This must not reach the model')
     await expect(d.getByRole('note')).toContainText('Sign in for AutoSermon Cloud')
@@ -520,7 +594,7 @@ test('a failed preview says why and Retry builds it again', async () => {
 
   await fail(true)
   try {
-    const d = await openFromMenu('Quick import')
+    const d = await openFromMenu()
     await textBox(d).fill('Retry one\n\nRetry two')
     await expect(d.locator('[class*="errorBox"]')).toContainText('the splitter is offline', { timeout: 5000 })
     await expect(d.getByText(/slides? ready/)).toHaveCount(0)
@@ -534,7 +608,7 @@ test('a failed preview says why and Retry builds it again', async () => {
 })
 
 test('a template whose script fails still gives slides, with a note saying why', async () => {
-  const d = await openFromMenu('Quick import')
+  const d = await openFromMenu()
   await field(d, /^Template/).selectOption({ label: 'Qi Broken Script · Script' })
   await textBox(d).fill('Broken one\n\nBroken two')
   await expect(d.getByText('2 slides ready')).toBeVisible({ timeout: 5000 })

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke } from './helpers'
 import { Rig, shapeLayer, slideOf, textLayer } from './editor-kit'
+import { edited } from './saving'
 import { emptyUsage, type AccountState } from '../../src/shared/entitlements'
 import type { HtmlLayer, MediaAsset, Rect, Slide } from '../../src/shared/types'
 
@@ -222,7 +223,7 @@ test.describe('every plan', () => {
     await FREE.select(RED)
     await FREE.tab('Layer')
     await FREE.type(FREE.pane.getByLabel('Width', { exact: true }), '200')
-    await expect(FREE.page.locator('button[title^="Save ("]')).toBeEnabled()
+    await expect(edited(FREE.page.locator('[data-screen-label="Slide editor"]'))).toBeVisible()
 
     await FREE.page.getByRole('button', { name: 'Export slide images', exact: true }).click()
     const folder = await exportedTo(FREE, 3)

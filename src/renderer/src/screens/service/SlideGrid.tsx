@@ -13,11 +13,13 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
-import { Button, Empty, cx } from '@/components/ui'
+import { goToNextMarks } from '@shared/go-to-next'
+import { Button, DisabledIcon, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
 import { CARD_FRAME, deckSized } from './deckSize'
 import { DECK_PAD, fittedCardWidth, keepDeckWidth, lastDeckWidth } from './deckSections'
 import { SlideActionBadges } from './slideActions'
+import { SlideTime } from './goToNext'
 import { MEDIA_DRAG, mediaDragIds } from '@/components/media/shared'
 import { useFollowLive, useOperatorScroll } from './deckScroll'
 import s from './service.module.css'
@@ -110,6 +112,9 @@ interface SlideRowProps {
   /** Why the program's slide is not on the screens, when this is it. */
   held: string | null
   groupColor?: string
+  /** As on a card: how long it stays up before it goes on by itself, and whether that is to the first slide. */
+  goesAfter?: number
+  goesToFirst: boolean
   draggable: boolean
   dragging: boolean
   drop: 'above' | 'below' | null
@@ -132,6 +137,8 @@ const SlideRowView: React.FC<SlideRowProps> = ({
   live,
   held,
   groupColor,
+  goesAfter,
+  goesToFirst,
   draggable,
   dragging,
   drop,
@@ -154,12 +161,14 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     data-section-slide-index={inOpenItem ? undefined : index}
     data-slide-live={live || undefined}
     data-slide-held={held !== null || undefined}
-    title={held !== null ? `Slide ${index + 1} · hidden while ${held}` : undefined}
+    data-slide-disabled={slide.disabled || undefined}
+    title={held !== null ? `Slide ${index + 1} · hidden while ${held}` : slide.disabled ? 'Disabled' : undefined}
     className={cx(
       s.listRow,
       selected && s.listRowOn,
       live && s.listRowLive,
       held !== null && s.listRowHeld,
+      slide.disabled && s.listRowOff,
       dragging && s.dragging,
       drop && (drop === 'below' ? s.listDropBelow : s.listDropAbove)
     )}
@@ -190,7 +199,13 @@ const SlideRowView: React.FC<SlideRowProps> = ({
       <span style={{ width: 96, color: 'var(--fg-ghost)', fontSize: 11 }}>—</span>
     )}
     <span className={s.listText}>{slideExcerpt(slide)}</span>
+    {goesAfter !== undefined && <SlideTime seconds={goesAfter} loops={goesToFirst} up={live || held !== null} />}
     {slide.actions?.length ? <SlideActionBadges actions={slide.actions} inline /> : null}
+    {slide.disabled && (
+      <span className={s.offMarkInline}>
+        <DisabledIcon />
+      </span>
+    )}
   </div>
 )
 
@@ -264,6 +279,8 @@ const SlideBodyView: React.FC<SlideBodyProps> = ({
   padBefore = 0,
   padAfter = 0
 }) => {
+  // How long each slide stays up, for those that go on by themselves.
+  const times = useMemo(() => goToNextMarks(item), [item])
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null)
 
@@ -335,6 +352,8 @@ const SlideBodyView: React.FC<SlideBodyProps> = ({
             live={liveIndex === index}
             held={heldIndex === index ? heldWhy : null}
             groupColor={groupColorOf(slide.group)}
+            goesAfter={times.get(slide.id)?.seconds}
+            goesToFirst={times.get(slide.id)?.loops === true}
             draggable={!filtering}
             dragging={dragFrom === index}
             drop={dragFrom !== null && dropAt?.index === index ? (dropAt.after ? 'below' : 'above') : null}
@@ -366,6 +385,8 @@ const SlideBodyView: React.FC<SlideBodyProps> = ({
           live={liveIndex === index}
           held={heldIndex === index ? heldWhy : null}
           groupColor={groupColorOf(slide.group)}
+          goesAfter={times.get(slide.id)?.seconds}
+          goesToFirst={times.get(slide.id)?.loops === true}
           draggable={!filtering}
           dropSide={sideFor(index)}
           inOpenItem={inOpenItem}

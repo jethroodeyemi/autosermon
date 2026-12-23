@@ -25,6 +25,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { NO_AI_KEYS, invoke, launch, storeState, type Harness } from './helpers'
+import { refuseSaves } from './saving'
 import { startFakeModel, type ChatRequest, type FakeModel, type ScriptedReply } from './fake-model'
 import { signedInProfile, startCloudGateway, type CloudGateway } from './cloud-gateway'
 import { drive, type Drive } from './assistant-drive'
@@ -113,7 +114,7 @@ test.beforeAll(async () => {
     env: { ...NO_AI_KEYS, OPENAI_API_KEY: 'exercise-not-a-real-key', AUTOSERMON_GATEWAY: gw.url, AUTOSERMON_NO_POWERPOINT: '1', AUTOSERMON_NO_OCR: '1' }
   })
   await invoke<Settings>(h.page, 'settings:patch', {
-    ai: { defaultProvider: 'openai', defaultModel: 'fake-assistant', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1` } } },
+    ai: { defaultProvider: 'openai', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'fake-assistant' } } },
     bible: { aiNotes: { enabled: false } }
   })
   d = await drive(h, model)
@@ -191,14 +192,19 @@ test.describe('the window and its editors', () => {
     await d.exercise('close_windows')
     expect(await ui<unknown>('reflow')).toBeNull()
 
-    // Unsaved words in the reflow editor: another item is refused, the same one moves to the slide asked for.
+    // Words the library will not take: another item is refused, the same one moves to the slide asked for.
+    // The words alone: a slide saved again comes back with its fields in another order and its defaults written out.
+    const savedWords = async (): Promise<string> =>
+      (await named('Amazing Grace')).slides[1].layers.map((l) => (l.kind === 'text' ? l.text : '')).join('|')
+    const wordsBefore = await savedWords()
     await d.exercise('open_reflow_editor', { itemId: grace.id, slide: 1 })
     const words = reflow.locator('[data-reflow-slide][data-index="1"] textarea')
+    await refuseSaves(h, true)
     await words.fill('108 zib zab')
     await expect.poll(() => ui<string[]>('unsavedWork')).toContain('reflow-editor')
     const other = (await parts<ServiceItem>('items')).find((i) => i.id !== grace.id && i.slides.length > 0)!
     const refused = await d.exercise('open_reflow_editor', { itemId: other.id }, { refuses: true })
-    expect(refused.result).toMatchObject({ ok: false, error: expect.stringMatching(/unsaved changes/) })
+    expect(refused.result).toMatchObject({ ok: false, error: 'The reflow editor could not save its changes.' })
     expect(await ui<{ itemId: string }>('reflow')).toMatchObject({ itemId: grace.id })
     await expect(words).toHaveValue('108 zib zab')
 
@@ -207,14 +213,25 @@ test.describe('the window and its editors', () => {
     await expect(reflow.locator('[data-reflow-thumb]').nth(2)).toHaveAttribute('data-selected', 'true')
     await expect(words, 'moving to another slide dropped the draft').toHaveValue('108 zib zab')
 
-    // close_windows leaves an editor holding edits; closing it here lets them go, as Discard does.
+    // close_windows leaves an editor whose edits cannot be saved.
     await d.exercise('close_windows')
     expect(await ui<{ itemId: string }>('reflow')).toMatchObject({ itemId: grace.id })
-    await h.page.evaluate(() =>
-      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: { reflow: null }) => void } } }).__STORE__.getState().setOverlay({ reflow: null })
-    )
-    await expect(reflow).toHaveCount(0)
-    expect((await named('Amazing Grace')).slides, 'the unsaved words reached the library').toEqual(grace.slides)
+    expect(await savedWords()).toBe(wordsBefore)
+
+    // Once they can be, opening another item saves them and goes to it; so does close_windows.
+    await refuseSaves(h, false)
+    await d.exercise('open_reflow_editor', { itemId: other.id })
+    expect(await ui<{ itemId: string }>('reflow')).toMatchObject({ itemId: other.id })
+    expect(await savedWords(), 'opening another item dropped the words').toContain('108 zib zab')
+    await d.exercise('open_reflow_editor', { itemId: grace.id, slide: 1 })
+    await words.fill('108 zib zab zoo')
+    await d.exercise('close_windows')
+    expect(await ui<unknown>('reflow')).toBeNull()
+    expect(await savedWords(), 'close_windows dropped the words').toContain('108 zib zab zoo')
+
+    // The song as it was, for the tests that follow.
+    await invoke(h.page, 'library:saveItem', grace)
+    await expect.poll(savedWords).toBe(wordsBefore)
   })
 
   test('open_prop_editor, open_message_theme_editor, open_theme_editor, open_template_editor, open_stage_layout_editor, open_window', async () => {
@@ -270,7 +287,7 @@ test.describe('the window and its editors', () => {
     await d.exercise('show_rail_tab', { tab: 'timer' })
     expect(await ui<string>('railTab')).toBe('timer')
     expect(await ui<string>('screen')).toBe('service')
-    await expect(h.page.locator('[data-rail-pane="timer"] [data-rail-timer]')).toBeVisible()
+    await expect(h.page.locator('[data-rail-pane="timer"] [data-app-timer]').first()).toBeVisible()
     await d.exercise('show_rail_tab', { tab: 'props' })
     expect(await ui<string>('railTab')).toBe('props')
 
@@ -545,11 +562,7 @@ test.describe('what the screens show', () => {
     await invoke(h.page, 'media:delete', added.id)
   })
 
-  test('blackout, clear, remove_output, and the output off again', async () => {
-    await d.exercise('blackout', { on: true }, { explicit: true })
-    expect((await program()).blackout).toBe(true)
-    await d.exercise('blackout', { on: false }, { explicit: true })
-    expect((await program()).blackout).toBe(false)
+  test('clear, remove_output, and the output off again', async () => {
 
     await d.exercise('clear', { layer: 'all' }, { explicit: true })
     const cleared = await program()
@@ -736,14 +749,14 @@ test.describe('media beyond the library', () => {
   })
 
   test('search_stock and save_stock, against Wikimedia Commons', async () => {
-    // With a User-Agent, as the app sends one: without, Wikimedia answers 429 and this read as offline.
-    const online = await fetch('https://commons.wikimedia.org/w/api.php?action=query&format=json', {
+    // With a User-Agent, as the app sends one: without, Wikimedia answers 429 and this read as offline. A search, since those alone can be refused as too busy.
+    const online = await fetch('https://commons.wikimedia.org/w/api.php?action=query&format=json&list=search&srsearch=sunrise&srnamespace=6&srlimit=1', {
       headers: { 'user-agent': 'AutoSermon tests (https://autosermon.app)' },
       signal: AbortSignal.timeout(8000)
     })
-      .then((r) => r.ok)
+      .then(async (r) => r.ok && !((await r.json()) as { error?: unknown }).error)
       .catch(() => false)
-    test.skip(!online, 'Wikimedia Commons cannot be reached from this machine, so there is no stock to search or save')
+    test.skip(!online, 'Wikimedia Commons cannot be searched from this machine now, so there is no stock to search or save')
     const ran = await d.exercise('search_stock', { kind: 'image', query: 'sunrise' }, { timeout: 60_000 })
     const listed = ran.result.results as Array<{ resultId: string; title: string }>
     expect(listed.length).toBeGreaterThan(0)

@@ -65,7 +65,7 @@ const readPlaylist = async (): Promise<Playlist> => {
 }
 
 test('the add button offers a heading inside a playlist', async () => {
-  await h.page.getByRole('button', { name: 'Add service item' }).click()
+  await h.page.locator('[data-library-region="bottom"]').getByRole('button', { name: 'Add content', exact: true }).click()
   await expect(h.page.getByText('Section heading…')).toBeVisible()
 })
 
@@ -82,7 +82,7 @@ test('and takes whatever the church calls that part of the morning', async () =>
   expect(list.itemIds).toContain(list.separators![0].id)
   await expect(h.page.getByTitle(/^Praise & Worship$/)).toBeVisible()
 
-  // A heading is not a service item, and the count beside the playlist must
+  // A heading is not a presentation, and the count beside the playlist must
   // not say otherwise — three songs stay three songs.
   const row = h.page.getByTitle('A morning built by hand', { exact: true })
     await expect(row.locator('[class*="rowCount"]')).toHaveText('3')

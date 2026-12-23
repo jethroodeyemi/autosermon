@@ -210,13 +210,7 @@ test.describe('transcription settings', () => {
     const back = await patch({ transcription: { mode: 'local' } })
     expect(back.transcription.mode).toBe('local')
     // A narrow patch must not disturb the rest of the section.
-    expect(back.transcription.sampleRate).toBe(s.transcription.sampleRate)
-  })
-
-  test('silence timeout survives as a number, not a string', async () => {
-    const s = await patch({ transcription: { silenceTimeout: 12 } })
-    expect(s.transcription.silenceTimeout).toBe(12)
-    expect(typeof s.transcription.silenceTimeout).toBe('number')
+    expect(back.transcription.historyDays).toBe(s.transcription.historyDays)
   })
 })
 

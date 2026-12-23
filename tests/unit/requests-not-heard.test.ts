@@ -14,7 +14,6 @@
 import { describe, expect, it } from 'vitest'
 import { read, type Intent, type World } from '../../src/main/services/transcription/requests/grammar'
 import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
-import { defaultSettings } from '../../src/shared/defaults'
 import type { Verse, VerseRef } from '../../src/shared/types'
 
 const chapterHas = (ref: VerseRef): boolean => {
@@ -60,7 +59,6 @@ const world = (over: Partial<World> = {}): World => ({
       : 'the words of that verse',
   singing: false,
   now: 1_000_000,
-  settings: { ...defaultSettings().voice.requests, mode: 'act', takeDown: true },
   ...over
 })
 
@@ -72,7 +70,6 @@ const MOVES_A_SCREEN: Array<Intent['do']> = [
   'slide-step',
   'slide-goto',
   'restore',
-  'take-down',
   'translation'
 ]
 

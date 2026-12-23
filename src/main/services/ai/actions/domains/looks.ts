@@ -17,7 +17,7 @@ import { lookScreenOf } from '@shared/looks'
 import { STAGE_OBJECT_KINDS, newStageObject } from '@shared/stage'
 import type { LookScreen, NoteBoxes, Output, StageLayout, StageObject, StageObjectKind, Theme, ThemeCategory, ThemeTextSlot, VerseBoxes } from '@shared/types'
 import { coerceStageLayout, coerceTheme } from '../../../formats'
-import { buildBackground, buildLayer, mergeStyle, placeRect } from '../build'
+import { buildBackground, buildLayer, mergeStyle, placeRect, timerFor } from '../build'
 import { paintedBox } from '@shared/box-fill'
 import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
@@ -369,7 +369,7 @@ const saveStage = async (env: ActionEnv, next: StageLayout, before: StageLayout 
 const STAGE_KEYS = ['kind', 'rect', 'position', 'size', 'margin', 'style', 'text', 'outputId', 'caption', 'visible', 'rotation', 'opacity', 'border', 'boxShadow', 'radius', 'showWhen', 'clock', 'timer', 'flash', 'id']
 
 /** A stage object from a description, or an existing one with changes. */
-const buildStageObject = (spec: unknown, existing: StageObject | null, path: string): StageObject => {
+const buildStageObject = (spec: unknown, env: ActionEnv, existing: StageObject | null, path: string): StageObject => {
   if (!isRecord(spec)) throw new ActionError(`${path} must be an object.`)
   const unknown = Object.keys(spec).filter((k) => !STAGE_KEYS.includes(k))
   if (unknown.length) throw new ActionError(`${path} has ${unknown.join(', ')}; a stage object takes: ${STAGE_KEYS.filter((k) => k !== 'id').join(', ')}.`)
@@ -383,6 +383,21 @@ const buildStageObject = (spec: unknown, existing: StageObject | null, path: str
   if (spec.style !== undefined) next.style = paintedBox(mergeStyle(base.style ?? stageTextStyle(), spec.style, `${path}.style`), isRecord(spec.style) ? spec.style : {})
   for (const key of ['text', 'outputId', 'caption', 'visible', 'rotation', 'opacity', 'border', 'boxShadow', 'radius', 'showWhen', 'clock', 'timer', 'flash'] as const) {
     if (spec[key] !== undefined) (next as unknown as Record<string, unknown>)[key] = spec[key]
+  }
+  // A timer, by id or name; a box changed without naming one goes on showing the one it has.
+  if (isRecord(spec.timer)) {
+    const { timerId: named, ...rest } = spec.timer
+    const timerId = named === undefined ? base.timer?.timerId : named === null ? null : timerFor(env, named, `${path}.timer.timerId`)
+    const { timerId: _was, ...own } = base.timer ?? {}
+    next.timer = { ...own, ...rest, ...(timerId ? { timerId } : {}) }
+  }
+  if (next.showWhen && spec.showWhen !== undefined) {
+    next.showWhen = {
+      ...next.showWhen,
+      conditions: (next.showWhen.conditions ?? []).map((c, i) =>
+        c.timerId ? { ...c, timerId: timerFor(env, c.timerId, `${path}.showWhen.conditions[${i}].timerId`) } : c
+      )
+    }
   }
   return next
 }
@@ -667,7 +682,7 @@ export const lookActions: ActionSpec[] = [
       delete layout.system
       layout.name = String(a.name).trim() || 'New layout'
       if (typeof a.background === 'string') layout.background = a.background
-      ;((a.objects as unknown[] | undefined) ?? []).forEach((spec, i) => layout.objects.push(buildStageObject(spec, null, `objects[${i}]`)))
+      ;((a.objects as unknown[] | undefined) ?? []).forEach((spec, i) => layout.objects.push(buildStageObject(spec, env, null, `objects[${i}]`)))
       const saved = await saveStage(env, layout, null)
       return { summary: `Made the stage layout ${q(saved.name)}`, data: { layoutId: saved.id, objects: saved.objects.map((o) => ({ id: o.id, kind: o.kind })) }, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
     }
@@ -705,7 +720,7 @@ export const lookActions: ActionSpec[] = [
     args: object({ layoutId: id('Stage layout'), object: anyObject('The stage object.') }),
     async run(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
-      const made = buildStageObject(a.object, null, 'object')
+      const made = buildStageObject(a.object, env, null, 'object')
       const saved = await saveStage(env, { ...clone(before), objects: [...before.objects, made] }, before)
       const users = await outputsUsing(env, saved.id)
       return {
@@ -727,7 +742,7 @@ export const lookActions: ActionSpec[] = [
       const before = await R.stageLayout(env, a.layoutId)
       const current = before.objects.find((o) => o.id === a.objectId)
       if (!current) return []
-      const changed = buildStageObject(a.changes, current, 'changes')
+      const changed = buildStageObject(a.changes, env, current, 'changes')
       const flat = (o: StageObject): Record<string, unknown> => {
         const { style, rect, ...rest } = o as unknown as Record<string, unknown>
         return { ...rest, ...(rect as Record<string, unknown>), ...((style as Record<string, unknown> | undefined) ?? {}) }
@@ -739,7 +754,7 @@ export const lookActions: ActionSpec[] = [
       const before = await R.stageLayout(env, a.layoutId)
       const current = before.objects.find((o) => o.id === a.objectId)
       if (!current) throw new ActionError(`${q(before.name)} has no object ${String(a.objectId)}. Its objects: ${before.objects.map((o) => `${o.kind} (${o.id})`).join(', ')}.`)
-      const changed = buildStageObject(a.changes, current, 'changes')
+      const changed = buildStageObject(a.changes, env, current, 'changes')
       const saved = await saveStage(env, { ...clone(before), objects: before.objects.map((o) => (o.id === current.id ? changed : o)) }, before)
       return { summary: `Changed the ${changed.kind} object on ${q(saved.name)}`, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
     }

@@ -323,9 +323,9 @@ const mod: ServiceModule = {
 
     /*
      * The editors' unsaved drafts, on disk as they change. A window that
-     * crashes, or an app that ends without its "Discard unsaved changes?"
-     * answered, leaves them here, and the next start offers them back. A
-     * month-old one is let go; so is a list longer than anyone would use.
+     * crashes, or an app that ends before they are saved, leaves them here,
+     * and the next start offers them back. A month-old one is let go; so is a
+     * list longer than anyone would use.
      */
     const draftsFile = (): string => join(ctx.paths.root, 'editor-drafts.json')
     const DRAFT_KINDS = new Set(['item', 'theme', 'prop', 'messageTheme'])

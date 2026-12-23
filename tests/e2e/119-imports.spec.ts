@@ -1,10 +1,10 @@
 /**
  * "+ Add content" import paths and Paste on the Presentation screen.
  *
- * Driven the way an operator does it: the menu, the "Import into" question, the
- * file picker (answered by the environment, since a native dialog cannot be
- * clicked), and the clipboard of the machine. Each case checks what ended up in
- * the library, not that a function ran.
+ * Driven the way an operator does it: the menu, the file picker (answered by
+ * the environment, since a native dialog cannot be clicked), the dialog that
+ * asks where the files go, and the clipboard of the machine.
+ * Each case checks what ended up in the library, not that a function ran.
  */
 import { expect, test, type Locator } from '@playwright/test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,6 +18,7 @@ let h: Harness
 let scratch: string
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
 const FIXTURES = join(__dirname, '..', 'unit', 'fixtures')
+const DECK = join(__dirname, 'fixtures', 'faith-sermon.pptx')
 
 const snapshot = (): Promise<LibrarySnapshot> => invoke<LibrarySnapshot>(h.page, 'library:snapshot')
 const toasts = (): Locator => h.page.getByRole('status')
@@ -47,6 +48,14 @@ async function addContent(entry: string): Promise<void> {
   await h.page.getByRole('button', { name: /Add content/ }).first().click()
   await h.page.getByRole('menuitem', { name: entry, exact: true }).click()
 }
+
+/** Where the picked files go, asked once they are picked. */
+const filesDialog = (): Locator => h.page.getByRole('dialog', { name: 'Import files' })
+const deckDialog = (): Locator => h.page.getByRole('dialog', { name: 'Import PowerPoint' })
+const importButton = (dlg: Locator): Locator => dlg.getByRole('button', { name: 'Import', exact: true })
+const choice = (dlg: Locator, label: 'Library folder' | 'Playlist'): Locator => dlg.locator(`select[aria-label="${label}"]`)
+/** The way a PowerPoint comes in, by its name. */
+const deckAs = (name: string): Locator => deckDialog().getByRole('radio', { name: new RegExp(`^${name}`) })
 
 const clipboard = (): Promise<string> => h.app.evaluate(({ clipboard: c }) => c.readText())
 const setClipboard = (text: string): Promise<void> => h.app.evaluate(({ clipboard: c }, t) => c.writeText(t), text)
@@ -131,7 +140,7 @@ test.describe('paste', () => {
 
   test('Copy slides on an item puts all its slides on the clipboard and Paste adds them', async () => {
     const before = (await slideTexts()).length
-    await h.page.getByRole('button', { name: 'Service item options' }).click()
+    await h.page.getByRole('button', { name: 'Presentation options' }).click()
     await h.page.getByRole('menuitem', { name: 'Copy slides' }).click()
     await expect(toasts().filter({ hasText: `${before} slides copied` }).last()).toBeVisible()
     expect((await clipboard()).split('\n\n')).toHaveLength(before)
@@ -143,7 +152,7 @@ test.describe('paste', () => {
   })
 })
 
-test.describe('Song files…', () => {
+test.describe('Import files…', () => {
   const lyrics = (dir: string, name: string, text: string): string => {
     mkdirSync(dir, { recursive: true })
     const file = join(dir, name)
@@ -151,7 +160,7 @@ test.describe('Song files…', () => {
     return file
   }
 
-  test('a lyrics file becomes a song in the folder and playlist chosen', async () => {
+  test('a lyrics file goes with the songs, as a song, in the playlist chosen', async () => {
     const file = lyrics(
       scratch,
       '119 Plain Lyrics.txt',
@@ -164,12 +173,15 @@ test.describe('Song files…', () => {
     await pick([file])
 
     await goTo(h.page, 'service')
-    await addContent('Song files…')
-    const ask = h.page.getByRole('dialog', { name: 'Import into' })
+    await addContent('Import files…')
+    const ask = filesDialog()
     await expect(ask).toBeVisible()
-    await ask.locator('select[aria-label="Library folder"]').selectOption(songs.id)
-    await ask.locator('select[aria-label="Playlist"]').selectOption(playlist.id)
-    await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect(ask, 'the dialog does not say which file it is about').toContainText('119 Plain Lyrics.txt')
+    await expect(ask.getByRole('radio'), 'a text file has no way to come in to choose').toHaveCount(0)
+    await expect(ask.getByLabel('Item type'), 'it asks what type the file is').toHaveCount(0)
+    await expect(choice(ask, 'Library folder'), 'lyrics were not offered the songs’ folder').toHaveValue(songs.id)
+    await choice(ask, 'Playlist').selectOption(playlist.id)
+    await importButton(ask).click()
 
     // Settled: the song is made, is a song, and is in the playlist.
     await expect
@@ -182,7 +194,7 @@ test.describe('Song files…', () => {
         { timeout: 15_000 }
       )
       .toBe(true)
-    await expect(toasts().filter({ hasText: 'Imported 1 item' }).first()).toBeVisible()
+    await expect(toasts().filter({ hasText: 'Imported 1 presentation' }).first()).toBeVisible()
     await h.page.waitForTimeout(500)
     expect(await toasts().filter({ hasText: /^Imported/ }).count(), 'the import was announced twice').toBe(1)
     const after = await snapshot()
@@ -198,40 +210,67 @@ test.describe('Song files…', () => {
     )
   })
 
+  test('a text file that is no song goes in the folder picked and in no playlist', async () => {
+    const file = lyrics(scratch, '119 Welcome Notes.txt', 'Welcome to church\n\nPlease find a seat')
+    const before = await snapshot()
+    const known = new Set(before.items.map((i) => i.id))
+    await pick([file])
+    await addContent('Import files…')
+    const ask = filesDialog()
+    const folder = before.folders.find((f) => f.name !== 'Songs')!.id
+    await expect(choice(ask, 'Library folder'), 'a notice was offered the songs’ folder').not.toHaveValue(before.folders.find((f) => f.name === 'Songs')!.id)
+    await choice(ask, 'Library folder').selectOption(folder)
+    await choice(ask, 'Playlist').selectOption('')
+    await importButton(ask).click()
+    await expect
+      .poll(async () => (await snapshot()).items.find((i) => !known.has(i.id))?.kind, { timeout: 15_000 })
+      .toBe('presentation')
+    const after = await snapshot()
+    const made = after.items.find((i) => !known.has(i.id))!
+    expect(made).toMatchObject({ name: '119 Welcome Notes', folderId: folder })
+    expect(made.slides.map(textOf)).toEqual(['Welcome to church', 'Please find a seat'])
+    expect(after.playlists.some((p) => p.itemIds.includes(made.id)), 'it was put in a playlist all the same').toBe(false)
+  })
+
   test('the next import offers the folder and playlist chosen for the last one', async () => {
     const before = await snapshot()
     // A folder and a playlist that are not the defaults, as an operator's own sermon folder and next Sunday's order.
     const folder = before.folders.find((f) => f.name !== 'Songs') ?? before.folders[0]!
     const playlist = before.playlists[before.playlists.length - 1]!
-    const ask = h.page.getByRole('dialog', { name: 'Import into' })
+    const ask = filesDialog()
     await pick([lyrics(scratch, '119 Remember One.txt', 'Remember me\nWhen this import is done')])
-    await addContent('Song files…')
-    await ask.locator('select[aria-label="Library folder"]').selectOption(folder.id)
-    await ask.locator('select[aria-label="Playlist"]').selectOption(playlist.id)
-    await ask.getByRole('button', { name: 'Continue', exact: true }).click()
-    await expect(toasts().filter({ hasText: 'Imported 1 item' }).first()).toBeVisible({ timeout: 15_000 })
+    await addContent('Import files…')
+    await choice(ask, 'Library folder').selectOption(folder.id)
+    await choice(ask, 'Playlist').selectOption(playlist.id)
+    await importButton(ask).click()
+    await expect(toasts().filter({ hasText: 'Imported 1 presentation' }).first()).toBeVisible({ timeout: 15_000 })
 
-    // The next one: the same two are offered, for songs and for anything else.
-    await pick([])
-    await addContent('Song files…')
-    await expect(ask.locator('select[aria-label="Library folder"]')).toHaveValue(folder.id)
-    await expect(ask.locator('select[aria-label="Playlist"]')).toHaveValue(playlist.id)
+    // The next one is offered the same, and a PowerPoint the same playlist.
+    await pick([lyrics(scratch, '119 Remember Two.txt', 'Not imported')])
+    await addContent('Import files…')
+    await expect(choice(ask, 'Library folder')).toHaveValue(folder.id)
+    await expect(choice(ask, 'Playlist')).toHaveValue(playlist.id)
     await ask.getByRole('button', { name: 'Cancel' }).click()
-    await addContent('PowerPoint…')
-    await expect(ask.locator('select[aria-label="Playlist"]')).toHaveValue(playlist.id)
-    await ask.getByRole('button', { name: 'Cancel' }).click()
+    await expect(ask).toHaveCount(0)
+    await pick([DECK])
+    await addContent('Import PowerPoint…')
+    await expect(choice(deckDialog(), 'Playlist')).toHaveValue(playlist.id)
+    await expect(choice(deckDialog(), 'Library folder')).toHaveValue(folder.id)
+    await deckDialog().getByRole('button', { name: 'Cancel' }).click()
   })
 
-  test('several files make several songs', async () => {
+  test('several files filed with the songs are songs, short as they are', async () => {
     const one = lyrics(scratch, '119 Many One.txt', 'Holy holy holy\nLord God almighty')
     const two = lyrics(scratch, '119 Many Two.txt', 'Great is thy faithfulness\nO God my father')
     const before = await snapshot()
     const known = new Set(before.items.map((i) => i.id))
     await pick([one, two])
 
-    await addContent('Song files…')
-    const ask = h.page.getByRole('dialog', { name: 'Import into' })
-    await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+    await addContent('Import files…')
+    await expect(filesDialog()).toContainText('2 files')
+    // Four lines between them say little; their folder says it.
+    await choice(filesDialog(), 'Library folder').selectOption(before.folders.find((f) => f.name === 'Songs')!.id)
+    await importButton(filesDialog()).click()
     await expect
       .poll(async () => (await snapshot()).items.filter((i) => !known.has(i.id) && i.kind === 'song').map((i) => i.name).sort(), {
         timeout: 15_000
@@ -239,12 +278,12 @@ test.describe('Song files…', () => {
       .toEqual(['119 Many One', '119 Many Two'])
   })
 
-  test('a file already read as a song stays one', async () => {
+  test('a song’s parts are read from its labels', async () => {
     const file = lyrics(scratch, '119 Labelled.txt', '[Verse 1]\nLine one of the verse\nLine two of the verse\n\n[Chorus]\nSing it out')
     const known = new Set((await snapshot()).items.map((i) => i.id))
     await pick([file])
-    await addContent('Song files…')
-    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    await addContent('Import files…')
+    await importButton(filesDialog()).click()
     await expect
       .poll(async () => (await snapshot()).items.find((i) => !known.has(i.id))?.kind, { timeout: 15_000 })
       .toBe('song')
@@ -252,20 +291,25 @@ test.describe('Song files…', () => {
     expect(made.slides.some((s) => s.group)).toBe(true)
   })
 
-  test('cancelling the question or the picker imports nothing', async () => {
+  test('cancelling the picker or the dialog imports nothing', async () => {
     const file = lyrics(scratch, '119 Never.txt', 'Never imported\nNot at all')
     const before = (await snapshot()).items.length
 
-    await pick([file])
-    await addContent('Song files…')
-    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Cancel' }).click()
-    await expect(h.page.getByRole('dialog', { name: 'Import into' })).toHaveCount(0)
-
-    // The question answered, the picker cancelled.
+    // Nothing picked: there is nothing to ask about.
     await pick([])
-    await addContent('Song files…')
-    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
-    await expect(h.page.getByRole('dialog', { name: 'Import into' })).toHaveCount(0)
+    await addContent('Import files…')
+    await h.page.waitForTimeout(500)
+    await expect(h.page.getByRole('dialog')).toHaveCount(0)
+
+    // Picked, then cancelled by its button and by Esc.
+    await pick([file])
+    await addContent('Import files…')
+    await filesDialog().getByRole('button', { name: 'Cancel' }).click()
+    await expect(filesDialog()).toHaveCount(0)
+    await addContent('Import files…')
+    await expect(filesDialog()).toBeVisible()
+    await h.page.keyboard.press('Escape')
+    await expect(filesDialog()).toHaveCount(0)
     await h.page.waitForTimeout(500)
     expect((await snapshot()).items.length).toBe(before)
     expect(await toasts().filter({ hasText: /Cancelled|failed/i }).count(), 'cancelling raised an error').toBe(0)
@@ -275,8 +319,8 @@ test.describe('Song files…', () => {
     const file = lyrics(scratch, '119 Empty.txt', '')
     const before = (await snapshot()).items.length
     await pick([file])
-    await addContent('Song files…')
-    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    await addContent('Import files…')
+    await importButton(filesDialog()).click()
     const why = toasts().filter({ hasText: '119 Empty.txt' })
     await expect(why.first()).toBeVisible({ timeout: 15_000 })
     await h.page.waitForTimeout(500)
@@ -285,27 +329,30 @@ test.describe('Song files…', () => {
   })
 })
 
-test.describe('PowerPoint…', () => {
+test.describe('Import PowerPoint…', () => {
   test('cancelling the picker imports nothing', async () => {
     const before = (await snapshot()).items.length
     await pick([])
-    await addContent('PowerPoint…')
-    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    await addContent('Import PowerPoint…')
     await h.page.waitForTimeout(600)
+    await expect(h.page.getByRole('dialog')).toHaveCount(0)
     expect((await snapshot()).items.length).toBe(before)
     expect(await toasts().filter({ hasText: /Cancelled|failed/i }).count()).toBe(0)
   })
 
-  test('a deck is a presentation in the playlist chosen', async () => {
+  test('a deck comes in the way chosen, into the playlist chosen, and the way is offered again', async () => {
     const before = await snapshot()
     const known = new Set(before.items.map((i) => i.id))
     const playlist = before.playlists[0]
-    await pick([join(__dirname, 'fixtures', 'faith-sermon.pptx')])
+    await pick([DECK])
     try {
-      await addContent('PowerPoint…')
-      const ask = h.page.getByRole('dialog', { name: 'Import into' })
-      await ask.locator('select[aria-label="Playlist"]').selectOption(playlist.id)
-      await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+      await addContent('Import PowerPoint…')
+      await expect(deckDialog()).toContainText('faith-sermon.pptx')
+      await expect(deckDialog().getByRole('radio')).toHaveCount(3)
+      await deckAs('Text only').click()
+      await expect(deckAs('Text only')).toBeChecked()
+      await choice(deckDialog(), 'Playlist').selectOption(playlist.id)
+      await importButton(deckDialog()).click()
       await expect
         .poll(
           async () => {
@@ -316,10 +363,29 @@ test.describe('PowerPoint…', () => {
           { timeout: 60_000 }
         )
         .toBe(true)
-      const after = await snapshot()
-      const made = after.items.find((i) => !known.has(i.id))!
+      const made = (await snapshot()).items.find((i) => !known.has(i.id))!
       expect(made.kind).toBe('presentation')
-      expect(after.playlists.find((p) => p.id === playlist.id)!.itemIds).toContain(made.id)
+      expect(made.slides.map((s) => s.title)).toContain('Speak to the mountain')
+      expect(made.slides.every((s) => s.layers.every((l) => l.kind === 'text')), 'Text only brought more than words').toBe(true)
+
+      await addContent('Import PowerPoint…')
+      await expect(deckAs('Text only'), 'the last choice was not remembered').toBeChecked()
+      await deckDialog().getByRole('button', { name: 'Cancel' }).click()
+    } finally {
+      await pick([])
+    }
+  })
+
+  test('a deck picked with a text file is asked about in one dialog', async () => {
+    const text = join(scratch, '119 With a deck.txt')
+    writeFileSync(text, 'A line beside the deck')
+    await pick([DECK, text])
+    try {
+      await addContent('Import files…')
+      await expect(filesDialog()).toContainText('2 files')
+      await expect(filesDialog().getByRole('radio')).toHaveCount(3)
+      await expect(filesDialog().getByLabel('Item type')).toHaveCount(0)
+      await filesDialog().getByRole('button', { name: 'Cancel' }).click()
     } finally {
       await pick([])
     }

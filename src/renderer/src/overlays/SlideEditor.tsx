@@ -26,7 +26,6 @@ import type {
   MessageTheme,
   Prop,
   Rect,
-  ServiceItem,
   ShapeLayer,
   ShapeName,
   Slide,
@@ -38,9 +37,11 @@ import type {
   TransitionKind,
   EditorDraftRecord
 } from '@shared/types'
-import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
-import { MAIN_SLOT, MAIN_SLOT_ID, TEXT_NAMES, freeName, isPlainStack, normalName, roleOf, stackKey, themeStack } from '@shared/text-slots'
+import { CANVAS, HIGHLIGHT_COLOR, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
+import { MAIN_SLOT, TEXT_NAMES, freeName, isPlainStack, normalName, roleOf } from '@shared/text-slots'
+import { withSlideBox } from '@shared/slide-box'
 import { withActions } from '@shared/slide-actions'
+import { newTimerId } from '@shared/timers'
 import type { LookMove, SlideAction } from '@shared/types'
 import { useStore } from '@/store'
 import { markUnsavedWork, useUnsavedWork } from '@/hooks/useUnsavedWork'
@@ -54,10 +55,8 @@ import {
   CameraIcon,
   ConfirmDialog,
   cx,
-  Dot,
   Popover,
   PromptDialog,
-  Select,
   useMenu,
   useToast,
   type MenuItemSpec
@@ -80,6 +79,11 @@ import { InspectorLayer, InspectorLayers } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
+import { itemChanges, sameDoc } from './editor/drafts'
+import { ownWrites } from './editor/ownWrites'
+import { SaveStatus } from './editor/SaveStatus'
+import { saveError, useAutosave } from './editor/useAutosave'
+import { THEME_TEXT_RECT, buildDoc, docOf, isSampleLayer, isSlotLayer, isThemeBox, overlayDoc, slotIdOf, slotLayerId, stackKeyOf, themeToSlide } from './editor/docs'
 import { discardAndLeave } from './editor/leave'
 import { titleBarKey } from './editor/titleBarKey'
 import { topEscapeLayer } from '@/components/ui/escape'
@@ -185,96 +189,6 @@ const writePrefs = (p: Prefs): void => {
 }
 
 /* ------------------------------------------------------ doc <-> model */
-
-/** Where a theme's sample words sit when the theme leaves them where each slide has them. */
-const THEME_TEXT_RECT: Rect = { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 }
-
-const themeToSlide = (theme: Theme): Slide => ({
-  id: `theme:${theme.id}`,
-  kind: 'text',
-  title: 'Theme sample',
-  background: theme.background,
-  transition: { kind: 'fade', duration: 220 },
-  // In the order the screens draw them (Theme.stack): the theme's layers under its boxes unless put in front.
-  layers: inStackOrder(theme, [
-    {
-      id: `theme:${theme.id}:text`,
-      kind: 'text',
-      // The theme's main box, by the name a slide's words are matched with (shared/text-slots.ts).
-      name: MAIN_SLOT,
-      // Where the theme puts the words, so a lower third is edited as one.
-      rect: theme.textRect ? { ...theme.textRect } : { ...THEME_TEXT_RECT },
-      rotation: theme.textRotation ?? 0,
-      opacity: theme.textOpacity ?? 1,
-      visible: true,
-      locked: false,
-      ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
-      ...(theme.textMotion ? { motion: theme.textMotion } : {}),
-      text: theme.sampleText || 'This is a line of text',
-      style: theme.textStyle,
-      highlights: [],
-      linkedKey: null
-    },
-    // Its named boxes, each with its sample words where it puts them.
-    ...(theme.textSlots ?? []).map(
-      (slot): TextLayer => ({
-        id: slotLayerId(theme.id, slot.id),
-        kind: 'text',
-        name: slot.name,
-        rect: slot.rect ? { ...slot.rect } : { ...THEME_TEXT_RECT },
-        rotation: slot.rotation ?? 0,
-        opacity: slot.opacity ?? 1,
-        visible: true,
-        locked: false,
-        ...(slot.entrance ? { entrance: slot.entrance } : {}),
-        ...(slot.motion ? { motion: slot.motion } : {}),
-        text: slot.sampleText || slot.name,
-        style: slot.style,
-        highlights: [],
-        linkedKey: null
-      })
-    ),
-    ...theme.layers
-  ])
-})
-
-/** The editor's key for one of a theme's pieces in its stack (Theme.stack). */
-const stackKeyOf = (l: Layer): string => {
-  const id = l.id
-  if (isSampleLayer(l)) return stackKey.text(MAIN_SLOT_ID)
-  return isSlotLayer(l) ? stackKey.text(slotIdOf(id)) : stackKey.layer(id)
-}
-
-/** A theme's pieces as the editor shows them, back to front in the theme's stack. */
-const inStackOrder = (theme: Theme, layers: Layer[]): Layer[] => {
-  const at = new Map(themeStack(theme).map((k, i) => [k, i]))
-  return layers
-    .map((l, i) => ({ l, i, z: at.get(stackKeyOf(l)) ?? Number.MAX_SAFE_INTEGER }))
-    .sort((a, b) => a.z - b.z || a.i - b.i)
-    .map((x) => x.l)
-}
-
-const buildDoc = (item: ServiceItem | null, theme: Theme | null): EditorDoc =>
-  theme
-    ? { slides: [themeToSlide(theme)], name: theme.name, artist: '', copyright: '', ccli: '' }
-    : {
-        slides: item?.slides ?? [],
-        name: item?.name ?? '',
-        artist: item?.artist ?? '',
-        copyright: item?.copyright ?? '',
-        ccli: item?.ccli ?? ''
-      }
-
-/** A theme's own words: the one text box every theme has, found by the id themeToSlide gives it. */
-const isSampleLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.endsWith(':text')
-
-/** A theme's named text boxes beside its main one: their ids carry the box's own id after this mark. */
-const SLOT_MARK = ':slot:'
-const slotLayerId = (themeId: string, slotId: string): string => `theme:${themeId}${SLOT_MARK}${slotId}`
-const isSlotLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.includes(SLOT_MARK)
-const slotIdOf = (layerId: string): string => layerId.slice(layerId.indexOf(SLOT_MARK) + SLOT_MARK.length)
-/** Every text box a theme styles slides' text boxes with: its main one and its named ones. */
-const isThemeBox = (l: Layer): l is TextLayer => isSampleLayer(l) || isSlotLayer(l)
 
 /** The name a new theme text box gets: Title, Subtitle and Reference while the theme has none of each, then Text 2… */
 const nextBoxName = (layers: readonly Layer[]): string => {
@@ -412,10 +326,11 @@ const makeText = (): TextLayer => ({
   linkedKey: null
 })
 
-const makeTimer = (): TimerLayer => ({
+const makeTimer = (timerId = newTimerId(useStore.getState().timers)): TimerLayer => ({
   id: newId(),
   kind: 'timer',
   name: 'Timer',
+  ...(timerId ? { timerId } : {}),
   rect: centred(1200, 400),
   rotation: 0,
   opacity: 1,
@@ -577,8 +492,10 @@ let copiedSlide: Slide | null = null
 
 export const SlideEditor: React.FC = () => {
   const open = useStore((st) => st.editorOpen)
+  // Another item, or another theme from outside, is another editor: one's edits are never saved over the other.
+  const target = useStore((st) => (st.editorThemeId !== null ? `theme:${st.editorThemeId}` : `item:${st.editorItemId}`))
   if (!open) return null
-  return <EditorShell />
+  return <EditorShell key={target} />
 }
 
 /**
@@ -607,19 +524,6 @@ const ENTRY_COPY: Record<EntryKind, { heading: string; plural: string; add: stri
   messageTheme: { heading: 'Messages', plural: 'message themes', add: 'New message theme', noun: 'message theme' },
   theme: { heading: 'Themes', plural: 'themes', add: 'New theme', noun: 'theme' }
 }
-
-/** A prop or a message theme as the editor's one-slide document. */
-const overlayDoc = (record: { name: string; slide: Slide; textLayerId?: string | null } | null): EditorDoc | null =>
-  record
-    ? {
-        slides: [record.slide],
-        name: record.name,
-        artist: '',
-        copyright: '',
-        ccli: '',
-        ...(record.textLayerId !== undefined ? { messageTextLayerId: record.textLayerId } : {})
-      }
-    : null
 
 const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const allItems = useStore((st) => st.items)
@@ -656,15 +560,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const entryRecords: Array<Prop | MessageTheme | Theme> =
     kind === 'prop' ? props : kind === 'messageTheme' ? messageThemes : kind === 'theme' ? groupedThemes : []
   /** An entry as the editor's document, from the library as it is now; null when it is gone. */
-  const seedOf = (id: string): EditorDoc | null => {
-    if (kind === 'prop') return overlayDoc(props.find((p) => p.id === id) ?? null)
-    if (kind === 'messageTheme') return overlayDoc(messageThemes.find((t) => t.id === id) ?? null)
-    if (kind === 'theme') {
-      const found = allThemes.find((t) => t.id === id)
-      return found ? buildDoc(null, found) : null
-    }
-    return null
-  }
+  const seedOf = (id: string): EditorDoc | null =>
+    kind ? docOf(kind, id, { items: allItems, themes: allThemes, props, messageThemes }) : null
   const item = items.find((i) => i.id === editorItemId) ?? null
 
   /* ------------------------------------------------------- document */
@@ -718,7 +615,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const overlayRecord = prop ?? messageTheme
   const media = useStore((st) => st.media)
   const settings = useStore((st) => st.settings)
-  // No timer here: the slides that draw the countdown read it themselves (editor/clock.tsx).
   const storeSlideIndex = useStore((st) => st.selectedSlideIndex)
   const setOverlay = useStore((st) => st.setOverlay)
   const closeOverlays = useStore((st) => st.closeOverlays)
@@ -803,14 +699,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   }, [])
   useEffect(() => () => window.clearTimeout(replayTimer.current), [])
   const [exporting, setExporting] = useState(false)
-  const [saving, setSaving] = useState(false)
   /** A new prop or theme is being made from the rail. */
   const [adding, setAdding] = useState(false)
   /** A rail entry being renamed or deleted from its menu. */
   const [entryRename, setEntryRename] = useState<{ id: string; name: string } | null>(null)
   const [entryDelete, setEntryDelete] = useState<{ id: string; name: string } | null>(null)
+  /** Leaving over edits that could not be saved. */
   const [confirmClose, setConfirmClose] = useState(false)
-  /** The window is being closed (or the app quit) over unsaved edits. */
+  /** The same, with the window being closed or the app quit. */
   const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
@@ -868,15 +764,29 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     })
   }
 
+  /* -------------------------------------------------------- autosave */
+
+  /*
+   * An item's slides save as they are edited; what is live is a copy, so the
+   * screens stay as they are. A theme, a prop or a message theme shows on the
+   * screens as it is saved, so it waits for Save, or for the editor to be left.
+   */
+  const autosave = useAutosave({
+    asYouWork: !kind && item !== null,
+    doc,
+    unsaved: () => Object.keys(history.unsaved()).length > 0,
+    write: () => write()
+  })
+
   /* -------------------------------------------------- external sync */
 
   const externalRef = useRef(item?.slides)
   /**
-   * The slides this editor last wrote, as the library stored them: its answer
-   * to a save is not someone else's change. The library tidies what it stores,
-   * so the text it sends back is not the editor's own, byte for byte.
+   * The slides this editor wrote, as sent and as the library stored them: its
+   * answer to a save is not someone else's change. The library tidies what it
+   * stores, so the text it sends back is not the editor's own, byte for byte.
    */
-  const lastWritten = useRef<string | null>(null)
+  const [written] = useState(ownWrites)
   /** While a save is under way, a change that arrives is looked at once the library has answered. */
   const saveInFlight = useRef(false)
   const [saveSettled, setSaveSettled] = useState(0)
@@ -889,11 +799,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     externalRef.current = item.slides
     if (unchanged) return
     // Our own save coming back keeps the undo history.
-    if (lastWritten.current !== null && incoming === lastWritten.current) return
+    if (written.has(incoming)) return
     if (!dirty) {
       history.reset(buildDoc(item, null))
     } else {
-      push('warn', 'This item changed elsewhere; saving here overwrites those changes.')
+      push('warn', 'This presentation changed elsewhere. Your edits here replace those changes.')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, saveSettled])
@@ -902,11 +812,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   /*
    * Unsaved drafts are kept on disk as they change (main/services/app.ts), so
-   * a window that crashes or an app that ends without its question answered
-   * loses nothing: the next start offers them back. A Save or a Discard takes
-   * them away at once; a kept one is written a moment after the edit, not at
-   * every keystroke.
+   * a window that crashes or a computer that loses power costs nothing: the
+   * next start offers them back. A Save or a Discard takes them away at once;
+   * a kept one is written a moment after the edit, not at every keystroke.
+   * An item is in the library as soon as that, so only one the library could
+   * not take is kept here.
    */
+  const keepsDrafts = kind !== null || autosave.failed
   const itemId = item?.id ?? null
   const recoveryKey = useCallback(
     (key: string): string | null => (kind ? `${kind}:${key}` : itemId ? `item:${itemId}` : null),
@@ -915,8 +827,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const kept = useRef(new Set<string>())
   /** A draft left from before, offered back when its document comes into view. */
   const [offer, setOffer] = useState<EditorDraftRecord | null>(null)
+  /** Takes a kept draft back into the editor; it goes from the disk once it is saved. */
+  const restore = (record: EditorDraftRecord): void => {
+    kept.current.add(record.key)
+    commit(record.doc as EditorDoc)
+  }
   const dirtyList = history.dirtyKeys.join('|')
-  useEffect(() => {
+  const keepDrafts = useStableCallback((): (() => void) | undefined => {
     const now = new Set(history.dirtyKeys.map(recoveryKey).filter((k): k is string => k !== null))
     for (const rk of [...kept.current]) {
       if (now.has(rk)) continue
@@ -925,7 +842,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       setOffer((o) => (o && o.key === rk ? null : o))
       void window.autosermon['editor:dropDraft'](rk).catch(() => undefined)
     }
-    if (now.size === 0) return
+    if (now.size === 0 || !keepsDrafts) return undefined
     // Counted at once, so a Save or a Discard before the write below still lets the one on disk go.
     for (const rk of now) kept.current.add(rk)
     const timer = window.setTimeout(() => {
@@ -944,9 +861,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       }
     }, 800)
     return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirtyList, doc])
-  /** Lets every kept draft go: the operator chose to discard them. */
+  })
+  useEffect(() => keepDrafts(), [dirtyList, doc, keepDrafts, keepsDrafts])
+  /** Lets every kept draft go, at once: they are saved or the operator chose to discard them, and the editor is closing. */
   const dropKept = useCallback(async (): Promise<void> => {
     const all = [...kept.current]
     kept.current.clear()
@@ -966,12 +883,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const found = list.find((d) => d.key === rk)
         if (!found) return
         // Nothing in it the library does not already hold: nothing to offer.
-        if (JSON.stringify(found.doc) === JSON.stringify(history.draft(history.key))) {
+        if (sameDoc(found.doc, history.draft(history.key))) {
           void window.autosermon['editor:dropDraft'](rk).catch(() => undefined)
           return
         }
         // Chosen in the recovery window: restored without asking again.
-        if (chosen) commit(found.doc as EditorDoc)
+        if (chosen) restore(found)
         else setOffer(found)
       })
       .catch(() => undefined)
@@ -1623,8 +1540,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const exportTheme = async (id: string): Promise<void> => {
     try {
-      const d = id === entryId ? doc : history.draft(id)
-      if (d && history.dirtyKeys.includes(id) && (await saveEntry(id, d)) !== null) history.markSaved({ [id]: d })
+      const d = history.unsaved()[id]
+      if (d) await autosave.save(async () => void ((await saveEntry(id, d)) !== null && history.markSaved({ [id]: d })))
       // Main names the file and its size when it is written.
       await window.autosermon['doc:export']('theme', [id])
     } catch (err) {
@@ -1684,87 +1601,80 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   /* ------------------------------------------------------------ save */
 
-  /** True when what was asked to be saved reached the library; false when it did not, after saying why. */
-  const saveNow = useCallback(
-    async (thenClose: boolean): Promise<boolean> => {
-      setSaving(true)
-      try {
-        if (kind) {
-          /*
-           * Every entry with unsaved changes, in the rail's order; with none,
-           * the one in view, as Save always has.
-           */
-          const changed = entryRecords.map((r) => r.id).filter((id) => history.dirtyKeys.includes(id))
-          const ids = changed.length > 0 ? changed : [history.key]
-          const written: Record<string, EditorDoc> = {}
-          const names: string[] = []
-          try {
-            for (const id of ids) {
-              const d = id === history.key ? doc : history.draft(id)
-              if (!d) continue
-              const name = await saveEntry(id, d)
-              if (name === null) continue
-              written[id] = d
-              names.push(name)
-            }
-          } finally {
-            // What reached the library is saved, even when a later one failed.
-            history.markSaved(written)
-          }
-          if (names.length === 0) {
-            push('warn', 'Nothing to save')
-            return false
-          }
-          push(
-            'success',
-            names.length > 1
-              ? `Saved ${names.length} ${ENTRY_COPY[kind].plural}`
-              : kind === 'theme'
-                ? `Saved theme “${names[0]}”`
-                : `Saved “${names[0]}”`
-          )
-        } else if (item) {
-          /*
-           * What the store holds from the moment updateItem is called, not from
-           * when the library answers: the sync effect above compares the item's
-           * slides with this, and our own write would otherwise read as someone
-           * else's.
-           */
-          externalRef.current = doc.slides
-          lastWritten.current = JSON.stringify(doc.slides)
-          saveInFlight.current = true
-          try {
-            const stored = await updateItem(item.id, (it) => ({
-              ...it,
-              name: doc.name.trim() || it.name,
-              artist: doc.artist,
-              copyright: doc.copyright,
-              ccli: doc.ccli,
-              slides: doc.slides
-            }))
-            if (stored) lastWritten.current = JSON.stringify(stored.slides)
-          } finally {
-            saveInFlight.current = false
-            setSaveSettled((n) => n + 1)
-          }
-          push('success', `Saved ${doc.slides.length} slide${doc.slides.length === 1 ? '' : 's'}`)
-          // What was written, not whatever the draft has become since.
-          history.markSaved({ [history.key]: doc })
-        } else {
-          push('warn', 'Nothing to save')
-          return false
-        }
-        if (thenClose) close()
-        return true
-      } catch (err) {
-        push('error', `Could not save. ${err instanceof Error ? err.message : String(err)}`)
-        return false
-      } finally {
-        setSaving(false)
+  /** Writes an item's draft: what changed here since it was last saved, and nothing else of the item's (itemChanges). */
+  const saveItemDraft = async (id: string, d: EditorDoc): Promise<void> => {
+    const changes = itemChanges(history.savedAs(history.key) ?? d, d)
+    /*
+     * What the store holds from the moment updateItem is called, not from when
+     * the library answers: the sync effect above compares the item's slides
+     * with this, and our own write would otherwise read as someone else's.
+     */
+    if (changes.slides) {
+      externalRef.current = changes.slides
+      written.add(JSON.stringify(changes.slides))
+    }
+    saveInFlight.current = true
+    try {
+      const stored = await updateItem(id, (it) => ({ ...it, ...changes }))
+      if (stored) written.add(JSON.stringify(stored.slides))
+    } catch (err) {
+      // The store is back to what the library has, which is no change made elsewhere either.
+      externalRef.current = useStore.getState().items.find((i) => i.id === id)?.slides
+      throw err
+    } finally {
+      saveInFlight.current = false
+      setSaveSettled((n) => n + 1)
+    }
+  }
+
+  /**
+   * Writes everything unsaved, as it is now: the item, or every prop or theme
+   * changed, in the rail's order. Returns the names of what was written.
+   * `pressed`, the operator pressed Save: the one in view is written even
+   * with nothing changed, and it is what Discard changes goes back to from here.
+   */
+  const write = async (pressed = false): Promise<string[]> => {
+    const pending = history.unsaved()
+    if (!kind) {
+      const d = pending[history.key] ?? (pressed ? doc : null)
+      if (!d) return []
+      // Deleted elsewhere, it has nowhere to be saved, and holds nothing back.
+      if (item) await saveItemDraft(item.id, d)
+      // What was written, not whatever the draft has become since.
+      history.markSaved({ [history.key]: d }, !pressed)
+      return item ? [d.name.trim() || item.name] : []
+    }
+    if (pressed && Object.keys(pending).length === 0) pending[history.key] = doc
+    const order = entryRecords.map((r) => r.id)
+    const done: Record<string, EditorDoc> = {}
+    const names: string[] = []
+    try {
+      for (const id of Object.keys(pending).sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
+        const name = await saveEntry(id, pending[id])
+        // One deleted elsewhere has nowhere to be saved, and holds nothing back.
+        done[id] = pending[id]
+        if (name !== null) names.push(name)
       }
-    },
-    [close, doc, entryRecords, history, item, kind, push, saveEntry, updateItem]
-  )
+    } finally {
+      // What reached the library is saved, even when a later one failed.
+      history.markSaved(done)
+    }
+    return names
+  }
+
+  /** Ctrl+S, and Save in the ⋯ menu: saves at once, says so, and keeps the editor open. */
+  const saveNow = useStableCallback(async (): Promise<void> => {
+    try {
+      const names = await autosave.save(() => write(true))
+      const slideCount = doc.slides.length
+      if (names.length === 0) push('warn', 'Nothing to save')
+      else if (!kind) push('success', `Saved ${slideCount} slide${slideCount === 1 ? '' : 's'}`)
+      else if (names.length > 1) push('success', `Saved ${names.length} ${ENTRY_COPY[kind].plural}`)
+      else push('success', kind === 'theme' ? `Saved theme “${names[0]}”` : `Saved “${names[0]}”`)
+    } catch (err) {
+      push('error', saveError(err))
+    }
+  })
 
   const saveAsTheme = useCallback(
     async (name: string) => {
@@ -1821,27 +1731,36 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     [push, saveTheme, slide]
   )
 
-  // Every entry opened counts: leaving drops all their drafts.
-  const attemptClose = useCallback(() => {
-    if (anyDirty) setConfirmClose(true)
-    else close()
-  }, [anyDirty, close])
+  /**
+   * Saves what is unsaved, every entry opened, for the editor to be left. The
+   * effect that lets a saved draft go runs once the editor is drawn again, and
+   * leaving takes it off the page first, so they go here.
+   */
+  const saveToLeave = useStableCallback(async (): Promise<boolean> => {
+    if (!(await autosave.flush())) return false
+    void dropKept()
+    return true
+  })
+  /** Done and Escape: saved and gone. Only edits that could not be saved are asked about. */
+  const attemptClose = useStableCallback((): void => {
+    void saveToLeave().then((ok) => (ok ? close() : setConfirmClose(true)))
+  })
 
   /*
-   * Closing the window, or Exit, over unsaved edits: the same question as
-   * leaving the editor, answered by quitting rather than by closing it. Main
-   * holds the window until this has said so (main/closeGuard.ts). What was
-   * agreed to be discarded is let go, and an edit after it holds again.
+   * Closing the window, or Exit: saved first in the same way, with the same
+   * question when it cannot be, answered by quitting rather than by closing
+   * the editor. Main holds the window until this has said so
+   * (main/closeGuard.ts). What was agreed to be discarded is let go, and an
+   * edit after it holds again.
    */
   const [released, setReleased] = useState<EditorDoc | null>(null)
-  useUnsavedWork(
-    unsavedKey,
-    anyDirty && doc !== released,
-    useCallback((quit: boolean) => {
+  useUnsavedWork(unsavedKey, anyDirty && doc !== released, {
+    save: saveToLeave,
+    ask: (quit) => {
       setConfirmClose(false)
       setLeaving({ quit })
-    }, [])
-  )
+    }
+  })
 
   const exportImages = useCallback(async () => {
     if (!item) return
@@ -1850,7 +1769,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // The exporter reads the library, so unsaved edits are written first —
       // otherwise the PNGs would not match what is on the canvas. If that save
       // fails the export stops: it would write the old copy, and say it was this one.
-      if (dirty && !(await saveNow(false))) return
+      if (!(await autosave.flush())) return
       // The export says where it went in its own toast.
       await window.autosermon['doc:exportSlideImages'](item.id)
     } catch (err) {
@@ -1858,7 +1777,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     } finally {
       setExporting(false)
     }
-  }, [dirty, item, push, saveNow])
+  }, [autosave.flush, item, push])
 
   /* -------------------------------------------------------- keyboard */
 
@@ -1912,7 +1831,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
     if (mod && e.key.toLowerCase() === 's') {
       stop()
-      void saveNow(false)
+      void saveNow()
       return
     }
 
@@ -2123,6 +2042,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       },
       { label: 'Duplicate', right: keyLabel('Mod+D'), disabled: single, onSelect: () => duplicateSlide(i) },
       { label: 'Rename…', disabled: single, onSelect: () => setSlideRename(i) },
+      ...(single
+        ? []
+        : target?.disabled
+          ? [{ label: 'Enable', onSelect: () => updateSlideAt(i, ({ disabled: _off, ...sl }) => sl) }]
+          : [{ label: 'Disable', onSelect: () => updateSlideAt(i, (sl) => ({ ...sl, disabled: true })) }]),
       { sep: true },
       {
         label: 'Group',
@@ -2287,12 +2211,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     { label: 'Slide properties', onSelect: () => setPanel('slide') }
   ]
 
-  const saveMenuItems: MenuItemSpec[] = [
-    // No shortcut: Ctrl+S is Save, and keeps the editor open.
-    { label: 'Save and close', onSelect: () => void saveNow(true) },
+  const moreItems: MenuItemSpec[] = [
+    // A slide is saved as it is edited; what shows on the screens as it is saved can be sent there without leaving.
+    ...(kind ? [{ label: 'Save', right: keyLabel('Mod+S'), disabled: !anyDirty, onSelect: () => void saveNow() }] : []),
     ...(overlayMode ? [] : [{ label: 'Save as theme…', onSelect: () => setThemePrompt(true) }]),
     { sep: true },
-    { label: 'Discard changes', danger: true, disabled: !anyDirty, onSelect: () => setConfirmDiscard(true) }
+    // An item's changes are saved already: back to how it was when the editor opened, or at the last Save.
+    { label: 'Discard changes', danger: true, disabled: kind ? !anyDirty : !history.changed, onSelect: () => setConfirmDiscard(true) }
   ]
 
   /* ---------------------------------------------------------- panels */
@@ -2344,7 +2269,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   }
 
   const highlightColor =
-    layers.find((l): l is TextLayer => l.kind === 'text')?.style.highlightColor ?? '#8b9cf5'
+    layers.find((l): l is TextLayer => l.kind === 'text')?.style.highlightColor ?? HIGHLIGHT_COLOR
 
   const inspector = ((): React.ReactNode => {
     if (panel === 'text')
@@ -2439,6 +2364,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                   on: isThemeBox(primaryLayer),
                   main: isSampleLayer(primaryLayer),
                   onChange: (on) => setThemeBox(primaryLayer.id, on)
+                }
+              : undefined
+          }
+          // A theme's slide box: one of its layers slides' pictures fit inside, one at a time (shared/slide-box.ts).
+          slideBox={
+            themeMode && primaryLayer && primaryLayer.kind !== 'text'
+              ? {
+                  on: primaryLayer.slideBox === true,
+                  onChange: (on) =>
+                    updateSlideAt(slideIndex, (sl) => ({ ...sl, layers: withSlideBox(sl.layers, on ? primaryLayer.id : null) }))
                 }
               : undefined
           }
@@ -2566,9 +2501,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   return (
     <div className={s.overlay} data-screen-label={editorTitle}>
       <header className={s.header}>
-        <button type="button" className={s.ghostBtn} title="Back (Esc)" onClick={attemptClose}>
-          ← Back
-        </button>
         <div className={s.titleWrap}>
           <span className={s.title}>{editorTitle}</span>
           <span className={cx(s.sub, 'truncate')}>
@@ -2578,12 +2510,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 ? doc.name || 'Untitled message theme'
                 : themeMode
                   ? doc.name || 'Untitled theme'
-                  : doc.name || 'Untitled item'}
+                  : doc.name || 'Untitled presentation'}
           </span>
         </div>
         {themeMode && (
           <span className={s.themePill}>
-            <Dot color="var(--warning)" />
             Editing theme
           </span>
         )}
@@ -2787,33 +2718,20 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
         <div className="spacer" />
 
-        {anyDirty && (
-          <span className={s.unsaved}>Unsaved changes</span>
-        )}
-        <button type="button" className={s.ghostBtn} onClick={attemptClose}>
-          Close
+        <SaveStatus unsaved={anyDirty} asYouWork={!kind} autosave={autosave} />
+        <button
+          type="button"
+          className={s.ghostBtn}
+          title="More"
+          aria-label="More"
+          disabled={noTarget}
+          onClick={(e) => openUnder(e, moreItems, 200)}
+        >
+          ⋯
         </button>
-        <div className={s.saveWrap}>
-          <button
-            type="button"
-            className={s.saveBtn}
-            title={`Save (${keyLabel('Mod+S')})`}
-            disabled={saving || noTarget}
-            onClick={() => void saveNow(false)}
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button
-            type="button"
-            className={s.saveCaret}
-            title="Save options"
-            aria-label="Save options"
-            disabled={saving || noTarget}
-            onClick={(e) => openUnder(e, saveMenuItems, 200)}
-          >
-            ▾
-          </button>
-        </div>
+        <button type="button" className={s.doneBtn} title="Done (Esc)" onClick={attemptClose}>
+          Done
+        </button>
       </header>
 
       {offer && !noTarget && (
@@ -2825,7 +2743,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             size="sm"
             variant="primary"
             onClick={() => {
-              commit(offer.doc as EditorDoc)
+              restore(offer)
               setOffer(null)
             }}
           >
@@ -2848,7 +2766,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           <div className={s.errorCard}>
             <Badge mono>Nothing to edit</Badge>
             <p className={s.note}>
-              {overlayMode ? 'It may have been deleted' : 'This item or theme may have been deleted'}
+              {overlayMode ? 'It may have been deleted' : 'This presentation or theme may have been deleted'}
             </p>
             <Button variant="primary" onClick={close}>
               {overlayMode ? 'Back' : 'Back to service'}
@@ -3038,6 +2956,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         confirmLabel="Discard and close"
         danger
         onConfirm={() => {
+          autosave.letGo()
           void dropKept()
           close()
         }}
@@ -3052,6 +2971,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         danger
         onConfirm={() => {
           const quit = leaving?.quit ?? true
+          autosave.letGo()
           setReleased(doc)
           // Another editor holding edits asks next (editor/leave.ts).
           void dropKept().then(() => discardAndLeave(unsavedKey, quit))
@@ -3066,8 +2986,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         confirmLabel="Discard changes"
         danger
         onConfirm={() => {
-          // Every draft goes, and the entry in view starts again from the library.
-          history.discardAll((kind && entryId ? seedOf(entryId) : null) ?? buildDoc(item, theme))
+          if (kind) {
+            // Every draft goes, and the entry in view starts again from the library.
+            history.discardAll((entryId ? seedOf(entryId) : null) ?? buildDoc(item, theme))
+          } else {
+            // Saved as it was edited, so what it goes back to is saved in its turn.
+            history.revert()
+            void autosave.flush()
+          }
           setSelection([])
           setEditingLayerId(null)
           push('info', 'Changes discarded')

@@ -953,12 +953,6 @@
   background: transparent;
   color: var(--fg-muted);
 }
-.permDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success);
-}
 
 /* ------------------------------------------------------------- theme */
 

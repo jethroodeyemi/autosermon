@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NO_AI_KEYS, invoke, launch, storeState, type Harness } from './helpers'
+import { allSaved, refuseSaves } from './saving'
 import type { TextTemplate } from '../../src/shared/types'
 
 let h: Harness
@@ -46,13 +47,11 @@ const openList = async (): Promise<void> => {
   await expect(page.getByRole('heading', { name: 'Text import templates' })).toBeVisible()
 }
 
-/** Back on the list, whatever the editor was doing. */
+/** Back on the list. The editor saves what it has on the way out. */
 const backToList = async (): Promise<void> => {
   const back = page.getByRole('button', { name: '← Back' })
   if (await back.isVisible().catch(() => false)) {
     await back.click()
-    const discard = page.getByRole('button', { name: 'Discard' })
-    if (await discard.isVisible().catch(() => false)) await discard.click()
   } else if (!(await page.getByRole('heading', { name: 'Text import templates' }).isVisible().catch(() => false))) {
     await openList()
   }
@@ -82,8 +81,9 @@ async function openEditorOn(name: string, patch: Partial<TextTemplate> = {}): Pr
 /** The newest toast that says this: an earlier one may still be fading. */
 const toast = (text: string | RegExp): Locator => page.locator('[role="status"]', { hasText: text }).last()
 
+/** Back to the list, which saves whatever has not been saved yet. */
 const saveEditor = async (): Promise<void> => {
-  await page.getByRole('button', { name: 'Save template' }).click()
+  await page.getByRole('button', { name: '← Back' }).click()
   await expect(page.getByRole('heading', { name: 'Text import templates' })).toBeVisible()
 }
 
@@ -238,15 +238,16 @@ test('Import brings an exported template back, and a closed picker says nothing'
 
 /* ---------------------------------------------------------------- editor */
 
-test('Name shows in the header, and an empty name saves as Untitled template', async () => {
+test('Name shows in the header and is saved as it is typed, and an empty one is Untitled template', async () => {
   await openEditorOn('Name box')
   await page.getByLabel('Name', { exact: true }).fill('Renamed by hand')
   await expect(page.getByText('· Renamed by hand')).toBeVisible()
-  await expect(page.getByText('Unsaved changes')).toBeVisible()
-  await saveEditor()
-  await expect(toast('Template saved.')).toBeVisible()
-  expect(await byName('Renamed by hand')).toBeTruthy()
+  // In the library with the editor still open, and no button for it.
+  await expect.poll(() => byName('Renamed by hand'), 'the new name was not saved').toBeTruthy()
   expect(await byName('Name box')).toBeUndefined()
+  await expect(allSaved(page)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save template' })).toHaveCount(0)
+  await saveEditor()
 
   await row('Renamed by hand').getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('   ')
@@ -254,38 +255,45 @@ test('Name shows in the header, and an empty name saves as Untitled template', a
   expect(await byName('Untitled template')).toBeTruthy()
 })
 
-test('Back asks before dropping edits; Cancel stays, Discard leaves them unsaved', async () => {
-  await openEditorOn('Discard test')
-  await page.getByLabel('Name', { exact: true }).fill('Changed my mind')
+test('Back saves what was just typed, and asks nothing', async () => {
+  await openEditorOn('Back test')
+  await page.getByLabel('Name', { exact: true }).fill('Typed and left')
   await page.getByRole('button', { name: '← Back' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Discard changes' })
-  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Text import templates' })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await byName('Typed and left'), 'Back lost the edit').toBeTruthy()
+  expect(await byName('Back test')).toBeUndefined()
+})
+
+test('Back asks before dropping edits that could not be saved; Cancel stays, Discard leaves them unsaved', async () => {
+  await openEditorOn('Discard test')
+  await refuseSaves(h, true, ['library:saveTemplate'])
+  await page.getByLabel('Name', { exact: true }).fill('Changed my mind')
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '← Back' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Discard changes?' })
+  await expect(dialog).toContainText('The changes could not be saved.')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Changed my mind')
 
   await page.getByRole('button', { name: '← Back' }).click()
-  await page.getByRole('dialog', { name: 'Discard changes' }).getByRole('button', { name: 'Discard' }).click()
+  await dialog.getByRole('button', { name: 'Discard' }).click()
   await expect(page.getByRole('heading', { name: 'Text import templates' })).toBeVisible()
+  await refuseSaves(h, false)
   expect(await byName('Discard test'), 'discarding lost the saved template').toBeTruthy()
   expect(await byName('Changed my mind'), 'discarded edits were saved').toBeUndefined()
 })
 
-test('Run preview does not save the draft', async () => {
+test('Run preview splits the sample by the draft, and makes nothing in the library', async () => {
   await openEditorOn('Preview draft', { processing: 'simple', simpleSplit: 'paragraph' })
-  const before = JSON.stringify(await byName('Preview draft'))
-  await page.getByLabel('Name', { exact: true }).fill('Preview draft edited')
+  const items = async (): Promise<number> => (await storeState<unknown[]>(page, 'items')).length
+  const before = await items()
   await page.getByLabel('Sample text').fill('One\n\nTwo\n\nThree')
   await page.getByRole('button', { name: 'Run preview' }).click()
   await expect(page.getByText('3 slides', { exact: true })).toBeVisible()
 
-  expect(JSON.stringify(await byName('Preview draft')), 'running the preview saved the draft').toBe(before)
-  expect(await byName('Preview draft edited')).toBeUndefined()
-  await expect(page.getByText('Unsaved changes')).toBeVisible()
-  // So Back still asks, and Discard still reverts.
-  await page.getByRole('button', { name: '← Back' }).click()
-  await expect(page.getByRole('dialog', { name: 'Discard changes' })).toBeVisible()
-  await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click()
-  expect(await byName('Preview draft edited')).toBeUndefined()
+  expect(await items(), 'running the preview made a presentation').toBe(before)
+  await saveEditor()
 })
 
 test('the icon library searches, filters by category, picks, and cancels', async () => {
@@ -339,16 +347,16 @@ test('the icon library searches, filters by category, picks, and cancels', async
 test('Initials and colour save, by hex field and by picker', async () => {
   await openEditorOn('Look test', { glyph: undefined })
   await page.getByLabel('Initials').fill('Zq')
-  await page.getByTitle('Hex colour').fill('#123456')
-  await expect(page.getByLabel('Template colour')).toHaveValue('#123456')
+  await page.getByTitle('Hex color').fill('#123456')
+  await expect(page.getByLabel('Template color')).toHaveValue('#123456')
   await saveEditor()
   let t = (await byName('Look test'))!
   expect(t.initials).toBe('Zq')
   expect(t.color).toBe('#123456')
 
   await row('Look test').getByRole('button', { name: 'Edit', exact: true }).click()
-  await page.getByLabel('Template colour').fill('#abcdef')
-  await expect(page.getByTitle('Hex colour')).toHaveValue('#abcdef')
+  await page.getByLabel('Template color').fill('#abcdef')
+  await expect(page.getByTitle('Hex color')).toHaveValue('#abcdef')
   await saveEditor()
   t = (await byName('Look test'))!
   expect(t.color).toBe('#abcdef')
@@ -430,7 +438,7 @@ test('Simple split and Lines per slide decide how the sample splits', async () =
   expect(t.everyN).toBe(2)
 })
 
-test('Split pattern splits the sample, rejects a bad pattern, and blocks Save', async () => {
+test('Split pattern splits the sample, and a bad one is not saved', async () => {
   await openEditorOn('Regex editor', { processing: 'regex', regex: '^---$' })
   const pattern = page.locator('label', { hasText: 'Split pattern' }).locator('input')
   await page.getByLabel('Sample text').fill('alpha\n---\nbeta\n---\ngamma')
@@ -440,8 +448,12 @@ test('Split pattern splits the sample, rejects a bad pattern, and blocks Save', 
 
   await pattern.fill('(unclosed')
   await expect(page.locator('label', { hasText: 'Split pattern' }).getByText(/Invalid regular expression|Unterminated group/)).toBeVisible()
-  await page.getByRole('button', { name: 'Save template' }).click()
-  await expect(toast('Fix the split pattern before saving.')).toBeVisible()
+  // It waits until the pattern can be read, and Back asks rather than drop it.
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '← Back' }).click()
+  const ask = page.getByRole('dialog', { name: 'Discard changes?' })
+  await expect(ask).toContainText('The split pattern is not valid, so the changes cannot be saved.')
+  await ask.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('heading', { name: 'Edit template' })).toBeVisible()
   expect((await byName('Regex editor'))!.regex, 'a broken pattern was saved').toBe('^---$')
 

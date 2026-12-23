@@ -127,7 +127,7 @@
 .sweep {
   position: absolute;
   border: 1px solid var(--info);
-  background: rgba(139, 156, 245, 0.12);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
   pointer-events: none;
   z-index: 4;
 }
@@ -181,7 +181,7 @@
 .regionTint {
   position: absolute;
   inset: 0;
-  background: rgba(139, 156, 245, 0.06);
+  background: color-mix(in srgb, var(--info) 6%, transparent);
   pointer-events: none;
 }
 .regionTag {
@@ -592,7 +592,7 @@
 }
 /* A layout an object is dragged over: it takes a copy when dropped. */
 .screen[data-drop-target] {
-  border-color: var(--accent);
+  border-color: var(--info);
   background: var(--surface);
 }
 .screenName,

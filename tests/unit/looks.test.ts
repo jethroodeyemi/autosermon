@@ -33,8 +33,6 @@ const output = (id: string, over: Partial<Output> = {}): Output => ({
   scriptureLayoutId: null,
   notesLayoutId: null,
   themeId: null,
-  blackout: false,
-  showTimer: false,
   layers: { ...ALL },
   role: 'audience',
   stageLayoutId: null,

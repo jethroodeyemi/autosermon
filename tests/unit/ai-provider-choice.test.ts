@@ -75,8 +75,7 @@ describe('effectiveAiProvider in the renderer', () => {
 describe('a saved Cloud default from before Cloud AI', () => {
   it('is cleared once, because 1.0.0 shipped it as the default nobody chose', () => {
     const data = migrateSettings({ version: 3, ai: { defaultProvider: 'cloud', defaultModel: 'autosermon-standard' } })
-    expect((data.ai as Record<string, unknown>).defaultProvider).toBe('')
-    expect((data.ai as Record<string, unknown>).defaultModel).toBe('')
+    expect(data.ai).toEqual({ defaultProvider: '' })
     expect(data.version).toBe(defaultSettings().version)
     // From 1.0.0's own version, through every step.
     const old = migrateSettings({ version: 2, ai: { defaultProvider: 'cloud' } })
@@ -84,9 +83,8 @@ describe('a saved Cloud default from before Cloud AI', () => {
   })
 
   it('leaves any other choice, and a Cloud choice made since, alone', () => {
-    const own = migrateSettings({ version: 3, ai: { defaultProvider: 'gemini', defaultModel: 'gemini-flash-latest' } })
+    const own = migrateSettings({ version: 3, ai: { defaultProvider: 'gemini' } })
     expect((own.ai as Record<string, unknown>).defaultProvider).toBe('gemini')
-    expect((own.ai as Record<string, unknown>).defaultModel).toBe('gemini-flash-latest')
     const current = migrateSettings({ version: defaultSettings().version, ai: { defaultProvider: 'cloud' } })
     expect((current.ai as Record<string, unknown>).defaultProvider).toBe('cloud')
   })

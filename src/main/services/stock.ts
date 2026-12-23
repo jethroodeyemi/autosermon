@@ -74,10 +74,15 @@ const plain = (raw: unknown): string =>
 
 const meta = (info: ImageInfo, key: string): string => plain(info.extmetadata?.[key]?.value)
 
+const BUSY = 'Wikimedia Commons is busy. Try again in a minute.'
+
 async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
   const res = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal })
   if (!res.ok) throw new Error('Could not reach Wikimedia Commons.')
-  return res.json()
+  const body = (await res.json()) as { error?: unknown }
+  // MediaWiki refuses with a 200 and the reason inside: a search it was too busy to run read as one that found nothing.
+  if (body?.error) throw new Error(BUSY)
+  return body
 }
 
 /**
@@ -296,7 +301,9 @@ const mod: ServiceModule = {
         throw new Error(
           err instanceof Error && err.name === 'AbortError'
             ? 'Wikimedia Commons did not answer in time.'
-            : 'Could not reach Wikimedia Commons. Check the connection.'
+            : err instanceof Error && err.message === BUSY
+              ? BUSY
+              : 'Could not reach Wikimedia Commons. Check the connection.'
         )
       } finally {
         clearTimeout(timer)

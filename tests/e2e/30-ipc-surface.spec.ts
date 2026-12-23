@@ -390,27 +390,20 @@ test.describe('invalid input is refused, not absorbed', () => {
     // sanitize() exists so that a value "this build no longer accepts ... would
     // otherwise start the app in a state no control can produce" never lands.
     // It clamps numbers and repairs enums; booleans and object shapes are the
-    // gap. display.timer.show is not cosmetic — program.ts copies it straight
-    // into the state the audience window and the LAN displays read, and
-    // doc:restore feeds whatever a backup file holds through the same patch.
+    // gap. display.web.enabled is not cosmetic — it decides whether the server
+    // hands the audience screen to the network, and doc:restore feeds whatever
+    // a backup file holds through the same patch.
     const before = await invoke<Settings>(h.page, 'settings:get')
-    expect(typeof before.display.timer.show).toBe('boolean')
+    expect(typeof before.display.web.enabled).toBe('boolean')
 
     // Collected rather than asserted one by one, so a failure names everything
     // that got through instead of stopping at the first.
     const wrong: string[] = []
 
-    await invoke(h.page, 'settings:patch', { display: { timer: { show: 'yes' } } })
+    await invoke(h.page, 'settings:patch', { display: { web: { enabled: 'yes' } } })
     const patched = await invoke<Settings>(h.page, 'settings:get')
-    if (typeof patched.display.timer.show !== 'boolean') {
-      wrong.push(`display.timer.show is ${JSON.stringify(patched.display.timer.show)}, not a boolean`)
-    }
-
-    // program.ts copies that flag into the state the audience window reads.
-    await invoke(h.page, 'program:clear')
-    const program = await invoke<ProgramState>(h.page, 'program:state')
-    if (typeof program.showTimer !== 'boolean') {
-      wrong.push(`program state showTimer is ${JSON.stringify(program.showTimer)}, not a boolean`)
+    if (typeof patched.display.web.enabled !== 'boolean') {
+      wrong.push(`display.web.enabled is ${JSON.stringify(patched.display.web.enabled)}, not a boolean`)
     }
 
     await invoke(h.page, 'settings:patch', { ui: '30-ipc-not-an-object' })
@@ -421,7 +414,7 @@ test.describe('invalid input is refused, not absorbed', () => {
 
     // Put the profile back before asserting, so a failure here does not change
     // what every later test in this file is running against.
-    await invoke(h.page, 'settings:patch', { ui: before.ui, display: { timer: before.display.timer } })
+    await invoke(h.page, 'settings:patch', { ui: before.ui, display: { web: before.display.web } })
 
     expect(wrong, 'values settings:patch accepted at the wrong type').toEqual([])
   })
@@ -477,7 +470,6 @@ const HOSTILE: Partial<Record<ApiKey, unknown[]>> = {
   'transcribe:installLocalModel': ['30-ipc-not-a-model'],
   'transcribe:exportSession': ['30-ipc-nope', '30-ipc-not-a-format'],
   'recorder:writeChunk': ['30-ipc-not-a-track', null],
-  'timer:sessionFromPlaylist': ['30-ipc-nope'],
   'ai:models': ['30-ipc-not-a-provider'],
   'ai:testProvider': ['30-ipc-not-a-provider'],
   'ai:cancel': ['30-ipc-not-a-signal']

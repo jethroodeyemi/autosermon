@@ -5,7 +5,7 @@
  * draws it. This module owns three things: the page table (labels and tab
  * names), the row kit every page composes
  * from (one component per row renderer in the design's `rowMap`), and the
- * routing between the seventeen pages.
+ * routing between the pages.
  *
  * Every page reads from `store.settings` and writes with a narrow
  * `store.patchSettings` patch, so a change made here is on disk before the row
@@ -18,7 +18,6 @@ import { PanelGroup, Pane, useLocalPanelSizes, type PanelSpec } from '@/componen
 import {
   Button,
   ColorField,
-  Dot,
   Input,
   RangeField,
   Row,
@@ -32,7 +31,7 @@ import {
 import c from './settings.module.css'
 
 import { AccountPage } from './pages/AccountPage'
-import { PermissionsPage } from './pages/PermissionsPage'
+import { GeneralPage } from './pages/GeneralPage'
 import { TranscriptionPage } from './pages/TranscriptionPage'
 import { BibleAiPage } from './pages/BibleAiPage'
 import { AiProvidersPage } from './pages/AiProvidersPage'
@@ -46,10 +45,8 @@ import { RecorderPage } from './pages/RecorderPage'
 import { StreamPage } from './pages/StreamPage'
 import { InputsPage } from './pages/InputsPage'
 import { NetworkPage } from './pages/NetworkPage'
-import { FeaturesPage } from './pages/FeaturesPage'
 import { MidiPage } from './pages/MidiPage'
 import { HotkeysPage } from './pages/HotkeysPage'
-import { VersionPage } from './pages/VersionPage'
 
 /* --------------------------------------------------------- page table */
 
@@ -63,16 +60,13 @@ export interface SettingsPageMeta {
 /** Page labels and tab names. A subtitle is optional; a page shows one only when its label needs it. */
 export const SETTINGS_PAGES: SettingsPageMeta[] = [
   { id: 'account', label: 'Account' },
-  { id: 'permissions', label: 'Permissions' },
-  {
-    id: 'transcription',
-    label: 'Transcription',
-    tabs: ['Transcription', 'Microphone', 'Advanced']
-  },
+  // Its id stays `version`, which it was before it took in the pages to show (pages/GeneralPage.tsx).
+  { id: 'version', label: 'General' },
+  { id: 'transcription', label: 'Transcription' },
   {
     id: 'bible',
     label: 'Bible & AI',
-    tabs: ['Detection', 'Search', 'AI notes', 'General', 'Translations']
+    tabs: ['Detection', 'AI notes', 'General', 'Translations']
   },
   {
     id: 'ai',
@@ -88,7 +82,7 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
      * windowed output faces the operator. The NDI tab went with the feature.
      */
     label: 'Outputs',
-    tabs: ['Screens', 'Web display', 'Timer']
+    tabs: ['Screens', 'Web display']
   },
   // The cameras, capture cards and sound inputs the screens can take live.
   { id: 'inputs', label: 'Inputs', tabs: ['Video', 'Audio'] },
@@ -111,17 +105,8 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
   { id: 'recorder', label: 'Recorder' },
   { id: 'stream', label: 'Stream', tabs: ['Stream', 'Switcher', 'Automatic switching'] },
   { id: 'network', label: 'Network' },
-  { id: 'features', label: 'Features' },
-  /*
-   * Says what the page does, not what it might one day.
-   *
-   * It read "Map MIDI controls to AutoSermon timer actions", and no such
-   * mapping exists anywhere: MIDI input is never even requested — only
-   * outputs are read — and nothing sends MIDI on a timer event.
-   */
   { id: 'midi', label: 'MIDI' },
-  { id: 'hotkeys', label: 'Hotkeys' },
-  { id: 'version', label: 'Version' }
+  { id: 'hotkeys', label: 'Hotkeys' }
 ]
 
 /* ------------------------------------------------------- page chrome */
@@ -208,14 +193,17 @@ export function useHeldSetting<T>(value: T, save: (next: T) => Promise<unknown>)
   const pending = useRef<{ value: T; timer: number } | null>(null)
   const latest = useRef(save)
   latest.current = save
+  // Counted up with each save, so an older one answering late does not put back what a newer one replaced.
+  const saving = useRef(0)
   const flush = useCallback(() => {
     const due = pending.current
     if (!due) return
     pending.current = null
     window.clearTimeout(due.timer)
+    const mine = ++saving.current
     const settle = (): void => {
-      // A newer change since stands until its own save answers.
-      if (!pending.current) setDraft(null)
+      // A newer change since, waiting or being saved, stands until its own save answers.
+      if (!pending.current && saving.current === mine) setDraft(null)
     }
     latest.current(due.value).then(settle, settle)
   }, [])
@@ -554,7 +542,7 @@ export type StatusTone = 'ok' | 'bad' | 'warn' | 'idle'
 const toneColor = (tone: StatusTone): string =>
   tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : tone === 'warn' ? 'var(--warning)' : 'var(--fg-subtle)'
 
-/** The design's `perm` row: bold label, description, status dot, action button. */
+/** The design's `perm` row: bold label, description, status in its color, action button. */
 export const StatusRow: React.FC<{
   label: React.ReactNode
   desc?: React.ReactNode
@@ -572,7 +560,7 @@ export const StatusRow: React.FC<{
       {desc ? <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{desc}</span> : null}
     </span>
     <span className={c.status} style={{ color: toneColor(tone) }}>
-      {busy ? <Spinner /> : <Dot color={toneColor(tone)} />}
+      {busy ? <Spinner /> : null}
       {status}
     </span>
     {button ? (
@@ -590,7 +578,6 @@ export const NoteRow: React.FC<React.PropsWithChildren<{ tone?: 'plain' | 'warn'
 }) => (
   <div className={cx(c.note, tone === 'warn' && c.noteWarn)}>
     <span className={c.noteInner}>
-      {tone === 'warn' ? <Dot color="var(--warning)" /> : null}
       <span style={{ flex: 1 }}>{children}</span>
       {right}
     </span>
@@ -652,7 +639,6 @@ export const SecretRow: React.FC<{
         {hasKey ? (
           <>
             <span className={c.status} style={{ color: 'var(--success)' }}>
-              <Dot color="var(--success)" />
               Key saved
             </span>
             <Button onClick={() => void clear()} disabled={busy} title="Remove the stored key">
@@ -722,7 +708,10 @@ export const SettingsScreen: React.FC = () => {
         </nav>
       </Pane>
       <Pane>
-        <section className={c.content}>{settings ? <SettingsRoute page={current.id} /> : <PageBusy />}</section>
+        {/* A new one for each page, so a page opens at its top and not where the last was scrolled to. */}
+        <section key={current.id} className={c.content}>
+          {settings ? <SettingsRoute page={current.id} /> : <PageBusy />}
+        </section>
       </Pane>
     </PanelGroup>
   )
@@ -732,8 +721,8 @@ const SettingsRoute: React.FC<{ page: string }> = ({ page }) => {
   switch (page) {
     case 'account':
       return <AccountPage />
-    case 'permissions':
-      return <PermissionsPage />
+    case 'version':
+      return <GeneralPage />
     case 'transcription':
       return <TranscriptionPage />
     case 'bible':
@@ -760,14 +749,10 @@ const SettingsRoute: React.FC<{ page: string }> = ({ page }) => {
       return <StreamPage />
     case 'network':
       return <NetworkPage />
-    case 'features':
-      return <FeaturesPage />
     case 'midi':
       return <MidiPage />
     case 'hotkeys':
       return <HotkeysPage />
-    case 'version':
-      return <VersionPage />
     default:
       return <AccountPage />
   }

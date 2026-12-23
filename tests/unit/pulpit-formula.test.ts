@@ -33,7 +33,7 @@ const detectorAnswering = (hit: { verse: unknown; percent: number }, found: Dete
             maxChunkWords: 0,
             priorChunks: 0
           },
-          general: { addDetectedToHistory: false }
+          general: {}
         }
       }),
       emit: () => undefined,

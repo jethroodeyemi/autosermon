@@ -10,6 +10,7 @@
  * and an action edits what it is given.
  */
 import type {
+  AppTimer,
   BibleTranslation,
   Folder,
   Id,
@@ -195,6 +196,10 @@ export const macro = async (env: ActionEnv, ref: unknown): Promise<Macro> => pic
 export const macroCollections = async (env: ActionEnv): Promise<MacroCollection[]> => (await parts(env, ['macroCollections'])).macroCollections ?? []
 export const macroCollection = async (env: ActionEnv, ref: unknown): Promise<MacroCollection> =>
   pick(await macroCollections(env), ref, 'macro collection', 'read scope "macros" lists them.')
+
+/** The timers, the Session timer among them while it has not been deleted. */
+export const timers = async (env: ActionEnv): Promise<AppTimer[]> => (await parts(env, ['timers'])).timers ?? []
+export const timer = async (env: ActionEnv, ref: unknown): Promise<AppTimer> => pick(await timers(env), ref, 'timer', 'read scope "timer" lists them.')
 
 export const messages = async (env: ActionEnv): Promise<Message[]> => (await parts(env, ['messages'])).messages ?? []
 export const message = async (env: ActionEnv, ref: unknown): Promise<Message> =>

@@ -25,7 +25,9 @@ import type {
   Transition,
   Verse,
   Id,
-  Look
+  Look,
+  Macro,
+  SlideActionDraft
 } from '../../shared/types'
 import {
   MAX_LOOKS,
@@ -65,6 +67,9 @@ import {
 } from '../../shared/props'
 import { syncProPresenter } from './propresenter'
 import { runMacro, runSlideActions, type ActionTargets, type SwitcherCall } from './slide-actions'
+import { goToNextClock } from './go-to-next'
+import { onMainEvent } from '../ipc'
+import { newAction } from '../../shared/slide-actions'
 import { log } from '../log'
 import { displayColor } from '@shared/display-colors'
 import {
@@ -107,14 +112,8 @@ let rebuilding = false
 
 /** Detaches the settings listener on dispose. */
 let unsubscribeSettings: (() => void) | null = null
-
-/**
- * The last program-wide timer setting seen, so a change can be told from a
- * republish. The setting is the default for every output; flipping it writes
- * through to all of them, which is what makes the Settings switch and the
- * per-screen switch both mean something.
- */
-let lastTimerShow: boolean | null = null
+/** And the one that hears the library change, for the Go to next timer. */
+let unsubscribeLibrary: (() => void) | null = null
 
 /**
  * The settings publish() reads, as last seen. A change to any other setting
@@ -123,8 +122,6 @@ let lastTimerShow: boolean | null = null
  */
 const publishedSettings = (s: Settings): string =>
   JSON.stringify([
-    s.display.timer.show,
-    s.display.timer.fontSize,
     s.display.scriptureLayoutId,
     s.display.notesLayoutId,
     // How verses read on every screen (Settings › Bible & AI).
@@ -158,7 +155,6 @@ const state: ProgramState = {
   scriptureLayoutId: null,
   notesLayoutId: null,
   blackout: false,
-  showTimer: false,
   transition: { ...DEFAULT_TRANSITION },
   stageMessage: null,
   next: null,
@@ -175,10 +171,6 @@ const newOutput = (name: string, displayId: number | null, windowed = false, ena
   scriptureLayoutId: null,
   notesLayoutId: null,
   themeId: null,
-  blackout: false,
-  // Inherit whatever Settings › Display asks for; the switch on this output
-  // can then override it for this screen alone.
-  showTimer: ctx?.settings().display.timer.show ?? false,
   layers: { ...ALL_LAYERS },
   // Every screen starts facing the congregation; the operator makes one a stage screen.
   role: 'audience',
@@ -214,8 +206,6 @@ const readOutput = (raw: unknown, index: number): Output => {
     // Which of those themes' boxes take the verse and its reference, the note and its label; none set is the boxes named for them.
     ...boxesOf(o),
     themeId: idOrNull(o.themeId),
-    blackout: o.blackout === true,
-    showTimer: o.showTimer === true,
     // A screen saved before layers existed paints all three, as it always did.
     layers: coerceOutputLayers(o.layers),
     // A screen saved before stage screens existed faces the congregation, as it always did.
@@ -536,7 +526,7 @@ const memoryOf = (d: DisplayInfo): NonNullable<Output['monitor']> => ({
 })
 
 /**
- * A screen put on a monitor by hand (Settings, Choose Display, setup)
+ * A screen put on a monitor by hand (Settings, setup, the assistant)
  * remembers that monitor at once. Still remembering the one it left, the next
  * match read the new monitor as a stranger's: the screen was marked not
  * connected and the monitor it left got a screen of its own.
@@ -851,8 +841,6 @@ const publish = (): void => {
   }
   // These are owned by settings, not by an IPC key; keep them in sync on the fly.
   const display = ctx.settings().display
-  state.showTimer = display.timer.show
-  state.timerFontSize = display.timer.fontSize
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
   state.verseFormat = verseFormatIn(ctx.settings())
@@ -879,6 +867,11 @@ const publish = (): void => {
   // with the next change of any kind.
   state.next = nextSlide(state.content)
   state.afterNext = slideAfterNext(state.content)
+  // The slide that was going on by itself is no longer up: neither is its wait.
+  goToNext.seen(state.content)
+  const nextAt = goToNext.nextAt()
+  if (nextAt === undefined) delete state.nextAt
+  else state.nextAt = nextAt
   // The one screen a clip with its sound on is heard from, layer by layer; worked out again as screens open, close and change.
   state.soundOutputs = soundOutputsOf(state.outputs, (id) => getProjectionWindow(id) !== null)
   // With none open, this computer plays it, so a clip can be tried with the screens off (ProgramState.deskSound).
@@ -1465,7 +1458,8 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
    * again — a hold renewed, a peer re-applying it — keeps its clock, so a
    * ticker on it does not start over.
    */
-  if (!state.content || contentKey(state.content) !== contentKey(content)) {
+  const fresh = !state.content || contentKey(state.content) !== contentKey(content)
+  if (fresh) {
     state.contentAt = Date.now()
     // The sound the controls gave the last slide's video is that slide's.
     state.slideSound = null
@@ -1498,9 +1492,46 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
     state.transition = { ...DEFAULT_TRANSITION }
   }
   holdFor(opts?.holdMs, rank)
+  // Sent live, it goes on by itself after its time. The app renewing its hold on the slide that is up is not sending it again.
+  if (opts?.actions === true && (fresh || rank === undefined)) goToNext.sent(content)
   publish()
   return true
 }
+
+/** Video lengths read from the file, for a slide whose video has no preview yet; null while one is being read. */
+const readLengths = new Map<Id, number | null>()
+
+/** A video's length in seconds: the library's or, once it has been read, its file's. */
+const videoLength = (id: Id): number | undefined => {
+  const known = ctx?.services.media?.get(id)?.duration ?? readLengths.get(id) ?? undefined
+  if (known === undefined && !readLengths.has(id)) {
+    readLengths.set(id, null)
+    void ctx?.services.media
+      ?.lengthOf?.(id)
+      .then((seconds) => {
+        if (!seconds) return
+        readLengths.set(id, seconds)
+        goToNext.lengthRead()
+      })
+      .catch(() => undefined)
+  }
+  return known
+}
+
+/** The Go to next timer: the slide sent live here goes on to the next by itself (go-to-next.ts). */
+const goToNext = goToNextClock({
+  content: () => state.content,
+  item: (id) => ctx?.services.library?.getItem(id),
+  length: videoLength,
+  show: (next) => {
+    try {
+      show(next, { actions: true })
+    } catch (err) {
+      log.warn(`program: the next slide could not go up by itself: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  },
+  changed: () => publish()
+})
 
 /** True while a slide's actions run, so a slide one of them puts up cannot run its own. */
 let runningActions = false
@@ -1572,6 +1603,7 @@ const actionTargets = (): ActionTargets => ({
     return library?.getStageLayout ? (id: string) => Boolean(library.getStageLayout(id)) : undefined
   })(),
   timer: ctx?.services.timer,
+  timers: ctx?.services.timers,
   applyLook: applyLookById,
   macro: (id) => ctx?.services.library?.getMacro(id),
   videoInput: (id) => (ctx?.settings().inputs?.video ?? []).some((input) => input.id === id),
@@ -1638,6 +1670,13 @@ const runSwitcher = (call: SwitcherCall): boolean => {
 const triggerMacro = (id: unknown): number => {
   const macro = typeof id === 'string' && id ? ctx?.services.library?.getMacro(id) : undefined
   if (!macro) throw new Error('That macro is no longer in the library.')
+  return runAsMacro(macro)
+}
+
+/** Does one action, as a macro holding only that one would: a timer's (AppTimer.cues). `by` names it in the log. */
+const runAction = (action: SlideActionDraft, by: string): number => runAsMacro({ id: `action:${by}`, name: by, actions: [newAction(action)] })
+
+const runAsMacro = (macro: Pick<Macro, 'id' | 'name' | 'actions'>): number => {
   const targets = actionTargets()
   return batched(() => {
     const was = runningActions
@@ -2200,8 +2239,6 @@ const mod: ServiceModule = {
 
     const cfg = context.settings().display
     state.displayId = cfg.displayId
-    state.showTimer = cfg.timer.show
-    state.timerFontSize = cfg.timer.fontSize
     state.scriptureLayoutId = cfg.scriptureLayoutId
     state.notesLayoutId = cfg.notesLayoutId
     state.verseFormat = verseFormatIn(context.settings())
@@ -2210,13 +2247,17 @@ const mod: ServiceModule = {
      * Settings that the audience sees have to reach it when they are changed,
      * not when something else next happens to publish.
      *
-     * The timer switch, and now the default layouts, are owned by settings and
-     * mirrored onto ProgramState. Without this the operator flips "show timer"
-     * and the projector goes on as before until the next slide change — which
-     * reads as the switch being broken, because for that congregation it is.
+     * The default layouts are owned by settings and mirrored onto
+     * ProgramState. Without this the operator picks another and the projector
+     * goes on as before until the next slide change — which reads as the menu
+     * being broken, because for that congregation it is.
      */
-    lastTimerShow = cfg.timer.show
     lastPublished = publishedSettings(context.settings())
+    // The time of the slide that is up, its presentation's, or what comes next may have changed while it waits.
+    unsubscribeLibrary?.()
+    unsubscribeLibrary = onMainEvent((event) => {
+      if (event.type === 'library:changed') goToNext.refresh()
+    })
     unsubscribeSettings = context.onSettingsChanged((next) => {
       /*
        * Adopt outputs that arrived from outside.
@@ -2264,12 +2305,6 @@ const mod: ServiceModule = {
         adopted = true
       }
 
-      const wanted = next.display.timer.show
-      if (lastTimerShow !== null && wanted !== lastTimerShow && state.outputs.length > 0) {
-        state.outputs = state.outputs.map((o) => ({ ...o, showTimer: wanted }))
-        persistOutputs()
-      }
-      lastTimerShow = wanted
       /*
        * The browser display turned off while it was the only audience screen:
        * Audience is off with it. A screen whose monitor is unplugged still
@@ -2282,18 +2317,12 @@ const mod: ServiceModule = {
       lastPublished = seen
       publish()
     })
-    /*
-     * Screens configured on a previous run come back before anything is shown
-     * — but never blacked out. A blackout is a moment of a service, not part
-     * of a screen's setup: one left on at closing came back on the next
-     * launch, and the operator was left looking for why nothing they sent
-     * reached the screen.
-     */
+    // Screens configured on a previous run come back before anything is shown.
     const stored = Array.isArray(cfg.outputs) ? cfg.outputs.map(readOutput) : []
-    state.outputs = stored.map((o) => onCurrentLooks(asStageScreenIfThemed({ ...o, blackout: false })))
+    state.outputs = stored.map((o) => onCurrentLooks(asStageScreenIfThemed({ ...o })))
     // Written back at once: the settings watcher adopts what is on disk, and
     // would otherwise restore what was there on the first change it sees.
-    if (stored.some((o, i) => JSON.stringify({ ...o, blackout: false }) !== JSON.stringify(state.outputs[i]) || o.blackout)) {
+    if (stored.some((o, i) => JSON.stringify(o) !== JSON.stringify(state.outputs[i]))) {
       persistOutputs()
     }
 
@@ -2523,20 +2552,18 @@ const mod: ServiceModule = {
       /*
        * The platform's two screens are stage screens: the slide now and next,
        * the clock, the timer, the stage message — a stage layout, not a theme.
-       * The room's two are audience screens, each with its own look. The
-       * timer belongs where somebody is being timed; it has no business on the
-       * livestream or in front of the congregation.
+       * The room's two are audience screens, each with its own look.
        */
       const wanted: Array<
-        | { name: string; was?: string; role: 'stage'; stageLayout: string; timer: boolean }
-        | { name: string; was?: string; role: 'audience'; look: string; background: string | null; timer: boolean }
+        | { name: string; was?: string; role: 'stage'; stageLayout: string }
+        | { name: string; was?: string; role: 'audience'; look: string; background: string | null }
       > = [
-        { name: 'Stage', role: 'stage', stageLayout: 'stage-current-next', timer: true },
+        { name: 'Stage', role: 'stage', stageLayout: 'stage-current-next' },
         // The rear-of-room monitor facing the platform, for everyone on it: a confidence monitor.
-        { name: 'Confidence monitor', was: 'Back screen', role: 'stage', stageLayout: 'stage-current-next', timer: true },
+        { name: 'Confidence monitor', was: 'Back screen', role: 'stage', stageLayout: 'stage-current-next' },
         // The green is the screen's, for the keyer; the lower third is the theme's, and works on any screen.
-        { name: 'Livestream', role: 'audience', look: 'livestream', background: '#00b140', timer: false },
-        { name: 'Audience', role: 'audience', look: 'audience', background: null, timer: false }
+        { name: 'Livestream', role: 'audience', look: 'livestream', background: '#00b140' },
+        { name: 'Audience', role: 'audience', look: 'audience', background: null }
       ]
 
       const outputs = ensureOutputs()
@@ -2549,7 +2576,6 @@ const mod: ServiceModule = {
         output.name = spec.name
         output.windowed = true
         output.enabled = true
-        output.showTimer = spec.timer
         output.role = spec.role
         if (spec.role === 'stage') {
           output.stageLayoutId = spec.stageLayout
@@ -2838,7 +2864,9 @@ const mod: ServiceModule = {
         publish()
       },
       setStageMessage: (text: string | null) => setStageMessage(text),
-      setStageLayout: (outputId: string | null, layoutId: string) => setStageLayout(outputId, layoutId)
+      setStageLayout: (outputId: string | null, layoutId: string) => setStageLayout(outputId, layoutId),
+      triggerMacro: (id: string) => triggerMacro(id),
+      runAction: (action: SlideActionDraft, by: string) => runAction(action, by)
     }
 
     try {
@@ -2870,6 +2898,9 @@ const mod: ServiceModule = {
     }
     unsubscribeSettings?.()
     unsubscribeSettings = null
+    unsubscribeLibrary?.()
+    unsubscribeLibrary = null
+    goToNext.stop()
     attached.clear()
     try {
       await closeProjectionWindow()

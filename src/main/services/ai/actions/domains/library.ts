@@ -7,14 +7,12 @@ import { makeId, textSlide } from '@shared/defaults'
 import { themeNewSlides } from '@shared/theming'
 import { nextPosition, placesAfterDrop } from '@shared/playlist-tree'
 import { entryAt } from '@shared/running-order'
-import type { ItemKind, Playlist, ServiceItem, TextTemplate } from '@shared/types'
+import type { Playlist, ServiceItem, TextTemplate } from '@shared/types'
 import { buildSlide } from '../build'
 import { andList, clone, defaultTheme, fieldChanges, gist, link, openItem, paragraphs, q, remember, saveItem } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, id, int, list, nullable, object, oneOf, opt, str, objectOrText } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
-
-const ITEM_KINDS: ItemKind[] = ['song', 'presentation', 'scripture', 'media', 'assets']
 
 /** A text import template's rules: what changing them changes about every import through it. */
 const TEMPLATE_RULES = ['processing', 'simpleSplit', 'everyN', 'regex', 'javascript', 'aiPrompt', 'layouts']
@@ -31,8 +29,6 @@ const splitFor = (a: Record<string, unknown>, fallback: TextTemplate['simpleSpli
   if (n !== null && n > 1 && (asked === undefined || asked === 'line')) return 'everyN'
   return asked ?? fallback
 }
-
-const colorFor = (kind: ItemKind): string => (kind === 'song' ? '#e5484d' : kind === 'scripture' ? '#46a758' : '#8b9cf5')
 
 const ids = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).map((v) => String(v ?? '').trim()).filter(Boolean)
 
@@ -73,17 +69,16 @@ export const libraryActions: ActionSpec[] = [
   {
     name: 'create_item',
     domain: 'library',
-    summary: 'Make a library item (presentation, song…) with slides, optionally adding it to a playlist.',
+    summary: 'Make a presentation (a song’s words, sermon slides, notices…) with slides, optionally adding it to a playlist.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem', 'library:savePlaylist'],
     notes:
       'slides: a list of slide descriptions (see describe for the slide shape), or plain strings for words-only slides. ' +
-      'text: words split into slides at blank lines (Quick import by paragraph). The item takes the default theme for new items unless themeId says otherwise (null: none). ' +
-      'With no folderId it is filed in the folder for its kind. playlistId adds it to the end of that running order.',
+      'text: words split into slides at blank lines. The item takes the default theme for new items unless themeId says otherwise (null: none). ' +
+      'With no folderId, a song’s words are filed in Songs and the rest in Presentations. playlistId adds it to the end of that running order.',
     args: object({
       name: str('Name of the item.'),
-      kind: opt(oneOf(ITEM_KINDS, 'What it is; presentation unless it is a song, scripture, media or service assets.')),
       slides: opt(list(objectOrText('A slide description, or a string of words.'), 'Slides, in order.')),
       text: opt(str('Words to split into slides at blank lines.')),
       folderId: opt(nullable(id('Folder'))),
@@ -94,7 +89,6 @@ export const libraryActions: ActionSpec[] = [
       copyright: opt(str('Copyright line.'))
     }),
     async run(a, env) {
-      const kind = (a.kind as ItemKind | undefined) ?? 'presentation'
       const theme = a.themeId !== undefined ? (a.themeId ? await R.theme(env, a.themeId, 'slides') : null) : defaultTheme(env)
       const folderId = a.folderId ? (await R.folder(env, a.folderId)).id : null
       const playlist = a.playlistId ? await R.playlist(env, a.playlistId) : null
@@ -103,9 +97,10 @@ export const libraryActions: ActionSpec[] = [
       const now = Date.now()
       const item: ServiceItem = {
         id: makeId(),
-        kind,
-        name: String(a.name).trim() || 'Untitled item',
-        color: colorFor(kind),
+        // Saved, it is a song if its words are one's (shared/lyrics.ts).
+        kind: 'presentation',
+        name: String(a.name).trim() || 'Untitled presentation',
+        color: '#8b9cf5',
         slides: themeNewSlides(slides, theme),
         tags: [],
         arrangement: null,
@@ -129,16 +124,17 @@ export const libraryActions: ActionSpec[] = [
   {
     name: 'update_item',
     domain: 'library',
-    summary: 'Rename an item, move it to another folder, or change its kind, colour, credits, tags or arrangement.',
+    summary: 'Rename an item, move it to another folder, or change its credits, tags or arrangement.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem'],
-    notes: 'arrangement: slide indices in playback order (a slide may repeat), or null for the natural order.',
+    notes:
+      'arrangement: slide indices in playback order (a slide may repeat), or null for the natural order. ' +
+      'Items have no type to choose: one whose words are lyrics is followed as it is sung. One that is not followed so is told by a folder named for songs, by sections (Verse 1, Chorus) or by its CCLI number.',
     args: object({
       itemId: id('Item'),
       name: opt(str('New name.')),
       folderId: opt(nullable(id('Folder to move it to'))),
-      kind: opt(oneOf(ITEM_KINDS, 'What it is.')),
       artist: opt(str('Song author.')),
       ccli: opt(str('CCLI number.')),
       copyright: opt(str('Copyright line.')),
@@ -168,7 +164,6 @@ export const libraryActions: ActionSpec[] = [
         next.folderId = a.folderId ? (await R.folder(env, a.folderId)).id : null
         changed.push('moved')
       }
-      if (a.kind) next.kind = a.kind as ItemKind
       if (typeof a.artist === 'string') next.artist = a.artist
       if (typeof a.ccli === 'string') next.ccli = a.ccli
       if (typeof a.copyright === 'string') next.copyright = a.copyright
@@ -653,7 +648,7 @@ export const libraryActions: ActionSpec[] = [
   {
     name: 'create_template',
     domain: 'library',
-    summary: 'Make a text import template (how Quick import splits words into slides).',
+    summary: 'Make a text import template (how Import text splits words into slides).',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTemplate'],

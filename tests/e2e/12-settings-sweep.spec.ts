@@ -81,7 +81,6 @@ function leaves(obj: unknown, prefix: string[] = []): Array<{ path: string[]; va
  * exercised — with the next value they are actually allowed to hold.
  */
 const CHOICES: Record<string, readonly number[]> = {
-  'transcription.sampleRate': [16000, 44100, 48000],
   'stream.fps': [30, 60]
 }
 
@@ -182,7 +181,6 @@ test.describe('every setting round-trips', () => {
         values: [...(CLOUD_TRANSCRIPTION_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
       },
       { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
-      { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
       // '' is "no provider chosen". Cloud is a value only while Cloud AI is live.
       {
         path: ['ai', 'defaultProvider'],

@@ -7,7 +7,9 @@
  *
  * The layout is a small model: words of a fixed width per letter, set in
  * lines left to right, the lines held to the top, middle or bottom of a padded
- * column, and everything drawn `k` times its size by a scaled ancestor.
+ * column, and everything drawn `k` times its size by a scaled ancestor. A
+ * clock (21 Dec) is one word in an element only as wide as it is, in a face
+ * whose 1 is narrower than its other digits.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fitFontSize } from '@/lib/fit'
@@ -21,6 +23,8 @@ interface Model {
   k: number
   anchor: 'flex-start' | 'center' | 'flex-end'
   text: string
+  /** The text element is as wide as its words and centred, as a timer's digits are, instead of the width of the box. */
+  hugs?: boolean
 }
 
 type Rect = { left: number; right: number; top: number; bottom: number; width: number; height: number }
@@ -34,22 +38,22 @@ const rect = (left: number, top: number, right: number, bottom: number): Rect =>
 })
 
 /** The outer box, its text element and the scaled ancestor, laid out by the model at the size last set. */
-function rig(m: Model): { outer: HTMLElement; inner: HTMLElement } {
+function rig(m: Model): { outer: HTMLElement; inner: HTMLElement; node: { nodeValue: string } } {
   const node = { nodeValue: m.text }
   const scaler = { parentElement: null }
   const outer = { parentElement: scaler, getBoundingClientRect: () => rect(0, 0, m.w * m.k, m.h * m.k) }
   const style: Record<string, string> = {}
 
   /** Each word's box in the box's own pixels, by where it starts in the text. */
-  const layout = (): { words: Map<number, Rect>; top: number; height: number } => {
+  const layout = (): { words: Map<number, Rect>; top: number; height: number; left: number; right: number } => {
     const fs = parseFloat(style.fontSize ?? '10')
     const line = 1.2 * fs
     const room = m.w - 2 * m.pad
     const placed: Array<{ at: number; x: number; row: number; width: number }> = []
     let x = 0
     let row = 0
-    for (const word of m.text.matchAll(/\S+/g)) {
-      const width = word[0].length * 0.6 * fs
+    for (const word of node.nodeValue.matchAll(/\S+/g)) {
+      const width = [...word[0]].reduce((sum, c) => sum + (c === '1' ? 0.4 : 0.6), 0) * fs
       if (x > 0 && x + width > room) {
         row += 1
         x = 0
@@ -61,13 +65,15 @@ function rig(m: Model): { outer: HTMLElement; inner: HTMLElement } {
     const free = m.h - 2 * m.pad - height
     const shift = parseFloat(style.top ?? '0') || 0
     const top = m.pad + shift + (m.anchor === 'center' ? free / 2 : m.anchor === 'flex-end' ? free : 0)
+    const wide = Math.max(...placed.map((p) => p.x + p.width))
+    const left = m.hugs ? (m.w - wide) / 2 : m.pad
     const words = new Map<number, Rect>()
     // The ink reaches a little above its line, as a tall face's ascent does.
     for (const p of placed) {
       const y = top + p.row * line
-      words.set(p.at, rect(m.pad + p.x, y - 0.05 * fs, m.pad + p.x + p.width, y + line - 0.1 * fs))
+      words.set(p.at, rect(left + p.x, y - 0.05 * fs, left + p.x + p.width, y + line - 0.1 * fs))
     }
-    return { words, top, height }
+    return { words, top, height, left, right: m.hugs ? left + wide : m.w - m.pad }
   }
   const drawn = (r: Rect): Rect => rect(r.left * m.k, r.top * m.k, r.right * m.k, r.bottom * m.k)
 
@@ -77,8 +83,8 @@ function rig(m: Model): { outer: HTMLElement; inner: HTMLElement } {
     setAttribute: () => undefined,
     removeAttribute: () => undefined,
     getBoundingClientRect: () => {
-      const { top, height } = layout()
-      return drawn(rect(m.pad, top, m.w - m.pad, top + height))
+      const { top, height, left, right } = layout()
+      return drawn(rect(left, top, right, top + height))
     }
   }
 
@@ -115,7 +121,7 @@ function rig(m: Model): { outer: HTMLElement; inner: HTMLElement } {
       }
     }
   })
-  return { outer: outer as unknown as HTMLElement, inner: inner as unknown as HTMLElement }
+  return { outer: outer as unknown as HTMLElement, inner: inner as unknown as HTMLElement, node }
 }
 
 /** The fitted size, and the anchor shift left on the text, in the box's own pixels. */
@@ -168,5 +174,33 @@ describe('a box fitted while drawn scaled', () => {
     const plain = fit({ ...box, k: 1 }, false, 40)
     expect(plain.top).toBeGreaterThan(0)
     expect(fit({ ...box, k: 0.5 }, false, 40).top).toBeCloseTo(plain.top, 6)
+  })
+})
+
+describe('a clock, in an element as wide as its digits', () => {
+  const box = { w: 300, h: 400, pad: 0, anchor: 'flex-start' as const, hugs: true }
+  const clock = (text: string, k = 1): number => {
+    const { outer, inner, node } = rig({ ...box, k, text })
+    const size = fitFontSize(outer, inner, 200, { digits: true })
+    // Measured as noughts, and left as it was.
+    expect(node.nodeValue).toBe(text)
+    return size
+  }
+
+  it('comes down until its digits are inside the sides of the box', () => {
+    // Five digits of 0.6 em: 100 px fills 300. By its height alone the box has room for 200.
+    for (const k of [1, 0.5, 1.4]) {
+      expect(clock('20888', k)).toBeLessThanOrEqual(100.1)
+      expect(clock('20888', k)).toBeGreaterThan(99)
+    }
+  })
+
+  it('keeps the size that was set when there is room for it', () => {
+    expect(clock('42')).toBe(200)
+  })
+
+  it('has one size for a length, whichever digits it shows', () => {
+    expect(clock('11111')).toBe(clock('20888'))
+    expect(clock('1:11:11')).toBe(clock('2:08:58'))
   })
 })

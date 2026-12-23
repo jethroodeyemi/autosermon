@@ -93,10 +93,8 @@ export async function rerankParaphrase(
 
   try {
     const { provider, model: chosen } = ai.defaults()
-    // This runs while the preacher is speaking, so it asks the provider's
-    // quickest model unless the operator chose theirs.
-    const quick = deps.ctx.settings().bible.paraphrase.model !== 'default'
-    const model = (quick && FAST_MODELS[provider]) || chosen
+    // This runs while the preacher is speaking, so it asks the provider's quickest model.
+    const model = FAST_MODELS[provider] || chosen
     const res = await ai.complete({
       provider,
       model,

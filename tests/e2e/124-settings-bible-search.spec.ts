@@ -1,23 +1,24 @@
 /**
- * Settings → Bible & AI → Search and AI notes: every control, to the real
- * search pipeline and the real notes engine.
+ * How scripture search matches (Offline or Online, on the Bible screen's
+ * Search tab) and Settings → Bible & AI → AI notes: every control, to the
+ * real search pipeline and the real notes engine.
  *
  * A local OpenAI-compatible server stands in for the AI provider throughout;
  * every request it receives is kept, so a test can tell whether the fix for
- * BIB-3 (Search → Mode "Offline" was ignored outside the Chat tab) actually
- * stops a request leaving the machine, not merely that a setting changed.
+ * BIB-3 ("Offline" was ignored outside the Search tab) actually stops a
+ * request leaving the machine, not merely that a setting changed.
  */
 import { expect, test, type Locator } from '@playwright/test'
-import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { goTo, invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import { startFakeModel, type FakeModel } from './fake-model'
 import { defaultSettings } from '../../src/shared/defaults'
-import { flip, ipcCalls, openPage, rowOf, selectRow, setting, spyIpc, switchRow } from './settings-kit'
+import { flip, openPage, rowOf, setting, switchRow } from './settings-kit'
 
 let h: Harness
 let model: FakeModel
 let asr: FakeAsr
 
-/** A SegRow tab, by the text on it ("Offline"/"Online", …). */
+/** One half of the Offline/Online switch. */
 const segTab = (name: string): Locator => h.page.getByRole('tab', { name, exact: true })
 
 const setOverlay = (patch: Record<string, boolean>): Promise<void> =>
@@ -45,9 +46,9 @@ test.beforeAll(async () => {
   await invoke(h.page, 'settings:setSecret', 'openai', 'spec124-search-key')
   await invoke(h.page, 'settings:patch', {
     ai: { providers: { openai: { baseUrl: `${model.url}/v1` } } },
-    transcription: { mode: 'remote', remoteUrl: asr.url, silenceTimeout: 60 }
+    transcription: { mode: 'remote', remoteUrl: asr.url }
   })
-  // The AI notes page shows the provider `aiProviders` names, read once on sign-in/boot.
+  // The page and the search read which provider is connected once, on sign-in or boot.
   await h.page.evaluate(() => (window as unknown as { __STORE__: { getState: () => { refreshProviders: () => Promise<void> } } }).__STORE__.getState().refreshProviders())
 })
 
@@ -68,18 +69,17 @@ test.beforeEach(async () => {
   model.requests.length = 0
 })
 
-/* ----------------------------------------------------------------- Search */
+/* ----------------------------------------------------- the search's mode */
 
 test.describe('Search', () => {
   test.beforeEach(async () => {
-    await openPage(h, 'version')
-    await openPage(h, 'bible', 'Search')
-    await expect(switchRow(h.page, 'AI ranking')).toBeVisible()
+    await goTo(h.page, 'bible')
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
+    await expect(segTab('Offline')).toBeVisible()
   })
 
-  test('Mode: Offline never reaches the AI provider; Online reranks a thin match', async () => {
+  test('Offline never reaches the AI provider; Online reranks a thin match', async () => {
     expect(await setting(h, 'bible.searchMode')).toBe('offline')
-    expect(await setting(h, 'bible.paraphrase.mode')).toBe('online')
 
     await paletteSearch('a kind shepherd watches over his flock gently every single day')
     expect(model.requests, 'Offline asked the AI provider').toHaveLength(0)
@@ -89,68 +89,12 @@ test.describe('Search', () => {
 
     await paletteSearch('a kind shepherd watches over his flock gently every single day')
     await expect.poll(() => model.requests.length, 'Online never reranked a thin match').toBeGreaterThan(0)
-  })
 
-  test('AI ranking: off keeps Online from reaching the provider, and locks the ranking model', async () => {
-    await segTab('Online').click()
-    await expect.poll(() => setting(h, 'bible.searchMode')).toBe('online')
-    await expect(selectRow(h.page, 'AI ranking model')).toBeEnabled()
-
-    await flip(h.page, 'AI ranking')
-    expect(await setting(h, 'bible.paraphrase.mode')).toBe('offline')
-    await expect(selectRow(h.page, 'AI ranking model')).toBeDisabled()
-
-    await paletteSearch('a kind shepherd watches over his flock gently every single day')
-    expect(model.requests, 'AI ranking off still reranked').toHaveLength(0)
-
-    await flip(h.page, 'AI ranking')
-    expect(await setting(h, 'bible.paraphrase.mode')).toBe('online')
-    await expect(selectRow(h.page, 'AI ranking model')).toBeEnabled()
-  })
-
-  test('AI ranking model: the two choices save, and are read back as fast/default', async () => {
-    const select = selectRow(h.page, 'AI ranking model')
-    await expect(select).toHaveValue('fast')
-    await select.selectOption('default')
-    expect(await setting(h, 'bible.paraphrase.model')).toBe('default')
-    await select.selectOption('fast')
-    expect(await setting(h, 'bible.paraphrase.model')).toBe('fast')
-  })
-
-  test('Match threshold: the keyboard moves it and the saved value follows', async () => {
-    const slider = h.page.locator('input[type=range][title="Match threshold"]')
-    await slider.focus()
-    await h.page.keyboard.press('Home')
-    await expect(rowOf(h.page, 'Match threshold')).toContainText('0%')
-    expect(await setting(h, 'bible.threshold')).toBe(0)
-    await h.page.keyboard.press('End')
-    await expect(rowOf(h.page, 'Match threshold')).toContainText('100%')
-    expect(await setting(h, 'bible.threshold')).toBe(100)
-  })
-
-  test('Match threshold: dragged, the read-out follows the hand and the setting is saved once it is let go, not at every step', async () => {
-    const slider = h.page.locator('input[type=range][title="Match threshold"]')
-    await slider.focus()
-    await h.page.keyboard.press('Home')
-    await expect.poll(() => setting(h, 'bible.threshold')).toBe(0)
-    await spyIpc(h, ['settings:patch'])
-
-    const box = (await slider.boundingBox())!
-    const y = box.y + box.height / 2
-    await h.page.mouse.move(box.x + 2, y)
-    await h.page.mouse.down()
-    for (let i = 1; i <= 20; i++) await h.page.mouse.move(box.x + (box.width * i * 0.8) / 20, y)
-    // The thumb stays where the hand is, not where the last save left it.
-    const shown = Number(((await rowOf(h.page, 'Match threshold').textContent()) ?? '').match(/(\d+)%/)?.[1])
-    expect(shown).toBeGreaterThan(50)
-    await expect(slider).toHaveValue(String(shown))
-    await h.page.mouse.up()
-
-    await expect.poll(() => setting<number>(h, 'bible.threshold')).toBe(shown)
-    const writes = (await ipcCalls(h, 'settings:patch')).filter((args) => JSON.stringify(args).includes('"threshold"'))
-    // Once when it is let go; twice at most, should the machine have paused mid-drag long enough to save there.
-    expect(writes.length, `a drag of 20 steps wrote ${writes.length} times`).toBeGreaterThanOrEqual(1)
-    expect(writes.length, `a drag of 20 steps wrote ${writes.length} times`).toBeLessThanOrEqual(2)
+    model.requests.length = 0
+    await segTab('Offline').click()
+    await expect.poll(() => setting(h, 'bible.searchMode')).toBe('offline')
+    await paletteSearch('a patient gardener tends every small plant with great care each morning')
+    expect(model.requests, 'back Offline it still asked').toHaveLength(0)
   })
 })
 
@@ -211,9 +155,14 @@ test.describe('AI notes', () => {
     await invoke(h.page, 'settings:patch', { bible: { aiNotes: { guidance: defaultSettings().bible.aiNotes.guidance } } })
   })
 
-  test('Notes provider: names the provider in force, and Change opens AI providers', async () => {
-    await expect(rowOf(h.page, 'Notes provider')).toContainText('OpenAI')
-    await h.page.getByRole('button', { name: 'Change' }).click()
+  test('with no provider connected the page says notes need one, and leads to AI providers', async () => {
+    await expect(h.page.getByText('AI notes need an AI provider')).toHaveCount(0)
+    await h.page.evaluate(() => {
+      const store = window.__STORE__
+      store.setState({ aiProviders: store.getState().aiProviders.map((p) => ({ ...p, configured: false })) })
+    })
+    await expect(h.page.getByText('AI notes need an AI provider')).toBeVisible()
+    await h.page.getByRole('button', { name: 'Set up AI provider' }).click()
     await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('ai')
   })
 })

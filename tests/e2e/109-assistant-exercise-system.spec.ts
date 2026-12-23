@@ -117,7 +117,7 @@ test.beforeAll(async () => {
     }
   })
   await invoke<Settings>(h.page, 'settings:patch', {
-    ai: { defaultProvider: 'openai', defaultModel: 'fake-assistant', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1` } } },
+    ai: { defaultProvider: 'openai', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'fake-assistant' } } },
     bible: { aiNotes: { enabled: false } },
     voice: { requests: { mode: 'suggest' } }
   })
@@ -693,7 +693,7 @@ test.describe('the app', () => {
 
     // The assistant's provider was reset with everything else: given back, the model is sent the result.
     await invoke<Settings>(h.page, 'settings:patch', {
-      ai: { defaultProvider: 'openai', defaultModel: 'fake-assistant', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1` } } },
+      ai: { defaultProvider: 'openai', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'fake-assistant' } } },
       ui: { onboardingDone: true, tourDone: true }
     })
     // Settings at their defaults are a first run: the setup opened, as it does for one. Closed here, as finished.

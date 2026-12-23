@@ -15,6 +15,7 @@ import { AssistantDrawer } from '@/overlays/AssistantDrawer'
 import { CommandPalette } from '@/overlays/CommandPalette'
 import { TranslationsModal } from '@/overlays/TranslationsModal'
 import { MediaModal } from '@/overlays/MediaModal'
+import { ImportDialog } from '@/overlays/ImportDialog'
 import { QuickImportModal } from '@/overlays/QuickImportModal'
 import { QuickTimerModal } from '@/overlays/QuickTimerModal'
 import { BackUpModal } from '@/overlays/BackUpModal'
@@ -27,6 +28,7 @@ import { QuickEditModal } from '@/overlays/QuickEditModal'
 import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
 import { WhatsNewModal } from '@/overlays/WhatsNewModal'
+import { AutoFraming } from '@/framing/AutoFraming'
 import { useHotkeys } from '@/hooks/useHotkeys'
 import { ProgramSound } from '@/components/ProgramSound'
 import { useMidi } from '@/hooks/useMidi'
@@ -41,8 +43,8 @@ import { Spinner, ToastProvider } from '@/components/ui'
  * components from then on. Presentation and Bible, the screens the app opens
  * on, stay in it.
  */
-const TimerScreen = lazyWithPreload(async () => ({
-  default: (await import('@/screens/timer/TimerScreen')).TimerScreen as React.FC
+const ScheduleScreen = lazyWithPreload(async () => ({
+  default: (await import('@/screens/schedule/ScheduleScreen')).ScheduleScreen as React.FC
 }))
 const RecorderScreen = lazyWithPreload(async () => ({
   default: (await import('@/screens/recorder/RecorderScreen')).RecorderScreen as React.FC
@@ -142,7 +144,7 @@ const ScreenBody: React.FC = () => {
       case 'verses':
         return off ? <Disabled name="Bible" /> : <BibleScreen />
       case 'timer':
-        return off ? <Disabled name="Timer" /> : <TimerScreen />
+        return off ? <Disabled name="Schedule" /> : <ScheduleScreen />
       case 'recorder':
         return off ? <Disabled name="Recorder" /> : <RecorderScreen />
       case 'stream':
@@ -177,10 +179,10 @@ const Disabled: React.FC<{ name: string }> = ({ name }) => {
   return (
     <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--fg-subtle)', gap: 12 }}>
       <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <p style={{ margin: 0 }}>The {name} workspace is turned off</p>
+        <p style={{ margin: 0 }}>The {name} page is turned off</p>
         <button
           type="button"
-          onClick={() => setSettingsPage('features')}
+          onClick={() => setSettingsPage('version')}
           style={{
             height: 30,
             padding: '0 12px',
@@ -330,6 +332,7 @@ const AppInner: React.FC = () => {
       <TranslationsModal />
       <MediaModal />
       <QuickImportModal />
+      <ImportDialog />
       <QuickTimerModal />
       <BackUpModal />
       <DraftRecoveryModal />
@@ -341,6 +344,8 @@ const AppInner: React.FC = () => {
       <OnboardingModal />
       <ProductTour />
       <WhatsNewModal />
+      {/* Follows the people in the video inputs with Auto framing on, for every window. */}
+      <AutoFraming />
     </div>
   )
 }

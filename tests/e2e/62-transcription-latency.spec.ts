@@ -365,7 +365,6 @@ test('a pause ends the paragraph, and nothing is written during it', async () =>
   test.skip(!(await useBorrowedEngine(borrowed!)), 'the borrowed model is not one the app offers')
 
   await invoke(h.page, 'transcribe:stop').catch(() => undefined)
-  await invoke(h.page, 'settings:patch', { transcription: { silenceTimeout: 3 } })
   await h.page.evaluate(async () => {
     const store = (window as unknown as {
       __STORE__: { getState: () => { newTranscriptSession: () => Promise<void> } }

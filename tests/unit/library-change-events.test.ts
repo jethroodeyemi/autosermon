@@ -189,20 +189,20 @@ describe('a change names what it changed', () => {
     expect(made?.folderId).toBe(FOLDER.id)
   })
 
-  it('an import asked into a folder, as songs, makes its items there', async () => {
+  it('an import asked into a folder makes its items there, and a song’s words make a song', async () => {
     await call('library:saveFolder', { id: 'mine', name: 'Mine', parentId: null })
     const file = join(fresh(), 'Words.txt')
-    writeFileSync(file, 'line one of song A\nline two of song A\n\nline three of song A\nline four of song A')
+    writeFileSync(file, 'marble heron wading past the drowsy pier\ncobalt thimble spinning on the dusty shelf\n\nsaffron trolley humming down the avenue\nvelvet compass turning over silver fields')
     await settle()
     events = []
 
     const changed = nextChange()
-    const res = await call<{ ok: boolean; created: { items: string[] } }>('doc:import', [file], { folderId: 'mine', kind: 'song' })
+    const res = await call<{ ok: boolean; created: { items: string[] } }>('doc:import', [file], { folderId: 'mine' })
     expect(res.ok).toBe(true)
     expect((await changed).itemIds).toEqual(res.created.items)
     const made = (await itemsHeld()).filter((item) => res.created.items.includes(item.id))
     expect(made.length).toBeGreaterThan(0)
-    for (const item of made) expect(item).toMatchObject({ folderId: 'mine', kind: 'song', color: '#e0407a' })
+    for (const item of made) expect(item).toMatchObject({ folderId: 'mine', kind: 'song', kindFrom: 'words' })
   })
 
   it('an import into a folder the library has not got files its items by kind', async () => {
@@ -350,7 +350,7 @@ describe('several items exported', () => {
     expect(await read('b.asitem')).toBe('b')
     expect(await read('b 2.asitem')).toBe('d')
     expect(await read('Grace 2.asitem')).toBe('e')
-    expect(toasts.at(-1)).toEqual({ kind: 'success', text: `Exported 3 items to ${answers.folder}` })
+    expect(toasts.at(-1)).toEqual({ kind: 'success', text: `Exported 3 presentations to ${answers.folder}` })
   })
 
   it('write nothing when the folder picker is cancelled', async () => {

@@ -15,9 +15,9 @@
  */
 import { spawn, execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve as fullPath } from 'node:path'
 import { log } from '../../log'
-import { renderWithPowerPointMac } from './pptx-mac'
+import { POWERPOINT_MAC, renderWithPowerPointMac } from './pptx-mac'
 
 /*
  * Paths arrive through the environment rather than the command line, so a
@@ -36,7 +36,8 @@ try {
   $h = [int][Math]::Round($w * $pres.PageSetup.SlideHeight / $pres.PageSetup.SlideWidth)
   # An old .ppt is read through a .pptx copy of itself (24 = the Open XML format).
   if ($env:AS_PPTX_COPY) { $pres.SaveCopyAs($env:AS_PPTX_COPY, 24) }
-  $n = $pres.Slides.Count
+  # With no width to draw them at, the copy is all that was asked for.
+  $n = if ($w -gt 0) { $pres.Slides.Count } else { 0 }
   Write-Output "SLIDES $n"
   for ($i = 1; $i -le $n; $i++) {
     $slide = $pres.Slides.Item($i)
@@ -70,6 +71,16 @@ export interface OfficeProblem {
   fix: string | null
 }
 
+/** Whether PowerPoint is on this computer to draw slides. Looked up when asked: it can be installed while the app runs. */
+export const hasPowerPoint = (): Promise<boolean> => {
+  if (process.env.AUTOSERMON_NO_POWERPOINT === '1') return Promise.resolve(false)
+  if (process.platform === 'darwin') return Promise.resolve(existsSync(POWERPOINT_MAC))
+  if (process.platform !== 'win32') return Promise.resolve(false)
+  return new Promise((resolve) => {
+    execFile('reg', ['query', 'HKCR\\PowerPoint.Application\\CLSID'], { windowsHide: true }, (err) => resolve(!err))
+  })
+}
+
 /** Whether PowerPoint is running now, so an import that started it can close it. */
 const powerPointRunning = (): Promise<boolean> =>
   new Promise((resolve) => {
@@ -77,6 +88,71 @@ const powerPointRunning = (): Promise<boolean> =>
       resolve(!err && /POWERPNT\.EXE/i.test(stdout))
     )
   })
+
+/** Runs the script with PowerPoint, handing over each line it says. True when it did what was asked. */
+const drive = async (asked: { file: string; outDir?: string; width?: number; copyTo?: string }, onLine: (line: string) => void): Promise<boolean> => {
+  const wasRunning = await powerPointRunning()
+  return new Promise((resolve) => {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT],
+      {
+        windowsHide: true,
+        env: {
+          ...process.env,
+          // PowerPoint finds a file only by its full path, written with backslashes.
+          AS_PPTX_SRC: fullPath(asked.file),
+          AS_PPTX_OUT: asked.outDir ?? '',
+          AS_PPTX_W: String(asked.width ?? 0),
+          AS_PPTX_COPY: asked.copyTo ?? '',
+          AS_PPTX_QUIT: wasRunning ? '0' : '1'
+        }
+      }
+    )
+    let failure = ''
+    let buffered = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      watch()
+      buffered += chunk
+      const lines = buffered.split(/\r?\n/)
+      buffered = lines.pop() ?? ''
+      for (const line of lines) {
+        onLine(line)
+        if (line.startsWith('FAILED ')) failure = line.slice(7)
+        if (line.startsWith('NOPOWERPOINT')) failure = 'PowerPoint is not installed'
+      }
+    })
+
+    /*
+     * A dialog PowerPoint raises with no window to show it in — a damaged
+     * file, a password — would hold the import for ever. So it has a minute
+     * and a half to say something, again after every slide, and then it is
+     * stopped — PowerPoint too, but only if this started it.
+     */
+    let timer: ReturnType<typeof setTimeout>
+    const watch = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        failure = 'PowerPoint stopped answering'
+        child.kill()
+        if (!wasRunning) execFile('taskkill', ['/F', '/IM', 'POWERPNT.EXE'], { windowsHide: true }, () => undefined)
+      }, STALL_MS)
+    }
+    watch()
+
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      log.warn('pptx: PowerShell could not be started', err)
+      resolve(false)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (code !== 0 && failure) log.info(`pptx: PowerPoint could not do it (${failure})`)
+      resolve(code === 0)
+    })
+  })
+}
 
 /**
  * Exports every slide of `file` as a PNG `width` wide, as tall as the deck's
@@ -105,84 +181,32 @@ export const renderWithPowerPoint = async (
     return { fix: drawn.fix ?? null }
   }
   if (process.platform !== 'win32') return null
-  const wasRunning = await powerPointRunning()
 
-  return new Promise((resolve) => {
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT],
-      {
-        windowsHide: true,
-        env: {
-          ...process.env,
-          AS_PPTX_SRC: file,
-          AS_PPTX_OUT: outDir,
-          AS_PPTX_W: String(width),
-          AS_PPTX_COPY: copyTo ?? '',
-          AS_PPTX_QUIT: wasRunning ? '0' : '1'
-        }
-      }
-    )
-    let total = 0
-    const hidden: boolean[] = []
-    let failure = ''
-    let buffered = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      watch()
-      buffered += chunk
-      const lines = buffered.split(/\r?\n/)
-      buffered = lines.pop() ?? ''
-      for (const line of lines) {
-        const slides = /^SLIDES (\d+)/.exec(line)
-        if (slides) total = Number(slides[1])
-        const slide = /^SLIDE (\d+) ([01])/.exec(line)
-        if (slide) {
-          hidden[Number(slide[1]) - 1] = slide[2] === '1'
-          onSlide?.(Number(slide[1]), total)
-        }
-        if (line.startsWith('FAILED ')) failure = line.slice(7)
-        if (line.startsWith('NOPOWERPOINT')) failure = 'PowerPoint is not installed'
-      }
-    })
-
-    /*
-     * A dialog PowerPoint raises with no window to show it in — a damaged
-     * file, a password — would hold the import for ever. So it has a minute
-     * and a half to say something, again after every slide, and then it is
-     * stopped — PowerPoint too, but only if this started it.
-     */
-    let timer: ReturnType<typeof setTimeout>
-    const watch = (): void => {
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        failure = 'PowerPoint stopped answering'
-        child.kill()
-        if (!wasRunning) execFile('taskkill', ['/F', '/IM', 'POWERPNT.EXE'], { windowsHide: true }, () => undefined)
-      }, STALL_MS)
-    }
-    watch()
-
-    child.on('error', (err) => {
-      clearTimeout(timer)
-      log.warn('pptx: PowerShell could not be started', err)
-      resolve(null)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      if (code !== 0 || total === 0) {
-        if (failure) log.info(`pptx: drawing with PowerPoint did not work (${failure}); building the slides instead`)
-        resolve(null)
-        return
-      }
-      const images: string[] = []
-      for (let i = 1; i <= total; i += 1) images.push(join(outDir, `slide${String(i).padStart(4, '0')}.png`))
-      if (!images.every((p) => existsSync(p)) || (copyTo && !existsSync(copyTo))) {
-        log.warn('pptx: PowerPoint finished without drawing every slide')
-        resolve(null)
-        return
-      }
-      resolve({ images, hidden: images.map((_, i) => hidden[i] ?? false) })
-    })
+  let total = 0
+  const hidden: boolean[] = []
+  const done = await drive({ file, outDir, width, copyTo }, (line) => {
+    const slides = /^SLIDES (\d+)/.exec(line)
+    if (slides) total = Number(slides[1])
+    const slide = /^SLIDE (\d+) ([01])/.exec(line)
+    if (!slide) return
+    hidden[Number(slide[1]) - 1] = slide[2] === '1'
+    onSlide?.(Number(slide[1]), total)
   })
+  if (!done || total === 0) return null
+  const images: string[] = []
+  for (let i = 1; i <= total; i += 1) images.push(join(outDir, `slide${String(i).padStart(4, '0')}.png`))
+  if (!images.every((p) => existsSync(p)) || (copyTo && !existsSync(copyTo))) {
+    log.warn('pptx: PowerPoint finished without drawing every slide')
+    return null
+  }
+  return { images, hidden: images.map((_, i) => hidden[i] ?? false) }
+}
+
+/**
+ * Saves an old .ppt as the .pptx `copyTo`, for slides that are to be built
+ * from the file and not drawn. False when there is no PowerPoint to do it.
+ */
+export const saveAsPptx = async (file: string, copyTo: string): Promise<boolean> => {
+  if (process.env.AUTOSERMON_NO_POWERPOINT === '1' || process.platform !== 'win32') return false
+  return (await drive({ file, copyTo }, () => undefined)) && existsSync(copyTo)
 }

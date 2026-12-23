@@ -11,7 +11,6 @@
 import { describe, expect, it } from 'vitest'
 import { read, type World } from '../../src/main/services/transcription/requests/grammar'
 import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
-import { defaultSettings } from '../../src/shared/defaults'
 import type { Verse, VerseRef } from '../../src/shared/types'
 
 /** The canon decides what exists; nothing here needs a bible on disk. */
@@ -50,7 +49,6 @@ const world = (over: Partial<World> = {}): World => ({
   verseText,
   singing: false,
   now: 1_000_000,
-  settings: { ...defaultSettings().voice.requests, mode: 'act' },
   ...over
 })
 
@@ -325,16 +323,9 @@ describe('reading the same paragraph again', () => {
   })
 })
 
-describe('the switches', () => {
-  it('does nothing at all when requests are off', () => {
-    expect(heard('Media, can you please give us Zechariah chapter 4 verse 7?', { settings: { ...defaultSettings().voice.requests, mode: 'off' } })).toBeNull()
-  })
-
-  it('leaves clearing the screen alone unless it is switched on', () => {
-    const up = { live: psalm24(), liveIsOurs: true }
-    expect(heard('media please take it down', up)).toBeNull()
-    const on = { ...up, settings: { ...defaultSettings().voice.requests, mode: 'act' as const, takeDown: true } }
-    expect(heard('media please take it down', on)?.intent.do).toBe('take-down')
+describe('clearing the screen', () => {
+  it('is left to the operator', () => {
+    expect(heard('media please take it down', { live: psalm24(), liveIsOurs: true })).toBeNull()
   })
 })
 
@@ -389,7 +380,7 @@ describe('a song asked of the band', () => {
     expect(reading?.intent.do === 'song' && reading.intent.title).toBe('way maker')
   })
 
-  it('hears "can the band play" as well as the desk words', () => {
+  it('hears "can the band play" as well as the desk’s names', () => {
     const reading = heard('Could the band play Great Are You Lord for us please.')
     expect(reading?.intent.do === 'song' && reading.intent.title).toBe('great are you lord')
   })

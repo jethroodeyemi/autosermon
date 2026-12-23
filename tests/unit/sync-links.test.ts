@@ -16,7 +16,7 @@ import type { Controls } from '../../src/main/services/server/http'
 import { SocketHub, type Channel } from '../../src/main/services/server/sockets'
 import { SyncManager, type SyncMode } from '../../src/main/services/server/sync'
 import { peerWsUrl } from '../../src/shared/sync-peers'
-import type { MediaTransport, ProgramContent, ProgramState, TimerState } from '../../src/shared/types'
+import type { AppTimerState, MediaTransport, ProgramContent, ProgramState, TimerState } from '../../src/shared/types'
 
 const clipKey = (media: ProgramState['media']): string => (media ? `${media.type}|${media.assetId ?? ''}|${media.value}` : '')
 
@@ -56,6 +56,10 @@ const settle = (ms: number): Promise<void> => new Promise((resolve) => setTimeou
 class Desk {
   program = idle()
   timer = clock()
+  /** The desk's timers, as a desk that has several sends them. */
+  timers: AppTimerState[] = []
+  /** What each `timers` frame from another desk was handed on as. */
+  readonly adopted: Array<{ from: unknown; origin: string; follow: boolean | undefined }> = []
   mode: SyncMode
   peers: string[] = []
   /** Every frame this desk put on its hub: channel and the origin it carried. */
@@ -96,7 +100,7 @@ class Desk {
     return new SocketHub({
       origin: () => this.id,
       snapshot: (channel: Channel) =>
-        channel === 'program' ? this.programFrame() : channel === 'timer' ? { state: this.timer } : {},
+        channel === 'program' ? this.programFrame() : channel === 'timer' ? { state: this.timer } : channel === 'timers' ? { state: this.timers } : {},
       hello: () => ({ app: 'AutoSermon' }),
       allowOrigin: () => true,
       allowTranscript: () => true,
@@ -112,10 +116,11 @@ class Desk {
   }
 
   /** What server/index.ts does for every state change: stamp it and put it on the hub. */
-  broadcast(channel: 'program' | 'timer'): void {
+  broadcast(channel: 'program' | 'timer' | 'timers'): void {
     const stamp = this.sync.stamp(channel)
     this.sent.push({ ch: channel, origin: stamp.origin })
-    this.hub.broadcast(channel, channel === 'program' ? this.programFrame() : { state: this.timer }, stamp.origin, stamp.at)
+    const frame = channel === 'program' ? this.programFrame() : { state: channel === 'timer' ? this.timer : this.timers }
+    this.hub.broadcast(channel, frame, stamp.origin, stamp.at)
   }
 
   private change(label: string, edit: () => void): void {
@@ -169,7 +174,12 @@ class Desk {
       this.timer = { ...this.timer, running: false }
       this.broadcast('timer')
     },
+    timersAdopt: async (from: unknown, origin: string, follow?: boolean) => {
+      this.adopted.push({ from, origin, follow })
+    },
+    // As timers.ts does (tests/unit/schedule-timers.test.ts): a clock that reads the same is left alone.
     timerAdopt: async (from: TimerState) => {
+      if (this.timer.running === from.running && Math.abs(this.timer.remaining - from.remaining) <= 2) return
       this.calls.push('timerAdopt')
       this.timer = { ...this.timer, mode: from.mode, duration: from.duration, targetTime: from.targetTime, remaining: from.remaining, running: from.running }
       this.broadcast('timer')
@@ -417,7 +427,7 @@ describe('a change that comes from the other desk', () => {
   })
 })
 
-describe('the timer', () => {
+describe('the timer of a desk from before there were several', () => {
   it('is mirrored as it is: a count-to-time stays one and the lengths agree', async () => {
     const leader = await make('desk-a', 'master')
     const follower = await make('desk-b', 'slave')
@@ -473,6 +483,34 @@ describe('the timer', () => {
     leader.timer = clock({ running: false, remaining: 540 })
     leader.broadcast('timer')
     await until(() => !follower.timer.running && follower.timer.remaining === 540, 6000, 'the pause to arrive')
+  })
+})
+
+describe('the timers', () => {
+  const service: AppTimerState = { id: 'service', name: 'Service', mode: 'countdown', running: true, seconds: 90, value: 89.6, moved: 5 }
+
+  it('of a desk that has several are followed one by one, and not by the one in its corner', async () => {
+    const leader = await make('desk-a', 'master')
+    const follower = await make('desk-b', 'slave')
+    follower.follow(leader)
+    await until(() => linked(follower, leader), 6000, 'the link')
+
+    leader.timer = clock({ running: true, remaining: 90, timerId: 'service' })
+    leader.broadcast('timer')
+    leader.timers = [service]
+    leader.broadcast('timers')
+    await until(() => follower.adopted.some((a) => Array.isArray(a.from) && a.from.length === 1), 6000, 'the timers to arrive')
+    expect(follower.adopted.at(-1)).toEqual({ from: [service], origin: 'desk-a', follow: true })
+    await settle(100)
+    expect(follower.calls, 'the corner’s timer was taken for the Session timer').toEqual([])
+  })
+
+  it('reach a peer as one of two that may each move them', async () => {
+    const [a, b] = await pair()
+    a.timers = [service]
+    a.broadcast('timers')
+    await until(() => b.adopted.some((x) => Array.isArray(x.from) && x.from.length === 1), 6000, 'the timers to arrive')
+    expect(b.adopted.at(-1)).toEqual({ from: [service], origin: 'desk-a', follow: false })
   })
 })
 

@@ -185,8 +185,6 @@ describe('which layout and which picture', () => {
     scriptureLayoutId: null,
     notesLayoutId: null,
     themeId: null,
-    blackout: false,
-    showTimer: false,
     layers: { media: true, slides: true, props: true, messages: true },
     ...over
   })
@@ -280,8 +278,6 @@ describe('an Output object: a multiview the operator lays out', () => {
     scriptureLayoutId: null,
     notesLayoutId: null,
     themeId: null,
-    blackout: false,
-    showTimer: false,
     layers: { media: true, slides: true, props: true, messages: true },
     ...over
   })

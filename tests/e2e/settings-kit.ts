@@ -242,11 +242,15 @@ export async function advanceClock(h: Harness, ms: number): Promise<() => Promis
     })
 }
 
-/** Makes the computer look online or offline to the app. */
-export const setOnline = (h: Harness, online: boolean): Promise<void> =>
-  h.app.evaluate(({ net }, on) => {
-    ;(net as unknown as { isOnline: () => boolean }).isOnline = () => on
-  }, online)
+/**
+ * What the system says about microphone and camera access, as main asks it.
+ * The rows that ask for access are drawn only while it is not given, and a
+ * test computer has usually given it.
+ */
+export const mediaAccess = (h: Harness, answer: 'granted' | 'denied'): Promise<void> =>
+  h.app.evaluate(({ systemPreferences }, status) => {
+    ;(systemPreferences as unknown as { getMediaAccessStatus: () => string }).getMediaAccessStatus = () => status
+  }, answer)
 
 /** The dialog on screen (a confirm, a prompt). */
 export const dialog = (page: Page): Locator => page.getByRole('dialog')

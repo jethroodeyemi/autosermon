@@ -1,17 +1,18 @@
 /**
- * Quick import (Shift+I).
+ * Import text (Shift+I).
  *
- * Paste or drop sermon notes, pick the template that shapes them, see the
- * resulting slides before committing, then send them to the active item or a
- * brand new one. Splitting runs through `doc:importText`; AI templates run
- * through `ai:slidesFromText`, which costs a round trip, so those preview on
- * request rather than on every keystroke.
+ * Paste or drop lyrics, notes or any other text, see the resulting slides
+ * before committing, then send them to a new presentation or the open one.
+ * Splitting runs through `doc:importText`; AI templates run through
+ * `ai:slidesFromText`, which costs a round trip, so those preview on request
+ * rather than on every keystroke.
  *
- * The same dialog opens three ways, and each opens it set up for its job: as
- * New song it makes a song — the only kind of item the song follower follows,
- * and one the app could not make at all before — with section labels in the
- * pasted lyrics read as the slides' groups; as the AI slide builder it starts
- * on an AI template; as Quick import it is as it always was.
+ * One window for every kind of text, and it does not ask which (22 Dec): the
+ * words say whether they are lyrics (shared/lyrics.ts), and lyrics and other
+ * text each keep their own template, Lines per slide and folder, so a song
+ * comes up two lines a slide with the songs and notes a paragraph a slide
+ * with the rest. Section labels in pasted lyrics become the slides' groups.
+ * The AI slide builder is the same window started on an AI template.
  *
  * Import always works from the text in the box. The preview on screen is only
  * reused when it was made from exactly that text and template, so an import
@@ -20,7 +21,8 @@
  * import that is still waiting on the AI: nothing is made after it closed.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ItemKind, Slide } from '@shared/types'
+import type { Slide } from '@shared/types'
+import { textIsLyrics } from '@shared/lyrics'
 import { folderTree, indentedName } from '@/lib/folders'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
@@ -30,23 +32,35 @@ import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
 import { keepDrawn } from './previewSlides'
-import { rememberAddTo, rememberQuickImport, rememberedFolder, rememberedPlaylist, rememberedQuickImport } from '@/lib/addTo'
+import {
+  QUICK_IMPORT_LINES,
+  folderFor,
+  rememberAddTo,
+  rememberQuickImport,
+  rememberedPlaylist,
+  rememberedQuickImport,
+  rememberedTextImport,
+  textWay,
+  type QuickImportWay
+} from '@/lib/addTo'
 import s from './overlays.module.css'
 
 type Destination = 'active' | 'new'
 /** What the dialog was opened as: see the header. */
-type Mode = 'text' | 'song' | 'ai'
+type Mode = 'text' | 'ai'
 
 const THUMB = 132
-/** A song's accent in the sidebar, as the importers give one. */
-const SONG_COLOR = '#e0407a'
 
 /** A section label such as "[Chorus]", "Verse 2:" or "Bridge", which names no song. */
 const SECTION_LABEL =
   /^\[[^\]]+\]$|^[A-Za-z][A-Za-z -]{0,18}\s*\d{0,2}\s*:$|^(verse|chorus|bridge|pre-?chorus|tag|intro|ending|outro|interlude|vamp|refrain)\s*\d*$/i
 
-/** What a preview was made from: it is only current while neither the text nor the template changed. */
-const previewKey = (body: string, templateId: string): string => `${templateId}\n${body}`
+/** What a preview was made from: it is only current while neither the text nor how it is split changed. */
+const previewKey = (body: string, templateId: string, lines: number): string => `${templateId}\n${templateId ? 0 : lines}\n${body}`
+
+/** How the text is split with no template: Lines per slide, or a whole block a slide. */
+const splitOptions = (templateId: string, lines: number): { linesPerSlide: number } | undefined =>
+  !templateId && lines > 0 ? { linesPerSlide: lines } : undefined
 
 const firstLine = (text: string): string => {
   const line = text
@@ -104,9 +118,11 @@ export const QuickImportModal: React.FC = () => {
   const [mode, setMode] = useState<Mode>('text')
   const [text, setText] = useState('')
   const [templateId, setTemplateId] = useState('')
-  const [dest, setDest] = useState<Destination>('active')
-  /** What a new item is made as. */
-  const [kind, setKind] = useState<Extract<ItemKind, 'presentation' | 'song'>>('presentation')
+  /** Lines per slide with no template; 0 is a whole blank-line separated block a slide. */
+  const [lines, setLines] = useState(0)
+  const [dest, setDest] = useState<Destination>('new')
+  /** What was imported last, lyrics or other text: offered again until the words say. */
+  const [last, setLast] = useState<Exclude<QuickImportWay, 'ai'>>('song')
   /*
    * A new item needs a home. The library is the entry point — nothing exists
    * outside a folder — and a running order is a separate, optional question.
@@ -127,11 +143,28 @@ export const QuickImportModal: React.FC = () => {
   const runRef = useRef(0)
   /** The text and template the slides on screen came from. */
   const previewOf = useRef('')
+  /** What the operator set in this opening, which the words leave alone. */
+  const chosen = useRef({ template: false, lines: false, folder: false })
 
   const template = templates.find((t) => t.id === templateId) ?? null
   const isAi = template?.processing === 'ai'
+  /** Whether the words are lyrics; null with none, or too few to say. */
+  const lyrics = useMemo(() => textIsLyrics(text), [text])
+  /** Whose template, Lines per slide and folder are offered. */
+  const way: QuickImportWay =
+    mode === 'ai' ? 'ai' : lyrics !== null ? (lyrics ? 'song' : 'text') : dest === 'active' && activeItem ? textWay(activeItem.kind) : last
 
   const close = useCallback(() => setOverlay({ quickImportOpen: false }), [setOverlay])
+
+  /** The template, Lines per slide and folder this kind of text used last, but for those already set by hand. */
+  const applyChoicesOf = useCallback((way: QuickImportWay) => {
+    const st = useStore.getState()
+    const last = rememberedQuickImport(way)
+    // The first time, the AI template for the builder and none otherwise.
+    if (!chosen.current.template) setTemplateId(last.templateId ?? (way === 'ai' ? (st.templates.find((t) => t.processing === 'ai')?.id ?? '') : ''))
+    if (!chosen.current.lines) setLines(last.lines)
+    if (!chosen.current.folder) setFolderId(folderFor(way === 'song'))
+  }, [])
 
   useEffect(() => {
     // Opening or closing ends whatever import was waiting.
@@ -141,7 +174,7 @@ export const QuickImportModal: React.FC = () => {
     requestRef.current += 1
     setPreviewBusy(false)
     if (!open) return
-    const opened: Mode = open === 'song' ? 'song' : open === 'ai' ? 'ai' : 'text'
+    const opened: Mode = open === 'ai' ? 'ai' : 'text'
     setMode(opened)
     setText('')
     setSlides([])
@@ -150,29 +183,19 @@ export const QuickImportModal: React.FC = () => {
     previewOf.current = ''
     setDragOver(false)
     setName('')
+    chosen.current = { template: false, lines: false, folder: false }
     const st = useStore.getState()
-    /*
-     * What this way in chose last time comes back: the template, where the
-     * text went and a new item's type (13 Dec: every open started over).
-     */
-    const last = rememberedQuickImport(opened)
-    // A new song is always a new item, filed with the songs unless the operator says otherwise.
-    setKind(opened === 'song' ? 'song' : (last.kind ?? 'presentation'))
-    setDest(opened === 'song' || !activeItemId ? 'new' : (last.dest ?? 'active'))
-    const songs = st.folders.find((f) => f.parentId === null && f.name.toLowerCase() === 'songs')
-    // The folder and playlist chosen last time come first, kept in Settings across restarts.
-    setFolderId(
-      rememberedFolder(opened === 'song') ??
-        (opened === 'song' ? songs?.id : st.items.find((i) => i.id === activeItemId)?.folderId) ??
-        st.folders[0]?.id ??
-        ''
-    )
-    const playlist = rememberedPlaylist()
-    setPlaylistId(playlist ?? st.activePlaylistId ?? '')
-    // Each way in starts on the template it used last; the first time, the AI one for the builder and none otherwise.
-    setTemplateId(last.templateId ?? (opened === 'ai' ? (st.templates.find((t) => t.processing === 'ai')?.id ?? '') : ''))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // What was chosen last time comes back (13 Dec: every open started over); the template, lines and folder below.
+    const before = rememberedTextImport()
+    setLast(textWay(before.kind ?? 'song'))
+    setDest(opened === 'text' && st.activeItemId ? (before.dest ?? 'new') : st.activeItemId ? 'active' : 'new')
+    setPlaylistId(rememberedPlaylist() ?? st.activePlaylistId ?? '')
   }, [open])
+
+  // After the above, which clears what was set by hand; and again when the words say it is the other kind.
+  useEffect(() => {
+    if (open) applyChoicesOf(way)
+  }, [open, way, applyChoicesOf])
 
   /* Live preview for the cheap, local splitters. */
   useEffect(() => {
@@ -190,11 +213,11 @@ export const QuickImportModal: React.FC = () => {
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const res = await window.autosermon['doc:importText'](body, templateId || null)
+          const res = await window.autosermon['doc:importText'](body, templateId || null, null, splitOptions(templateId, lines))
           if (requestRef.current !== id) return
           setSlides(res.slides)
           setWarning(res.warning ?? null)
-          previewOf.current = previewKey(body, templateId)
+          previewOf.current = previewKey(body, templateId, lines)
           setError(null)
         } catch (err) {
           if (requestRef.current !== id) return
@@ -208,7 +231,7 @@ export const QuickImportModal: React.FC = () => {
       })()
     }, 350)
     return () => clearTimeout(timer)
-  }, [open, text, templateId, isAi, reload])
+  }, [open, text, templateId, lines, isAi, reload])
 
   const runAiPreview = useCallback(async () => {
     const body = text.trim()
@@ -228,7 +251,7 @@ export const QuickImportModal: React.FC = () => {
       const made = await window.autosermon['ai:slidesFromText'](body, templateId || null)
       if (requestRef.current === id) {
         setSlides(made)
-        previewOf.current = previewKey(body, templateId)
+        previewOf.current = previewKey(body, templateId, lines)
       }
     } catch (err) {
       if (requestRef.current === id) {
@@ -238,7 +261,7 @@ export const QuickImportModal: React.FC = () => {
     } finally {
       if (requestRef.current === id) setPreviewBusy(false)
     }
-  }, [text, templateId, slideBuilder])
+  }, [text, templateId, lines, slideBuilder])
 
   const readFile = useCallback(async (file: File) => {
     try {
@@ -263,11 +286,11 @@ export const QuickImportModal: React.FC = () => {
     setError(null)
     try {
       let made = slides
-      // The preview is reused only when it came from this very text and template.
-      if (!made.length || previewOf.current !== previewKey(body, templateId)) {
+      // The preview is reused only when it came from this very text, template and Lines per slide.
+      if (!made.length || previewOf.current !== previewKey(body, templateId, lines)) {
         made = isAi
           ? await window.autosermon['ai:slidesFromText'](body, templateId || null)
-          : (await window.autosermon['doc:importText'](body, templateId || null)).slides
+          : (await window.autosermon['doc:importText'](body, templateId || null, null, splitOptions(templateId, lines))).slides
       }
       // Cancelled while it was working: make nothing.
       if (runRef.current !== run) return
@@ -277,21 +300,20 @@ export const QuickImportModal: React.FC = () => {
       }
       const st = useStore.getState()
       const itemName = name.trim() || firstLine(body) || 'Imported text'
-      if (dest !== 'active' || !st.activeItemId) rememberAddTo(kind === 'song', folderId || null, playlistId || null)
-      rememberQuickImport(mode, templateId, dest === 'active' && st.activeItemId ? 'active' : 'new', kind)
+      const intoOpen = dest === 'active' && st.activeItemId !== null
+      if (!intoOpen) rememberAddTo(way === 'song', folderId || null, playlistId || null)
+      rememberQuickImport(way, templateId, intoOpen ? 'active' : 'new', lines)
       const targetId =
-        dest === 'active' && st.activeItemId
+        intoOpen && st.activeItemId
           ? st.activeItemId
           : (
               await st.createItem({
                 name: itemName,
-                kind,
-                ...(kind === 'song' ? { color: SONG_COLOR } : {}),
                 folderId: folderId || st.folders[0]?.id || null,
                 playlistId: playlistId || null
               })
             ).id
-      // Made from text, so they take the item's theme — the default one, for a new item.
+      // Made from text, so they take the presentation's theme — the default one, for a new one.
       await st.addNewSlides(targetId, made)
       st.setActiveItem(targetId)
       st.setScreen('service')
@@ -302,14 +324,14 @@ export const QuickImportModal: React.FC = () => {
     } finally {
       if (runRef.current === run) setImporting(false)
     }
-  }, [text, slides, isAi, slideBuilder, templateId, name, dest, kind, folderId, playlistId, push, close, mode])
+  }, [text, slides, isAi, slideBuilder, templateId, lines, name, dest, way, folderId, playlistId, push, close])
 
   return (
     <Modal
       open={open !== false}
       onClose={close}
       width={720}
-      title={mode === 'song' ? 'New song' : mode === 'ai' ? 'AI slide builder' : 'Quick import'}
+      title={mode === 'ai' ? 'AI slide builder' : 'Import text'}
       footer={
         <>
           <span style={{ flex: 1, fontSize: 12, color: 'var(--fg-subtle)' }}>
@@ -353,11 +375,7 @@ export const QuickImportModal: React.FC = () => {
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={
-              mode === 'song'
-                ? 'Paste lyrics, with section names like [Chorus] on their own line'
-                : 'Paste text or drop a .txt or .md file'
-            }
+            placeholder={'Paste lyrics or text, or drop a .txt or .md file.\nPut section names like [Chorus] on their own line.'}
             style={{ height: 200, fontSize: 13 }}
             aria-label="Text to import"
           />
@@ -365,14 +383,31 @@ export const QuickImportModal: React.FC = () => {
 
         <div className={s.qiOptions}>
           <label className={s.fieldLabel}>
+            Import into
+            <Select
+              size="md"
+              value={dest}
+              onChange={(e) => setDest(e.target.value as Destination)}
+            >
+              <option value="new">New presentation</option>
+              <option value="active" disabled={!activeItem}>
+                {activeItem ? `Add to “${activeItem.name}”` : 'No presentation is open'}
+              </option>
+            </Select>
+          </label>
+
+          <label className={s.fieldLabel}>
             Template
             <Select
               size="md"
               value={templateId}
-              onChange={(e) => setTemplateId(e.target.value)}
+              onChange={(e) => {
+                chosen.current.template = true
+                setTemplateId(e.target.value)
+              }}
               title="How the text is split into slides"
             >
-              <option value="">No template — split on blank lines</option>
+              <option value="">No template</option>
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -382,46 +417,37 @@ export const QuickImportModal: React.FC = () => {
             </Select>
           </label>
 
-          {mode !== 'song' && (
+          {!templateId && (
             <label className={s.fieldLabel}>
-              Import into
+              Lines per slide
               <Select
                 size="md"
-                value={dest}
-                onChange={(e) => setDest(e.target.value as Destination)}
+                value={String(lines)}
+                onChange={(e) => {
+                  chosen.current.lines = true
+                  setLines(Number(e.target.value) || 0)
+                }}
+                title="A blank line also starts a new slide"
               >
-                <option value="active" disabled={!activeItem}>
-                  {activeItem ? `Append to “${activeItem.name}”` : 'No item is open'}
-                </option>
-                <option value="new">New service item…</option>
+                {QUICK_IMPORT_LINES.map((n) => (
+                  <option key={n} value={String(n)}>
+                    {n === 0 ? 'No limit' : n}
+                  </option>
+                ))}
               </Select>
             </label>
           )}
 
           {dest === 'new' && (
             <>
-              {mode !== 'song' && (
-                <label className={s.fieldLabel}>
-                  Type
-                  <Select
-                    size="md"
-                    value={kind}
-                    aria-label="Item type"
-                    onChange={(e) => setKind(e.target.value === 'song' ? 'song' : 'presentation')}
-                  >
-                    <option value="presentation">Presentation</option>
-                    <option value="song">Song</option>
-                  </Select>
-                </label>
-              )}
               <label className={s.fieldLabel}>
-                {kind === 'song' ? 'Song title' : 'Item name'}
+                Name
                 <Input
                   size="md"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={firstLine(text) || (kind === 'song' ? 'Song title' : 'Imported text')}
-                  aria-label="New item name"
+                  placeholder={firstLine(text) || 'Imported text'}
+                  aria-label="Presentation name"
                 />
               </label>
               <label className={s.fieldLabel}>
@@ -430,7 +456,10 @@ export const QuickImportModal: React.FC = () => {
                   size="md"
                   value={folderId}
                   aria-label="Library folder"
-                  onChange={(e) => setFolderId(e.target.value)}
+                  onChange={(e) => {
+                    chosen.current.folder = true
+                    setFolderId(e.target.value)
+                  }}
                 >
                   {folderTree(folders).map((row) => (
                     <option key={row.folder.id} value={row.folder.id}>

@@ -11,7 +11,7 @@ import type { ApiKey } from '@shared/ipc'
 
 /** Keys the read scopes go through. */
 export const READ_IPC: Partial<Record<ApiKey, string[]>> = {
-  'library:parts': ['library', 'items', 'item', 'playlists', 'playlist', 'folders', 'recovery', 'templates', 'props', 'messages', 'message_themes', 'themes', 'stage_layouts', 'schedules', 'media_shelves', 'macros'],
+  'library:parts': ['library', 'items', 'item', 'playlists', 'playlist', 'folders', 'recovery', 'templates', 'props', 'messages', 'message_themes', 'themes', 'stage_layouts', 'schedules', 'media_shelves', 'macros', 'timer'],
   'library:search': ['search'],
   'program:outputs': ['outputs'],
   'program:looks': ['looks'],
@@ -19,6 +19,7 @@ export const READ_IPC: Partial<Record<ApiKey, string[]>> = {
   'program:displays': ['displays'],
   'program:state': ['program'],
   'timer:state': ['timer'],
+  'timers:states': ['timer'],
   'director:state': ['director'],
   'bible:translations': ['translations'],
   'bible:catalog': ['catalog'],
@@ -44,6 +45,8 @@ export const READ_IPC: Partial<Record<ApiKey, string[]>> = {
   'system:permissions': ['permissions'],
   'system:disk': ['app'],
   'app:info': ['app'],
+  'doc:hasPowerPoint': ['app'],
+  'doc:textIsLyrics': ['app'],
   'doc:readTextFile': ['attachment_text']
 }
 
@@ -53,6 +56,7 @@ export const INTAKE_IPC: ApiKey[] = ['media:import', 'media:previews']
 /** Keys deliberately not offered, and why. */
 export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'app:menu': 'The title bar’s menu. Every entry in it is an action of its own here.',
+  'program:blackout': 'What the HTTP API and a followed computer black the screens out with; in the app Clear all does it (clear).',
   'program:runStartupMacros': 'Runs the macros set to run at startup, once, as the window first opens; run_macro runs any one of them.',
   'app:menuClick': 'The title bar’s menu. Every entry in it is an action of its own here.',
   'app:edit': 'Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly.',
@@ -64,7 +68,7 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'account:formSubmitCode': 'A sign-in code is the operator’s to receive and type, in Settings › Account.',
   'account:formBeginReset': 'Password resets belong to the operator, in Settings › Account.',
   'account:formSubmitReset': 'Takes a new password. Secrets never pass through the assistant.',
-  'app:setUnsaved': 'An editor saying it holds unsaved edits, so closing the window asks first; not an operator act.',
+  'app:setUnsaved': 'An editor saying it holds edits not saved yet, so closing the window saves them first; not an operator act.',
   'app:reportError': 'A window passing on an error it caught, for the error report; not an operator act.',
   'editor:keepDraft': 'The editor keeping its own unsaved draft on disk as it changes, so a crash does not lose it; not an operator act.',
   'editor:dropDraft': 'The editor letting its kept draft go once it is saved or discarded; not an operator act.',
@@ -76,6 +80,9 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'stream:setKey': 'The stream key is a secret the operator types into Settings › Stream; it never passes through the assistant.',
   'stream:watch': 'The Stream page saying it is open, so the stream window runs its cameras; not an operator act.',
   'stream:visionFiles': 'The stream window fetching its person detector; plumbing between windows.',
+  'inputs:showing': 'A window saying which video inputs it shows, so Auto framing runs only for those; plumbing between windows.',
+  'inputs:inUse': 'The operator window asking which video inputs are on show, for Auto framing; plumbing between windows.',
+  'inputs:framing': 'The operator window telling the screens where Auto framing aims each camera; update_input turns it on.',
   'stream:engineChunk': 'The stream window handing its recording to the encoder; plumbing between windows.',
   'stream:engineStatus': 'The stream window reporting its devices; plumbing between windows.',
   'stream:engineSignals': 'The stream window reporting what each camera shows; plumbing between windows.',
@@ -157,7 +164,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   addNewSlides: by('add_slides'),
   fileSlides: by('create_item', 'add_slides'),
   updateSlide: by('update_slide', 'update_layer', 'add_layer', 'remove_layer'),
-  updateSlides: by('update_slide', 'apply_theme'),
+  updateSlides: by('update_slide', 'disable_slides', 'apply_theme'),
   removeSlide: by('delete_slides'),
   moveSlide: by('move_slide'),
   savePlaylist: by('update_playlist', 'add_to_playlist', 'remove_from_playlist', 'reorder_playlist', 'add_playlist_heading'),
@@ -172,6 +179,8 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   deleteMacro: by('delete_macro'),
   saveMacroCollections: by('macro_collection', 'place_macro'),
   triggerMacro: by('run_macro'),
+  saveTimer: by('set_timer', 'create_timer', 'update_timer'),
+  deleteTimer: by('delete_timer'),
   deleteProp: by('delete_prop'),
   saveMessage: by('create_message', 'update_message'),
   deleteMessage: by('delete_message'),
@@ -225,9 +234,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   setUpdateHistory: by('set_setting'),
   clearHistory: no('Clears the Chat tab’s past searches on screen; nothing is kept to lose or change.'),
   addToHistory: no('Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand.'),
-  refreshTimer: no('The window following the Timer; it does so on every change.'),
-  editTimer: by('set_timer'),
-  resetTimer: by('reset_timer', 'set_timer'),
+  refreshTimer: no('The window following the schedule; it does so on every change.'),
   setOverlay: by('open_window'),
   closeOverlays: by('close_windows'),
   openEditor: by('open_editor'),

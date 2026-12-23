@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import { silentWav } from './audio-fixture'
+import { saveNow } from './saving'
 import type { MediaAsset, Output, ProgramState, ServiceItem, Settings, Theme } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
@@ -188,7 +189,7 @@ test('a Video input layer added in the theme editor shows the camera on every sl
   await expect(editor.locator('select[aria-label="Video input"]')).toHaveValue(input.id)
   // The editor's canvas: a dock shelf left open on the hidden Presentation page holds a tile of the same input.
   await expect.poll(() => ready(h.page, '[data-screen-label="Slide editor"] [data-video-input] video'), { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect
     .poll(async () => ((await invoke<Record<string, Theme[]>>(h.page, 'library:parts', ['themes'], null)).themes.find((t) => t.id === theme.id)?.layers ?? []).map((l) => [l.kind, (l as { inputId?: string }).inputId]))
     .toEqual([['videoInput', input.id]])

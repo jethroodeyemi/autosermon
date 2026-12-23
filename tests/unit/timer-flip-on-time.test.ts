@@ -3,8 +3,8 @@
  * second after it (zero-latency campaign, 17 Dec 2026).
  *
  * The timer looked every 250 ms from whenever the app started, so the second
- * shown on every screen, the stage's "Time up" and auto play's move to the next
- * session all came a fixed part of a quarter second late: 135 ms at the median
+ * shown on every screen, what a timer does by itself (a stage message) and auto
+ * play's move to the next session all came a fixed part of a quarter second late: 135 ms at the median
  * on this laptop (bench-timer), the same for the whole of a run. Each of these
  * starts the clock 120 ms after one of those looks, so the old clock is 130 ms
  * late at every second; on time is within a few milliseconds.
@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ServiceContext } from '../../src/main/context'
-import { defaultSettings } from '../../src/shared/defaults'
-import type { Schedule, Session, Settings, TimerState } from '../../src/shared/types'
+import type { MainEvent, Schedule, Session, SlideActionDraft, TimerState } from '../../src/shared/types'
+import { sessionTimer, startTimers, type TimerRig } from './timer-rig'
 
 /** How long after the moment itself a change may reach the screens. */
 const ON_TIME_MS = 3
@@ -24,15 +24,17 @@ const T0 = new Date(2026, 11, 17, 10, 0, 0).getTime()
 
 describe('the timer changing the screens on the second', () => {
   let root = ''
-  let timer: Awaited<typeof import('../../src/main/services/timer')>['default']
-  const handlers = new Map<string, (...args: unknown[]) => unknown>()
-  const call = async <T,>(key: string, ...args: unknown[]): Promise<T> => (await handlers.get(key)!(...args)) as T
+  let rig: TimerRig
+  const call = <T,>(key: string, ...args: unknown[]): Promise<T> => rig.call<T>(key, ...args)
   /** Every state the clock sent, and when. */
   const sent: Array<{ at: number; state: TimerState }> = []
   /** The stage messages it put up, and when. */
   const stage: Array<{ at: number; text: string | null }> = []
   let stageUp: { text: string; at: number } | null = null
-  const settings: Settings = defaultSettings()
+  const say = (text: string | null): void => {
+    stage.push({ at: Date.now(), text })
+    stageUp = text ? { text, at: Date.now() } : null
+  }
   let ctx: ServiceContext
 
   /** To 120 ms after one of the old clock's looks (every 250 ms from register). */
@@ -45,35 +47,25 @@ describe('the timer changing the screens on the second', () => {
     vi.useFakeTimers()
     vi.setSystemTime(T0)
     root = mkdtempSync(join(tmpdir(), 'timer-flip-'))
-    ctx = {
-      paths: { root },
-      handle: (key: string, fn: (...args: unknown[]) => unknown) => void handlers.set(key, fn),
-      emit: (e: { type: string; state?: TimerState }) => {
-        if (e.type === 'timer:state' && e.state) sent.push({ at: Date.now(), state: e.state })
+    rig = await startTimers(root, {
+      emit: (e: MainEvent) => {
+        if (e.type === 'timer:state') sent.push({ at: Date.now(), state: e.state })
       },
-      toast: () => undefined,
-      settings: () => settings,
-      services: {
-        program: {
-          state: () => ({ stageMessage: stageUp }),
-          setStageMessage: (text: string | null) => {
-            stage.push({ at: Date.now(), text })
-            stageUp = text ? { text, at: Date.now() } : null
-          },
-          clearSlide: () => undefined
-        }
+      program: {
+        state: () => ({ stageMessage: stageUp }),
+        setStageMessage: say,
+        runAction: (action: SlideActionDraft) => action.kind === 'stage-message' && say(action.text)
       }
-    } as unknown as ServiceContext
-    timer = (await import('../../src/main/services/timer')).default
-    await timer.register(ctx)
+    })
+    ctx = rig.ctx
     vi.advanceTimersByTime(1_000)
   })
 
   afterAll(async () => {
     vi.useRealTimers()
-    // A settings save the clock began on real files may still be writing: it finishes before the clock is put away and its folder goes.
+    // A save the clock began on real files may still be writing: it finishes before the clock is put away and its folder goes.
     await new Promise((resolve) => setTimeout(resolve, 200))
-    await timer.dispose?.()
+    await rig.close()
     rmSync(root, { recursive: true, force: true })
   })
 
@@ -114,9 +106,9 @@ describe('the timer changing the screens on the second', () => {
     }
   })
 
-  it('puts "Time up" on the stage at its second', async () => {
-    settings.display.stageMessage.auto = { show: true, text: 'Time up', seconds: 5, hide: true }
-    await call('timer:set', { mode: 'countdown', duration: 8 })
+  it('does an action of a timer’s, "Time up" on the stage, at its second', async () => {
+    rig.setTimers([sessionTimer({ mode: 'countdown', duration: 8, cues: [{ id: 'c', at: 5, action: { kind: 'stage-message', text: 'Time up' } }] })])
+    await call('timer:reset')
     toPhase()
     const from = stage.length
     await call('timer:start')
@@ -130,8 +122,10 @@ describe('the timer changing the screens on the second', () => {
     expect(shown).toHaveLength(1)
     expect(shown[0].at - (startedAt + 3_000)).toBeGreaterThanOrEqual(0)
     expect(shown[0].at - (startedAt + 3_000)).toBeLessThanOrEqual(ON_TIME_MS)
-    settings.display.stageMessage.auto = { ...settings.display.stageMessage.auto, show: false }
+    // Set again, the clock takes its message down with it.
     await call('timer:reset')
+    expect(stageUp).toBeNull()
+    rig.setTimers([sessionTimer()])
   })
 
   it('moves to the next session the moment the one running ends', async () => {

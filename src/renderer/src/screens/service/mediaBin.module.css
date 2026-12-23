@@ -17,7 +17,7 @@
 
 /* Files from the desktop, hovering over the dock. */
 .dockFileOver {
-  outline: 2px dashed var(--accent);
+  outline: 2px dashed var(--info);
   outline-offset: -3px;
 }
 
@@ -113,11 +113,6 @@
   color: var(--fg-subtle);
   font-family: var(--font-mono);
   font-size: 10px;
-}
-
-/* Stock searches somebody else's library and owns nothing until saved: drawn apart from the church's own. */
-.shelfStock .sideIcon {
-  color: var(--accent);
 }
 
 .shelfAdd {
@@ -285,9 +280,9 @@
 .dockMarquee {
   position: absolute;
   z-index: 2;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--info);
   border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
   pointer-events: none;
 }
 
@@ -355,18 +350,17 @@
 }
 
 /*
- * Selected: a ring in the accent on the picture and the tile tinted, as
- * ProPresenter outlines its selection. The live and held marks below come
- * after this, so a selected tile on the wall still shows red, solid or
- * dashed, inside the tint.
+ * Selected: the ring a selected slide has on the picture, and the tile
+ * tinted. The live and held marks below come after this, so a selected tile
+ * on the wall still shows red, solid or dashed, inside the tint.
  */
 .dockCellSelected {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
   color: var(--fg);
 }
 .dockCellSelected .dockThumb {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
 }
 
 /* The same marks as a slide card: solid when live, dashed when held. */
@@ -393,7 +387,7 @@
   bottom: 2px;
   width: 2px;
   border-radius: 1px;
-  background: var(--accent);
+  background: var(--info);
 }
 .dockCellDropBefore::before {
   left: 0;
@@ -509,7 +503,7 @@
   background: var(--hover);
 }
 .dockCellList.dockCellSelected {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
 }
 .dockCellList .dockThumb {
   width: 46px;
@@ -607,8 +601,10 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--fg);
   font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
 }
 .stockSuggest:hover {
@@ -656,9 +652,9 @@
   pointer-events: none;
 }
 .stockCell:hover .stockGet {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #000;
+  background: var(--inverted);
+  border-color: var(--inverted);
+  color: var(--inverted-fg);
 }
 /* Already downloaded: no longer an invitation, just a fact. */
 .stockGetHave,

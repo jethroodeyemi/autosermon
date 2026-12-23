@@ -123,13 +123,13 @@ describe('the catalog', () => {
     for (const name of ['remove_output', 'remove_ai_key', 'remove_speech_model', 'restore_backup', 'reset_settings', 'import_settings']) {
       expect(actionNamed(name)?.risk, name).toBe('destructive')
     }
-    for (const name of ['show_slide', 'show_scripture', 'clear', 'blackout', 'set_output_live', 'show_prop', 'show_message', 'show_stage_message', 'set_timer']) {
+    for (const name of ['show_slide', 'show_scripture', 'clear', 'set_output_live', 'show_prop', 'show_message', 'show_stage_message', 'set_timer']) {
       expect(actionNamed(name)?.risk, name).toBe('live')
     }
-    // A screen's look is set-up; its blackout, on/off and monitor are the screens changing.
+    // A screen's look is set-up; its on/off and monitor are the screens changing.
     const output = actionNamed('update_output')!
     expect(output.riskFor?.({ outputId: 'x', background: '#00b140' })).toBe('change')
-    for (const key of ['blackout', 'enabled', 'displayId', 'windowed']) expect(output.riskFor?.({ outputId: 'x', [key]: true }), key).toBe('live')
+    for (const key of ['enabled', 'displayId', 'windowed']) expect(output.riskFor?.({ outputId: 'x', [key]: true }), key).toBe('live')
     for (const name of ['sign_out', 'install_update', 'restart_app', 'quit_app']) expect(actionNamed(name)?.confirm, name).toBe(true)
     for (const name of ['open_url', 'open_billing', 'upgrade_plan', 'buy_translation']) expect(actionNamed(name)?.risk, name).toBe('external')
   })

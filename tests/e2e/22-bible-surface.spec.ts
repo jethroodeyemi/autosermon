@@ -244,8 +244,7 @@ test.describe('chat tab', () => {
   })
 
   test('going live from chat leaves the operator on the chat tab', async () => {
-    // The behaviour only matters when the "open Bible on go live" setting is on.
-    await invoke(h.page, 'settings:patch', { bible: { general: { openBibleOnGoLive: true } } })
+    // Sending a detection opens its chapter; a search result is where the operator is.
     await h.page.evaluate(() => window.__STORE__.getState().runSearch('faith'))
     await h.page.waitForTimeout(1500)
 
@@ -259,13 +258,9 @@ test.describe('chat tab', () => {
   })
 
   test('clicking a result does not append a second copy of it', async () => {
-    // "Add detected verses to chat on go live" is for verses that arrive on
-    // their own during a sermon. Echoing back one the operator clicked in the
-    // list adds a duplicate "Found 1 verses" section and scrolls them to the
-    // bottom, away from the results they were reading.
-    await invoke(h.page, 'settings:patch', {
-      bible: { general: { addDetectedToChatOnGoLive: true, openBibleOnGoLive: true } }
-    })
+    // Verses heard in a sermon go into the history. Echoing back one the
+    // operator clicked in the list adds a duplicate "Found 1 verses" section
+    // and scrolls them to the bottom, away from the results they were reading.
     await h.page.evaluate(() => window.__STORE__.getState().runSearch('Jethro'))
     await h.page.waitForTimeout(1500)
 
@@ -329,13 +324,8 @@ test.describe('only a search or a detection adds to the search history', () => {
   }
 
   test.beforeEach(async () => {
-    // On-go-live on, on-arrival off: this is about which surface sent the
-    // verse, so the arrival path must not be able to append behind our back.
-    await invoke(h.page, 'settings:patch', {
-      bible: {
-        general: { addDetectedToChatOnGoLive: true, addDetectedToHistory: false, openBibleOnGoLive: true }
-      }
-    })
+    // A detection is put on the list by the store below, not heard, so what a
+    // heard verse adds to the history cannot append behind our back.
     await goTo(h.page, 'bible')
     await h.page.evaluate(() => {
       window.__STORE__.getState().clearHistory()
@@ -401,32 +391,8 @@ test.describe('only a search or a detection adds to the search history', () => {
     await h.page.waitForTimeout(800)
 
     const after = await storeState<Array<{ query: string }>>(h.page, 'chatEntries')
-    expect(after.length, 'a detection going live is what the setting is for').toBe(before + 1)
+    expect(after.length, 'a detection sent live is not in the history').toBe(before + 1)
     expect(after[after.length - 1]?.query).toBe('Romans 8:28')
-  })
-
-  test('the toggle still switches the detection behaviour off', async () => {
-    await invoke(h.page, 'settings:patch', { bible: { general: { addDetectedToChatOnGoLive: false } } })
-    const verses = await versesOf('Psalm 23:1')
-    await h.page.evaluate((seed: Detection) => window.__STORE__.setState({ detections: [seed] }), {
-      id: 'e2e-detection-off',
-      kind: 'direct',
-      ref: 'Psalm 23:1',
-      verses,
-      confidence: 99,
-      sourceText: '',
-      at: Date.now(),
-      starred: false,
-      read: true,
-      wentLive: false
-    } as Detection)
-    await h.page.waitForTimeout(250)
-
-    const before = await entryCount()
-    await h.page.locator('[class*="detRow"]').first().click()
-    await h.page.waitForTimeout(800)
-
-    expect(await entryCount(), 'the setting is off, so nothing is appended').toBe(before)
   })
 })
 

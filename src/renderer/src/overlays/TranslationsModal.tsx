@@ -583,7 +583,7 @@ export const TranslationsModal: React.FC = () => {
                   Add source
                 </Button>
               </div>
-              <p className={s.copySm}>Check each source’s licence before use</p>
+              <p className={s.copySm}>Check each source’s license before use</p>
 
               {thirdError && (
                 <div className={s.errorBox}>

@@ -11,7 +11,7 @@
  * passage the preacher was quoting.
  */
 import { expect, test } from '@playwright/test'
-import { goTo, invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, NO_AI_KEYS, type Harness } from './helpers'
 import type { Detection } from '../../src/shared/types'
 
 const QUOTED: Array<[line: string, want: string]> = [
@@ -41,11 +41,11 @@ test.fail('a quotation whose key word was misheard is not found yet', async () =
 })
 
 async function missedOf(lines: Array<[line: string, want: string]>): Promise<string[]> {
-  const h: Harness = await launch()
+  const h: Harness = await launch({ env: NO_AI_KEYS })
   await invoke(h.page, 'settings:patch', {
     bible: {
       searchMode: 'offline',
-      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 }
+      paraphrase: { enabled: true, threshold: 75 }
     }
   })
   await goTo(h.page, 'service')

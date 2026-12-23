@@ -1,97 +1,73 @@
 /**
- * Service timer.
+ * The schedule, running.
  *
- * One timer drives the whole clock, set for the moment the second shown next
- * changes; the remaining time is always derived from wall-clock deltas
- * (`Date.now()`), so a throttled or briefly blocked main process cannot make
- * the countdown drift or stall.
+ * A schedule is sessions, each with a length and a time to begin if it is
+ * printed, and the one timer they run on (Schedule.timerId). Starting a
+ * session puts its slide up and runs it on that timer, as a countdown to when
+ * it is meant to end; the timers themselves, with their clocks, are
+ * timers.ts. What is here is which session is current and what comes next:
+ * auto play, dynamic adjustment, the triggers.
+ *
+ * Anything that says Start, Pause or Reset without naming a timer (a
+ * shortcut, the phone page, a slide action from when there was one timer)
+ * comes here too, and goes to the schedule's timer.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { dirname, join } from 'node:path'
 import type { ServiceContext, ServiceModule } from '../context'
-import {
-  segmentKind,
-  type Id,
-  type OverrunPolicy,
-  type Schedule,
-  type Session,
-  type Settings,
-  type TimerMode,
-  type TimerState
-} from '../../shared/types'
-import { makeId } from '../../shared/defaults'
+import type { AppTimer, AppTimerMode, Id, OverrunPolicy, Schedule, Session, SharedTimerState, TimerState } from '../../shared/types'
 import { plannedSeconds, sessionEndsAt } from '../../shared/session-times'
-import { coerceSchedule } from './formats'
+import { stepSlide } from '../../shared/stage'
+import { APP_TIMER_MODES, SESSION_TIMER_ID, nextTimeOfDay, scheduleTimer } from '../../shared/timers'
+import { coerceSchedule, writeJsonAtomic } from './formats'
 
-/**
- * The longest the clock goes without looking, whatever is due: a wall clock
- * set back or forward, or a stage message's time changed in Settings, is seen
- * within this. Every change it knows of is woken for on the moment itself
- * (`nextChangeIn`).
- */
-const TICK_MS = 250
-/**
- * Woken this long after the moment, not on it: a timer can fire up to a
- * millisecond before the wall clock it was set from reaches its time, and
- * then the second shown has not changed yet.
- */
-const TICK_AFTER_MS = 1
-/** A moment this much past the longest wait is still woken for itself rather than looked at just before. */
-const NEAR_MS = 20
+/** The longest it goes without looking at the end of a session no timer counts down to: a wall clock set back or forward is seen within this. */
+const LOOK_MS = 1000
+/** Woken this long after the moment, not on it: a timer can fire a hair before the wall clock reaches it. */
+const AFTER_MS = 1
 const DEFAULT_DURATION = 300
 /** Compression never shrinks a session below this. */
 const MIN_SESSION = 30
 const SAVE_DEBOUNCE_MS = 400
+/** A session whose end is further off than this is from another day. */
+const FROM_TODAY_MS = 12 * 3_600_000
 /** How long another computer has to answer "From network…". */
 const PEER_TIMEOUT_MS = 6000
 /** A schedule is a few kilobytes; anything near this is not one. */
 const PEER_MAX_BYTES = 2_000_000
 
 let ctx: ServiceContext | null = null
-let ticker: ReturnType<typeof setTimeout> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let endWake: ReturnType<typeof setTimeout> | null = null
 
 let schedule: Schedule | null = null
 
-/** Seconds remaining while paused/stopped — authoritative when `running` is false. */
-let frozen = DEFAULT_DURATION
-/** Wall-clock ms at which the current run started. */
-let startedAt = 0
-/** Seconds remaining at `startedAt` (countdown mode). */
-let baseRemaining = DEFAULT_DURATION
-/** Wall-clock ms the 'countto' target resolves to; cached so it cannot roll mid-run. */
-let targetAt = 0
-let lastShown = Number.NaN
-/**
- * Whether reaching zero may roll this run on to the next session (auto play).
- *
- * Only once the run has had time left: a part the service reaches after its
- * printed end opens already over, and rolling on from there would race
- * through every later part whose end has also passed.
- */
-let rollArmed = true
-
-const config = {
-  mode: 'countdown' as TimerMode,
-  duration: DEFAULT_DURATION,
-  targetTime: '11:00',
-  /**
-   * The exact end a session's countdown runs to (epoch ms), while one is
-   * running: it may already be past, and is never moved to tomorrow as a time
-   * typed on the Timer is. Null when the clock counts to a time typed by hand.
-   */
-  targetAt: null as number | null,
-  currentSessionId: null as Id | null,
-  autoPlay: false,
-  allowOverrun: true,
-  useDurations: true,
-  triggerOnce: true,
-  overrunPolicy: 'none' as TimerState['overrunPolicy']
+/** The current session as it runs. */
+interface Running {
+  id: Id
+  /** Epoch ms: when it began, and when it is meant to end. */
+  began: number
+  end: number
+  /** Its planned length in seconds. */
+  length: number
+  /** The timer it was put on; null when it has none, or that timer has gone. */
+  timerId: Id | null
+  /** It has had time left, so its end may start the next by itself; one opened already over goes on only by hand. */
+  armed: boolean
 }
 
-let running = false
+/** Null before the first session, once its timer is reset, and at the end of the schedule. */
+let current: Running | null = null
+
+const config = {
+  currentSessionId: null as Id | null,
+  autoPlay: false,
+  useDurations: true,
+  triggerOnce: true,
+  overrunPolicy: 'none' as OverrunPolicy
+}
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
@@ -100,28 +76,11 @@ const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n))
 
-/** "9:5" / "09:05" -> "09:05"; anything unparseable falls back to the next hour. */
-const normalizeTime = (value: string): string => {
-  const m = /^\s*(\d{1,2})\s*[:.]\s*(\d{1,2})\s*$/.exec(value)
-  if (!m) return config.targetTime
-  return `${pad2(clamp(Number(m[1]), 0, 23))}:${pad2(clamp(Number(m[2]), 0, 59))}`
-}
-
-/** Resolve "HH:MM" against today, rolling into tomorrow when already past. */
-const resolveTarget = (value: string): number => {
-  const now = new Date()
-  const m = /^(\d{1,2}):(\d{1,2})$/.exec(normalizeTime(value))
-  const h = m ? clamp(Number(m[1]), 0, 23) : now.getHours()
-  const min = m ? clamp(Number(m[2]), 0, 59) : now.getMinutes()
-  const t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0, 0)
-  if (t.getTime() <= now.getTime()) t.setDate(t.getDate() + 1)
-  return t.getTime()
-}
-
-const minutesOfDay = (value: string): number | null => {
-  const m = /^(\d{1,2}):(\d{1,2})$/.exec(normalizeTime(value))
-  if (!m) return null
-  return clamp(Number(m[1]), 0, 23) * 60 + clamp(Number(m[2]), 0, 59)
+/** "9:5", "9.05" or "09:05" as minutes of the day; null for anything that is not a time. */
+const minutesOfDay = (value: string | undefined): number | null => {
+  const m = /^\s*(\d{1,2})\s*[:.]\s*(\d{1,2})\s*$/.exec(value ?? '')
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null
+  return Number(m[1]) * 60 + Number(m[2])
 }
 
 const fromMinutesOfDay = (minutes: number): string => {
@@ -134,83 +93,88 @@ const clockOf = (epoch: number): string => {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-/** "HH:MM" as an epoch on today's date, without rolling into tomorrow. */
-const todayAt = (value: string): number | null => {
-  const mins = minutesOfDay(value)
-  if (mins === null) return null
-  const d = new Date()
-  d.setHours(Math.floor(mins / 60), mins % 60, 0, 0)
-  return d.getTime()
+/* ------------------------------------------------------------- the timer */
+
+const timers = (): AppTimer[] => ctx?.services.library?.timers() ?? []
+
+/** The timer the sessions run on, while the library has it. */
+const sessionsTimer = (): Id | null => scheduleTimer(schedule, timers())?.id ?? null
+
+/** The timer the transport drives: the schedule's, else the Session timer, else the first there is. */
+const mainTimer = (): AppTimer | null => {
+  const all = timers()
+  return scheduleTimer(schedule, all) ?? all.find((t) => t.id === SESSION_TIMER_ID) ?? all[0] ?? null
 }
 
-/**
- * What a 'countto' clock runs to: a session's exact end while one is running,
- * otherwise the time of day typed, the next time it comes round. An exact end
- * more than twelve hours away is from another day, and is dropped.
- */
-const countToTarget = (): number => {
-  const exact = config.targetAt
-  if (exact !== null && Number.isFinite(exact) && Math.abs(exact - Date.now()) < 12 * 3_600_000) return exact
-  config.targetAt = null
-  return resolveTarget(config.targetTime)
-}
-
-/** Live remaining seconds, computed from the wall clock so it cannot drift. */
-const liveRemaining = (): number => {
-  if (!running) return frozen
-  if (config.mode === 'countto') return (targetAt - Date.now()) / 1000
-  return baseRemaining - (Date.now() - startedAt) / 1000
-}
-
-/** Whole seconds as the audience should read them. */
-const displaySeconds = (r: number): number => (r >= 0 ? Math.ceil(r) : Math.trunc(r))
+const clockState = (id: Id | null | undefined): SharedTimerState | undefined =>
+  id ? ctx?.services.timers?.shared().find((t) => t.id === id) : undefined
 
 /* ------------------------------------------------------------ state I/O */
 
-const snapshotState = (): TimerState => ({
-  mode: config.mode,
-  running,
-  remaining: displaySeconds(liveRemaining()),
-  duration: config.duration,
-  targetTime: config.targetTime,
-  targetAt: config.mode === 'countto' ? targetAt : null,
-  currentSessionId: config.currentSessionId,
-  currentSessionName: schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null,
-  autoPlay: config.autoPlay,
-  allowOverrun: config.allowOverrun,
-  useDurations: config.useDurations,
-  triggerOnce: config.triggerOnce,
-  overrunPolicy: config.overrunPolicy
-})
+const snapshotState = (): TimerState => {
+  const timer = mainTimer()
+  const clock = clockState(timer?.id)
+  const session = clock?.session
+  // What the clock is counting: a new length on a timer that runs waits for Reset.
+  const set = (timer && ctx?.services.timers?.setTo(timer.id)) ?? timer
+  const now = Date.now()
+  const mode = clock?.mode ?? timer?.mode ?? 'countdown'
+  return {
+    timerId: timer?.id ?? null,
+    // A session counts down to its end whatever the timer counts by itself.
+    mode: session && mode !== 'elapsed' ? 'countto' : mode,
+    running: clock?.running ?? false,
+    remaining: clock?.seconds ?? 0,
+    duration: session?.length ?? set?.duration ?? 0,
+    targetTime: session ? clockOf(session.end) : (set?.targetTime ?? '00:00'),
+    targetAt: session
+      ? session.end
+      : mode === 'countto' && set
+        ? clock?.running
+          ? Math.round(now + clock.value * 1000)
+          : nextTimeOfDay(set.targetTime, now)
+        : null,
+    label: session?.name ?? null,
+    currentSessionId: config.currentSessionId,
+    currentSessionName: currentName(),
+    autoPlay: config.autoPlay,
+    allowOverrun: timer?.allowOverrun ?? false,
+    useDurations: config.useDurations,
+    triggerOnce: config.triggerOnce,
+    overrunPolicy: config.overrunPolicy
+  }
+}
 
-const publish = (): void => {
+/** What was last sent, so a second that turns on another timer sends nothing. */
+let sent = ''
+
+const publish = (state = snapshotState()): void => {
   if (!ctx) return
-  const next = snapshotState()
-  lastShown = next.remaining
-  ctx.emit({ type: 'timer:state', state: next })
-  ctx.services.server?.broadcast('timer', next)
-  // Whatever changed (started, paused, reset, another session, another mode): the next moment is worked out again.
-  arm()
+  sent = JSON.stringify(state)
+  ctx.emit({ type: 'timer:state', state })
+  ctx.services.server?.broadcast('timer', state)
 }
 
 /* ---------------------------------------------------------- persistence */
 
 const stateFile = (): string => join(ctx?.paths.root ?? '.', 'timer.json')
 
-const save = async (): Promise<void> => {
+const writeState = async (): Promise<void> => {
   if (!ctx) return
   const file = stateFile()
-  const tmp = `${file}.tmp`
-  const payload = { ...config, schedule }
+  const payload = { ...config, running: current, schedule }
   try {
     await mkdir(dirname(file), { recursive: true })
-    await writeFile(tmp, JSON.stringify(payload, null, 2), 'utf8')
-    await rename(tmp, file)
+    await writeJsonAtomic(file, payload)
   } catch (err) {
     // The service may have stopped while the file was written (the app quitting).
-    ctx?.toast('warn', `Could not save the timer settings: ${errorText(err)}`)
+    ctx?.toast('warn', `Could not save the schedule’s settings: ${errorText(err)}`)
   }
 }
+
+/** One write at a time: the last one, as the app closes, can come while another is on its way to the disk. */
+let writing: Promise<void> = Promise.resolve()
+const save = (): Promise<void> => (writing = writing.then(writeState))
 
 const persist = (): void => {
   if (saveTimer) clearTimeout(saveTimer)
@@ -220,63 +184,52 @@ const persist = (): void => {
   }, SAVE_DEBOUNCE_MS)
 }
 
-const isSchedule = (value: unknown): value is Schedule => {
-  if (!value || typeof value !== 'object') return false
-  const s = value as Record<string, unknown>
-  return typeof s.id === 'string' && Array.isArray(s.sessions)
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const isSchedule = (value: unknown): value is Schedule => isRecord(value) && typeof value.id === 'string' && Array.isArray(value.sessions)
+
+/** The session that was running when the app closed, while it still has time left. */
+const coerceRunning = (v: unknown, now: number): Running | null => {
+  if (!isRecord(v) || v.id !== config.currentSessionId || typeof v.id !== 'string') return null
+  const [began, end, length] = [v.began, v.end, v.length]
+  if (typeof began !== 'number' || typeof end !== 'number' || typeof length !== 'number') return null
+  if (!(end > now) || end - now > FROM_TODAY_MS) return null
+  return { id: v.id, began, end, length, timerId: typeof v.timerId === 'string' ? v.timerId : null, armed: true }
 }
 
 const load = async (): Promise<void> => {
   if (!ctx) return
   try {
-    const raw = await readFile(stateFile(), 'utf8')
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return
-    const p = parsed as Record<string, unknown>
-    if (p.mode === 'countdown' || p.mode === 'countto') config.mode = p.mode
-    if (typeof p.duration === 'number' && Number.isFinite(p.duration)) {
-      config.duration = Math.max(0, Math.round(p.duration))
-    }
-    if (typeof p.targetTime === 'string') config.targetTime = normalizeTime(p.targetTime)
-    if (typeof p.targetAt === 'number' && Number.isFinite(p.targetAt)) config.targetAt = p.targetAt
-    if (typeof p.autoPlay === 'boolean') config.autoPlay = p.autoPlay
-    if (typeof p.allowOverrun === 'boolean') config.allowOverrun = p.allowOverrun
-    if (typeof p.useDurations === 'boolean') config.useDurations = p.useDurations
-    if (typeof p.triggerOnce === 'boolean') config.triggerOnce = p.triggerOnce
-    // A `hidden` saved by an older version is not read: whether a screen shows the timer is its theme's to say.
-    if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
-      config.overrunPolicy = p.overrunPolicy
-    }
+    const p: unknown = JSON.parse(await readFile(stateFile(), 'utf8'))
+    if (!isRecord(p)) return
+    // What an older version kept of its one clock here is the Session timer's now (sessionTimerFrom, read by the library).
+    applySwitches(p)
     // Read as any schedule is, so one saved by an older version is brought forward (SCHEDULE_VERSION).
     if (isSchedule(p.schedule)) schedule = coerceSchedule(p.schedule)
     if (typeof p.currentSessionId === 'string') {
       const exists = schedule?.sessions.some((s) => s.id === p.currentSessionId)
       config.currentSessionId = exists ? p.currentSessionId : null
     }
-    frozen = config.mode === 'countto' ? (countToTarget() - Date.now()) / 1000 : config.duration
+    current = coerceRunning(p.running, Date.now())
   } catch {
-    // No saved timer yet — the defaults above are the first-run state.
+    // Nothing saved yet — the defaults above are the first-run state.
   }
 }
 
 /**
- * The Timer's switches: auto play, allow overrun, use durations, trigger once
- * and dynamic adjustment.
+ * The schedule's switches: auto play, use durations, trigger once and
+ * dynamic adjustment.
  *
  * They live here, in `config`, and are saved in timer.json with the rest of
- * it, because this is the clock every screen shows and the one that ticks
- * whichever window is open. They used to be kept by the Timer screen alone, in
- * that window's storage, and only ever reached this clock as a side effect of
- * that screen being open: auto play ran only while it was on screen, Allow
- * overrun off stopped that screen's copy of the clock and let the screens run
- * on below zero, Use durations off did nothing, and Shift+N never adjusted
- * anything. `timer:set` carries them; unknown fields are ignored.
+ * it, because this is what moves the service on whichever window is open.
+ * They used to be kept by one screen alone, in that window's storage, and
+ * only ever reached the clock as a side effect of that screen being open:
+ * auto play ran only while it was on screen, Use durations off did nothing,
+ * and Shift+N never adjusted anything. `timer:set` carries them; unknown
+ * fields are ignored.
  */
-const applyBehaviourPatch = (patch: unknown): void => {
-  if (!patch || typeof patch !== 'object') return
-  const p = patch as Record<string, unknown>
+const applySwitches = (p: Record<string, unknown>): void => {
   if (typeof p.autoPlay === 'boolean') config.autoPlay = p.autoPlay
-  if (typeof p.allowOverrun === 'boolean') config.allowOverrun = p.allowOverrun
   if (typeof p.useDurations === 'boolean') config.useDurations = p.useDurations
   if (typeof p.triggerOnce === 'boolean') config.triggerOnce = p.triggerOnce
   if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
@@ -336,11 +289,11 @@ const indexOfCurrent = (): number => {
  * How long a session should run. With `useDurations` off we prefer the gap
  * between this session's start and the next one's.
  */
-const sessionDuration = (index: number): number => {
-  const list = sessions()
-  if (!list[index]) return config.duration || DEFAULT_DURATION
-  return plannedSeconds(list, index, config.useDurations)
-}
+const sessionDuration = (index: number): number =>
+  sessions()[index] ? plannedSeconds(sessions(), index, config.useDurations) : DEFAULT_DURATION
+
+/** The name of the current session, or null when there is none. */
+const currentName = (): string | null => sessions()[indexOfCurrent()]?.name ?? null
 
 /** The next session to run: the first untriggered one after the current index. */
 const nextSession = (): Session | null => {
@@ -351,29 +304,16 @@ const nextSession = (): Session | null => {
 }
 
 /**
- * Push the item bound to a session onto the program output.
+ * Push the slide a session triggers onto the program output.
  *
  * Started by the clock running out (auto play), the slide cuts as every slide
  * the app puts up by itself does; started by a hand, it keeps its transition.
  */
 const fireTrigger = (session: Session, auto = false): void => {
   if (!ctx || !session.triggerItemId) return
-  /*
-   * Not while the app is running the service by ear.
-   *
-   * A trigger puts a segment's first slide up the moment the segment starts,
-   * which is right when a person is driving: they moved the service, so they
-   * meant it. The director moves the service on evidence, and it decides what
-   * goes on the screens from what it hears — so a trigger firing behind it puts
-   * up a slide it does not know about and therefore never takes down. Over a
-   * recorded service the thanksgiving's first song appeared ten minutes early
-   * and sat through the end of the sermon, because the director's own
-   * idle-clear only knows about slides the director chose.
-   */
-  if (ctx.services.director?.enabled()) return
   const item = ctx.services.library?.getItem(session.triggerItemId)
   if (!item) {
-    ctx.toast('warn', `“${session.name}” is linked to an item that no longer exists.`)
+    ctx.toast('warn', `The presentation “${session.name}” triggers no longer exists.`)
     return
   }
   const order =
@@ -383,11 +323,29 @@ const fireTrigger = (session: Session, auto = false): void => {
           .filter((s): s is NonNullable<typeof s> => Boolean(s))
       : item.slides
   if (order.length === 0) return
-  const index = clamp(session.triggerSlideIndex ?? 0, 0, order.length - 1)
+  const chosen = clamp(session.triggerSlideIndex ?? 0, 0, order.length - 1)
+  // One disabled since is passed over for the next that is not, as Next does; the chosen one when there is none.
+  const on = stepSlide(order, chosen - 1, 1)
+  const index = on < 0 ? chosen : on
   const slide = order[index]
   if (!slide) return
   // Sent live as the operator moving the service, so the slide's actions run.
   ctx.services.program?.show({ type: 'slide', itemId: item.id, slideIndex: index, slide }, auto ? { actions: true, cut: true } : { actions: true })
+}
+
+/** The session just started without its trigger, which it still has to fire: `fireHeldTrigger`. */
+let heldTrigger: Id | null = null
+
+/**
+ * The trigger of the session just started, for the director: the operator
+ * started the session, so its slide goes up. False when it has none to fire.
+ */
+const fireHeldTrigger = (sessionId: Id): boolean => {
+  const session = heldTrigger === sessionId ? sessions().find((s) => s.id === sessionId) : undefined
+  heldTrigger = null
+  if (!session) return false
+  fireTrigger(session)
+  return true
 }
 
 /**
@@ -434,16 +392,6 @@ const applyOverrunPolicy = (overrun: number): void => {
   saveBack('times')
 }
 
-/** "HH:MM" as minutes of the day, or null for anything that is not a time. */
-const clockMinutes = (value: string | undefined): number | null => {
-  const m = /^\s*(\d{1,2})\s*[:.]\s*(\d{1,2})\s*$/.exec(value ?? '')
-  if (!m) return null
-  const h = Number(m[1])
-  const min = Number(m[2])
-  if (h > 23 || min > 59) return null
-  return h * 60 + min
-}
-
 /**
  * Dynamic adjustment for a session started by hand, from any screen.
  *
@@ -465,7 +413,7 @@ export const adjustForStart = (
   nowMinutes: number
 ): { sessions: Session[]; message: string } | null => {
   if (policy === 'none' || index < 0 || index >= list.length) return null
-  const planned = clockMinutes(list[index].start)
+  const planned = minutesOfDay(list[index].start)
   if (planned === null) return null
   // Across midnight a session started at 00:02 for 23:58 is four minutes late,
   // not a day early.
@@ -474,7 +422,7 @@ export const adjustForStart = (
 
   if (policy === 'shift') {
     const sessions = list.map((s, i) => {
-      const at = i >= index ? clockMinutes(s.start) : null
+      const at = i >= index ? minutesOfDay(s.start) : null
       return at === null ? s : { ...s, start: fromMinutesOfDay(at + delta) }
     })
     const count = list.length - index
@@ -508,9 +456,9 @@ export const adjustForStart = (
 /**
  * Applies dynamic adjustment to a session about to be started by hand.
  *
- * Here rather than on the Timer screen, where it used to be, so a start from
+ * Here rather than on the Schedule screen, where it used to be, so a start from
  * the command palette or the remote is adjusted the same as Start on a row.
- * Moving on at the end of a session (auto play, Shift+N, Stage go next) is
+ * Moving on at the end of a session (auto play, Shift+N) is
  * `applyOverrunPolicy`'s job instead, which knows how long the last one ran.
  */
 const adjustLateStart = (sessionId: Id): void => {
@@ -524,13 +472,6 @@ const adjustLateStart = (sessionId: Id): void => {
   persist()
   saveBack('times')
   ctx?.toast('info', result.message)
-}
-
-const stopAtZero = (): void => {
-  running = false
-  frozen = 0
-  publish()
-  persist()
 }
 
 /**
@@ -556,40 +497,44 @@ export interface SessionBegan {
 }
 
 /**
- * Runs a session as a countdown to when it is meant to end (session-times.ts):
- * its printed end when the sheet prints a time for it, otherwise its length
- * from when it began, with dynamic adjustment moving either the way the Timer
- * screen says. However late the app is in starting it, the end is the same.
+ * Runs a session on its timer, as a countdown to when it is meant to end
+ * (session-times.ts): its printed end when the sheet prints a time for it,
+ * otherwise its length from when it began, with dynamic adjustment moving
+ * either the way the Schedule screen says. However late the app is in
+ * starting it, the end is the same.
  */
 const startSession = (sessionId: Id, timing: SessionBegan = {}, options: SessionStart = {}): void => {
   const list = sessions()
   const index = list.findIndex((s) => s.id === sessionId)
   const session = list[index]
   if (!session) {
-    ctx?.toast('warn', 'That schedule session no longer exists.')
+    ctx?.toast('warn', 'That session is no longer in the schedule.')
     return
   }
   const wasTriggered = session.triggered
   session.triggered = true
   config.currentSessionId = session.id
-  stageRearm()
   const at = Date.now()
   const began = timing.began !== undefined && Number.isFinite(timing.began) ? Math.min(timing.began, at) : at
   const end = sessionEndsAt(list, index, { began, now: at, policy: config.overrunPolicy, useDurations: config.useDurations })
-  config.mode = 'countto'
-  config.duration = sessionDuration(index)
-  config.targetAt = end
-  config.targetTime = clockOf(end)
-  targetAt = end
-  frozen = (end - at) / 1000
-  rollArmed = frozen > 0
-  // Opened already inside the stage message's last minutes: that is not the clock running down to them.
-  if (frozen <= (stageAuto()?.seconds ?? 0)) stageArmed = false
-  running = true
+  runOnTimer(session, { id: session.id, began, end, length: sessionDuration(index), timerId: sessionsTimer(), armed: end > at })
   if (schedule) schedule.updatedAt = Date.now()
 
-  const screens = options.screens !== false
-  if (screens && session.triggerItemId && (!config.triggerOnce || !wasTriggered)) fireTrigger(session, options.auto === true)
+  /*
+   * Not while the app is running the service by ear.
+   *
+   * A trigger puts a segment's first slide up the moment the segment starts,
+   * which is right when a person is driving: they moved the service, so they
+   * meant it. The director moves the service on evidence, and it decides what
+   * goes on the screens from what it hears. Over a recorded service a trigger
+   * firing behind it put the thanksgiving's first song up ten minutes early,
+   * and it sat through the end of the sermon. For a session the operator
+   * starts while it runs, the director asks for it (`fireHeldTrigger`).
+   */
+  const screens = options.screens !== false && !ctx?.services.director?.enabled()
+  const due = Boolean(session.triggerItemId) && (!config.triggerOnce || !wasTriggered)
+  heldTrigger = due && !screens ? session.id : null
+  if (screens && due) fireTrigger(session, options.auto === true)
   /*
    * And a session that triggers nothing takes down what the last one put up.
    *
@@ -604,223 +549,150 @@ const startSession = (sessionId: Id, timing: SessionBegan = {}, options: Session
    * happen.
    *
    * The director's own segment entry has always cleared; this is the same
-   * thing for the churches running the timer without it.
+   * thing for the churches running the timer without it. Until 22 Dec 2026 it
+   * cleared under a running director as well, and a song still being sung was
+   * gone from the screens before the director had looked at whether to keep it.
    */
   if (screens && !session.triggerItemId) ctx?.services.program?.clearSlide()
 
   publish()
   persist()
+  watchEnd()
   // Its trigger has now fired: the schedule table dims it, and Trigger once
-  // still holds after the next edit on the Timer screen replaces this copy.
+  // still holds after the next edit on the Schedule screen replaces this copy.
   if (!wasTriggered) saveBack('triggers')
 }
 
-/** Move to the next session, first absorbing whatever overrun just happened. */
-const advance = (overrun: number, options: SessionStart = {}): void => {
-  applyOverrunPolicy(Math.max(0, overrun))
+/** Puts the current session on its timer, and takes the one before it off any other. */
+const runOnTimer = (session: Session, next: Running): void => {
+  const clocks = ctx?.services.timers
+  // None while the timers change hands: `clockMoved` is told of each, and would find this one not yet on its own.
+  current = null
+  for (const state of clocks?.states() ?? []) {
+    if (state.session && state.id !== next.timerId) clocks?.releaseSession(state.session.id)
+  }
+  if (next.timerId) clocks?.runSession(next.timerId, { id: session.id, name: session.name, end: next.end, length: next.length }, next.began)
+  // An action of the timer's at its start can have moved the schedule on already.
+  if (!current && config.currentSessionId === session.id) current = next
+}
+
+/** Move to the next session, first absorbing whatever the one running overran by. */
+const advance = (options: SessionStart = {}): void => {
+  if (current) applyOverrunPolicy(Math.max(0, (Date.now() - current.end) / 1000))
   const next = nextSession()
-  if (!next) {
-    stopAtZero()
-    ctx?.toast('info', 'End of the schedule.')
+  // By hand while a service is running: the operator moving it, as Start on a row is (`timer:startSession`).
+  if (next && !options.auto && options.screens !== false && ctx?.services.director?.goToSession(next.id)) return
+  if (next) return startSession(next.id, {}, options)
+  if (current) ctx?.services.timers?.finishSession(current.id)
+  current = null
+  publish()
+  persist()
+  ctx?.toast('info', 'End of the schedule.')
+}
+
+/**
+ * Auto play at the end of a session whose timer does not count down to it:
+ * one with no timer, or on one counting up. A countdown says so itself, on
+ * the second (`sessionOver`). Paused, the session waits as a countdown does.
+ */
+const watchEnd = (): void => {
+  if (endWake) clearTimeout(endWake)
+  endWake = null
+  if (!ctx || !config.autoPlay || !current?.armed || current.id !== config.currentSessionId) return
+  if (current.timerId) {
+    const clock = clockState(current.timerId)
+    if (!clock?.running || clock.mode !== 'elapsed') return
+  }
+  const left = current.end - Date.now()
+  if (left <= 0) {
+    if (nextSession()) advance({ auto: true })
     return
   }
-  startSession(next.id, {}, options)
+  endWake = setTimeout(watchEnd, Math.min(left + AFTER_MS, LOOK_MS))
+}
+
+/** A timer has run out under its session: what starts the next, with auto play on and one left. */
+const sessionOver = (sessionId: Id): (() => void) | null =>
+  config.autoPlay && sessionId === config.currentSessionId && nextSession() ? () => advance({ auto: true }) : null
+
+/** A timer's clock moved: whether the current session is still on it, and what the transport's timer now reads. */
+const clockMoved = (): void => {
+  if (!ctx) return
+  if (current?.timerId) {
+    const clock = clockState(current.timerId)
+    // Its timer was deleted: the session goes on without one.
+    if (!clock) current = { ...current, timerId: null }
+    // Reset, or set to something else: the session's time is no longer kept.
+    else if (clock.session?.id !== current.id) current = null
+  }
+  const state = snapshotState()
+  if (JSON.stringify(state) !== sent) publish(state)
+  watchEnd()
+}
+
+/** The schedule was edited, or another loaded. The current session goes on, under its new name or on the schedule's new timer. */
+const setSchedule = (next: Schedule): void => {
+  schedule = structuredClone(next)
+  const session = sessions()[indexOfCurrent()]
+  if (!session) {
+    config.currentSessionId = null
+    current = null
+  } else if (current) {
+    ctx?.services.timers?.renameSession(session.id, session.name)
+    const timerId = sessionsTimer()
+    if (timerId !== current.timerId) runOnTimer(session, { ...current, timerId })
+  }
+  publish()
+  persist()
+  watchEnd()
 }
 
 /* ------------------------------------------------------------- transport */
 
-/** Start, as the Timer's own button: on from where it stands, or from the top once it has run out. */
-const startClock = (): void => {
-  if (running) return
-  rollArmed = true
-  if (config.mode === 'countto') {
-    targetAt = countToTarget()
-  } else {
-    if (frozen <= 0) frozen = config.duration
-    baseRemaining = frozen
-    startedAt = Date.now()
-  }
-  running = true
-  publish()
-}
-
-const pauseClock = (): void => {
-  if (!running) return
-  frozen = liveRemaining()
-  running = false
-  publish()
-}
-
-const resetClock = (): void => {
-  running = false
-  stageRearm()
-  if (config.mode === 'countto') {
-    targetAt = countToTarget()
-    frozen = (targetAt - Date.now()) / 1000
-  } else {
-    frozen = config.duration
-  }
-  publish()
-}
-
-/** Shift+N: the next session, counting whatever this one overran by. */
-const nextOn = (options: SessionStart = {}): void => {
-  const overrun = Math.max(0, -liveRemaining())
-  advance(overrun, options)
-}
-
-/* -------------------------------------------------------- stage message */
-
-/*
- * "Time up" on the stage screens near the end of the running timer, and down
- * again when the clock is reset or the next session starts (Settings
- * display.stageMessage.auto). An auto service starts its sessions here too.
- */
-
-/** The words this put up, while they are still the ones up. */
-let stageShown: string | null = null
-/** Whether this run of the clock may still show it: once, until a reset or a new session. */
-let stageArmed = true
-
-const stageAuto = (): Settings['display']['stageMessage']['auto'] | undefined => ctx?.settings().display?.stageMessage?.auto
-
-/** Shows it once the time left is within the setting's, while the clock runs. */
-const stageNearEnd = (remaining: number): void => {
-  const auto = stageAuto()
-  if (!auto?.show || !stageArmed || !running) return
-  const words = auto.text.trim()
-  if (!words || remaining > auto.seconds) return
-  stageArmed = false
-  // An operator's own message already up is theirs: left as it is.
-  if (ctx?.services.program?.state().stageMessage) return
-  stageShown = words
-  ctx?.services.program?.setStageMessage(words)
-}
-
-/** A reset or a new session: armed again, and what this put up taken down if the setting says so. */
-const stageRearm = (): void => {
-  stageArmed = true
-  const shown = stageShown
-  stageShown = null
-  if (!shown || !stageAuto()?.hide) return
-  // Only the words it put up: a message typed over them since is the operator's.
-  if (ctx?.services.program?.state().stageMessage?.text === shown) ctx.services.program.setStageMessage(null)
-}
-
-/* ------------------------------------------------------------------ tick */
-
-const tick = (): void => {
-  ticker = null
-  try {
-    if (!running) return
-    const remaining = liveRemaining()
-    stageNearEnd(remaining)
-    if (remaining > 0) rollArmed = true
-    if (remaining <= 0) {
-      // autoPlay takes precedence: an ending session rolls straight into the next.
-      if (config.autoPlay && rollArmed && config.currentSessionId !== null && nextSession()) {
-        advance(-remaining, { auto: true })
-        return
-      }
-      if (!config.allowOverrun) {
-        stopAtZero()
-        return
-      }
-    }
-    const shown = displaySeconds(liveRemaining())
-    if (shown !== lastShown) publish()
-  } finally {
-    arm()
-  }
+const drive = (op: 'start' | 'pause' | 'reset'): void => {
+  const timer = mainTimer()
+  if (timer) ctx?.services.timers?.[op](timer.id)
+  else ctx?.toast('info', 'There are no timers. Add one in the Timer tab.')
 }
 
 /**
- * Milliseconds from now to the next moment anything the clock shows or does
- * changes, while it runs: the second shown, the stage message's time, zero.
+ * The transport's timer set at once, and the schedule's switches.
  *
- * The second shown is `Math.ceil` of the time left, either side of zero
- * (displaySeconds), so it next changes when the time left falls to one less
- * than it; zero, where auto play rolls on and a clock not allowed to overrun
- * stops, is one of those moments. The clock used to look every 250 ms and so
- * changed the screens up to a quarter of a second after the second had
- * changed: 135 ms after it at the median (bench-timer, 17 Dec).
+ * What `timer:set` does, reachable from inside the app as well: the LAN API
+ * sets a countdown through here rather than through the operator window, so
+ * the phone remote keeps working with that window closed. A new type, length
+ * or time is on the clock now, running or not; an edit in the Timer tab
+ * waits for Reset instead.
  */
-export const nextChangeIn = (remaining: number, stageAt: number | null): number => {
-  let seconds = remaining - (Math.ceil(remaining) - 1)
-  if (stageAt !== null && remaining > stageAt) seconds = Math.min(seconds, remaining - stageAt)
-  return seconds * 1000
-}
-
-/** Sets the clock's one timer for the next moment, or none while it is stopped. */
-function arm(): void {
-  if (ticker) clearTimeout(ticker)
-  ticker = null
-  if (!ctx || !running) return
-  const auto = stageAuto()
-  const stageAt = auto?.show && stageArmed && Number.isFinite(auto.seconds) ? auto.seconds : null
-  const due = nextChangeIn(liveRemaining(), stageAt)
-  // A time left that is not a number (a malformed clock from another desk) is looked at as before, not every millisecond.
-  if (!Number.isFinite(due)) {
-    ticker = setTimeout(tick, TICK_MS)
-    return
+const setTimer = (patch: Partial<TimerState> & Record<string, unknown>): TimerState => {
+  if (!isRecord(patch)) return snapshotState()
+  applySwitches(patch)
+  const timer = mainTimer()
+  const mode = APP_TIMER_MODES.includes(patch.mode as AppTimerMode) ? (patch.mode as AppTimerMode) : undefined
+  const duration = typeof patch.duration === 'number' && Number.isFinite(patch.duration) ? Math.max(1, Math.round(patch.duration)) : undefined
+  const target = typeof patch.targetTime === 'string' ? minutesOfDay(patch.targetTime) : null
+  /*
+   * Only a change to the clock itself sets it again.
+   *
+   * Flipping a switch mid-session is not the operator asking for the session
+   * to start again: setting it on any patch put a running countdown back to
+   * its full length the moment someone turned auto play on.
+   */
+  const retimed = mode !== undefined || duration !== undefined || target !== null
+  if (timer && (retimed || typeof patch.allowOverrun === 'boolean')) {
+    ctx?.services.library?.saveTimer({
+      ...timer,
+      ...(mode ? { mode } : {}),
+      ...(duration ? { duration } : {}),
+      ...(target === null ? {} : { targetTime: fromMinutesOfDay(target) }),
+      ...(typeof patch.allowOverrun === 'boolean' ? { allowOverrun: patch.allowOverrun } : {})
+    })
+    if (retimed) ctx?.services.timers?.retime(timer.id)
   }
-  const wait = Math.max(0, Math.ceil(due)) + TICK_AFTER_MS
-  // Woken for the moment itself once it is near, so a look a hair before it does not leave the change to the look after.
-  ticker = setTimeout(tick, wait <= TICK_MS + NEAR_MS ? wait : TICK_MS)
-}
-
-/* --------------------------------------------------------------- module */
-
-const buildSessionsFromPlaylist = async (playlistId: Id): Promise<Session[]> => {
-  if (!ctx) return []
-  const library = ctx.services.library
-  if (!library) {
-    ctx.toast('error', 'The library is not available yet.')
-    return []
-  }
-  try {
-    const snap = await library.snapshot()
-    const playlist = snap.playlists.find((p) => p.id === playlistId)
-    if (!playlist) {
-      ctx.toast('warn', 'That service plan could not be found.')
-      return []
-    }
-    // Chain the start times from the schedule's own start, or from the next
-    // round five minutes from now.
-    const first = schedule?.sessions.find((s) => s.start)?.start
-    let clock = (first ? todayAt(first) : null) ?? Math.ceil(Date.now() / 300000) * 300000
-    const out: Session[] = []
-    for (const id of playlist.itemIds) {
-      const item = snap.items.find((i) => i.id === id) ?? library.getItem(id)
-      if (!item) continue
-      const slideCount =
-        item.arrangement && item.arrangement.length > 0 ? item.arrangement.length : item.slides.length
-      const duration = slideCount > 0 ? Math.max(60, slideCount * 20) : DEFAULT_DURATION
-      out.push({
-        id: makeId(),
-        name: item.name,
-        start: clockOf(clock),
-        duration,
-        minister: '',
-        triggerItemId: item.id,
-        triggerSlideIndex: 0,
-        triggered: false,
-        kind: item.kind === 'song' ? 'praise' : segmentKind(item.name),
-        /*
-         * A song's item names the playlist too, under Songs, as an imported
-         * service's does. A session follows only what it names unless a church
-         * switches on Follow songs outside the session (18 Oct), so without it
-         * a schedule built this way ran under Auto with nothing going up.
-         */
-        playlistId: item.kind === 'song' ? playlist.id : null
-      })
-      clock += duration * 1000
-    }
-    return out
-  } catch (err) {
-    ctx.toast('error', `Could not build a schedule from that plan: ${errorText(err)}`)
-    return []
-  }
+  publish()
+  persist()
+  watchEnd()
+  return snapshotState()
 }
 
 /* ------------------------------------------------- schedule from network */
@@ -871,7 +743,7 @@ const getFromPeer = (target: URL): Promise<PeerAnswer> =>
 /**
  * The schedule another AutoSermon computer has loaded, for "From network…".
  *
- * Fetched here and not in the Timer screen, whose page may only connect to
+ * Fetched here and not in the Schedule screen, whose page may only connect to
  * this computer: from the screen, every other computer on the network was
  * refused before a request went out, so the feature only ever worked against
  * itself. The other computer serves its schedule only to the addresses listed
@@ -938,95 +810,6 @@ const scheduleFromPeer = async (
   return { schedule, error: null }
 }
 
-/**
- * Change the clock's own settings: mode, length, target and the behaviour switches.
- *
- * What `timer:set` does, reachable from inside the app as well: the LAN API drives
- * the clock through here rather than through the operator window, so the phone
- * remote and a sync follower keep working with that window closed.
- */
-const setTimer = (patch: Partial<TimerState> & Record<string, unknown>): TimerState => {
-  if (!patch || typeof patch !== 'object') return snapshotState()
-  const wasCounting = config.mode === 'countto'
-  const wasTarget = config.targetTime
-  if (patch.mode === 'countdown' || patch.mode === 'countto') config.mode = patch.mode
-  if (typeof patch.duration === 'number' && Number.isFinite(patch.duration)) {
-    config.duration = Math.max(0, Math.round(patch.duration))
-  }
-  if (typeof patch.targetTime === 'string') config.targetTime = normalizeTime(patch.targetTime)
-  applyBehaviourPatch(patch)
-
-  /*
-   * Only a change to the clock itself re-arms it.
-   *
-   * Flipping a switch on the Timer screen mid-session is not the operator
-   * asking for the session to start again: re-arming on any patch put a
-   * running countdown back to its full length the moment someone turned
-   * auto play on.
-   */
-  const retimed = 'mode' in patch || 'duration' in patch || 'targetTime' in patch
-  // A clock set again is a new run of it.
-  if (retimed) {
-    stageRearm()
-    rollArmed = true
-    // A time typed, or the other mode, counts to that: not to the end of the session that ran before.
-    if (!wasCounting || config.mode !== 'countto' || config.targetTime !== wasTarget) config.targetAt = null
-  }
-  if (!retimed) {
-    // A paused clock already past zero reads zero once overrun is off.
-    if (!config.allowOverrun && !running && frozen < 0) frozen = 0
-  } else if (config.mode === 'countto') {
-    targetAt = countToTarget()
-    if (!running) frozen = (targetAt - Date.now()) / 1000
-  } else if (running) {
-    // Re-arm an already-running countdown against the new duration.
-    baseRemaining = config.duration
-    startedAt = Date.now()
-  } else {
-    frozen = config.duration
-  }
-  publish()
-  persist()
-  return snapshotState()
-}
-
-/**
- * Take the clock another desk is running: its mode, length and target, and
- * where it stands now.
- *
- * What a sync follower does with each timer frame. It used to go through
- * `timer:set` with the remaining seconds as the new length, which made every
- * follower a countdown whatever the leader was, and — between two desks that
- * each follow the other — left them with different lengths that reset each
- * other once a second. Here the follower's clock becomes the leader's, the
- * same on both, so a frame that matches what is already running changes
- * nothing.
- */
-const adoptClock = (from: TimerState): void => {
-  if (from.mode === 'countdown' || from.mode === 'countto') config.mode = from.mode
-  if (typeof from.duration === 'number' && Number.isFinite(from.duration)) {
-    config.duration = Math.max(0, Math.round(from.duration))
-  }
-  if (typeof from.targetTime === 'string') config.targetTime = normalizeTime(from.targetTime)
-  // A session's exact end, as the other desk runs it; a desk from before sends only the time of day.
-  config.targetAt = typeof from.targetAt === 'number' && Number.isFinite(from.targetAt) ? from.targetAt : null
-  running = false
-  if (config.mode === 'countto') {
-    targetAt = countToTarget()
-    frozen = from.running ? (targetAt - Date.now()) / 1000 : from.remaining
-    running = from.running
-  } else {
-    frozen = from.remaining
-    if (from.running) {
-      baseRemaining = from.remaining
-      startedAt = Date.now()
-      running = true
-    }
-  }
-  publish()
-  persist()
-}
-
 const mod: ServiceModule = {
   name: 'timer',
 
@@ -1035,23 +818,17 @@ const mod: ServiceModule = {
 
     context.handle('timer:set', async (patch) => setTimer(patch as Partial<TimerState> & Record<string, unknown>))
 
-    context.handle('timer:start', async () => {
-      startClock()
-    })
+    context.handle('timer:start', async () => drive('start'))
 
-    context.handle('timer:pause', async () => {
-      pauseClock()
-    })
+    context.handle('timer:pause', async () => drive('pause'))
 
-    context.handle('timer:reset', async () => {
-      resetClock()
-    })
+    context.handle('timer:reset', async () => drive('reset'))
 
     context.handle('timer:startSession', async (sessionId) => {
       /*
        * While a service is running, Start on a row is the operator moving the
        * service, the same as choosing the item in the header — and the
-       * director starts this timer when it enters the item. Only restarting the
+       * director starts it here when it enters the item. Only restarting the
        * countdown left the two disagreeing about where the service was.
        */
       adjustLateStart(sessionId)
@@ -1059,18 +836,9 @@ const mod: ServiceModule = {
       startSession(sessionId)
     })
 
-    context.handle('timer:next', async () => {
-      nextOn()
-    })
+    context.handle('timer:next', async () => advance())
 
-    context.handle('timer:setSchedule', async (next) => {
-      schedule = structuredClone(next)
-      if (config.currentSessionId && !schedule.sessions.some((s) => s.id === config.currentSessionId)) {
-        config.currentSessionId = null
-      }
-      publish()
-      persist()
-    })
+    context.handle('timer:setSchedule', async (next) => setSchedule(next))
 
     context.handle('timer:resetTriggers', async () => {
       if (schedule) {
@@ -1085,41 +853,38 @@ const mod: ServiceModule = {
 
     context.handle('timer:state', async () => snapshotState())
 
-    context.handle('timer:sessionFromPlaylist', async (playlistId) => buildSessionsFromPlaylist(playlistId))
-
     context.handle('timer:scheduleFromPeer', async (url, name) => scheduleFromPeer(url, name))
 
     context.services.timer = {
       state: snapshotState,
       startSession,
-      // The transport, for a slide's timer actions: the same as the Timer's buttons.
+      fireHeldTrigger,
       set: setTimer,
-      adopt: adoptClock,
-      start: startClock,
-      pause: pauseClock,
-      reset: resetClock,
-      next: nextOn,
+      start: () => drive('start'),
+      pause: () => drive('pause'),
+      reset: () => drive('reset'),
+      next: advance,
+      clockMoved,
+      sessionOver,
       hasSession: (id: Id) => sessions().some((s) => s.id === id),
       /*
        * The name of the schedule item that is running, for anything that has
        * to label what was happening — the recorder puts it in the filename.
        */
-      currentSessionName: () =>
-        schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null,
+      currentSessionName: currentName,
       /*
        * The order of service the operator has loaded.
        *
-       * This screen is where a church chooses which service it is running, so
-       * it is the answer to "which one" for anything that has to know —
-       * rather than making them say it twice.
+       * The Schedule screen is where a church chooses which service it is
+       * running, so it is the answer to "which one" for anything that has to
+       * know — rather than making them say it twice.
        */
       scheduleId: () => schedule?.id ?? null
     }
 
     await load()
-    if (config.mode === 'countto') targetAt = countToTarget()
-    lastShown = displaySeconds(liveRemaining())
-    arm()
+    // The session the app closed on goes on only if its timer still has it.
+    clockMoved()
   },
 
   async ready(): Promise<void> {
@@ -1132,21 +897,20 @@ const mod: ServiceModule = {
         const first = snapshot?.schedules[0]
         if (first) schedule = structuredClone(first)
       } catch {
-        // A library that cannot be read leaves the timer scheduleless, which is
-        // exactly the state it was already in.
+        // A library that cannot be read leaves the app with no schedule, which
+        // is exactly the state it was already in.
       }
     }
     publish()
   },
 
   async dispose(): Promise<void> {
-    if (ticker) clearTimeout(ticker)
-    ticker = null
+    if (endWake) clearTimeout(endWake)
+    endWake = null
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
     }
-    running = false
     await save()
     ctx = null
   }

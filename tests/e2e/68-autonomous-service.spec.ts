@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { goTo, invoke, launch, startFakeAsr, type FakeAsr, type Harness } from './helpers'
+import { goTo, invoke, launch, NO_AI_KEYS, startFakeAsr, type FakeAsr, type Harness } from './helpers'
 import { docxText } from '../../src/main/services/docs/docx-text'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
 import type {
@@ -98,7 +98,7 @@ const shifted = (schedule: Schedule, minutesAgo: number): Schedule => {
 }
 
 /**
- * Loads an order of service the way the Timer screen does.
+ * Loads an order of service the way the Schedule screen does.
  *
  * Saved to the library first and then handed to the Timer, because the library
  * is where the times live: the Timer holds the choice of which service is
@@ -114,16 +114,16 @@ const loadSchedule = async (schedule: Schedule): Promise<Schedule> => {
 test.describe.configure({ mode: 'serial', timeout: 5 * 60_000 })
 
 test.beforeAll(async () => {
-  h = await launch()
+  // No AI provider: the point is that a church with no internet on a Sunday
+  // morning still gets a service run for it.
+  h = await launch({ env: NO_AI_KEYS })
   asr = await startFakeAsr()
 
   await invoke(h.page, 'settings:patch', {
     transcription: { mode: 'remote', remoteUrl: asr.url },
     bible: {
       searchMode: 'offline',
-      // Offline throughout: the point is that a church with no internet on a
-      // Sunday morning still gets a service run for it.
-      paraphrase: { enabled: true, mode: 'offline', strict: true, threshold: 75 }
+      paraphrase: { enabled: true, threshold: 75 }
     }
   })
 })
@@ -862,6 +862,12 @@ test.describe('what Auto live is allowed to send', () => {
       let body = ''
       req.on('data', (chunk) => (body += chunk))
       req.on('end', () => {
+        // Matching a paraphrase asks the model too: refused, it is matched on this computer.
+        if (body.includes('You match spoken words from a sermon')) {
+          res.writeHead(503, { 'content-type': 'application/json' })
+          res.end('{}')
+          return
+        }
         asked += 1
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
@@ -883,7 +889,7 @@ test.describe('what Auto live is allowed to send', () => {
 
     await invoke(h.page, 'director:stop')
     await invoke(h.page, 'settings:patch', {
-      ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
+      ai: { defaultProvider: 'ollama', providers: { ollama: { baseUrl: modelUrl } } },
       bible: { aiNotes: { enabled: true } }
     })
     // Forces the reachability probe, which is what makes Ollama count as usable.

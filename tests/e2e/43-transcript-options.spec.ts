@@ -20,10 +20,7 @@ test.beforeAll(async () => {
   asr = await startFakeAsr()
   h = await launch({ env: { AUTOSERMON_SKIP_ONBOARDING: '1' } })
   await invoke(h.page, 'settings:patch', {
-    transcription: { mode: 'remote', remoteUrl: asr.url, noiseReduction: false, silenceTimeout: 30 },
-    // Detection stays offline: an online paraphrase pass would be measuring a
-    // model provider, not these switches.
-    bible: { paraphrase: { mode: 'offline' } }
+    transcription: { mode: 'remote', remoteUrl: asr.url, noiseReduction: false }
   })
   await goTo(h.page, 'bible')
 

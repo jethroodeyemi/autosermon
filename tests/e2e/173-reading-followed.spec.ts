@@ -42,7 +42,7 @@ const read = async (text: string): Promise<void> => {
 test.beforeAll(async () => {
   h = await launch()
   asr = await startFakeAsr()
-  await invoke(h.page, 'settings:patch', { transcription: { mode: 'remote', remoteUrl: asr.url, silenceTimeout: 60, keepHistory: false } })
+  await invoke(h.page, 'settings:patch', { transcription: { mode: 'remote', remoteUrl: asr.url, keepHistory: false } })
   await invoke(h.page, 'transcribe:start', 'remote')
   await asr.connected()
   await invoke(h.page, 'program:setupScreens').catch(() => undefined)

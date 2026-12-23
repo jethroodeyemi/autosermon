@@ -736,17 +736,11 @@ export async function runSearch(
       // The local index is lexical. It is excellent at near-quotations and
       // poor at real paraphrase, so it is used as a RECALL pass here: pull a
       // wide, low-threshold candidate set and let the online re-rank decide.
-      const online = settings.paraphrase.mode !== 'offline'
-      const recall = online ? Math.max(limit, 40) : limit
-      const recallFloor = online ? 0 : clamp(floor, 0, 100)
-      const found = await semantic(text, translation, recallFloor, recall)
-
-      if (online && found.length) {
+      const found = await semantic(text, translation, 0, Math.max(limit, 40))
+      if (found.length) {
         const ranked = await rerankParaphrase({ ctx: deps.ctx }, text, found, clamp(floor, 0, 100))
         // null means the re-rank could not run; fall back to the local scores.
         results = merge(results, ranked ?? found.filter((h) => h.score >= floor), limit)
-      } else {
-        results = merge(results, found, limit)
       }
     } catch {
       /* the vector tier is an enhancement; never fail the search over it */

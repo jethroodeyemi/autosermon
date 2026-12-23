@@ -102,11 +102,6 @@ function schedule36(rows: Row[]): Schedule {
   }
 }
 
-const minutesOfDay = (clock: string): number => {
-  const [hh, mm] = clock.split(':').map(Number)
-  return hh * 60 + mm
-}
-
 /* -------------------------------------------------------- image fixtures */
 
 const CRC = ((): Int32Array => {
@@ -226,13 +221,13 @@ function fixture(name: string, data: Buffer | string): string {
 /* ========================================================== timer: input */
 
 test.describe('timer — the countdown a duration is typed into', () => {
-  test('a duration is stored as whole, non-negative seconds', async () => {
-    // The three fields on the screen are free text; a typo must not put the
+  test('a duration is stored as whole seconds, one at least', async () => {
+    // A length can come from the phone or the API; a bad one must not put the
     // clock into a state the display cannot show.
     await setTimer({ mode: 'countdown', duration: -30 })
     await invoke(h.page, 'timer:reset')
-    expect((await timerState()).duration).toBe(0)
-    expect((await timerState()).remaining).toBe(0)
+    expect((await timerState()).duration).toBe(1)
+    expect((await timerState()).remaining).toBe(1)
 
     await setTimer({ duration: 12.7 })
     await invoke(h.page, 'timer:reset')
@@ -281,11 +276,11 @@ test.describe('timer — the countdown a duration is typed into', () => {
 })
 
 test.describe('timer — the countdown to a clock time', () => {
-  test('an out-of-range time is clamped and an unreadable one is refused', async () => {
+  test('a time is put in one form, and one that is not a time is refused', async () => {
     for (const [input, expected] of [
-      ['9.5', '09:05'],
       ['0:0', '00:00'],
-      ['25:70', '23:59']
+      ['9.5', '09:05'],
+      ['23:59', '23:59']
     ] as const) {
       const s = await setTimer({ mode: 'countto', targetTime: input })
       expect(s.targetTime, `"${input}" should normalise`).toBe(expected)
@@ -293,8 +288,10 @@ test.describe('timer — the countdown to a clock time', () => {
 
     // Nothing usable in the string: keep the last good target rather than
     // resetting the platform clock to midnight.
-    const kept = await setTimer({ targetTime: 'half past ten' })
-    expect(kept.targetTime).toBe('23:59')
+    for (const input of ['half past ten', '25:70', '']) {
+      const kept = await setTimer({ targetTime: input })
+      expect(kept.targetTime, `"${input}" is no time of day`).toBe('23:59')
+    }
   })
 
   test('the target is fixed when the clock starts, not re-read every tick', async () => {
@@ -527,32 +524,31 @@ test.describe('timer — slide triggers', () => {
 
 test.describe('timer — absorbing an overrun', () => {
   /**
-   * Runs `sch` as the timer's schedule, overruns its first session by at least
-   * `overrunSeconds`, then presses Next — which is where the dynamic
-   * adjustment policy is applied. The running session is collapsed to zero so
-   * the overrun starts immediately; waiting out a real session length would
-   * make these tests minutes long.
+   * Runs `sch` with its first session meant to have ended `overrunSeconds`
+   * ago, then presses Next — which is where the dynamic adjustment policy is
+   * applied. The session is printed for the minute that puts its end there;
+   * waiting out a real session length would make these tests minutes long.
    *
    * The first session is started with no adjustment and the test's policy put
    * back before Next. A start by hand is adjusted too, for how late it is
-   * against its printed time, and these sessions are printed for 10:00 whatever
-   * the time the suite runs; that would move everything before the overrun
+   * against its printed time, and that would move everything before the overrun
    * under test happened.
    */
   async function overrunFirstSession(sch: Schedule, overrunSeconds: number): Promise<void> {
     const policy = (await timerState()).overrunPolicy
     await setTimer({ overrunPolicy: 'none' })
+    const end = Date.now() - overrunSeconds * 1000
+    const start = new Date(end - 1000)
+    start.setSeconds(0, 0)
+    const [first] = sch.sessions
+    first.start = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`
+    first.duration = Math.round((end - start.getTime()) / 1000)
     await invoke(h.page, 'timer:setSchedule', sch)
-    await invoke(h.page, 'timer:startSession', sch.sessions[0].id)
+    await invoke(h.page, 'timer:startSession', first.id)
     await setTimer({ overrunPolicy: policy })
-    // A session counts to its end; a countdown of nothing overruns at once.
-    await setTimer({ mode: 'countdown', duration: 0 })
-    await expect
-      .poll(async () => (await timerState()).remaining, {
-        timeout: (overrunSeconds + 20) * 1000,
-        intervals: [250]
-      })
-      .toBeLessThanOrEqual(-overrunSeconds)
+    const { remaining } = await timerState()
+    expect(remaining, 'the session is not past its end by as long as asked').toBeLessThanOrEqual(1 - overrunSeconds)
+    expect(remaining).toBeGreaterThan(-overrunSeconds - 5)
     await invoke(h.page, 'timer:next')
   }
 
@@ -567,8 +563,8 @@ test.describe('timer — absorbing an overrun', () => {
 
     expect((await timerState()).duration, 'the next session keeps its own length').toBe(31)
     const saved = await timerFile()
-    expect(saved.schedule?.sessions.map((s) => s.duration)).toEqual([60, 31, 31])
-    expect(saved.schedule?.sessions.map((s) => s.start)).toEqual(['10:00', '10:01', '10:02'])
+    expect(saved.schedule?.sessions.map((s) => s.duration)).toEqual([sch.sessions[0].duration, 31, 31])
+    expect(saved.schedule?.sessions.map((s) => s.start)).toEqual([sch.sessions[0].start, '10:01', '10:02'])
     await invoke(h.page, 'timer:pause')
   })
 
@@ -579,7 +575,7 @@ test.describe('timer — absorbing an overrun', () => {
       { name: 's36 Later B', start: '10:02', duration: 31 }
     ])
     await setTimer({ overrunPolicy: 'compress', autoPlay: false, allowOverrun: true, useDurations: true })
-    await overrunFirstSession(sch, 3)
+    await overrunFirstSession(sch, 5)
 
     // 62s of programme left and a floor of 2 x 30s: the overrun is absorbed
     // down to the floor and no further, so no session is squeezed to nothing.
@@ -588,7 +584,7 @@ test.describe('timer — absorbing an overrun', () => {
       'the session that just started runs the compressed length'
     ).toBe(30)
     const saved = await timerFile()
-    expect(saved.schedule?.sessions.map((s) => s.duration)).toEqual([60, 30, 30])
+    expect(saved.schedule?.sessions.map((s) => s.duration)).toEqual([sch.sessions[0].duration, 30, 30])
     // The remaining start times are re-flowed from now, so they must have left
     // the printed 10:0x times behind.
     expect(saved.schedule?.sessions[1].start).not.toBe('10:01')
@@ -604,12 +600,12 @@ test.describe('timer — absorbing an overrun', () => {
     ])
     await setTimer({ overrunPolicy: 'shift', autoPlay: false, allowOverrun: true, useDurations: true })
     // The policy moves whole minutes, so the overrun has to be worth one.
-    await overrunFirstSession(sch, 35)
+    await overrunFirstSession(sch, 40)
 
     const saved = await timerFile()
-    expect(saved.schedule?.sessions.map((s) => s.start)).toEqual(['10:00', '10:31', '11:01'])
+    expect(saved.schedule?.sessions.map((s) => s.start)).toEqual([sch.sessions[0].start, '10:31', '11:01'])
     expect(saved.schedule?.sessions.map((s) => s.duration), 'shift moves times, not lengths').toEqual([
-      60, 60, 60
+      sch.sessions[0].duration, 60, 60
     ])
     await invoke(h.page, 'timer:pause')
   })
@@ -627,7 +623,7 @@ test.describe('timer — absorbing an overrun', () => {
     ])
     const stored = await invoke<Schedule>(h.page, 'library:saveSchedule', sch)
     await setTimer({ overrunPolicy: 'compress', autoPlay: false, allowOverrun: true, useDurations: true })
-    await overrunFirstSession(stored, 3)
+    await overrunFirstSession(stored, 5)
     await invoke(h.page, 'timer:pause')
 
     const { schedules } = await snapshot()
@@ -636,43 +632,15 @@ test.describe('timer — absorbing an overrun', () => {
     expect(
       shown?.sessions.map((s) => s.duration),
       'the compressed lengths should be what the schedule table shows'
-    ).toEqual([60, 30, 30])
+    ).toEqual([stored.sessions[0].duration, 30, 30])
   })
 })
 
 /* ============================================== timer: loading a schedule */
 
 test.describe('timer — where a schedule comes from', () => {
-  test('a schedule built from a playlist chains its start times', async () => {
-    const { items, playlists } = await snapshot()
-    const playlist = playlists[0]
-    expect(playlist, 'a sample playlist should be seeded').toBeTruthy()
-
-    const built = await invoke<Session[]>(h.page, 'timer:sessionFromPlaylist', playlist.id)
-    expect(built.length).toBeGreaterThan(1)
-
-    for (const session of built) {
-      const item = items.find((i) => i.id === session.triggerItemId)
-      expect(item, `${session.name} should be linked back to its item`).toBeTruthy()
-      const slides =
-        item!.arrangement && item!.arrangement.length > 0 ? item!.arrangement.length : item!.slides.length
-      // Twenty seconds a slide with a one minute floor: a running order of five
-      // second sessions would be useless.
-      expect(session.duration, `${session.name} length`).toBe(Math.max(60, slides * 20))
-      // A song's session names the playlist under Songs, or Auto follows nothing there.
-      expect(session.playlistId ?? null, `${session.name} songs`).toBe(item!.kind === 'song' ? playlist.id : null)
-    }
-
-    // Each session starts when the one before it ends, so the result reads as a
-    // real timetable rather than a pile of identical times.
-    for (let i = 1; i < built.length; i += 1) {
-      const gap = (minutesOfDay(built[i].start!) - minutesOfDay(built[i - 1].start!) + 1440) % 1440
-      expect(gap, `gap before ${built[i].name}`).toBe(Math.round(built[i - 1].duration / 60))
-    }
-  })
-
   test('a schedule exported to a file loads back with its sessions intact', async () => {
-    // This is "Load schedule -> From file" minus the OS dialog: export the
+    // This is Schedules → From file… minus the OS dialog: export the
     // document, then import it exactly as the menu item does.
     const mine = await invoke<Schedule>(h.page, 'library:saveSchedule', {
       id: 's36-file-schedule',
@@ -720,7 +688,7 @@ test.describe('timer — where a schedule comes from', () => {
   })
 
   test('a peer on the network serves the schedule the import expects', async () => {
-    // "Load schedule -> From network" scans the LAN, then has the main process
+    // Schedules → From network… scans the LAN, then has the main process
     // fetch `<peer>/api/v1/schedule` with no credentials at all. From the
     // renderer the page's content security policy refuses every address but
     // this computer's, which is why this used to pass here and fail between
@@ -748,14 +716,14 @@ test.describe('timer — where a schedule comes from', () => {
       const peer = peers.find((p) => p.url.includes(String(started.port)))
       expect(peer, 'a hand-configured peer should be discovered by the scan').toBeTruthy()
 
-      // Exactly the call TimerScreen.adoptFromPeer makes.
+      // Exactly the call ScheduleScreen's adoptFromPeer makes.
       const answer = await invoke<{ schedule: Schedule | null; error: string | null }>(
         h.page,
         'timer:scheduleFromPeer',
         peer!.url,
         peer!.name
       )
-      expect(answer.error, '"Load schedule from network" cannot read it').toBeNull()
+      expect(answer.error, 'From network… cannot read it').toBeNull()
       expect(answer.schedule?.sessions.length ?? 0).toBeGreaterThan(0)
     } finally {
       await invoke(h.page, 'server:stop').catch(() => undefined)
@@ -811,7 +779,7 @@ const peerUrl = (started: ServerStatus): string => `http://127.0.0.1:${started.p
 
 /**
  * Issues a raw request from the renderer, to see what the peer's server itself
- * answers. The Timer screen goes through `timer:scheduleFromPeer` instead.
+ * answers. The Schedule screen goes through `timer:scheduleFromPeer` instead.
  */
 async function fetchFromPage(
   url: string,
@@ -845,7 +813,7 @@ test.describe('recorder', () => {
   test.afterAll(async () => {
     // Never leave a take running for the next describe block.
     await invoke(h.page, 'recorder:stop', 'both').catch(() => undefined)
-    await invoke(h.page, 'settings:patch', { recorder: { outputFolder: '', naming: 'session-timestamp' } })
+    await invoke(h.page, 'settings:patch', { recorder: { outputFolder: '' } })
   })
 
   test('a take contains exactly the bytes the encoder handed over', async () => {
@@ -1065,7 +1033,7 @@ test.describe('recorder', () => {
     }
   })
 
-  test('the naming setting shapes the file name it promises', async () => {
+  test('a take is named after the session running, or the transcript’s own when none is, then the time', async () => {
     const take = async (): Promise<string> => {
       await invoke(h.page, 'recorder:start', 'audio')
       const file = (await recStatus()).audio.file!
@@ -1074,35 +1042,25 @@ test.describe('recorder', () => {
       return basename(file)
     }
 
-    await invoke(h.page, 'settings:patch', { recorder: { naming: 'timestamp' } })
-    expect(await take(), 'timestamp naming is a bare stamp').toMatch(
-      /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
-    )
-
-    /*
-     * A service session gives the take something to be named after.
-     *
-     * The schedule is emptied first because the recorder prefers the running
-     * schedule item's name, which is right — a take belongs to "The WORD"
-     * rather than to a timestamp — and an earlier test in this file left one
-     * running, so the takes came out named after its sermon.
-     */
-    await invoke(h.page, 'timer:setSchedule', {
+    // The session running, its name made safe for a file: a take belongs to "The WORD" rather than to a timestamp.
+    const at = Date.now()
+    const running: Schedule = {
       id: 's36-naming',
       name: 's36 Naming',
-      sessions: [],
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    })
+      sessions: [{ id: 's36-naming-a', name: 's36: Evening Word', start: '18:00', duration: 600, triggered: false }],
+      createdAt: at,
+      updatedAt: at
+    }
+    await invoke(h.page, 'timer:setSchedule', running)
+    await invoke(h.page, 'timer:startSession', 's36-naming-a')
+    expect(await take()).toMatch(/^s36-Evening-Word-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
+
+    // With no session running, the transcript's, whose own title is "Service" and when it began.
+    await invoke(h.page, 'timer:setSchedule', { ...running, sessions: [] })
     await invoke(h.page, 'transcribe:newSession')
-    await invoke(h.page, 'settings:patch', { recorder: { naming: 'session-timestamp' } })
-    expect(await take(), 'the session name is prefixed and made filesystem-safe').toMatch(
+    expect(await take()).toMatch(
       /^Service-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
     )
-
-    // Timestamp only is the one way back to the stamp alone.
-    await invoke(h.page, 'settings:patch', { recorder: { naming: 'timestamp' } })
-    expect(await take()).toMatch(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
   })
 })
 

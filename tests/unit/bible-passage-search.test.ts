@@ -72,7 +72,7 @@ const storeOf = (doc: LoadedBible): BibleStore =>
   }) as unknown as BibleStore
 
 const ctx = {
-  settings: () => ({ bible: { paraphrase: { enabled: false, mode: 'offline' } } })
+  settings: () => ({ bible: { paraphrase: { enabled: false } } })
 } as unknown as ServiceContext
 
 describe('a paragraph searched for the verse quoted in it', () => {

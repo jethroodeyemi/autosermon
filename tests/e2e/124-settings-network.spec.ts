@@ -94,15 +94,12 @@ test.beforeEach(async () => {
 /* ------------------------------------------------------------ local server */
 
 test.describe('Network → Local server', () => {
-  test('Local IP address → Copy puts the address on the clipboard', async () => {
-    const [ip] = (await state()).addresses
-    test.skip(!ip, 'this computer has no network address')
-    await expect(rowOf(card(h.page, 'Local server'), 'Local IP address')).toContainText(ip)
-
-    await button(rowOf(card(h.page, 'Local server'), 'Local IP address'), 'Copy').click()
-
-    await expect.poll(() => clipboardText(h)).toBe(ip)
-    await expect(toast(h.page, 'IP address copied.')).toBeVisible()
+  test('Server status shows the address to open once the server runs', async () => {
+    const row = rowOf(card(h.page, 'Local server'), 'Server status')
+    await button(row, 'Start server').click()
+    const { url } = await state()
+    expect(url, 'a running server has an address').toContain(String(PORT))
+    await expect(row).toContainText(url as string)
   })
 
   test('Start server and Stop server really start and stop the server, and the row says which', async () => {
@@ -353,44 +350,28 @@ test.describe('Network → Available computers', () => {
 
   test('Scan lists the computers it finds, and Scan again looks again', async () => {
     await patchNetwork({ syncPeers: [`127.0.0.1:${PEER_PORT}`] })
-    const media = card(h.page, 'Remote media')
-    const row = rowOf(media, 'Available computers')
+    const sync = card(h.page, 'Network sync')
+    const row = rowOf(sync, 'Available computers')
 
     await button(row, 'Scan').click()
 
     await expect(row).toContainText('found', { timeout: 60_000 })
-    await expect(media.getByText(`http://127.0.0.1:${PEER_PORT}`, { exact: true })).toBeVisible()
-    await expect(media).toContainText('Crèche desk')
+    await expect(sync.getByText(`http://127.0.0.1:${PEER_PORT}`, { exact: true })).toBeVisible()
+    await expect(sync).toContainText('Crèche desk')
     await expect(button(row, 'Scan again')).toBeVisible()
 
     await closeOther()
     await button(row, 'Scan again').click()
-    await expect(media.getByText(`http://127.0.0.1:${PEER_PORT}`, { exact: true })).toHaveCount(0, { timeout: 60_000 })
+    await expect(sync.getByText(`http://127.0.0.1:${PEER_PORT}`, { exact: true })).toHaveCount(0, { timeout: 60_000 })
     await new Promise<void>((resolve) => other.listen(PEER_PORT, '127.0.0.1', resolve))
-  })
-
-  test('a found computer: Copy puts its address on the clipboard and Open opens it in the browser', async () => {
-    await patchNetwork({ syncPeers: [`127.0.0.1:${PEER_PORT}`] })
-    await recordShell(h)
-    const media = card(h.page, 'Remote media')
-    await button(rowOf(media, 'Available computers'), 'Scan').click()
-    const url = `http://127.0.0.1:${PEER_PORT}`
-    const found = media.getByText(url, { exact: true }).locator('xpath=ancestor::div[1]')
-    await expect(found).toBeVisible({ timeout: 60_000 })
-
-    await button(found, 'Copy').click()
-    await expect.poll(() => clipboardText(h)).toBe(url)
-
-    await button(found, 'Open').click()
-    await expect.poll(async () => (await shellCalls(h)).external).toEqual([`${url}/`])
   })
 
   test('a found computer: Add peer adds it to the sync peers, and is greyed while it is one', async () => {
     await patchNetwork({ syncPeers: [`127.0.0.1:${PEER_PORT}`] })
-    const media = card(h.page, 'Remote media')
-    await button(rowOf(media, 'Available computers'), /^Scan/).click()
+    const sync = card(h.page, 'Network sync')
+    await button(rowOf(sync, 'Available computers'), /^Scan/).click()
     const url = `http://127.0.0.1:${PEER_PORT}`
-    const found = media.getByText(url, { exact: true }).locator('xpath=ancestor::div[1]')
+    const found = sync.getByText(url, { exact: true }).locator('xpath=ancestor::div[1]')
     await expect(found).toBeVisible({ timeout: 60_000 })
     await expect(button(found, 'Add peer')).toBeDisabled()
     await expect(button(found, 'Add peer')).toHaveAttribute('title', 'Already in the list')
@@ -404,13 +385,13 @@ test.describe('Network → Available computers', () => {
   })
 
   test('a scan that fails says so and shows no computers', async () => {
-    const media = card(h.page, 'Remote media')
+    const sync = card(h.page, 'Network sync')
     await failIpc(h, 'server:scan')
 
-    await button(rowOf(media, 'Available computers'), 'Scan').click()
+    await button(rowOf(sync, 'Available computers'), 'Scan').click()
 
     await expect(toast(h.page, /Scan failed\./)).toBeVisible()
-    await expect(rowOf(media, 'Available computers')).toContainText('No servers found')
+    await expect(rowOf(sync, 'Available computers')).toContainText('No servers found')
   })
 })
 

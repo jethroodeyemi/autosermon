@@ -17,6 +17,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
+import { doneButton, edited, moreButton, saveNow, unsaved } from './saving'
 import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, MediaAsset, Message, MessageTheme, Prop, ServiceItem, Slide, Theme } from '../../src/shared/types'
@@ -212,7 +213,6 @@ const tool = (scope: Locator, title: string): Locator => scope.locator(`[class*=
 const layerRows = (scope: Locator): Locator => scope.locator('[data-editor-layer]')
 const layerIds = (scope: Locator): Promise<string[]> =>
   scope.locator('[data-editor-layer]').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-layer') ?? ''))
-const unsaved = (scope: Locator): Locator => scope.getByText('Unsaved changes', { exact: true })
 /** The newest toast with this text: the one a test just caused, not one left by the test before. */
 const toast = (text: string | RegExp): Locator => h.page.locator('.pretty').filter({ hasText: text }).last()
 const menuItem = (label: string | RegExp): Locator => h.page.getByRole('menuitem', { name: label }).first()
@@ -240,9 +240,8 @@ const wall = async (): Promise<string> => {
   return c?.type === 'slide' ? `${c.itemId}:${c.slideIndex}` : ''
 }
 
-const saveButton = (scope: Locator): Locator => scope.getByRole('button', { name: 'Save', exact: true })
 const saveMenu = async (scope: Locator, label: string | RegExp): Promise<void> => {
-  await scope.getByRole('button', { name: 'Save options' }).click()
+  await moreButton(scope).click()
   await menuItem(label).click()
 }
 const slideRows = (scope: Locator): Locator => scope.locator('[data-editor-slide]')
@@ -281,6 +280,11 @@ test.beforeEach(reset)
 
 const animations = (scope: Locator): Locator => scope.getByRole('button', { name: 'Animations', exact: true })
 /** The popover: the one box that holds the "Slide transition" title. */
+/** The Animations panel, opened if it is not: Ctrl+S, unlike a click elsewhere, does not shut it. */
+const openAnimations = async (scope: Locator): Promise<void> => {
+  if (!(await scope.getByText('Layer animations', { exact: true }).isVisible())) await animations(scope).click()
+  await expect(scope.getByText('Layer animations', { exact: true })).toBeVisible()
+}
 const transitionPop = (scope: Locator): Locator => scope.getByText('Slide transition', { exact: true }).locator('xpath=..')
 /** A layer's row in the popover's list of layers. */
 const motionRow = (scope: Locator, name: string): Locator => scope.locator('[data-motion-panel] [role="option"]').filter({ hasText: name })
@@ -303,7 +307,7 @@ test.describe('Animations', () => {
 
     await animations(scope).click()
     await expect(scope.getByText('Slide transition', { exact: true })).toBeHidden()
-    expect(await unsaved(scope).count(), 'opening a popover made unsaved work').toBe(0)
+    expect(await edited(scope).count(), 'opening a popover made unsaved work').toBe(0)
   })
 
   test('a transition kind chosen there is saved with the slide, and only that slide', async () => {
@@ -316,10 +320,10 @@ test.describe('Animations', () => {
     ] as const
     // The deck starts on Fade, so the first pick is a change and so is each after it.
     for (const [label, kind] of kinds) {
-      await animations(scope).click()
+      await openAnimations(scope)
       await transitionPop(scope).getByRole('button', { name: label, exact: true }).click()
-      await expect(unsaved(scope), `${label} was not taken as an edit`).toBeVisible()
-      await saveButton(scope).click()
+      await expect(edited(scope), `${label} was not taken as an edit`).toBeVisible()
+      await saveNow(h.page)
       await expect.poll(async () => (await savedItem()).slides[0].transition.kind, `${label} was not saved`).toBe(kind)
       await expect(unsaved(scope)).toHaveCount(0)
     }
@@ -337,17 +341,15 @@ test.describe('Animations', () => {
     await slider.fill('600')
     await expect(slider).toHaveValue('600')
     await expect(transitionPop(scope).getByText('600ms', { exact: true }), 'the label did not follow the slider').toBeVisible()
-    await expect(unsaved(scope)).toBeVisible()
-    await saveButton(scope).click()
+    await expect(edited(scope)).toBeVisible()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].transition.duration).toBe(600)
     expect((await savedItem()).slides[1].transition.duration, 'the other slide changed too').toBe(220)
 
-    // The slider's end stops are real: 0 is an instant cut. (Save shut the popover, so it is opened again,
-    // once it has gone: pressed while it is still closing, the button would close it.)
-    await expect(slider).toBeHidden()
-    await animations(scope).click()
+    // The slider's end stops are real: 0 is an instant cut.
+    await openAnimations(scope)
     await slider.fill('0')
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].transition.duration).toBe(0)
   })
 
@@ -358,20 +360,20 @@ test.describe('Animations', () => {
     await expect(entrance).toHaveValue('none')
     await entrance.selectOption('fade')
     await expect(entrance).toHaveValue('fade')
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
     await expect(scope.getByRole('button', { name: 'Undo' })).toBeEnabled()
 
     // Saved on that layer, and on no other.
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect(toast('Saved 2 slides')).toBeVisible()
     const layers = (await savedItem()).slides[0].layers
     expect(layers.map((l) => l.id)).toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
     expect(layers.map((l) => l.motion?.in?.[0]?.effect ?? l.entrance ?? 'none')).toEqual(['none', 'fade', 'none'])
 
     // None takes the field off again, rather than saving "none".
-    await animations(scope).click()
+    await openAnimations(scope)
     await (await entranceFor(scope, `${P} A`)).selectOption('none')
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => JSON.stringify((await savedItem()).slides[0].layers)).not.toMatch(/entrance|"motion"/)
   })
 
@@ -383,9 +385,9 @@ test.describe('Animations', () => {
     await animations(scope).click()
     await (await entranceFor(scope, `${P} A`)).selectOption('fade')
     // Saved first, so what the preview leaves behind can be told from the edit itself.
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect(unsaved(scope)).toHaveCount(0)
-    if (!(await scope.getByText('Layer animations', { exact: true }).isVisible())) await animations(scope).click()
+    await openAnimations(scope)
 
     /*
      * The preview lasts well under a second, so it is watched from inside the
@@ -505,38 +507,60 @@ test.describe('Animations', () => {
   })
 })
 
-/* ---------------------------------------------------------- Save menu */
+/* ------------------------------------------------- Done and the ⋯ menu */
 
-test.describe('the Save options menu', () => {
-  test('lists Save and close, Save as theme and Discard changes, which waits for a change', async () => {
+test.describe('Done and the ⋯ menu', () => {
+  test('one button leaves the editor, and nothing in the header asks to be saved', async () => {
+    for (const open of [openItemEditor, openPropEditor, openMessageEditor]) {
+      const scope = await open()
+      await expect(doneButton(scope)).toBeVisible()
+      for (const name of ['Save', 'Close', '← Back', 'Save options'])
+        expect(await scope.getByRole('button', { name, exact: true }).count(), `${name} is still in the header`).toBe(0)
+      await doneButton(scope).click()
+      await expect(scope).toHaveCount(0)
+    }
+  })
+
+  test('lists Save as theme and Discard changes, which waits for a change', async () => {
     const scope = await openItemEditor()
-    await scope.getByRole('button', { name: 'Save options' }).click()
-    await expect(menuItem('Save and close')).toBeEnabled()
+    await moreButton(scope).click()
     await expect(menuItem(/^Save as theme/)).toBeEnabled()
+    // A slide is saved as it is edited, so there is nothing to press Save for.
+    await expect(menuItem(/^Save(?! as)/)).toHaveCount(0)
     await expect(menuItem('Discard changes'), 'there is nothing to discard in a clean editor').toBeDisabled()
     await h.page.keyboard.press('Escape')
     await expect(h.page.locator('[role="menu"]')).toHaveCount(0)
     await expect(editor(), 'Escape for the menu closed the editor').toBeVisible()
 
     await tool(scope, 'Text box').click()
-    await scope.getByRole('button', { name: 'Save options' }).click()
+    await moreButton(scope).click()
     await expect(menuItem('Discard changes')).toBeEnabled()
     await h.page.keyboard.press('Escape')
   })
 
-  test('a Props editor has no Save as theme, since a prop is not a slide', async () => {
+  test('a prop is saved from the menu once it has changed, and has no Save as theme', async () => {
     const scope = await openPropEditor()
-    await scope.getByRole('button', { name: 'Save options' }).click()
-    await expect(menuItem('Save and close')).toBeVisible()
+    await moreButton(scope).click()
+    await expect(menuItem('Discard changes')).toBeVisible()
     expect(await h.page.getByRole('menuitem', { name: /Save as theme/ }).count()).toBe(0)
+    await expect(menuItem(/^Save/), 'there is nothing to save in a clean editor').toBeDisabled()
     await h.page.keyboard.press('Escape')
+
+    const layers = async (): Promise<number> =>
+      (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.id === PROP)!.slide.layers.length
+    const before = await layers()
+    await tool(scope, 'Text box').click()
+    await expect(scope.getByText('Unsaved changes', { exact: true })).toBeVisible()
+    await saveMenu(scope, /^Save/)
+    await expect.poll(layers, 'Save in the menu wrote nothing').toBe(before + 1)
+    await expect(unsaved(scope)).toHaveCount(0)
+    await expect(propEditor(), 'Save closed the editor').toBeVisible()
   })
 
-  test('Save and close writes the edit and closes the editor', async () => {
+  test('Done writes the edit and closes the editor, without a question', async () => {
     const scope = await openItemEditor()
     await tool(scope, 'Text box').click()
-    await expect(unsaved(scope)).toBeVisible()
-    await saveMenu(scope, 'Save and close')
+    await doneButton(scope).click()
 
     await expect(editor()).toHaveCount(0)
     expect(await storeState<boolean>(h.page, 'editorOpen')).toBe(false)
@@ -572,15 +596,15 @@ test.describe('the Save options menu', () => {
     expect(made!.layers.map((l) => l.name), 'the words are in the layers, or the others are missing').toEqual([`${P} A`, `${P} B`])
     // The editor is as it was: a theme made from a slide does not change the slide.
     await expect(editor()).toBeVisible()
-    expect(await unsaved(scope).count()).toBe(0)
+    expect(await edited(scope).count()).toBe(0)
   })
 
-  test('Discard changes, once confirmed, puts the editor back as it was saved', async () => {
+  test('Discard changes, once confirmed, puts the editor and the library back as it was opened, and Undo brings the edits back', async () => {
     const scope = await openItemEditor()
     await tool(scope, 'Text box').click()
     await tool(scope, 'Timer').click()
     await expect(layerRows(scope)).toHaveCount(5)
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
 
     await saveMenu(scope, 'Discard changes')
     const dialog = h.page.getByRole('dialog', { name: 'Discard changes?' })
@@ -588,20 +612,23 @@ test.describe('the Save options menu', () => {
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
     await expect(layerRows(scope)).toHaveCount(5)
-    await expect(unsaved(scope)).toBeVisible()
+    // They are in the library by now, saved as they were made: Discard changes still goes back past that.
+    await expect.poll(async () => (await savedItem()).slides[0].layers.length).toBe(5)
 
     await saveMenu(scope, 'Discard changes')
     await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes' }).click()
     await expect(layerRows(scope), 'the layers added were not taken back').toHaveCount(3)
-    await expect(unsaved(scope)).toHaveCount(0)
     await expect(toast('Changes discarded')).toBeVisible()
     expect(await pickedRows(scope), 'the new layer was still picked').toEqual([])
-    expect((await savedItem()).slides[0].layers, 'Discard wrote something').toHaveLength(3)
-    // Nothing is left to undo or to discard.
-    expect(await scope.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true)
-    await scope.getByRole('button', { name: 'Save options' }).click()
+    await expect.poll(async () => (await savedItem()).slides[0].layers.length, 'the library kept what was discarded').toBe(3)
+    await expect(unsaved(scope)).toHaveCount(0)
+    // Nothing is left to discard, and the discard is a step like any other.
+    await moreButton(scope).click()
     await expect(menuItem('Discard changes')).toBeDisabled()
     await h.page.keyboard.press('Escape')
+    await scope.getByRole('button', { name: 'Undo' }).click()
+    await expect(layerRows(scope), 'Undo did not bring the edits back').toHaveCount(5)
+    await expect.poll(async () => (await savedItem()).slides[0].layers.length).toBe(5)
   })
 
   test('an item deleted while its editor is open leaves "Nothing to edit" and a way back', async () => {
@@ -610,7 +637,7 @@ test.describe('the Save options menu', () => {
     await refresh()
 
     await expect(scope.getByText('Nothing to edit', { exact: true })).toBeVisible()
-    await expect(saveButton(scope), 'Save is offered with nothing to save to').toBeDisabled()
+    await expect(moreButton(scope), 'the menu is offered with nothing to edit').toBeDisabled()
     await scope.getByRole('button', { name: 'Back to service' }).click()
     await expect(editor()).toHaveCount(0)
     expect(await storeState<boolean>(h.page, 'editorOpen')).toBe(false)
@@ -691,18 +718,18 @@ test.describe('The slide rail and its menu', () => {
     await contextMenu(slideRows(scope).nth(0))
     await menuItem('Copy slide').click()
     await expect(slideRows(scope)).toHaveCount(2)
-    expect(await unsaved(scope).count(), 'copying changed the slide').toBe(0)
+    expect(await edited(scope).count(), 'copying changed the slide').toBe(0)
 
     await rightClickEmptyCanvas()
     await menuItem('Paste slide').click()
     await expect(slideRows(scope)).toHaveCount(3)
     await expect(slideRows(scope).nth(1)).toHaveAttribute('data-selected', 'true')
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
     const pasted = await layerIds(scope)
     expect(pasted).toHaveLength(3)
     for (const id of [`${P}-words`, `${P}-a`, `${P}-b`]) expect(pasted, 'the copy shares a layer id with the original').not.toContain(id)
 
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides.length).toBe(3)
     const saved = await savedItem()
     expect(saved.slides.map((s) => s.id).slice(0, 1).concat(saved.slides.slice(2).map((s) => s.id))).toEqual([`${P}-s0`, `${P}-s1`])
@@ -720,7 +747,7 @@ test.describe('The slide rail and its menu', () => {
     await expect(slideRows(scope).nth(0)).toHaveAttribute('title', 'Chorus')
     await expect(slideRows(scope).nth(0).locator('[class*="groupDot"]')).toHaveCount(1)
     await expect(slideRows(scope).nth(1).locator('[class*="groupDot"]'), 'the other slide was grouped too').toHaveCount(0)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].group).toBe('Chorus')
     expect((await savedItem()).slides[1].group).toBeUndefined()
 
@@ -732,7 +759,7 @@ test.describe('The slide rail and its menu', () => {
     await subItem('Group', 'Ungroup').click()
     await expect(slideRows(scope).nth(0)).toHaveAttribute('title', 'Slide 1')
     await expect(slideRows(scope).nth(0).locator('[class*="groupDot"]')).toHaveCount(0)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].group).toBeUndefined()
   })
 
@@ -748,7 +775,7 @@ test.describe('The slide rail and its menu', () => {
       await contextMenu(slideRows(scope).nth(1))
       await openSub('Transition')
       await subItem('Transition', label).click()
-      await saveButton(scope).click()
+      await saveNow(h.page)
       await expect.poll(async () => (await savedItem()).slides[1].transition.kind, `${label} was not saved`).toBe(kind)
       const saved = await savedItem()
       expect(saved.slides[1].transition.duration, 'the length was lost').toBe(220)
@@ -777,7 +804,7 @@ test.describe('The slide rail and its menu', () => {
 
     await contextMenu(slideRows(scope).nth(0))
     await menuItem('Move down').click()
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides.map((s) => s.id)).toEqual([`${P}-s1`, `${P}-s0`])
   })
 
@@ -788,7 +815,7 @@ test.describe('The slide rail and its menu', () => {
     expect(await slideIds(scope)).toEqual([`${P}-s0`])
     expect(await h.page.getByRole('dialog').count(), 'a question was asked').toBe(0)
     await expect(scope.getByText('Slides (1)', { exact: true })).toBeVisible()
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
 
     await h.page.keyboard.press('ControlOrMeta+z')
     await expect.poll(() => slideIds(scope)).toEqual([`${P}-s0`, `${P}-s1`])
@@ -803,12 +830,12 @@ test.describe('The slide rail and its menu', () => {
     await expect(scope.getByRole('button', { name: 'Export slide images' }), 'nothing to export').toBeDisabled()
   })
 
-  test('Save keeps the undo history: an edit saved can still be undone, and is unsaved again', async () => {
+  test('Save keeps the undo history: an edit saved can still be undone, and the undo is saved as well', async () => {
     const scope = await openItemEditor()
     await contextMenu(slideRows(scope).nth(1))
     await menuItem('Delete slide').click()
     await expect.poll(() => slideIds(scope)).toEqual([`${P}-s0`])
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect(unsaved(scope)).toHaveCount(0)
     await expect.poll(async () => (await savedItem()).slides.map((s) => s.id)).toEqual([`${P}-s0`])
     // The library's answer to the save has come back; give it a moment to reach the editor.
@@ -818,9 +845,7 @@ test.describe('The slide rail and its menu', () => {
     await expect(undo, 'Save wiped the undo history').toBeEnabled()
     await undo.click()
     await expect.poll(() => slideIds(scope)).toEqual([`${P}-s0`, `${P}-s1`])
-    await expect(unsaved(scope), 'the undone slide is not yet saved').toBeVisible()
-    await saveButton(scope).click()
-    await expect.poll(async () => (await savedItem()).slides.map((s) => s.id)).toEqual([`${P}-s0`, `${P}-s1`])
+    await expect.poll(async () => (await savedItem()).slides.map((s) => s.id), 'the undo was not saved').toEqual([`${P}-s0`, `${P}-s1`])
   })
 
   test('an item with no slides offers Add slide in the rail and on the canvas, and each makes the first one', async () => {
@@ -844,7 +869,7 @@ test.describe('The slide rail and its menu', () => {
     await expect(scope.getByText('No slides yet', { exact: true })).toBeVisible()
     await scope.locator('[class*="emptyStage"]').getByRole('button', { name: 'Add slide', exact: true }).click()
     await expect(slideRows(scope)).toHaveCount(1)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides.length).toBe(1)
   })
 })
@@ -869,7 +894,7 @@ test.describe('The entry rail’s menu', () => {
     await expect(dialog).toHaveCount(0)
     await expect.poll(async () => (await messageThemes()).find((t) => t.id === MTHEME_B)?.name).toBe(`${P} Other B`)
     await expect(entry(scope, MTHEME_B)).toHaveAttribute('aria-label', `${P} Other B`)
-    expect(await unsaved(scope).count(), 'a rename counted as unsaved work').toBe(0)
+    expect(await edited(scope).count(), 'a rename counted as unsaved work').toBe(0)
     expect((await messageThemes()).find((t) => t.id === MTHEME_B)?.updatedAt, 'a rename did not touch updatedAt').toBeGreaterThan(before)
 
     // The entry in view: its draft takes the name, so Save does not put the old one back.
@@ -880,7 +905,7 @@ test.describe('The entry rail’s menu', () => {
     await again.getByRole('button', { name: 'Rename' }).click()
     await expect(entry(scope, MTHEME_A)).toHaveAttribute('aria-label', `${P} Other A`)
     await tool(scope, 'Text box').click()
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect(toast(`Saved “${P} Other A”`)).toBeVisible()
     const saved = (await snapshot()).messageThemes.find((t) => t.id === MTHEME_A)
     expect(saved?.name).toBe(`${P} Other A`)
@@ -890,7 +915,7 @@ test.describe('The entry rail’s menu', () => {
   test('Duplicate on a message theme saves a copy of it as it stands here, unsaved changes and all, and opens it', async () => {
     const scope = await openMessageEditor(MTHEME_A)
     await tool(scope, 'Text box').click()
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
     await contextMenu(entry(scope, MTHEME_A))
     await menuItem('Duplicate').click()
 
@@ -963,7 +988,7 @@ test.describe('The entry rail’s menu', () => {
     await row(scope, `${THEME_A}-box`).locator('button[class*="layerMain"]').click()
     await h.page.keyboard.press('Delete')
     await expect(row(scope, `${THEME_A}-box`)).toHaveCount(0)
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
 
     await contextMenu(entry(scope, THEME_A))
     await menuItem('Export…').click()
@@ -1033,7 +1058,7 @@ test.describe('The layer list', () => {
     await expect(eye(scope, `${P}-a`)).toHaveAccessibleName(`Show ${P} A`)
     expect(await stackAt(250, 600), 'the hidden layer was still drawn').toBeLessThan(withLayer)
     expect(await hiddenIds(scope)).toEqual([`${P}-a`])
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].layers.find((l) => l.id === `${P}-a`)?.visible).toBe(false)
 
     await eye(scope, `${P}-a`).click()
@@ -1053,8 +1078,8 @@ test.describe('The layer menu', () => {
     await dialog.getByLabel('Layer name').press('Enter')
     await expect(dialog).toHaveCount(0)
     expect(await layerNames(scope)).toEqual([`${P} words`, 'Backdrop', `${P} B`])
-    await expect(unsaved(scope)).toBeVisible()
-    await saveButton(scope).click()
+    await expect(edited(scope)).toBeVisible()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].layers.map((l) => l.name)).toEqual([`${P} words`, 'Backdrop', `${P} B`])
 
     // With two picked there is no one name to ask for.
@@ -1095,7 +1120,7 @@ test.describe('The layer menu', () => {
     await menuItem('Bring forward').click()
     expect(await order()).toEqual([words, b, a])
 
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(savedOrder).toEqual([words, b, a])
   })
 
@@ -1117,7 +1142,7 @@ test.describe('The layer menu', () => {
     await contextMenu(row(scope, `${P}-a`))
     await menuItem(/^Hide/).click()
     expect(await hiddenIds(scope)).toEqual([`${P}-a`, `${P}-b`])
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await savedItem()).slides[0].layers.filter((l) => !l.visible).map((l) => l.id))
       .toEqual([`${P}-a`, `${P}-b`])
@@ -1189,7 +1214,7 @@ test.describe('The notes', () => {
     await notesBox(scope).fill('second slide notes')
     await slideRows(scope).nth(0).click()
     await expect(notesBox(scope)).toHaveValue('first slide notes')
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides.map((s) => s.notes)).toEqual(['first slide notes', 'second slide notes'])
 
     await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlays())
@@ -1314,7 +1339,7 @@ test.describe('Pictures and videos from the media window', () => {
     await modal.getByRole('button', { name: 'Cancel' }).click()
     await expect(modal).toHaveCount(0)
     expect(await layerIds(scope), 'Cancel added a layer').toHaveLength(3)
-    expect(await unsaved(scope).count(), 'Cancel made unsaved work').toBe(0)
+    expect(await edited(scope).count(), 'Cancel made unsaved work').toBe(0)
   })
 
   test('a picture picked with the Media tool becomes a picture layer of the slide, and not a slide or an item', async () => {
@@ -1330,11 +1355,9 @@ test.describe('Pictures and videos from the media window', () => {
     await expect.poll(() => toastCount(`Added ${pictureA.name}.`), 'the pick was not announced').toBeGreaterThan(told)
     const made = (await layerIds(scope)).find((id) => !before.includes(id)) as string
     await expect(row(scope, made), 'the new layer is not the selection').toHaveAttribute('data-selected', 'true')
-    await expect(unsaved(scope)).toBeVisible()
-    // Nothing is written until Save: the layer is the editor's.
-    expect(await slideLayers(), 'the pick was saved before Save').toHaveLength(before.length)
+    await expect(edited(scope)).toBeVisible()
 
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await slideLayers()).length).toBe(before.length + 1)
     const saved = (await slideLayers()).find((l) => l.id === made)
     expect(saved, 'the new layer was not saved').toMatchObject({ kind: 'image', assetId: pictureA.id, url: null, visible: true })
@@ -1356,7 +1379,7 @@ test.describe('Pictures and videos from the media window', () => {
     await expect(modal).toHaveCount(0)
 
     await expect.poll(() => layerIds(scope)).toHaveLength(2)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await slideLayers(1)).length).toBe(2)
     expect((await slideLayers(1)).at(-1), 'the picture is not on the slide that was open').toMatchObject({ kind: 'image', assetId: pictureB.id })
     expect(await slideLayers(0), 'the first slide changed').toHaveLength(3)
@@ -1377,7 +1400,7 @@ test.describe('Pictures and videos from the media window', () => {
 
     await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 1)
     const made = (await layerIds(scope)).find((id) => !before.includes(id)) as string
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await slideLayers()).length).toBe(before.length + 1)
     expect((await slideLayers()).find((l) => l.id === made)).toMatchObject({
       kind: 'video',
@@ -1408,7 +1431,7 @@ test.describe('Pictures and videos from the media window', () => {
     expect(await layerIds(scope), 'the swap added a layer').toHaveLength(4)
     // Said as it happened: a swap is not an addition.
     await expect.poll(() => toastCount(`Replaced with ${pictureB.name}.`)).toBeGreaterThan(replacedBefore)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await slideLayers()).find((l) => l.id === picture), 'the new file was not saved')
       .toMatchObject({ kind: 'image', assetId: pictureB.id, url: null })
@@ -1429,7 +1452,7 @@ test.describe('Pictures and videos from the media window', () => {
       await takeFromLibrary('Choose media', other)
       await expect(scope.locator('select[title="Media library asset"]')).toHaveValue(other.id)
       expect(await layerIds(scope)).toHaveLength(4)
-      await saveButton(scope).click()
+      await saveNow(h.page)
       await expect
         .poll(async () => (await slideLayers()).find((l) => l.id === video))
         .toMatchObject({ kind: 'video', assetId: other.id })
@@ -1449,14 +1472,14 @@ test.describe('Pictures and videos from the media window', () => {
     await takeFromLibrary('Choose media', clip)
     await expect(scope.locator('select[title="Media library asset"]')).toHaveValue(clip.id)
     expect(await layerIds(scope), 'the swap added a layer').toHaveLength(4)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await slideLayers()).find((l) => l.id === layer), 'the layer did not become a video')
       .toMatchObject({ kind: 'video', assetId: clip.id, name: 'Video', muted: false })
 
     // And back from the Layer tab's list: a picture chosen there makes it a picture again.
     await scope.locator('select[title="Media library asset"]').selectOption(pictureA.id)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await slideLayers()).find((l) => l.id === layer), 'the list did not make it a picture again')
       .toMatchObject({ kind: 'image', assetId: pictureA.id, name: 'Image', muted: true })
@@ -1478,7 +1501,7 @@ test.describe('Pictures and videos from the media window', () => {
     await expect(library, 'the background still names the old file').toHaveValue(wanted.id)
     expect(await layerIds(scope), 'the background pick added a layer').toHaveLength(3)
     await expect.poll(() => toastCount(`Background set to ${wanted.name}.`)).toBeGreaterThan(setBefore)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await savedItem()).slides[0].background, 'the background was not saved')
       .toMatchObject({ type: 'image', assetId: wanted.id, value: '', fit: 'cover' })
@@ -1492,7 +1515,7 @@ test.describe('Pictures and videos from the media window', () => {
     await chooseMedia(scope).click()
     await takeFromLibrary('Choose media', clip)
     await expect(scope.locator('select[title="Background from the media library"]')).toHaveValue(clip.id)
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await savedItem()).slides[0].background)
       .toMatchObject({ type: 'video', assetId: clip.id, value: '', loop: true, autoplay: true, muted: true })
@@ -1582,14 +1605,14 @@ test.describe('Pictures and videos from the media window', () => {
     await tool(scope, 'Media').click()
     await takeFromLibrary('Choose media', pictureB)
     await expect.poll(() => layerIds(scope)).toHaveLength(before.length + 1)
-    await expect(unsaved(scope)).toBeVisible()
-    await scope.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(edited(scope)).toBeVisible()
+    await saveNow(h.page)
     await expect
       .poll(async () => (await snapshot()).messageThemes.find((t) => t.id === MTHEME_A)?.slide.layers.length)
       .toBe(before.length + 1)
     const saved = (await snapshot()).messageThemes.find((t) => t.id === MTHEME_A)?.slide.layers.at(-1)
     expect(saved).toMatchObject({ kind: 'image', assetId: pictureB.id })
-    expect((await savedItem()).slides.length, 'the service item changed').toBe(itemBefore.slides.length)
+    expect((await savedItem()).slides.length, 'the presentation changed').toBe(itemBefore.slides.length)
   })
 })
 

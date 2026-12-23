@@ -48,7 +48,7 @@ test('adding a verse as a slide asks for a folder and a playlist first', async (
   const folders = before.folders
   const scripture = folders.find((f) => f.name === 'Scripture') ?? folders[0]
   await h.page.selectOption('select[aria-label="Library folder"]', scripture.id)
-  await h.page.fill('input[aria-label="New item name"]', '45 Sermon slides')
+  await h.page.fill('input[aria-label="Presentation name"]', '45 Sermon slides')
   await h.page.selectOption('select[aria-label="Playlist"]', before.playlists[0].id)
   await h.page.click('button:has-text("Add slide")')
 
@@ -84,7 +84,7 @@ test('a second verse can go into the item the first one made', async () => {
   await addFirstVerseAsSlide()
 
   await h.page.selectOption('select[aria-label="Library folder"]', target.folderId!)
-  await h.page.selectOption('select[aria-label="Item"]', target.id)
+  await h.page.selectOption('select[aria-label="Presentation"]', target.id)
   await h.page.click('button:has-text("Add slide")')
   await expect(h.page.locator('text=Library folder')).toHaveCount(0, { timeout: 5000 })
 
@@ -104,7 +104,7 @@ test('choosing no playlist files the item in the library only', async () => {
 
   const songs = before.folders.find((f) => f.name === 'Songs') ?? before.folders[0]
   await h.page.selectOption('select[aria-label="Library folder"]', songs.id)
-  await h.page.fill('input[aria-label="New item name"]', '45 Library only')
+  await h.page.fill('input[aria-label="Presentation name"]', '45 Library only')
   await h.page.selectOption('select[aria-label="Playlist"]', ' none')
   await h.page.click('button:has-text("Add slide")')
   await expect(h.page.locator('text=Library folder')).toHaveCount(0, { timeout: 5000 })
@@ -200,7 +200,7 @@ test('adding a slide shows a success toast and makes the new item active', async
   const before = await snapshot()
   const scripture = before.folders.find((f) => f.name === 'Scripture') ?? before.folders[0]
   await h.page.selectOption('select[aria-label="Library folder"]', scripture.id)
-  await h.page.fill('input[aria-label="New item name"]', '45 Toast item')
+  await h.page.fill('input[aria-label="Presentation name"]', '45 Toast item')
   await h.page.selectOption('select[aria-label="Playlist"]', ' none')
   await h.page.click('button:has-text("Add slide")')
 
@@ -240,7 +240,7 @@ test('a save that fails while adding a slide shows an error toast, and makes not
   const before = await snapshot()
   const scripture = before.folders.find((f) => f.name === 'Scripture') ?? before.folders[0]
   await h.page.selectOption('select[aria-label="Library folder"]', scripture.id)
-  await h.page.fill('input[aria-label="New item name"]', '45 Failed item')
+  await h.page.fill('input[aria-label="Presentation name"]', '45 Failed item')
   await h.page.selectOption('select[aria-label="Playlist"]', ' none')
   await failNextSave()
   await h.page.click('button:has-text("Add slide")')

@@ -72,6 +72,10 @@ const starNote = (id: string): void =>
 
 const starNoteRow = (n: AiNote): void => starNote(n.id)
 
+/** A verse read by reference, and one recognised from its wording. */
+const DIRECT_COLOR = '#22c55e'
+const PARAPHRASE_COLOR = '#f97316'
+
 export const DetectedPanel: React.FC = () => {
   const detections = useStore((st) => st.detections)
   const aiNotes = useStore((st) => st.aiNotes)
@@ -88,14 +92,10 @@ export const DetectedPanel: React.FC = () => {
    * object — the status every second while listening, the program on every
    * slide change — and the feed draws none of the rest of them.
    */
-  const directColor = useStore((st) => st.settings?.bible?.general?.directColor ?? '#22c55e')
-  const paraphraseColor = useStore((st) => st.settings?.bible?.general?.paraphraseColor ?? '#f97316')
   const paraPct = useStore((st) => st.settings?.bible?.paraphrase?.threshold ?? 60)
   const autoLivePct = useStore((st) => st.settings?.bible?.general?.autoLiveThreshold ?? 85)
   const paraphraseOn = useStore((st) => st.settings?.bible?.paraphrase?.enabled ?? false)
   const aiNotesOn = useStore((st) => st.settings?.bible?.aiNotes?.enabled ?? false)
-  const followNewDetections = useStore((st) => st.settings?.bible?.general?.followNewDetections === true)
-  const hoverPreview = useStore((st) => st.settings?.bible?.general?.hoverPreview ?? false)
   const patchSettings = useStore((st) => st.patchSettings)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const listening = useStore((st) => st.transcription.state === 'listening' || st.transcription.state === 'starting')
@@ -201,18 +201,6 @@ export const DetectedPanel: React.FC = () => {
   }, [detections, aiNotes, detFilter])
 
   const unread = detections.filter((d) => !d.read).length
-
-  /* --- new detections: follow them (the search history is kept by the store) --- */
-
-  const seen = useRef<string | null>(null)
-  useEffect(() => {
-    const newest = detections[0]
-    if (!newest || newest.id === seen.current) return
-    const first = seen.current === null
-    seen.current = newest.id
-    if (first) return
-    if (followNewDetections) bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-  }, [detections, followNewDetections])
 
   /* ------------------------------------------------------- menu items */
 
@@ -484,14 +472,13 @@ export const DetectedPanel: React.FC = () => {
                 detection={row.detection}
                 color={
                   row.detection.manual
-                    ? 'var(--warn)'
+                    ? 'var(--fg-subtle)'
                     : row.detection.kind === 'paraphrase'
-                      ? paraphraseColor
-                      : directColor
+                      ? PARAPHRASE_COLOR
+                      : DIRECT_COLOR
                 }
                 selected={selected === row.id}
                 live={liveRef !== null && liveRef === row.detection.ref}
-                hoverPreview={hoverPreview}
                 onSelect={onSelectDetection}
                 onGoLive={onGoLiveDetection}
                 onAddSlide={onAddDetectionSlide}
@@ -525,7 +512,6 @@ export const DetectedPanel: React.FC = () => {
         danger
         onConfirm={() => {
           useStore.setState({ detections: [], aiNotes: [] })
-          seen.current = null
           push('info', 'Detected feed cleared.')
         }}
         onClose={() => setConfirmClear(false)}
@@ -545,7 +531,6 @@ interface DetectionRowProps {
   selected: boolean
   /** This reference is what the congregation is looking at. */
   live: boolean
-  hoverPreview: boolean
   onSelect: (d: Detection) => void
   onGoLive: (d: Detection) => void
   onAddSlide: (d: Detection) => void
@@ -566,7 +551,6 @@ const DetectionRow = React.memo(function DetectionRow({
   color,
   selected,
   live,
-  hoverPreview,
   onSelect,
   onGoLive,
   onAddSlide,
@@ -667,7 +651,7 @@ const DetectionRow = React.memo(function DetectionRow({
       <div className={s.detActions}>
         <Button
           variant="golive"
-          title={hoverPreview ? preview(d.verses.map((v) => v.text).join(' ')) : undefined}
+          title={preview(d.verses.map((v) => v.text).join(' '))}
           onClick={(e) => {
             e.stopPropagation()
             onGoLive(d)

@@ -11,11 +11,10 @@
  * and a click on one takes the words to that slide.
  *
  * Like the slide editor, it edits a detached copy of the item through an undo
- * stack (editor/useEditorHistory.ts) and writes it back on Save or Done, in
- * one write through the store, so nothing reaches the library or the screens
- * until the operator says so. Leaving with edits asks "Discard changes?",
- * as does closing the window. The song's order is kept up as slides are split
- * and joined (reflow.ts).
+ * stack (editor/useEditorHistory.ts) and saves it as it is edited
+ * (editor/useAutosave.ts). What is on the screens stays as it went up. Only
+ * edits that could not be saved are asked about on leaving. The song's order
+ * is kept up as slides are split and joined (reflow.ts).
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { Id, ServiceItem, Slide } from '@shared/types'
@@ -40,6 +39,9 @@ import {
 } from '@/components/ui'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import { useEditorHistory, type EditorDoc } from '../editor/useEditorHistory'
+import { SaveStatus } from '../editor/SaveStatus'
+import { ownWrites } from '../editor/ownWrites'
+import { saveError, useAutosave } from '../editor/useAutosave'
 import { discardAndLeave } from '../editor/leave'
 import { titleBarKey } from '../editor/titleBarKey'
 import e from '../editor/editor.module.css'
@@ -208,9 +210,9 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
   const [textSize, sizeText, keepTextSize] = useSavedSize('reflowTextSize', REFLOW_SIZES.textSize.default)
   const [thumbWidth, sizeThumbs, keepThumbWidth] = useSavedSize('reflowThumbWidth', REFLOW_SIZES.thumbWidth.default)
 
-  const [saving, setSaving] = useState(false)
+  /** Leaving over edits that could not be saved. */
   const [confirmClose, setConfirmClose] = useState(false)
-  /** The window is being closed (or the app quit) over unsaved edits. */
+  /** The same, with the window being closed or the app quit. */
   const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
   /** The slide a new group is being named for, by position. */
   const [naming, setNaming] = useState<number | null>(null)
@@ -223,7 +225,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
    * The library's answer to this editor's own save is not someone else's change.
    */
   const externalRef = useRef<Flowed>(flowOf(item))
-  const lastWritten = useRef<string | null>(null)
+  const [written] = useState(ownWrites)
   const saveInFlight = useRef(false)
   const [saveSettled, setSaveSettled] = useState(0)
   useEffect(() => {
@@ -235,9 +237,9 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     const unchanged = incoming === JSON.stringify(was)
     externalRef.current = now
     if (unchanged) return
-    if (lastWritten.current !== null && incoming === lastWritten.current) return
+    if (written.has(incoming)) return
     if (!dirty) history.reset(docOf(item))
-    else push('warn', 'This item changed elsewhere; saving here overwrites those changes.')
+    else push('warn', 'This presentation changed elsewhere. Your edits here replace those changes.')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, item?.arrangement, saveSettled])
 
@@ -283,7 +285,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     if (!into || !gone) return
     // Joined, its words would drop out of the other places the song plays it, or bring the slide before's there.
     if (!joinKeepsOrder(doc.arrangement, into.id, gone.id)) {
-      push('warn', 'This slide also plays elsewhere in the song, so it can’t be joined. Cut and paste its words instead.')
+      push('warn', 'This slide also plays elsewhere in the presentation, so it can’t be joined. Cut and paste its words instead.')
       return
     }
     const joined = joinUp(doc, index, newId)
@@ -419,61 +421,71 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     setOverlay({ reflow: null })
   }, [setOverlay])
 
-  /** True when the edits reached the library (or there were none); false after saying why not. */
-  const saveNow = async (thenClose: boolean): Promise<boolean> => {
-    if (!item) return false
-    if (!dirty) {
-      if (thenClose) close()
-      return true
-    }
-    setSaving(true)
-    try {
+  /** Writes the draft as it is now. */
+  const write = async (): Promise<void> => {
+    const draft = history.unsaved()[history.key]
+    if (!draft) return
+    // Deleted elsewhere, it has nowhere to be saved, and holds nothing back.
+    if (item) {
       // What the store holds from the moment updateItem is called: our own write is not someone else's change.
-      const written: Flowed = { slides: doc.slides, arrangement: doc.arrangement ?? null }
-      externalRef.current = written
-      lastWritten.current = JSON.stringify(written)
+      const flowed: Flowed = { slides: draft.slides, arrangement: draft.arrangement ?? null }
+      externalRef.current = flowed
+      written.add(JSON.stringify(flowed))
       saveInFlight.current = true
       try {
-        const stored = await updateItem(item.id, (it) => ({ ...it, ...written }))
-        if (stored) lastWritten.current = JSON.stringify(flowOf(stored))
+        const stored = await updateItem(item.id, (it) => ({ ...it, ...flowed }))
+        if (stored) written.add(JSON.stringify(flowOf(stored)))
+      } catch (err) {
+        // The store is back to what the library has, which is no change made elsewhere either.
+        externalRef.current = flowOf(useStore.getState().items.find((i) => i.id === item.id) ?? null)
+        throw err
       } finally {
         saveInFlight.current = false
         setSaveSettled((n) => n + 1)
       }
-      // What was written, not whatever the draft has become since.
-      history.markSaved({ [history.key]: doc })
+    }
+    // What was written, not whatever the draft has become since.
+    history.markSaved({ [history.key]: draft }, true)
+  }
+  const autosave = useAutosave({
+    asYouWork: item !== null,
+    doc,
+    unsaved: () => history.key in history.unsaved(),
+    write
+  })
+
+  /** Ctrl+S: saves at once, and says so. */
+  const saveNow = async (): Promise<void> => {
+    if (!item) return
+    try {
+      await autosave.save(write)
       push('success', `Saved ${doc.slides.length} slide${doc.slides.length === 1 ? '' : 's'}`)
-      if (thenClose) close()
-      return true
     } catch (err) {
-      push('error', `Could not save. ${err instanceof Error ? err.message : String(err)}`)
-      return false
-    } finally {
-      setSaving(false)
+      push('error', saveError(err))
     }
   }
 
-  const attemptClose = useCallback(() => {
-    if (dirty) setConfirmClose(true)
-    else close()
-  }, [close, dirty])
+  /** Done and Escape: saved and gone. Only edits that could not be saved are asked about. */
+  const attemptClose = useStableCallback((): void => {
+    void autosave.flush().then((ok) => (ok ? close() : setConfirmClose(true)))
+  })
 
-  // Escape leaves, asking first over unsaved edits; a menu or dialog opened over the editor closes before it (components/ui/escape.ts).
+  // Escape leaves; a menu or dialog opened over the editor closes before it (components/ui/escape.ts).
   useEscapeLayer(!editorOver, attemptClose)
 
   /*
-   * Closing the window, or Exit, over unsaved edits: the same question,
-   * answered by quitting rather than by closing the editor (main/closeGuard.ts).
+   * Closing the window, or Exit: saved first in the same way, with the same
+   * question when it cannot be, answered by quitting rather than by closing
+   * the editor (main/closeGuard.ts).
    */
   const [released, setReleased] = useState<EditorDoc | null>(null)
-  useUnsavedWork(
-    UNSAVED_KEY,
-    dirty && doc !== released,
-    useCallback((quit: boolean) => {
+  useUnsavedWork(UNSAVED_KEY, dirty && doc !== released, {
+    save: autosave.flush,
+    ask: (quit) => {
       setConfirmClose(false)
       setLeaving({ quit })
-    }, [])
-  )
+    }
+  })
 
   /* -------------------------------------------------------- keyboard */
 
@@ -498,7 +510,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     }
     if (mod && !ev.altKey && key === 's') {
       stop()
-      void saveNow(false)
+      void saveNow()
       return
     }
     if (mod && !ev.altKey && key === 'z') {
@@ -549,7 +561,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
       <header className={e.header}>
         <div className={e.titleWrap}>
           <span className={e.title}>Reflow editor</span>
-          <span className={cx(e.sub, 'truncate')}>{item ? item.name || 'Untitled item' : 'Nothing to edit'}</span>
+          <span className={cx(e.sub, 'truncate')}>{item ? item.name || 'Untitled presentation' : 'Nothing to edit'}</span>
         </div>
 
         <div className="spacer" />
@@ -579,27 +591,9 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
           </button>
         </div>
 
-        {dirty && <span className={e.unsaved}>Unsaved changes</span>}
-        <button
-          type="button"
-          className={e.ghostBtn}
-          title={`Save (${keyLabel('Mod+S')})`}
-          disabled={saving || !item || !dirty}
-          onClick={() => void saveNow(false)}
-        >
-          {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button
-          type="button"
-          className={cx(e.saveBtn, s.doneBtn)}
-          title="Save and close"
-          disabled={saving || !item}
-          onClick={() => void saveNow(true)}
-        >
+        <SaveStatus unsaved={dirty} asYouWork autosave={autosave} />
+        <button type="button" className={e.doneBtn} title="Done (Esc)" onClick={attemptClose}>
           Done
-        </button>
-        <button type="button" className={s.closeBtn} title="Close (Esc)" aria-label="Close" onClick={attemptClose}>
-          ×
         </button>
       </header>
 
@@ -607,7 +601,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
         <div className={s.empty}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
             <Badge mono>Nothing to edit</Badge>
-            <p className={e.note}>This item may have been deleted</p>
+            <p className={e.note}>This presentation may have been deleted</p>
             <Button variant="primary" onClick={close}>
               Back to service
             </Button>
@@ -700,20 +694,24 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
       <ConfirmDialog
         open={confirmClose}
         title="Discard changes?"
-        message="The changes to this item’s words are not saved"
+        message="The changes to this presentation’s words are not saved"
         confirmLabel="Discard and close"
         danger
-        onConfirm={close}
+        onConfirm={() => {
+          autosave.letGo()
+          close()
+        }}
         onClose={() => setConfirmClose(false)}
       />
 
       <ConfirmDialog
         open={leaving !== null}
         title="Discard changes?"
-        message="The changes to this item’s words are not saved"
+        message="The changes to this presentation’s words are not saved"
         confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
         danger
         onConfirm={() => {
+          autosave.letGo()
           setReleased(doc)
           // Another editor holding edits asks next (editor/leave.ts).
           discardAndLeave(UNSAVED_KEY, leaving?.quit ?? true)

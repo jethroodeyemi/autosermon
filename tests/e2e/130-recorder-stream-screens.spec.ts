@@ -467,13 +467,6 @@ test.describe('the Recorder screen', () => {
     await h.page.keyboard.press('Escape')
     await expect(help).toHaveCount(0)
 
-    // Open permission settings goes to Settings → Permissions.
-    await audioSection().getByRole('button', { name: 'Troubleshoot…' }).click()
-    await help.getByRole('button', { name: 'Open permission settings' }).click()
-    await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('permissions')
-    expect(await storeState<string>(h.page, 'screen')).toBe('settings')
-    await goTo(h.page, 'recorder')
-
     // Request access hands the privacy page to the operating system. The permission is not granted
     // by that, so the dialog stays and says so; where it already is granted, the dialog closes.
     await audioSection().getByRole('button', { name: 'Troubleshoot…' }).click()

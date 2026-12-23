@@ -23,7 +23,7 @@ import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, 
 import { createModelSetup, type ModelSetupController } from './auto-model'
 import { QUIT_TIMEOUT_MS, endEngines } from './nvidia/engines'
 import { log } from '../../log'
-import { endsParagraph, longestParagraph } from './paragraphs'
+import { MAX_PARAGRAPH_SECONDS, endsParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
   AiNote,
@@ -341,7 +341,6 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
 
   const current = ensureSession()
   const now = Date.now()
-  const silence = Math.max(1, ctx.settings().transcription.silenceTimeout)
   const at = atSeconds === undefined ? undefined : audioBaseSeconds + atSeconds
 
   /*
@@ -379,8 +378,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    * seconds is about as much as fits on screen and about as far back as an
    * operator scrolls to find something.
    */
-  const overlong =
-    activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > longestParagraph(silence)
+  const overlong = activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > MAX_PARAGRAPH_SECONDS
   /*
    * Unless the provisional text runs ahead of the finals (see DriverHost).
    *
@@ -398,7 +396,6 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
     committed,
     overlong,
     gap,
-    silence,
     measured: at !== undefined || Boolean(lastActivityAt)
   })
   if (breaking) {
@@ -785,12 +782,11 @@ const mod: ServiceModule = {
        * `transcribe:pushAudio`, and the renderer downsamples to it before
        * every push.
        *
-       * This used to resample again, from `settings.transcription.sampleRate`
-       * — a capture-side setting describing the microphone, not the wire. On a
-       * default install that read 48000, so already-16 kHz audio was decimated
-       * 3:1 and every driver heard the sermon at three times speed. Nothing
-       * reported it: the level meter is computed above this line, so the
-       * operator watched a healthy signal produce an empty transcript.
+       * This used to resample again, from the microphone's own rate, so
+       * already-16 kHz audio was decimated 3:1 and every driver heard the
+       * sermon at three times speed. Nothing reported it: the level meter is
+       * computed above this line, so the operator watched a healthy signal
+       * produce an empty transcript.
        */
       try {
         driver.pushAudio(pcm, final)

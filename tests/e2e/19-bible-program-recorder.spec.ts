@@ -9,16 +9,14 @@ import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { invoke, launch, type Harness } from './helpers'
 import type {
   BibleBook,
   BibleTranslation,
   DisplayInfo,
-  Playlist,
   ProgramState,
   RecorderStatus,
   Schedule,
-  Session,
   TimerState,
   Verse
 } from '../../src/shared/types'
@@ -228,23 +226,6 @@ test.describe('timer transport', () => {
     await invoke(h.page, 'timer:pause')
   })
 
-  test('a schedule can be built from a playlist', async () => {
-    const playlists = await storeState<Playlist[]>(h.page, 'playlists')
-    const playlist = playlists[0]
-    expect(playlist, 'a sample playlist should be seeded').toBeTruthy()
-
-    const sessions = await invoke<Session[]>(h.page, 'timer:sessionFromPlaylist', playlist.id)
-    expect(sessions.length).toBeGreaterThan(0)
-    for (const s of sessions) {
-      expect(s.name).toBeTruthy()
-      expect(s.duration).toBeGreaterThan(0)
-    }
-  })
-
-  test('building from an unknown playlist returns nothing rather than throwing', async () => {
-    const sessions = await invoke<Session[]>(h.page, 'timer:sessionFromPlaylist', 'no-such-playlist')
-    expect(sessions).toEqual([])
-  })
 })
 
 /* ------------------------------------------------------------ recorder */

@@ -12,8 +12,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ServiceContext } from '../../src/main/context'
 import { clockNear, plannedSeconds, sessionEndsAt, type SessionTiming } from '../../src/shared/session-times'
-import { defaultSettings } from '../../src/shared/defaults'
 import type { Schedule, Session, TimerState } from '../../src/shared/types'
+import { startTimers, type TimerRig } from './timer-rig'
 
 const session = (id: string, start: string | undefined, minutes: number): Session => ({
   id,
@@ -106,6 +106,14 @@ describe('when a part is meant to end', () => {
     expect(sessionEndsAt(order(), 2, timing(at('12:46')))).toBe(at('12:46') + 40 * 60_000)
     // A rehearsal on the Tuesday evening.
     expect(sessionEndsAt(order(), 1, timing(at('19:30')))).toBe(at('19:30') + 20 * 60_000)
+    // Half a day from the sheet, where some of its times are nearer as tomorrow's and the rest as this morning's.
+    for (const clock of ['21:50', '22:03', '22:29', '23:10', '23:40']) {
+      expect(sessionEndsAt(order(), 1, timing(at(clock))), clock).toBe(at(clock) + 20 * 60_000)
+    }
+    // A day longer than twelve hours is still that day at its end.
+    const long = [session('morning', '09:00', 60), session('afternoon', '14:00', 60), session('evening', '21:30', 60)]
+    expect(sessionEndsAt(long, 2, timing(at('21:40')))).toBe(at('22:30'))
+    expect(sessionEndsAt(long, 0, timing(at('09:10')))).toBe(at('10:00'))
   })
 
   it('gives a part with no length five minutes', () => {
@@ -116,10 +124,9 @@ describe('when a part is meant to end', () => {
 
 describe('the timer running a session to its end', () => {
   let root = ''
+  let rig: TimerRig
   let ctx: ServiceContext
-  let timer: Awaited<typeof import('../../src/main/services/timer')>['default']
-  const handlers = new Map<string, (...args: unknown[]) => unknown>()
-  const call = async <T,>(key: string, ...args: unknown[]): Promise<T> => (await handlers.get(key)!(...args)) as T
+  const call = <T,>(key: string, ...args: unknown[]): Promise<T> => rig.call<T>(key, ...args)
 
   const schedule = (sessions: Session[]): Schedule => ({ id: 'sched', name: 'Sunday', sessions, updatedAt: 0 }) as Schedule
 
@@ -127,20 +134,12 @@ describe('the timer running a session to its end', () => {
     vi.useFakeTimers()
     vi.setSystemTime(at('10:00'))
     root = mkdtempSync(join(tmpdir(), 'session-times-'))
-    ctx = {
-      paths: { root },
-      handle: (key: string, fn: (...args: unknown[]) => unknown) => void handlers.set(key, fn),
-      emit: () => undefined,
-      toast: () => undefined,
-      settings: () => defaultSettings(),
-      services: {}
-    } as unknown as ServiceContext
-    timer = (await import('../../src/main/services/timer')).default
-    await timer.register(ctx)
+    rig = await startTimers(root)
+    ctx = rig.ctx
   })
 
   afterAll(async () => {
-    await timer.dispose?.()
+    await rig.close()
     vi.useRealTimers()
     rmSync(root, { recursive: true, force: true })
   })
@@ -196,13 +195,12 @@ describe('the timer running a session to its end', () => {
     await call('timer:set', { autoPlay: false })
   })
 
-  it('keeps the exact end of a session when only the length is changed', async () => {
+  it('gives the clock to a length set by hand, and takes it from the session', async () => {
     vi.setSystemTime(at('10:50', 0))
     ctx.services.timer!.startSession('altar', { began: at('10:49', 37) })
-    const kept = await call<TimerState>('timer:set', { duration: 120 })
-    expect(kept.mode).toBe('countto')
-    expect(kept.targetAt).toBe(at('10:59', 37))
-    expect(kept.remaining).toBe(9 * 60 + 37)
+    expect(rig.state()).toMatchObject({ mode: 'countto', targetAt: at('10:59', 37), remaining: 9 * 60 + 37, label: 'altar' })
+    const typed = await call<TimerState>('timer:set', { duration: 120 })
+    expect(typed).toMatchObject({ mode: 'countdown', running: true, remaining: 120, label: null, currentSessionId: 'altar' })
   })
 
   it('counts to a time typed by hand, not to the end of the session before', async () => {

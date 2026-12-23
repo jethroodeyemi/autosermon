@@ -38,7 +38,7 @@ export const CaptureProvider: React.FC<React.PropsWithChildren> = ({ children })
   const notice = useCallback<CaptureNotice>((level, message) => push(level, message), [push])
 
   const cfg = settings?.recorder
-  // The Recorder screen is showing, not "switched off" in Settings → Features.
+  // The Recorder screen is showing, not "switched off" in Settings → General.
   const onRecorder = screen === 'recorder' && settings?.features?.recorder !== false
   /*
    * The camera opens for the Recorder screen's preview, and for any take

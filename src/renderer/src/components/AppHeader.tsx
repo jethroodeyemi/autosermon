@@ -3,7 +3,6 @@
  * the Audience and Stage switches, upgrade and the account menu.
  */
 import React from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { AutoService } from '@/components/AutoService'
 import { UpdateButton } from '@/components/UpdateButton'
 import { ThemesButton } from '@/components/ThemesButton'
@@ -17,7 +16,7 @@ import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'verses', label: 'Bible', tip: 'Scripture search and detected verses' },
   { id: 'service', label: 'Presentation', tip: 'Playlists and slides' },
-  { id: 'timer', label: 'Timer', tip: 'Countdown and schedule' },
+  { id: 'timer', label: 'Schedule', tip: 'Order of service and session times' },
   { id: 'recorder', label: 'Recorder', tip: 'Video and audio recording' },
   { id: 'stream', label: 'Stream', tip: 'Live stream and switcher' },
   { id: 'assistant', label: 'Assistant', tip: 'AI assistant' }
@@ -82,8 +81,6 @@ export const AppHeader: React.FC = () => {
   const live = useStore((s) => s.program.live)
   const stageLive = useStore((s) => s.program.stageLive)
   const blackout = useStore((s) => s.program.blackout)
-  // Screens cut by a blackout of their own, by name; the program's own blackout cuts every lit one.
-  const cutScreens = useStore(useShallow((s) => s.program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)))
   const setAudience = useStore((s) => s.setAudience)
   const setStage = useStore((s) => s.setStage)
   // Kept as the same object while no feature is switched (shareSettings).
@@ -121,26 +118,12 @@ export const AppHeader: React.FC = () => {
     return true
   })
 
-  // Screens cut by a blackout: every lit one for the program's own, else those cut alone.
-  const blackedOut = blackout ? ['all'] : cutScreens
   const endBlackout = async (): Promise<void> => {
-    // The program as it is at the click, which the header does not otherwise follow.
-    const program = useStore.getState().program
     try {
-      if (program.blackout) await window.autosermon['program:blackout'](false)
+      await window.autosermon['program:blackout'](false)
     } catch (err) {
       push('error', err instanceof Error ? err.message : 'Could not end the blackout.')
     }
-    // Every blacked-out screen is tried, even where one fails: a single
-    // missing output used to throw out of the loop and leave every output
-    // after it still blacked out.
-    const results = await Promise.allSettled(
-      program.outputs
-        .filter((o) => o.blackout)
-        .map((o) => window.autosermon['program:updateOutput'](o.id, { blackout: false }))
-    )
-    const failed = results.filter((r) => r.status === 'rejected').length
-    if (failed > 0) push('error', `Could not end the blackout on ${failed} screen${failed === 1 ? '' : 's'}.`)
   }
   const accountLabel = email?.[0]?.toUpperCase() ?? '?'
 
@@ -266,11 +249,10 @@ export const AppHeader: React.FC = () => {
 
       {/*
         A blackout says so, here, where the operator looks when nothing they
-        send reaches the screens — and one click ends it. A single screen's
-        blackout lived only in Settings › Outputs, and the header read
-        "Output on" over a black screen.
+        send reaches the screens, and one click ends it. Only the LAN API
+        starts one (POST /output/blackout).
       */}
-      {blackedOut.length > 0 && (
+      {blackout && (
         <button
           type="button"
           className="no-drag"
@@ -291,7 +273,7 @@ export const AppHeader: React.FC = () => {
             cursor: 'pointer'
           }}
         >
-          {blackout ? 'Blacked out' : `${blackedOut.join(', ')} blacked out`}
+          Blacked out
         </button>
       )}
 
@@ -343,7 +325,6 @@ export const AppHeader: React.FC = () => {
               ? { label: 'Sign out', onSelect: () => void signOut() }
               : { label: 'Sign in', onSelect: () => setSettingsPage('account') },
             { label: 'Settings', right: settingsKey ?? undefined, onSelect: () => setSettingsPage('account') },
-            { label: 'Permissions', onSelect: () => setSettingsPage('permissions') },
             { sep: true },
             { label: 'Keyboard shortcuts', right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },
             { label: 'Run setup again', onSelect: () => setOverlay({ onboardingOpen: true }) },

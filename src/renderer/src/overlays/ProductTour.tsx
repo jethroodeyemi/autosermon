@@ -6,7 +6,7 @@
  * panels first, and the tour waits for the element to actually exist rather
  * than pointing at empty space — a step whose target never appears is skipped
  * instead of stranding the operator, in the direction they were going. Steps
- * on a workspace switched off in Settings → Features are left out altogether.
+ * on a workspace switched off in Settings → General are left out altogether.
  *
  * Escape, Skip and the backdrop all end it; the arrow keys move between steps.
  */
@@ -29,7 +29,7 @@ export interface TourStep {
   before?: () => void
   /** Preferred side; the tour flips it when there is no room. */
   place?: 'top' | 'bottom' | 'left' | 'right'
-  /** The workspace its target is on: switched off in Settings → Features, the step is left out. */
+  /** The workspace its target is on: switched off in Settings → General, the step is left out. */
   feature?: keyof Settings['features']
 }
 
@@ -77,7 +77,7 @@ const STEPS: TourStep[] = [
     id: 'library',
     target: 'library',
     title: 'Library',
-    body: 'Pick a folder or playlist, then click an item to load its slides.',
+    body: 'Pick a folder or playlist, then click a presentation to load its slides.',
     place: 'right',
     feature: 'slides',
     before: () => {

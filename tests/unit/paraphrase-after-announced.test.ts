@@ -37,8 +37,8 @@ const detectorWith = (
       settings: () => ({
         bible: {
           defaultTranslation: 'KJV',
-          paraphrase: { enabled: true, strict: false, mode: 'offline', threshold: 60, minChunkWords: 3, maxChunkWords: 0, priorChunks: 0 },
-          general: { addDetectedToHistory: false }
+          paraphrase: { enabled: true, threshold: 60 },
+          general: {}
         }
       }),
       emit: () => undefined,

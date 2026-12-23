@@ -50,8 +50,6 @@ interface CaptureInputs {
   language: string
   microphoneId: string
   noiseReduction: boolean
-  /** Capture rate for the microphone. The wire format is always 16 kHz. */
-  sampleRate: number
 }
 
 let snapshot: CaptureSnapshot = { error: null, denied: false }
@@ -115,6 +113,9 @@ const scriptTap = (ctx: AudioContext, send: (pcm: ArrayBuffer) => void): Capture
   }
 }
 
+/** What the microphone is asked for; the wire format is always 16 kHz. */
+const MICROPHONE_RATE = 48_000
+
 let teardownCapture: (() => void) | null = null
 let captureKey = ''
 
@@ -124,7 +125,7 @@ const stopCapture = (): void => {
   captureKey = ''
 }
 
-const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captureRate: number): void => {
+const startAudioCapture = (microphoneId: string, noiseReduction: boolean): void => {
   let stopped = false
   const constraint: MediaTrackConstraints = {
     channelCount: 1,
@@ -146,15 +147,8 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
      */
     echoCancellation: false,
     autoGainControl: true,
-    /*
-     * The Sample rate setting describes the microphone, and this is the only
-     * place a microphone can be told about it. It used to reach the
-     * AudioContext instead, which is not the device — so the setting changed
-     * how the audio was resampled on the way out and never touched the input
-     * it claimed to configure. `ideal`, not `exact`, so a device that cannot
-     * do it still opens.
-     */
-    sampleRate: { ideal: captureRate }
+    // The rate most USB interfaces run at. `ideal`, not `exact`, so a device that cannot do it still opens.
+    sampleRate: { ideal: MICROPHONE_RATE }
   }
   if (microphoneId && microphoneId !== 'default') constraint.deviceId = { exact: microphoneId }
 
@@ -275,19 +269,13 @@ const syncCapture = (cur: CaptureInputs, force = false): void => {
     publish({ error: null, denied: false })
     return
   }
-  const key = [
-    cur.mode,
-    cur.language,
-    cur.microphoneId,
-    String(cur.noiseReduction),
-    String(cur.sampleRate)
-  ].join('|')
+  const key = [cur.mode, cur.language, cur.microphoneId, String(cur.noiseReduction)].join('|')
   if (!force && key === captureKey && teardownCapture) return
   stopCapture()
   captureKey = key
   // Remote mode is captured by the paired device; this window stays quiet.
   if (cur.mode === 'remote') return
-  else startAudioCapture(cur.microphoneId, cur.noiseReduction, cur.sampleRate)
+  else startAudioCapture(cur.microphoneId, cur.noiseReduction)
 }
 
 const captureInputs = (st: ReturnType<typeof useStore.getState>): CaptureInputs => ({
@@ -295,8 +283,7 @@ const captureInputs = (st: ReturnType<typeof useStore.getState>): CaptureInputs 
   mode: st.transcription.mode,
   language: st.settings?.transcription.language ?? 'en',
   microphoneId: st.settings?.transcription.microphoneId ?? 'default',
-  noiseReduction: st.settings?.transcription.noiseReduction ?? false,
-  sampleRate: st.settings?.transcription.sampleRate ?? 48000
+  noiseReduction: st.settings?.transcription.noiseReduction ?? false
 })
 
 useStore.subscribe(captureInputs, (cur) => syncCapture(cur), {
@@ -305,8 +292,7 @@ useStore.subscribe(captureInputs, (cur) => syncCapture(cur), {
     a.mode === b.mode &&
     a.language === b.language &&
     a.microphoneId === b.microphoneId &&
-    a.noiseReduction === b.noiseReduction &&
-    a.sampleRate === b.sampleRate,
+    a.noiseReduction === b.noiseReduction,
   fireImmediately: true
 })
 
@@ -631,7 +617,7 @@ const ModelSetupBanner: React.FC = () => {
             aria-valuemax={100}
             style={{ height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden' }}
           >
-            <div style={{ width: `${setup.percent}%`, height: '100%', background: 'var(--accent)' }} />
+            <div style={{ width: `${setup.percent}%`, height: '100%', background: 'var(--fg)' }} />
           </div>
         </>
       ) : (
@@ -860,16 +846,9 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
                 Request access
               </Button>
             )}
-            {/*
-              Where the fix is: a refusal is the system's permission, anything
-              else (unplugged, taken, gone) is the choice of microphone.
-            */}
-            {capture.denied ? (
-              <Button size="xs" variant="subtle" onClick={() => setSettingsPage('permissions')}>
-                Permissions
-              </Button>
-            ) : (
-              <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription', 'Microphone')}>
+            {/* Unplugged, taken or gone: the fix is the choice of microphone. */}
+            {!capture.denied && (
+              <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
                 Choose microphone
               </Button>
             )}

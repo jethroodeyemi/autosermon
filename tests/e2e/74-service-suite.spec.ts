@@ -210,6 +210,12 @@ test('the app runs this whole service', async () => {
     let body = ''
     req.on('data', (c) => (body += c))
     req.on('end', () => {
+      // Matching a paraphrase asks the model too: refused, it is matched on this computer.
+      if (body.includes('You match spoken words from a sermon')) {
+        res.writeHead(503, { 'content-type': 'application/json' })
+        res.end('{}')
+        return
+      }
       asked += 1
       /*
        * A note built from the words it was given, so a note that reaches the
@@ -496,13 +502,13 @@ test('the app runs this whole service', async () => {
           microphoneId: 'no-such-microphone',
           language: 'en'
         },
-    ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
+    ai: { defaultProvider: 'ollama', providers: { ollama: { baseUrl: modelUrl } } },
     bible: {
       searchMode: 'offline',
       aiNotes: { enabled: true },
-      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 },
+      paraphrase: { enabled: true, threshold: 75 },
       // Songs and verses, and the notes this suite measures.
-      general: { autoLiveThreshold: 85, autoLiveKinds: ['song', 'verse', 'point', 'application', 'quote'] }
+      general: { autoLiveThreshold: 85, autoLiveKinds: ['verse', 'point', 'application', 'quote'] }
     },
     display: { autoClearSeconds: 120 }
   })
@@ -656,7 +662,7 @@ test('the app runs this whole service', async () => {
     updatedAt: Date.now()
   }
   /*
-   * Saved the way the Timer screen saves one, so the app on screen is honest.
+   * Saved the way the Schedule screen saves one, so the app on screen is honest.
    *
    * Over raw IPC the library takes it and the renderer never hears, so the
    * Timer went on showing the sample schedule every profile is seeded with

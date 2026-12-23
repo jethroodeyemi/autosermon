@@ -14,7 +14,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, Id, Playlist, PlaylistFolder, PlaylistSeparator, ServiceItem } from '@shared/types'
-import { SCHEDULE_VERSION } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
@@ -23,6 +22,7 @@ import { folderTree, indentedName } from '@/lib/folders'
 import { isMac, keyLabel } from '@/lib/chord'
 import { isTypingTarget } from '@/lib/typing'
 import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
+import { presentationCount } from '@shared/running-order'
 import {
   SPLIT_DEFAULT,
   SPLIT_KEY,
@@ -318,9 +318,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const createPlaylist = useStore((st) => st.createPlaylist)
   const savePlaylist = useStore((st) => st.savePlaylist)
   const deletePlaylist = useStore((st) => st.deletePlaylist)
-  const saveSchedule = useStore((st) => st.saveSchedule)
   const schedules = useStore((st) => st.schedules)
-  const setScreen = useStore((st) => st.setScreen)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
@@ -774,7 +772,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       return
     }
     void savePlaylist({ ...target, itemIds: [...target.itemIds, ...fresh], updatedAt: Date.now() })
-      .then(() => push('success', fresh.length === 1 ? `Added to “${target.name}”.` : `Added ${fresh.length} items to “${target.name}”.`))
+      .then(() => push('success', fresh.length === 1 ? `Added to “${target.name}”.` : `Added ${fresh.length} presentations to “${target.name}”.`))
       .catch((err: unknown) => push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim()))
   }
 
@@ -784,7 +782,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (moving.length === 0) return
     // Saved together, so the list draws once for the lot (itemEdits.ts).
     void updateItemsWith(moving, (it) => (it.folderId === folder.id ? it : { ...it, folderId: folder.id }))
-      .then(() => push('success', moving.length === 1 ? `Moved to “${folder.name}”.` : `Moved ${moving.length} items to “${folder.name}”.`))
+      .then(() => push('success', moving.length === 1 ? `Moved to “${folder.name}”.` : `Moved ${moving.length} presentations to “${folder.name}”.`))
       .catch((err: unknown) => push('error', `Could not move them. ${err instanceof Error ? err.message : ''}`.trim()))
     setPicked(new Set())
   }
@@ -811,44 +809,6 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         : [{ label: 'No folders yet', disabled: true }]
     }
   }
-
-  const loadIntoSchedule = useCallback(
-    async (p: Playlist): Promise<void> => {
-      try {
-        const sessions = await window.autosermon['timer:sessionFromPlaylist'](p.id)
-        if (sessions.length === 0) {
-          push('warn', `“${p.name}” has nothing to schedule.`)
-          return
-        }
-        const now = Date.now()
-        /*
-         * A new schedule, never over the loaded one.
-         *
-         * This used to keep the loaded schedule's id and replace every session
-         * in it, so a church that had built its order of service — the times,
-         * the ministers, what part of the service each item is, what each may
-         * put on the screens by itself — lost all of it to one click on a
-         * playlist, with nothing to undo it. The Timer screen's own version of
-         * this was fixed; this one was not.
-         */
-        await saveSchedule({
-          id: newId(),
-          // Named apart from the playlist so the two never read as one thing
-          // in a list of schedules.
-          name: `${p.name} (songs)`,
-          sessions,
-          createdAt: now,
-          updatedAt: now,
-          version: SCHEDULE_VERSION
-        })
-        setScreen('timer')
-        push('success', `Built ${sessions.length} sessions from “${p.name}”.`)
-      } catch (err) {
-        push('error', `Could not build a schedule. ${err instanceof Error ? err.message : ''}`.trim())
-      }
-    },
-    [push, saveSchedule, setScreen]
-  )
 
   const exportPlaylist = useCallback(
     async (p: Playlist): Promise<void> => {
@@ -916,7 +876,6 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       },
       { label: 'Duplicate', disabled: !p, onSelect: () => p && void duplicatePlaylist(p) },
       { label: 'Export playlist', disabled: !p, onSelect: () => p && void exportPlaylist(p) },
-      { label: 'Load into timer schedule', disabled: !p, onSelect: () => p && void loadIntoSchedule(p) },
       ...(p && playlistFolders.length ? [moveToMenu({ kind: 'playlist', id: p.id }, p.folderId ?? null)] : []),
       { sep: true },
       {
@@ -927,7 +886,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       }
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [duplicatePlaylist, exportPlaylist, loadIntoSchedule, playlistFolders, playlists]
+    [duplicatePlaylist, exportPlaylist, playlistFolders, playlists]
   )
 
   /**
@@ -942,9 +901,6 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     else if (p.id !== activePlaylistId) setActivePlaylist(p.id)
     else setLibraryView({ kind: 'playlist' })
   }
-
-  /** How many things a playlist actually holds. Headings ride in the same list, so they are taken off. */
-  const contentCount = (p: Playlist): number => p.itemIds.length - (p.separators?.length ?? 0)
 
   /** Takes a heading out of the running order, record and all. */
   const removeSeparator = async (id: Id): Promise<void> => {
@@ -1086,7 +1042,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     }
     const held = items.filter((i) => i.folderId && inside.has(i.folderId)).length
     if (held === 0 && inside.size === 1) return `Delete “${name}”?`
-    const what = held ? `its ${held} item${held === 1 ? '' : 's'}` : 'the folders in it'
+    const what = held ? `its ${held} presentation${held === 1 ? '' : 's'}` : 'the folders in it'
     return `Delete “${name}” and ${what}? You can restore it from Settings → Recovery.`
   }
 
@@ -1811,7 +1767,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                         <Chevron open={on} />
                         <span className={s.rowName}>{p.name}</span>
                       </button>
-                      <span className={s.rowCount}>{contentCount(p)}</span>
+                      <span className={s.rowCount}>{presentationCount(p)}</span>
                     </div>
                   )
                 })}
@@ -1850,8 +1806,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
               <button
                 type="button"
                 className={s.plusBtn}
-                title="Add service item"
-                aria-label="Add service item"
+                title="Add content"
+                aria-label="Add content"
                 onClick={(e) => {
                   /*
                    * A heading is only offered where one can go. Outside a
@@ -1907,7 +1863,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                 className={cx(s.rowList, s.paneScroll)}
                 spacerClassName={s.listSpacer}
                 role="listbox"
-                aria-label="Folder items"
+                aria-label="Presentations in this folder"
                 aria-multiselectable
                 count={folderItems.length}
                 rowKey={(i) => folderItems[i]?.id ?? ''}
@@ -1947,7 +1903,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         confirmLabel="Delete"
         message={
           confirm?.kind === 'playlist'
-            ? `Delete “${confirm.name}”? Its items stay in the library.`
+            ? `Delete “${confirm.name}”? Its presentations stay in the library.`
             : confirm?.kind === 'playlistFolder'
               ? playlistFolderDeleteMessage(confirm.id, confirm.name)
               : confirm

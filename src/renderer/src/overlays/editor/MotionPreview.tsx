@@ -7,7 +7,7 @@ import React, { useLayoutEffect, useMemo, useState } from 'react'
 import type { Slide } from '@shared/types'
 import { ENTRANCE_MS, ENTRANCE_STAGGER_MS } from '@shared/entrance'
 import { entrancesOf, exitSpan, stepsSpan } from '@shared/motion'
-import { ClockedSlideViewAuto } from './clock'
+import { SlideViewAuto } from '@/components/slide/SlideView'
 import { SilentMedia } from '@/components/slide/MediaFrame'
 import { VideoInputs } from '@/components/slide/LiveInput'
 import { useStore } from '@/store'
@@ -83,7 +83,7 @@ export const MotionPreview: React.FC<{
         >
           <SilentMedia.Provider value>
             <VideoInputs.Provider value={inputs}>
-              <ClockedSlideViewAuto
+              <SlideViewAuto
                 transparency
                 allLayers
                 slide={slide}

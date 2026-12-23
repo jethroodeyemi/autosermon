@@ -305,7 +305,7 @@ describe('a folder the assistant made', () => {
   it('goes with the item the same request made in it', async () => {
     const made = await act('create_folder', { name: 'Undo with a song' }, 'request-folder')
     const id = made.data?.folderId as string
-    const song = await act('create_item', { name: 'Undo song', kind: 'song', folderId: id, text: 'La la' }, 'request-folder')
+    const song = await act('create_item', { name: 'Undo song', folderId: id, text: 'La la' }, 'request-folder')
     const out = await act('undo_last')
     expect(out.summary).toMatch(/^Undid: /)
     expect(out.summary).not.toMatch(/kept /)

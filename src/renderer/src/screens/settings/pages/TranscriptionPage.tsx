@@ -5,6 +5,9 @@
  * needs a provider key (written straight into the encrypted store and never
  * read back) or the AutoSermon account; Remote needs the address of another
  * AutoSermon, which Test connects to exactly as Remote mode will.
+ *
+ * Under them the microphone, whether the app acts on what the room asks for,
+ * and how long transcripts are kept.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiProviderId, Settings, TranscriptionMode } from '@shared/types'
@@ -16,13 +19,11 @@ import { bytes } from '@/lib/format'
 import { isMac } from '@/lib/chord'
 import { useModelSetup } from '@/hooks/useModelSetup'
 import { CLOUD_TRANSCRIPTION_LIVE, CLOUD_SOON } from '@shared/cloud'
+import { AccessRow } from '../AccessRow'
 import {
-  ActionRow,
   NoteRow,
-  NumberRow,
   PageBusy,
   PageHead,
-  PageTabs,
   SecretRow,
   SegRow,
   SelectRow,
@@ -30,12 +31,9 @@ import {
   StatusRow,
   SwitchRow,
   TextRow,
-  useSettings,
-  useSettingsTab
+  useSettings
 } from '../SettingsScreen'
 import c from '../settings.module.css'
-
-const TABS = ['Transcription', 'Microphone', 'Advanced']
 
 /*
  * Taken from the setting rather than restated here: this list was a second
@@ -98,60 +96,55 @@ interface LocalModel {
 }
 
 export const TranscriptionPage: React.FC = () => {
-  const [tab, setTab] = useSettingsTab(TABS)
+  const settings = useSettings()
+  if (!settings) return <PageBusy />
   return (
     <>
       <PageHead id="transcription" />
-      <PageTabs tabs={TABS} value={tab} onChange={setTab} />
-      {tab === 'Microphone' ? <MicrophoneTab /> : tab === 'Advanced' ? <AdvancedTab /> : <ModeTab />}
+      <Stack>
+        <ModeCard settings={settings} />
+        <MicrophoneCard settings={settings} />
+        <OptionsCard settings={settings} />
+      </Stack>
     </>
   )
 }
 
-/* ------------------------------------------------------------ mode tab */
+/* ---------------------------------------------------------------- mode */
 
-const ModeTab: React.FC = () => {
-  const settings = useSettings()
+const ModeCard: React.FC<{ settings: Settings }> = ({ settings }) => {
   const patchSettings = useStore((s) => s.patchSettings)
-  const setSettingsPage = useStore((s) => s.setSettingsPage)
   const running = useStore((s) => s.transcription.state)
-  if (!settings) return <PageBusy />
   const t = settings.transcription
 
   return (
-    <Stack>
-      <Card title="Transcription mode">
-        <SegRow
-          label="Mode"
-          value={t.mode}
-          options={[
-            { value: 'cloud' as TranscriptionMode, label: 'Cloud', title: 'Send audio to a cloud provider' },
-            { value: 'local' as TranscriptionMode, label: 'Local', title: 'Run a model on this computer' },
-            { value: 'remote' as TranscriptionMode, label: 'Remote', title: 'Use a server on your network' }
-          ]}
-          onChange={(mode) => void patchSettings({ transcription: { mode } })}
-        />
-        {running === 'listening' || running === 'starting' ? (
-          <NoteRow tone="warn">Applies the next time transcription starts</NoteRow>
-        ) : null}
+    <Card title="Speech">
+      <SegRow
+        label="Mode"
+        value={t.mode}
+        options={[
+          { value: 'cloud' as TranscriptionMode, label: 'Cloud', title: 'Send audio to a cloud provider' },
+          { value: 'local' as TranscriptionMode, label: 'Local', title: 'Run a model on this computer' },
+          { value: 'remote' as TranscriptionMode, label: 'Remote', title: 'Use a server on your network' }
+        ]}
+        onChange={(mode) => void patchSettings({ transcription: { mode } })}
+      />
 
-        {t.mode === 'cloud' ? <CloudSection provider={t.cloudProvider} settings={settings} /> : null}
-        {t.mode === 'local' ? <LocalSection current={t.localModel} language={t.language} /> : null}
-        {t.mode === 'remote' ? <RemoteSection url={t.remoteUrl} /> : null}
+      {t.mode === 'cloud' ? <CloudSection provider={t.cloudProvider} settings={settings} /> : null}
+      {t.mode === 'local' ? <LocalSection current={t.localModel} language={t.language} /> : null}
+      {t.mode === 'remote' ? <RemoteSection url={t.remoteUrl} /> : null}
 
-        <SelectRow
-          label="Recognition language"
-          value={t.language}
-          options={LANGUAGES}
-          onChange={(language) => void patchSettings({ transcription: { language } })}
-        />
-        {/* Cloud and the microphone take it at once; a running engine keeps the old language until it restarts. */}
-        {running === 'listening' || running === 'starting' ? (
-          <NoteRow tone="warn">Takes full effect the next time transcription starts</NoteRow>
-        ) : null}
-        <ActionRow label="AI providers" button="Open" onClick={() => setSettingsPage('ai')} />
-      </Card>
-    </Stack>
+      <SelectRow
+        label="Language"
+        value={t.language}
+        options={LANGUAGES}
+        onChange={(language) => void patchSettings({ transcription: { language } })}
+      />
+      {/* The running engine keeps the mode, model and language it started with. */}
+      {running === 'listening' || running === 'starting' ? (
+        <NoteRow tone="warn">Changes apply the next time transcription starts</NoteRow>
+      ) : null}
+    </Card>
   )
 }
 
@@ -450,25 +443,23 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
              * backend that fails to load says nothing at all.
              */
             engine.backend !== 'cpu' ? (
-              <Badge color="var(--accent)">Ready · graphics card</Badge>
+              <Badge>Ready · graphics card</Badge>
             ) : engine.resident ? (
               <Badge>Ready · fast</Badge>
             ) : (
-              <Badge color="var(--warn)" title="Reinstall the engine to speed it up">
+              <Badge color="var(--warning)" title="Reinstall the engine to speed it up">
                 Ready · slow
               </Badge>
             )
-          ) : ownEngine(running) ? (
-            <Badge>For Base and Small</Badge>
           ) : (
-            <Badge color="var(--warn)">Needed</Badge>
+            <Badge color="var(--warning)">Needed</Badge>
           )}
         </span>
         {engine?.path ? (
           <span className={c.listSub}>{engine.path}</span>
         ) : engine?.missingChosen ? (
           <span className={c.listSub}>The chosen engine is missing</span>
-        ) : ownEngine(running) || canInstallEngine ? null : (
+        ) : canInstallEngine ? null : (
           /* Where there is a download, it comes with the first model, so there is nothing to say. */
           <span className={c.listSub}>No download available for this computer</span>
         )}
@@ -510,6 +501,13 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
     </div>
   )
 
+  /*
+   * Only while a Whisper model needs it, or has one to change: NVIDIA's pair
+   * brings its own, and a row for an engine nothing runs is a row to wonder
+   * about.
+   */
+  const showEngine = !ownEngine(running) || Boolean(engine?.path)
+
   const setupNote =
     setup && setup.state !== 'downloading' ? (
       <NoteRow
@@ -528,7 +526,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
     <>
       {setupNote}
       {languageNote}
-      {engineRow}
+      {showEngine ? engineRow : null}
       {models.map((m) => (
         <div key={m.id} className={c.listRow}>
           <span className={c.listMain}>
@@ -543,7 +541,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
               <Badge>{m.tag}</Badge>
               {m.recommended ? (
                 <Badge
-                  color="var(--accent)"
+                  color="var(--fg)"
                   title={speeds[m.id] ? `Measured at ${speeds[m.id].ratio.toFixed(1)}× real time` : undefined}
                 >
                   Recommended
@@ -744,10 +742,9 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
   )
 }
 
-/* ------------------------------------------------------ microphone tab */
+/* ---------------------------------------------------------- microphone */
 
-const MicrophoneTab: React.FC = () => {
-  const settings = useSettings()
+const MicrophoneCard: React.FC<{ settings: Settings }> = ({ settings }) => {
   const patchSettings = useStore((s) => s.patchSettings)
   const { push } = useToast()
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -834,7 +831,6 @@ const MicrophoneTab: React.FC = () => {
     }
   }
 
-  if (!settings) return <PageBusy />
   const t = settings.transcription
 
   const found = [
@@ -857,191 +853,125 @@ const MicrophoneTab: React.FC = () => {
   const options = missing ? [...found, { value: t.microphoneId, label: 'Not connected' }] : found
 
   return (
-    <Stack>
-      <Card title="Input">
-        <SelectRow
-          label="Microphone"
-          desc={needsPermission ? 'Run the test once to show device names' : undefined}
-          value={options.some((o) => o.value === t.microphoneId) ? t.microphoneId : 'default'}
-          options={options}
-          onChange={(microphoneId) => void patchSettings({ transcription: { microphoneId } })}
-        />
-        <SwitchRow
-          label="Noise reduction"
-          desc="Can cut held notes; leave off for choirs"
-          checked={t.noiseReduction}
-          onChange={(noiseReduction) => void patchSettings({ transcription: { noiseReduction } })}
-        />
-        <SegRow
-          label="Sample rate"
-          desc="Asked of the microphone; some use their own"
-          value={String(t.sampleRate)}
-          options={[
-            { value: '16000', label: '16 kHz' },
-            { value: '44100', label: '44.1 kHz' },
-            { value: '48000', label: '48 kHz', title: 'Matches most USB interfaces' }
-          ]}
-          onChange={(v) => void patchSettings({ transcription: { sampleRate: Number(v) as 16000 | 44100 | 48000 } })}
-        />
-        <Row label="Input level">
-          <span className={c.controls}>
-            <span className={c.meter} aria-hidden>
-              <span className={c.meterFill} style={{ width: `${Math.round(level * 100)}%` }} />
-            </span>
-            <Button onClick={() => (testing ? stopTest() : void startTest(t.microphoneId))}>
-              {testing ? 'Stop test' : 'Test'}
-            </Button>
+    <Card title="Microphone">
+      <AccessRow kind="microphone" onGranted={() => void enumerate()} />
+      <SelectRow
+        label="Microphone"
+        desc={needsPermission ? 'Run the test once to show device names' : undefined}
+        value={options.some((o) => o.value === t.microphoneId) ? t.microphoneId : 'default'}
+        options={options}
+        onChange={(microphoneId) => void patchSettings({ transcription: { microphoneId } })}
+      />
+      <SwitchRow
+        label="Noise reduction"
+        desc="Can cut held notes; leave off for choirs"
+        checked={t.noiseReduction}
+        onChange={(noiseReduction) => void patchSettings({ transcription: { noiseReduction } })}
+      />
+      <Row label="Input level">
+        <span className={c.controls}>
+          <span className={c.meter} aria-hidden>
+            <span className={c.meterFill} style={{ width: `${Math.round(level * 100)}%` }} />
           </span>
-        </Row>
-      </Card>
-    </Stack>
+          <Button onClick={() => (testing ? stopTest() : void startTest(t.microphoneId))}>
+            {testing ? 'Stop test' : 'Test'}
+          </Button>
+        </span>
+      </Row>
+    </Card>
   )
 }
 
-/* -------------------------------------------------------- advanced tab */
+/* ------------------------------------------------- requests and history */
 
-const AdvancedTab: React.FC = () => {
-  const settings = useSettings()
+/** How long transcripts can be kept, in days; 0 keeps none. */
+const KEEP: Array<{ days: number; label: string }> = [
+  { days: 0, label: 'Never' },
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 365, label: '1 year' },
+  { days: 3650, label: '10 years' }
+]
+
+const DAY_MS = 86_400_000
+
+const OptionsCard: React.FC<{ settings: Settings }> = ({ settings }) => {
   const patchSettings = useStore((s) => s.patchSettings)
-  const setOverlay = useStore((s) => s.setOverlay)
-  const [confirmOff, setConfirmOff] = useState<number | null>(null)
+  const [losing, setLosing] = useState<{ days: number; count: number } | null>(null)
   const { push } = useToast()
-  if (!settings) return <PageBusy />
   const t = settings.transcription
-
   const r = settings.voice.requests
-  const patchRequests = (next: Partial<typeof r>): void => void patchSettings({ voice: { requests: next } })
+
+  const kept = t.keepHistory ? t.historyDays : 0
+  // A number of days set before this was a list, or by the assistant, stays on it.
+  const options = KEEP.some((o) => o.days === kept)
+    ? KEEP
+    : [...KEEP, { days: kept, label: `${kept} days` }].sort((a, b) => a.days - b.days)
+
+  const keep = (days: number): Promise<void> =>
+    patchSettings({ transcription: days > 0 ? { keepHistory: true, historyDays: days } : { keepHistory: false } })
 
   /*
-   * Turning history off deletes what was kept, so it asks first when there is
-   * something to lose. It used to delete everything at the next launch with
-   * nothing said, which is not what a switch reads as.
+   * A shorter time deletes what is older at once, and Never deletes them all,
+   * so it asks first when there is something to lose.
    */
-  const setHistory = async (keepHistory: boolean): Promise<void> => {
-    if (!keepHistory) {
-      let saved = 0
+  const choose = async (days: number): Promise<void> => {
+    if (days === kept) return
+    if (days < kept) {
+      let count = 0
       try {
-        saved = (await window.autosermon['transcribe:sessions']()).length
+        const cutoff = days > 0 ? Date.now() - days * DAY_MS : Infinity
+        count = (await window.autosermon['transcribe:sessions']()).filter((s) => s.startedAt < cutoff).length
       } catch (err) {
         push('error', `Could not read the saved transcripts. ${err instanceof Error ? err.message : String(err)}`)
         return
       }
-      if (saved > 0) {
-        setConfirmOff(saved)
+      if (count > 0) {
+        setLosing({ days, count })
         return
       }
     }
-    await patchSettings({ transcription: { keepHistory } })
+    await keep(days)
   }
 
   return (
-    <Stack>
-      {/*
-       * Suggest is the default because fifteen recorded
-       * services show what the room asks for but never what the operator did
-       * about it, so a church watches the rail before it lets the app act.
-       */}
-      <Card title="Requests from the room">
+    <>
+      <Card title="Options">
+        {/*
+         * Suggest is the default because fifteen recorded
+         * services show what the room asks for but never what the operator did
+         * about it, so a church watches the rail before it lets the app act.
+         */}
         <SegRow
-          label="Mode"
+          label="Requests from the room"
+          desc="Such as “next slide please” or “can we have Romans 8”"
           value={r.mode}
           options={[
             { value: 'off', label: 'Ignore', title: 'Never listen for requests' },
             { value: 'suggest', label: 'Suggest', title: 'Offer changes on the transcript rail; a verse still stays up while it is read' },
             { value: 'act', label: 'Act', title: 'Carry out requests, with undo' }
           ]}
-          onChange={(mode) => patchRequests({ mode: mode as typeof r.mode })}
+          onChange={(mode) => void patchSettings({ voice: { requests: { mode } } })}
         />
-        <SwitchRow
-          label="Scripture"
-          desc="“Media, can you give us Zechariah 4:7”"
-          checked={r.scripture}
-          disabled={r.mode === 'off'}
-          onChange={(scripture) => patchRequests({ scripture })}
-        />
-        <SwitchRow
-          label="Slides"
-          desc="“Next slide please”"
-          checked={r.deck}
-          disabled={r.mode === 'off'}
-          onChange={(deck) => patchRequests({ deck })}
-        />
-        <SwitchRow
-          label="Translations"
-          desc="“In the Amplified”"
-          checked={r.translation}
-          disabled={r.mode === 'off'}
-          onChange={(translation) => patchRequests({ translation })}
-        />
-        <SwitchRow
-          label="Keep a verse up when asked"
-          desc="“Leave it up”"
-          checked={r.holdTimer}
-          disabled={r.mode === 'off'}
-          onChange={(holdTimer) => patchRequests({ holdTimer })}
-        />
-        <NumberRow
-          label="Holds per verse"
-          desc="Each hold restarts the clear timer"
-          value={r.holdRenewals}
-          min={1}
-          max={10}
-          disabled={r.mode === 'off' || !r.holdTimer}
-          onCommit={(holdRenewals) => patchRequests({ holdRenewals })}
-        />
-        <SwitchRow
-          label="Clear the screen when asked"
-          checked={r.takeDown}
-          disabled={r.mode === 'off'}
-          onChange={(takeDown) => patchRequests({ takeDown })}
-        />
-        <SwitchRow
-          label="Follow spoken verse numbers"
-          desc="“Verse 7”, within the passage on screen"
-          checked={r.followReader}
-          disabled={r.mode === 'off' || !r.scripture}
-          onChange={(followReader) => patchRequests({ followReader })}
-        />
-      </Card>
-      <Card title="Advanced">
-        <SwitchRow
-          label="Keep transcript history"
-          checked={t.keepHistory}
-          onChange={(keepHistory) => void setHistory(keepHistory)}
-        />
-        <NumberRow
-          label="Retention"
-          value={t.historyDays}
-          min={1}
-          max={3650}
-          disabled={!t.keepHistory}
-          onCommit={(historyDays) => void patchSettings({ transcription: { historyDays } })}
-          right={<span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>days</span>}
-        />
-        <NumberRow
-          label="Silence timeout"
-          desc="Pause before a paragraph break"
-          value={t.silenceTimeout}
-          min={1}
-          max={120}
-          onCommit={(silenceTimeout) => void patchSettings({ transcription: { silenceTimeout } })}
-          right={<span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>seconds</span>}
-        />
-        <ActionRow
-          label="Transcript history"
-          button="Open"
-          onClick={() => setOverlay({ transcriptHistoryOpen: true })}
+        <SelectRow
+          label="Keep transcripts"
+          value={String(kept)}
+          options={options.map((o) => ({ value: String(o.days), label: o.label }))}
+          onChange={(days) => void choose(Number(days))}
         />
       </Card>
       <ConfirmDialog
-        open={confirmOff !== null}
-        title="Turn off transcript history?"
+        open={losing !== null}
+        title="Delete saved transcripts?"
         danger
-        confirmLabel="Turn off"
-        message={confirmOff ? `${confirmOff} saved ${confirmOff === 1 ? 'transcript is' : 'transcripts are'} deleted` : ''}
-        onConfirm={() => void patchSettings({ transcription: { keepHistory: false } })}
-        onClose={() => setConfirmOff(null)}
+        confirmLabel="Delete"
+        message={losing ? `${losing.count} saved ${losing.count === 1 ? 'transcript is' : 'transcripts are'} deleted` : ''}
+        onConfirm={() => {
+          if (losing) void keep(losing.days)
+        }}
+        onClose={() => setLosing(null)}
       />
-    </Stack>
+    </>
   )
 }

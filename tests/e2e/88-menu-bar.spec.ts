@@ -112,7 +112,7 @@ test('the Output menu has no Scripture Theme item: a scripture theme is a theme,
   expect(labels.filter((l) => /scripture/i.test(l)), 'an entry for the old scripture theme editor').toEqual([])
 })
 
-test('Audience On, Audience Off, Blackout and Clear Output drive the program', async () => {
+test('Audience On, Audience Off and Clear Output drive the program', async () => {
   await invoke(h.page, 'program:setLive', false)
   await clickMenu('Output', 'Audience On')
   await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(true)
@@ -122,12 +122,6 @@ test('Audience On, Audience Off, Blackout and Clear Output drive the program', a
   await expect(h.page.locator('[data-tour="audience"]')).toHaveAttribute('aria-pressed', 'false')
   await clickMenu('Output', 'Audience On')
   await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(true)
-
-  const before = (await invoke<ProgramState>(h.page, 'program:state')).blackout
-  await clickMenu('Output', 'Blackout')
-  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).blackout).toBe(!before)
-  await clickMenu('Output', 'Blackout')
-  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).blackout).toBe(before)
 
   await invoke(h.page, 'program:show', {
     type: 'slide',
@@ -170,8 +164,8 @@ test('New Playlist asks for its name, on the service screen', async () => {
   await h.page.keyboard.press('Escape')
 })
 
-test('New Item asks where the new presentation goes', async () => {
-  await clickMenu('File', 'New Item')
+test('New Presentation asks where the new presentation goes', async () => {
+  await clickMenu('File', 'New Presentation')
   await expect(h.page.getByRole('dialog', { name: 'New presentation' })).toBeVisible()
   await h.page.keyboard.press('Escape')
 })
@@ -184,25 +178,14 @@ test('Settings and About open their pages', async () => {
   await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('version')
 })
 
-test('Choose Display ▸ Pick Automatically puts the first output on a connected monitor', async () => {
-  /*
-   * It was labelled "No output display" and picked a monitor anyway. The label
-   * now says what it does: the choice is recorded as "automatic", and the
-   * first output lands on a monitor that is connected, full screen, never as
-   * a floating window.
-   */
-  const displays = await invoke<Array<{ id: number }>>(h.page, 'program:displays')
-  test.skip(displays.length === 0, 'needs a monitor')
-  const chosen = (): Promise<number | null> =>
-    invoke<{ display: { displayId: number | null } }>(h.page, 'settings:get').then((s) => s.display.displayId)
-
-  // A concrete choice first, so the menu item has something to change.
-  await invoke(h.page, 'program:setDisplay', displays[0]!.id)
-  await expect.poll(chosen).toBe(displays[0]!.id)
-
-  await clickMenu('Output', 'Choose Display', 'Pick Automatically')
-  await expect.poll(chosen).toBeNull()
-  const first = (await invoke<ProgramState>(h.page, 'program:state')).outputs[0]!
-  expect(first.windowed, 'picking automatically must not make a floating window').toBe(false)
-  expect(displays.map((d) => d.id), 'the first output must be on a connected monitor').toContain(first.displayId)
+test('Output Settings… opens Settings → Outputs, where each screen’s display is chosen', async () => {
+  const labels = await h.app.evaluate(({ Menu }) => {
+    const output = Menu.getApplicationMenu()?.items.find((m) => m.label.replace(/&/g, '') === 'Output')
+    return (output?.submenu?.items ?? []).map((m) => m.label.replace(/&/g, ''))
+  })
+  // It moved the first screen alone, whatever the others were on.
+  expect(labels).not.toContain('Choose Display')
+  await clickMenu('Output', 'Output Settings…')
+  await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('display')
+  await expect(h.page.getByRole('button', { name: 'Identify' })).toBeVisible()
 })

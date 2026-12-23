@@ -4,17 +4,15 @@
  * Anything that depends on renderer state (the current playlist, the live
  * slide, an open editor) is expressed as a `menu:action` event rather than
  * being executed here — main has no idea what the operator is looking at.
- * The menu is rebuilt whenever the display topology changes so the
- * Output ▸ Choose display submenu stays truthful.
+ * The menu is rebuilt as the saved looks change, for the Output ▸ Looks submenu.
  */
 import { app, BrowserWindow, Menu, shell, type BaseWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { chordToAccelerator } from '../shared/accelerator'
 import type { AppMenuItem, EditCommand } from '../shared/chrome'
 import type { ServiceContext } from './context'
 import { requestQuit } from './closeGuard'
-import { onMainEvent } from './ipc'
 import { log } from './log'
-import { getMainWindow, listDisplays, onDisplaysChanged, zoomWindow } from './windows'
+import { getMainWindow, zoomWindow } from './windows'
 
 /** A menu item's window, which the type widens past BrowserWindow, as zoomWindow wants it. */
 function zoomWindowIfReal(win: BaseWindow | undefined, step: number | null): void {
@@ -24,9 +22,7 @@ function zoomWindowIfReal(win: BaseWindow | undefined, step: number | null): voi
 const DOCS_URL = 'https://autosermon.app/docs'
 const ISSUES_URL = 'https://autosermon.app/contact'
 
-let unsubscribeDisplays: (() => void) | null = null
 let unsubscribeSettings: (() => void) | null = null
-let unsubscribeEvents: (() => void) | null = null
 
 function openExternal(url: string): void {
   shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
@@ -41,34 +37,14 @@ const looksKey = (settings: ReturnType<ServiceContext['settings']>): string =>
     [settings.hotkeys?.slideSearch, settings.hotkeys?.openSettings]
   ])
 
-/** Blackout's tick, set to how the program is now: it is switched from the keys, the header and MIDI as well. */
-function tickBlackout(on: boolean): void {
-  const item = Menu.getApplicationMenu()?.getMenuItemById('blackout')
-  if (item && item.checked !== on) item.checked = on
-}
-
 export function buildMenu(ctx: ServiceContext): void {
-  // Rebuild on monitor changes so "Choose display" never lists a dead monitor.
-  if (!unsubscribeDisplays) {
-    unsubscribeDisplays = onDisplaysChanged(() => buildMenu(ctx))
-  }
-  // And when the choice is made anywhere else, so its tick follows it.
+  // Built again as a look is made, renamed or chosen anywhere else, so its tick follows it.
   if (!unsubscribeSettings) {
-    let shown = ctx.settings().display.displayId
     let looks = looksKey(ctx.settings())
     unsubscribeSettings = ctx.onSettingsChanged((next) => {
-      // The display chosen, and the looks with the live one ticked.
-      if (next.display.displayId === shown && looksKey(next) === looks) return
-      shown = next.display.displayId
+      if (looksKey(next) === looks) return
       looks = looksKey(next)
       buildMenu(ctx)
-    })
-  }
-
-  // And Blackout's, which is changed from many places and was only read when the menu was built.
-  if (!unsubscribeEvents) {
-    unsubscribeEvents = onMainEvent((event) => {
-      if (event.type === 'program:state') tickBlackout(event.state.blackout)
     })
   }
 
@@ -79,7 +55,6 @@ export function buildMenu(ctx: ServiceContext): void {
       ctx.emit({ type: 'menu:action', action })
 
   const settings = ctx.settings()
-  const activeDisplayId = settings.display.displayId
 
   /*
    * The shortcut of an entry that is also a hotkey: the key set for it, and none
@@ -93,34 +68,12 @@ export function buildMenu(ctx: ServiceContext): void {
     if (!accelerator) return {}
     return isMac ? { accelerator } : { accelerator, registerAccelerator: false }
   }
-  const blackout = ctx.services.program?.state().blackout ?? false
-
-  /*
-   * These move the first output. "Pick Automatically" gives it a free monitor,
-   * not the operator's own or the primary while there is another. It was
-   * called "No output display", and it never meant that.
-   */
-  const displayItems: MenuItemConstructorOptions[] = [
-    {
-      label: 'Pick Automatically',
-      type: 'radio',
-      checked: activeDisplayId === null,
-      click: send('output:display:none')
-    },
-    { type: 'separator' },
-    ...listDisplays().map<MenuItemConstructorOptions>((display) => ({
-      label: `${display.label}${display.primary ? ' (primary)' : ''} — ${display.bounds.width}×${display.bounds.height}`,
-      type: 'radio',
-      checked: activeDisplayId === display.id,
-      click: send(`output:display:${display.id}`)
-    }))
-  ]
 
   const fileMenu: MenuItemConstructorOptions = {
     label: '&File',
     submenu: [
       { label: 'New Playlist', accelerator: 'CmdOrCtrl+Shift+N', click: send('playlist:new') },
-      { label: 'New Item', accelerator: 'CmdOrCtrl+N', click: send('item:new') },
+      { label: 'New Presentation', accelerator: 'CmdOrCtrl+N', click: send('item:new') },
       { type: 'separator' },
       { label: 'Import…', accelerator: 'CmdOrCtrl+O', click: send('doc:import') },
       { label: 'Export…', accelerator: 'CmdOrCtrl+Shift+E', click: send('doc:export') },
@@ -138,7 +91,7 @@ export function buildMenu(ctx: ServiceContext): void {
             { type: 'separator' },
             { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
             { type: 'separator' },
-            // Not the quit role: with an editor's edits unsaved, leaving asks first (closeGuard.ts).
+            // Not the quit role: an editor's edits are saved before the app leaves (closeGuard.ts).
             { label: 'Exit', accelerator: process.platform === 'win32' ? undefined : 'CmdOrCtrl+Q', click: () => requestQuit(getMainWindow()) }
           ] as MenuItemConstructorOptions[]))
     ]
@@ -232,21 +185,10 @@ export function buildMenu(ctx: ServiceContext): void {
       { label: 'Stage Off', click: send('stage:off') },
       { type: 'separator' },
       { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
-      {
-        id: 'blackout',
-        label: 'Blackout',
-        accelerator: 'CmdOrCtrl+Shift+B',
-        type: 'checkbox',
-        checked: blackout,
-        // From how the program is, not from the tick, so a tick that fell behind cannot turn it the wrong way.
-        click: () => {
-          const on = !(ctx.services.program?.state().blackout ?? false)
-          void ctx.invoke('program:blackout', on).catch((err) => log.warn(`menu: could not switch blackout: ${String(err)}`))
-        }
-      },
       { type: 'separator' },
-      { label: 'Choose Display', submenu: displayItems },
-      { label: 'Looks', submenu: lookItems }
+      { label: 'Looks', submenu: lookItems },
+      // Which monitor each screen is on, as ProPresenter's Configure Screens.
+      { label: 'Output Settings…', click: send('output:settings') }
     ]
   }
 
@@ -335,8 +277,8 @@ const accelOf = (item: MenuItem): string | undefined => {
 /**
  * The application menu as the renderer's title bar draws it (TitleBar.tsx).
  *
- * Read from the menu itself each time, so a tick that moved — Blackout, the
- * display chosen — is shown as it is now, and nothing is written down twice.
+ * Read from the menu itself each time, so a tick that moved, such as the
+ * live look's, is shown as it is now, and nothing is written down twice.
  */
 export function appMenuModel(): AppMenuItem[] {
   const walk = (items: MenuItem[], at: number[]): AppMenuItem[] =>
@@ -397,12 +339,8 @@ export function runEditCommand(command: unknown, win: unknown): void {
   contents[command as EditCommand]()
 }
 
-/** Stop rebuilding the menu on display changes (used during shutdown). */
+/** Stop rebuilding the menu (used during shutdown). */
 export function disposeMenu(): void {
-  unsubscribeDisplays?.()
-  unsubscribeDisplays = null
   unsubscribeSettings?.()
   unsubscribeSettings = null
-  unsubscribeEvents?.()
-  unsubscribeEvents = null
 }

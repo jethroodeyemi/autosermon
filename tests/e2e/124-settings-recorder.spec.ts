@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
-import { button, enter, failIpc, flip, openPage, recordShell, selectRow, setting, shellCalls, spyIpc, textRow, toast } from './settings-kit'
+import { button, enter, failIpc, flip, mediaAccess, openPage, recordShell, rowOf, selectRow, setting, shellCalls, spyIpc, textRow, toast } from './settings-kit'
 import type { RecorderStatus } from '../../src/shared/types'
 
 let h: Harness
@@ -99,6 +99,12 @@ async function reopenRecorder(): Promise<void> {
   await openPage(h, 'recorder')
 }
 
+/** What the browser says when a device is plugged in or taken out. */
+const plugged = (): Promise<void> =>
+  h.page.evaluate(() => {
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'))
+  })
+
 /** The id the browser gives a device, by its name. */
 const deviceId = (label: string): Promise<string> =>
   h.page.evaluate(async (name) => {
@@ -111,7 +117,7 @@ const status = (): Promise<RecorderStatus> => invoke<RecorderStatus>(h.page, 're
 test.beforeEach(async () => {
   await invoke(h.page, 'recorder:stop', 'both').catch(() => undefined)
   await invoke(h.page, 'settings:patch', {
-    recorder: { cameraId: 'default', videoAudioId: 'default', audioId: 'default', audioOnlyEnabled: false, outputFolder: '', naming: 'session-timestamp', videoBitrate: 6_000_000 }
+    recorder: { cameraId: 'default', videoAudioId: 'default', audioId: 'default', audioOnlyEnabled: false, outputFolder: '', videoBitrate: 6_000_000 }
   })
   await watchBrowser()
   await openPage(h, 'version')
@@ -120,45 +126,44 @@ test.beforeEach(async () => {
 /* -------------------------------------------------------------- devices */
 
 test.describe('Devices', () => {
-  test('Refresh devices lists a camera that was plugged in after the page opened', async () => {
+  test('a camera plugged in, or taken out, while the page is open changes the list', async () => {
     await openPage(h, 'recorder')
     const camera = selectRow(h.page, 'Camera')
     await expect(camera.locator('option')).toHaveText(['Default camera', 'fake_device_0'])
 
     await tweak({ extraCamera: true })
     await expect(camera.locator('option')).toHaveCount(2)
-    await button(h.page, 'Refresh devices').click()
+    await plugged()
 
     await expect(camera.locator('option')).toHaveText(['Default camera', 'fake_device_0', 'Hall camera'])
 
     await tweak({ extraCamera: false })
-    await button(h.page, 'Refresh devices').click()
+    await plugged()
     await expect(camera.locator('option')).toHaveText(['Default camera', 'fake_device_0'])
   })
 
-  test('Allow access appears when devices have no names, asks for the camera and microphone, and then names them', async () => {
+  test('Camera access and Microphone access are asked for only while the system has not given them', async () => {
+    await mediaAccess(h, 'granted')
+    await reopenRecorder()
+    await expect(selectRow(h.page, 'Camera')).toBeVisible()
+    await expect(h.page.getByText('Camera access', { exact: true })).toHaveCount(0)
+    await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)
+
+    await mediaAccess(h, 'denied')
     await tweak({ hideNames: true })
     await reopenRecorder()
-    await expect(button(h.page, 'Allow access')).toBeVisible()
-    await expect(selectRow(h.page, 'Camera').locator('option')).toHaveCount(2)
-    await expect(selectRow(h.page, 'Camera').locator('option').nth(1)).toHaveText(/^Camera /)
+    await expect(h.page.getByText('Camera access', { exact: true })).toBeVisible()
+    await expect(h.page.getByText('Microphone access', { exact: true })).toBeVisible()
+    await expect(selectRow(h.page, 'Camera').locator('option').nth(1), 'a device without access has no name').toHaveText(/^Camera /)
 
-    await button(h.page, 'Allow access').click()
-
-    await expect.poll(async () => (await asked()).at(-1)).toBe(JSON.stringify({ audio: true, video: true }))
-    await expect(button(h.page, 'Allow access')).toHaveCount(0)
+    // Given in the system's settings: read when the window comes back to the front, and the devices named.
+    await mediaAccess(h, 'granted')
+    await tweak({ hideNames: false })
+    await h.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(h.page.getByText('Camera access', { exact: true })).toHaveCount(0)
+    await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)
     await expect(selectRow(h.page, 'Camera').locator('option').nth(1)).toHaveText('fake_device_0')
     await expect(selectRow(h.page, 'Microphone').locator('option')).toContainText(['Fake Audio Input 1', 'Fake Audio Input 2'])
-  })
-
-  test('Allow access that is refused says so and leaves the button there', async () => {
-    await tweak({ hideNames: true, refuse: true })
-    await reopenRecorder()
-
-    await button(h.page, 'Allow access').click()
-
-    await expect(toast(h.page, 'Access was not granted. Permission denied')).toBeVisible()
-    await expect(button(h.page, 'Allow access')).toBeVisible()
   })
 
   test('Camera: the one chosen is saved, and the Recorder screen opens that camera', async () => {
@@ -311,29 +316,17 @@ test.describe('Output', () => {
     expect(normalize(dirname(file))).toBe(normalize(join(kept, 'audio')))
   })
 
-  test('File name: Time only names a take by the time alone, Session and time puts the session first', async () => {
-    await openPage(h, 'recorder')
-    const naming = selectRow(h.page, 'File name')
-
-    await naming.selectOption({ label: 'Time only (2026-01-17_10-30-00)' })
-    await expect.poll(() => setting<string>(h, 'recorder.naming')).toBe('timestamp')
+  test('a take is named by the session and the time', async () => {
     await invoke(h.page, 'recorder:start', 'audio', { audio: 'audio/webm' })
-    const bare = (await status()).audio.file ?? ''
+    const file = (await status()).audio.file ?? ''
     await invoke(h.page, 'recorder:stop', 'audio')
-    expect(bare.split(/[\\/]/).pop()).toMatch(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
-
-    await naming.selectOption({ label: 'Session and time (Worship-2026-01-17_10-30-00)' })
-    await expect.poll(() => setting<string>(h, 'recorder.naming')).toBe('session-timestamp')
-    await invoke(h.page, 'recorder:start', 'audio', { audio: 'audio/webm' })
-    const named = (await status()).audio.file ?? ''
-    await invoke(h.page, 'recorder:stop', 'audio')
-    expect(named.split(/[\\/]/).pop()).toMatch(/^[A-Za-z][\w-]*-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
+    expect(file.split(/[\\/]/).pop()).toMatch(/^[A-Za-z][\w-]*-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
   })
 
-  test('Recordings folder shows the space free on the disk it is on, also for a folder not made yet', async () => {
+  test('Output folder shows the space free on the disk it is on, also for a folder not made yet', async () => {
     const folder = join(scratch, 'not-made-yet', 'recordings')
     await openPage(h, 'recorder')
-    const row = h.page.locator('xpath=//span[normalize-space(text())="Recordings folder"]/ancestor::div[1]')
+    const row = rowOf(h.page, 'Output folder')
     await expect(row).toContainText(/\d[\d.,]* ?(GB|TB|MB) free of \d[\d.,]* ?(GB|TB)/)
 
     await enter(textRow(h.page, 'Output folder'), folder)
@@ -342,7 +335,7 @@ test.describe('Output', () => {
     await expect(row).toContainText(/free of/)
   })
 
-  test('Recordings folder → Open folder opens the folder in use, making it first when it is not there yet', async () => {
+  test('Open folder opens the folder in use, making it first when it is not there yet', async () => {
     const folder = join(scratch, 'to-open')
     await invoke(h.page, 'settings:patch', { recorder: { outputFolder: folder } })
     await recordShell(h)
@@ -355,7 +348,7 @@ test.describe('Output', () => {
     expect(existsSync(folder), 'the folder is made so the file browser has something to show').toBe(true)
   })
 
-  test('Recordings folder → Open folder says so when the folder cannot be opened', async () => {
+  test('Open folder says so when the folder cannot be opened', async () => {
     await openPage(h, 'recorder')
     await failIpc(h, 'recorder:openFolder')
 

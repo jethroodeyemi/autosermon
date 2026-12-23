@@ -19,7 +19,7 @@
  * called Text), the first takes its place, opacity, turn and entrance, and
  * the rest only its style, so they are not stacked on top of each other.
  */
-import type { Layer, TextLayer, Theme, ThemeTextSlot } from './types'
+import type { Layer, SlideBoxFit, TextLayer, Theme, ThemeTextSlot } from './types'
 
 /** The names the app gives its own text boxes, and the ones the shipped themes style. */
 export const TEXT_NAMES = { text: 'Text', title: 'Title', subtitle: 'Subtitle', reference: 'Reference' } as const
@@ -174,21 +174,37 @@ export const isPlainStack = (stack: readonly string[]): boolean => {
  *
  * `themeLayers` are the theme's layers as they are to be drawn (stamped with
  * their own ids where a slide keeps them), in the theme's own order.
+ *
+ * With `box` (the theme's slide box, shared/slide-box.ts), the slide's own
+ * layers the theme does not place, its pictures and the text boxes it leaves
+ * where they are, are set in it. `asMade`, for a slide with a look of its own
+ * (Slide.ownLook), its text boxes are left as its pictures are.
  */
-export const themedLayers = (own: readonly Layer[], themeLayers: readonly Layer[], theme: Theme): Layer[] => {
-  const match = matchSlots(own, theme)
-  const styled = own.map((l) => (l.kind === 'text' ? styledBySlot(l, match.get(l.id)!) : l))
+export const themedLayers = (
+  own: readonly Layer[],
+  themeLayers: readonly Layer[],
+  theme: Theme,
+  box: SlideBoxFit | null = null,
+  asMade = false
+): Layer[] => {
+  const match = asMade ? new Map<string, SlotMatch>() : matchSlots(own, theme)
+  const styled = own.map((l): Layer => {
+    const m = match.get(l.id)
+    if (l.kind !== 'text' || !m) return box ? { ...l, inBox: box } : l
+    const next = styledBySlot(l, m)
+    return box && !(m.place && m.slot.rect) ? { ...next, inBox: box } : next
+  })
   const stack = themeStack(theme)
   if (isPlainStack(stack)) return [...themeLayers, ...styled]
   const groups = new Map<string, Layer[]>()
   const pictures: Layer[] = []
   styled.forEach((l, i) => {
-    const raw = own[i]!
-    if (raw.kind !== 'text') {
+    const m = match.get(own[i]!.id)
+    if (!m) {
       pictures.push(l)
       return
     }
-    const key = stackKey.text(match.get(raw.id)!.slot.id)
+    const key = stackKey.text(m.slot.id)
     groups.set(key, [...(groups.get(key) ?? []), l])
   })
   const byKey = new Map(theme.layers.map((l, i) => [stackKey.layer(l.id), themeLayers[i]]))

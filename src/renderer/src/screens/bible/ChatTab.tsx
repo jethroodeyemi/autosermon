@@ -43,7 +43,6 @@ interface ResultCardProps {
   result: SearchResult
   selected: boolean
   starred: boolean
-  hoverPreview: boolean
   onSelect: (key: string, v: Verse) => void
   onGoLive: (key: string, v: Verse) => void
   onMenu: (e: React.MouseEvent, key: string, v: Verse) => void
@@ -56,7 +55,6 @@ const ResultCard = React.memo(function ResultCard({
   result,
   selected,
   starred,
-  hoverPreview,
   onSelect,
   onGoLive,
   onMenu,
@@ -68,7 +66,6 @@ const ResultCard = React.memo(function ResultCard({
       verse={result.verse}
       highlights={result.highlights}
       selected={selected}
-      hoverPreview={hoverPreview}
       starred={starred}
       onStar={onStar}
       onSelect={(v) => onSelect(key, v)}
@@ -164,7 +161,6 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
 
   const known = useMemo(() => translations.filter((t) => t.installed).map((t) => t.id), [translations])
   const noTranslations = translations.length > 0 && known.length === 0
-  const hoverPreview = settings?.bible.general.hoverPreview ?? false
   const threshold = settings?.bible.threshold ?? 80
 
   /*
@@ -425,7 +421,6 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
                 entryId={entry.id}
                 result={r}
                 selected={selectedKey === cardKey(entry.id, r.verse.ref)}
-                hoverPreview={hoverPreview}
                 starred={actions.isStarred(r.verse.ref)}
                 onStar={starCard}
                 onSelect={select}
@@ -492,8 +487,8 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
               }
             ]}
           />
-          {/* Only Online search with AI ranking on asks the provider anything. */}
-          <OfflineFallback when={!bibleSearchLocal && settings?.bible.paraphrase.mode !== 'offline'} />
+          {/* Only Online search asks the provider anything. */}
+          <OfflineFallback when={!bibleSearchLocal} />
           <label className={s.threshold} title="Minimum match score">
             Threshold
             <PercentField

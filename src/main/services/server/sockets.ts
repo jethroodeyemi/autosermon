@@ -11,7 +11,8 @@ import type { IncomingHttpHeaders, IncomingMessage, Server as HttpServer } from 
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 
-export const CHANNELS = ['program', 'timer', 'transcript'] as const
+/** `timer` is the schedule and the timer its session is on (TimerState); `timers` is every timer. */
+export const CHANNELS = ['program', 'timer', 'timers', 'transcript'] as const
 export type Channel = (typeof CHANNELS)[number]
 
 export const isChannel = (value: unknown): value is Channel =>

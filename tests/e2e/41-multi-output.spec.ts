@@ -48,8 +48,6 @@ test.afterAll(async () => {
         themeId: null,
         scriptureLayoutId: null,
         notesLayoutId: null,
-        blackout: false,
-        showTimer: false,
         enabled: true
       }).catch(() => undefined)
     }
@@ -291,7 +289,7 @@ test('an output theme repaints its own window and no other', async () => {
   await invoke(h.page, 'program:updateOutput', second!.id, { themeId: null })
 })
 
-test('per-output blackout cuts one screen; the program blackout cuts all', async () => {
+test('the program blackout cuts every screen', async () => {
   const first = await mainOutput()
   const second = await named(`${P} Foyer`)
   const winA = await awaitWindow(first!.id, 'output one')
@@ -302,15 +300,6 @@ test('per-output blackout cuts one screen; the program blackout cuts all', async
     await until(win, () => paintedText(win), (t) => t.includes(`${P} BLACKOUT`), 'slide never painted')
   }
 
-  await invoke(h.page, 'program:updateOutput', second!.id, { blackout: true })
-  await until(winB, () => paintedText(winB), (t) => !t.includes(`${P} BLACKOUT`), 'the foyer never went dark')
-  // The congregation still sees the service.
-  expect(await paintedText(winA)).toContain(`${P} BLACKOUT`)
-
-  await invoke(h.page, 'program:updateOutput', second!.id, { blackout: false })
-  await until(winB, () => paintedText(winB), (t) => t.includes(`${P} BLACKOUT`), 'the foyer never came back')
-
-  // The program's own blackout is the one that cuts everything.
   await invoke(h.page, 'program:blackout', true)
   for (const win of [winA, winB]) {
     await until(win, () => paintedText(win), (t) => !t.includes(`${P} BLACKOUT`), 'a screen stayed lit')
@@ -318,57 +307,6 @@ test('per-output blackout cuts one screen; the program blackout cuts all', async
   await invoke(h.page, 'program:blackout', false)
   for (const win of [winA, winB]) {
     await until(win, () => paintedText(win), (t) => t.includes(`${P} BLACKOUT`), 'a screen never came back')
-  }
-})
-
-test('a per-output timer shows on that screen alone', async () => {
-  const first = await mainOutput()
-  const second = await named(`${P} Foyer`)
-  const winA = await awaitWindow(first!.id, 'output one')
-  const winB = await awaitWindow(second!.id, 'the foyer output')
-
-  await invoke(h.page, 'program:show', slide(`${P} TIMER`))
-  await until(winB, () => paintedText(winB), (t) => t.includes(`${P} TIMER`), 'slide never painted')
-
-  // A stage display wants the countdown; the congregation does not.
-  await invoke(h.page, 'program:updateOutput', second!.id, { showTimer: true })
-  const clock = /\d+:\d\d/
-  await until(winB, () => paintedText(winB), (t) => clock.test(t), 'the stage display never showed the clock')
-  expect(clock.test(await paintedText(winA))).toBe(false)
-
-  await invoke(h.page, 'program:updateOutput', second!.id, { showTimer: false })
-  await until(winB, () => paintedText(winB), (t) => !clock.test(t), 'the clock never came off')
-})
-
-test('a screen can refuse the countdown the program-wide switch turned on', async () => {
-  /*
-   * "Timer on this screen" used to be OR'd with the program-wide setting, so
-   * it could only ever ADD a countdown: an operator turning it off for the
-   * foyer while Settings had the timer on watched the foyer keep counting.
-   * The program-wide setting is the default and writes through to every
-   * output; the switch on the screen itself is the one that decides.
-   */
-  const first = await mainOutput()
-  const second = await named(`${P} Foyer`)
-  const winA = await awaitWindow(first!.id, 'output one')
-  const winB = await awaitWindow(second!.id, 'the foyer output')
-  await invoke(h.page, 'program:show', slide(`${P} COUNTDOWN`))
-  const clock = /\d+:\d\d/
-
-  // Turned on for everything from Settings.
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
-  for (const win of [winA, winB]) {
-    await until(win, () => paintedText(win), (t) => clock.test(t), 'the program-wide switch lit no screen')
-  }
-
-  // And off again for the foyer alone.
-  await invoke(h.page, 'program:updateOutput', second!.id, { showTimer: false })
-  await until(winB, () => paintedText(winB), (t) => !clock.test(t), 'the foyer would not give up the clock')
-  expect(clock.test(await paintedText(winA)), 'the other screen keeps it').toBe(true)
-
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
-  for (const win of [winA, winB]) {
-    await until(win, () => paintedText(win), (t) => !clock.test(t), 'the clock never came off')
   }
 })
 
@@ -439,17 +377,16 @@ test('a patch may not reassign an output id, and an unknown id is refused', asyn
 
 test('the setup is written to settings, so it survives a restart', async () => {
   const extra = await placeholder(`${P} Stage`)
-  await invoke(h.page, 'program:updateOutput', extra.id, { showTimer: true })
+  await invoke(h.page, 'program:updateOutput', extra.id, { background: '#102030' })
 
   const stored = await until(
     h.page,
     () => invoke<Settings>(h.page, 'settings:get').then((s) => s.display.outputs),
-    (o) => Array.isArray(o) && o.some((x) => x.id === extra.id && x.showTimer),
+    (o) => Array.isArray(o) && o.some((x) => x.id === extra.id && x.background === '#102030'),
     'the output setup never reached settings'
   )
   const saved = stored.find((o) => o.id === extra.id)!
   expect(saved.name).toBe(`${P} Stage`)
-  expect(saved.showTimer).toBe(true)
 
   await invoke(h.page, 'program:removeOutput', extra.id)
   const afterRemoval = await until(
@@ -534,15 +471,6 @@ test('the settings card adds, renames, configures and removes a placeholder', as
     'the Enabled switch never re-enabled the output'
   )
 
-  // Its timer switch is per-screen, and reaches the output it belongs to.
-  await block.locator('[title="Timer on this screen — currently off"]').click()
-  await until(
-    h.page,
-    () => program().then((p) => p.outputs.find((o) => o.id === added.id)?.showTimer),
-    (v) => v === true,
-    'the per-screen timer switch never reached the output'
-  )
-
   // Removing it takes the count back, and the last one left cannot be removed.
   await block.getByRole('button', { name: /^remove$/i }).click()
   await until(
@@ -560,13 +488,12 @@ test('the settings card adds, renames, configures and removes a placeholder', as
   }
 })
 
-test('the live look chooses a monitor’s theme, and right-clicking its settings edits its own scripture theme', async () => {
+test('the live look chooses a monitor’s theme, and its right-click menu turns it on or off and no more', async () => {
   /*
    * The slide theme could only be set by "Set up four screens", though every
    * output has one; it is the look's now (Settings › Looks), chosen from the
-   * theme categories. Right-clicking a screen's settings opened the theme
-   * editor without saying which screen, and offered a Remove that a monitor
-   * always refuses.
+   * theme categories. Right-clicking a screen's settings offered a Remove that
+   * a monitor always refuses.
    */
   await h.page.evaluate(() => {
     const S = (window as unknown as {
@@ -599,26 +526,12 @@ test('the live look chooses a monitor’s theme, and right-clicking its settings
     'As designed never cleared the slide theme'
   )
 
-  // A screen's verses are set in a theme like any other, so its entry opens the theme editor, on that screen's.
-  const own = snap.themes.find((t) => t.categoryId === 'category-scripture' && t.id !== 'layout-scripture')!
-  await invoke(h.page, 'program:updateOutput', monitor.id, { scriptureLayoutId: own.id })
-  await expect
-    .poll(() => storeState<Output[]>(h.page, 'program.outputs').then((all) => all?.find((o) => o.id === monitor.id)?.scriptureLayoutId ?? null))
-    .toBe(own.id)
-
   await block.click({ button: 'right', position: { x: 8, y: 8 } })
   const menu = h.page.locator('[role="menu"]').last()
   await expect(menu).toBeVisible()
-  await expect(menu, 'a monitor cannot be removed, so it must not be offered').not.toContainText('Remove')
-  await menu.getByText(`Edit “${monitor.name}” scripture theme…`).click()
-  await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
-  expect(await storeState<string | null>(h.page, 'editorThemeId'), 'the editor must open on that screen’s scripture theme').toBe(own.id)
-  await h.page.evaluate(() =>
-    (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__
-      .getState()
-      .closeOverlays()
-  )
-  await invoke(h.page, 'program:updateOutput', monitor.id, { scriptureLayoutId: null })
+  // A monitor cannot be removed, so Remove must not be offered.
+  await expect(menu.getByRole('menuitem')).toHaveText([/^Turn (on|off)$/])
+  await h.page.keyboard.press('Escape')
 })
 
 test('the output menu lists every screen by its name, monitors and placeholders alike', async () => {
@@ -901,7 +814,7 @@ test('a configured set of screens comes back after a restart', async () => {
   // on three screens is relying on when Sunday starts.
   await invoke(h.page, 'program:setLive', false)
   const stage = await placeholder(`${P} Restart stage`)
-  await invoke(h.page, 'program:updateOutput', stage.id, { showTimer: true, blackout: true, enabled: false })
+  await invoke(h.page, 'program:updateOutput', stage.id, { background: '#102030', enabled: false })
   await until(
     h.page,
     () => invoke<Settings>(h.page, 'settings:get').then((s) => s.display.outputs.length),
@@ -919,11 +832,7 @@ test('a configured set of screens comes back after a restart', async () => {
 
   expect(back, 'the second screen did not survive the restart').toBeDefined()
   expect(back!.name).toBe(`${P} Restart stage`)
-  expect(back!.showTimer).toBe(true)
-  // Everything about the screen comes back but its blackout: that was a moment
-  // of the last service, and a screen starting black left an operator looking
-  // for why nothing reached it (104-desk-fixes.spec.ts).
-  expect(back!.blackout).toBe(false)
+  expect(back!.background).toBe('#102030')
   expect(back!.enabled).toBe(false)
   expect(back!.windowed, 'a placeholder is still a placeholder after a restart').toBe(true)
 

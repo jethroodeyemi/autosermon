@@ -1,5 +1,6 @@
 /**
- * The Program panel's own Web display switch (Output to preview ▾ → Web display).
+ * The Program panel's own Web display switch (Outputs ▾ → Web display), and the
+ * local server's own switch in Settings → Network.
  *
  * It started the server on every plan, though the page is a Standard feature and
  * is refused below it. A port that was taken came back from the main process as
@@ -60,9 +61,9 @@ const opened = (h: Harness): Promise<string[]> =>
 const status = (h: Harness): Promise<ServerStatus> => invoke<ServerStatus>(h.page, 'server:status')
 const toast = (h: Harness, text: string | RegExp) => h.page.getByRole('status').filter({ hasText: text })
 
-/** Output to preview ▾ → Web display, which turns the web display on or off. */
+/** Outputs ▾ → Web display, which turns the web display on or off. */
 async function webDisplaySwitch(h: Harness): Promise<void> {
-  await h.page.locator('button[title="Output to preview"]').click()
+  await h.page.locator('button[title="Outputs"]').click()
   await h.page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Web display/ }).first().click()
 }
 
@@ -71,18 +72,16 @@ const webEnabled = async (h: Harness): Promise<boolean> =>
 
 const displayStatus = async (): Promise<number> => (await fetch(`http://127.0.0.1:${PORT}/display`)).status
 
-/** Settings → Display → Web display, where the Local server row is. */
-async function openWebDisplayPage(h: Harness): Promise<void> {
+/** Settings → Network, where the local server is started and stopped. */
+async function openServerPage(h: Harness): Promise<void> {
   await h.page.evaluate(() =>
-    (
-      window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, t?: string) => void } } }
-    ).__STORE__
+    (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
       .getState()
-      .setSettingsPage('display', 'Web display')
+      .setSettingsPage('network')
   )
-  await expect(h.page.locator('button[title="Start the local server"], button[title="Stop the local server"]')).toBeVisible()
+  await expect(h.page.getByRole('button', { name: /^(Start|Stop) server$/ })).toBeVisible()
 }
-const serverButton = (h: Harness, verb: 'Start' | 'Stop') => h.page.locator(`button[title="${verb} the local server"]`)
+const serverButton = (h: Harness, verb: 'Start' | 'Stop') => h.page.getByRole('button', { name: `${verb} server`, exact: true })
 
 test.describe('below the plan', () => {
   let free: Harness
@@ -105,9 +104,9 @@ test.describe('below the plan', () => {
     expect(await opened(free)).toEqual([])
   })
 
-  test("Settings → Display's Local server row starts and stops the server on any plan", async () => {
+  test('Start server and Stop server in Settings → Network work on any plan', async () => {
     // The server carries the remote, messages, uploads and the API; none of that is a paid feature.
-    await openWebDisplayPage(free)
+    await openServerPage(free)
     await serverButton(free, 'Start').click()
     await expect(toast(free, 'Local server started')).toBeVisible()
     await expect.poll(async () => (await status(free)).running, { timeout: 8000 }).toBe(true)
@@ -178,10 +177,10 @@ test.describe('on Standard', () => {
     await expect.poll(async () => (await status(pro)).running, { timeout: 8000 }).toBe(false)
   })
 
-  test("the Local server row's Stop also leaves the web display off, and Start does not turn it on", async () => {
+  test('Stop server also leaves the web display off, and Start server does not turn it on', async () => {
     await invoke(pro.page, 'settings:patch', { display: { web: { enabled: true } } })
     await invoke(pro.page, 'server:start')
-    await openWebDisplayPage(pro)
+    await openServerPage(pro)
     await expect(serverButton(pro, 'Stop')).toBeVisible()
 
     await serverButton(pro, 'Stop').click()

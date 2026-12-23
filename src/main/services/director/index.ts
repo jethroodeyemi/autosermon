@@ -38,6 +38,7 @@ import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentKind, segmentSings } from '@shared/types'
 import { servicePlaylist } from '@shared/service-playlist'
+import { linkIsSung, linkedIds } from '@shared/session-link'
 import {
   SUSTAINED_SINGING_WINDOW_MS,
   minutesSince,
@@ -80,7 +81,8 @@ import { parseReferences } from '../bible/parser'
 import { SongSpotter } from './song-spotter'
 import { lyricKeys } from './songs'
 import { prayerPoints } from './prayer'
-import { DeckFollower, READ_ON_VERSES, VERSE_FIRST_MS, takesFromVerse, wordsOf } from './deck'
+import { followerOf, READ_ON_VERSES, VERSE_FIRST_MS, takesFromVerse, wordsOf, type DeckFollower } from './deck'
+import { inAnyOrder, linkedKinds, spokenFrom } from './linked'
 import { deckMeaning, stopMeaning } from './meaning'
 import { ASK_EVERY_MS, nameSong } from './name-song'
 
@@ -135,16 +137,21 @@ let playlistId: Id | null = null
 let sessions: Session[] = []
 
 /**
- * An item with no saved type is read from its name, the way the Timer screen
+ * An item with no saved type is read from its name, the way the Schedule page
  * labels it, so what the operator sees there is what the app follows.
  */
 const withKind = (session: Session): Session =>
   session.kind ? session : { ...session, kind: segmentKind(session.name) }
+/** What each session is by its type or its name, before what it is linked to is looked at (`takeLinks`). */
+let ownKinds = new Map<Id, SegmentKind>()
 let scheduleName: string | null = null
+let playlists: Playlist[] = []
+/** The library's items, each as this service takes it: sung, or spoken (linked.ts). */
 let items = new Map<Id, ServiceItem>()
 let songIndex = new SongIndex([])
 /**
- * A song index per playlist a session names, besides the service's own.
+ * A song index per playlist or song a session is linked to, besides the
+ * service's own, under `songsKey`.
  *
  * Built once at load rather than per line: a service sings from several lists
  * — the opening worship, the thanksgiving set, the closing songs — and
@@ -170,8 +177,8 @@ let songCount = 0
  * Settings → Bible & AI → General → Follow songs outside the session. On, it
  * sings from the service's list, and one that does not sing from the next
  * session's list beside it (`nextListFor`) — which is how every service ran
- * until 18 Oct. Off, the default, a session follows only what it names: its
- * playlist and its presentation, or nothing. A slide had gone up in a part of
+ * until 18 Oct. Off, the default, a session follows only what it is linked
+ * to, or nothing. A slide had gone up in a part of
  * the service it had nothing to do with, and an operator cannot tell from a
  * session's own settings what it will reach for when they say nothing.
  *
@@ -181,8 +188,10 @@ let songCount = 0
 const outsideSession = (): boolean => ctxRef?.settings().bible.general.followOutsideSession === true
 let builtOutside = false
 let tracker = new SegmentTracker([])
-/** The presentation the current item is preached from, followed; see deck.ts. */
+/** The presentation the current item is spoken from, followed; see deck.ts, and linked.ts for which it is. */
 let deck: DeckFollower | null = null
+/** When the item the service is in was entered, by the wall clock. */
+let enteredWallAt = -Infinity
 
 let position: SongPosition | null = null
 /**
@@ -619,7 +628,8 @@ const state = (): DirectorState => {
           name: items.get(deck.itemId)?.name ?? '',
           slide: deck.slide,
           slides: items.get(deck.itemId)?.slides.length ?? 0,
-          verses: deck.verses
+          // With its slides left to the operator, a verse one of them quotes goes up as any verse does.
+          verses: slidesGoLive() ? deck.verses : []
         }
       : null,
     sessionNames: sessions.map((s) => s.name),
@@ -692,13 +702,15 @@ const reload = async (): Promise<void> => {
   /*
    * A schedule that can actually be run, when nobody has named one.
    *
-   * One whose every item reads as 'other' follows nothing, silently, which is
-   * indistinguishable from being broken. The operator's own choice always
-   * wins over both.
+   * One whose every item reads as 'other' and is linked to nothing follows
+   * nothing, silently, which is indistinguishable from being broken. The
+   * operator's own choice always wins over both.
    */
-  const runnable = snapshot.schedules.filter((s) => s.sessions.some((x) => withKind(x).kind !== 'other'))
+  const runnable = snapshot.schedules.filter((s) =>
+    s.sessions.some((x) => withKind(x).kind !== 'other' || x.playlistId || x.presentationId)
+  )
   /*
-   * The order of service loaded in the Timer, unless told otherwise.
+   * The order of service that is loaded, unless told otherwise.
    *
    * That screen is where a church says which service it is running today, and
    * it is already showing the times, the ministers and the running order. Any
@@ -711,6 +723,9 @@ const reload = async (): Promise<void> => {
   scheduleId = schedule?.id ?? null
   scheduleName = schedule?.name ?? null
   sessions = (schedule?.sessions ?? []).map(withKind)
+  ownKinds = new Map(sessions.map((s) => [s.id, s.kind ?? 'other']))
+  playlists = snapshot.playlists
+  takeLinks(snapshot.items)
   tracker.setSessions(sessions)
 
   /*
@@ -721,18 +736,15 @@ const reload = async (): Promise<void> => {
    * with nothing in the service pointing at a list there is none: no song is
    * followed from a list the church did not choose.
    */
-  const playlist: Playlist | undefined = playlistId
-    ? snapshot.playlists.find((p) => p.id === playlistId)
-    : servicePlaylist(schedule, snapshot.playlists)
+  const playlist: Playlist | undefined = playlistId ? listNamed(playlistId) : servicePlaylist(schedule, playlists)
   playlistId = playlist?.id ?? null
 
-  items = new Map(snapshot.items.map((item) => [item.id, item]))
-  buildIndexes(snapshot)
+  buildIndexes()
   // Lists read afresh for a service chosen afresh: the place in the last one goes (see songsInPlay).
   lastSearched = null
 
-  // The item's presentation may have been edited, or a different one named.
-  const fresh = enabled ? deckFor(tracker.state.index) : null
+  // The item's presentation may have been edited, or a different one linked.
+  const fresh = enabled ? deckFor(tracker.state.index, deck?.itemId) : null
   const place = fresh && deck?.itemId === fresh.itemId ? deck.slide : null
   deck = fresh
   if (deck && place !== null) deck.sync(place, now())
@@ -756,105 +768,115 @@ const distinct = (songs: ServiceItem[]): ServiceItem[] => {
   })
 }
 
-/** The song indexes for the service's list and every list its parts name, from `items`. */
-const buildIndexes = (snapshot: Pick<LibrarySnapshot, 'playlists'>): void => {
+const itemOf = (id: Id): ServiceItem | undefined => items.get(id)
+const listNamed = (id: Id | null | undefined): Playlist | undefined => (id ? playlists.find((p) => p.id === id) : undefined)
+
+/**
+ * The library as this service takes it: each linked item sung or spoken by
+ * where it is linked (linked.ts), and a session whose type says nothing, with
+ * only songs linked, one that sings. Told again whenever either changes.
+ */
+const takeLinks = (library: readonly ServiceItem[]): void => {
+  items = new Map(library.map((item) => [item.id, item]))
+  const own = sessions.map((s): Session => ({ ...s, kind: ownKinds.get(s.id) ?? s.kind }))
+  for (const [id, kind] of linkedKinds(own, playlists, itemOf)) items.set(id, { ...items.get(id)!, kind })
+  sessions = own.map((s) => (s.kind === 'other' && linkIsSung(s, playlists, itemOf) ? { ...s, kind: 'praise' } : s))
+}
+
+/**
+ * The songs of `ids`, in their order.
+ *
+ * Indexing the whole library would be worse than useless: a church has years
+ * of songs, most of a Sunday's lyrics appear in several of them, and the
+ * follower would spend the morning choosing between six settings of the same
+ * chorus. What is linked is the statement of what is being sung today.
+ */
+const songsAmong = (ids: readonly Id[] | undefined): ServiceItem[] =>
+  (ids ?? []).flatMap((id) => {
+    const item = items.get(id)
+    return item?.kind === 'song' ? [item] : []
+  })
+
+/**
+ * What a session sings from: its playlist's songs, the one song it is linked
+ * to, or both, under a key shared by every session linked to the same. Null
+ * with neither.
+ */
+const songsOf = (session: Session | undefined): { key: string; songs: ServiceItem[] } | null => {
+  const list = listNamed(session?.playlistId)
+  const alone = songsAmong(session?.presentationId ? [session.presentationId] : [])
+  if (!alone.length) return list ? { key: list.id, songs: songsAmong(list.itemIds) } : null
+  return { key: [list?.id, alone[0]!.id].filter(Boolean).join('+'), songs: distinct([...songsAmong(list?.itemIds), ...alone]) }
+}
+
+/** The song indexes for the service's list and everything its parts are linked to, from `items`. */
+const buildIndexes = (): void => {
   const outside = outsideSession()
-  const playlist = playlistId ? snapshot.playlists.find((p) => p.id === playlistId) : undefined
-  const followed = new Set<Id>()
-  for (const session of sessions) if (session.presentationId) followed.add(session.presentationId)
-  /*
-   * Only the playlist's own songs, in its order.
-   *
-   * Indexing the whole library would be worse than useless: a church has years
-   * of songs, most of a Sunday's lyrics appear in several of them, and the
-   * follower would spend the morning choosing between six settings of the same
-   * chorus. The playlist is the statement of what is being sung today.
-   */
-  const songsOf = (list: Playlist | undefined): ServiceItem[] => {
-    for (const id of list?.itemIds ?? []) followed.add(id)
-    return (list?.itemIds ?? [])
-      .map((id) => items.get(id))
-      .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
-  }
+  const playlist = listNamed(playlistId)
 
   /*
-   * And one for every other list this order of service names.
+   * One for whatever each part of this order of service sings from.
    *
-   * An item that names its own playlist is the church saying what is being
-   * sung in that part of the morning, which is a narrower and better answer
-   * than the service's list as a whole.
+   * What a session is linked to is the church saying what is being sung in
+   * that part of the morning, which is a narrower and better answer than the
+   * service's list as a whole.
    *
-   * Every list, when nothing is followed from outside a session: the service's
-   * list is then no fallback, so a session naming that same list has its own.
+   * All of them, when nothing is followed from outside a session: the
+   * service's list is then no fallback, so a session linked to it has its own.
    */
-  songIndexes = new Map()
-  for (const session of sessions) {
-    const id = session.playlistId
-    if (!id || songIndexes.has(id) || (outside && id === playlistId)) continue
-    const list = snapshot.playlists.find((p) => p.id === id)
-    if (list) songIndexes.set(id, new SongIndex(songsOf(list)))
-  }
+  const linked = sessions.map(songsOf)
+  const lists = new Map(linked.flatMap((from) => (from ? [[from.key, from.songs] as const] : [])))
+  if (outside && playlistId) lists.delete(playlistId)
+  songIndexes = new Map([...lists].map(([key, songs]) => [key, new SongIndex(songs)]))
 
   /*
-   * Before the service is placed, and for an item that names no list: the
+   * Before the service is placed, and for an item linked to no songs: the
    * service's list.
    *
    * Without songs from outside a session, it is searched only before the
-   * service is placed, and it is the lists the items name. Placing it is what
-   * a song is heard for then — a recogniser with no voice gate has only a
-   * choir's words to say the room is singing — and every song it can find is
-   * one a session of this service names.
+   * service is placed, and it is every song a session is linked to. Placing it
+   * is what a song is heard for then — a recogniser with no voice gate has
+   * only a choir's words to say the room is singing — and every song it can
+   * find is one of this service's.
    */
-  if (outside) songIndex = new SongIndex(songsOf(playlist))
+  if (outside) songIndex = new SongIndex(songsAmong(playlist?.itemIds))
   else if (songIndexes.size === 1) songIndex = [...songIndexes.values()][0]
-  else {
-    const named = [...songIndexes.keys()].map((id) => snapshot.playlists.find((p) => p.id === id))
-    songIndex = new SongIndex(distinct(named.flatMap((list) => songsOf(list))))
-  }
+  else songIndex = new SongIndex(distinct([...lists.values()].flat()))
 
   /*
-   * And for an item with no list of its own that does not sing, the next
-   * item's list beside the service's, when that item sings from one: the room
-   * starts its songs before the sheet gets there. See `nextListFor`. Only with
-   * songs from outside a session followed: the next item's list is not this
-   * one's.
+   * And for an item with no songs of its own that does not sing, the next
+   * item's beside the service's, when that item sings from some: the room
+   * starts them before the sheet gets there. See `nextListFor`. Only with
+   * songs from outside a session followed: the next item's are not this one's.
    */
   nextIndexes = new Map()
   if (outside) {
+    const named = sessions.map((s, i) => ({ kind: s.kind, playlistId: linked[i]?.key ?? null }))
     sessions.forEach((_, index) => {
-      const id = nextListFor(sessions, index, playlistId)
-      const list = id ? snapshot.playlists.find((p) => p.id === id) : undefined
-      if (!list) return
-      nextIndexes.set(index, new SongIndex(distinct([...songsOf(playlist), ...songsOf(list)])))
+      const next = nextListFor(named, index, playlistId) ? linked[index + 1] : null
+      if (next) nextIndexes.set(index, new SongIndex(distinct([...songsAmong(playlist?.itemIds), ...next.songs])))
     })
   }
 
   songCount = new Set([songIndex, ...songIndexes.values()].flatMap((index) => index.songs())).size
   /*
    * The session model counts each window's words that are lines of the
-   * morning's songs: the service's list and every list its parts name.
+   * morning's songs: the service's list and all its parts are linked to.
    */
-  const lists = [playlist, ...sessions.map((s) => (s.playlistId ? snapshot.playlists.find((p) => p.id === s.playlistId) : undefined))]
-  const sung = distinct(
-    lists
-      .flatMap((list) => list?.itemIds ?? [])
-      .map((id) => items.get(id))
-      .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
-  )
-  roomWindows.setLyrics(lyricTriples(sung))
-  followedIds = followed
-  builtLists = listsKey(snapshot)
+  roomWindows.setLyrics(lyricTriples(distinct([...songsAmong(playlist?.itemIds), ...linked.flatMap((from) => from?.songs ?? [])])))
+  followedIds = new Set([...(playlist?.itemIds ?? []), ...sessions.flatMap((s) => linkedIds(s, playlists))])
+  builtLists = listsKey()
   builtOutside = outside
 }
 
-/** What each list the indexes were built from held, in order: a playlist saved unchanged rebuilds nothing. */
+/** What each list the indexes were built from held, in order, and which of it is sung: a playlist saved unchanged rebuilds nothing. */
 let builtLists = ''
 
-const listsKey = (snapshot: Pick<LibrarySnapshot, 'playlists'>): string =>
-  [playlistId, ...sessions.map((s) => s.playlistId)]
-    .filter((id): id is Id => Boolean(id))
-    .map((id) => `${id}:${snapshot.playlists.find((p) => p.id === id)?.itemIds.join(',') ?? ''}`)
-    .join('|')
+const listsKey = (): string =>
+  [
+    ...[playlistId, ...sessions.map((s) => s.playlistId)].flatMap((id) => (id ? [`${id}:${listNamed(id)?.itemIds.join(',') ?? ''}`] : [])),
+    ...sessions.map((s) => (songsOf(s)?.songs ?? []).map((song) => song.id).join(','))
+  ].join('|')
 
 /* ------------------------------------------------------ library changes */
 
@@ -932,14 +954,14 @@ const cancelRefresh = (): void => {
 }
 
 /**
- * What each item names, read again from the order of service as saved: its
- * playlist, its presentation and its Auto live. Nothing else of it — the
+ * What each item is linked to, read again from the order of service as saved:
+ * its playlist or presentation, and its Auto live. Nothing else of it — the
  * tracker keeps the items, their order and their times as the service started
  * with them, so an edit cannot move the part it is in.
  *
  * Without this a playlist chosen for the sermon mid-service was followed only
  * after Stop and Start, which is the moment nobody has. Returns whether
- * anything an item names changed.
+ * anything an item is linked to changed.
  */
 const takeAttachments = (snapshot: Pick<LibrarySnapshot, 'schedules'>): boolean => {
   const saved = snapshot.schedules.find((s) => s.id === scheduleId)
@@ -959,7 +981,6 @@ const takeAttachments = (snapshot: Pick<LibrarySnapshot, 'schedules'>): boolean 
     moved = true
     return { ...session, playlistId: playlist, presentationId: presentation, autoLive: now.autoLive }
   })
-  if (moved) tracker.setSessions(sessions)
   return moved
 }
 
@@ -991,17 +1012,20 @@ const refresh = async (): Promise<void> => {
   if (!enabled) return
 
   const before = items
-  items = new Map(snapshot.items.map((item) => [item.id, item]))
-  // First: a list or a presentation an item now names is what the indexes below are built from.
+  playlists = snapshot.playlists
+  // First: what an item is now linked to is what the indexes below are built from.
   const attached = (all || schedules) && takeAttachments(snapshot)
-  // A list's songs, a list named or taken off an item, or Follow songs outside the session switched.
-  const listsMoved = ((lists || attached) && listsKey(snapshot) !== builtLists) || outsideSession() !== builtOutside
+  takeLinks(snapshot.items)
+  // The same sheet to the tracker, unless what is linked now says a session sings.
+  tracker.setSessions(sessions)
+  // A list's songs, something linked to or taken off an item, or Follow songs outside the session switched.
+  const listsMoved = ((lists || attached) && listsKey() !== builtLists) || outsideSession() !== builtOutside
   // The song up counts too when it is on no list: one the operator put up from the library.
   const followedEdited = changed.some((id) => followedIds.has(id) || id === position?.itemId)
   if (!all && !attached && !listsMoved && !followedEdited) return
 
   const searchingBefore = lastSearched
-  buildIndexes(snapshot)
+  buildIndexes()
   /*
    * The place in the song is kept: the list is the same list, rebuilt, and an
    * edit to one song — or to the next one in the set — says nothing about where
@@ -1016,14 +1040,13 @@ const refresh = async (): Promise<void> => {
 
   /*
    * The presentation being followed, when it is the one edited: its place
-   * found again the same way. And another named for this item, or none: that
+   * found again the same way. And another linked to this item, or none: that
    * one followed from the start, or nothing.
    */
-  const deckId = sessions[tracker.state.index]?.presentationId ?? null
-  const deckNamed = (deck?.itemId ?? null) !== deckId
-  if (all || deckNamed || (deckId && changed.includes(deckId))) {
+  const spokenId = spokenIn(tracker.state.index, deck?.itemId)?.id ?? null
+  if (all || (deck?.itemId ?? null) !== spokenId || (spokenId && changed.includes(spokenId))) {
     const place = deck?.slide ?? null
-    const fresh = deckFor(tracker.state.index)
+    const fresh = deckFor(tracker.state.index, deck?.itemId)
     const kept =
       fresh && place !== null && deck?.itemId === fresh.itemId
         ? placeAfterEdit({ itemId: fresh.itemId, slideIndex: place }, before)
@@ -1057,18 +1080,15 @@ const slideNow = (itemId: Id, slideIndex: number): { item: ServiceItem; slide: S
 /* ------------------------------------------------------------- actions */
 
 /**
- * Whether a followed song's slides go up by themselves here: the item's own
- * Auto live list where it has one, else the church's (AUTO_LIVE_KINDS 'song').
+ * Whether the slides of what is linked go up by themselves here, sung or
+ * spoken. Linking them is what asks for it, so they do unless the item's own
+ * Auto live list leaves them out (AUTO_LIVE_KINDS 'song').
  *
  * A held slide is a refusal like the screens' (see showSlide): nothing moves,
  * because a position with nothing up holds back verses and notes for singing
  * no screen is showing.
  */
-const songsGoLive = (): boolean => {
-  if (!autoLiveOn) return false
-  const own = sessions[tracker.state.index]?.autoLive
-  return (own ?? ctxRef?.settings().bible.general.autoLiveKinds ?? ['song']).includes('song')
-}
+const slidesGoLive = (): boolean => autoLiveOn && sessions[tracker.state.index]?.autoLive?.includes('song') !== false
 
 /** Puts a song slide on the screens. */
 /**
@@ -1102,17 +1122,18 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
   let fresh: SongTracker | SongFollower | null = null
   if (lineFollowing() && lineTracker?.itemId !== itemId) {
     const entering = slideNow(itemId, slideIndex)?.item
-    if (entering?.kind === 'song') {
+    if (entering && items.get(itemId)?.kind === 'song') {
       fresh = newTracker(entering, slideIndex)
       const first = fresh.target(engineNow(), now() - singingAt < STILL_SINGING_MS, slideIndex)
       if (first !== null) slideIndex = first
     }
   }
   const found = slideNow(itemId, slideIndex)
-  if (!found) return
+  // A disabled slide goes up only by hand (Slide.disabled).
+  if (!found || found.slide.disabled) return
   const { item, slide } = found
-  // Held back by this item, or by the church: the operator puts the songs up, and nothing here moves.
-  if (!songsGoLive()) {
+  // Held back by this item: the operator puts the slides up, and nothing here moves.
+  if (!slidesGoLive()) {
     follow({ k: 'held', at: now(), name: item.name, slide: slideIndex, settled, wall: Date.now() })
     return
   }
@@ -1142,7 +1163,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
   }
   if (!position || position.itemId !== itemId || position.slideIndex !== slideIndex) slideUpAt = engineNow()
   position = { itemId, slideIndex }
-  if (item.kind === 'song' && !songsUp.includes(itemId)) songsUp.push(itemId)
+  if (items.get(itemId)?.kind === 'song' && !songsUp.includes(itemId)) songsUp.push(itemId)
   knownUp = `${itemId}|${slideIndex}`
   if (fresh) {
     keepOrder(lineTracker)
@@ -1473,17 +1494,25 @@ const spotSong = (keys: HeardKey[], settled: boolean): void => {
   // The order of service's next song: the first of the list in play not sung yet this service.
   const next = PLAN_PRIOR ? searching.songs().find((id) => !songsUp.includes(id) && id !== position?.itemId) : undefined
   const spot = spotter.best(next ? { itemId: next, prior: PLAN_PRIOR } : null)
-  if (!spot || spot.itemId === position?.itemId) return
-  const bar = position ? SPOT_SWITCH : SPOT_ENTER
+  if (!spot) return
+  /*
+   * The song up is followed already. One put up before it was sung, by hand or
+   * as its part was started, is not yet: its first words start the follower,
+   * as they would with nothing up. It used to wait for a line to match.
+   */
+  const upAlready = spot.itemId === position?.itemId
+  if (upAlready && lineTracker?.itemId === spot.itemId) return
+  const bar = position && !upAlready ? SPOT_SWITCH : SPOT_ENTER
   const least = spot.itemId === next ? SPOT_WORDS_PLANNED : SPOT_WORDS
   if (spot.score < bar.score || spot.margin < bar.margin || spot.words < least || spot.density < SPOT_DENSITY) return
   if (!spot.inOrder) return
   // A song taken down for want of singing comes back only on its words sung since.
   if (stillDown(spot.itemId)) return
-  if (position && SPOT_QUIET_S && lineTracker instanceof SongFollower && lineTracker.itemId === position.itemId && lineTracker.unsungFor(engineNow()) < SPOT_QUIET_S) return
-  follow({ k: 'spot', at: now(), itemId: spot.itemId, name: items.get(spot.itemId)?.name ?? spot.itemId, slide: spot.slideIndex, score: Math.round(spot.score * 10) / 10, margin: Math.round(spot.margin * 10) / 10, words: spot.words, density: Math.round(spot.density * 100) / 100, inOrder: spot.inOrder, planned: spot.itemId === next, switching: position !== null })
+  if (position && !upAlready && SPOT_QUIET_S && lineTracker instanceof SongFollower && lineTracker.itemId === position.itemId && lineTracker.unsungFor(engineNow()) < SPOT_QUIET_S) return
+  follow({ k: 'spot', at: now(), itemId: spot.itemId, name: items.get(spot.itemId)?.name ?? spot.itemId, slide: spot.slideIndex, score: Math.round(spot.score * 10) / 10, margin: Math.round(spot.margin * 10) / 10, words: spot.words, density: Math.round(spot.density * 100) / 100, inOrder: spot.inOrder, planned: spot.itemId === next, switching: position !== null && !upAlready })
   showSlide(spot.itemId, spot.slideIndex, true, 'spot')
-  onProbation = { itemId: spot.itemId, since: engineNow() }
+  // Not the operator's song: it is not taken down for a first line that was not one.
+  if (!upAlready) onProbation = { itemId: spot.itemId, since: engineNow() }
   if (position?.itemId === spot.itemId) sungNow(now())
 }
 
@@ -1547,25 +1576,43 @@ const onWords = (words: Array<[string, number]>, settled: boolean): void => {
 
 /* ----------------------------------------------------------- presentations */
 
-/** A follower for the presentation item `index` names, or null. */
-const deckFor = (index: number): DeckFollower | null => {
+/** What item `index` is spoken from (linked.ts), `up` being what it is spoken from now. */
+const spokenIn = (index: number, up: Id | null = null): ServiceItem | null => {
   const session = sessions[index]
-  const id = session?.presentationId
-  const item = id ? items.get(id) : undefined
-  if (!item || !item.slides.length) return null
-  /*
-   * Announcements are taken in any order; a sermon, a reading or a testimony
-   * is preached through. By the item's kind, or by name: the 27 Sep sheet
-   * called it "Welcoming, Announcement & Offerings, Testimony", which reads
-   * as a testimony, and the presentation itself was called Announcements.
-   */
-  const anyOrder =
-    session?.kind === 'welcome' ||
-    session?.kind === 'offering' ||
-    /\bannouncements?\b|\bnotices\b/i.test(`${session?.name ?? ''} ${item.name}`)
+  return session ? spokenFrom(session, playlists, itemOf, up) : null
+}
+
+/** A follower for what item `index` is spoken from, or null with nothing to follow. */
+const deckFor = (index: number, up: Id | null = null): DeckFollower | null => {
+  const item = spokenIn(index, up)
+  if (!item) return null
+  const anyOrder = inAnyOrder(sessions[index]!, item)
   const meaning = anyOrder ? undefined : deckMeaning(ctx())
   meaning?.onKnown(meaningKnown)
-  return new DeckFollower(item, { inOrder: !anyOrder, meaning })
+  return followerOf(item, { inOrder: !anyOrder, meaning })
+}
+
+/**
+ * Of a playlist's presentations, the one put up since this part began is the
+ * one it is spoken from: the operator's choice, over the one that suited it.
+ * A song put up in a part that sings ends one.
+ *
+ * Read off the screens, as an operator's song is (`takeOperatorSong`).
+ */
+const takeOperatorDeck = (): void => {
+  const index = tracker.state.index
+  const session = sessions[index]
+  if (!session?.playlistId || session.presentationId) return
+  const program = ctx().services.program?.state()
+  const up = program?.content
+  if (up?.type !== 'slide' || up.itemId === deck?.itemId || (program?.contentAt ?? 0) < enteredWallAt) return
+  const taken = spokenIn(index, up.itemId)?.id === up.itemId
+  const songOver = deck !== null && segmentSings(session.kind) && items.get(up.itemId)?.kind === 'song'
+  if (!taken && !songOver) return
+  deck = taken ? deckFor(index, up.itemId) : null
+  verseOverDeck = null
+  deckKeptAt = -Infinity
+  publish()
 }
 
 /**
@@ -1596,9 +1643,10 @@ let verseOverDeck: Set<string> | null = null
  * until the preacher has moved on from the verse (deck.ts `takesFromVerse`).
  */
 const showDeckSlide = (to: number, why: string): void => {
-  if (!deck || !autoLiveOn) return
+  if (!deck || !slidesGoLive()) return
   const found = slideNow(deck.itemId, to)
-  if (!found) return
+  // Disabled since the deck was read: it goes up only by hand.
+  if (!found || found.slide.disabled) return
   const { item, slide } = found
   const program = ctx().services.program
   const content = { type: 'slide' as const, itemId: item.id, slideIndex: to, slide }
@@ -1644,7 +1692,7 @@ let deckKeptAt = -Infinity
 const keepDeckSlide = (at: number): void => {
   const hold = holdMs()
   // Renewed well inside the hold, whatever the church set it to; never, when nothing is ever cleared.
-  if (!deck || deck.slide === null || hold === undefined || at - deckKeptAt < Math.min(DECK_KEEP_MS, hold / 2)) return
+  if (!deck || deck.slide === null || !slidesGoLive() || hold === undefined || at - deckKeptAt < Math.min(DECK_KEEP_MS, hold / 2)) return
   // Talk keeps it up; a choir singing after the announcements does not.
   if (sustainsSinging(minuteSlices, at)) return
   const content = ctx().services.program?.state().content
@@ -1667,7 +1715,7 @@ const keepDeckSlide = (at: number): void => {
  * empty on the livestreams.
  */
 const backToDeck = (at: number): boolean => {
-  if (!deck || deck.slide === null || !autoLiveOn) return false
+  if (!deck || deck.slide === null || !slidesGoLive()) return false
   const program = ctx().services.program
   const state = program?.state()
   const content = state?.content ?? null
@@ -1707,6 +1755,7 @@ const backToDeck = (at: number): boolean => {
  * heard once, and again when the recogniser puts it right (deck.ts `fresh`).
  */
 const followDeck = (line: TranscriptLine, at: number): void => {
+  takeOperatorDeck()
   if (!deck) return
   // Wherever the operator, or anything else, has put it since.
   const content = ctx().services.program?.state().content
@@ -1790,7 +1839,7 @@ const hearWindows = (heardTo: number): void => {
 }
 
 /**
- * The operator moving the service, from the header menu or the Timer's Start.
+ * The operator moving the service, from the header menu or a session's Start.
  *
  * The strongest evidence there is, and a trace that says 'cue' for it cannot be
  * read. It also holds: see SegmentTracker.held.
@@ -1807,9 +1856,8 @@ const enterSegment = (index: number, began: number, reason?: SegmentMove['reason
   if (!session) return
   trace('enter', { index, name: session.name, kind: session.kind, reason, began, weights: tracker.weights(now()) })
   /*
-   * Before the timer, because starting a session fires the item's slide
-   * trigger, and a verse still held from the sermon would otherwise outrank
-   * the choir's first slide and keep it off the screens.
+   * A verse still held from the sermon would otherwise outrank the choir's
+   * first slide and keep it off the screens.
    *
    * Except when it was only the clock that moved. Giving up the claim lets
    * the next AI note overwrite a verse the preacher may still be expounding,
@@ -1818,14 +1866,17 @@ const enterSegment = (index: number, began: number, reason?: SegmentMove['reason
    * service. Something actually heard, or the operator, still releases it.
    */
   if (reason !== 'clock') ctx().services.program?.releaseHold()
-  ctx().services.timer?.startSession(session.id, { began: Date.now() - Math.max(0, now() - began) })
+  // Its timer only: what is on the screens is decided below.
+  ctx().services.timer?.startSession(session.id, { began: Date.now() - Math.max(0, now() - began) }, { screens: false })
+  enteredWallAt = Date.now()
 
   const kind = session.kind ?? 'other'
-  const songUp = ctx().services.program?.state().content?.type === 'slide'
+  const up = ctx().services.program?.state().content
+  const slideUp = up?.type === 'slide' ? up : null
   const song = songAtEntry(
     kind,
     reason,
-    songUp,
+    slideUp !== null && items.get(slideUp.itemId)?.kind === 'song',
     songIsOnTheScreens(position !== null, Math.min(now() - lastSongAt, now() - lastLyricAt), SINGING_MEMORY_MS)
   )
   /*
@@ -1860,18 +1911,63 @@ const enterSegment = (index: number, began: number, reason?: SegmentMove['reason
    * part of the service it is, and a song still being sung when only the
    * clock moved stays up with its place: see `songAtEntry`.
    */
-  // With Auto live off, what is up is the operator's to take down.
-  if (song === 'clear' && autoLiveOn) ctx().services.program?.clearSlide()
-
-  /*
-   * The item's presentation, followed from here. Its first slide goes up only
-   * when the operator moved the service here: the clock, or a cue heard early,
-   * can reach the sermon while the choir is still singing, and the title slide
-   * over the last chorus is worse than waiting for the preacher to begin.
-   */
   deck = deckFor(index)
-  if (deck && reason === 'operator') showDeckSlide(0, 'operator')
+  verseOverDeck = null
+  // Except, too, a slide of what this part is spoken from as well: it was up already, and the talk goes on from it.
+  const onDeck = deck !== null && slideUp?.itemId === deck.itemId
+  // With Auto live off, what is up is the operator's to take down.
+  if (song === 'clear' && !onDeck && autoLiveOn) ctx().services.program?.clearSlide()
+  if (onDeck) {
+    deck!.sync(slideUp!.slideIndex, now())
+    // Its hold was given up above.
+    deckKeptAt = -Infinity
+    keepDeckSlide(now())
+  }
+  /*
+   * The operator starting a part opens it: on the slide it triggers, else the
+   * first of what it is linked to. Not over what is up and goes on, the song
+   * being sung or this part's own presentation, except for a trigger elsewhere.
+   */
+  if (reason === 'operator' && !sameSong) {
+    const fired = (!onDeck || session.triggerItemId !== deck!.itemId) && ctx().services.timer?.fireHeldTrigger?.(session.id)
+    if (!fired && !onDeck) openOn(session)
+  }
   publish()
+}
+
+/**
+ * The first slide of what a part is linked to by itself, on the screens as the
+ * operator starts the part.
+ *
+ * Only then: the clock, or a cue heard early, can reach the sermon while the
+ * choir is still singing, and the title slide over the last chorus is worse
+ * than waiting for the preacher to begin. Of a playlist, only one with nothing
+ * else in it: which of several comes first is for the room to say.
+ *
+ * A song goes up only in a part that sings (one linked to the offering waits
+ * until it is sung), and not over a room singing already: its words say within
+ * a line which slide it is on. It is up as one put up by hand is, and followed
+ * from its first words.
+ */
+const openOn = (session: Session): void => {
+  const linked = linkedIds(session, playlists)
+  const id = session.presentationId ?? (linked.length === 1 ? linked[0]! : null)
+  const item = id ? items.get(id) : undefined
+  const first = item?.slides.findIndex((slide) => !slide.disabled) ?? -1
+  if (!item || first < 0) return
+  if (item.id === deck?.itemId) {
+    showDeckSlide(first, 'operator')
+    return
+  }
+  const at = now()
+  if (item.kind !== 'song' || !segmentSings(session.kind) || !slidesGoLive()) return
+  if (gateReporting(at) && voicedShare(at) >= ROOM_SINGING_SHARE) return
+  const slide = slideNow(item.id, first)?.slide
+  if (!slide || slide.disabled) return
+  const content = { type: 'slide' as const, itemId: item.id, slideIndex: first, slide }
+  if (ctx().services.program?.show(content, { holdMs: holdMs(), rank: 'slide', actions: true }) === false) return
+  noteShown('song', item.name, first, 'operator')
+  takeOperatorSong(at)
 }
 
 /* -------------------------------------------------------------- hearing */
@@ -1879,10 +1975,10 @@ const enterSegment = (index: number, began: number, reason?: SegmentMove['reason
 /**
  * The songs this part of the service is singing from.
  *
- * The item's own list when it names one, and the service's otherwise — with
- * the next item's beside it in an item that does not sing (`nextListFor`).
- * Without songs from outside a session (`outsideSession`), an item that names
- * no list searches none. A position held in one list means nothing in
+ * Those it is linked to when there are any, and the service's otherwise — with
+ * the next item's beside them in an item that does not sing (`nextListFor`).
+ * Without songs from outside a session (`outsideSession`), an item linked to
+ * no songs searches none. A position held in one list means nothing in
  * another, so it is dropped at the boundary rather than pointing the follower
  * at a slide of a song that is not in the list it is now searching.
  */
@@ -1911,7 +2007,7 @@ const songsInPlay = (): SongIndex => {
  */
 const listInPlay = (): { key: string; searching: SongIndex } => {
   const index = tracker.state.index
-  const named = sessions[index]?.playlistId ?? null
+  const named = songsOf(sessions[index])?.key ?? null
   const next = nextIndexes.get(index)
   if (next) return { key: `next:${index}`, searching: next }
   const own = named ? songIndexes.get(named) : undefined
@@ -1920,12 +2016,12 @@ const listInPlay = (): { key: string; searching: SongIndex } => {
    * The service's list under the list's own key: with songs from outside a
    * session followed it has no index of its own (`buildIndexes`), and keyed
    * apart, switching the setting mid-song lost the place in the song of every
-   * session that names the service's list — which every imported one does.
+   * session linked to the service's list — which every imported one is.
    */
   if (builtOutside) return { key: playlistId ? `list:${playlistId}` : 'none', searching: songIndex }
-  // A session that names no list, or one no longer in the library: nothing of anyone else's.
+  // A session linked to no songs, or to a list no longer in the library: nothing of anyone else's.
   if (sessions[index]) return { key: 'none', searching: NO_SONGS }
-  // Not placed yet: the lists the items name, under the one list's own key when they name one, so placing keeps the place.
+  // Not placed yet: every song a session is linked to, under the one list's own key when there is one, so placing keeps the place.
   const lists = [...songIndexes.keys()]
   return { key: lists.length === 1 ? `list:${lists[0]}` : `items:${lists.join('+')}`, searching: songIndex }
 }
@@ -2891,6 +2987,9 @@ const start = async (): Promise<void> => {
   forgetPlace()
   knownUp = null
   songsUp = []
+  verseOverDeck = null
+  deckKeptAt = -Infinity
+  enteredWallAt = -Infinity
   fitWords = []
   unfitSince = null
   takenDown = null
@@ -2974,6 +3073,7 @@ const start = async (): Promise<void> => {
     // An operator's song slide between lines, so the state names it without waiting for one.
     songsInPlay()
     takeOperatorSong(now())
+    takeOperatorDeck()
   }, TICK_MS)
   publish()
 }

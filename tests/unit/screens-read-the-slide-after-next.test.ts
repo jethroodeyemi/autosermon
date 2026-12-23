@@ -364,7 +364,6 @@ describe('an audience screen reading in the slide after the next one', () => {
       scriptureLayoutId: null,
       notesLayoutId: null,
       blackout: false,
-      showTimer: false,
       // The app's own shows cut.
       transition: { kind: 'none', duration: 0 },
       stageMessage: null,

@@ -5,6 +5,7 @@
  * with its shelves and the stock shelf.
  */
 import type { StockResult } from '@shared/ipc'
+import { AUTO_LIVE_SETTING_KINDS } from '@shared/types'
 import type { MediaAsset, MediaCrop, MediaFit, TranscriptExportFormat } from '@shared/types'
 import { MEDIA_FITS } from '@shared/media-fit'
 import { MAX_STARRED, quickSearchMode } from '@shared/bible-search'
@@ -36,7 +37,7 @@ export const sourceActions: ActionSpec[] = [
   {
     name: 'search_scripture',
     domain: 'bible',
-    summary: 'Find verses by reference or words, and by topic when Settings → Bible & AI → Search → Mode is Online; returns the verse text.',
+    summary: 'Find verses by reference or words, and by topic when the search on the Bible screen is Online; returns the verse text.',
     risk: 'read',
     runs: 'main',
     ipc: ['bible:search'],
@@ -104,7 +105,7 @@ export const sourceActions: ActionSpec[] = [
       const catalog = await env.ctx.invoke('bible:catalog').catch(() => [])
       const entry = catalog.find((t) => t.id.toUpperCase() === want.toUpperCase())
       if (entry?.store && entry.store.state !== 'owned') {
-        throw new ActionError(entry.store.state === 'buy' ? `${entry.id} is sold under its publisher’s licence; it has to be bought first (buy_translation).` : `${entry.id} cannot be installed: it is not available.`)
+        throw new ActionError(entry.store.state === 'buy' ? `${entry.id} is sold under its publisher’s license; it has to be bought first (buy_translation).` : `${entry.id} cannot be installed: it is not available.`)
       }
       const installed = await env.ctx.invoke('bible:install', entry?.id ?? want)
       return { summary: `Installed ${installed.id} (${installed.name})`, data: { translation: installed.id }, link: link('Translations', { kind: 'settings', page: 'bible', tab: 'Translations' }) }
@@ -422,7 +423,7 @@ export const sourceActions: ActionSpec[] = [
     args: object({ sessionId: str('Transcript id from read scope "transcripts".'), format: oneOf(['txt', 'srt', 'json', 'summary'], 'File format.') }),
     async run(a, env) {
       const res = await env.ctx.invoke('transcribe:exportSession', String(a.sessionId), a.format as TranscriptExportFormat)
-      if (res.canceled || !res.path) return { summary: 'The export was cancelled' }
+      if (res.canceled || !res.path) return { summary: 'The export was canceled' }
       env.scope.files.add(res.path)
       return { summary: `Saved the transcript to ${res.path}`, data: { path: res.path }, link: link('Show in folder', { kind: 'file', path: res.path }) }
     }
@@ -485,17 +486,17 @@ export const sourceActions: ActionSpec[] = [
   {
     name: 'set_auto_live_kinds',
     domain: 'transcription',
-    summary: 'Choose what Auto live may put on the screens by itself: songs, verses, points, applications, quotes, summaries.',
+    summary: 'Choose what Auto live may put on the screens by itself besides the slides linked to a session: verses, points, applications, quotes, summaries.',
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
-    notes: '"Turn off auto live for verses" is every kind but verse; "put the songs up by hand" is every kind but song. One part of the service decides for itself with update_session autoLive. The Auto live switch itself is set_auto_live.',
-    args: object({ kinds: list(oneOf(['song', 'verse', 'point', 'application', 'quote', 'summary'], 'A kind.'), 'Every kind that may go up by itself ([] for none).') }),
+    notes: '"Turn off auto live for verses" is every kind but verse. The slides of the presentation or playlist linked to a session go up whenever Auto live is on, sung or spoken. One part of the service decides for itself with update_session autoLive, which can leave its slides out ("put the slides up by hand"). The Auto live switch itself is set_auto_live.',
+    args: object({ kinds: list(oneOf(['verse', 'point', 'application', 'quote', 'summary'], 'A kind.'), 'Every kind that may go up by itself ([] for none).') }),
     async run(a, env) {
       const was = env.ctx.settings().bible.general.autoLiveKinds
       const kinds = [...new Set(a.kinds as string[])]
       await patchSettings(env, 'bible.general.autoLiveKinds', { bible: { general: { autoLiveKinds: was } } }, { bible: { general: { autoLiveKinds: kinds } } })
-      return { summary: kinds.length ? `Auto live may now put up ${kinds.join(', ')}` : 'Auto live puts nothing up by itself now', data: { kinds, was } }
+      return { summary: kinds.length ? `Auto live may now put up ${andList(kinds.map((k) => (AUTO_LIVE_SETTING_KINDS.find((x) => x.kind === k)?.label ?? k).toLowerCase()))}` : 'Auto live puts no verse or note up by itself now', data: { kinds, was } }
     }
   },
 

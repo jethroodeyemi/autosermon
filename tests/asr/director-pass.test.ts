@@ -8,7 +8,7 @@
  *
  * The path from the worker to the director is the app's: TwoPassLines from
  * nvidia/driver.ts orders the readings, and the paragraph rule from
- * transcription/index.ts (endsParagraph, longestParagraph, Silence 8 s, text
+ * transcription/index.ts (endsParagraph, an 8 s pause or 25 s, text
  * running ahead of its settled reading) makes the lines the director is given.
  * Gate verdicts go to onSound a second after the second they describe, as the
  * driver reports them. A message reaches the director when the audio behind it
@@ -33,7 +33,7 @@ import type { ServiceContext, ServiceModule } from '../../src/main/context'
 import type { MainEvent, Playlist, ProgramContent, Schedule, ServiceItem, Session, Settings, TranscriptLine } from '../../src/shared/types'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
-import { endsParagraph, longestParagraph } from '../../src/main/services/transcription/paragraphs'
+import { MAX_PARAGRAPH_SECONDS, endsParagraph } from '../../src/main/services/transcription/paragraphs'
 import { createDetector, type Detector } from '../../src/main/services/transcription/detect'
 import { parseReferences } from '../../src/main/services/bible/parser'
 import { segmentSings, type SegmentKind, type Verse, type VerseRef } from '../../src/shared/types'
@@ -78,8 +78,6 @@ const VOICE_MS = Number(process.env.VOICE_MS ?? 100)
 const TAGS = process.env.TAGS ?? ''
 /** The longest a settling read takes at 1x with the processor to itself. */
 const SETTLE_CAP_MS = Number(process.env.SETTLE_CAP_MS ?? 600)
-/** The transcription host's Silence setting (Settings → Transcription), as shipped. */
-const SILENCE = 8
 
 interface Row {
   k: string
@@ -108,7 +106,7 @@ export class Paragraphs {
     const clean = text.replace(/\s+/g, ' ').trim()
     if (!clean) return
     const gap = this.lastAudio !== null ? at - this.lastAudio : 0
-    const overlong = this.active !== null && at - (this.activeAt ?? at) > longestParagraph(SILENCE)
+    const overlong = this.active !== null && at - (this.activeAt ?? at) > MAX_PARAGRAPH_SECONDS
     const breaking = endsParagraph({
       open: this.active !== null,
       final,
@@ -116,7 +114,6 @@ export class Paragraphs {
       committed: this.committed,
       overlong,
       gap,
-      silence: SILENCE,
       measured: true
     })
     if (breaking) {

@@ -1,7 +1,7 @@
 /**
  * Text import templates: the one engine every caller runs.
  *
- * Quick import, New song, the template editor's preview, the assistant's
+ * Import text, the template editor's preview, the assistant's
  * import_text and the AI slide builder all turn text into slides through
  * here. There used to be two engines — the splitter behind `doc:importText`
  * and a second one behind `ai:slidesFromText` — and only the second honoured

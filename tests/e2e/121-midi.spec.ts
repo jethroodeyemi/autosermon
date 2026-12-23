@@ -3,11 +3,11 @@
  *
  * A fake controller stands in for Web MIDI in the page. Unlike the one in
  * 59-midi-mapping it can be unplugged and plugged back, refused, delayed, or
- * taken away altogether, and it keeps every output a test note was sent to: so
- * the states a church meets on a Sunday (a pedal swapped for another, a laptop
- * that never asked for MIDI) can be stood up and looked at.
+ * taken away altogether: so the states a church meets on a Sunday (a pedal
+ * swapped for another, a laptop that never asked for MIDI) can be stood up and
+ * looked at.
  *
- * The 15 actions are each pressed on the pedal and read off the live output,
+ * The 14 actions are each pressed on the pedal and read off the live output,
  * the timer or the transcription, the way an operator would see them.
  */
 import { expect, test } from '@playwright/test'
@@ -243,7 +243,6 @@ const addMapping = () => h.page.getByRole('button', { name: 'Add mapping' })
 const refresh = () => h.page.getByRole('button', { name: 'Refresh devices' })
 const learn = (row: number) => h.page.locator('button[title="Learn a new control"], button[title="Stop listening"]').nth(row)
 const actions = () => h.page.locator('select[title="Action"]')
-const toast = (text: string | RegExp) => h.page.getByRole('status').filter({ hasText: text })
 
 test.beforeAll(async () => {
   h = await launch({ fakeAudio: true })
@@ -269,7 +268,7 @@ test.afterAll(async () => {
 
 test.beforeEach(async () => {
   await invoke(h.page, 'settings:patch', {
-    midi: { inputId: '', deviceId: '', channel: 1, note: 60, velocity: 127, bindings: [] }
+    midi: { inputId: '', bindings: [] }
   })
   await boot()
 })
@@ -532,7 +531,6 @@ test.describe('Add mapping and Learn', () => {
     await refresh().click()
     await expect(h.page.getByText('MIDI is not available on this computer')).toBeVisible()
     await expect(h.page.getByText('No MIDI inputs connected')).toBeVisible()
-    await expect(h.page.getByText('No MIDI outputs connected')).toBeVisible()
     await expect(addMapping()).toBeDisabled()
     await fake('supported', true)
     await refresh().click()
@@ -557,7 +555,7 @@ test.describe('Add mapping and Learn', () => {
 /* ------------------------------------------------------------ actions */
 
 test.describe('the Action select', () => {
-  test('offers the 15 actions and each one is saved on its row', async () => {
+  test('offers the 14 actions and each one is saved on its row', async () => {
     const row = binding(70, 'nextSlide', { channel: 3 })
     await bind(row)
     await openPage()
@@ -573,11 +571,10 @@ test.describe('the Action select', () => {
       'Clear messages',
       'Clear video input',
       'Clear audio',
-      'Blackout on / off',
       'Start timer',
       'Pause timer',
       'Reset timer',
-      'Stage go next',
+      'Next session',
       'Start / stop transcription'
     ]
     const values: MidiAction[] = [
@@ -590,7 +587,6 @@ test.describe('the Action select', () => {
       'clearMessagesLayer',
       'clearVideoInputLayer',
       'clearAudioLayer',
-      'blackout',
       'timerStart',
       'timerPause',
       'timerReset',
@@ -606,80 +602,7 @@ test.describe('the Action select', () => {
   })
 })
 
-/* -------------------------------------------- the output and test note */
-
-test.describe('the test note', () => {
-  test('goes to the chosen output on the channel, note and velocity typed in', async () => {
-    await openPage()
-    await ready()
-    const device = h.page.locator('select[title="Output device"]')
-    await expect(device.locator('option')).toHaveText(['Fake MIDI Out', 'Second MIDI Out'])
-    await device.selectOption({ label: 'Second MIDI Out' })
-    await expect.poll(async () => (await settings()).midi.deviceId).toBe('out-2')
-
-    const field = async (label: RegExp, value: string): Promise<void> => {
-      const input = h.page.getByTitle(label)
-      await input.fill(value)
-      await input.press('Enter')
-    }
-    await expect(h.page.getByText('Middle C')).toBeVisible()
-    await field(/^Channel \(1–16\)/, '5')
-    await field(/^Note \(0–127\)/, '64')
-    await field(/^Velocity \(0–127\)/, '99')
-    await expect
-      .poll(async () => {
-        const m = (await settings()).midi
-        return [m.channel, m.note, m.velocity]
-      })
-      .toEqual([5, 64, 99])
-    await expect(h.page.getByText('Middle C'), 'the Middle C hint is for note 60 only').toHaveCount(0)
-
-    const before = (await fake<Array<[string, number[]]>>('sent')).length
-    await h.page.getByRole('button', { name: 'Send test note' }).click()
-    await expect(toast('Sent note 64 on channel 5.')).toBeVisible()
-    await expect
-      .poll(async () => (await fake<Array<[string, number[]]>>('sent')).slice(before), { timeout: 3000 })
-      .toEqual([
-        ['out-2', [0x94, 64, 99]],
-        ['out-2', [0x84, 64, 0]]
-      ])
-  })
-
-  test('a number out of range is brought back to the range', async () => {
-    await openPage()
-    await ready()
-    const field = async (label: RegExp, value: string): Promise<void> => {
-      const input = h.page.getByTitle(label)
-      await input.fill(value)
-      await input.press('Enter')
-    }
-    await field(/^Channel \(1–16\)/, '99')
-    await field(/^Note \(0–127\)/, '500')
-    await field(/^Velocity \(0–127\)/, '-4')
-    await expect
-      .poll(async () => {
-        const m = (await settings()).midi
-        return [m.channel, m.note, m.velocity]
-      })
-      .toEqual([16, 127, 0])
-  })
-
-  test('with no output the button says so', async () => {
-    await openPage()
-    await ready()
-    await fake('unplug', 'out-1')
-    await fake('unplug', 'out-2')
-    await expect(h.page.getByText('No MIDI outputs connected')).toBeVisible()
-    await expect(h.page.locator('select[title="Output device"]')).toHaveCount(0)
-    await h.page.getByRole('button', { name: 'Send test note' }).click()
-    await expect(toast('No MIDI output connected; connect one, then refresh devices.')).toBeVisible()
-
-    await fake('plug', 'out-1', 'Fake MIDI Out', 'output')
-    await expect(h.page.locator('select[title="Output device"]')).toBeVisible()
-  })
-})
-
-/* ------------------------------------------------ the 15 actions, live */
+/* ------------------------------------------------ the 14 actions, live */
 
 interface Case {
   action: MidiAction
@@ -749,18 +672,6 @@ const CASES: Case[] = [
     read: async () => String(Boolean((await program()).audio)),
     before: 'true',
     after: 'false'
-  },
-  {
-    action: 'blackout',
-    setup: async () => {
-      await invoke(h.page, 'program:blackout', false)
-    },
-    read: async () => String((await program()).blackout),
-    before: 'false',
-    after: 'true',
-    cleanup: async () => {
-      await invoke(h.page, 'program:blackout', false)
-    }
   },
   {
     action: 'timerStart',

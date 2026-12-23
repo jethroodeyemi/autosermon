@@ -21,7 +21,7 @@
  * is handed the weights installed above, so only the engine downloads again.
  */
 import { expect, test } from '@playwright/test'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
@@ -204,11 +204,23 @@ test('a new profile installs the pair by itself, and a Start pressed meanwhile w
   test.skip(pair?.recommended !== true, `this computer is recommended ${offered.find((m) => m.recommended)?.id ?? 'nothing'}`)
   expect(pair?.installed, 'the pair was not installed by the tests above').toBe(true)
 
-  // The weights from the profile above, as NVIDIA_MODELS_FROM does; the engine is left to download.
+  // The weights from the profile above, linked rather than copied, for a disk without another gigabyte; the engine is left to download.
   const profile = mkdtempSync(join(tmpdir(), 'autosermon-e2e-'))
-  for (const c of [MODEL.stream, MODEL.settle]) {
-    cpSync(join(h.userData, 'models', 'nvidia', c.dir), join(profile, 'models', 'nvidia', c.dir), { recursive: true })
+  const link = (from: string, to: string): void => {
+    mkdirSync(to, { recursive: true })
+    for (const e of readdirSync(from, { withFileTypes: true })) {
+      const [a, b] = [join(from, e.name), join(to, e.name)]
+      if (e.isDirectory()) link(a, b)
+      else {
+        try {
+          linkSync(a, b)
+        } catch {
+          copyFileSync(a, b)
+        }
+      }
+    }
   }
+  for (const c of [MODEL.stream, MODEL.settle]) link(join(h.userData, 'models', 'nvidia', c.dir), join(profile, 'models', 'nvidia', c.dir))
   const started = Date.now()
   const auto = await launch({ userData: profile, env: { AUTOSERMON_AUTO_MODEL: '1' } })
   try {

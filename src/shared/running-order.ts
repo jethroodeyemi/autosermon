@@ -8,6 +8,10 @@
  */
 import type { Id, Playlist } from './types'
 
+/** How many presentations a playlist holds: its section headings are in the same list, and are not counted. */
+export const presentationCount = (playlist: Pick<Playlist, 'itemIds' | 'separators'>): number =>
+  playlist.itemIds.length - (playlist.separators?.length ?? 0)
+
 /**
  * Where `id` is in the running order: at `near` when it is still there, else
  * the copy nearest to `near` (the order changed under it), else the first

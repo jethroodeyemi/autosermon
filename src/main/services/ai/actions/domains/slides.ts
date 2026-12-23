@@ -2,22 +2,24 @@
  * Slides and their layers: what the slide grid's menus and the slide editor
  * do — adding, rewording, restyling, rearranging and removing slides; adding
  * and changing text, pictures, video, shapes, timers, icons and HTML; the
- * slide's background, transition and notes; and the actions a slide runs
- * when it goes live.
+ * slide's background, transition and notes; the actions a slide runs when it
+ * goes live; and the Go to next timer, which moves a presentation on.
  *
  * Layer actions work on any slide: an item's, a prop's, a message theme's, or
  * the layers a theme stamps on every slide (see targets.ts).
  */
 import { makeId } from '@shared/defaults'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
+import { GO_TO_NEXT_MAX, goToNextLabel, goToNextSeconds, withGoToNext, withGoToNextLoop, withSlideGoToNext } from '@shared/go-to-next'
 import { assetSrc } from '@shared/media'
 import type { Layer, ServiceItem, Slide, SlideAction } from '@shared/types'
 import { SLIDE_ACTION_SHAPES, buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
-import { andList, clone, editItem, fieldChanges, gist, indices, q, saveItem, stableJson } from '../helpers'
+import { andList, clone, editItem, fieldChanges, gist, indices, openItem, q, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, anyValue, bool, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
+import { anyObject, anyValue, bool, id, int, list, nullable, num, object, oneOf, opt, str, objectOrText } from '../schema'
 import { SLIDE_FIELDS, TARGET_FIELDS, layerOf, resolveTarget } from '../targets'
 import { ActionError, type ActionSpec } from '../types'
+import { withSlideBox } from '@shared/slide-box'
 
 const LAYER_GUIDE = 'See describe for the layer shape; an image or video layer needs an assetId.'
 
@@ -215,6 +217,72 @@ export const slideActions: ActionSpec[] = [
     }
   },
   {
+    name: 'disable_slides',
+    domain: 'slides',
+    summary: 'Disable slides, or enable them again. Next, Previous and automatic following pass over a disabled slide; a click still puts it up.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({
+      itemId: id('Item'),
+      slides: list(int('0-based slide index.'), 'Which slides.', { minItems: 1 }),
+      disabled: opt(bool('false enables them; true when left out.'))
+    }),
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const which = new Set(indices(a.slides, before.slides.length, 'slide'))
+      const off = a.disabled !== false
+      const slides = before.slides.map((slide, i) => {
+        if (!which.has(i)) return slide
+        const { disabled: _was, ...rest } = slide
+        return off ? { ...rest, disabled: true } : rest
+      })
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return {
+        summary: `${off ? 'Disabled' : 'Enabled'} slide${which.size === 1 ? '' : 's'} ${andList([...which].sort((x, y) => x - y).map((n) => String(n + 1)))} of ${q(saved.name)}`,
+        data: { itemId: saved.id, disabled: saved.slides.flatMap((slide, i) => (slide.disabled ? [i] : [])) },
+        link: editItem(saved.id, Math.min(...which))
+      }
+    }
+  },
+  {
+    name: 'set_go_to_next',
+    domain: 'slides',
+    summary: 'Set the Go to next timer: a presentation whose slides go on by themselves (a slideshow), or stay up until someone moves on.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    notes:
+      'It runs from whichever slide is put up (show_slide), until something else goes up or the slide is cleared. A slide with a video that plays once lets it finish first, so 0 is as the video ends. ' +
+      'Without slides, every slide gets the time, over any of its own.',
+    args: object({
+      itemId: id('Item'),
+      seconds: opt(nullable(num('How long each slide stays up; null: until someone moves on.', { minimum: 0, maximum: GO_TO_NEXT_MAX }))),
+      slides: opt(list(int('0-based slide index.'), 'Only these slides.', { minItems: 1 })),
+      loop: opt(bool('Whether the last slide goes on to the first; true when a time is first set.'))
+    }),
+    async run(a, env) {
+      if (a.seconds === undefined && a.loop === undefined) throw new ActionError('Give seconds (null to stay up), or loop.')
+      if (a.slides !== undefined && a.seconds === undefined) throw new ActionError('slides says which slides get the seconds; give seconds too.')
+      const before = await R.item(env, a.itemId)
+      const seconds = a.seconds === null ? null : goToNextSeconds(a.seconds)
+      const which = Array.isArray(a.slides) ? indices(a.slides, before.slides.length, 'slide') : null
+      const timed = a.seconds === undefined ? before : which ? withSlideGoToNext(before, which, seconds) : withGoToNext(before, seconds)
+      const saved = await saveItem(env, typeof a.loop === 'boolean' ? withGoToNextLoop(timed, a.loop) : timed, before)
+      const what = which ? `Slide${which.length === 1 ? '' : 's'} ${andList([...new Set(which)].sort((x, y) => x - y).map((n) => String(n + 1)))} of ${q(saved.name)}` : q(saved.name)
+      return {
+        summary:
+          a.seconds === undefined
+            ? `${q(saved.name)} ${saved.goToNext?.loop ? 'goes back to the first slide after the last' : 'stops at the last slide'}`
+            : seconds === null
+              ? `${what} stay${which && which.length > 1 ? '' : 's'} up until someone moves on`
+              : `${what} go${which && which.length > 1 ? '' : 'es'} on after ${goToNextLabel(seconds)}`,
+        data: { itemId: saved.id, goToNext: saved.goToNext ?? null },
+        link: openItem(saved.id, which ? Math.min(...which) : 0)
+      }
+    }
+  },
+  {
     name: 'move_slide',
     domain: 'slides',
     summary: 'Move a slide to another position in its item.',
@@ -278,6 +346,8 @@ export const slideActions: ActionSpec[] = [
       const next = clone(target.slide)
       const at = typeof a.at === 'number' ? Math.min(a.at, next.layers.length) : next.layers.length
       next.layers.splice(at, 0, layer)
+      // A theme has one slide box: this one now.
+      if (layer.slideBox) next.layers = withSlideBox(next.layers, layer.id)
       await target.save(next)
       return { summary: `Added a ${layer.kind} layer ${q(layer.name)} to ${target.label}`, data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
     }
@@ -318,6 +388,7 @@ export const slideActions: ActionSpec[] = [
       const layer = buildLayer(a.changes, env, current, 'changes')
       const next = clone(target.slide)
       next.layers = next.layers.map((l) => (l.id === current.id ? layer : l))
+      if (layer.slideBox) next.layers = withSlideBox(next.layers, layer.id)
       await target.save(next)
       return { summary: `Changed the layer ${q(layer.name)} on ${target.label}`, data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
     }

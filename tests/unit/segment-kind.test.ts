@@ -43,7 +43,10 @@ describe('what a session name means', () => {
     ['Thanksgiving', 'thanksgiving'],
     ['Send-off for a Member', 'specials'],
     ['Baby Dedication', 'specials'],
-    ['Benediction', 'closing']
+    ['Benediction', 'closing'],
+    ['Youth Word', 'word'],
+    ['Word of Welcome', 'welcome'],
+    ['Word of Prayer', 'prayer']
   ])('%s is %s', (name, want) => {
     expect(segmentKind(name)).toBe(want)
   })

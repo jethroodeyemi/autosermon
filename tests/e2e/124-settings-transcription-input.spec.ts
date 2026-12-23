@@ -1,21 +1,19 @@
 /**
- * Settings → Transcription → Microphone and Advanced.
+ * Settings → Transcription: the Microphone and Options cards.
  *
- * The Microphone tab is followed past the setting to the microphone itself: a
- * fake input device stands in for the room, getUserMedia is watched, and each
- * control is shown to change the request capture makes (the device, noise
- * suppression, the sample rate) while the app is listening, and the Test meter
- * to move on a real signal. The Advanced tab is followed to the setting main
- * keeps, to which controls lock when the requests mode is Ignore, and, for
- * transcript history, to the files on disk that turning it off or shortening
- * the retention period deletes.
+ * The microphone is followed past the setting to the device itself: a fake
+ * input stands in for the room, getUserMedia is watched, and each control is
+ * shown to change the request capture makes (the device, noise suppression)
+ * while the app is listening, and the Test meter to move on a real signal.
+ * Keep transcripts is followed to the files on disk that a shorter time
+ * deletes.
  */
 import { expect, test } from '@playwright/test'
 import { mkdirSync, mkdtempSync, existsSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
-import { button, dialog, enter, flip, numberRow, openPage, selectRow, setting, switchRow, toast } from './settings-kit'
+import { button, dialog, flip, mediaAccess, openPage, selectRow, setting, toast } from './settings-kit'
 
 let h: Harness
 
@@ -87,7 +85,7 @@ test.describe('Microphone', () => {
   test.beforeAll(async () => {
     h = await launch({ fakeAudio: true })
     await watchCapture(h.page)
-    await openPage(h, 'transcription', 'Microphone')
+    await openPage(h, 'transcription')
     // One Test lets the page see the device names, which are blank until a microphone has been opened.
     await button(h.page, 'Test').click()
     await expect(button(h.page, 'Stop test')).toBeVisible()
@@ -96,11 +94,11 @@ test.describe('Microphone', () => {
 
   test.beforeEach(async () => {
     await transcribing('idle')
-    await invoke(h.page, 'settings:patch', { transcription: { microphoneId: 'default', noiseReduction: false, sampleRate: 48000 } })
+    await invoke(h.page, 'settings:patch', { transcription: { microphoneId: 'default', noiseReduction: false } })
     await failCapture(null)
     await forgetAsked()
-    await openPage(h, 'transcription', 'Transcription')
-    await openPage(h, 'transcription', 'Microphone')
+    await openPage(h, 'version')
+    await openPage(h, 'transcription')
     await expect(selectRow(h.page, 'Microphone')).toBeVisible()
   })
 
@@ -177,8 +175,8 @@ test.describe('Microphone', () => {
 
   test('a saved microphone that is gone shows as Not connected', async () => {
     await invoke(h.page, 'settings:patch', { transcription: { microphoneId: 'a-microphone-that-was-unplugged' } })
-    await openPage(h, 'transcription', 'Transcription')
-    await openPage(h, 'transcription', 'Microphone')
+    await openPage(h, 'version')
+    await openPage(h, 'transcription')
     const select = selectRow(h.page, 'Microphone')
     await expect(select).toHaveValue('a-microphone-that-was-unplugged')
     await expect(select.locator('option:checked')).toHaveText('Not connected')
@@ -193,8 +191,8 @@ test.describe('Microphone', () => {
 
     await transcribing('listening')
     await expect.poll(async () => (await lastAsk() as { noiseSuppression?: boolean } | undefined)?.noiseSuppression).toBe(true)
-    // Echo cancellation is never on, whatever this switch says.
-    expect(await lastAsk()).toMatchObject({ echoCancellation: false })
+    // Echo cancellation is never on, whatever this switch says, and the rate is the one microphones run at.
+    expect(await lastAsk()).toMatchObject({ echoCancellation: false, sampleRate: { ideal: 48000 } })
 
     await flip(h.page, 'Noise reduction')
     expect(await setting(h, 'transcription.noiseReduction')).toBe(false)
@@ -202,20 +200,19 @@ test.describe('Microphone', () => {
     await transcribing('idle')
   })
 
-  for (const [name, rate] of [['16 kHz', 16000], ['44.1 kHz', 44100], ['48 kHz', 48000]] as const) {
-    test(`Sample rate ${name} is saved, and listening then asks for it`, async () => {
-      // 48 kHz is the starting point, so the others are chosen from there and 48 kHz from 16 kHz.
-      if (rate === 48000) await invoke(h.page, 'settings:patch', { transcription: { sampleRate: 16000 } })
-      await expect(tab(rate === 48000 ? '16 kHz' : '48 kHz')).toHaveAttribute('aria-selected', 'true')
-      await tab(name).click()
-      await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
-      await expect.poll(() => setting(h, 'transcription.sampleRate')).toBe(rate)
-
-      await transcribing('listening')
-      await expect.poll(async () => (await lastAsk() as { sampleRate?: unknown } | undefined)?.sampleRate).toEqual({ ideal: rate })
-      await transcribing('idle')
-    })
-  }
+  test('Microphone access is asked for only while the system has not given it', async () => {
+    await mediaAccess(h, 'granted')
+    await openPage(h, 'transcription')
+    await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)
+    await mediaAccess(h, 'denied')
+    await openPage(h, 'version')
+    await openPage(h, 'transcription')
+    await expect(h.page.getByText('Microphone access', { exact: true })).toBeVisible()
+    await expect(button(h.page, 'Allow')).toBeVisible()
+    await mediaAccess(h, 'granted')
+    await h.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)
+  })
 
   test('Test opens the chosen microphone, the meter moves with what it hears, and Stop test lets it go', async () => {
     const [pick] = await devices()
@@ -260,7 +257,7 @@ test.describe('Microphone', () => {
   test('leaving the page ends a running test', async () => {
     await button(h.page, 'Test').click()
     await expect(button(h.page, 'Stop test')).toBeVisible()
-    await openPage(h, 'transcription', 'Advanced')
+    await openPage(h, 'version')
     await expect
       .poll(() =>
         h.page.evaluate(() =>
@@ -271,20 +268,10 @@ test.describe('Microphone', () => {
   })
 })
 
-/* ---------------------------------------------------------------- Advanced */
+/* ---------------------------------------------------------------- options */
 
 test.describe('Requests from the room', () => {
   const mode = (name: 'Ignore' | 'Suggest' | 'Act') => tab(name)
-
-  /** [label, voice.requests key] of every switch under Mode. */
-  const switches = [
-    ['Scripture', 'scripture'],
-    ['Slides', 'deck'],
-    ['Translations', 'translation'],
-    ['Keep a verse up when asked', 'holdTimer'],
-    ['Clear the screen when asked', 'takeDown'],
-    ['Follow spoken verse numbers', 'followReader']
-  ] as const
 
   test.beforeAll(async () => {
     h = await launch()
@@ -292,10 +279,10 @@ test.describe('Requests from the room', () => {
 
   test.beforeEach(async () => {
     await invoke(h.page, 'settings:patch', {
-      voice: { requests: { mode: 'suggest', scripture: true, deck: true, translation: true, holdTimer: true, holdRenewals: 3, takeDown: true, followReader: true } }
+      voice: { requests: { mode: 'suggest' } }
     })
-    await openPage(h, 'transcription', 'Transcription')
-    await openPage(h, 'transcription', 'Advanced')
+    await openPage(h, 'version')
+    await openPage(h, 'transcription')
     await expect(mode('Suggest')).toBeVisible()
   })
 
@@ -308,117 +295,9 @@ test.describe('Requests from the room', () => {
     }
   })
 
-  for (const [label, key] of switches) {
-    test(`${label} is saved`, async () => {
-      expect(await setting(h, `voice.requests.${key}`)).toBe(true)
-      await flip(h.page, label)
-      expect(await setting(h, `voice.requests.${key}`)).toBe(false)
-      await flip(h.page, label)
-      expect(await setting(h, `voice.requests.${key}`)).toBe(true)
-    })
-  }
-
-  test('with Ignore every switch is locked and nothing is changed by pressing it', async () => {
-    await mode('Ignore').click()
-    await expect.poll(() => setting(h, 'voice.requests.mode')).toBe('off')
-    for (const [label] of switches) await expect(switchRow(h.page, label), `${label} is locked while requests are off`).toBeDisabled()
-    await expect(numberRow(h.page, 'Holds per verse', 1, 10)).toBeDisabled()
-    // A locked row does not take the press even when it is forced through.
-    await h.page.getByText('Scripture', { exact: true }).click({ force: true })
-    expect(await setting(h, 'voice.requests.scripture')).toBe(true)
-
-    await mode('Suggest').click()
-    for (const [label] of switches) await expect(switchRow(h.page, label)).toBeEnabled()
-    await expect(numberRow(h.page, 'Holds per verse', 1, 10)).toBeEnabled()
-  })
-
-  test('Follow spoken verse numbers needs Scripture', async () => {
-    await flip(h.page, 'Scripture')
-    await expect(switchRow(h.page, 'Follow spoken verse numbers')).toBeDisabled()
-    await flip(h.page, 'Scripture')
-    await expect(switchRow(h.page, 'Follow spoken verse numbers')).toBeEnabled()
-  })
-
-  test('Holds per verse needs Keep a verse up when asked, and keeps within 1 to 10', async () => {
-    const holds = numberRow(h.page, 'Holds per verse', 1, 10)
-    await expect(holds).toHaveValue('3')
-    await enter(holds, '7')
-    await expect.poll(() => setting(h, 'voice.requests.holdRenewals')).toBe(7)
-    await enter(holds, '999')
-    await expect.poll(() => setting(h, 'voice.requests.holdRenewals')).toBe(10)
-    await expect(holds).toHaveValue('10')
-    await enter(holds, '0')
-    await expect.poll(() => setting(h, 'voice.requests.holdRenewals')).toBe(1)
-    await expect(holds).toHaveValue('1')
-
-    await flip(h.page, 'Keep a verse up when asked')
-    await expect(holds).toBeDisabled()
-    await flip(h.page, 'Keep a verse up when asked')
-    await expect(holds).toBeEnabled()
-  })
-
   test('a mode main does not know is replaced by the default', async () => {
     await invoke(h.page, 'settings:patch', { voice: { requests: { mode: 'always' } } })
     expect(await setting(h, 'voice.requests.mode')).toBe('suggest')
-  })
-})
-
-/* --------------------------------------------------------- Advanced: card */
-
-test.describe('Advanced', () => {
-  test.beforeAll(async () => {
-    h = await launch()
-  })
-
-  test.beforeEach(async () => {
-    await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true, historyDays: 90, silenceTimeout: 8 } })
-    await openPage(h, 'transcription', 'Transcription')
-    await openPage(h, 'transcription', 'Advanced')
-    await expect(tab('Suggest')).toBeVisible()
-  })
-
-  test('Silence timeout is saved, and keeps within 1 to 120 seconds', async () => {
-    const field = numberRow(h.page, 'Silence timeout', 1, 120)
-    await enter(field, '30')
-    await expect.poll(() => setting(h, 'transcription.silenceTimeout')).toBe(30)
-    await enter(field, '5000')
-    await expect.poll(() => setting(h, 'transcription.silenceTimeout')).toBe(120)
-    await expect(field).toHaveValue('120')
-    await enter(field, '0')
-    await expect.poll(() => setting(h, 'transcription.silenceTimeout')).toBe(1)
-    await expect(field).toHaveValue('1')
-  })
-
-  test('Retention is saved, keeps within 1 to 3650 days, and is locked while history is off', async () => {
-    const field = numberRow(h.page, 'Retention', 1, 3650)
-    await enter(field, '30')
-    await expect.poll(() => setting(h, 'transcription.historyDays')).toBe(30)
-    await enter(field, '99999')
-    await expect.poll(() => setting(h, 'transcription.historyDays')).toBe(3650)
-    await enter(field, '0')
-    await expect.poll(() => setting(h, 'transcription.historyDays')).toBe(1)
-
-    // No transcripts are saved on a new profile, so there is nothing to ask about.
-    await flip(h.page, 'Keep transcript history')
-    expect(await setting(h, 'transcription.keepHistory')).toBe(false)
-    await expect(dialog(h.page)).toHaveCount(0)
-    await expect(field).toBeDisabled()
-    await flip(h.page, 'Keep transcript history')
-    await expect(field).toBeEnabled()
-  })
-
-  test('Transcript history Open shows the saved transcripts', async () => {
-    await h.page
-      .locator('[class*="row"]')
-      .filter({ hasText: /^Transcript history/ })
-      .getByRole('button', { name: 'Open', exact: true })
-      .click()
-    await expect(h.page.getByRole('dialog', { name: 'Transcript history' })).toBeVisible()
-    expect(
-      await h.page.evaluate(() => (window as unknown as { __STORE__: { getState: () => { transcriptHistoryOpen: boolean } } }).__STORE__.getState().transcriptHistoryOpen)
-    ).toBe(true)
-    await h.page.keyboard.press('Escape')
-    await expect(h.page.getByRole('dialog', { name: 'Transcript history' })).toHaveCount(0)
   })
 })
 
@@ -433,6 +312,10 @@ test.describe('transcript history on disk', () => {
     utimesSync(file, when, when)
   }
 
+  /** Keep transcripts: how long they stay, or Never. */
+  const keep = () => selectRow(h.page, 'Keep transcripts')
+  const losing = () => h.page.getByRole('dialog', { name: 'Delete saved transcripts?' })
+
   /** A profile that already holds transcripts, started with the app. */
   async function start(ages: Record<string, number>, env: Record<string, string> = {}): Promise<string> {
     const userData = mkdtempSync(join(tmpdir(), 'autosermon-history-'))
@@ -440,8 +323,8 @@ test.describe('transcript history on disk', () => {
     mkdirSync(dir, { recursive: true })
     for (const [id, days] of Object.entries(ages)) save(dir, id, days)
     h = await launch({ userData, env })
-    await openPage(h, 'transcription', 'Advanced')
-    await expect(tab('Suggest')).toBeVisible()
+    await openPage(h, 'transcription')
+    await expect(keep()).toBeVisible()
     return dir
   }
 
@@ -449,43 +332,48 @@ test.describe('transcript history on disk', () => {
     await h?.close()
   })
 
-  test('turning history off asks first, and Cancel keeps every transcript', async () => {
+  test('Never asks first, and Cancel keeps every transcript', async () => {
     const dir = await start({ sermon: 2, prayer: 5 })
-    await switchRow(h.page, 'Keep transcript history').click()
-    const ask = h.page.getByRole('dialog', { name: 'Turn off transcript history?' })
-    await expect(ask).toBeVisible()
-    await expect(ask.getByText('2 saved transcripts are deleted')).toBeVisible()
+    await keep().selectOption({ label: 'Never' })
+    await expect(losing()).toBeVisible()
+    await expect(losing().getByText('2 saved transcripts are deleted')).toBeVisible()
 
-    await button(ask, 'Cancel').click()
-    await expect(ask).toHaveCount(0)
+    await button(losing(), 'Cancel').click()
+    await expect(losing()).toHaveCount(0)
     expect(await setting(h, 'transcription.keepHistory')).toBe(true)
     expect(readdirSync(dir).sort()).toEqual(['prayer.json', 'sermon.json'])
-    await expect(switchRow(h.page, 'Keep transcript history')).toHaveAttribute('title', 'Keep transcript history — currently on')
+    await expect(keep()).toHaveValue('90')
   })
 
-  test('turning history off deletes the saved transcripts at once', async () => {
+  test('Never deletes the saved transcripts at once', async () => {
     const dir = await start({ sermon: 2 })
-    await switchRow(h.page, 'Keep transcript history').click()
-    const ask = h.page.getByRole('dialog', { name: 'Turn off transcript history?' })
-    await expect(ask.getByText('1 saved transcript is deleted')).toBeVisible()
-    await button(ask, 'Turn off').click()
+    await keep().selectOption({ label: 'Never' })
+    await expect(losing().getByText('1 saved transcript is deleted')).toBeVisible()
+    await button(losing(), 'Delete').click()
 
-    await expect(switchRow(h.page, 'Keep transcript history')).toHaveAttribute('title', 'Keep transcript history — currently off')
+    await expect(keep()).toHaveValue('0')
     expect(await setting(h, 'transcription.keepHistory')).toBe(false)
     await expect.poll(() => readdirSync(dir)).toEqual([])
-    await expect(numberRow(h.page, 'Retention', 1, 3650)).toBeDisabled()
+
+    // Nothing left to lose: a time can be chosen again without a question.
+    await keep().selectOption({ label: '30 days' })
+    await expect.poll(() => setting(h, 'transcription.historyDays')).toBe(30)
+    expect(await setting(h, 'transcription.keepHistory')).toBe(true)
+    await expect(dialog(h.page)).toHaveCount(0)
   })
 
-  test('a shorter Retention deletes what is older than it at once', async () => {
+  test('a shorter time asks, and deletes what is older than it at once', async () => {
     const dir = await start({ recent: 3, older: 40, oldest: 200 })
     // The 200 day one went when the app started, under the 90 days it began with.
     expect(readdirSync(dir).sort()).toEqual(['older.json', 'recent.json'])
-    await enter(numberRow(h.page, 'Retention', 1, 3650), '30')
+    await keep().selectOption({ label: '30 days' })
+    await expect(losing().getByText('1 saved transcript is deleted')).toBeVisible()
+    await button(losing(), 'Delete').click()
     await expect.poll(() => readdirSync(dir).sort()).toEqual(['recent.json'])
     expect(existsSync(join(dir, 'recent.json'))).toBe(true)
   })
 
-  test('transcripts older than Retention are dropped while the app stays open', async () => {
+  test('transcripts past the time they are kept are dropped while the app stays open', async () => {
     const dir = await start({ recent: 3 }, { AUTOSERMON_E2E_RETENTION_SWEEP_MS: '300' })
     save(dir, 'stale', 400)
     await expect.poll(() => readdirSync(dir).sort(), { timeout: 15_000 }).toEqual(['recent.json'])

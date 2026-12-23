@@ -10,7 +10,7 @@
 import React from 'react'
 import type { Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { ClockedSlideViewAuto } from './clock'
+import { SlideViewAuto } from '@/components/slide/SlideView'
 
 const FRAME: React.CSSProperties = {
   width: '100%',
@@ -24,7 +24,7 @@ export const RailThumb: React.FC<{
   resolveAsset?: (id: string) => string | undefined
 }> = ({ slide, near, resolveAsset }) =>
   near ? (
-    <ClockedSlideViewAuto transparency still deferFit slide={slide} resolveAsset={resolveAsset} />
+    <SlideViewAuto transparency still deferFit slide={slide} resolveAsset={resolveAsset} />
   ) : (
     <div style={FRAME} aria-hidden />
   )

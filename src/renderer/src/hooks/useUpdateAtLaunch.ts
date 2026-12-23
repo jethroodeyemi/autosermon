@@ -25,7 +25,7 @@ export function useUpdateAtLaunch(): void {
     const offer = (): void => {
       const st = useStore.getState()
       if (st.update.state !== 'available' || st.program.live || st.transcription.state !== 'idle') return
-      // Looking at it already: Settings → Version shows the same release.
+      // Looking at it already: Settings → General shows the same release.
       if (st.updateOpen || (st.screen === 'settings' && st.settingsPage === 'version')) {
         opened.current = true
         return

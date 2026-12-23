@@ -252,17 +252,15 @@ test.describe('Detected panel', () => {
   })
 
   test('the detection menu: Go live, Add as slide, Copy text, Star, Compare, what was heard', async () => {
-    // Go live on a detection also opens the Bible tab by default
-    // (general.openBibleOnGoLive), which would shift this panel's layout
-    // between every one of these actions — off for this test, which is
-    // about the menu, not that setting.
-    await invoke(h.page, 'settings:patch', { bible: { general: { openBibleOnGoLive: false } } })
     await seedDetections([detection()])
     const row = h.page.locator('[data-row-id]').first()
     await row.click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Go live' }).click()
     await expect.poll(async () => (await program()).content?.type).toBe('scripture')
+    // Sent live, its chapter opens in the Bible tab beside the list. Back on Chat, where this panel stays put.
+    await expect.poll(() => storeState<string>(h.page, 'verseTab')).toBe('bible')
     await invoke(h.page, 'program:clear')
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
     await h.page.waitForTimeout(150)
 
     await row.click({ button: 'right' })
@@ -289,7 +287,6 @@ test.describe('Detected panel', () => {
     await h.page.getByRole('menuitem', { name: 'Open in Bible tab' }).click()
     await expect.poll(() => storeState<string>(h.page, 'verseTab')).toBe('bible')
     await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
-    await invoke(h.page, 'settings:patch', { bible: { general: { openBibleOnGoLive: true } } })
   })
 
   test('the detection menu: Add as slide and Compare translations', async () => {

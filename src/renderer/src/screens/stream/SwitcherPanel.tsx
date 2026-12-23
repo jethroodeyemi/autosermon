@@ -10,7 +10,7 @@
  */
 import React, { useState } from 'react'
 import type { AtemCommand, AtemView, StreamSettings, StreamSourceKey, StreamState } from '@shared/types'
-import { cx } from '@/components/ui'
+import { Select, cx } from '@/components/ui'
 import css from './stream.module.css'
 
 const STYLES: Array<[NonNullable<AtemView['me']>['style'], string]> = [
@@ -216,18 +216,14 @@ export const SwitcherPanel: React.FC<{
                 {style.toUpperCase()}
               </button>
             ))}
-            <select
+            <Select
+              size="md"
               aria-label="Mix duration"
               value={settings.transition.durationMs}
               disabled={settings.transition.style !== 'mix'}
               onChange={(e) => act.setTransition({ durationMs: Number(e.target.value) })}
-            >
-              {[250, 500, 750, 1000, 1500, 2000].map((ms) => (
-                <option key={ms} value={ms}>
-                  {(ms / 1000).toFixed(2)}s
-                </option>
-              ))}
-            </select>
+              options={[250, 500, 750, 1000, 1500, 2000].map((ms) => ({ value: String(ms), label: `${(ms / 1000).toFixed(2)}s` }))}
+            />
           </div>
         )}
       </div>

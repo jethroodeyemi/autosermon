@@ -215,7 +215,7 @@ test.describe.configure({ mode: 'serial' })
 test.beforeAll(async () => {
   h = await launch()
   page = h.page
-  await invoke(page, 'settings:patch', { songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true } })
+  await invoke(page, 'settings:patch', { songs: { hotkeysEnabled: true } })
   await invoke(page, 'library:saveFolder', { id: FOLDER, name: `${P} Songs`, parentId: null })
   for (const item of [ALPHA, BRAVO, CHARLIE, DELTA]) await invoke(page, 'library:saveItem', item)
   await store('refreshLibrary')

@@ -63,7 +63,7 @@ const useProgramLooks = (): Omit<React.ComponentProps<typeof ProgramView>, 'widt
   const program = useStore((s) => s.program)
   const themes = useStore((s) => s.themes)
   const timer = useStore(
-    useShallow((s) => ({ remaining: s.timer.remaining, running: s.timer.running, name: s.timer.currentSessionName }))
+    useShallow((s) => ({ remaining: s.timer.remaining, running: s.timer.running, name: s.timer.label }))
   )
   const resolveAsset = useAssetResolver()
   return {

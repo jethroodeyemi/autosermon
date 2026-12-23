@@ -9,6 +9,7 @@
  */
 import { makeId } from '@shared/defaults'
 import { VIDEO_INPUT_RESOLUTIONS } from '@shared/inputs'
+import { FRAMING_ZOOM_MAX, WHOLE_PICTURE, coerceFraming } from '@shared/framing'
 import type { AudioInput, AudioTransport, Settings, VideoInput, VideoInputResolution } from '@shared/types'
 import { link, q, remember } from '../helpers'
 import * as R from '../resolve'
@@ -62,7 +63,32 @@ const VIDEO_FIELDS = {
   resolution: opt(str(`The size asked of it: ${RESOLUTION_WORDS}.`)),
   frameRate: opt(oneOf(['30', '60'], 'Frames a second.')),
   sound: opt(str('The audio input whose sound plays with it, by name; "none" for none.')),
-  mirror: opt(bool('Flip it left to right, for a camera facing the speaker.'))
+  mirror: opt(bool('Flip it left to right, for a camera facing the speaker.')),
+  zoom: opt(num(`Zoom into the picture everywhere it shows, 1 (the whole picture) to ${FRAMING_ZOOM_MAX}: for a camera set too wide.`, { minimum: 1, maximum: FRAMING_ZOOM_MAX })),
+  pan: opt(num('Where the zoomed shot looks across: -100 (left edge) to 100 (right edge), 0 the middle.', { minimum: -100, maximum: 100 })),
+  tilt: opt(num('Where the zoomed shot looks up and down: -100 (bottom) to 100 (top), 0 the middle.', { minimum: -100, maximum: 100 })),
+  autoFraming: opt(bool('Auto framing: keep the person in the middle of the shot as they move. Zoom in to give it room; pan and tilt are where it goes when nobody is found.'))
+}
+
+const FRAMING_KEYS = ['zoom', 'pan', 'tilt', 'autoFraming'] as const
+
+/** A video input's framing with the fields given changed; undefined when it then changes nothing. */
+const reframed = (a: Record<string, unknown>, before: VideoInput['framing']): VideoInput['framing'] => {
+  const f = { ...(before ?? WHOLE_PICTURE) }
+  const n = (k: string, lo: number, hi: number): number | undefined => {
+    if (a[k] === undefined) return undefined
+    const v = Number(a[k])
+    if (!Number.isFinite(v) || v < lo || v > hi) throw new ActionError(`${k} must be a number from ${lo} to ${hi}.`)
+    return v
+  }
+  const zoom = n('zoom', 1, FRAMING_ZOOM_MAX)
+  const pan = n('pan', -100, 100)
+  const tilt = n('tilt', -100, 100)
+  if (zoom !== undefined) f.zoom = zoom
+  if (pan !== undefined) f.x = 0.5 + pan / 200
+  if (tilt !== undefined) f.y = 0.5 - tilt / 200
+  if (typeof a.autoFraming === 'boolean') f.follow = a.autoFraming
+  return coerceFraming(f)
 }
 
 export const inputActions: ActionSpec[] = [
@@ -94,6 +120,8 @@ export const inputActions: ActionSpec[] = [
         audioInputId: a.sound !== undefined ? soundFor(env, a.sound) : null,
         mirror: a.mirror === true
       }
+      const framing = reframed(a, undefined)
+      if (framing) made.framing = framing
       await patchInputs(env, 'video', { ...inputs, video: [...inputs.video, made] })
       return { summary: `Added the video input ${q(made.name)}`, data: { inputId: made.id }, link: inputsLink('Video') }
     }
@@ -101,7 +129,7 @@ export const inputActions: ActionSpec[] = [
   {
     name: 'update_input',
     domain: 'settings',
-    summary: 'Change a video or audio input: its name, device, and for video its resolution, frame rate, sound and mirror.',
+    summary: 'Change a video or audio input: its name, device, and for video its resolution, frame rate, sound, mirror and framing (zoom, pan, tilt, Auto framing).',
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
@@ -114,7 +142,7 @@ export const inputActions: ActionSpec[] = [
       // Another device is the first of its name: which of two identical ones the old one was does not carry over. The same one keeps it.
       const moved = !device ? {} : device === found.input.device ? { device } : { device, deviceIndex: undefined }
       if (found.kind === 'audio') {
-        const extra = ['resolution', 'frameRate', 'sound', 'mirror'].filter((k) => a[k] !== undefined)
+        const extra = ['resolution', 'frameRate', 'sound', 'mirror', ...FRAMING_KEYS].filter((k) => a[k] !== undefined)
         if (extra.length) throw new ActionError(`${q(found.input.name)} is an audio input: ${extra.join(', ')} belong to a video input.`)
         if (!name && !device) throw new ActionError('Nothing to change: give a name or a device.')
         const next = { ...found.input, ...(name ? { name } : {}), ...moved }
@@ -129,6 +157,11 @@ export const inputActions: ActionSpec[] = [
         ...(a.frameRate !== undefined ? { frameRate: String(a.frameRate) === '60' ? 60 : 30 } : {}),
         ...(a.sound !== undefined ? { audioInputId: soundFor(env, a.sound) } : {}),
         ...(typeof a.mirror === 'boolean' ? { mirror: a.mirror } : {})
+      }
+      if (FRAMING_KEYS.some((k) => a[k] !== undefined)) {
+        const framing = reframed(a, found.input.framing)
+        if (framing) next.framing = framing
+        else delete next.framing
       }
       if (JSON.stringify(next) === JSON.stringify(found.input)) throw new ActionError('Nothing to change: give at least one field.')
       await patchInputs(env, 'video', { ...inputs, video: inputs.video.map((x) => (x.id === next.id ? next : x)) })

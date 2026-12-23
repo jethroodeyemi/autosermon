@@ -445,7 +445,6 @@ describe('a stage picture in the kept Presentation', () => {
     scriptureLayoutId: null,
     notesLayoutId: null,
     blackout: false,
-    showTimer: false,
     transition: { kind: 'none', duration: 0 }
   } as unknown as ProgramState
   const stage = (frozen: boolean, StageView: React.FC<StageViewProps>): React.ReactElement =>
@@ -512,8 +511,7 @@ describe('a stage screen’s next slide while a countdown runs', () => {
       props: [],
       messages: [],
       outputs: [],
-      blackout: false,
-      showTimer: false
+      blackout: false
     }) as unknown as ProgramState
   const tick = async (StageView: React.FC<StageViewProps>, state: ProgramState, seconds: number): Promise<void> =>
     act(() =>

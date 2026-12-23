@@ -9,7 +9,7 @@
  * - A detected verse names the version its words are in.
  * - A verse looked up in the chapter browser sits at the top of the list.
  * - A new timer length, type or target waits for Reset instead of reaching
- *   the screens as it is typed, on the Timer screen and in the Timer tab.
+ *   the screens as it is typed.
  */
 import { expect, test, type Page } from '@playwright/test'
 import { makeId, textSlide } from '../../src/shared/defaults'
@@ -121,36 +121,45 @@ test('a verse looked up in the chapter browser sits at the top of the list', asy
   await expect.poll(async () => Math.abs(await gap()), { message: 'the verse is not at the top of the list' }).toBeLessThan(24)
 })
 
-test('on the Timer screen a new length waits for Reset, and a time to count to can be typed', async () => {
-  await goTo(page, 'timer')
-  await page.getByRole('tab', { name: 'Countdown', exact: true }).click()
-  await page.getByLabel('Hours', { exact: true }).fill('0')
-  await page.getByLabel('Minutes', { exact: true }).fill('2')
-  await page.getByLabel('Seconds', { exact: true }).fill('0')
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+test('a new timer length waits for Reset, and a time to count to can be typed', async () => {
+  await invoke(page, 'timer:pause')
+  await goTo(page, 'service')
+  await page.getByRole('tablist', { name: 'Rail' }).getByRole('tab', { name: 'Timer' }).click()
+  const card = page.locator('[data-app-timer="session-timer"]')
+  const pending = card.locator('[data-timer-pending]')
+  const length = card.getByLabel('Timer length')
+  if (!(await length.isVisible())) await card.getByRole('button', { name: /^Show the settings of / }).click()
+  await card.getByLabel('Timer type').selectOption('countdown')
+  await length.fill('2:00')
+  await length.press('Enter')
+  await card.getByRole('button', { name: /^Reset / }).click()
   await expect.poll(async () => (await timer()).remaining).toBe(120)
-  await page.getByRole('button', { name: 'Start', exact: true }).first().click()
+  await card.getByRole('button', { name: /^Start / }).click()
   await expect.poll(async () => (await timer()).running).toBe(true)
 
   // Typed while it runs: nothing changes on the clock.
-  await page.getByLabel('Minutes', { exact: true }).fill('5')
+  await length.fill('7:00')
+  await length.press('Enter')
   await page.waitForTimeout(1200)
   const running = await timer()
   expect(running.duration, 'the new length reached the clock as it was typed').toBe(120)
   expect(running.running).toBe(true)
   expect(running.remaining).toBeLessThanOrEqual(120)
-  await expect(page.getByText('Press Reset to use the new time')).toBeVisible()
+  await expect(pending).toBeVisible()
 
   // Reset puts it on the clock.
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
-  await expect.poll(async () => (await timer()).duration).toBe(300)
-  await expect.poll(async () => (await timer()).remaining).toBe(300)
-  await expect(page.getByText('Press Reset to use the new time')).toHaveCount(0)
+  await pending.click()
+  await expect.poll(async () => (await timer()).duration).toBe(420)
+  await expect.poll(async () => (await timer()).remaining).toBe(420)
+  await expect(pending).toHaveCount(0)
 
-  // Countdown to time: the mode waits too, and the time typed is not taken back by the clock's ticks.
-  await page.getByRole('tab', { name: 'Countdown to time' }).click()
+  // Countdown to time: the type waits too, and the time typed is not taken back by the clock's ticks.
+  await card.getByRole('button', { name: /^Start / }).click()
+  await expect.poll(async () => (await timer()).running).toBe(true)
+  await card.getByLabel('Timer type').selectOption('countto')
+  await page.waitForTimeout(400)
   expect((await timer()).mode).toBe('countdown')
-  const target = page.getByLabel('Target time')
+  const target = card.getByLabel('Target time')
   // Typed key by key, as the operator does: the hours cleared, and still clear after the clock ticks…
   await target.click({ position: { x: 12, y: 10 } })
   await page.keyboard.press('Backspace')
@@ -164,24 +173,7 @@ test('on the Timer screen a new length waits for Reset, and a time to count to c
   await page.waitForTimeout(1200)
   await expect(target).toHaveValue('21:45')
   expect((await timer()).targetTime).not.toBe('21:45')
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await pending.click()
   await expect.poll(async () => (await timer()).mode).toBe('countto')
   expect((await timer()).targetTime).toBe('21:45')
-  await invoke(page, 'timer:pause').catch(() => undefined)
-  await invoke(page, 'timer:set', { mode: 'countdown' })
-})
-
-test('in the Timer tab beside Props a new length waits for Reset as well', async () => {
-  await goTo(page, 'service')
-  await page.getByRole('tablist', { name: 'Rail' }).getByRole('tab', { name: 'Timer' }).click()
-  const length = page.getByLabel('Timer length')
-  await length.fill('7:00')
-  await length.press('Enter')
-  await page.waitForTimeout(400)
-  expect((await timer()).duration, 'the Timer tab set the clock as it was typed').not.toBe(420)
-  const reset = page.locator('[data-rail-timer] [data-timer-pending]')
-  await expect(reset).toBeVisible()
-  await reset.click()
-  await expect.poll(async () => (await timer()).duration).toBe(420)
-  await expect(page.locator('[data-rail-timer] [data-timer-pending]')).toHaveCount(0)
 })

@@ -1,8 +1,8 @@
 /**
  * Getting rid of a schedule.
  *
- * An import that went wrong left two schedules with the same name in the Load
- * schedule list and no way to remove either, so the operator had to pick the
+ * An import that went wrong left two schedules with the same name in the list
+ * to load from and no way to remove either, so the operator had to pick the
  * right one from memory every Sunday. The dialog that lists them all with a
  * Delete beside each already existed — it was called "Templates", which is
  * why nobody looking for their schedules ever opened it.
@@ -37,11 +37,9 @@ test.afterAll(async () => {
   await h?.close()
 })
 
-test('the Load schedule menu says where schedules are managed', async () => {
-  await h.page.getByRole('button', { name: /Load schedule/ }).first().click()
-  await h.page.waitForTimeout(400)
-  await h.page.getByRole('menuitem').filter({ hasText: 'Load schedule' }).first().hover()
-  await h.page.waitForTimeout(500)
+test('the Schedules menu says where schedules are managed', async () => {
+  await h.page.getByRole('button', { name: /^Schedules/ }).click()
+  await expect(h.page.getByRole('menu')).toBeVisible()
 
   const entries = await h.page.evaluate(() =>
     [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].map((n) => (n.textContent ?? '').trim())
@@ -55,9 +53,9 @@ test('the Load schedule menu says where schedules are managed', async () => {
   await h.page.waitForTimeout(300)
 })
 
-test('deleting the loaded schedule warns, removes it, and empties the Timer', async () => {
+test('deleting the loaded schedule warns, removes it, and empties the Schedule page', async () => {
   /*
-   * Loaded the way the screen loads it. Which schedule the Timer has open is
+   * Loaded the way the screen loads it. Which schedule the page has open is
    * kept by the renderer, so setting it over IPC alone leaves the screen
    * still showing the one before — and the warning below depends on the
    * screen's own answer, not main's.
@@ -69,14 +67,14 @@ test('deleting the loaded schedule warns, removes it, and empties the Timer', as
   }, schedule('kill-me', 'Second Service'))
   await h.page.waitForTimeout(900)
 
-  await h.page.getByRole('button', { name: 'Schedules', exact: true }).first().click()
-  await h.page.waitForTimeout(500)
+  await h.page.getByRole('button', { name: /^Schedules/ }).click()
+  await h.page.getByRole('menuitem', { name: 'Manage schedules…' }).click()
   await expect(h.page.getByRole('dialog', { name: 'Schedules' })).toBeVisible()
 
   await h.page.getByRole('button', { name: 'Delete Second Service' }).click()
   await h.page.waitForTimeout(400)
   await expect(
-    h.page.getByText(/is loaded\. Deleting it also clears the Timer/),
+    h.page.getByRole('dialog').getByText('It is the schedule loaded now'),
     'the dialog did not warn that this is the loaded one'
   ).toBeVisible()
   await h.page.getByRole('button', { name: 'Delete', exact: true }).click()
@@ -88,12 +86,12 @@ test('deleting the loaded schedule warns, removes it, and empties the Timer', as
   // The songs it used are not part of it and stay where they are.
   expect(snap.items.length, 'deleting a schedule took the library with it').toBeGreaterThan(0)
 
-  // And the Timer is not left showing an order of service that no longer exists:
-  // not on its clock, not in the copy it keeps on disk, not on the Timer screen.
+  // And nothing is left showing a schedule that no longer exists: not the
+  // session being timed, not the copy kept on disk, not the Schedule page.
   const timer = await invoke<TimerState>(h.page, 'timer:state')
-  expect(['kill-me-a'], 'the Timer is still timing an item of the deleted schedule').not.toContain(timer.currentSessionId)
+  expect(['kill-me-a'], 'a session of the deleted schedule is still current').not.toContain(timer.currentSessionId)
   const kept = (): string | null =>
     (JSON.parse(readFileSync(join(h.userData, 'timer.json'), 'utf8')) as { schedule: Schedule | null }).schedule?.id ?? null
-  await expect.poll(kept, { message: 'the Timer still keeps the deleted schedule' }).not.toBe('kill-me')
-  expect((await storeState<Schedule | null>(h.page, 'schedule'))?.id ?? null, 'the Timer screen still shows the deleted schedule').not.toBe('kill-me')
+  await expect.poll(kept, { message: 'the deleted schedule is still kept' }).not.toBe('kill-me')
+  expect((await storeState<Schedule | null>(h.page, 'schedule'))?.id ?? null, 'the Schedule page still shows the deleted schedule').not.toBe('kill-me')
 })

@@ -15,9 +15,8 @@ import { ProgramView } from '@/components/slide/ProgramView'
 import { MultiviewView } from '@/components/slide/MultiviewView'
 import { StageView } from '@/components/slide/StageView'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
-import { scriptureThemeOf } from '@shared/scripture-themes'
 import { serverNeededBesidesDisplay } from '@shared/web-display'
-import { Dot, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
 import s from './service.module.css'
 import { keyLabel } from '@/lib/chord'
@@ -91,7 +90,7 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
     useShallow((st) => ({
       remaining: st.timer.remaining,
       running: st.timer.running,
-      label: st.timer.currentSessionName ?? undefined
+      label: st.timer.label ?? undefined
     }))
   )
   /*
@@ -145,6 +144,7 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
         resolveAsset={resolveAsset}
         itemName={itemName}
         preview
+        live={1}
         stageLayouts={stageLayouts}
       />
     )
@@ -191,11 +191,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const clearMessages = useStore((st) => st.clearMessages)
   const clearVideoInput = useStore((st) => st.clearVideoInput)
   const clearAudio = useStore((st) => st.clearAudio)
-  const setDisplay = useStore((st) => st.setDisplay)
-  const setAudience = useStore((st) => st.setAudience)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
-  const openThemeEditor = useStore((st) => st.openThemeEditor)
-  const libraryThemes = useStore((st) => st.themes)
   const patchSettings = useStore((st) => st.patchSettings)
   const refreshServer = useStore((st) => st.refreshServer)
 
@@ -322,7 +318,6 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     }
   }, [patchSettings, push, refreshServer, webOn, webGate])
 
-
   /**
    * The outputs, by the names the operator gave them.
    *
@@ -331,22 +326,36 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
    * and "Stage" are what belongs in this list — the monitor is a detail of
    * where an output goes, shown beside it, not the entry itself.
    *
-   * Picking one shows it in the panel. "All outputs" tiles every one, which is
-   * the only way to see at a glance that two screens disagree.
+   * Picking one shows it in the panel, and its switch turns the screen itself
+   * on or off, as Settings → Outputs does. "All outputs" tiles every one,
+   * which is the only way to see at a glance that two screens disagree.
    */
   const displayItems = useCallback((): MenuItemSpec[] => {
-    const monitorFor = (o: Output): string => {
-      if (o.windowed) return 'Placeholder'
+    /** The display it is on. A placeholder has none, and is listed under that heading; one whose monitor is unplugged waits for it. */
+    const monitorFor = (o: Output): string | undefined => {
+      if (o.windowed) return undefined
+      if (o.displayId === null) return 'Auto'
       const index = displays.findIndex((d) => d.id === o.displayId)
-      return index >= 0 ? `Display ${index + 1}` : 'Auto'
+      return index >= 0 ? `Display ${index + 1}` : 'Disconnected'
     }
 
     const entry = (o: Output): MenuItemSpec => ({
       label: o.name,
       right: monitorFor(o),
-      dot: o.enabled && program.live ? 'var(--success)' : undefined,
       checked: watching === o.id,
-      onSelect: () => setWatching(o.id)
+      onSelect: () => setWatching(o.id),
+      toggle: {
+        label: `${o.name} on`,
+        on: o.enabled,
+        change: async (enabled) => {
+          try {
+            return (await window.autosermon['program:updateOutput'](o.id, { enabled })).enabled
+          } catch (err) {
+            push('error', `Could not turn “${o.name}” ${enabled ? 'on' : 'off'}. ${err instanceof Error ? err.message : ''}`.trim())
+            return !enabled
+          }
+        }
+      }
     })
 
     const onMonitors = program.outputs.filter((o) => !o.windowed)
@@ -362,17 +371,24 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       { sep: true },
       {
         label: 'Web display',
-        checked: webOn,
         right: server.running ? String(server.port) : undefined,
-        onSelect: () => void toggleWebDisplay()
+        onSelect: () => void toggleWebDisplay(),
+        toggle: {
+          label: 'Web display on',
+          on: webOn,
+          change: async () => {
+            await toggleWebDisplay()
+            return useStore.getState().settings?.display.web.enabled === true
+          }
+        }
       },
       { sep: true },
       { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
   }, [
     displays,
-    program.live,
     program.outputs,
+    push,
     server.port,
     server.running,
     setSettingsPage,
@@ -405,11 +421,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   ]
   const titled = (what: string, key: string | undefined): string => (key ? `${what} (${key})` : what)
 
-  const verseTheme = scriptureThemeOf(libraryThemes, shown?.scriptureLayoutId, program.scriptureLayoutId)
-  const verseThemeId = libraryThemes.some((t) => t.id === verseTheme.id) ? verseTheme.id : null
   const previewItems = useCallback((): MenuItemSpec[] => {
-    const target = displays.find((d) => d.id === program.displayId) ?? displays.find((d) => !d.primary) ?? displays[0]
-    const targetIndex = target ? displays.indexOf(target) + 1 : 0
     return [
       { label: 'Clear all', right: hotkey('clearOutput'), onSelect: () => void clearLive() },
       ...layers.map((l) => ({
@@ -418,45 +430,10 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         disabled: !l.up,
         onSelect: () => void l.clear()
       })),
-      {
-        label: 'Edit scripture theme',
-        // The one the screen this preview shows sets its verses in.
-        disabled: !verseThemeId,
-        onSelect: () => {
-          if (verseThemeId) openThemeEditor(verseThemeId)
-        }
-      },
-      {
-        label: target ? `Open on Display ${targetIndex}` : 'No display available',
-        disabled: !target,
-        onSelect: () => {
-          if (!target) return
-          void setDisplay(target.id).then(() => setAudience(true))
-        }
-      },
       { sep: true },
       { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
-  }, [clearLive, displays, hotkey, layers, program.displayId, setAudience, setDisplay, openThemeEditor, setSettingsPage, verseThemeId])
-
-  /*
-   * Only says something when there is something to say.
-   *
-   * Off air needs no sentence: the dot is grey, the header pill reads "Output
-   * off" and every tile is tagged. A line of prose repeating that was three
-   * ways of saying the same thing in one glance.
-   */
-  // A screen cut by its own blackout is not live, and says so.
-  const liveNames = program.outputs.filter((o) => o.enabled && !o.blackout).map((o) => o.name)
-  const cutNames = program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)
-  const cut = cutNames.length ? `${cutNames.join(', ')} blacked out` : ''
-  const status = program.blackout
-    ? 'Blacked out'
-    : program.live
-      ? liveNames.length
-        ? [`Live on ${liveNames.join(', ')}`, cut].filter(Boolean).join(' · ')
-        : cut || 'Live on no screen'
-      : ''
+  }, [clearLive, hotkey, layers, setSettingsPage])
 
   return (
     <div className={s.programWrap} data-tour="program">
@@ -525,12 +502,6 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       </div>
 
       <div ref={rowRef} className={s.statusRow}>
-        {status && (
-          <>
-            <Dot color={program.blackout ? 'var(--fg-ghost)' : 'var(--danger)'} pulse={program.live} />
-            <span className={s.statusText}>{status}</span>
-          </>
-        )}
         <span className="spacer" />
         {liveLook && (
           <button
@@ -546,8 +517,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         <button
           type="button"
           className={s.smallBtn}
-          title="Output to preview"
-          onClick={(e) => openUnder(e, displayItems(), 290)}
+          title="Outputs"
+          onClick={(e) => openUnder(e, displayItems(), 330)}
         >
           {watchingLabel} ▾
         </button>

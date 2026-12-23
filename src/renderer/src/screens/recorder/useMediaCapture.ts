@@ -162,7 +162,7 @@ const describeError = (err: unknown, kind: CaptureKind): CaptureError => {
     return {
       code: 'unsupported',
       title: 'Capture is not available',
-      detail: 'Check Settings → Permissions.',
+      detail: '',
       raw
     }
   return {

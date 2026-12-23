@@ -740,7 +740,7 @@ test.describe('the walkthrough starts with Bible', () => {
     await page.evaluate(() => {
       const st = window.__STORE__.getState()
       // Two states a tour arriving from a real session has to repair itself:
-      // a sidebar on another tab, and no service item open.
+      // a sidebar on another tab, and no presentation open.
       st.setLeftTab('notes')
       st.setActiveItem(null)
     })

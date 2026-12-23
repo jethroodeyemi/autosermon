@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
 import { DECK_SIZES, REFLOW_SIZES, defaultSettings } from '../../shared/defaults'
+import { POWERPOINT_IMPORTS } from '../../shared/import-files'
 import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
 import { coerceInputs } from '../../shared/inputs'
@@ -47,7 +48,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 6
+const SETTINGS_VERSION = 7
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -260,8 +261,75 @@ const migrations: Record<number, Migration> = {
       taken.add(now)
     }
     return data
+  },
+  6: (data) => {
+    /*
+     * The settings retired on 22 Dec: what each shipped as is now simply how
+     * the app works. Taken out of the file too, so an export or a backup no
+     * longer carries them. A model chosen for the default provider becomes
+     * that provider's own.
+     */
+    const ai = isRecord(data.ai) ? data.ai : null
+    const model = typeof ai?.defaultModel === 'string' ? ai.defaultModel.trim() : ''
+    if (ai && model && typeof ai.defaultProvider === 'string' && isRecord(ai.providers)) {
+      const config = ai.providers[ai.defaultProvider]
+      if (isRecord(config)) config.defaultModel = model
+    }
+    for (const path of RETIRED) dropAt(data, path)
+    /*
+     * The slides left Auto live's list: linking them to a session is what
+     * sends them. A church that had taken them off keeps the songs no session
+     * is linked to off its screens, which is now the other switch.
+     */
+    const bible = isRecord(data.bible) ? data.bible : null
+    const general = bible && isRecord(bible.general) ? bible.general : null
+    if (general && Array.isArray(general.autoLiveKinds)) {
+      const kinds = general.autoLiveKinds as unknown[]
+      if (!kinds.includes('song') && general.followOutsideSession === true) general.followOutsideSession = false
+      general.autoLiveKinds = kinds.filter((kind) => kind !== 'song')
+    }
+    const midi = isRecord(data.midi) ? data.midi : null
+    if (midi && Array.isArray(midi.bindings)) {
+      midi.bindings = midi.bindings.filter((b) => !(isRecord(b) && b.action === 'blackout'))
+    }
+    const display = isRecord(data.display) ? data.display : null
+    if (display && Array.isArray(display.outputs)) {
+      for (const output of display.outputs) {
+        if (!isRecord(output)) continue
+        delete output.showTimer
+        delete output.blackout
+      }
+    }
+    return data
   }
 }
+
+/** Settings that are gone (migration 6). */
+const RETIRED: string[][] = [
+  ['transcription', 'sampleRate'],
+  ['transcription', 'silenceTimeout'],
+  ...['mode', 'model', 'strict', 'minChunkWords', 'maxChunkWords', 'priorChunks'].map((key) => ['bible', 'paraphrase', key]),
+  ...[
+    'followNewDetections',
+    'addDetectedToHistory',
+    'addDetectedToChatOnGoLive',
+    'followLiveInBibleTab',
+    'openBibleOnGoLive',
+    'goLiveOnEnter',
+    'hoverPreview',
+    'directColor',
+    'paraphraseColor'
+  ].map((key) => ['bible', 'general', key]),
+  ...['scripture', 'deck', 'translation', 'holdTimer', 'takeDown', 'followReader', 'song', 'deskWords', 'holdRenewals'].map(
+    (key) => ['voice', 'requests', key]
+  ),
+  ['display', 'timer'],
+  ['songs', 'onlyWhenLyricDeck'],
+  ['recorder', 'naming'],
+  ...['deviceId', 'channel', 'note', 'velocity'].map((key) => ['midi', key]),
+  ['ai', 'defaultModel'],
+  ['hotkeys', 'blackout']
+]
 
 /** The clears' keys before ProPresenter's function keys, and after (migration 5). */
 const FUNCTION_KEY_CLEARS: Record<string, [string, string]> = {
@@ -315,6 +383,13 @@ export function migrateSettings(raw: Record<string, unknown>): Record<string, un
   }
   data.version = SETTINGS_VERSION
   return data
+}
+
+/** Takes one key out of a settings file, wherever its section is there to hold it. */
+function dropAt(data: Record<string, unknown>, path: string[]): void {
+  let node: unknown = data
+  for (const key of path.slice(0, -1)) node = isRecord(node) ? node[key] : null
+  if (isRecord(node)) delete node[path[path.length - 1]]
 }
 
 function isProvider(value: string): value is AiProviderId {
@@ -529,43 +604,29 @@ const clampNum = (value: unknown, lo: number, hi: number, fallback: number): num
 const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['bible', 'threshold'], lo: 0, hi: 100 },
   { path: ['bible', 'paraphrase', 'threshold'], lo: 0, hi: 100 },
-  { path: ['bible', 'paraphrase', 'minChunkWords'], lo: 0, hi: 100 },
-  { path: ['bible', 'paraphrase', 'maxChunkWords'], lo: 0, hi: 200 },
-  { path: ['bible', 'paraphrase', 'priorChunks'], lo: 0, hi: 20 },
-  { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
   // Matches Settings → Outputs › Automatic slides; unbounded let the LAN API
   // or an import store a negative value, which behaved as "never clears".
   { path: ['display', 'autoClearSeconds'], lo: 0, hi: 3600 },
-  // As many as Settings → Transcription offers. Nothing bounded it, so a hold count of a million was kept.
-  { path: ['voice', 'requests', 'holdRenewals'], lo: 1, hi: 10 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
-  // Was ['display','timerFontSize'], a path that has never existed: the bound
-  // silently applied to nothing, and a hand-edited file could put 1,000,000pt
-  // type on the congregation's screen. Matches the Timer tab's own 24-600.
-  { path: ['display', 'timer', 'fontSize'], lo: 24, hi: 600 },
   { path: ['props', 'fadeMs'], lo: 0, hi: 5000 },
-  { path: ['midi', 'channel'], lo: 1, hi: 16 },
-  { path: ['midi', 'note'], lo: 0, hi: 127 },
-  { path: ['midi', 'velocity'], lo: 0, hi: 127 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
   // Up to the Size slider's right end, which saves one slide across (DECK_SIZES.fill).
   { path: ['ui', 'thumbWidth'], lo: 120, hi: DECK_SIZES.fill },
   // The reflow editor's sliders' own ends.
   { path: ['ui', 'reflowTextSize'], lo: REFLOW_SIZES.textSize.min, hi: REFLOW_SIZES.textSize.max },
   { path: ['ui', 'reflowThumbWidth'], lo: REFLOW_SIZES.thumbWidth.min, hi: REFLOW_SIZES.thumbWidth.max },
-  { path: ['display', 'mediaSound', 'volume'], lo: 0, hi: 1 },
-  { path: ['display', 'stageMessage', 'auto', 'seconds'], lo: 5, hi: 3600 }
+  { path: ['display', 'mediaSound', 'volume'], lo: 0, hi: 1 }
 ]
 
 /** String fields that may only hold one of a fixed set. */
 const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
+  { path: ['ui', 'powerPointImport'], values: POWERPOINT_IMPORTS },
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   // An unknown request mode used to behave as 'act', the one that changes the screens.
   { path: ['voice', 'requests', 'mode'], values: ['off', 'suggest', 'act'] },
-  { path: ['voice', 'requests', 'song'], values: ['off', 'suggest'] },
   {
     path: ['transcription', 'cloudProvider'],
     // Deepgram and AssemblyAI were listed but never usable, and Cloud only counts
@@ -573,7 +634,6 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     values: [...(CLOUD_TRANSCRIPTION_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
-  { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
   { path: ['bible', 'general', 'verseNumbers'], values: ['superscript', 'inline', 'hidden'] },
   /*
    * '' is "no provider chosen". Cloud is only a value while Cloud AI is live:
@@ -586,19 +646,7 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
   },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
-  { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] },
   { path: ['display', 'videoPlayback'], values: ['auto', '720', 'original'] }
-]
-
-/**
- * Numeric fields that may only hold one of a fixed set.
- *
- * Separate from RANGES because these are not intervals: 30fps and 60fps are
- * both allowed and 45 is not, so clamping would happily keep a value no
- * encoder will accept.
- */
-const NUM_ENUMS: Array<{ path: string[]; values: readonly number[] }> = [
-  { path: ['transcription', 'sampleRate'], values: [16000, 44100, 48000] },
 ]
 
 const at = (obj: unknown, path: string[]): unknown =>
@@ -627,10 +675,10 @@ const setAt = (obj: Record<string, unknown>, path: string[], value: unknown): vo
  * Forces every value to the type its default has.
  *
  * RANGES and ENUMS below only cover numbers and known string sets, which left
- * booleans and whole sections unchecked: `display.timer.show` could be set to
+ * booleans and whole sections unchecked: `display.web.enabled` could be set to
  * the string "yes", which persisted to disk and — being truthy — turned the
- * timer on for the congregation from a value no control can produce. An entire
- * section could be replaced by a string and survive a restart.
+ * browser display on from a value no control can produce. An entire section
+ * could be replaced by a string and survive a restart.
  *
  * That matters beyond a misbehaving renderer, because settings also arrive
  * from an imported file, the LAN API and a restored backup, none of which this
@@ -660,8 +708,7 @@ function conform(value: unknown, base: unknown): unknown {
  */
 const TEXT_LISTS: string[][] = [
   ['network', 'syncPeers'],
-  ['bible', 'starred'],
-  ['voice', 'requests', 'deskWords']
+  ['bible', 'starred']
 ]
 
 /**
@@ -711,30 +758,6 @@ function sanitize(next: Settings, previous?: Settings): Settings {
     const current = at(out, path)
     if (current === undefined) continue
     if (typeof current !== 'string' || !values.includes(current)) {
-      setAt(out, path, at(base, path))
-    }
-  }
-
-  /*
-   * A chunk window has to have room in it.
-   *
-   * With minChunkWords above maxChunkWords, chunkWords() returns nothing and
-   * paraphrase detection stops dead — while its switch still reads as on and
-   * nothing anywhere says why. The pair is ordered here rather than left to
-   * the operator to notice.
-   */
-  {
-    const min = at(out, ['bible', 'paraphrase', 'minChunkWords'])
-    const max = at(out, ['bible', 'paraphrase', 'maxChunkWords'])
-    if (typeof min === 'number' && typeof max === 'number' && max > 0 && min > max) {
-      setAt(out, ['bible', 'paraphrase', 'minChunkWords'], max)
-    }
-  }
-
-  for (const { path, values } of NUM_ENUMS) {
-    const current = at(out, path)
-    if (current === undefined) continue
-    if (typeof current !== 'number' || !values.includes(current)) {
       setAt(out, path, at(base, path))
     }
   }

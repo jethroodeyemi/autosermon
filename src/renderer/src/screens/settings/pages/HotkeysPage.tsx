@@ -24,7 +24,7 @@ const VOICE_KEY = 'voiceSlideControl'
  * Named for what the operator sees. `toggleAutoTrigger` flips the Auto live
  * switch in the Detected panel, and `toggleStageTimer` starts or pauses the
  * countdown that is up (useHotkeys.ts: timer:start / timer:pause); it neither
- * stops a timer nor starts the next item, which is Stage go next.
+ * stops a timer nor starts the next session, which is Next session.
  */
 const LABELS: Record<string, { label: string; desc?: string }> = {
   toggleAutoTrigger: { label: 'Auto live on / off' },
@@ -37,15 +37,14 @@ const LABELS: Record<string, { label: string; desc?: string }> = {
   clearMessagesLayer: { label: 'Clear messages' },
   clearVideoInputLayer: { label: 'Clear video input' },
   clearAudioLayer: { label: 'Clear audio' },
-  stageGoNext: { label: 'Stage go next', desc: 'Start the next schedule item' },
-  toggleStageTimer: { label: 'Start / pause stage timer' },
+  stageGoNext: { label: 'Next session', desc: 'Start the next session of the schedule' },
+  toggleStageTimer: { label: 'Start / pause timer' },
   quickTimer: { label: 'Quick timer', desc: 'A countdown from any screen' },
-  quickImport: { label: 'Quick import', desc: 'Paste text to make slides' },
+  quickImport: { label: 'Import text', desc: 'Lyrics, notes or any text, as slides' },
   slideSearch: { label: 'Slide search', desc: 'Search titles, artists and slide text' },
   openAssistant: { label: 'Open AI assistant' },
   nextSlide: { label: 'Next slide' },
   prevSlide: { label: 'Previous slide' },
-  blackout: { label: 'Blackout' },
   openSettings: { label: 'Settings' }
 }
 

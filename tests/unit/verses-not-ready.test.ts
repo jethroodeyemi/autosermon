@@ -22,8 +22,8 @@ const contextWith = (verses: () => Verse[]): Parameters<typeof createDetector>[0
     settings: () => ({
       bible: {
         defaultTranslation: 'KJV',
-        paraphrase: { enabled: false, strict: true, mode: 'offline', threshold: 75, minChunkWords: 6, maxChunkWords: 0 },
-        general: { addDetectedToHistory: false }
+        paraphrase: { enabled: false, threshold: 75 },
+        general: {}
       }
     }),
     emit: () => undefined,

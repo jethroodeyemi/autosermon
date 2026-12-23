@@ -19,7 +19,7 @@ import { CLOUD_AI_LIVE, CLOUD_SOON } from '@shared/cloud'
 import { useStore } from '@/store'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { useAllowance, usePlan } from '@/hooks/useEntitlement'
-import { Badge, Button, Card, Dot, Row, Spinner, useToast } from '@/components/ui'
+import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
 import {
   ActionRow,
   InfoRow,
@@ -35,7 +35,6 @@ import {
   useSettings,
   type StatusTone
 } from '../SettingsScreen'
-import c from '../settings.module.css'
 
 type ProvidersPatch = NonNullable<NonNullable<DeepPartial<Settings>['ai']>['providers']>
 
@@ -95,7 +94,6 @@ export const AiProvidersPage: React.FC = () => {
   const [results, setResults] = useState<Partial<Record<AiProviderId, TestResult>>>({})
   const [models, setModels] = useState<Partial<Record<AiProviderId, AiModelInfo[]>>>({})
   const [busy, setBusy] = useState<AiProviderId | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
   const { push } = useToast()
 
   useEffect(() => {
@@ -180,34 +178,9 @@ export const AiProvidersPage: React.FC = () => {
     }
   }
 
-  // The provider's own Model choice then applies, as it does when the provider is picked in the list above.
-  const makeDefault = (id: AiProviderId): void => {
-    void patchSettings({ ai: { defaultProvider: id, defaultModel: '' } })
-    push('success', `${PROVIDERS.find((p) => p.id === id)?.name ?? id} is now the default provider.`)
-  }
-
   // '' follows the first connected provider.
   const inUse = effectiveAiProvider(providers, settings.ai.defaultProvider)
   const noneConnected = providers.length > 0 && !inUse
-  /*
-   * The Default model belongs to the provider chosen above and goes with it,
-   * so it can be set only for a provider that is chosen and connected. With
-   * "First connected" or a provider that cannot answer, a model picked here
-   * would be kept and never used, and its list would be another provider's.
-   */
-  const chosenId = settings.ai.defaultProvider
-  const modelChoosable = chosenId !== '' && inUse?.id === chosenId
-  const defaultModels = modelChoosable ? info(chosenId).models : []
-  const defaultModel = modelChoosable ? settings.ai.defaultModel : ''
-  const chosenName = PROVIDERS.find((p) => p.id === chosenId)?.name ?? chosenId
-  const modelDesc =
-    chosenId === ''
-      ? 'Choose a default provider first'
-      : !modelChoosable
-        ? `${chosenName} is not connected`
-        : defaultModels.length === 0
-          ? 'Test the provider to load its models'
-          : undefined
   /** The list with a saved model that the provider no longer lists kept visible, so the select never shows a different one. */
   const withCurrent = (list: AiModelInfo[], current: string): Array<{ value: string; label: string }> => [
     ...list.map((m) => ({ value: m.id, label: m.name })),
@@ -216,21 +189,7 @@ export const AiProvidersPage: React.FC = () => {
 
   return (
     <>
-      <PageHead
-        id="ai"
-        actions={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setRefreshing(true)
-              void refreshProviders(true).finally(() => setRefreshing(false))
-            }}
-          >
-            {refreshing ? <Spinner /> : null}
-            Refresh
-          </Button>
-        }
-      />
+      <PageHead id="ai" />
       <Stack>
         <Card title="Defaults">
           {noneConnected ? <NoteRow tone="warn">No AI provider connected</NoteRow> : null}
@@ -246,18 +205,7 @@ export const AiProvidersPage: React.FC = () => {
                 disabled: !choosable(p.id)
               }))
             ]}
-            onChange={(id) => void patchSettings({ ai: { defaultProvider: id as AiProviderId | '', defaultModel: '' } })}
-          />
-          <SelectRow
-            label="Default model"
-            desc={modelDesc}
-            value={defaultModel}
-            disabled={!modelChoosable}
-            options={[
-              { value: '', label: defaultModels.length === 0 ? 'Provider default' : 'Provider default (recommended)' },
-              ...withCurrent(defaultModels, defaultModel)
-            ]}
-            onChange={(defaultModel) => void patchSettings({ ai: { defaultModel } })}
+            onChange={(id) => void patchSettings({ ai: { defaultProvider: id as AiProviderId | '' } })}
           />
           <SwitchRow
             label="AI assistant"
@@ -274,7 +222,6 @@ export const AiProvidersPage: React.FC = () => {
                 key={p.id}
                 title={
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Dot color="var(--fg-ghost)" />
                     {p.name}
                     <Badge>{CLOUD_SOON}</Badge>
                   </span>
@@ -287,20 +234,9 @@ export const AiProvidersPage: React.FC = () => {
           const result = results[p.id]
           const isDefault = settings.ai.defaultProvider === p.id
           const cfg = settings.ai.providers[p.id]
-          // For the default provider the Default model is the one in force, so this select shows it.
-          const modelOf = isDefault && settings.ai.defaultModel ? settings.ai.defaultModel : cfg?.defaultModel ?? ''
+          const modelOf = cfg?.defaultModel ?? ''
           const tone: StatusTone = result ? (result.ok ? 'ok' : 'bad') : state.configured ? 'warn' : 'idle'
           const status = result ? (result.ok ? 'Connected' : 'Failed') : state.configured ? 'Configured' : 'Not configured'
-
-          const makeDefaultRow = (
-            <Row style={{ justifyContent: 'flex-end' }}>
-              <span className={c.controls}>
-                <Button variant={isDefault ? 'ghost' : 'default'} disabled={isDefault} onClick={() => makeDefault(p.id)}>
-                  {isDefault ? 'Default provider' : 'Make default'}
-                </Button>
-              </span>
-            </Row>
-          )
 
           if (p.id === 'cloud') {
             return (
@@ -308,7 +244,6 @@ export const AiProvidersPage: React.FC = () => {
                 key={p.id}
                 title={
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Dot color={tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : state.configured ? 'var(--warning)' : 'var(--fg-ghost)'} />
                     {p.name}
                     {isDefault ? <Badge title="Used unless a template overrides it">Default</Badge> : null}
                   </span>
@@ -339,7 +274,6 @@ export const AiProvidersPage: React.FC = () => {
                 ) : (
                   <ActionRow label="Account" desc="Not signed in" button="Sign in" onClick={() => setSettingsPage('account')} />
                 )}
-                {makeDefaultRow}
               </Card>
             )
           }
@@ -349,7 +283,6 @@ export const AiProvidersPage: React.FC = () => {
               key={p.id}
               title={
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Dot color={tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : state.configured ? 'var(--warning)' : 'var(--fg-ghost)'} />
                   {p.name}
                   {isDefault ? <Badge title="Used unless a template overrides it">Default</Badge> : null}
                 </span>
@@ -388,14 +321,7 @@ export const AiProvidersPage: React.FC = () => {
                   label="Model"
                   value={modelOf}
                   options={[{ value: '', label: 'Provider default' }, ...withCurrent(state.models, modelOf)]}
-                  onChange={(defaultModel) => {
-                    // The Default model, when set, wins over this choice for the default provider; the latest choice should be the one in force.
-                    if (isDefault && settings.ai.defaultModel) {
-                      void patchSettings({ ai: { defaultModel: '', providers: { [p.id]: { defaultModel } } } })
-                    } else {
-                      void patchProvider(p.id, { defaultModel })
-                    }
-                  }}
+                  onChange={(defaultModel) => void patchProvider(p.id, { defaultModel })}
                 />
               ) : state.configured ? (
                 <NoteRow
@@ -410,21 +336,13 @@ export const AiProvidersPage: React.FC = () => {
                 </NoteRow>
               ) : null}
 
-              <Row style={{ justifyContent: 'flex-end' }}>
-                <span className={c.controls}>
-                  {p.keyUrl ? (
-                    <Button
-                      variant="ghost"
-                      onClick={() => void window.autosermon['app:openExternal'](p.keyUrl as string)}
-                    >
-                      {p.id === 'ollama' ? 'Download Ollama' : 'Get a key'}
-                    </Button>
-                  ) : null}
-                  <Button variant={isDefault ? 'ghost' : 'default'} disabled={isDefault} onClick={() => makeDefault(p.id)}>
-                    {isDefault ? 'Default provider' : 'Make default'}
+              {p.keyUrl ? (
+                <Row style={{ justifyContent: 'flex-end' }}>
+                  <Button variant="ghost" onClick={() => void window.autosermon['app:openExternal'](p.keyUrl as string)}>
+                    {p.id === 'ollama' ? 'Download Ollama' : 'Get a key'}
                   </Button>
-                </span>
-              </Row>
+                </Row>
+              ) : null}
             </Card>
           )
         })}

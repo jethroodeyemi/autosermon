@@ -185,7 +185,7 @@
   line-height: 1.4;
 }
 .logFailed {
-  color: var(--fg-subtle);
+  color: var(--danger);
 }
 .logText {
   flex: 1;
@@ -197,12 +197,14 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--fg);
   font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
 }
 .logLink:hover {
-  text-decoration: underline;
+  color: var(--fg-strong);
 }
 
 /* The step the assistant is on, under a reply it is still working on. */
@@ -310,7 +312,7 @@
 
 /* Files dragged over the drawer. */
 .dragging {
-  outline: 2px dashed var(--accent);
+  outline: 2px dashed var(--info);
   outline-offset: -6px;
 }
 .dropZone {

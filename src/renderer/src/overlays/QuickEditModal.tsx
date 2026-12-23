@@ -9,9 +9,9 @@
  * lower third or a reference line is often the thing that needs correcting,
  * and it leaves everything else about the slide untouched.
  *
- * What is typed is not thrown away quietly: leaving by Cancel, Esc, the ✕ or
- * a click outside asks first, and Open full editor saves the words on the way
- * so the editor opens on them.
+ * What is typed is saved on the way out, as in ProPresenter's: Esc, the ✕, a
+ * click outside and Open full editor all save it. Cancel lets it go, and asks
+ * first.
  */
 import React, { useEffect, useRef, useState } from 'react'
 import type { Slide, TextLayer } from '@shared/types'
@@ -37,13 +37,7 @@ export const QuickEditModal: React.FC = () => {
 
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
-  /**
-   * A save that failed. The slide in the store already shows the words (the
-   * store applies a change before it is written), so without this the next
-   * Save would find nothing different and close with the words never written.
-   */
-  const [unwritten, setUnwritten] = useState(false)
-  /** Leaving with unsaved words waits on "Discard changes?". */
+  /** Cancel with words typed, or leaving with words that could not be saved, waits on "Discard changes?". */
   const [confirming, setConfirming] = useState(false)
   const first = useRef<HTMLTextAreaElement>(null)
 
@@ -54,7 +48,6 @@ export const QuickEditModal: React.FC = () => {
     for (const layer of textLayersOf(slide)) next[layer.id] = layer.text
     setDrafts(next)
     setConfirming(false)
-    setUnwritten(false)
     // Focus and select, so typing replaces the line straight away.
     window.setTimeout(() => {
       first.current?.focus()
@@ -64,12 +57,12 @@ export const QuickEditModal: React.FC = () => {
 
   if (!target || !item || !slide) return null
 
-  const dirty = unwritten || layers.some((l) => (drafts[l.id] ?? l.text) !== l.text)
+  const dirty = layers.some((l) => (drafts[l.id] ?? l.text) !== l.text)
 
   const close = (): void => setOverlay({ quickEdit: null })
 
-  /** Every way out that does not save goes through here. */
-  const requestClose = (): void => {
+  /** Cancel: the words typed go, once the operator has said so. */
+  const cancel = (): void => {
     if (dirty) setConfirming(true)
     else close()
   }
@@ -85,10 +78,8 @@ export const QuickEditModal: React.FC = () => {
           l.kind === 'text' && drafts[l.id] !== undefined ? { ...l, text: drafts[l.id] } : l
         )
       }))
-      setUnwritten(false)
       return true
     } catch (err) {
-      setUnwritten(true)
       push('error', `Could not save that edit. ${err instanceof Error ? err.message : ''}`.trim())
       return false
     } finally {
@@ -98,6 +89,13 @@ export const QuickEditModal: React.FC = () => {
 
   const save = async (): Promise<void> => {
     if (await commit()) close()
+  }
+
+  /** Esc, the ✕ and a click outside. Words that could not be saved are asked about rather than kept in the way. */
+  const leave = async (): Promise<void> => {
+    if (saving) return
+    if (await commit()) close()
+    else setConfirming(true)
   }
 
   const openFullEditor = async (): Promise<void> => {
@@ -110,7 +108,7 @@ export const QuickEditModal: React.FC = () => {
     <Modal
       open
       // While the question is up, Esc and the backdrop belong to it.
-      onClose={confirming ? () => undefined : requestClose}
+      onClose={confirming ? () => undefined : () => void leave()}
       width={560}
       title="Quick edit"
       sub={`Slide ${target.slideIndex + 1} of ${item.name}`}
@@ -120,7 +118,7 @@ export const QuickEditModal: React.FC = () => {
             Open full editor
           </Button>
           <span style={{ flex: 1 }} />
-          <Button onClick={requestClose}>Cancel</Button>
+          <Button onClick={cancel}>Cancel</Button>
           <Button variant="primary" disabled={saving} onClick={() => void save()} title={`Save (${keyLabel('Mod+Enter')})`}>
             Save
           </Button>

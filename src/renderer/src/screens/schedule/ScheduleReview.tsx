@@ -35,7 +35,7 @@ export const ScheduleReview: React.FC<{
       open={open}
       onClose={onClose}
       title="Schedule from image"
-      sub={`${sessions.length} ${sessions.length === 1 ? 'item' : 'items'} read from the image`}
+      sub={`${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'} read from the image`}
       width={520}
       footer={
         <>

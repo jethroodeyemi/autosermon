@@ -15,9 +15,9 @@ type DeletedEntry = { id: string; kind: string; name: string; deletedAt: number;
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** What a deleted entry held: slides for an item, items for a playlist or folder, sessions for a schedule. */
+/** What a deleted entry held: slides, presentations for a playlist or folder, sessions for a schedule. */
 const contents = (d: DeletedEntry): string => {
-  if (d.kind === 'playlist' || d.kind === 'folder') return plural(d.count ?? 0, 'item')
+  if (d.kind === 'playlist' || d.kind === 'folder') return plural(d.count ?? 0, 'presentation')
   if (d.kind === 'schedule') return plural(d.count ?? 0, 'session')
   return plural(d.slides, 'slide')
 }

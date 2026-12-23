@@ -42,7 +42,7 @@ for (const screen of ['service', 'verses', 'timer', 'recorder']) {
 }
 
 // --- settings pages
-for (const pageId of ['account', 'bible', 'display', 'features', 'hotkeys', 'version']) {
+for (const pageId of ['account', 'bible', 'display', 'hotkeys', 'version']) {
   await store((p) => window.__STORE__.getState().setSettingsPage(p), pageId)
   await shot(`settings-${pageId}`)
 }

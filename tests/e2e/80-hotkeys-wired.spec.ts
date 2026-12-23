@@ -146,17 +146,6 @@ const CASES: Case[] = [
     read: async () => (await program()).audio === null
   },
   {
-    name: 'blackout',
-    alternative: 'Shift+Alt+Y',
-    setup: async () => {
-      await invoke(h.page, 'program:blackout', false)
-    },
-    read: async () => (await program()).blackout,
-    after: async () => {
-      await invoke(h.page, 'program:blackout', false)
-    }
-  },
-  {
     name: 'stageGoNext',
     alternative: 'Shift+Alt+U',
     setup: async () => {

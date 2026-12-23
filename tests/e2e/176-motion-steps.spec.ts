@@ -20,6 +20,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { invoke, launch, type Harness } from './helpers'
+import { saveNow } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { Layer, LayerMotion, MotionStep, Output, Slide, Theme } from '../../src/shared/types'
 
@@ -551,7 +552,7 @@ test('the theme editor’s Animations panel builds it: effects added together, a
   await panel.getByLabel('Look change ease', { exact: true }).selectOption({ label: 'Linear' })
   await expect.poll(async () => (await saved()).move).toEqual({ duration: 400, ease: 'linear' })
 
-  await h.page.locator('button[title^="Save ("]').click()
+  await saveNow(h.page)
   await expect
     .poll(async () => (await saved()).layers.find((l) => l.name === 'Panel')?.motion, { timeout: 5000 })
     .toMatchObject({

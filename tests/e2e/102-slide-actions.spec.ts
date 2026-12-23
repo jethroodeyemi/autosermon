@@ -3,8 +3,8 @@
  * puts a background up, shows a prop or a message, drives the timer or speaks
  * to the stage when it goes live.
  *
- * Added through the real right-click menu (Add action ›, Media action…) and
- * the real media picker, then run by sending the slide live the ways a church
+ * Added through the real right-click menu (Add action › Media…) and the real
+ * media picker, then run by sending the slide live the ways a church
  * does: a click on the deck, the LAN API's /output/slide and Next from the API
  * (which is what the phone remote calls). The badge on the card, removal, the
  * slide editor's list, a selection, and a restart on the same profile are all
@@ -15,6 +15,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
+import { doneButton, saveNow } from './saving'
 import { textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { MediaAsset, ProgramState, ServiceItem, SlideAction } from '../../src/shared/types'
@@ -130,8 +131,8 @@ test.afterAll(async () => {
   await h?.close()
 })
 
-test('Media action… picks from the media library, and going live puts it on the media layer', async () => {
-  await chooseFromMenu(0, [/^Media action…$/])
+test('Add action › Media… picks from the media library, and going live puts it on the media layer', async () => {
+  await chooseFromMenu(0, [/^Add action›$/, /^Media…$/])
   const modal = h.page.getByRole('dialog', { name: 'Choose media' })
   await expect(modal).toBeVisible()
   await modal.locator(`button[title^="${asset.name} ·"]`).click()
@@ -250,7 +251,7 @@ test('an action added to a selection goes on every slide in it', async () => {
   await expect.poll(async () => (await actionsOf(1)).some((a) => a.kind === 'timer' && a.op === 'pause')).toBe(true)
   expect((await actionsOf(2)).some((a) => a.kind === 'timer'), 'a slide outside the selection got it').toBe(false)
   // The badge's tooltip names both of slide one's actions.
-  await expect(card(1).locator('[data-slide-actions]')).toHaveAttribute('title', 'Clear props · Pause timer')
+  await expect(card(1).locator('[data-slide-actions]')).toHaveAttribute('title', 'Clear props · Pause timer “Session timer”')
 })
 
 test('Actions › an action › Remove takes it off, and the badge goes with the last one', async () => {
@@ -278,10 +279,10 @@ test('the slide editor lists a slide’s actions in the Slide tab, each with a r
 
   await list.getByRole('button', { name: 'Remove Pause timer' }).click()
   await expect(list).not.toContainText('Pause timer')
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect.poll(async () => (await actionsOf(0)).map((a) => a.kind)).toEqual(['media'])
   // Saved, so Back closes without asking.
-  await editor.locator('button[title="Back (Esc)"]').click()
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
 })
 

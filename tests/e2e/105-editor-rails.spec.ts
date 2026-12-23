@@ -6,9 +6,9 @@
  * opened on, so changing three props meant opening and closing the editor
  * three times. Now the rail lists them all, the one opened is marked and in
  * view, and a click moves the canvas, inspectors and layers to another. Each
- * keeps its own draft, marked with a dot, until Save writes every one that
- * changed; Close with changes asks first, covering them all; and undo belongs
- * to the entry in view, never another.
+ * keeps its own draft, marked with a dot, until Save or Close writes every one
+ * that changed; Discard changes lets them all go; and undo belongs to the entry
+ * in view, never another.
  *
  * The editors' keys are driven too, with real key presses: a layer cut from
  * one prop and pasted into another, undone and redone per entry, and moved
@@ -19,6 +19,7 @@
  */
 import { expect, test, type Locator } from '@playwright/test'
 import { invoke, launch, storeState, type Harness } from './helpers'
+import { doneButton, moreButton, refuseSaves, saveNow } from './saving'
 import { PRESET_BACKGROUNDS, defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Background, Layer, MessageTheme, ProgramState, Prop, Slide, Theme, ThemeCategory } from '../../src/shared/types'
@@ -156,6 +157,8 @@ interface Mode {
   heading: string
   plural: string
   add: string
+  /** The call that saves one of them. */
+  save: string
   /** Ids in the order the app lists them, which is the rail's. */
   ids: () => Promise<string[]>
   open: (id: string) => Promise<void>
@@ -178,6 +181,7 @@ const MODES: Mode[] = [
     heading: 'Props',
     plural: 'props',
     add: 'New prop',
+    save: 'props:save',
     ids: async () => (await storeState<Prop[]>(h.page, 'props')).map((p) => p.id),
     open: (id) => openOverlay('prop', id),
     close: closeOverlayEditor,
@@ -192,6 +196,7 @@ const MODES: Mode[] = [
     heading: 'Messages',
     plural: 'message themes',
     add: 'New message theme',
+    save: 'messages:saveTheme',
     ids: async () => (await storeState<MessageTheme[]>(h.page, 'messageThemes')).map((t) => t.id),
     open: (id) => openOverlay('messageTheme', id),
     close: closeOverlayEditor,
@@ -206,6 +211,7 @@ const MODES: Mode[] = [
     heading: 'Themes',
     plural: 'themes',
     add: 'New theme',
+    save: 'library:saveTheme',
     // Filed under their categories, as every theme menu lists them, in the app's order within each.
     ids: async () =>
       themesByCategory(await storeState<Theme[]>(h.page, 'themes'), await storeState<ThemeCategory[]>(h.page, 'themeCategories')).flatMap(
@@ -261,18 +267,11 @@ async function openOn(mode: Mode, id: string): Promise<Locator> {
   return editor
 }
 
-/** Closes the editor from its own Close button, discarding whatever is unsaved. */
+/** Closes the editor from its own Close button, which saves whatever is unsaved. */
 async function closeEditor(mode: Mode): Promise<void> {
   const editor = editorOf(mode)
   if ((await editor.count()) === 0) return
-  const unsaved = (await editor.getByText('Unsaved changes', { exact: true }).count()) > 0
-  await editor.getByRole('button', { name: 'Close', exact: true }).click()
-  if (unsaved) {
-    await h.page
-      .getByRole('dialog', { name: 'Discard unsaved changes?' })
-      .getByRole('button', { name: 'Discard and close', exact: true })
-      .click()
-  }
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
 }
 
@@ -387,7 +386,7 @@ for (const mode of MODES) {
       await expect(editor.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
       // One Save writes both, and says so.
-      await editor.getByRole('button', { name: 'Save', exact: true }).click()
+      await saveNow(h.page)
       await expect(h.page.getByRole('status').filter({ hasText: `Saved 2 ${mode.plural}` })).toBeVisible()
       await expect.poll(async () => (await mode.saved(aId))?.name).toBe(named.a)
       await expect.poll(async () => (await mode.saved(bId))?.name).toBe(named.b)
@@ -406,11 +405,11 @@ for (const mode of MODES) {
       }
 
       // Nothing unsaved: Close closes without asking.
-      await editor.getByRole('button', { name: 'Close', exact: true }).click()
+      await doneButton(editor).click()
       await expect(editor).toHaveCount(0)
     })
 
-    test('undo belongs to the entry in view, and Close asks before dropping any', async () => {
+    test('undo belongs to the entry in view, Discard changes lets every draft go, and Close saves them', async () => {
       const ids = await mode.ids()
       const [, bId, cId] = ids
       const before = { b: (await mode.saved(bId))!, c: (await mode.saved(cId))! }
@@ -440,8 +439,9 @@ for (const mode of MODES) {
       await expect(row(editor, bId)).toHaveAttribute('data-dirty', 'true')
       await expect(row(editor, bId)).toHaveAttribute('aria-label', named.b)
 
-      // Close asks, naming what would be lost; Cancel keeps it all.
-      await editor.getByRole('button', { name: 'Close', exact: true }).click()
+      // With the library refusing them, Close asks, naming what would be lost; Cancel keeps it all.
+      await refuseSaves(h, true, [mode.save])
+      await doneButton(editor).click()
       const prompt = h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })
       await expect(prompt).toBeVisible()
       await expect(prompt).toContainText(named.b)
@@ -449,6 +449,7 @@ for (const mode of MODES) {
       await expect(prompt).toHaveCount(0)
       await expect(editor).toBeVisible()
       await expect(row(editor, bId)).toHaveAttribute('data-dirty', 'true')
+      await refuseSaves(h, false)
 
       // Back on B, undo is B's.
       await row(editor, bId).click()
@@ -459,13 +460,33 @@ for (const mode of MODES) {
       await editor.getByRole('button', { name: 'Redo', exact: true }).click()
       await expect(mode.nameField(editor)).toHaveValue(named.b)
 
-      // Discarding leaves the library as it was.
-      await editor.getByRole('button', { name: 'Close', exact: true }).click()
-      await expect(prompt).toBeVisible()
-      await prompt.getByRole('button', { name: 'Discard and close', exact: true }).click()
-      await expect(editor).toHaveCount(0)
+      // Discard changes leaves the library as it was: nothing here was written.
+      await moreButton(editor).click()
+      await h.page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
+      await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes', exact: true }).click()
+      await expect(mode.nameField(editor)).toHaveValue(before.b.name)
+      await expect(editor.locator('[data-editor-entry][data-dirty]')).toHaveCount(0)
       expect((await mode.saved(bId))?.name).toBe(before.b.name)
       expect((await mode.saved(cId))?.name).toBe(before.c.name)
+
+      // Close saves both, the one in view and the one left, without a question.
+      await mode.nameField(editor).fill(named.b)
+      await row(editor, cId).click()
+      await mode.nameField(editor).fill(named.c)
+      await expect(row(editor, cId)).toHaveAttribute('data-dirty', 'true')
+      await closeEditor(mode)
+      await expect(prompt).toHaveCount(0)
+      expect((await mode.saved(bId))?.name).toBe(named.b)
+      expect((await mode.saved(cId))?.name).toBe(named.c)
+
+      // Their own names again, for the tests that follow.
+      const again = await openOn(mode, bId)
+      await slidePanel(again)
+      await mode.nameField(again).fill(before.b.name)
+      await row(again, cId).click()
+      await mode.nameField(again).fill(before.c.name)
+      await closeEditor(mode)
+      expect((await mode.saved(bId))?.name).toBe(before.b.name)
     })
 
     test('a layer cut from one goes into another; undo, redo and Ctrl+] and Ctrl+[ act on the one in view', async () => {
@@ -520,7 +541,7 @@ for (const mode of MODES) {
       await expect(row(editor, mode.y)).toHaveAttribute('data-dirty', 'true')
 
       // Save writes Y alone, as it stands.
-      await editor.getByRole('button', { name: 'Save', exact: true }).click()
+      await saveNow(h.page)
       const words = (names: string[]): string[] => names.filter((n) => n !== mode.words)
       await expect.poll(async () => (await mode.saved(mode.y))?.layers).toEqual(words([BOX, b0, b1]))
       expect((await mode.saved(mode.x))?.layers).toEqual(words(xBefore))
@@ -599,7 +620,7 @@ test.describe('the rail’s right-click menu', () => {
     await h.page.getByRole('dialog', { name: `Delete “${P} Draft name”?` }).getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(props.ids).not.toContain(`${P}-fill-2`)
     await expect(editor.locator('[data-editor-entry][data-dirty]')).toHaveCount(0)
-    await editor.getByRole('button', { name: 'Close', exact: true }).click()
+    await doneButton(editor).click()
     await expect(editor).toHaveCount(0)
   })
 

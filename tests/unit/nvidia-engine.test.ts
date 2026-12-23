@@ -285,7 +285,6 @@ describe('when a paragraph ends', () => {
     committed: 'earlier words',
     overlong: false,
     gap: 1,
-    silence: 8,
     measured: true,
     ...over
   })

@@ -287,7 +287,7 @@ const Projection: React.FC = () => {
           width={width}
           timerSeconds={timer?.remaining ?? 0}
           timerActive={timer?.running ?? false}
-          timerLabel={timer?.currentSessionName ?? undefined}
+          timerLabel={timer?.label ?? undefined}
           resolveAsset={resolveAsset}
           itemName={(id) => itemNames.get(id)}
           stageLayouts={stageLayouts}
@@ -300,7 +300,7 @@ const Projection: React.FC = () => {
           width={width}
           timerSeconds={timer?.remaining ?? 0}
           timerActive={timer?.running ?? false}
-          timerLabel={timer?.currentSessionName ?? undefined}
+          timerLabel={timer?.label ?? undefined}
           resolveAsset={resolveAsset}
           // A clip is heard from the one screen the program names; from every screen it was heard two and three times, a beat apart.
           soundAs={OUTPUT_ID}

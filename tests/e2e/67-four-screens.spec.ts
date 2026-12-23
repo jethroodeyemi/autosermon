@@ -176,13 +176,6 @@ test('sets up the sample screens in one action', async () => {
   expect(audience.themeId).toBe('theme-clean')
   expect(audience.scriptureLayoutId).toBe('layout-scripture-upper-half')
   expect(audience.background ?? null).toBeNull()
-
-  // The countdown belongs where somebody is being timed, not in front of the
-  // congregation or the camera.
-  expect(outputs.find((o) => o.name === 'Stage')!.showTimer).toBe(true)
-  expect(outputs.find((o) => o.name === 'Confidence monitor')!.showTimer).toBe(true)
-  expect(outputs.find((o) => o.name === 'Livestream')!.showTimer).toBe(false)
-  expect(outputs.find((o) => o.name === 'Audience')!.showTimer).toBe(false)
 })
 
 test('running it twice does not make eight screens', async () => {

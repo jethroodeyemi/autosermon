@@ -18,6 +18,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, menuEntry, pickTheme, themesIn, type Harness } from './helpers'
+import { saveNow } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import { BROADCAST, broadcastLooks, dummyBrand } from '../fixtures/broadcast-looks'
 import type { Layer, LayerMotion, Output, Slide, Theme } from '../../src/shared/types'
@@ -376,7 +377,7 @@ test('a theme’s Verses section sets the theme a reading moves to, chosen by ca
 
   // The editor's own Save, of an edit made before, keeps it.
   await h.page.getByPlaceholder('Untitled theme', { exact: true }).fill(`${P} Full screen`)
-  await h.page.locator('button[title^="Save ("]').click()
+  await saveNow(h.page)
   await expect.poll(async () => (await savedTheme(`${P}-full`)).name).toBe(`${P} Full screen`)
   expect((await savedTheme(`${P}-full`)).next).toEqual({ themeId: `${P}-beside`, after: 4 })
   await store('setOverlay', { editorOpen: false, mediaModal: null })

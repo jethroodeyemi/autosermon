@@ -10,13 +10,14 @@
  * developer machine, so the suite fails on a regression rather than on noise.
  */
 import { expect, test } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, NO_AI_KEYS, storeState, type Harness } from './helpers'
 import type { SearchResult, Verse, VerseRef } from '../../src/shared/types'
 
 let h: Harness
 
 test.beforeAll(async () => {
-  h = await launch()
+  // No AI provider: these are the budgets of the work done on this computer.
+  h = await launch({ env: NO_AI_KEYS })
 })
 
 test.afterAll(async () => {
@@ -73,7 +74,6 @@ test.describe('scripture lookup', () => {
   })
 
   test('offline paraphrase recall stays fast enough to run per transcript line', async () => {
-    await invoke(h.page, 'settings:patch', { bible: { paraphrase: { mode: 'offline' } } })
     const query = {
       text: 'god loved the world so much he gave his only son',
       translation: 'KJV',

@@ -53,7 +53,7 @@ assets/            media referenced by the payload (optional)
 | Extension | `kind` | `payload.json` contains |
 | --- | --- | --- |
 | `.assvc` | `service` | A whole service: the playlist, every item in it, the themes those items use, and the schedule |
-| `.asitem` | `item` | One song or presentation, plus the themes it references |
+| `.asitem` | `item` | One presentation, plus the themes it references |
 | `.astheme` | `theme` | One theme |
 | `.astpl` | `template` | One text-import template |
 | `.assched` | `schedule` | One service schedule |

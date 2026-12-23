@@ -4,6 +4,7 @@ import { syncMacLights } from '@/lib/macLights'
 import { useStore } from '@/store'
 import type { EditCommand } from '@shared/chrome'
 import { runEdit } from '@/lib/edit'
+import { pickAndImport } from '@/lib/importFiles'
 import { dialogOpen, isTypingTarget } from '@/lib/typing'
 import { useToast } from '@/components/ui'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
@@ -40,11 +41,6 @@ export function useMainEvents(): void {
          * names while this switch only knew the short ones, so every item in
          * the Windows and Linux menu bar did nothing.
          */
-        const display = /^output:display:(none|-?\d+)$/.exec(event.action)
-        if (display) {
-          void window.autosermon['program:setDisplay'](display[1] === 'none' ? null : Number(display[1]))
-          return
-        }
         const edit = /^edit:(undo|redo|cut|copy|paste|delete|selectAll)$/.exec(event.action)
         if (edit) {
           runEdit(edit[1] as EditCommand)
@@ -64,11 +60,14 @@ export function useMainEvents(): void {
           case 'stage:off': void s.setStage(false); break
           case 'settings:open': s.setSettingsPage('account'); break
           case 'help:about': s.setSettingsPage('version'); break
-          case 'looks:edit': s.setSettingsPage('display'); break
+          case 'looks:edit':
+          case 'output:settings':
+            s.setSettingsPage('display')
+            break
           case 'window:fullscreen-changed': void syncMacLights(); break
           // Closing the window, or Exit, while an editor holds unsaved edits: it asks first.
-          case 'window:closeRequested': leaveRequested(false); break
-          case 'app:quitRequested': leaveRequested(true); break
+          case 'window:closeRequested': void leaveRequested(false); break
+          case 'app:quitRequested': void leaveRequested(true); break
           case 'app:checkUpdates':
             s.setSettingsPage('version')
             void window.autosermon['app:checkUpdates']()
@@ -78,7 +77,9 @@ export function useMainEvents(): void {
             s.setScreen('service')
             setOverlay({ menuRequest: event.action })
             break
-          case 'doc:import': void window.autosermon['doc:import'](); break
+          case 'doc:import':
+            void pickAndImport().catch((err: unknown) => push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim()))
+            break
           case 'doc:restore': void window.autosermon['doc:restore'](); break
           // Asks first whether the media files go in (BackUpModal).
           case 'doc:backup': setOverlay({ backupOpen: true }); break
@@ -90,7 +91,7 @@ export function useMainEvents(): void {
                 ? ['item', s.activeItemId]
                 : null
             if (!target) {
-              push('info', 'Open a playlist or an item to export it.')
+              push('info', 'Open a playlist or a presentation to export it.')
               break
             }
             void window.autosermon['doc:export'](target[0], [target[1]])

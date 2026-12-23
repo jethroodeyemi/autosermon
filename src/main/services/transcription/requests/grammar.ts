@@ -35,7 +35,7 @@
  */
 import { normaliseForDetection, normaliseNumberWords, overlapScore } from '../detect'
 import { parseReferences } from '../../bible/parser'
-import type { Id, ProgramContent, RequestSettings, Verse, VerseRef } from '../../../../shared/types'
+import type { Id, ProgramContent, Verse, VerseRef } from '../../../../shared/types'
 
 /** What is on the screens, and everything else a rule may resolve against. */
 export interface World {
@@ -60,7 +60,6 @@ export interface World {
   verseText: (ref: VerseRef) => string
   singing: boolean
   now: number
-  settings: RequestSettings
 }
 
 export type Intent =
@@ -73,7 +72,6 @@ export type Intent =
   | { do: 'restore' }
   | { do: 'hold' }
   | { do: 'release' }
-  | { do: 'take-down' }
   | { do: 'translation'; id: string; sticky: boolean }
   | { do: 'stand-by'; book?: string }
   | { do: 'song'; title: string }
@@ -124,18 +122,21 @@ const words = (text: string): string[] => text.split(' ').filter(Boolean)
 
 /* ------------------------------------------------- who is being spoken to */
 
+/** What churches call the desk, in the order it is looked for: "media, can you give us…". */
+const DESK_WORDS = [/\bmedia\b/, /\btechnical\b/, /\bgraphics\b/, /\bthe booth\b|\bprojectionist\b/]
+
 /**
- * The desk, by the names this church calls it — and not by the two that are
+ * The desk, by the names churches call it — and not by the two that are
  * about something else entirely. "That is social media" is not a request,
  * and neither is "our media page".
  */
-const deskIn = (clause: string, deskWords: string[]): string | null => {
+const deskIn = (clause: string): string | null => {
   if (/\bsocial media\b|\bmedia (page|platform|handle|post|house|team is)\b/.test(clause)) return null
-  for (const word of deskWords) {
-    const at = new RegExp(`\\b${word}\\b`).exec(clause)
+  for (const word of DESK_WORDS) {
+    const at = word.exec(clause)
     if (at) return at[0]
   }
-  return /\bthe booth\b|\bprojectionist\b/.exec(clause)?.[0] ?? null
+  return null
 }
 
 /** The verbs a request is made with, as they were actually said. */
@@ -171,9 +172,9 @@ const REPORTED = /\b(?:he|she|they|i|we|you)\s+(?:said|says|told|asked|whispers?
 /** The object of the ask is God, so the ask is a prayer. */
 const ASKS_GOD = /\b(?:give|show|ask|bring|say)\w*\s+(?:it\s+)?(?:to\s+)?(?:god|the lord|him|jesus|the father)\b/
 
-const framed = (clause: string, world: World): string | null => {
+const framed = (clause: string): string | null => {
   if (PRAYER.test(clause) || REPORTED.test(clause) || ASKS_GOD.test(clause)) return null
-  const desk = deskIn(clause, world.settings.deskWords)
+  const desk = deskIn(clause)
   if (desk) return desk
   for (const ask of ASKS) {
     const hit = ask.exec(clause)
@@ -296,11 +297,10 @@ const correction: Rule = ({ window, fresh, world }) => {
  * always there, or the clause ends in "please".
  */
 const showRef: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   const refs = refsOf(window)
   if (!refs.length) return null
   const ref = refs[refs.length - 1]
-  const asked = clauses.find((clause) => framed(clause, world))
+  const asked = clauses.find((clause) => framed(clause))
   const refText = new RegExp(`\\b${ref.chapter}\\b`).exec(window)?.[0] ?? String(ref.chapter)
   /*
    * Politeness beside the reference is a request too: "Psalm 126 verse two
@@ -319,7 +319,7 @@ const showRef: Rule = ({ window, fresh, clauses, world }) => {
   const polite = cites
     ? clauses.find((clause) => /\d/.test(clause) && (POLITE_END.test(clause) || politeNear(clause, refText)))
     : undefined
-  const frame = asked ? framed(asked, world) : null
+  const frame = asked ? framed(asked) : null
   const span = frame ?? (polite ? refText : '')
   if (!span) return null
   // The frame and the reference must be one request, not two thoughts.
@@ -340,7 +340,7 @@ const showRef: Rule = ({ window, fresh, clauses, world }) => {
   if (world.live?.kind === 'scripture' && sameRef(world.live.ref, ref) && world.liveIsOurs) {
     return { intent: { do: 'hold' }, rule: 'already-up', span, heard }
   }
-  const named = world.settings.translation ? translationNamed(window, world) : null
+  const named = translationNamed(window, world)
   return { intent: { do: 'show-ref', ref, translation: named?.id }, rule: 'show-ref', span, heard }
 }
 
@@ -411,10 +411,9 @@ const OTHER_VERSIONS: Array<[string, RegExp]> = [
  * screen.
  */
 const translation: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.translation) return null
   const asked = clauses.find(
     (clause) =>
-      framed(clause, world) || /\bhow does the\b|\b(?:switch|change|use)\b/.test(clause) || bareVersion(clause, world)
+      framed(clause) || /\bhow does the\b|\b(?:switch|change|use)\b/.test(clause) || bareVersion(clause, world)
   )
   if (!asked) return null
   const named = translationNamed(window, world)
@@ -445,7 +444,6 @@ const translation: Rule = ({ window, fresh, clauses, world }) => {
  * preacher counts points, and it appears twenty-four times in the negatives.
  */
 const deck: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.deck) return null
   const hit =
     /\b(?:next|previous|last|first)\s+slide\b/.exec(window) ??
     /\bmove on to the (?:next|first) slide\b/.exec(window) ??
@@ -468,7 +466,6 @@ const deck: Rule = ({ window, fresh, clauses, world }) => {
  */
 const RESTORE_MS = 180_000
 const restore: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   const hit =
     /\b(?:bring|put|pull)\s+(?:it|that|them)\s+back\b/.exec(window) ??
     /\b(?:project|show|put|display)\s+(?:it|that)\s+(?:up\s+)?again\b/.exec(window) ??
@@ -477,7 +474,7 @@ const restore: Rule = ({ window, fresh, clauses, world }) => {
   if (!hit || !isFresh(hit[0], fresh)) return null
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   const screenNoun = /\b(?:slide|verse|scripture|passage|screen)\b/.test(hit[0])
-  if (!framed(clause, world) && !POLITE_END.test(clause) && !politeAfter(window, hit[0]) && !screenNoun) return null
+  if (!framed(clause) && !POLITE_END.test(clause) && !politeAfter(window, hit[0]) && !screenNoun) return null
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (/\bslide\b/.test(hit[0]) && world.live?.kind === 'slide') {
     return { intent: { do: 'slide-step', delta: -1 }, rule: 'restore', span: hit[0], heard: clause }
@@ -496,7 +493,6 @@ const restore: Rule = ({ window, fresh, clauses, world }) => {
  * fire the looser reading makes in fifteen services.
  */
 const verseStep: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   const hit =
     /\b(?:the\s+)?(?:next|previous|preceding|following)\s+verse\b/.exec(window) ??
     /\b(?:go\s+)?back\s+(?:one|a)\s+verse\b/.exec(window) ??
@@ -551,7 +547,6 @@ const NUMBER_IS_READ = /\bverse\s+\d{1,3}\s+(?:says|said|reads|tells|is|was|talk
  * window hands the number back to rule A.
  */
 const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   const hit = freshHit(/\b(?:from\s+)?verse\s+(\d{1,3})\b/, window, fresh)
   if (!hit) return null
   if (NUMBER_IS_READ.test(window)) return null
@@ -578,10 +573,10 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   const marked =
     MARKERS.test(before) ||
     MARKERS.test(after) ||
-    Boolean(deskIn(before, world.settings.deskWords)) ||
-    Boolean(deskIn(after, world.settings.deskWords)) ||
+    Boolean(deskIn(before)) ||
+    Boolean(deskIn(after)) ||
     ASKS.some((ask) => ask.test(`${before} verse ${hit[1] ?? ''} ${after}`))
-  if (!marked && !world.settings.followReader) return null
+  if (!marked) return null
   if (world.live?.kind !== 'scripture') {
     return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-goto', span: hit[0], heard: clause }
   }
@@ -644,7 +639,6 @@ const lastVerseOf = (world: World, ref: VerseRef): number | null => {
  */
 const POSITION_TAIL = /^(?:please|sir|ma|ma'am|quickly|now|for us|media|technical|of it|of that|there)?$/
 const versePosition: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   const hit = freshHit(/\b(?:the\s+)?(?:first|last|final)\s+verse\b/, window, fresh)
   if (!hit) return null
   if (refsOf(fresh).length) return null
@@ -661,7 +655,7 @@ const versePosition: Rule = ({ window, fresh, clauses, world }) => {
   const asked =
     POSITION_TAIL.test(after) ||
     /\b(?:please|sir|ma'am|ma|let'?s|let us|we should|start from|go to|back to)\b/.test(before) ||
-    Boolean(deskIn(before, world.settings.deskWords)) ||
+    Boolean(deskIn(before)) ||
     ASKS.some((ask) => ask.test(clause))
   if (!asked) return null
   if (world.live?.kind !== 'scripture') {
@@ -693,7 +687,6 @@ const versePosition: Rule = ({ window, fresh, clauses, world }) => {
 const READ_ALONG = 0.5
 const READ_ALONG_WORDS = 4
 const verseRead: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   const hit = freshHit(/\bverse\s+(\d{1,3})\b/, window, fresh)
   if (!hit) return null
   if (refsOf(fresh).length) return null
@@ -718,7 +711,6 @@ const verseRead: Rule = ({ window, fresh, clauses, world }) => {
  * granted" fired a hold in an earlier design, and it is preaching.
  */
 const hold: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.holdTimer) return null
   const object = '(?:it|that|this|the verse|the scripture|that scripture|the passage|the word|the screen)'
   const hit =
     new RegExp(`\\b(?:keep|leave|hold)\\s+${object}\\s+(?:on|up|there|where it is|on the screen|up there)\\b`).exec(window) ??
@@ -733,35 +725,13 @@ const hold: Rule = ({ window, fresh, clauses, world }) => {
   return { intent: { do: 'hold' }, rule: 'hold', span: hit[0], heard: clause }
 }
 
-const release: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.holdTimer) return null
+const release: Rule = ({ window, fresh, clauses }) => {
   const hit =
     /\byou can take (?:it|that) (?:off|down) now\b/.exec(window) ?? /\bwe'?re done with (?:it|that)\b/.exec(window)
   if (!hit || !isFresh(hit[0], fresh)) return null
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (REPORTED.test(clause)) return null
   return { intent: { do: 'release' }, rule: 'release', span: hit[0], heard: clause }
-}
-
-/**
- * I. Clearing the screens, which is off by default. It is the one action a
- * whole congregation sees fail, and in fifteen services nobody asked for it.
- */
-const takeDown: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.takeDown) return null
-  const object = '(?:it|that|the verse|the scripture|the slide)'
-  const hit =
-    new RegExp(`\\b(?:take|put|pull)\\s+${object}\\s+(?:off|down|away)\\b`).exec(window) ??
-    /\b(?:clear|blank|kill)\s+the\s+(?:screen|display|output)\b/.exec(window)
-  if (!hit || !isFresh(hit[0], fresh)) return null
-  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
-  if (/\bdon'?t\b|\bnot\b|\bnever\b/.test(clause)) return null
-  if (/\boff (?:from )?(?:you|your|me|my|us|our|him|her|them)\b/.test(clause)) return null
-  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
-  const screenNoun = /\b(?:verse|scripture|slide|screen|display|output)\b/.test(hit[0])
-  if (!framed(clause, world) && !POLITE_END.test(clause) && !screenNoun) return null
-  if (!world.liveIsOurs || !world.live) return null
-  return { intent: { do: 'take-down' }, rule: 'take-down', span: hit[0], heard: clause }
 }
 
 /**
@@ -773,7 +743,6 @@ const takeDown: Rule = ({ window, fresh, clauses, world }) => {
 const STAND_BY_MS = 20_000
 const SCREEN_NOUNS = /\b(?:scripture|passage|verse|reference|slide|screen|deck|one|word|text|reading|chapter)\b/
 const standBy: Rule = ({ window, fresh, clauses, world }) => {
-  if (!world.settings.scripture) return null
   if (refsOf(window).length) return null
   // A divine vocative anywhere in the window, not just the clause it sits in:
   // a prayer two breaths earlier was supplying the frame in an earlier
@@ -782,7 +751,7 @@ const standBy: Rule = ({ window, fresh, clauses, world }) => {
   if (clauses.some((c) => PRAYER.test(c))) return null
   const clause = clauses.find((c) => {
     if (words(c).length > 14) return false
-    if (!framed(c, world)) return false
+    if (!framed(c)) return false
     return isFresh(c, fresh) || isFresh(words(c).slice(-4).join(' '), fresh)
   })
   if (!clause) return null
@@ -838,12 +807,11 @@ export const songTitle = (clause: string): string => {
     .trim()
 }
 
-const song: Rule = ({ window, fresh, clauses, world }) => {
-  if (world.settings.song === 'off') return null
+const song: Rule = ({ window, fresh, clauses }) => {
   const hit = new RegExp(MUSICIANS.source).exec(window)
   if (!hit || !isFresh(hit[0], fresh)) return null
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
-  if (!framed(clause, world) && !ASKS_MUSICIANS.test(clause)) return null
+  if (!framed(clause) && !ASKS_MUSICIANS.test(clause)) return null
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   // Asked to sing with no song named leaves the operator nothing to find.
   const title = songTitle(clause)
@@ -856,7 +824,7 @@ const song: Rule = ({ window, fresh, clauses, world }) => {
  * thing it corrects; a named reference beats a bare number; a deictic with
  * nothing in it is read last, and shows nothing by itself.
  */
-const RULES: Rule[] = [correction, showRef, translation, deck, restore, verseStep, verseGoto, versePosition, verseRead, hold, release, takeDown, standBy, song]
+const RULES: Rule[] = [correction, showRef, translation, deck, restore, verseStep, verseGoto, versePosition, verseRead, hold, release, standBy, song]
 
 /**
  * Reads one settled window. `fresh` is the words that have just arrived, and
@@ -864,7 +832,6 @@ const RULES: Rule[] = [correction, showRef, translation, deck, restore, verseSte
  * paragraph on every pass, and a phrase must not fire twice.
  */
 export const read = (window: string, fresh: string, world: World): Reading | null => {
-  if (world.settings.mode === 'off') return null
   const cleaned = clean(window)
   if (!cleaned) return null
   const ctx: Ctx = { window: cleaned, fresh: clean(fresh), clauses: clausesOf(window), world }

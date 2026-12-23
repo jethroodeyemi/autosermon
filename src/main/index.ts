@@ -38,10 +38,12 @@ import bibleModule from './services/bible'
 import aiModule from './services/ai'
 import programModule from './services/program'
 import timerModule from './services/timer'
+import timersModule from './services/timers'
 import transcriptionModule from './services/transcription'
 import directorModule from './services/director'
 import recorderModule from './services/recorder'
 import streamModule from './services/stream'
+import framingModule from './services/framing'
 import serverModule from './services/server'
 import systemModule from './services/system'
 import checkinModule from './services/checkin'
@@ -71,12 +73,15 @@ const MODULES: ServiceModule[] = [
   bibleModule,
   aiModule,
   programModule,
+  // The timers before the schedule: it runs its sessions on them.
+  timersModule,
   timerModule,
   transcriptionModule,
   directorModule,
   recorderModule,
   // After program and the library: automatic switching reads what they show.
   streamModule,
+  framingModule,
   serverModule,
   systemModule,
   // Last, and it waits twenty seconds besides: never part of starting up.

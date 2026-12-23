@@ -25,7 +25,7 @@ import { createServer, type Server } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { invoke, launch, NO_AI_KEYS, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import type { AccountState } from '../../src/shared/entitlements'
 import { CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 import type {
@@ -265,17 +265,20 @@ function wavFormat(body: Buffer): { rate: number; channels: number; bits: number
   }
 }
 
+/** Quiet enough to end a paragraph (transcription/paragraphs.ts PARAGRAPH_PAUSE_SECONDS). */
+const QUIET = 8_600
+
 test.beforeAll(async () => {
   cloud = await startFakeCloud()
   asr = await startFakeAsr()
-  h = await launch()
+  // No AI provider: matching a paraphrase with a model would measure the model, not this app.
+  h = await launch({ env: NO_AI_KEYS })
   await watchToasts(h.page)
   await invoke(h.page, 'settings:patch', {
     transcription: {
       mode: 'remote',
       remoteUrl: asr.url,
       keepHistory: true,
-      silenceTimeout: 30,
       /*
        * The audio these tests push is the only audio they may hear.
        *
@@ -284,10 +287,7 @@ test.beforeAll(async () => {
        * is never billed to the provider was measuring this machine's fan.
        */
       microphoneId: 'no-such-microphone'
-    },
-    // Detection must stay on the offline tier: an online paraphrase pass would
-    // measure a model provider, not this app.
-    bible: { paraphrase: { mode: 'offline' } }
+    }
   })
 })
 
@@ -450,7 +450,9 @@ test.describe('remote mode over a real socket', () => {
     })
     const field = h.page.getByPlaceholder('192.168.1.20:9876')
     await expect(field, 'the example is an address Remote mode can use').toHaveValue(asr.url)
-    await h.page.getByRole('button', { name: 'Test', exact: true }).click()
+    // The microphone has a Test of its own, so this one is found by the address beside it.
+    const row = h.page.locator('div').filter({ has: field }).filter({ has: h.page.getByRole('button', { name: 'Test', exact: true }) }).last()
+    await row.getByRole('button', { name: 'Test', exact: true }).click()
     await expect(h.page.getByText('Reachable', { exact: true })).toBeVisible({ timeout: 8000 })
     await expect(h.page.getByText(/^Responded in \d+ ms$/)).toBeVisible()
   })
@@ -465,8 +467,7 @@ test.describe('paragraphs', () => {
     await asr.connected()
   })
 
-  test('finals inside the silence window join one paragraph', async () => {
-    await invoke(h.page, 'settings:patch', { transcription: { silenceTimeout: 30 } })
+  test('finals close together join one paragraph', async () => {
     await freshSession(h.page)
 
     asr.say('the apostle paul writes from a prison cell')
@@ -482,14 +483,12 @@ test.describe('paragraphs', () => {
     expect(after[0].text, 'the earlier sentence must still be there').toContain('prison cell')
   })
 
-  test('a gap longer than the silence timeout starts a new paragraph', async () => {
-    await invoke(h.page, 'settings:patch', { transcription: { silenceTimeout: 1 } })
+  test('more than eight seconds of quiet starts a new paragraph', async () => {
     await freshSession(h.page)
 
     asr.say('let us pray together')
     await expect.poll(async () => (await lines(h.page)).length, { timeout: 5000 }).toBe(1)
-    // Longer than the timeout the setting just asked for.
-    await h.page.waitForTimeout(1600)
+    await h.page.waitForTimeout(QUIET)
     asr.say('now turn with me in your bibles')
 
     await expect.poll(async () => (await lines(h.page)).length, { timeout: 5000 }).toBe(2)
@@ -497,7 +496,6 @@ test.describe('paragraphs', () => {
     expect(after[0].text).toContain('pray together')
     expect(after[1].text).toContain('turn with me')
     expect(after[1].t, 'the second paragraph starts later in the session').toBeGreaterThan(after[0].t)
-    await invoke(h.page, 'settings:patch', { transcription: { silenceTimeout: 30 } })
   })
 
   test('text pushed while nothing is listening is dropped, not queued', async () => {
@@ -515,7 +513,7 @@ test.describe('paragraphs', () => {
 test.describe('detection from live speech', () => {
   test.beforeAll(async () => {
     await invoke(h.page, 'settings:patch', {
-      transcription: { mode: 'remote', remoteUrl: asr.url, silenceTimeout: 30 }
+      transcription: { mode: 'remote', remoteUrl: asr.url }
     })
     await invoke(h.page, 'transcribe:start', 'remote')
     await asr.connected()
@@ -582,10 +580,8 @@ test.describe('detection from live speech', () => {
      * eight" overlaps a genealogy that counts to the same numbers, and the
      * operator gets Ezra beside Romans while the preacher is still talking.
      */
-    // The shipped defaults for the paraphrase tier, so this is about the
-    // strict guard rather than about how the spec happens to be configured.
     await invoke(h.page, 'settings:patch', {
-      bible: { paraphrase: { enabled: true, strict: true, threshold: 60 } }
+      bible: { paraphrase: { enabled: true, threshold: 60 } }
     })
     await freshSession(h.page)
 
@@ -645,7 +641,7 @@ test.describe('voice commands', () => {
 
   test.beforeAll(async () => {
     await invoke(h.page, 'settings:patch', {
-      transcription: { mode: 'remote', remoteUrl: asr.url, silenceTimeout: 30 },
+      transcription: { mode: 'remote', remoteUrl: asr.url },
       songs: { hotkeysEnabled: true }
     })
     await invoke(h.page, 'transcribe:start', 'remote')
@@ -848,7 +844,7 @@ test.describe('cloud mode with the church own key', () => {
     // The operator's own Whisper key, pointed at the local stand-in provider.
     await invoke(h.page, 'settings:setSecret', 'openai', 'spec37-openai-key')
     await invoke(h.page, 'settings:patch', {
-      transcription: { mode: 'cloud', cloudProvider: 'openai', sampleRate: 48_000 },
+      transcription: { mode: 'cloud', cloudProvider: 'openai' },
       ai: { providers: { openai: { baseUrl: `${cloud.url}/v1` } } }
     })
     await invoke(h.page, 'transcribe:start', 'cloud')
@@ -1187,8 +1183,7 @@ test.describe('session history and export', () => {
   test.beforeAll(async () => {
     await invoke(h.page, 'transcribe:stop').catch(() => undefined)
     await invoke(h.page, 'settings:patch', {
-      transcription: { mode: 'remote', remoteUrl: asr.url, keepHistory: true, silenceTimeout: 1 },
-      bible: { general: { addDetectedToHistory: true } }
+      transcription: { mode: 'remote', remoteUrl: asr.url, keepHistory: true }
     })
     const made = await invoke<TranscriptSession>(h.page, 'transcribe:newSession')
     sessionId = made.id
@@ -1196,7 +1191,7 @@ test.describe('session history and export', () => {
     await asr.connected()
 
     asr.say('welcome church to our gathering this morning')
-    await h.page.waitForTimeout(1400)
+    await h.page.waitForTimeout(QUIET)
     asr.say('our reading today is from john chapter three verse sixteen')
     await expect.poll(async () => (await lines(h.page)).length, { timeout: 8000 }).toBeGreaterThan(1)
     await invoke(h.page, 'transcribe:stop')
@@ -1402,7 +1397,7 @@ test.describe('cloud minutes and entitlements', () => {
       .poll(async () => (await invoke<AccountState>(seeded!.page, 'account:state')).signedIn, { timeout: 20_000 })
       .toBe(true)
     await invoke(seeded!.page, 'settings:patch', {
-      transcription: { mode: 'cloud', cloudProvider: 'autosermon', sampleRate: 48_000, keepHistory: false }
+      transcription: { mode: 'cloud', cloudProvider: 'autosermon', keepHistory: false }
     })
   })
 

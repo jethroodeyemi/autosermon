@@ -1,16 +1,4 @@
-/**
- * What a recording is called on disk.
- *
- * Shared by the recorder, which names the files, and Settings → Recorder,
- * which shows an example. The example used to be typed out by hand
- * ("worship_2026-01-17_10-30-00") and matched no file the recorder ever wrote
- * ("Worship-2026-01-17_10-30-00"); now it is this function's own output.
- */
-
-/** Session name then time, or the time alone. */
-export type RecordingNaming = 'session-timestamp' | 'timestamp'
-
-export const RECORDING_NAMINGS: readonly RecordingNaming[] = ['session-timestamp', 'timestamp']
+/** What a recording is called on disk: the session, then the time. */
 
 /** A name made safe for every file system: no reserved characters, no trailing dots, hyphens for spaces. */
 export function sanitizeRecordingName(name: string): string {
@@ -32,8 +20,7 @@ export function recordingStamp(d: Date = new Date()): string {
   )}-${p(d.getSeconds())}`
 }
 
-/** The file name before its extension: "Worship-2026-01-17_10-30-00" or "2026-01-17_10-30-00". */
-export function recordingBaseName(naming: RecordingNaming, session: string, d: Date = new Date()): string {
-  const ts = recordingStamp(d)
-  return naming === 'session-timestamp' ? `${sanitizeRecordingName(session)}-${ts}` : ts
+/** The file name before its extension: "Worship-2026-01-17_10-30-00". */
+export function recordingBaseName(session: string, d: Date = new Date()): string {
+  return `${sanitizeRecordingName(session)}-${recordingStamp(d)}`
 }

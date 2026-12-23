@@ -44,7 +44,7 @@ test.describe('live AI (Gemini)', () => {
     h = await launch()
     // Point the app at Gemini for everything AI.
     await invoke(h.page, 'settings:patch', {
-      ai: { defaultProvider: 'gemini', defaultModel: MODEL, assistantEnabled: true }
+      ai: { defaultProvider: 'gemini', assistantEnabled: true, providers: { gemini: { defaultModel: MODEL } } }
     })
   })
 

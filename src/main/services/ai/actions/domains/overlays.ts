@@ -183,7 +183,7 @@ export const overlayActions: ActionSpec[] = [
   {
     name: 'create_message',
     domain: 'messages',
-    summary: 'Make a message: words put over everything, in a message theme, with fill-ins typed each time ({Child}) and live {Timer} / {Clock}.',
+    summary: 'Make a message: words put over everything, in a message theme, with fill-ins typed each time ({Child}) and live {Timer} / {Timer: a timer’s name} / {Clock}.',
     risk: 'change',
     runs: 'main',
     ipc: ['messages:save'],

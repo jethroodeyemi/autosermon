@@ -160,7 +160,7 @@ export const BoxThumb: React.FC<{ theme: Theme; slot: ThemeTextSlot; width?: num
             top: rect.y * k,
             width: Math.max(4, rect.w * k),
             height: Math.max(3, rect.h * k),
-            border: '2px solid var(--accent)',
+            border: '2px solid var(--info)',
             borderRadius: 2,
             boxShadow: '0 0 0 1px rgba(0,0,0,.6)'
           }}

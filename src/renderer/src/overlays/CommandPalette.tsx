@@ -15,6 +15,7 @@ import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSt
 import { createPortal } from 'react-dom'
 import type { SearchResult } from '@shared/types'
 import { quickSearchMode } from '@shared/bible-search'
+import { stepSlide } from '@shared/stage'
 import { useStore } from '@/store'
 import { Button, Kbd, SearchIcon, Spinner, cx, useEscapeLayer, useToast } from '@/components/ui'
 import s from './overlays.module.css'
@@ -32,8 +33,6 @@ interface Hit {
   slideIndex?: number
   /** A session's schedule: `id` is then the session's own. */
   scheduleId?: string
-  /** An item's own kind (song, presentation…). */
-  itemKind?: string
   /** Found by its words, not its name: the line that matched, on slideIndex. */
   match?: string
 }
@@ -258,9 +257,10 @@ export const CommandPalette: React.FC = () => {
           // The first song, not a heading: a running order holds both.
           const pl = st.playlists.find((p) => p.id === hit.id)
           const first = pl?.itemIds.find((id) => st.items.some((i) => i.id === id))
+          const slides = st.items.find((i) => i.id === first)?.slides ?? []
           st.showPlaylist(hit.id)
           st.setScreen('service')
-          if (live && first) await st.goLiveSlide(first, 0)
+          if (live && first) await st.goLiveSlide(first, Math.max(0, stepSlide(slides, -1, 1)))
           break
         }
         case 'theme':
@@ -273,7 +273,7 @@ export const CommandPalette: React.FC = () => {
           break
         case 'session':
         case 'schedule': {
-          // The Timer shows one schedule: bring this item's up before starting it.
+          // One schedule is loaded at a time: bring this one up before starting its session.
           const schedule = st.schedules.find((x) => x.id === (hit.scheduleId ?? hit.id))
           if (schedule && st.schedule?.id !== schedule.id) await st.saveSchedule(schedule)
           st.setScreen('timer')
@@ -483,7 +483,7 @@ export const CommandPalette: React.FC = () => {
                     : row.hit.kind === 'item'
                       ? row.hit.match && row.hit.slideIndex !== undefined
                         ? `slide ${row.hit.slideIndex + 1}`
-                        : (row.hit.itemKind ?? 'item')
+                        : 'presentation'
                       : row.hit.kind + (row.hit.slideIndex !== undefined ? ` ${row.hit.slideIndex + 1}` : '')
                   return (
                     <button

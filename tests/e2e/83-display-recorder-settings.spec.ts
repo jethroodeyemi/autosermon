@@ -180,30 +180,3 @@ test('the recorder opens the devices and bitrate the settings name', async () =>
   const recorders = await h.page.evaluate(() => (window as unknown as { __recorders: Array<{ videoBitsPerSecond?: number }> }).__recorders)
   expect(recorders.some((r) => r.videoBitsPerSecond === 1_234_000), `no recorder took the bitrate: ${JSON.stringify(recorders)}`).toBe(true)
 })
-
-test('the recorder offers one file-name choice, and its example is a real file name', async () => {
-  await h.page.evaluate(() =>
-    (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
-      .getState()
-      .setSettingsPage('recorder')
-  )
-  await h.page.waitForTimeout(400)
-
-  // The old switch that duplicated "Timestamp only" is gone.
-  await expect(h.page.getByText('Include session name in filename')).toHaveCount(0)
-  const select = h.page.getByTitle('File name', { exact: true })
-  const labels = await select.locator('option').allTextContents()
-  expect(labels).toEqual(['Session and time (Worship-2026-01-17_10-30-00)', 'Time only (2026-01-17_10-30-00)'])
-
-  // And a take really is named the way the example says.
-  await invoke(h.page, 'settings:patch', { recorder: { naming: 'session-timestamp', outputFolder: '' } })
-  await select.selectOption('timestamp')
-  await expect
-    .poll(async () => (await invoke<Settings>(h.page, 'settings:get')).recorder.naming)
-    .toBe('timestamp')
-  await invoke(h.page, 'recorder:start', 'audio', { audio: 'audio/webm' })
-  const file = (await invoke<{ audio: { file?: string } }>(h.page, 'recorder:status')).audio.file ?? ''
-  await invoke(h.page, 'recorder:stop', 'audio')
-  expect(file.split(/[\\/]/).pop()).toMatch(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
-  await invoke(h.page, 'settings:patch', { recorder: { naming: 'session-timestamp' } })
-})

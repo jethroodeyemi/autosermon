@@ -6,7 +6,7 @@
  * parseable, so a reference said perfectly clearly was never detected.
  *
  * And asking for a different translation out loud did nothing at all: the
- * voice commands covered verse and chapter navigation, slides and blackout,
+ * voice commands covered verse and chapter navigation, slides and clearing,
  * and had nothing for the translation.
  */
 import { expect, test } from '@playwright/test'
@@ -146,7 +146,7 @@ test('a full stop between the windows is not joined across', async () => {
 async function askForVersion(phrase: string, mode: 'act' | 'suggest' = 'act'): Promise<void> {
   await freshSession()
   await invoke(h.page, 'settings:patch', {
-    voice: { requests: { mode, translation: true } },
+    voice: { requests: { mode } },
     bible: { defaultTranslation: 'ZZZ' }
   })
   const verses = (await invoke<Array<{ verse: number }>>(h.page, 'bible:chapter', 'KJV', 'John', 3)).filter(
@@ -437,7 +437,7 @@ test('a translation named out loud is not mistaken for scripture', async () => {
    */
   await freshSession()
   await invoke(h.page, 'settings:patch', {
-    bible: { paraphrase: { enabled: true, strict: true, threshold: 60 } }
+    bible: { paraphrase: { enabled: true, threshold: 60 } }
   })
   for (const line of [
     "Let's see that in the New Living Translation.",
@@ -478,7 +478,7 @@ test('Auto live carries what was read out, and only a sure paraphrase', async ()
   await invoke(h.page, 'settings:patch', {
     bible: {
       general: { autoLiveThreshold: 85 },
-      paraphrase: { enabled: true, strict: true, threshold: 60 }
+      paraphrase: { enabled: true, threshold: 60 }
     }
   })
   await h.page.evaluate(() => {

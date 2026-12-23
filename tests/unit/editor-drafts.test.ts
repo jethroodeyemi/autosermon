@@ -17,18 +17,26 @@ import {
   discarded,
   draftOf,
   dropped,
+  isChanged,
   isDirty,
+  itemChanges,
   markedSaved,
   openDrafts,
   redone,
   renamed,
+  reverted,
+  sameDoc,
   switchedTo,
   undone,
+  unsavedDocs,
   withCurrent,
   type Drafts,
   type EditorDoc
 } from '../../src/renderer/src/overlays/editor/drafts'
+import { docOf } from '../../src/renderer/src/overlays/editor/docs'
 import { restacked } from '../../src/renderer/src/overlays/editor/layer-order'
+import { builtInThemes, textSlide } from '../../src/shared/defaults'
+import type { Prop, ServiceItem } from '../../src/shared/types'
 
 const docNamed = (name: string): EditorDoc => ({ slides: [], name, artist: '', copyright: '', ccli: '' })
 
@@ -199,6 +207,57 @@ describe('several documents', () => {
   })
 })
 
+describe('a document saved by itself', () => {
+  it('is saved, and Discard changes still goes back to how it was opened', () => {
+    let d = openDrafts('a', docNamed('A'))
+    expect(isChanged(currentHistory(d))).toBe(false)
+    d = rename(d, 'A1')
+    d = markedSaved(d, unsavedDocs(d), true)
+    expect(dirtyKeys(d)).toEqual([])
+    expect(isChanged(currentHistory(d)), 'there is nothing to discard once it is saved').toBe(true)
+    d = rename(d, 'A2')
+    d = reverted(d)
+    expect(nameOf(d, 'a')).toBe('A')
+    expect(dirtyKeys(d), 'what it goes back to is not what the library has').toEqual(['a'])
+    expect(isChanged(currentHistory(d))).toBe(false)
+    // One step more, which Undo takes back.
+    d = withCurrent(d, undone)
+    expect(nameOf(d, 'a')).toBe('A2')
+  })
+
+  it('goes back to the last Save pressed, once there is one', () => {
+    let d = openDrafts('a', docNamed('A'))
+    d = rename(d, 'Pressed')
+    d = markedSaved(d, unsavedDocs(d))
+    expect(isChanged(currentHistory(d))).toBe(false)
+    d = rename(d, 'By itself')
+    d = markedSaved(d, unsavedDocs(d), true)
+    expect(nameOf(reverted(d), 'a')).toBe('Pressed')
+    // Saved by itself and then pressed, with nothing changed in between: this is what it goes back to now.
+    d = markedSaved(d, { a: draftOf(d, 'a')! })
+    expect(isChanged(currentHistory(d))).toBe(false)
+    expect(reverted(d), 'nothing to go back from').toBe(d)
+  })
+
+  it('writes what is unsaved, each as it is now', () => {
+    let d = openDrafts('a', docNamed('A'))
+    d = switchedTo(d, 'b', () => docNamed('B'))
+    d = rename(d, 'B1')
+    d = rename(d, 'B2')
+    expect(Object.keys(unsavedDocs(d))).toEqual(['b'])
+    expect(unsavedDocs(d).b).toBe(draftOf(d, 'b'))
+  })
+
+  it('writes only what changed of an item, and never an empty name', () => {
+    const was: EditorDoc = { slides: [], name: 'Song', artist: 'A', copyright: '', ccli: '1' }
+    expect(itemChanges(was, was)).toEqual({})
+    const slides = [textSlide('Grace')]
+    expect(itemChanges(was, { ...was, slides })).toEqual({ slides })
+    expect(itemChanges(was, { ...was, artist: '', name: ' Song two ' })).toEqual({ artist: '', name: 'Song two' })
+    expect(itemChanges(was, { ...was, name: '   ', ccli: '2' })).toEqual({ ccli: '2' })
+  })
+})
+
 describe('restacked', () => {
   const ids = (list: Array<{ id: string }>): string => list.map((l) => l.id).join('')
   const L = (s: string): Array<{ id: string }> => s.split('').map((id) => ({ id }))
@@ -233,5 +292,40 @@ describe('restacked', () => {
     expect(restacked(list, ['a'], 'backward')).toBe(list)
     expect(restacked(list, ['a'], 'back')).toBe(list)
     expect(restacked(list, [], 'front')).toBe(list)
+  })
+})
+
+describe('a kept draft against what is saved', () => {
+  const turned = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(turned) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v
+  const slide = textSlide('Grace')
+  const item = { id: 'i1', kind: 'song', name: 'Song', slides: [slide], artist: 'A' } as unknown as ServiceItem
+  const theme = { ...builtInThemes()[0]!, id: 't1', name: 'House' }
+  const prop = { id: 'p1', name: 'Logo', slide } as unknown as Prop
+  const library = { items: [item], themes: [theme], props: [prop], messageThemes: [] }
+
+  it('is the same whatever order its fields were written in, and a field left undefined is no field', () => {
+    for (const [kind, id] of [['item', 'i1'], ['theme', 't1'], ['prop', 'p1']] as const) {
+      const saved = docOf(kind, id, library)
+      expect(saved, kind).not.toBeNull()
+      expect(sameDoc(JSON.parse(JSON.stringify(turned(saved))), saved), kind).toBe(true)
+    }
+    expect(sameDoc({ a: 1, b: undefined }, { a: 1 })).toBe(true)
+  })
+
+  it('differs by one word, one field more or one slide more', () => {
+    const saved = docOf('item', 'i1', library)!
+    expect(sameDoc({ ...saved, name: 'Another' }, saved)).toBe(false)
+    expect(sameDoc({ ...saved, slides: [...saved.slides, slide] }, saved)).toBe(false)
+    expect(sameDoc({ ...saved, slides: [{ ...slide, disabled: true }] }, saved)).toBe(false)
+    expect(sameDoc({ ...saved, slides: [{ ...slide, layers: [] }] }, saved)).toBe(false)
+    expect(sameDoc([], {})).toBe(false)
+    expect(sameDoc(null, saved)).toBe(false)
+  })
+
+  it('has nothing to be compared with once its document is gone', () => {
+    expect(docOf('item', 'gone', library)).toBeNull()
+    expect(docOf('theme', 'gone', library)).toBeNull()
+    expect(docOf('messageTheme', 't1', library)).toBeNull()
   })
 })

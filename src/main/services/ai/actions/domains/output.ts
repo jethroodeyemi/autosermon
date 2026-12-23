@@ -1,6 +1,6 @@
 /**
  * What the screens show, and the screens themselves: sending a slide, a verse
- * or media out, clearing layers, blackout, output on and off, and each
+ * or media out, clearing layers, output on and off, and each
  * screen's role, look, layers, colour, stage layout and display (Settings ›
  * Outputs and the Program panel).
  */
@@ -107,8 +107,6 @@ const OUTPUT_FIELDS = {
   notesLayoutId: opt(nullable(id('Theme AI notes are set in (set_notes_theme also chooses its boxes); null uses the default'))),
   stageLayoutId: opt(nullable(id('Stage layout (stage screens)'))),
   background: opt(nullable(str('The screen’s own colour behind everything; null is black. "Green" for a livestream means its keying green, #00b140, not CSS green.'))),
-  showTimer: opt(bool('Show the timer on this screen.')),
-  blackout: opt(bool('Cut this screen alone to black.')),
   layers: opt(anyObject('{videoInput, media, slides, props, messages}: which program layers this screen paints (true/false each).')),
   displayId: opt(nullable(int('Monitor id from read scope "displays"; null picks one automatically.'))),
   windowed: opt(bool('A placeholder window rather than a monitor.'))
@@ -117,7 +115,7 @@ const OUTPUT_FIELDS = {
 const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, current?: Output): Promise<Partial<Output>> => {
   const patch: Partial<Output> = {}
   if (typeof a.name === 'string' && a.name.trim()) patch.name = a.name.trim()
-  for (const key of ['enabled', 'showTimer', 'blackout', 'windowed'] as const) if (typeof a[key] === 'boolean') patch[key] = a[key] as boolean
+  for (const key of ['enabled', 'windowed'] as const) if (typeof a[key] === 'boolean') patch[key] = a[key] as boolean
   if (a.role) patch.role = a.role as Output['role']
   // The look first, so a theme or look named on its own still wins.
   if (typeof a.look === 'string') {
@@ -336,19 +334,6 @@ export const outputActions: ActionSpec[] = [
     }
   },
   {
-    name: 'blackout',
-    domain: 'output',
-    summary: 'Cut every screen to black (on), or bring them back (off).',
-    risk: 'live',
-    runs: 'main',
-    ipc: ['program:blackout'],
-    args: object({ on: bool('true: black; false: back.') }),
-    async run(a, env) {
-      await env.ctx.invoke('program:blackout', a.on === true)
-      return { summary: a.on ? 'Blacked out the screens' : 'Brought the screens back from black' }
-    }
-  },
-  {
     name: 'set_output_live',
     domain: 'output',
     summary: 'Turn the audience screens on (open them) or off — the header’s Audience button. The stage screens are set_stage_live.',
@@ -449,14 +434,14 @@ export const outputActions: ActionSpec[] = [
     name: 'update_output',
     domain: 'output',
     summary: 'Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, colour, timer, layers, monitor.',
-    // Its look is set-up; switching it off, cutting it to black or moving it to another monitor is the screens changing.
+    // Its look is set-up; switching it off or moving it to another monitor is the screens changing.
     risk: 'change',
-    riskFor: (a) => (a.enabled !== undefined || a.blackout !== undefined || a.displayId !== undefined || a.windowed !== undefined ? 'live' : 'change'),
+    riskFor: (a) => (a.enabled !== undefined || a.displayId !== undefined || a.windowed !== undefined ? 'live' : 'change'),
     runs: 'main',
     ipc: ['program:updateOutput'],
     notes:
       'When the operator speaks of a screen’s look ("use the lower third look"), give look: the theme, scripture theme and AI notes theme of that name are set together. ' +
-      'themeId, scriptureLayoutId and notesLayoutId set one part alone (set_scripture_theme and set_notes_theme also choose which text boxes take the words). Switching a screen on or off, its blackout, or its monitor change the screens: pass explicit for those. ' +
+      'themeId, scriptureLayoutId and notesLayoutId set one part alone (set_scripture_theme and set_notes_theme also choose which text boxes take the words). Switching a screen on or off, or its monitor, changes the screens: pass explicit for those. ' +
       'A monitor’s screen made a window leaves the monitor, which gets a new screen at once: to put a named screen on a monitor, rename that monitor’s own screen.',
     args: object({ outputId: id('Screen'), ...OUTPUT_FIELDS }),
     async run(a, env) {

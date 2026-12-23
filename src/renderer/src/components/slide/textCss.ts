@@ -7,9 +7,10 @@
 import type React from 'react'
 import type { TextStyle } from '@shared/types'
 import { boxFill } from '@shared/box-fill'
+import { fontCss } from '@shared/fonts'
 
 export const textStyleToCss = (st: TextStyle, scale: number): React.CSSProperties => ({
-  fontFamily: st.fontFamily === 'Geist Mono' ? "'Geist Mono', monospace" : `${st.fontFamily}, Geist, sans-serif`,
+  fontFamily: fontCss(st.fontFamily),
   fontWeight: st.fontWeight,
   fontStyle: st.italic ? 'italic' : 'normal',
   textDecoration: [st.underline && 'underline', st.strikethrough && 'line-through'].filter(Boolean).join(' ') || 'none',

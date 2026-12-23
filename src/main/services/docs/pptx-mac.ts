@@ -22,7 +22,7 @@ import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
 
-const APP = '/Applications/Microsoft PowerPoint.app'
+export const POWERPOINT_MAC = '/Applications/Microsoft PowerPoint.app'
 
 /** PowerPoint's own temporary folder, inside its sandbox container. */
 const powerPointTmp = (): string => join(homedir(), 'Library', 'Containers', 'com.microsoft.Powerpoint', 'Data', 'tmp')
@@ -171,7 +171,7 @@ export const renderWithPowerPointMac = async (
   width: number,
   onSlide?: (done: number, total: number) => void
 ): Promise<MacRender | MacProblem | null> => {
-  if (!existsSync(APP)) return null
+  if (!existsSync(POWERPOINT_MAC)) return null
   let work: string | null = null
   try {
     await mkdir(powerPointTmp(), { recursive: true })

@@ -60,8 +60,10 @@ export const placingTheme = (theme: Theme): Theme =>
 export function themeItemSlide(slide: Slide, applied: Theme): Slide {
   const theme = placingTheme(applied)
   const own = slide.layers.filter((l) => !isThemeLayer(l))
+  // Its look is the theme's from here on, so the screens' themes set it as they do any other.
+  const { ownLook: _own, ...rest } = slide
   return {
-    ...slide,
+    ...rest,
     background: { ...theme.background },
     // The theme's layers under the slide's own, unless the theme puts one in front (Theme.stack).
     layers: themedLayers(

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, textLayer, type LayerProbe, type SlideProbe } from './editor-kit'
 import { invoke } from './helpers'
+import { allSaved } from './saving'
 import { PRESET_BACKGROUNDS } from '../../src/shared/defaults'
 import type {
   Background,
@@ -2057,9 +2058,9 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
   await expect(await entrance(EN.rise)).toHaveValue('rise')
   await expect(await entrance(EN.zoom)).toHaveValue('zoom')
 
-  // A choice is the layer's own: an unsaved change, and Undo takes it back.
-  await expect(rig.page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+  // A choice is the layer's own: an edit, and Undo takes it back.
   await expect(rig.page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled()
+  await expect(allSaved(rig.page)).toBeVisible()
   const before = JSON.stringify(await rig.savedSlide())
 
   /** Plays the preview once and returns what the canvas and the output painted while it ran. */
@@ -2129,7 +2130,7 @@ test('the Animations popover: a layer entrance is chosen per layer, kept with it
       near(f.width, restOut[id].width, 0.5)
     }
   }
-  expect(JSON.stringify(await rig.savedSlide()), 'nothing is written before Save').toBe(before)
+  expect(JSON.stringify(await rig.savedSlide()), 'playing the entrance changed the slide').toBe(before)
 
   // Saved, each layer keeps its entrance, and the audience window plays them as the slide appears.
   await invoke(rig.page, 'program:clear')

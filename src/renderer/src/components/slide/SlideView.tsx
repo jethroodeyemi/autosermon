@@ -8,7 +8,7 @@
  * at every size — the reason a 240px thumbnail and a 4K projector agree.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, TextLayer, TimerLayer } from '@shared/types'
+import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, SlideBoxFit, TextLayer, TimerLayer } from '@shared/types'
 import { shownLayers } from '@shared/visibility'
 import { CANVAS } from '@shared/defaults'
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
@@ -22,8 +22,10 @@ import {
   messageParts,
   type LiveToken
 } from '@shared/messages'
-import { faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
+import { clockShape, faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
 import { hms, timerDisplay } from '@/lib/format'
+import { nameAbove, useAppTimerNamed, useShownTimer, useTimerWords } from '@/lib/timers'
+import { secondsAlone } from '@shared/timers'
 import { everySecond } from '@/lib/wallClock'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
@@ -32,6 +34,7 @@ import {
   FLOAT_TRAVEL,
   WORDS_FADE_MS,
   SHINE_MASK,
+  TICK_ANIMATION,
   type MotionBox,
   clipsToBox,
   easeCss,
@@ -80,6 +83,21 @@ const motionSheet = (): void => {
 const NO_STEPS: MotionStep[] = []
 
 const sameRect = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+
+/** Where a layer drawn in a slide box was, for the look-change move: nowhere of its own. */
+const IN_BOX: Rect = { x: NaN, y: NaN, w: NaN, h: NaN }
+
+/**
+ * A layer in a slide box cut to the box: the box, rounded, in the layer's own
+ * terms (px from its edges, `left`, `top`, `w`, `h` being where it is drawn),
+ * so whatever moves in it moves behind the box's edges.
+ */
+const boxClip = (box: SlideBoxFit, left: number, top: number, w: number, h: number, scale: number): string => {
+  const x = box.rect.x * scale
+  const y = box.rect.y * scale
+  const px = (n: number): string => `${Math.round(n * 100) / 100}px`
+  return `inset(${px(y - top)} ${px(left + w - (x + box.rect.w * scale))} ${px(top + h - (y + box.rect.h * scale))} ${px(x - left)} round ${px(box.radius * scale)})`
+}
 
 /** Names a layer's move to a new look's place, so a second change of look can take it on from where it is. */
 const LOOK_MOVE_ID = 'look-move'
@@ -221,7 +239,10 @@ export interface SlideViewProps {
   slide: Slide
   /** Rendered width in CSS px; height follows the canvas aspect ratio. */
   width: number
-  /** Live timer seconds, so timer layers tick in previews and on stage. */
+  /**
+   * What the Session timer reads until the timers have been heard from
+   * (lib/timers.ts): every timer on a slide turns by itself after that.
+   */
   timerSeconds?: number
   timerLabel?: string
   timerActive?: boolean
@@ -389,6 +410,18 @@ const LiveValue: React.FC<{ token: LiveToken; value: string; reserve: boolean }>
   </span>
 )
 
+/** The Session timer in a message ({Timer}); blank once it has gone. */
+const SessionTimerValue: React.FC<{ before: number; reserve: boolean }> = ({ before, reserve }) => {
+  const timer = useShownTimer(null)
+  return timer === undefined ? null : <LiveValue token="timer" value={formatTimer(timer?.seconds ?? before)} reserve={reserve} />
+}
+
+/** A timer a message names ({Timer: Welcome}); blank once it has gone. */
+const NamedTimerValue: React.FC<{ name: string; reserve: boolean }> = ({ name, reserve }) => {
+  const timer = useAppTimerNamed(name)
+  return timer ? <LiveValue token="timer" value={formatTimer(timer.seconds)} reserve={reserve} /> : null
+}
+
 /** A message's words with every fill-in filled: typed values as they are, the timer and clock live. */
 const MessageBody: React.FC<{
   text: string
@@ -402,8 +435,10 @@ const MessageBody: React.FC<{
         <React.Fragment key={i}>{part.text}</React.Fragment>
       ) : part.kind === 'field' ? (
         <React.Fragment key={i}>{fieldValue(values, part.name)}</React.Fragment>
+      ) : part.timer ? (
+        <NamedTimerValue key={i} name={part.timer} reserve={reserve} />
       ) : part.token === 'timer' ? (
-        <LiveValue key={i} token="timer" value={formatTimer(timerSeconds)} reserve={reserve} />
+        <SessionTimerValue key={i} before={timerSeconds} reserve={reserve} />
       ) : (
         <ClockValue key={i} reserve={reserve} />
       )
@@ -526,7 +561,8 @@ function useAutofit(
   mode: Autofit,
   deps: unknown[],
   family: string,
-  defer = false
+  /** `defer`: fitted once near the view. `digits`: a clock, fitted for its length rather than each second (fitFontSize). */
+  { defer = false, digits = false }: { defer?: boolean; digits?: boolean } = {}
 ): number {
   const [size, setSize] = useState(base)
 
@@ -618,7 +654,7 @@ function useAutofit(
       fittedAt.current = contentSize(outer)
       return
     }
-    setSize(fitFontSize(outer, inner, base, { grow: mode === 'both' }))
+    setSize(fitFontSize(outer, inner, base, { grow: mode === 'both', digits }))
     fittedAt.current = contentSize(outer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, resizes, near])
@@ -680,11 +716,22 @@ const StillText: React.FC<{
   /*
    * A message's words stand in for the box's own. For fitting, the live
    * values count as placeholders of their usual width: the fit follows what
-   * was typed, not every tick of the timer.
+   * was typed, not every tick of the timer. A timer can have hours on it.
    */
-  const layer: TextLayer = message
-    ? { ...authored, text: fillMessage(message.text, message.values, { timer: '00:00', clock: '00:00 AM' }) }
-    : authored
+  const filled = useTimerWords((timer) => {
+    const room = (seconds: number): string => (Math.abs(seconds) >= 3600 ? '00:00:00' : '00:00')
+    return message
+      ? fillMessage(message.text, message.values, {
+          timer: room(timer()?.seconds ?? 0),
+          clock: '00:00 AM',
+          named: (name) => {
+            const seconds = timer(name)?.seconds
+            return seconds === undefined ? '' : room(seconds)
+          }
+        })
+      : ''
+  })
+  const layer: TextLayer = message ? { ...authored, text: filled } : authored
   const boxRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const baseSize = layer.style.fontSize ?? Math.round(CANVAS.height * 0.075)
@@ -707,7 +754,7 @@ const StillText: React.FC<{
     // Justified lines run to the edge, which the fit measures (inkBounds).
     layer.style.align,
     scale
-  ], layer.style.fontFamily, deferFit)
+  ], layer.style.fontFamily, { defer: deferFit })
 
   const css = slideTextCss(layer.style, scale)
   // Tracking is in ems of the type, so it is set where the size is: on the box it was ems of the box's own 12px.
@@ -825,12 +872,22 @@ const TimerLayerView: React.FC<{
   scale: number
   timerSeconds: number
   timerLabel?: string
-}> = ({ layer, scale, timerSeconds, timerLabel }) => {
+  /** It counts up: zero is its start, not its end. */
+  countsUp?: boolean
+  still?: boolean
+}> = ({ layer, scale, timerSeconds, timerLabel, countsUp, still }) => {
   const overrun = timerSeconds < 0
   // hms() divides out the hours rather than reading them off a Date, which
   // wraps at 24h and never shows a sign — wrong for a long countdown's overrun.
-  const value = layer.format === 'hms' ? `${overrun ? '-' : ''}${hms(timerSeconds)}` : timerDisplay(timerSeconds)
-  const displayed = timerSeconds <= 0 && layer.onEnd === 'hide' && !overrun ? '' : value
+  const value =
+    layer.format === 'hms'
+      ? `${overrun ? '-' : ''}${hms(timerSeconds)}`
+      : layer.format === 's'
+        ? secondsAlone(timerSeconds)
+        : timerDisplay(timerSeconds)
+  const displayed = timerSeconds <= 0 && layer.onEnd === 'hide' && !overrun && !countsUp ? '' : value
+  const pulse = layer.pulse === true && !still
+  if (pulse) motionSheet()
   // The timer is a text box: its font family and alignment are the Text inspector's, like any other.
   const css = slideTextCss(layer.style, scale)
   const tracking = css.letterSpacing
@@ -846,7 +903,7 @@ const TimerLayerView: React.FC<{
     baseSize,
     layer.style.autofit,
     [
-      displayed,
+      clockShape(displayed),
       layer.rect.w,
       layer.rect.h,
       baseSize,
@@ -858,7 +915,8 @@ const TimerLayerView: React.FC<{
       layer.style.lineHeight,
       shown
     ],
-    layer.style.fontFamily
+    layer.style.fontFamily,
+    { digits: true }
   )
 
   const crossAlign = align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center'
@@ -892,10 +950,41 @@ const TimerLayerView: React.FC<{
         style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column', alignItems: crossAlign }}
       >
         <span ref={innerRef} data-timer-digits="" style={{ fontSize: fitted, letterSpacing: tracking }}>
-          {displayed}
+          {/* Each second is a new element, so the pop starts over. Held at rest while it is fitted (motionKeyframes). */}
+          {pulse ? (
+            <span key={displayed} data-timer-pulse="" style={{ display: 'inline-block', animation: TICK_ANIMATION }}>
+              {displayed}
+            </span>
+          ) : (
+            displayed
+          )}
         </span>
       </div>
     </div>
+  )
+}
+
+/** A timer layer on its timer, turning with that timer's second by itself; nothing once the timer has gone. */
+const LiveTimerLayer: React.FC<{
+  layer: TimerLayer
+  scale: number
+  timerSeconds: number
+  timerLabel?: string
+  timerActive: boolean
+  still?: boolean
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, still }) => {
+  const timer = useShownTimer(layer.timerId)
+  if (timer === undefined || (timer === null && layer.timerId)) return null
+  if (layer.hideWhenInactive && !(timer?.running ?? timerActive)) return null
+  return (
+    <TimerLayerView
+      layer={layer}
+      scale={scale}
+      timerSeconds={timer?.seconds ?? timerSeconds}
+      timerLabel={timer ? nameAbove(timer, layer.timerId) : timerLabel}
+      countsUp={timer?.mode === 'elapsed'}
+      still={still}
+    />
   )
 }
 
@@ -1051,12 +1140,17 @@ const LayerView: React.FC<{
         />
       )
 
-    case 'timer': {
-      if (layer.hideWhenInactive && !timerActive) return null
+    case 'timer':
       return (
-        <TimerLayerView layer={layer} scale={scale} timerSeconds={timerSeconds} timerLabel={timerLabel} />
+        <LiveTimerLayer
+          layer={layer}
+          scale={scale}
+          timerSeconds={timerSeconds}
+          timerLabel={timerLabel}
+          timerActive={timerActive}
+          still={still}
+        />
       )
-    }
 
     case 'html':
       return <HtmlLayerView html={layer.html} css={layer.css} width={layer.rect.w} height={layer.rect.h} scale={scale} />
@@ -1339,6 +1433,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
 }) => {
   motionSheet()
   const scale = width / CANVAS.width
+  // The slide's own scale, kept for the layers drawn smaller in a theme's slide box (each has its own; see layerBox).
+  const canvasScale = scale
   const height = width * (CANVAS.height / CANVAS.width)
   const live = handover?.state
   const boxed = handover !== undefined
@@ -1455,6 +1551,15 @@ export const SlideView: React.FC<SlideViewProps> = ({
     going: boolean,
     at: number | undefined
   ): React.ReactNode => {
+    /*
+     * A slide's own layer in its screen's theme's slide box (shared/slide-box.ts)
+     * is drawn as on a screen the box's size: its place, its words and
+     * everything else at that scale, cut to the box.
+     */
+    const inBox = layer.inBox ?? null
+    const scale = inBox ? canvasScale * inBox.scale : canvasScale
+    const left = (inBox ? inBox.x * canvasScale : 0) + layer.rect.x * scale
+    const top = (inBox ? inBox.y * canvasScale : 0) + layer.rect.y * scale
     const moves = !still
     // The way it goes: a going layer of the last slide (handover.ts), or any layer of a slide that is leaving.
     const exits = moves && (going || leaving) ? exitsOf(layer) : NO_STEPS
@@ -1606,17 +1711,18 @@ export const SlideView: React.FC<SlideViewProps> = ({
         onPointerDown={!going && onLayerPointerDown ? (e) => onLayerPointerDown(layer.id, e) : undefined}
         style={{
           position: 'absolute',
-          left: layer.rect.x * scale,
-          top: layer.rect.y * scale,
+          left,
+          top,
           width: layer.rect.w * scale,
           height: layer.rect.h * scale,
           opacity: layer.opacity,
+          clipPath: inBox ? boxClip(inBox, left, top, layer.rect.w * scale, layer.rect.h * scale, canvasScale) : undefined,
           transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
           filter: shadowFilter(layer.shadow, scale),
           visibility: gone ? 'hidden' : undefined,
           // Steps kept inside the box: it comes from behind its edges rather than across them.
           overflow: moves && clipsToBox(layer) ? 'hidden' : undefined,
-          outline: !going && selectedLayerId === layer.id ? '1px solid #8b9cf5' : undefined,
+          outline: !going && selectedLayerId === layer.id ? '1px solid var(--info)' : undefined,
           cursor: picks ? (layer.locked ? 'default' : 'move') : undefined,
           pointerEvents: picks ? 'auto' : 'none',
           // Over the last slide's layers, which come after these in the list.
@@ -1690,9 +1796,10 @@ export const SlideView: React.FC<SlideViewProps> = ({
     for (const layer of allLayers ? slide.layers : shownLayers(slide.layers)) {
       if (!layer.visible) continue
       const key = live?.keys.get(layer.id) ?? layer.id
-      after.set(key, layer.rect)
+      // A layer in a slide box is placed by the box; it does not move between looks by its own place.
+      after.set(key, layer.inBox ? IN_BOX : layer.rect)
       const was = before.get(key)
-      if (!moves || !restyled || !el || !was || sameRect(was, layer.rect) || layer.rotation) continue
+      if (!moves || !restyled || !el || !was || was === IN_BOX || layer.inBox || sameRect(was, layer.rect) || layer.rotation) continue
       const box = el.querySelector(`[data-slide-layer="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(layer.id) : layer.id}"]`)
       if (box instanceof HTMLElement) morph(box, was, layer.rect, scale, layer.kind === 'text', lookMoveOf(move))
     }

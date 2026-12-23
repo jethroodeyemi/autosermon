@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest'
 import { coerceSchedule } from '../../src/main/services/formats'
 import { migrateSettings } from '../../src/main/services/settings'
 import { defaultSettings } from '../../src/shared/defaults'
-import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, inheritedAutoLive } from '../../src/shared/types'
+import { AUTO_LIVE_KINDS, AUTO_LIVE_SETTING_KINDS, SCHEDULE_VERSION, inheritedAutoLive } from '../../src/shared/types'
 import type { AutoLiveKind, Schedule, Session } from '../../src/shared/types'
 
 const session = (over: Partial<Session> = {}): Session => ({
@@ -77,17 +77,63 @@ describe('what a session allows on the screens', () => {
 })
 
 /*
- * Songs joined the list. Before, a session's own list held back verses and
- * notes and never songs, which went up whatever it said; a list from then
- * keeps its songs, and "Nothing" is now nothing, songs included.
+ * A session made with Duplicate kept the original's type through a rename, so
+ * a sermon copied from the singing had its verses held back (the church's own
+ * order of service, 22 Dec 2026).
  */
-describe('songs, added to what a session allows', () => {
-  const old = (sessions: Session[]): Session[] =>
-    coerceSchedule(JSON.parse(JSON.stringify({ id: 's', name: 'Before songs', sessions, createdAt: 0, updatedAt: 0 })))!.sessions
+describe('the type of a session copied from another', () => {
+  const types = (sessions: Array<[string, Session['kind']]>, version = 2): Array<Session['kind']> =>
+    coerceSchedule({
+      id: 's',
+      name: 'Evening',
+      sessions: sessions.map(([name, kind], i) => session({ id: `s${i}`, name, kind })),
+      createdAt: 0,
+      updatedAt: 0,
+      version
+    })!.sessions.map((s) => s.kind)
+
+  it('comes from its own name, in a schedule from before', () => {
+    const copies: Array<[string, Session['kind']]> = [
+      ['Youth Praise & Worship', 'praise'],
+      ['Youth Prayer', 'praise'],
+      ['Youth Word', 'praise'],
+      ['Youth Hour', 'praise'],
+      ['Youth Closing', 'praise'],
+      ['Sermon', 'word']
+    ]
+    // A name that says nothing keeps what it has.
+    expect(types(copies)).toEqual(['praise', 'prayer', 'word', 'praise', 'closing', 'word'])
+    // Saved since, a type is one somebody chose.
+    expect(types(copies, SCHEDULE_VERSION)).toEqual(['praise', 'praise', 'praise', 'praise', 'praise', 'word'])
+  })
+
+  it('is left where it was not copied from the session before it', () => {
+    expect(types([['Sermon', 'word'], ['Prayer', 'praise'], ['Work as Worship', 'word']])).toEqual(['word', 'praise', 'word'])
+    // Other is how a church has the app do nothing in a part.
+    expect(types([['Sunday School', 'other'], ['Prayer', 'other']])).toEqual(['other', 'other'])
+  })
+})
+
+/*
+ * The slides joined the list: a song's in version 2 of a schedule, a talk's
+ * in version 3. Before, a session's own list held back verses and notes and
+ * never these, which went up whatever it said; a list from then keeps them,
+ * and "Nothing" is nothing, slides included.
+ */
+describe('slides, added to what a session allows', () => {
+  const old = (sessions: Session[], version?: number): Session[] =>
+    coerceSchedule(JSON.parse(JSON.stringify({ id: 's', name: 'Before', sessions, createdAt: 0, updatedAt: 0, version })))!.sessions
 
   it('keeps songs going up in a list written before Songs could be in it', () => {
     const [out] = old([session({ name: 'Praise & Worship', kind: 'praise', autoLive: ['verse'] })])
     expect(out.autoLive).toEqual(['song', 'verse'])
+  })
+
+  it('keeps a talk’s slides going up in a list from when only songs were in it', () => {
+    const [talk, song] = old([session({ kind: 'word', autoLive: ['verse'] }), session({ id: 'sess-2', kind: 'praise', autoLive: ['verse'] })], 2)
+    expect(talk.autoLive).toEqual(['song', 'verse'])
+    // A singing session's songs could be taken off then, and were.
+    expect(song.autoLive).toEqual(['verse'])
   })
 
   it('leaves an old "Nothing" as nothing, and an old inherit as inherit', () => {
@@ -96,30 +142,44 @@ describe('songs, added to what a session allows', () => {
     expect(inherit.autoLive).toBeUndefined()
   })
 
-  it('brings a schedule forward once: a list saved since keeps its songs taken off', () => {
+  it('brings a schedule forward once: a list saved since keeps its slides taken off', () => {
     const [upgraded] = old([session({ autoLive: ['verse'] })])
     const [kept] = roundTrip([{ ...upgraded, autoLive: ['verse'] }])
-    expect(kept.autoLive, 'Songs came back after the operator took them off').toEqual(['verse'])
+    expect(kept.autoLive, 'Slides came back after the operator took them off').toEqual(['verse'])
     expect(coerceSchedule({ id: 's', name: 'x', sessions: [], createdAt: 0, updatedAt: 0 })!.version).toBe(SCHEDULE_VERSION)
   })
 
-  it('gives a church’s saved setting Songs, once', () => {
-    const before = migrateSettings({ version: 4, bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
-    expect(((before.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['song', 'verse', 'point'])
-    expect(before.version).toBe(defaultSettings().version)
-    // As it shipped, never chosen: the new default, songs and verses.
-    const shipped = migrateSettings({ version: 4, bible: { general: { autoLiveKinds: ['verse', 'point', 'application', 'quote'] } } })
-    expect(((shipped.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['song', 'verse'])
-    // Taken off since: left off.
-    const since = migrateSettings({ version: defaultSettings().version, bible: { general: { autoLiveKinds: ['verse'] } } })
-    expect(((since.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds).toEqual(['verse'])
-    expect(defaultSettings().bible.general.autoLiveKinds).toEqual(['song', 'verse'])
+  it('takes the slides out of a church’s saved setting, and keeps the rest of it', () => {
+    const kinds = (version: number, autoLiveKinds: string[]): unknown => {
+      const after = migrateSettings({ version, bible: { general: { autoLiveKinds } } })
+      expect(after.version).toBe(defaultSettings().version)
+      return ((after.bible as Record<string, unknown>).general as Record<string, unknown>).autoLiveKinds
+    }
+    expect(kinds(6, ['song', 'verse', 'quote'])).toEqual(['verse', 'quote'])
+    expect(kinds(6, ['song'])).toEqual([])
+    expect(kinds(4, ['verse', 'point'])).toEqual(['verse', 'point'])
+    // As it shipped once, never chosen: the default now, verses alone.
+    expect(kinds(4, ['verse', 'point', 'application', 'quote'])).toEqual(['verse'])
+    expect(defaultSettings().bible.general.autoLiveKinds).toEqual(['verse'])
+    expect(AUTO_LIVE_SETTING_KINDS.map((k) => k.kind)).toEqual(['verse', 'point', 'application', 'quote', 'summary'])
   })
 
-  it('shows a singing item its songs, and every other item the rest', () => {
+  it('keeps songs no session is linked to off the screens of a church that had taken Songs off', () => {
+    const outside = (autoLiveKinds: string[], followOutsideSession: boolean): unknown => {
+      const after = migrateSettings({ version: 6, bible: { general: { autoLiveKinds, followOutsideSession } } })
+      return ((after.bible as Record<string, unknown>).general as Record<string, unknown>).followOutsideSession
+    }
+    expect(outside(['verse'], true)).toBe(false)
+    expect(outside(['song', 'verse'], true)).toBe(true)
+    expect(outside(['verse'], false)).toBe(false)
+  })
+
+  it('shows a singing session its slides alone, and every other session what the church allows too', () => {
     const church = defaultSettings().bible.general.autoLiveKinds
     expect(inheritedAutoLive('praise', church)).toEqual(['song'])
-    expect(inheritedAutoLive('thanksgiving', ['verse'])).toEqual([])
-    expect(inheritedAutoLive('word', church)).toEqual(church.filter((k) => k !== 'song'))
+    expect(inheritedAutoLive('thanksgiving', ['verse', 'point'])).toEqual(['song'])
+    expect(inheritedAutoLive('word', church)).toEqual(['song', 'verse'])
+    expect(inheritedAutoLive(undefined, ['song', 'verse', 'point'])).toEqual(['song', 'verse', 'point'])
+    expect(inheritedAutoLive('word', [])).toEqual(['song'])
   })
 })

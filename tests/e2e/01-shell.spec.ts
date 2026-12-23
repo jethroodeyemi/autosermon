@@ -118,3 +118,35 @@ test('panels are resizable and the size is persisted', async () => {
   const settings = await invoke<{ panels: Record<string, number[]> }>(page, 'settings:get')
   expect(Object.keys(settings.panels).length).toBeGreaterThan(0)
 })
+
+test('a handle let go of right after its last move keeps its size', async () => {
+  const { page } = h
+  await goTo(page, 'service')
+  const errors: string[] = []
+  const onError = (err: Error): void => void errors.push(err.message)
+  page.on('pageerror', onError)
+
+  const drag = await page.evaluate(() => {
+    const group = document.querySelector('[data-panel-group="service"]')!
+    const handle = group.querySelector(':scope > [role="separator"]')!
+    const panel = handle.previousElementSibling as HTMLElement
+    const at = handle.getBoundingClientRect()
+    const before = panel.getBoundingClientRect().width
+    const point = (type: string, dx: number): PointerEvent =>
+      new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, clientX: at.x + dx, clientY: at.y + at.height / 2 })
+    handle.dispatchEvent(point('pointerdown', 0))
+    // In one task, as a quick hand's come: the move is not drawn yet when the button comes up.
+    const by = before > 300 ? -45 : 45
+    window.dispatchEvent(point('pointermove', by))
+    window.dispatchEvent(point('pointerup', by))
+    return { before, wanted: before + by }
+  })
+
+  const width = (): Promise<number> =>
+    page.evaluate(() => document.querySelector('[data-panel-group="service"] > [data-panel]')!.getBoundingClientRect().width)
+  await expect.poll(width).toBeCloseTo(drag.wanted, 1)
+  await expect.poll(async () => (await invoke<{ panels: Record<string, number[]> }>(page, 'settings:get')).panels.leftWidth?.[0]).toBeCloseTo(drag.wanted, 1)
+  // The save used to set off drawing after drawing, until React stopped it with an error.
+  expect(errors).toEqual([])
+  page.off('pageerror', onError)
+})

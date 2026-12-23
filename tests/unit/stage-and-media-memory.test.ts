@@ -5,7 +5,7 @@
  *  - a clip's sound as the media controls last left it, for the next clip;
  *  - the sound of a slide's own video, set from the same controls while no
  *    clip is on the media layer, and gone with the slide;
- *  - "Time up" on the stage screens near the end of the timer, and down again
+ *  - "Time up" put on the stage screens by a timer's action, and down again
  *    when the timer is reset or the next session starts.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProgramState, Slide } from '../../src/shared/types'
 import { defaultTextStyle } from '../../src/shared/defaults'
+import { SESSION_TIMER_ID } from '../../src/shared/timers'
 
 vi.mock('electron', () => {
   const display = {
@@ -153,26 +154,29 @@ describe('a slide’s own video', () => {
   })
 })
 
-describe('the stage message the timer shows by itself', () => {
+describe('a stage message as a timer’s action', () => {
   afterEach(async () => {
     vi.useRealTimers()
     await app.call('timer:reset')
     await app.call('program:stageMessage', null)
   })
 
-  const autoOn = (over: Partial<App['settings']['display']['stageMessage']['auto']> = {}) =>
-    app.ctx.patchSettings({ display: { stageMessage: { auto: { show: true, text: 'Time up', seconds: 90, hide: true, ...over } } } })
+  /** The Session timer at `duration`, saying "Time up" with ninety seconds left. */
+  const warnAt = async (duration: number): Promise<void> => {
+    const timers = app.ctx.services.library!.timers()
+    const session = timers.find((t) => t.id === SESSION_TIMER_ID)!
+    await app.call('timers:save', { ...session, mode: 'countdown', duration, cues: [{ id: 'warn', at: 90, action: { kind: 'stage-message', text: 'Time up' } }] })
+  }
 
-  /** The clock moved on by `seconds`, and a real moment for the timer's own tick (every 250 ms) to see it. */
+  /** The clock moved on by `seconds`, and a real moment for the timers' own tick to see it. */
   const pass = async (seconds: number): Promise<void> => {
     vi.setSystemTime(Date.now() + seconds * 1000)
     await new Promise((resolve) => setTimeout(resolve, 400))
   }
 
-  it('shows "Time up" ninety seconds before the end, once, and takes it down at a reset', async () => {
+  it('goes up at its time, once, and comes down at a reset', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    await autoOn()
-    await app.call('timer:set', { mode: 'countdown', duration: 120 })
+    await warnAt(120)
     await app.call('timer:start')
     await pass(20)
     expect((await program()).stageMessage ?? null, 'up with 100 s left').toBeNull()
@@ -189,36 +193,14 @@ describe('the stage message the timer shows by itself', () => {
     expect((await program()).stageMessage ?? null, 'still up after the reset').toBeNull()
   })
 
-  it('leaves a message the operator typed over it, and one up before it', async () => {
+  it('leaves a message the operator typed over it', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    await autoOn()
-    await app.call('timer:set', { mode: 'countdown', duration: 100 })
+    await warnAt(100)
     await app.call('timer:start')
     await pass(15)
     expect((await program()).stageMessage?.text).toBe('Time up')
     await app.call('program:stageMessage', 'Wrap up now')
     await app.call('timer:reset')
     expect((await program()).stageMessage?.text).toBe('Wrap up now')
-
-    await app.call('timer:start')
-    await pass(15)
-    expect((await program()).stageMessage?.text, 'an operator’s message was replaced').toBe('Wrap up now')
-  })
-
-  it('does nothing when it is off, and leaves what it put up at a reset when hiding is off', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    await autoOn({ show: false })
-    await app.call('timer:set', { mode: 'countdown', duration: 60 })
-    await app.call('timer:start')
-    await pass(5)
-    expect((await program()).stageMessage ?? null).toBeNull()
-
-    await app.call('timer:reset')
-    await autoOn({ hide: false })
-    await app.call('timer:start')
-    await pass(5)
-    expect((await program()).stageMessage?.text).toBe('Time up')
-    await app.call('timer:reset')
-    expect((await program()).stageMessage?.text).toBe('Time up')
   })
 })

@@ -188,24 +188,25 @@ const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings
           onChange={(audioDevice, audioDeviceIndex) => patch({ audioDevice, audioDeviceIndex })}
         />
       </Card>
-      <Card title="Encoder">
-        <StatusRow
-          label="Status"
-          status={
-            ffmpeg?.state === 'ready'
-              ? 'Ready'
-              : ffmpeg?.state === 'installing'
+      {/* Downloaded once, by itself with the first stream; nothing to see here after that. */}
+      {ffmpeg?.state !== 'ready' && (
+        <Card title="Encoder">
+          <StatusRow
+            label="Status"
+            status={
+              ffmpeg?.state === 'installing'
                 ? `Downloading · ${ffmpeg.percent}%`
                 : ffmpeg?.state === 'failed'
                   ? (ffmpeg.error ?? 'Download failed')
                   : 'Not installed'
-          }
-          tone={ffmpeg?.state === 'ready' ? 'ok' : ffmpeg?.state === 'failed' ? 'bad' : 'idle'}
-          button={ffmpeg?.state === 'ready' ? undefined : 'Download'}
-          busy={ffmpeg?.state === 'installing'}
-          onClick={() => void window.autosermon['stream:installEncoder']().catch((e) => push('error', errText(e)))}
-        />
-      </Card>
+            }
+            tone={ffmpeg?.state === 'failed' ? 'bad' : 'idle'}
+            button="Download"
+            busy={ffmpeg?.state === 'installing'}
+            onClick={() => void window.autosermon['stream:installEncoder']().catch((e) => push('error', errText(e)))}
+          />
+        </Card>
+      )}
       </>
       )}
     </>

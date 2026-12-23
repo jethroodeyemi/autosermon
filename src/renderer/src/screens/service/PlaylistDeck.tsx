@@ -217,7 +217,6 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
         onClick={() => h.onOpen(entry, item)}
         onContextMenu={(e) => h.onItemMenu(entry, item, e)}
       >
-        <span className={s.sectionSwatch} style={{ background: item.color }} aria-hidden />
         <span className={s.sectionName}>{item.name}</span>
         <span className="spacer" />
         {/*
@@ -242,8 +241,8 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
           icon
           variant="subtle"
           size="xs"
-          title="Item options"
-          aria-label="Item options"
+          title="Presentation options"
+          aria-label="Presentation options"
           onClick={(e) => {
             e.stopPropagation()
             h.onItemMenu(entry, item, e)

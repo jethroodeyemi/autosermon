@@ -38,27 +38,27 @@ describe('settings migration 5: the clears on the function keys', () => {
     expect(keys.clearMessagesLayer).toEqual({ key: 'F6', enabled: true })
     // The rest are as they were.
     expect(keys.clearVideoInputLayer).toEqual(DEFAULT_HOTKEYS.clearVideoInputLayer)
-    expect(keys.blackout).toEqual(DEFAULT_HOTKEYS.blackout)
+    expect(keys.stageGoNext).toEqual(DEFAULT_HOTKEYS.stageGoNext)
   })
 
   it('keeps a key the church chose, and one whose function key the church gave to something else', () => {
     const keys = migrated({
       version: 5,
-      hotkeys: savedHotkeys({ clearSlideLayer: { key: 'Shift+J', enabled: true }, blackout: { key: 'F3', enabled: true } }),
+      hotkeys: savedHotkeys({ clearSlideLayer: { key: 'Shift+J', enabled: true }, quickTimer: { key: 'F3', enabled: true } }),
       songs: { groups: [{ name: 'Chorus', color: '#fff', key: 'F5', enabled: true }] }
     })
     expect(keys.clearSlideLayer.key).toBe('Shift+J')
-    // F3 is the church's blackout, F5 its chorus: those two clears keep their letters.
+    // F3 is the church's quick timer, F5 its chorus: those two clears keep their letters.
     expect(keys.clearMediaLayer.key).toBe('Shift+M')
     expect(keys.clearAudioLayer.key).toBe('Shift+U')
-    expect(keys.blackout.key).toBe('F3')
+    expect(keys.quickTimer.key).toBe('F3')
     expect(keys.clearOutput.key).toBe('F1')
     expect(keys.clearMessagesLayer.key).toBe('F6')
   })
 
   it('leaves a file already on this version, and one with no shortcuts, alone', () => {
     const now = defaultSettings().version
-    expect(now).toBe(6)
+    expect(now).toBeGreaterThan(5)
     expect(migrated({ version: now, hotkeys: savedHotkeys() }).clearOutput.key).toBe('Shift+X')
     expect(migrateSettings({ version: 5 }).hotkeys).toBeUndefined()
   })

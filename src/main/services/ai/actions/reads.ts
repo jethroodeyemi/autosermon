@@ -13,7 +13,8 @@
 import { formatPlanPrice, monthlyFigure, sellablePlans, type Plan } from '@shared/entitlements'
 import { messageFields } from '@shared/messages'
 import { describeSlideAction } from '@shared/slide-actions'
-import type { Layer, NoteBoxes, ProgramContent, Slide, Theme, VerseBoxes } from '@shared/types'
+import type { Layer, NoteBoxes, ProgramContent, Session, Slide, SlideAction, Theme, TimerCue, VerseBoxes } from '@shared/types'
+import { scheduleTimer } from '@shared/timers'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { themesByCategory } from '@shared/theme-categories'
 import { noteBoxesIn, verseBoxesIn } from '@shared/verse-slide'
@@ -23,6 +24,7 @@ import * as R from './resolve'
 import { SETTINGS_BY_ACTION, SETTINGS_GUIDE, redactSettings } from './settings-guide'
 import { ActionError, type ActionEnv } from './types'
 import { keyedOnAir } from '@shared/stream'
+import { framingWords } from '@shared/framing'
 
 export interface ReadParams {
   scope: string
@@ -43,7 +45,8 @@ export interface ReadParams {
 /** Scopes the window answers. */
 export const RENDERER_SCOPES: Record<string, string> = {
   devices: 'Microphones, cameras and MIDI devices this computer has, with the ones chosen.',
-  ui: 'What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item the operator has scrolled the deck to and the library highlights, while the open item stays the one Next and the toolbar act on (scrolledTo), editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset).',
+  fonts: 'The fonts a text box can be set in: the ones that come with AutoSermon, and the ones installed on this computer.',
+  ui: 'What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item the operator has scrolled the deck to and the library highlights, while the open item stays the one Next and the toolbar act on (scrolledTo) and editors.',
   detections: 'Verses the transcript raised (the Detected panel), newest first, each with its version; heldBack marks a chapter heard without its verse, which Auto live leaves for the operator.',
   notes: 'AI notes from the sermon (the notes panel), newest first.',
   requests: 'Requests from the room the app heard, and what it did.',
@@ -76,10 +79,10 @@ export const MAIN_SCOPES: Record<string, string> = {
   displays: 'Monitors connected.',
   program: 'What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message.',
   inputs: 'Video inputs (cameras and capture cards the screens show live) and audio inputs, from Settings → Inputs; read scope "devices" lists what is plugged in.',
-  timer: 'The timer and the schedule loaded in it.',
+  timer: 'Every timer, with where it stands, the session running on it and what it does by itself; and the loaded schedule, with the timer it runs on and its current session.',
   schedules: 'Schedules (orders of service).',
   schedule: 'One schedule (id) with its sessions.',
-  director: 'Whether the app is running the service, where it is, and the songs and presentation each item follows.',
+  director: 'Whether the app is running the service, where it is, and the presentation or playlist each session follows.',
   translations: 'Installed Bible translations, the one in use and the starred ones.',
   catalog: 'Translations that can be installed or bought.',
   verses: 'The words of a passage (ref, translation).',
@@ -102,7 +105,7 @@ export const MAIN_SCOPES: Record<string, string> = {
   midi: 'MIDI bindings and settings.',
   hotkeys: 'Keyboard shortcuts.',
   permissions: 'Microphone, camera and network permission.',
-  app: 'Version, platform, disk space.',
+  app: 'Version, platform, disk space, and whether PowerPoint is on this computer.',
   attachments: 'Files attached in this conversation.',
   attachment_text: 'The words of an attached text file (id).',
   undo: 'What undo_last can put back, newest last.'
@@ -142,7 +145,10 @@ const slideBrief = (slide: Slide, index: number): Record<string, unknown> => ({
   words: words(slideWords(slide)),
   layers: slide.layers.length,
   background: slide.background.type,
-  ...(slide.actions?.length ? { actions: slide.actions.length } : {})
+  ...(slide.actions?.length ? { actions: slide.actions.length } : {}),
+  ...(slide.disabled ? { disabled: true } : {}),
+  // A Go to next time of its own; null stays up. Without one it has the item's.
+  ...(slide.goToNext !== undefined ? { goToNextSeconds: slide.goToNext } : {})
 })
 
 const slideDetail = (slide: Slide, full: boolean): Record<string, unknown> =>
@@ -157,7 +163,9 @@ const slideDetail = (slide: Slide, full: boolean): Record<string, unknown> =>
         layers: slide.layers.map((l: Layer) => layerSummary(l)),
         transition: slide.transition,
         ...(slide.notes ? { notes: words(slide.notes, 400) } : {}),
-        ...(slide.actions?.length ? { actions: slide.actions } : {})
+        ...(slide.actions?.length ? { actions: slide.actions } : {}),
+        ...(slide.disabled ? { disabled: true } : {}),
+        ...(slide.goToNext !== undefined ? { goToNextSeconds: slide.goToNext } : {})
       }
 
 const contentBrief = (content: ProgramContent | null | undefined, itemName: (id: string) => string | undefined): Record<string, unknown> | null => {
@@ -222,6 +230,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         kind: item.kind,
         folder: folder ? { id: folder.id, name: folder.name } : null,
         themeId: item.themeId ?? null,
+        ...(item.goToNext ? { goToNext: item.goToNext } : {}),
         ...(item.artist ? { artist: item.artist } : {}),
         playlists,
         ...(item.arrangement ? { arrangement: item.arrangement.map((sid) => item.slides.findIndex((s) => s.id === sid)) } : {}),
@@ -445,8 +454,6 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
               notes: notesIn(themes, display.notesLayoutId, o.notesLayoutId, o.notesBoxes)
             }),
         background: o.background ?? null,
-        showTimer: o.showTimer,
-        blackout: o.blackout,
         layers: o.layers
       }))
     }
@@ -459,6 +466,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         outputOn: s.live,
         blackout: s.blackout,
         content: contentBrief(s.content, itemName),
+        ...(s.nextAt ? { goesOnInSeconds: Math.max(0, Math.round((s.nextAt - Date.now()) / 1000)) } : {}),
         media: s.media
           ? {
               type: s.media.type,
@@ -497,9 +505,49 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       const state = await ctx.invoke('timer:state')
       const loadedId = ctx.services.timer?.scheduleId() ?? null
       const loaded = loadedId ? (await R.schedules(env)).find((s) => s.id === loadedId) : undefined
+      const [timers, clocks, names] = await Promise.all([R.timers(env), ctx.invoke('timers:states'), actionNamesFor(env)])
+      const doing = ({ at, action }: TimerCue): Record<string, unknown> => {
+        if (!action) return { atSeconds: at, nothing: true }
+        if (action.kind !== 'slide') return { atSeconds: at, ...action, does: describeSlideAction({ id: '', ...action } as SlideAction, names) }
+        const item = lib?.getItem(action.itemId)
+        const slide = item?.slides.findIndex((s) => s.id === action.slideId) ?? -1
+        return { atSeconds: at, itemId: action.itemId, item: item?.name ?? '(missing)', slide: slide < 0 ? null : slide }
+      }
       return {
-        ...state,
-        loadedSchedule: loaded ? { id: loaded.id, name: loaded.name, sessions: loaded.sessions.map((s) => ({ id: s.id, name: s.name, minutes: Math.round(s.duration / 6) / 10, ...(s.start ? { start: s.start } : {}), kind: s.kind ?? 'other', ...(s.triggerItemId ? { trigger: { itemId: s.triggerItemId, item: lib?.getItem(s.triggerItemId)?.name, slide: s.triggerSlideIndex ?? 0 } } : {}) })) } : null
+        timers: timers.map((t) => {
+          const clock = clocks.find((c) => c.id === t.id)
+          return {
+            id: t.id,
+            name: t.name,
+            type: t.mode,
+            ...(t.mode === 'countdown' ? { seconds: t.duration } : t.mode === 'countto' ? { targetTime: t.targetTime } : {}),
+            allowOverrun: t.allowOverrun,
+            running: clock?.running ?? false,
+            reads: clock?.seconds ?? 0,
+            ...(clock?.session ? { session: { id: clock.session.id, name: clock.session.name } } : {}),
+            ...(clock?.pending ? { newTimeWaitsForReset: true } : {}),
+            ...(t.cues.length ? { actions: t.cues.map(doing) } : {})
+          }
+        }),
+        // The one an action that names none drives.
+        mainTimerId: state.timerId ?? null,
+        currentSession: state.currentSessionId ? { id: state.currentSessionId, name: state.currentSessionName } : null,
+        switches: { autoPlay: state.autoPlay, useDurations: state.useDurations, triggerOnce: state.triggerOnce, overrunPolicy: state.overrunPolicy },
+        loadedSchedule: loaded
+          ? {
+              id: loaded.id,
+              name: loaded.name,
+              timer: scheduleTimer(loaded, timers)?.name ?? null,
+              sessions: loaded.sessions.map((s) => ({
+                id: s.id,
+                name: s.name,
+                minutes: Math.round(s.duration / 6) / 10,
+                ...(s.start ? { start: s.start } : {}),
+                kind: s.kind ?? 'other',
+                ...(s.triggerItemId ? { trigger: { itemId: s.triggerItemId, item: lib?.getItem(s.triggerItemId)?.name, slide: s.triggerSlideIndex ?? 0 } } : {})
+              }))
+            }
+          : null
       }
     }
     case 'schedules': {
@@ -507,26 +555,29 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       return (await R.schedules(env)).map((s) => ({ id: s.id, name: s.name, sessions: s.sessions.length, minutes: Math.round(s.sessions.reduce((t, x) => t + x.duration, 0) / 60), ...(s.id === loadedId ? { loaded: true } : {}) }))
     }
     case 'schedule': {
-      const s = await R.schedule(env, p.id)
-      return p.full ? s : { id: s.id, name: s.name, sessions: s.sessions.map((x) => ({ id: x.id, name: x.name, minutes: Math.round(x.duration / 6) / 10, ...(x.start ? { start: x.start } : {}), kind: x.kind ?? 'other', ...(x.minister ? { minister: x.minister } : {}), ...(x.triggerItemId ? { trigger: { itemId: x.triggerItemId, item: lib?.getItem(x.triggerItemId)?.name, slide: x.triggerSlideIndex ?? 0 } } : {}), ...(x.playlistId ? { playlistId: x.playlistId } : {}), ...(x.presentationId ? { presentationId: x.presentationId } : {}), ...(x.autoLive ? { autoLive: x.autoLive } : {}) })) }
+      const [s, timers] = await Promise.all([R.schedule(env, p.id), R.timers(env)])
+      return p.full ? s : { id: s.id, name: s.name, timer: scheduleTimer(s, timers)?.name ?? null, sessions: s.sessions.map((x) => ({ id: x.id, name: x.name, minutes: Math.round(x.duration / 6) / 10, ...(x.start ? { start: x.start } : {}), kind: x.kind ?? 'other', ...(x.minister ? { minister: x.minister } : {}), ...(x.triggerItemId ? { trigger: { itemId: x.triggerItemId, item: lib?.getItem(x.triggerItemId)?.name, slide: x.triggerSlideIndex ?? 0 } } : {}), ...(x.playlistId ? { playlistId: x.playlistId } : {}), ...(x.presentationId ? { presentationId: x.presentationId } : {}), ...(x.autoLive ? { autoLive: x.autoLive } : {}) })) }
     }
     case 'director': {
-      // Where it is, and the items it runs through: go_to_segment takes an index into these, or a name.
+      // Where it is, and the sessions it runs through: go_to_segment takes an index into these, or a name.
       const state = await ctx.invoke('director:state')
       const running = state.scheduleId ? (await R.schedules(env)).find((s) => s.id === state.scheduleId) : null
       /*
-       * And what each item follows, which answers "why did no song go up in
-       * the sermon": the playlist and presentation it names, or with Follow
-       * songs outside the session on, the service's list for one naming none.
+       * And what each follows, which answers "why did no slide go up in the
+       * sermon": the presentation or playlist linked to it, or with Follow
+       * songs outside the session on, the service's list for one with neither.
        */
       const outside = ctx.settings().bible.general.followOutsideSession === true
       const lists = running ? new Map((await R.playlists(env)).map((l) => [l.id, l.name])) : new Map<string, string>()
-      const songsOf = (playlistId: string | null | undefined): { playlist: string; own: boolean } | null =>
-        playlistId
-          ? { playlist: lists.get(playlistId) ?? playlistId, own: true }
-          : outside && state.playlistId
-            ? { playlist: lists.get(state.playlistId) ?? state.playlistId, own: false }
-            : null
+      const follows = (x: Session): { playlist?: string; presentation?: string; fromTheService?: true } | null => {
+        if (x.playlistId || x.presentationId) {
+          return {
+            ...(x.playlistId ? { playlist: lists.get(x.playlistId) ?? x.playlistId } : {}),
+            ...(x.presentationId ? { presentation: lib?.getItem(x.presentationId)?.name ?? x.presentationId } : {})
+          }
+        }
+        return outside && state.playlistId ? { playlist: lists.get(state.playlistId) ?? state.playlistId, fromTheService: true } : null
+      }
       return {
         ...state,
         followSongsOutsideSession: outside,
@@ -536,8 +587,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
                 index,
                 name: x.name,
                 kind: x.kind ?? 'other',
-                songs: songsOf(x.playlistId),
-                presentation: x.presentationId ? (lib?.getItem(x.presentationId)?.name ?? x.presentationId) : null
+                follows: follows(x)
               }))
             }
           : {})
@@ -619,7 +669,17 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       const { video, audio } = ctx.settings().inputs ?? { video: [], audio: [] }
       const sound = (id: string | null): string | null => (id ? audio.find((a) => a.id === id)?.name ?? null : null)
       return {
-        video: video.map((v) => ({ id: v.id, name: v.name, device: v.device, resolution: v.resolution, frameRate: v.frameRate, sound: sound(v.audioInputId), mirror: v.mirror })),
+        video: video.map((v) => ({
+          id: v.id,
+          name: v.name,
+          device: v.device,
+          resolution: v.resolution,
+          frameRate: v.frameRate,
+          sound: sound(v.audioInputId),
+          mirror: v.mirror,
+          // As Settings → Inputs shows it: zoom 1–4, pan and tilt -100–100, Auto framing.
+          ...(v.framing ? { framing: framingWords(v.framing) } : {})
+        })),
         audio: audio.map((a) => ({ id: a.id, name: a.name, device: a.device }))
       }
     }
@@ -652,7 +712,6 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       const models = inUse ? await ctx.invoke('ai:models', inUse.id).catch(() => null) : null
       return {
         defaultProvider: a.defaultProvider || null,
-        defaultModel: a.defaultModel || null,
         providers: providers.map((x) => ({ id: x.id, name: x.name, connected: x.configured })),
         ...(models ? { modelsOf: models.id, models: models.models.filter((m) => !m.embedding).slice(0, 40).map((m) => m.id) } : {})
       }
@@ -670,8 +729,12 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     case 'permissions':
       return ctx.invoke('system:permissions')
     case 'app': {
-      const [info, disk] = await Promise.all([ctx.invoke('app:info'), ctx.invoke('system:disk').catch(() => null)])
-      return { version: info.version, platform: info.platform, arch: info.arch, store: info.store, folders: Object.keys(info.paths), disk }
+      const [info, disk, powerPoint] = await Promise.all([
+        ctx.invoke('app:info'),
+        ctx.invoke('system:disk').catch(() => null),
+        ctx.invoke('doc:hasPowerPoint').catch(() => false)
+      ])
+      return { version: info.version, platform: info.platform, arch: info.arch, store: info.store, folders: Object.keys(info.paths), disk, powerPoint }
     }
     case 'attachments':
       return env.scope.attachments.map((a) => ({ id: a.id, name: a.name, kind: a.kind, ...(a.assetId ? { assetId: a.assetId } : {}), ...(a.width ? { width: a.width, height: a.height } : {}), ...(a.duration ? { duration: a.duration } : {}) }))

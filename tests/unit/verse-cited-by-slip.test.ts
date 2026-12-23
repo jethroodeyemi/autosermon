@@ -44,8 +44,8 @@ const raised = (script: (d: ReturnType<typeof createDetector>, wait: (ms: number
       settings: () => ({
         bible: {
           defaultTranslation: 'KJV',
-          paraphrase: { enabled: false, strict: true, mode: 'offline', threshold: 75, minChunkWords: 6, maxChunkWords: 0, priorChunks: 3 },
-          general: { addDetectedToHistory: false }
+          paraphrase: { enabled: false, threshold: 75 },
+          general: {}
         }
       }),
       emit: () => undefined,

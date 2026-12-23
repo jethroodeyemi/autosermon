@@ -75,13 +75,13 @@ export const SOUND_LAYERS: readonly SoundLayer[] = ['media', 'slides', 'props', 
  * paints.
  */
 export const soundOutputsOf = (
-  outputs: readonly Pick<Output, 'id' | 'enabled' | 'role' | 'blackout' | 'layers'>[],
+  outputs: readonly Pick<Output, 'id' | 'enabled' | 'role' | 'layers'>[],
   open: (id: Id) => boolean
 ): SoundOutputs => {
   const best: SoundOutputs = { media: null, slides: null, props: null, messages: null }
   const most: Record<SoundLayer, number> = { media: 0, slides: 0, props: 0, messages: 0 }
   for (const o of outputs) {
-    if (!o.enabled || o.role === 'stage' || o.blackout || !open(o.id)) continue
+    if (!o.enabled || o.role === 'stage' || !open(o.id)) continue
     const l = coerceOutputLayers(o.layers)
     const painted = SOUND_LAYERS.filter((k) => l[k]).length
     for (const k of SOUND_LAYERS) {

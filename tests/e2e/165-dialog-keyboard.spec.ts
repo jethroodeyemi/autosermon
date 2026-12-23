@@ -77,7 +77,7 @@ const toasts = () => h.page.locator('[data-toast-stack] [role="status"]')
 
 test.beforeAll(async () => {
   h = await launch()
-  await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true } })
+  await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: true } })
   await invoke(h.page, 'library:saveItem', song)
   const dir = mkdtempSync(join(tmpdir(), 'autosermon-165-'))
   const file = join(dir, '165-picture.png')

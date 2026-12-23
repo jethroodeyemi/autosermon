@@ -1,23 +1,22 @@
 /**
  * Bible & AI.
  *
- * Detection tuning, the AI-notes workflow, the nine behaviour toggles the
- * operators live in, and the installed translation list.
+ * Detection and how a passage is followed, AI notes, what goes up by itself
+ * and how verses read, and the installed translation list. How a search
+ * matches (Offline or Online, and its Threshold) is on the Bible screen's
+ * Search tab, where it is used.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutoLiveKind, BibleTranslation, Settings } from '@shared/types'
-import { AUTO_LIVE_KINDS } from '@shared/types'
+import { AUTO_LIVE_SETTING_KINDS } from '@shared/types'
 import { defaultSettings } from '@shared/defaults'
 import { useStore } from '@/store'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
-import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { Badge, Button, Card, ConfirmDialog, Empty, Modal, Row, Spinner, Textarea, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import {
   ActionRow,
-  ColorRow,
   NoteRow,
-  NumberRow,
   PageBusy,
   PageHead,
   PageTabs,
@@ -33,15 +32,12 @@ import c from '../settings.module.css'
 
 /*
  * "Detection", not "AI detection": live detection never asks an AI provider.
- * It reads the transcript against the installed translation on this
- * computer. What does use a provider is Online search, so its settings live
- * under Search, not beside detection's.
+ * It reads the transcript against the installed translation on this computer.
  */
-const TABS = ['Detection', 'Search', 'AI notes', 'General', 'Translations']
+const TABS = ['Detection', 'AI notes', 'General', 'Translations']
 
 /** The shipped guidance, so "Reset to recommended" restores the real default. */
 const RECOMMENDED_GUIDANCE = defaultSettings().bible.aiNotes.guidance
-
 
 /** The switches in `bible.general`. */
 type GeneralBoolKey = {
@@ -56,8 +52,6 @@ export const BibleAiPage: React.FC = () => {
       <PageTabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'AI notes' ? (
         <NotesTab />
-      ) : tab === 'Search' ? (
-        <SearchTab />
       ) : tab === 'General' ? (
         <GeneralTab />
       ) : tab === 'Translations' ? (
@@ -99,58 +93,16 @@ const DetectionTab: React.FC = () => {
           disabled={!p.enabled}
           onChange={(threshold) => patchSettings({ bible: { paraphrase: { threshold } } })}
         />
-        <SwitchRow
-          label="Strict matching"
-          desc="Require closer wording before suggesting a verse"
-          checked={p.strict}
-          disabled={!p.enabled}
-          onChange={(strict) => void patchSettings({ bible: { paraphrase: { strict } } })}
-        />
-        <Row label="Phrase length (min / max)" desc="In words; 0 means no maximum">
-          <span className={c.controls}>
-            <ChunkField
-              value={p.minChunkWords}
-              limit={p.maxChunkWords > 0 ? Math.min(100, p.maxChunkWords) : 100}
-              disabled={!p.enabled}
-              title="Minimum phrase length"
-              onCommit={(minChunkWords) => void patchSettings({ bible: { paraphrase: { minChunkWords } } })}
-            />
-            <span style={{ color: 'var(--fg-subtle)' }}>/</span>
-            <ChunkField
-              value={p.maxChunkWords}
-              limit={200}
-              disabled={!p.enabled}
-              title="Maximum phrase length (0 = no limit)"
-              onCommit={(maxChunkWords) => void patchSettings({ bible: { paraphrase: { maxChunkWords } } })}
-            />
-          </span>
-        </Row>
-        {/*
-          How many earlier transcript lines the detector keeps with the newest,
-          so a quotation split by a pause still matches. Nothing is sent
-          anywhere; the setting is still called `priorChunks`.
-        */}
-        <NumberRow
-          label="Context lines"
-          desc="Earlier transcript lines checked with each new line"
-          value={p.priorChunks}
-          min={0}
-          max={20}
-          disabled={!p.enabled}
-          onCommit={(priorChunks) => void patchSettings({ bible: { paraphrase: { priorChunks } } })}
-        />
       </Card>
-      {/* A passage put up a verse at a time and followed as it is read (bible/read-along.ts). */}
       <Card title="Reading">
+        {/* A passage put up a verse at a time and followed as it is read (bible/read-along.ts). */}
         <SwitchRow
           label="Show a passage one verse at a time"
           desc="With Auto live on, the next verse goes up as it is read"
           checked={settings.bible.general.followReading !== false}
           onChange={(followReading) => void patchSettings({ bible: { general: { followReading } } })}
         />
-      </Card>
-      {/* The version the preacher reads from, when they name one that is installed (version-named.ts). */}
-      <Card title="Versions">
+        {/* The version the preacher reads from, when they name one that is installed (version-named.ts). */}
         <SwitchRow
           label="Switch to a version the preacher names"
           desc="With Auto live on, the verse on screen switches too"
@@ -159,129 +111,6 @@ const DetectionTab: React.FC = () => {
         />
       </Card>
     </Stack>
-  )
-}
-
-/* -------------------------------------------------------------- search */
-
-/**
- * Scripture search: the Search tab on the Bible screen, and the verses the
- * command palette finds.
- *
- * `paraphrase.mode` and `paraphrase.model` keep their names in settings but
- * belong here: they decide whether a search that matches by meaning has its
- * candidates ranked by the AI provider (bible/search.ts, bible/rerank.ts).
- * Live detection reads neither.
- */
-const SearchTab: React.FC = () => {
-  const settings = useSettings()
-  const patchSettings = useStore((s) => s.patchSettings)
-  const setBibleSearchLocal = useStore((s) => s.setBibleSearchLocal)
-  const { push } = useToast()
-  // The Bible screen's Chat tab asks the same question before it goes Online.
-  const smartSearch = useAiEntitlement()
-  if (!settings) return <PageBusy />
-  const b = settings.bible
-  const ranked = b.paraphrase.mode !== 'offline'
-
-  return (
-    <Stack>
-      <Card title="Scripture search">
-        <SegRow
-          label="Mode"
-          value={b.searchMode}
-          options={[
-            { value: 'offline' as const, label: 'Offline', title: 'Match words and references' },
-            {
-              value: 'online' as const,
-              label: 'Online',
-              title: smartSearch.allowed ? 'Also match by meaning' : smartSearch.message
-            }
-          ]}
-          onChange={(searchMode) => {
-            if (searchMode === 'online' && !smartSearch.allowed) {
-              push('info', smartSearch.message)
-              return
-            }
-            setBibleSearchLocal(searchMode === 'offline')
-          }}
-        />
-        <RangeRow
-          label="Match threshold"
-          desc="Hide results below this score; word matches use 55 at most"
-          value={b.threshold}
-          unit="%"
-          onChange={(threshold) => patchSettings({ bible: { threshold } })}
-        />
-        <SwitchRow
-          label="AI ranking"
-          desc="Rank meaning matches with your AI provider"
-          checked={ranked}
-          onChange={(on) => void patchSettings({ bible: { paraphrase: { mode: on ? 'online' : 'offline' } } })}
-        />
-        {/*
-          The ranking runs while the operator waits. With Gemini the
-          provider's usual model took 7–13 s to answer and Flash-Lite under
-          one, so the quickest is the default.
-        */}
-        <SelectRow
-          label="AI ranking model"
-          value={b.paraphrase.model === 'default' ? 'default' : 'fast'}
-          disabled={!ranked}
-          options={[
-            { value: 'fast', label: 'Fastest for the provider' },
-            { value: 'default', label: 'The model in AI providers' }
-          ]}
-          onChange={(model) => void patchSettings({ bible: { paraphrase: { model } } })}
-        />
-      </Card>
-    </Stack>
-  )
-}
-
-/** A word count from 0 to `limit`: the most the setting keeps, so what is typed is what is stored. */
-const ChunkField: React.FC<{
-  value: number
-  limit: number
-  onCommit: (n: number) => void
-  title: string
-  disabled?: boolean
-}> = ({ value, limit, onCommit, title, disabled }) => {
-  const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
-  return (
-    <input
-      className={c.value}
-      inputMode="numeric"
-      title={title}
-      disabled={disabled}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        const n = Number(draft)
-        if (!Number.isFinite(n)) {
-          setDraft(String(value))
-          return
-        }
-        const clamped = Math.max(0, Math.min(limit, Math.round(n)))
-        setDraft(String(clamped))
-        if (clamped !== value) onCommit(clamped)
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur()
-      }}
-      style={{
-        width: 60,
-        height: 30,
-        padding: '0 10px',
-        textAlign: 'right',
-        border: '1px solid var(--border-strong)',
-        borderRadius: 'var(--r)',
-        background: 'var(--surface)',
-        color: 'var(--fg)',
-        outline: 0
-      }}
-    />
   )
 }
 
@@ -321,16 +150,17 @@ const NotesTab: React.FC = () => {
             setOpen(true)
           }}
         />
-        <Row label="Notes provider" desc="Uses your default AI provider">
-          <span className={c.controls}>
-            <Badge>{notesProvider?.name ?? 'None'}</Badge>
-            <Button onClick={() => setSettingsPage('ai')} title="Go to AI providers">
-              {notesProvider ? 'Change' : 'Set up AI provider'}
-            </Button>
-          </span>
-        </Row>
         {providers.length > 0 && !notesProvider ? (
-          <NoteRow tone="warn">AI notes need an AI provider</NoteRow>
+          <NoteRow
+            tone="warn"
+            right={
+              <Button size="sm" onClick={() => setSettingsPage('ai')}>
+                Set up AI provider
+              </Button>
+            }
+          >
+            AI notes need an AI provider
+          </NoteRow>
         ) : null}
       </Card>
 
@@ -394,7 +224,7 @@ const GeneralTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="General">
+      <Card title="Auto live">
         {/*
           What the app may put on the screens without being asked.
 
@@ -405,7 +235,7 @@ const GeneralTab: React.FC = () => {
         */}
         <Row label="Auto live sends">
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
-            {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
+            {AUTO_LIVE_SETTING_KINDS.map(({ kind, label, hint }) => {
               const on = g.autoLiveKinds.includes(kind)
               return (
                 <button
@@ -428,8 +258,8 @@ const GeneralTab: React.FC = () => {
                     height: 28,
                     padding: '0 12px',
                     borderRadius: 999,
-                    border: `1px solid ${on ? 'var(--accent)' : 'var(--border-strong)'}`,
-                    background: on ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'transparent',
+                    border: `1px solid ${on ? 'var(--fg)' : 'var(--border-strong)'}`,
+                    background: on ? 'var(--hover)' : 'transparent',
                     color: on ? 'var(--fg)' : 'var(--fg-muted)',
                     fontSize: 12,
                     cursor: 'pointer'
@@ -442,30 +272,15 @@ const GeneralTab: React.FC = () => {
           </span>
         </Row>
         {/*
-          What a session reaches for when it names no playlist.
+          What a session reaches for when it is linked to nothing.
 
-          Off, a session follows its own playlist and presentation and nothing
-          else, so a part of the service that names nothing puts no song up.
-          Verses and notes are not songs: they go up as Auto live sends says.
+          Off, a session follows what it is linked to and nothing else, so a
+          part of the service linked to nothing puts no song up. Verses and
+          notes are not songs: they go up as Auto live sends says.
         */}
-        {toggle('followOutsideSession', 'Follow songs outside the session', "Sessions with no playlist use the service's songs")}
-        {toggle('followNewDetections', 'Follow new detections')}
-        {toggle('addDetectedToHistory', 'Add detections to the search history when found')}
-        {toggle('addDetectedToChatOnGoLive', 'Add detections to the search history when sent live')}
-        {toggle('followLiveInBibleTab', 'Follow live verse in Bible tab')}
-        {toggle('openBibleOnGoLive', 'Open Bible tab on go live')}
-        {toggle('goLiveOnEnter', 'Go live on Enter key')}
-        {toggle('hoverPreview', 'Hover preview on verse buttons')}
-        <ColorRow
-          label="Direct reference color"
-          value={g.directColor}
-          onChange={(directColor) => patchSettings({ bible: { general: { directColor } } })}
-        />
-        <ColorRow
-          label="Paraphrase reference color"
-          value={g.paraphraseColor}
-          onChange={(paraphraseColor) => patchSettings({ bible: { general: { paraphraseColor } } })}
-        />
+        {toggle('followOutsideSession', 'Follow songs outside the session', "Sessions with nothing linked use the service's songs")}
+      </Card>
+      <Card title="Verses">
         {/*
           How verses read on every screen, whatever theme they are set in.
           Each scripture layout had its own; the default one's are these now.

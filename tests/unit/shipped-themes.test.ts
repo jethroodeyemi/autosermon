@@ -193,8 +193,6 @@ const output = (id: string, over: Partial<Output> = {}): Output => ({
   scriptureLayoutId: null,
   notesLayoutId: null,
   themeId: null,
-  blackout: false,
-  showTimer: false,
   layers: { media: true, slides: true, props: true, messages: true },
   ...over
 })
@@ -411,7 +409,7 @@ const startLibrary = async (
 ): Promise<{ call: (key: string, ...args: unknown[]) => Promise<unknown> }> => {
   const handlers = new Map<string, Handler>()
   await library.register({
-    paths: { library: dir },
+    paths: { root: dir, library: dir },
     settings: () => settings,
     onSettingsChanged: () => () => undefined,
     handle: (key: string, fn: Handler) => handlers.set(key, fn),

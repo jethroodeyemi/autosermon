@@ -8,11 +8,9 @@
  * so the theme editor drives them as it drives slides.
  */
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Background, Id, Output, ProgramContent, ProgramState, Slide, SoundLayer, Theme, Transition } from '@shared/types'
+import type { Id, Output, ProgramContent, ProgramState, Slide, SoundLayer, Theme, Transition } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
-import { messageParts } from '@shared/messages'
-import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle, type SlideViewProps } from './SlideView'
 import { HeardOnly, MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
 import { LiveInput, VideoInputs } from './LiveInput'
@@ -29,7 +27,6 @@ import { useMediaHandover } from './useMediaHandover'
 import { useSlideHandover } from './useSlideHandover'
 import { fitFontSize } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
-import { timerDisplay } from '@/lib/format'
 
 export interface ProgramViewProps {
   state: ProgramState
@@ -38,10 +35,9 @@ export interface ProgramViewProps {
    * Which surface this is painting.
    *
    * Content is decided once for the whole building; how it looks belongs to
-   * the output — its own themes, its own blackout, its own
-   * timer. Null means
-   * the program's own settings, which is what the operator's preview uses
-   * when it is not mirroring a particular screen.
+   * the output: its own themes and layers. Null means the program's own
+   * settings, which is what the operator's preview uses when it is not
+   * mirroring a particular screen.
    */
   output?: Output | null
   /**
@@ -311,44 +307,18 @@ const useReadAhead = (
   }, [afterNext, theme, resolveAsset, skip])
 }
 
-/** A slide with a timer layer on it. */
-const timerOn = (slide: Slide | null | undefined): boolean => Boolean(slide?.layers.some((l) => l.kind === 'timer'))
-
-/**
- * Whether the program as this screen paints it shows the timer: its own
- * corner countdown, or a timer on the slide, the screen's theme, a prop or a
- * message.
- */
-const showsTimer = ({ state, output, themes }: ProgramViewProps): boolean => {
-  if (output ? output.showTimer : state.showTimer) return true
-  if (state.content?.type === 'slide' && timerOn(state.content.slide)) return true
-  const theme = output?.themeId ? themes?.find((t) => t.id === output.themeId) : undefined
-  if (theme?.layers?.some((l) => l.kind === 'timer')) return true
-  if (state.props?.some((p) => timerOn(p.slide))) return true
-  return Boolean(
-    state.messages?.some(
-      (m) => timerOn(m.slide) || messageParts(m.text).some((part) => part.kind === 'live' && part.token === 'timer')
-    )
-  )
-}
-
 const TIMER_PROPS = new Set<string>(['timerSeconds', 'timerLabel', 'timerActive'])
 
 /**
- * The same picture: every prop the same, the timer's left out while nothing
- * on this screen shows it. A countdown re-renders the desk every second, and
- * with it every picture of a screen, most of which show no timer.
+ * The same picture: every prop the same but the timer's. A countdown
+ * re-renders the desk every second, and with it every picture of a screen; a
+ * timer on a slide, a prop or a message reads its own clock (lib/timers.ts).
  */
 const samePicture = (was: ProgramViewProps, now: ProgramViewProps): boolean => {
   const keys = new Set([...Object.keys(was), ...Object.keys(now)])
-  let timer: boolean | null = null
   for (const key of keys) {
-    const a = was[key as keyof ProgramViewProps]
-    const b = now[key as keyof ProgramViewProps]
-    if (Object.is(a, b)) continue
-    if (!TIMER_PROPS.has(key)) return false
-    timer ??= showsTimer(now)
-    if (timer) return false
+    if (TIMER_PROPS.has(key)) continue
+    if (!Object.is(was[key as keyof ProgramViewProps], now[key as keyof ProgramViewProps])) return false
   }
   return true
 }
@@ -580,12 +550,12 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   const fadeOut = `programFadeOut ${state.transition?.duration ?? 0}ms ease both`
 
   /*
-   * A blackout cuts every screen; an output can also cut itself. What is up
-   * is hidden rather than taken down, the way props and messages are, and
-   * its sound is off: taken down, a camera was closed and opened again on
-   * the lift, black while it warmed up, and a slide's videos started over.
+   * A blackout hides what is up rather than taking it down, the way props and
+   * messages are, and its sound is off: taken down, a camera was closed and
+   * opened again on the lift, black while it warmed up, and a slide's videos
+   * started over.
    */
-  const blacked = state.blackout || Boolean(output?.blackout)
+  const blacked = state.blackout
   const hidden: React.CSSProperties | undefined = blacked ? { visibility: 'hidden' } : undefined
   /** A layer's clips make no sound here: blacked out, or heard from another screen. */
   const silentOn = (layer: SoundLayer): boolean => quiet || blacked || (sounds !== null && sounds[layer] !== soundAs)
@@ -710,8 +680,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   // How what is up comes in when it does not hand over from the last slide: a message, or a slide on a Slide or Zoom.
   const animation = preview ? undefined : transitionCss(state.transition)
 
-  const timerPx = Math.round((state.timerFontSize ?? DEFAULT_TIMER_PX) * (height / CANVAS.height))
-
   return (
     <div
       ref={root}
@@ -764,7 +732,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       </SilentMedia.Provider>
 
       {/*
-        Props, then messages, over the slide and under the timer. Siblings of
+        Props, then messages, over the slide. Siblings of
         the keyed content node, so a slide change does not remount them; hidden
         rather than removed in a blackout, so a ticker picks up where it is.
       */}
@@ -821,65 +789,6 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           />
         </SilentMedia.Provider>
       )}
-
-      {/*
-        The screen's own switch decides, and can say no.
-        This used to OR the two, so "Timer on this screen" could only ever add
-        a countdown — an operator turning it off for the foyer while the global
-        switch was on watched the foyer keep counting. The program-wide setting
-        is the default: it is written to every output when it changes, so both
-        controls are real and the more specific one wins.
-      */}
-      {(output ? output.showTimer : state.showTimer) && !blacked && (
-        <div
-          data-program-timer=""
-          style={{
-            position: 'absolute',
-            right: '4%',
-            bottom: '4%',
-            display: 'grid',
-            justifyItems: 'end',
-            gap: Math.round(height * 0.008),
-            textShadow: '0 2px 24px rgba(0,0,0,.8)'
-          }}
-        >
-          {/*
-            What is being timed, above the time left.
-            A countdown alone tells the platform how long is left of something
-            it has to work out for itself. The app is running the order of
-            service, so it already knows — and on a stage screen the name of
-            the item is the more useful half of the two.
-          */}
-          {timerLabel && (
-            <div
-              style={{
-                fontSize: Math.max(1, Math.round(timerPx * 0.28)),
-                fontWeight: 600,
-                color: 'rgba(255,255,255,.72)',
-                letterSpacing: '.02em',
-                maxWidth: width * 0.6,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap'
-              }}
-            >
-              {timerLabel}
-            </div>
-          )}
-          <div
-            className="mono"
-            style={{
-              // Settings › Outputs › Timer font size, in pixels on a 1080-line screen.
-              fontSize: timerPx,
-              lineHeight: 1,
-              color: timerSeconds < 0 ? '#e5484d' : '#fff',
-              fontVariantNumeric: 'tabular-nums'
-            }}
-          >
-            {timerDisplay(timerSeconds)}
-          </div>
-        </div>
-      )}
     </div>
   )
 }
@@ -926,9 +835,6 @@ function useWakeAt(at: number | null): void {
     return () => window.clearTimeout(id)
   }, [at])
 }
-
-/** The timer's size when settings have not said, matching the default setting. */
-const DEFAULT_TIMER_PX = 150
 
 /** The props fade when settings have not said, matching the default setting. */
 const DEFAULT_PROPS_FADE_MS = 600

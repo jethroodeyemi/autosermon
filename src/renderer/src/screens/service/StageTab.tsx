@@ -11,7 +11,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { useStore } from '@/store'
-import { Button, Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { Button, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { StageView } from '@/components/slide/StageView'
 import { useAssetResolver } from './SlideCard'
 import r from './rail.module.css'
@@ -38,7 +38,7 @@ interface StageRowProps {
   program: ProgramState
   themes: Theme[]
   stageLayouts: StageLayout[]
-  timer: { remaining: number; running: boolean; label: string | null }
+  timer: { remaining: number; running: boolean; label?: string | null }
   resolveAsset: (id: string) => string | undefined
   itemName: (id: string) => string | undefined
   onPick: (e: React.MouseEvent, output: Output) => void
@@ -85,7 +85,7 @@ const StageRowView: React.FC<StageRowProps> = ({
       <span className={r.rowName}>{o.name}</span>
       <span className={r.rowSub} data-stage-layout-name="">
         {layout?.name ?? 'No layout'}
-        {!o.enabled ? ' · off' : o.blackout ? ' · black' : ''}
+        {o.enabled ? '' : ' · off'}
       </span>
     </span>
     <button
@@ -112,7 +112,7 @@ export const StageTab: React.FC = () => {
     useShallow((st) => ({
       remaining: st.timer.remaining,
       running: st.timer.running,
-      label: st.timer.currentSessionName
+      label: st.timer.label
     }))
   )
   /*
@@ -263,10 +263,7 @@ const StageMessageBox: React.FC = () => {
 
   return (
     <div className={r.stageMessage} data-stage-message-box="" data-stage-message-up={up ? 'true' : undefined}>
-      <span className={r.stageMessageHead}>
-        Stage message
-        {up && <Dot color="var(--danger)" />}
-      </span>
+      <span className={r.stageMessageHead}>Stage message</span>
       <textarea
         ref={field}
         className={r.textarea}
@@ -291,64 +288,6 @@ const StageMessageBox: React.FC = () => {
           Show
         </Button>
       </span>
-      <StageMessageAuto />
-    </div>
-  )
-}
-
-/**
- * The message the timer shows by itself: "Time up" a minute and a half before
- * the end, say, and down again when the timer is reset or the next session
- * starts, auto service included (user, Nov 2026).
- */
-const StageMessageAuto: React.FC = () => {
-  const auto = useStore((st) => st.settings?.display.stageMessage?.auto)
-  const patchSettings = useStore((st) => st.patchSettings)
-  const [words, setWords] = useState(auto?.text ?? '')
-  const [minutes, setMinutes] = useState(auto ? String(auto.seconds / 60) : '')
-  useEffect(() => setWords(auto?.text ?? ''), [auto?.text])
-  useEffect(() => setMinutes(auto ? String(auto.seconds / 60) : ''), [auto?.seconds])
-  if (!auto) return null
-  const set = (patch: Partial<typeof auto>): void => void patchSettings({ display: { stageMessage: { auto: patch } } })
-  const saveMinutes = (): void => {
-    const n = Number(minutes)
-    if (Number.isFinite(n) && n > 0) set({ seconds: Math.round(Math.min(60, Math.max(5 / 60, n)) * 60) })
-    else setMinutes(String(auto.seconds / 60))
-  }
-  return (
-    <div className={r.stageAuto} data-stage-message-auto="">
-      <label className={r.inline}>
-        <input type="checkbox" checked={auto.show} onChange={(e) => set({ show: e.target.checked })} />
-        Show automatically
-      </label>
-      <span className={r.inline}>
-        <input
-          className={r.stageAutoText}
-          aria-label="Words shown automatically"
-          value={words}
-          maxLength={500}
-          disabled={!auto.show}
-          onChange={(e) => setWords(e.target.value)}
-          onBlur={() => words.trim() !== auto.text && set({ text: words.trim() || 'Time up' })}
-        />
-        <input
-          className={r.seconds}
-          aria-label="Minutes before the timer ends"
-          type="number"
-          min={0.1}
-          max={60}
-          step={0.5}
-          value={minutes}
-          disabled={!auto.show}
-          onChange={(e) => setMinutes(e.target.value)}
-          onBlur={saveMinutes}
-        />
-        <span className={r.hint}>min before the timer ends</span>
-      </span>
-      <label className={r.inline}>
-        <input type="checkbox" checked={auto.hide} disabled={!auto.show} onChange={(e) => set({ hide: e.target.checked })} />
-        Hide when the timer is reset
-      </label>
     </div>
   )
 }

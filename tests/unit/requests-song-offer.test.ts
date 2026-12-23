@@ -16,7 +16,7 @@ import type { HeardRequest, MainEvent, ServiceItem, Settings } from '../../src/s
 
 const fakeContext = (): { ctx: ServiceContext; heard: HeardRequest[]; shown: unknown[] } => {
   const settings: Settings = defaultSettings()
-  settings.voice.requests = { ...settings.voice.requests, mode: 'act', song: 'suggest' }
+  settings.voice.requests = { mode: 'act' }
   const heard: HeardRequest[] = []
   const shown: unknown[] = []
   const ctx = {

@@ -89,10 +89,13 @@ export async function startApp(root: string): Promise<App> {
   const media = (await import('../../src/main/services/media')).default
   const program = (await import('../../src/main/services/program')).default
   const timer = (await import('../../src/main/services/timer')).default
+  const timers = (await import('../../src/main/services/timers')).default
   await library.register(ctx)
   await media.register(ctx)
   await program.register(ctx)
+  await timers.register(ctx)
   await timer.register(ctx)
+  await timers.ready?.()
   await timer.ready?.()
 
   return {
@@ -103,6 +106,7 @@ export async function startApp(root: string): Promise<App> {
     call: async <T>(key: string, ...args: unknown[]) => (await (ctx.invoke as unknown as (k: string, ...a: unknown[]) => Promise<unknown>)(key, ...args)) as T,
     close: async () => {
       await timer.dispose?.()
+      await timers.dispose?.()
       await program.dispose?.()
       await media.dispose?.()
       await library.dispose?.()

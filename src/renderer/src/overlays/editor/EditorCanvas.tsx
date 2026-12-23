@@ -11,8 +11,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Layer, Rect, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { ClockedSlideView } from './clock'
 import { playSpan, transitionClass } from './MotionPreview'
+import { SlideView } from '@/components/slide/SlideView'
 import { SilentMedia } from '@/components/slide/MediaFrame'
 import { VideoInputs } from '@/components/slide/LiveInput'
 import { useStore } from '@/store'
@@ -704,7 +704,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   <SilentMedia.Provider value>
                   <VideoInputs.Provider value={liveInputs}>
                   {/* The countdown is read by this slide alone, so a running timer redraws it and not the canvas around it. */}
-                  <ClockedSlideView transparency
+                  <SlideView transparency
                     // A layer the screens hide by its Visibility still has to be seen here to be edited.
                     allLayers
                     entrances={playing === 'in'}

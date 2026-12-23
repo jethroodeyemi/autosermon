@@ -16,12 +16,14 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 /* ---------------------------------------------------------------- tokens */
 
 /**
- * A fill-in: `{` a name of up to 32 letters, digits, spaces, `_` or `-` `}`.
+ * A fill-in: `{` a name of up to 32 letters, digits, spaces, `_` or `-` `}`,
+ * or `{Timer: ` and the name of a timer, which can hold anything but a brace.
  *
  * Narrow on purpose, so an ordinary brace in a message ("{ }", "{a, b}") is
  * left as it is rather than read as a fill-in nobody can fill.
  */
-const TOKEN = /\{([A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/g
+const TOKEN = /\{(timer\s*:\s*[^{}\s][^{}]{0,59}|[A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/gi
+const NAMED_TIMER = /^timer\s*:\s*(.+)$/i
 
 /** The two fill-ins the app supplies itself, kept current on the screens. */
 export const LIVE_TOKENS = ['Timer', 'Clock'] as const
@@ -30,7 +32,11 @@ export type LiveToken = 'timer' | 'clock'
 export type MessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'field'; name: string }
-  | { kind: 'live'; token: LiveToken }
+  /** `timer`: the name of a timer ({Timer: Welcome}); without one, the Session timer. */
+  | { kind: 'live'; token: LiveToken; timer?: string }
+
+/** The fill-in that shows a timer: one by its name, or the Session timer. */
+export const timerToken = (name?: string): string => (name ? `{Timer: ${name}}` : '{Timer}')
 
 const liveOf = (name: string): LiveToken | null => {
   const key = name.trim().toLowerCase()
@@ -46,8 +52,9 @@ export const messageParts = (text: string): MessagePart[] => {
   while ((match = TOKEN.exec(text)) !== null) {
     if (match.index > last) parts.push({ kind: 'text', text: text.slice(last, match.index) })
     const name = match[1].trim()
+    const timer = NAMED_TIMER.exec(name)?.[1]
     const live = liveOf(name)
-    parts.push(live ? { kind: 'live', token: live } : { kind: 'field', name })
+    parts.push(timer ? { kind: 'live', token: 'timer', timer } : live ? { kind: 'live', token: live } : { kind: 'field', name })
     last = match.index + match[0].length
   }
   if (last < text.length) parts.push({ kind: 'text', text: text.slice(last) })
@@ -67,6 +74,12 @@ export const messageFields = (text: string): string[] => {
   }
   return out
 }
+
+/** The words with a timer under its new name, wherever they show it. */
+export const withTimerRenamed = (text: string, from: string, to: string): string =>
+  text.replace(TOKEN, (token, name: string) =>
+    NAMED_TIMER.exec(name.trim())?.[1].toLowerCase() === from.trim().toLowerCase() ? timerToken(to) : token
+  )
 
 /** Whether the message has a value that changes while it is up. */
 export const messageIsLive = (text: string): boolean => messageParts(text).some((p) => p.kind === 'live')
@@ -132,16 +145,18 @@ export const formatClock = (date: Date): string =>
 export const liveTokenWidth = (token: LiveToken, value: string): number =>
   Math.max(token === 'timer' ? 6 : 8, value.length)
 
-/** The message as plain words, every fill-in filled. */
+/** The message as plain words, every fill-in filled. A timer that has gone is blank. */
 export const fillMessage = (
   text: string,
   values: Record<string, string>,
-  live: { timer: string; clock: string }
+  live: { timer: string; clock: string; named?: (timer: string) => string }
 ): string =>
   messageParts(text)
-    .map((part) =>
-      part.kind === 'text' ? part.text : part.kind === 'field' ? fieldValue(values, part.name) : live[part.token]
-    )
+    .map((part) => {
+      if (part.kind === 'text') return part.text
+      if (part.kind === 'field') return fieldValue(values, part.name)
+      return part.timer ? (live.named?.(part.timer) ?? '') : live[part.token]
+    })
     .join('')
 
 /* ------------------------------------------------------------- dismissal */

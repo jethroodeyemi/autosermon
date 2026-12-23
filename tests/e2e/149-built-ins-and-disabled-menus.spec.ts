@@ -14,6 +14,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
+import { doneButton } from './saving'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import { defaultLayouts } from '../../src/shared/defaults'
 
@@ -94,7 +95,7 @@ test('a theme’s Text box and a locked layer show Rename and Delete greyed, and
   await h.page.keyboard.press('Escape')
 
   // A locked layer: Delete off, and why.
-  await editor.getByRole('button', { name: 'Close', exact: true }).click()
+  await doneButton(editor).click()
   const now = Date.now()
   const item = await invoke<{ id: string }>(h.page, 'library:saveItem', {
     id: 'e149-item',

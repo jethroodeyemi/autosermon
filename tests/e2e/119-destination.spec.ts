@@ -4,7 +4,7 @@
  * Spec 45 walks the happy path from the Bible tab. This one drives the dialog
  * itself with the operator's real habits: working in one item, filing the
  * last thing somewhere else, pressing Enter, backing out four different ways.
- * The bug it pins: the dialog could show "New item…" while quietly sending the
+ * The bug it pins: the dialog could offer a new one while quietly sending the
  * id of the item the operator had been working in, so a slide landed inside an
  * item the dialog never offered.
  */
@@ -20,9 +20,9 @@ let folders: Array<{ id: string; name: string }> = []
 const snapshot = (): Promise<LibrarySnapshot> => invoke<LibrarySnapshot>(h.page, 'library:snapshot')
 const dialog = (): Locator => h.page.getByRole('dialog', { name: 'Add as slide' })
 const folderSelect = (): Locator => dialog().locator('select[aria-label="Library folder"]')
-const itemSelect = (): Locator => dialog().locator('select[aria-label="Item"]')
+const itemSelect = (): Locator => dialog().locator('select[aria-label="Presentation"]')
 const playlistSelect = (): Locator => dialog().locator('select[aria-label="Playlist"]')
-const nameBox = (): Locator => dialog().locator('input[aria-label="New item name"]')
+const nameBox = (): Locator => dialog().locator('input[aria-label="Presentation name"]')
 
 test.beforeAll(async () => {
   h = await launch()
@@ -115,7 +115,7 @@ test('a remembered folder that does not hold the working item files into a new i
   const itemsBefore = (await snapshot()).items.length
   await openDialog('119 mismatch')
   await expect(folderSelect(), 'the dialog did not open on the remembered folder').toHaveValue(other.id)
-  await expect(itemSelect(), 'the list offers "New item…" so that must be what is chosen').toHaveValue(' new')
+  await expect(itemSelect(), 'the list offers "New presentation…" so that must be what is chosen').toHaveValue(' new')
   await expect(nameBox()).toHaveValue('119 mismatch')
 
   await dialog().getByRole('button', { name: 'Add slide' }).click()
@@ -135,7 +135,7 @@ test('a remembered folder that does not hold the working item files into a new i
   ).toBe(0)
 })
 
-test('changing the folder puts the item back to New item and lists only that folder', async () => {
+test('changing the folder goes back to a new presentation and lists only that folder', async () => {
   const [a, b] = folders
   const inA = await makeItem('119 In A', a.id)
   const inB = await makeItem('119 In B', b.id)
@@ -158,7 +158,7 @@ test('changing the folder puts the item back to New item and lists only that fol
   await dialog().getByRole('button', { name: 'Cancel' }).click()
 })
 
-test('a scripture slide is offered presentations and scripture items, not songs', async () => {
+test('a verse can go into any presentation in the folder, whatever is in it', async () => {
   const folder = folders[0].id
   await makeItem('119 Kind song', folder, 'song')
   await makeItem('119 Kind scripture', folder, 'scripture')
@@ -169,7 +169,7 @@ test('a scripture slide is offered presentations and scripture items, not songs'
   const options = (await itemSelect().locator('option').allTextContents()).join('|')
   expect(options).toContain('119 Kind scripture')
   expect(options).toContain('119 Kind deck')
-  expect(options, 'a song was offered as a place for a verse').not.toContain('119 Kind song')
+  expect(options).toContain('119 Kind song')
   await dialog().getByRole('button', { name: 'Cancel' }).click()
 })
 

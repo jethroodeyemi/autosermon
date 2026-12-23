@@ -12,6 +12,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
+import { doneButton, saveNow } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { MediaAsset, Output, ProgramState, Prop, TextLayer } from '../../src/shared/types'
 
@@ -190,9 +191,27 @@ test('a click in the pane puts a prop up, marks it live, and a second click take
   await expect.poll(() => painted(win), { timeout: 10_000 }).not.toContain('Your church')
 })
 
-test('a prop paints above the slide and below the timer', async () => {
+test('a long name is cut to its own tile', async () => {
+  const id = `${P}-long`
+  await invoke(h.page, 'props:save', { ...slowTicker(), id, name: `${P} Welcome and announcements ticker, along the bottom of the screen` })
+  await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
+  const tile = h.page.locator(`[data-prop-tile="${id}"]:visible`)
+  await expect(tile).toBeVisible()
+  // It ran on under the next tile's name, and the pane scrolled sideways.
+  const cut = await tile.evaluate((el) => {
+    const name = el.lastElementChild as HTMLElement
+    const pane = el.parentElement!.parentElement!
+    return { past: name.getBoundingClientRect().right - el.getBoundingClientRect().right, long: name.scrollWidth > name.clientWidth, sideways: pane.scrollWidth - pane.clientWidth }
+  })
+  expect(cut.long).toBe(true)
+  expect(cut.past).toBeLessThanOrEqual(0.5)
+  expect(cut.sideways).toBeLessThanOrEqual(0)
+  await invoke(h.page, 'props:delete', id)
+  await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
+})
+
+test('a prop paints above the slide', async () => {
   const win = await awaitWindow(A.id)
-  await invoke(h.page, 'program:updateOutput', A.id, { showTimer: true })
   await invoke(h.page, 'program:show', message(`${P} UNDER THE PROP`))
   await invoke(h.page, 'program:showProp', 'prop-lower-third')
   await expect.poll(() => propsOn(win), { timeout: 10_000 }).toEqual(['prop-lower-third'])
@@ -200,15 +219,12 @@ test('a prop paints above the slide and below the timer', async () => {
   const order = await win.evaluate(() => {
     const content = document.querySelector('[data-program-content]')
     const prop = document.querySelector('[data-program-prop]')
-    const timer = document.querySelector('[data-program-timer]')
-    if (!content || !prop || !timer) return 'missing'
+    if (!content || !prop) return 'missing'
     // Paint order is document order here: nothing sets a z-index.
-    const after = (a: Element, b: Element): boolean => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    return after(content, prop) && after(prop, timer) ? 'content < prop < timer' : 'wrong order'
+    return content.compareDocumentPosition(prop) & Node.DOCUMENT_POSITION_FOLLOWING ? 'content < prop' : 'wrong order'
   })
-  expect(order).toBe('content < prop < timer')
+  expect(order).toBe('content < prop')
 
-  await invoke(h.page, 'program:updateOutput', A.id, { showTimer: false })
   await invoke(h.page, 'program:clear')
 })
 
@@ -378,7 +394,7 @@ test('a ticker does not start again when the slide changes or the program update
   // Everything else changes underneath it.
   await invoke(h.page, 'program:show', message(`${P} NEW SLIDE`))
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
-  await invoke(h.page, 'program:updateOutput', A.id, { showTimer: true })
+  await invoke(h.page, 'program:updateOutput', A.id, { background: '#101820' })
   await invoke(h.page, 'timer:start')
   await win.waitForTimeout(1500)
   const after = (await tickerAt(win, `${P}-slow`))!
@@ -390,7 +406,7 @@ test('a ticker does not start again when the slide changes or the program update
   expect(Math.abs(after - expected)).toBeLessThan(40)
 
   await invoke(h.page, 'timer:pause')
-  await invoke(h.page, 'program:updateOutput', A.id, { showTimer: false })
+  await invoke(h.page, 'program:updateOutput', A.id, { background: null })
   await invoke(h.page, 'program:clear')
 })
 
@@ -409,7 +425,7 @@ test('the Props editor makes, edits and saves a prop', async () => {
   await editor.locator('input[aria-label="Scrolling"]').check()
   await editor.getByRole('button', { name: 'Up', exact: true }).click()
 
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect
     .poll(async () => {
       const saved = (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.name === `${P} Edited`)
@@ -418,7 +434,7 @@ test('the Props editor makes, edits and saves a prop', async () => {
     })
     .toBe('true:up')
 
-  await editor.getByRole('button', { name: 'Close', exact: true }).click()
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
   await expect(h.page.locator('[data-rail-pane]')).toContainText(`${P} Edited`)
 })

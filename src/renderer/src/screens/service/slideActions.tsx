@@ -2,7 +2,7 @@
  * Slide actions on the desk: the Add action and Actions entries of a slide's
  * right-click menu, the badges on a slide card, and the names actions are
  * described by everywhere they are listed. A macro's Add action is the same
- * menu (`useActionChoices`), as ProPresenter's is.
+ * menu (`useActionChoices`), as ProPresenter's is, and so is a timer's.
  *
  * The actions themselves live on the slide and run in the main process when
  * the slide goes live (main/services/slide-actions.ts). Adding or removing one
@@ -77,6 +77,7 @@ export function useActionNames(): ActionNames {
   const stageLayouts = useStore((s) => s.stageLayouts)
   const looks = useStore((s) => s.settings?.display.looks)
   const macros = useStore((s) => s.macros)
+  const timers = useStore((s) => s.timers)
   const videoInputs = useStore((s) => s.settings?.inputs?.video)
   const outputNames = useOutputNames()
   const sourceNames = useSourceNames()
@@ -88,6 +89,7 @@ export function useActionNames(): ActionNames {
       prop: lookup(props.map((p) => [p.id, p.name])),
       message: lookup(messages.map((m) => [m.id, m.name])),
       session: lookup((sessions ?? []).map((x) => [x.id, x.name])),
+      timer: lookup(timers.map((t) => [t.id, t.name])),
       stageLayout: lookup((stageLayouts ?? []).map((l) => [l.id, l.name])),
       output: lookup(unpack(outputNames)),
       look: lookup((looks ?? []).map((l) => [l.id, l.name])),
@@ -96,7 +98,7 @@ export function useActionNames(): ActionNames {
       source: lookup(unpack(sourceNames)),
       atemMacro: (index: number) => atem(String(index))
     }
-  }, [atemMacroNames, looks, macros, media, messages, outputNames, props, sessions, sourceNames, stageLayouts, videoInputs])
+  }, [atemMacroNames, looks, macros, media, messages, outputNames, props, sessions, sourceNames, stageLayouts, timers, videoInputs])
 }
 
 /* ------------------------------------------------------------ badges */
@@ -235,14 +237,16 @@ export interface ActionChoiceHooks {
   pickMedia: () => void
   /** Stage message…: asks for the words. */
   askStageMessage: () => void
-  /** The macro being added to: left out of Macro, so it cannot run itself, and Clear offers Slide. */
+  /** Clear offers Slide: not on a slide, which would take itself down. */
+  clearsSlide?: boolean
+  /** The macro being added to: left out of Macro, so it cannot run itself. */
   macroId?: Id
 }
 
 /**
  * The Add action menu, as ProPresenter orders it: Clear, Look, Stage, Timer,
- * Props, Message, Media, Audio, Switcher, Video input, Macro and Capture. The
- * slide menu and a macro's menu both build theirs with it.
+ * the schedule, Props, Message, Media, Audio, Switcher, Video input, Macro and
+ * Capture. The slide menu, a macro's and a timer's build theirs with it.
  */
 export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[] {
   const props = useStore((s) => s.props)
@@ -252,12 +256,13 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
   const stageLayouts = useStore((s) => s.stageLayouts)
   const looks = useStore((s) => s.settings?.display.looks)
   const macros = useStore((s) => s.macros)
+  const timers = useStore((s) => s.timers)
   const videoInputs = useStore((s) => s.settings?.inputs?.video)
   const stageNames = useOutputNames(true)
   const sourceNames = useSourceNames()
   const atemMacroNames = useAtemMacroNames()
   return useCallback(
-    ({ to, pickMedia, askStageMessage, macroId }: ActionChoiceHooks): MenuItemSpec[] => {
+    ({ to, pickMedia, askStageMessage, clearsSlide, macroId }: ActionChoiceHooks): MenuItemSpec[] => {
       const none = (label: string): MenuItemSpec[] => [{ label, disabled: true }]
       const showHide = (show: ActionDraft, hide: ActionDraft): MenuItemSpec[] => [
         { label: 'Show', onSelect: to(show) },
@@ -291,13 +296,18 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
       const sources = unpack(sourceNames)
       const atemMacros = unpack(atemMacroNames)
       const others = macros.filter((m) => m.id !== macroId)
+      const drive = (timerId: Id): MenuItemSpec[] => [
+        { label: 'Start', onSelect: to({ kind: 'timer', op: 'start', timerId }) },
+        { label: 'Pause', onSelect: to({ kind: 'timer', op: 'pause', timerId }) },
+        { label: 'Reset', onSelect: to({ kind: 'timer', op: 'reset', timerId }) }
+      ]
 
       return [
         {
           label: 'Clear',
           items: [
             { label: 'All', onSelect: to({ kind: 'clear', target: 'all' }) },
-            ...(macroId !== undefined ? [{ label: 'Slide', onSelect: to({ kind: 'clear', target: 'slide' }) }] : []),
+            ...(clearsSlide ? [{ label: 'Slide', onSelect: to({ kind: 'clear', target: 'slide' }) }] : []),
             { label: 'Media', onSelect: to({ kind: 'clear', target: 'media' }) },
             { label: 'Props', onSelect: to({ kind: 'clear', target: 'props' }) },
             { label: 'Messages', onSelect: to({ kind: 'clear', target: 'messages' }) },
@@ -317,10 +327,12 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
         { label: 'Hide stage message', onSelect: to({ kind: 'stage-message', text: null }) },
         {
           label: 'Timer',
+          // One timer needs no naming.
+          items: timers.length === 0 ? none('No timers') : timers.length === 1 ? drive(timers[0].id) : timers.map((t) => ({ label: t.name, items: drive(t.id) }))
+        },
+        {
+          label: 'Schedule',
           items: [
-            { label: 'Start', onSelect: to({ kind: 'timer', op: 'start' }) },
-            { label: 'Pause', onSelect: to({ kind: 'timer', op: 'pause' }) },
-            { label: 'Reset', onSelect: to({ kind: 'timer', op: 'reset' }) },
             { label: 'Next session', onSelect: to({ kind: 'timer', op: 'next' }) },
             ...((sessions ?? []).length > 0 ? [{ sep: true } as MenuItemSpec] : []),
             ...(sessions ?? []).map((s) => ({
@@ -395,7 +407,7 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
         }
       ]
     },
-    [atemMacroNames, looks, macros, media, messages, props, sessions, sourceNames, stageLayouts, stageNames, videoInputs]
+    [atemMacroNames, looks, macros, media, messages, props, sessions, sourceNames, stageLayouts, stageNames, timers, videoInputs]
   )
 }
 
@@ -406,10 +418,8 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
  * the right-click landed inside one — as the menu's other entries do.
  */
 export function useSlideActionMenu(): {
-  /** Add action ▸, Media action… and, when there are any, Actions ▸. */
+  /** Add action ▸ and, when there are any, Actions ▸. */
   entries: (item: ServiceItem, targets: number[]) => MenuItemSpec[]
-  /** Media action… from anywhere else, such as a toolbar. */
-  pickMedia: (item: ServiceItem, targets: number[]) => void
   /** Mount once beside the menu. */
   dialogs: React.ReactNode
 } {
@@ -503,7 +513,7 @@ export function useSlideActionMenu(): {
               }
             ]
 
-      return [addAction, { label: 'Media action…', onSelect: () => pickMedia(item, targets) }, ...listed]
+      return [addAction, ...listed]
     },
     [add, change, choices, names, pickMedia]
   )
@@ -521,5 +531,5 @@ export function useSlideActionMenu(): {
     />
   )
 
-  return { entries, pickMedia, dialogs }
+  return { entries, dialogs }
 }

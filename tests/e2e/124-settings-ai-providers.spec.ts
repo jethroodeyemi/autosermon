@@ -64,7 +64,6 @@ async function fresh(): Promise<void> {
   await invoke(h.page, 'settings:patch', {
     ai: {
       defaultProvider: '',
-      defaultModel: '',
       assistantEnabled: true,
       providers: {
         openai: { baseUrl: `${model.url}/v1`, defaultModel: '' },
@@ -76,7 +75,7 @@ async function fresh(): Promise<void> {
   await invoke(h.page, 'ai:providers', true)
   await openPage(h, 'version')
   await openPage(h, 'ai')
-  await expect(button(h.page, 'Refresh')).toBeVisible()
+  await expect(selectRow(h.page, 'Default provider')).toBeVisible()
 }
 
 /** Types a key into a provider's card and presses Save, as a person does. */
@@ -109,10 +108,9 @@ test.beforeEach(async () => {
 /* ------------------------------------------------------------- defaults */
 
 test.describe('Defaults', () => {
-  test('with no provider connected the page says so and the Default model is locked', async () => {
+  test('with no provider connected the page says so, and there is none to follow', async () => {
     await expect(h.page.getByText('No AI provider connected')).toBeVisible()
-    await expect(selectRow(h.page, 'Default model')).toBeDisabled()
-    await expect(h.page.getByText('Choose a default provider first')).toBeVisible()
+    await expect(selectRow(h.page, 'Default provider').locator('option').first()).toHaveText('None')
   })
 
   test('Default provider: choosing one saves it, badges its card, and the app uses it', async () => {
@@ -124,7 +122,6 @@ test.describe('Defaults', () => {
 
     await expect.poll(() => setting<string>(h, 'ai.defaultProvider')).toBe('openai')
     await expect(card('OpenAI').getByText('Default', { exact: true })).toBeVisible()
-    await expect(button(card('OpenAI'), 'Default provider')).toBeDisabled()
     await expect(h.page.getByText('Using OpenAI')).toHaveCount(0)
     await ask()
     expect(model.requests.length, 'the request went to the provider that was chosen').toBe(1)
@@ -142,52 +139,6 @@ test.describe('Defaults', () => {
     await expect(card('AutoSermon Cloud').getByText('Default', { exact: true })).toBeVisible()
   })
 
-  test('Default model: it is locked until the chosen provider is connected, then it is the model every request is sent', async () => {
-    await saveKey('OpenAI', 'sk-spec-not-a-real-key')
-    await selectRow(h.page, 'Default provider').selectOption({ label: 'First connected' })
-    await expect(selectRow(h.page, 'Default model'), 'with "First connected" there is no one provider to give a model to').toBeDisabled()
-
-    await selectRow(h.page, 'Default provider').selectOption({ label: 'OpenAI' })
-    await expect(selectRow(h.page, 'Default model')).toBeEnabled()
-    await expect(selectRow(h.page, 'Default model').locator('option')).toHaveText([
-      'Provider default (recommended)',
-      'fake-large',
-      'fake-small'
-    ])
-
-    await selectRow(h.page, 'Default model').selectOption('fake-small')
-
-    await expect.poll(() => setting<string>(h, 'ai.defaultModel')).toBe('fake-small')
-    await ask()
-    expect(lastModel(), 'the request carries the model that was chosen').toBe('fake-small')
-
-    await selectRow(h.page, 'Default model').selectOption({ label: 'Provider default (recommended)' })
-    await expect.poll(() => setting<string>(h, 'ai.defaultModel')).toBe('')
-    await ask()
-    expect(lastModel(), 'back to the provider’s own, the first it lists').toBe('fake-large')
-  })
-
-  test('Default model: for a provider that is chosen but not connected it is locked, empty, and says why', async () => {
-    await invoke(h.page, 'settings:patch', { ai: { defaultProvider: 'groq', defaultModel: 'leftover-model' } })
-    await openPage(h, 'version')
-    await openPage(h, 'ai')
-
-    await expect(selectRow(h.page, 'Default model')).toBeDisabled()
-    await expect(selectRow(h.page, 'Default model')).toHaveValue('')
-    await expect(h.page.getByText('Groq is not connected')).toBeVisible()
-  })
-
-  test('Default model: changing the provider forgets the model, which belonged to the old one', async () => {
-    await saveKey('OpenAI', 'sk-spec-not-a-real-key')
-    await selectRow(h.page, 'Default provider').selectOption({ label: 'OpenAI' })
-    await selectRow(h.page, 'Default model').selectOption('fake-large')
-    await expect.poll(() => setting<string>(h, 'ai.defaultModel')).toBe('fake-large')
-
-    await selectRow(h.page, 'Default provider').selectOption({ label: 'First connected' })
-
-    await expect.poll(() => setting<string>(h, 'ai.defaultModel')).toBe('')
-  })
-
   test('AI assistant: the switch turns the assistant off, and asking it then points at this page', async () => {
     await flip(h.page, 'AI assistant')
     await expect.poll(() => setting<boolean>(h, 'ai.assistantEnabled')).toBe(false)
@@ -196,19 +147,6 @@ test.describe('Defaults', () => {
 
     await flip(h.page, 'AI assistant')
     await expect.poll(() => setting<boolean>(h, 'ai.assistantEnabled')).toBe(true)
-  })
-
-  test('Refresh asks every provider again, past what was remembered', async () => {
-    await saveKey('OpenAI', 'sk-spec-not-a-real-key')
-    await expect(card('OpenAI').locator('select[title="Model"]')).toContainText('fake-small')
-    const before = model.modelListCalls
-    model.models = ['fake-small', 'fake-large', 'fake-new']
-
-    await button(h.page, 'Refresh').click()
-
-    await expect.poll(() => model.modelListCalls, 'Refresh went back to the provider').toBeGreaterThan(before)
-    await expect(card('OpenAI').locator('select[title="Model"]')).toContainText('fake-new')
-    model.models = ['fake-small', 'fake-large']
   })
 })
 
@@ -281,47 +219,38 @@ test.describe('Provider cards', () => {
     await expect(card('AutoSermon Cloud').getByText('Failed', { exact: true }), 'the gateway is refused in this run').toBeVisible()
   })
 
-  test('Model: the provider’s own choice is the model it is sent', async () => {
+  test('Model: the provider’s own choice is the model it is sent, and Provider default the first it lists', async () => {
     await saveKey('OpenAI', 'sk-spec-not-a-real-key')
     await selectRow(h.page, 'Default provider').selectOption({ label: 'OpenAI' })
+    const own = card('OpenAI').locator('select[title="Model"]')
+    await expect(own.locator('option')).toHaveText(['Provider default', 'fake-large', 'fake-small'])
 
-    await card('OpenAI').locator('select[title="Model"]').selectOption('fake-small')
+    await own.selectOption('fake-small')
 
     await expect.poll(() => setting<string>(h, 'ai.providers.openai.defaultModel')).toBe('fake-small')
     await ask()
     expect(lastModel()).toBe('fake-small')
+
+    await own.selectOption({ label: 'Provider default' })
+    await expect.poll(() => setting<string>(h, 'ai.providers.openai.defaultModel')).toBe('')
+    await ask()
+    expect(lastModel(), 'back to the provider’s own, the first it lists').toBe('fake-large')
   })
 
-  test('Model and Default model: whichever was chosen last is the model in force', async () => {
-    await saveKey('OpenAI', 'sk-spec-not-a-real-key')
-    await selectRow(h.page, 'Default provider').selectOption({ label: 'OpenAI' })
-    await card('OpenAI').locator('select[title="Model"]').selectOption('fake-small')
-
-    await selectRow(h.page, 'Default model').selectOption('fake-large')
-    await expect(card('OpenAI').locator('select[title="Model"]'), 'the card shows the model in force').toHaveValue('fake-large')
-    await ask()
-    expect(lastModel()).toBe('fake-large')
-
-    await card('OpenAI').locator('select[title="Model"]').selectOption('fake-small')
-    await expect.poll(() => setting<string>(h, 'ai.defaultModel'), 'the later choice does not lose to the earlier').toBe('')
-    await expect(selectRow(h.page, 'Default model')).toHaveValue('')
-    await ask()
-    expect(lastModel()).toBe('fake-small')
-  })
-
-  test('Make default: it makes the provider the default and the provider’s own model applies', async () => {
+  test('Default provider: going from one to another brings the other one’s own model', async () => {
     await saveKey('OpenAI', 'sk-spec-not-a-real-key')
     await card('OpenAI').locator('select[title="Model"]').selectOption('fake-small')
-    await invoke(h.page, 'settings:patch', { ai: { defaultProvider: 'groq', defaultModel: 'pinned-elsewhere' } })
+    await invoke(h.page, 'settings:patch', { ai: { defaultProvider: 'groq' } })
     await openPage(h, 'version')
     await openPage(h, 'ai')
 
-    await button(card('OpenAI'), 'Make default').click()
+    await expect(card('Groq').getByText('Default', { exact: true })).toBeVisible()
+
+    await selectRow(h.page, 'Default provider').selectOption({ label: 'OpenAI' })
 
     await expect.poll(() => setting<string>(h, 'ai.defaultProvider')).toBe('openai')
-    expect(await setting<string>(h, 'ai.defaultModel'), 'no model is pinned behind the operator’s back').toBe('')
-    await expect(toast(h.page, 'OpenAI is now the default provider.').first()).toBeVisible()
-    await expect(button(card('OpenAI'), 'Default provider')).toBeDisabled()
+    await expect(card('OpenAI').getByText('Default', { exact: true })).toBeVisible()
+    await expect(card('Groq').getByText('Default', { exact: true })).toHaveCount(0)
     await ask()
     expect(lastModel(), 'the card’s Model is the one in force').toBe('fake-small')
   })

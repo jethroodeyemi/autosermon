@@ -36,7 +36,7 @@ const up = (item: ServiceItem, slideIndex: number, id: string): ProgramContent =
 const rig = (item: ServiceItem, first: ProgramContent) => {
   const settings = defaultSettings()
   settings.hotkeys.voiceSlideControl = { key: '', enabled: true }
-  settings.voice.requests = { ...settings.voice.requests, mode: 'act' }
+  settings.voice.requests = { mode: 'act' }
   let content: ProgramContent | null = first
   const shown: ProgramContent[] = []
   const toasts: string[] = []
@@ -119,6 +119,29 @@ describe('a request from the room: the next slide in an arrangement', () => {
     const item = song()
     const r = rig(item, up(item, 3, 'c'))
     createRequests(r.ctx).observe('p1', 'Previous slide please.', 'Previous slide please.')
+    expect(placeOf(r.shown[0])).toBe('2:v2')
+  })
+})
+
+describe('past a disabled slide', () => {
+  const item = song(false)
+  item.slides[1]!.disabled = true
+  item.slides[3]!.disabled = true
+
+  it('by voice', () => {
+    const r = rig(item, up(item, 0, 'v1'))
+    const voice = createVoiceCommands(r.ctx)
+    voice.handle('next slide')
+    expect(placeOf(r.shown[0])).toBe('2:v2')
+    voice.handle('next slide')
+    expect(r.toasts).toContain('Last slide.')
+    voice.handle('previous slide')
+    expect(placeOf(r.shown[1])).toBe('0:v1')
+  })
+
+  it('by a request from the room', () => {
+    const r = rig(item, up(item, 0, 'v1'))
+    createRequests(r.ctx).observe('p1', 'Next slide please.', 'Next slide please.')
     expect(placeOf(r.shown[0])).toBe('2:v2')
   })
 })

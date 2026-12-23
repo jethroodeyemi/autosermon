@@ -293,11 +293,11 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       <div style={{ marginBottom: 20 }}>
         <Card>
           {/* The themes shown in menus, by category, and the default even if it has since been hidden, so the field still says what it is. */}
-          <Row label="Default theme for new items">
+          <Row label="Default theme for new presentations">
             <ThemeSelect
               value={defaultThemeId && themes.some((t) => t.id === defaultThemeId) ? defaultThemeId : null}
               none="None"
-              aria-label="Default theme for new items"
+              aria-label="Default theme for new presentations"
               data-default-theme="items"
               style={{ width: 240 }}
               onChange={(id) =>

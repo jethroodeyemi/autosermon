@@ -5,14 +5,15 @@
  * no way to take them in. The fixture is a five-slide sermon PowerPoint wrote:
  * a title, a slide with speaker notes, a hidden backup slide, and two more.
  *
- * Driven both ways a church PC can meet it: with PowerPoint installed, where
- * each slide is drawn by PowerPoint, and without, where the slides are built
- * from the file.
+ * It comes in one of three ways: Images, where PowerPoint draws each slide;
+ * Editable slides, built from the file; and Text only. Driven both ways a
+ * church PC can meet it, with PowerPoint installed and without.
  */
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { PowerPointImport } from '../../src/shared/import-files'
 import type { ServiceItem, Slide } from '../../src/shared/types'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import { goTo, invoke, launch, type Harness } from './helpers'
@@ -33,8 +34,14 @@ const hasPowerPoint = (): boolean => {
   }
 }
 
-const importDeck = async (h: Harness): Promise<ServiceItem> => {
-  const result = await invoke<{ ok: boolean; created: { items: string[] }; error?: string }>(h.page, 'doc:import', [DECK])
+/** The fixture imported `as` one of the three ways; Images when it is left out. */
+const importDeck = async (h: Harness, as?: PowerPointImport): Promise<ServiceItem> => {
+  const result = await invoke<{ ok: boolean; created: { items: string[] }; error?: string }>(
+    h.page,
+    'doc:import',
+    [DECK],
+    ...(as ? [{ powerPoint: as }] : [])
+  )
   expect(result.error ?? null).toBeNull()
   expect(result.created.items).toHaveLength(1)
   const snapshot = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
@@ -44,6 +51,27 @@ const importDeck = async (h: Harness): Promise<ServiceItem> => {
 }
 
 const shownSlides = (item: ServiceItem): string[] => item.slides.map((s: Slide) => s.title ?? '')
+
+/** The words a slide shows, box by box. */
+const wordsOf = (slide: Slide): string => slide.layers.flatMap((l) => (l.kind === 'text' ? [l.text] : [])).join('\n')
+
+/** Opens + Add content → Import PowerPoint… with the fixture as the file picked. */
+const openImport = async (h: Harness): Promise<Locator> => {
+  await h.app.evaluate((_, paths) => {
+    process.env.AUTOSERMON_E2E_OPEN_PATHS = paths
+  }, JSON.stringify([DECK]))
+  await goTo(h.page, 'service')
+  await h.page.getByRole('button', { name: /Add content/ }).first().click()
+  await h.page.getByRole('menuitem', { name: 'Import PowerPoint…' }).click()
+  const dlg = h.page.getByRole('dialog', { name: 'Import PowerPoint' })
+  await expect(dlg).toBeVisible()
+  return dlg
+}
+
+const noPick = (h: Harness): Promise<void> =>
+  h.app.evaluate(() => {
+    delete process.env.AUTOSERMON_E2E_OPEN_PATHS
+  })
 
 test.describe('without PowerPoint', () => {
   let h: Harness
@@ -65,8 +93,7 @@ test.describe('without PowerPoint', () => {
     ])
     const speak = item.slides[2]!
     expect(speak.kind).toBe('text')
-    const words = speak.layers.flatMap((l) => (l.kind === 'text' ? [l.text] : []))
-    expect(words.join('\n')).toContain('Whosoever shall say unto this mountain')
+    expect(wordsOf(speak)).toContain('Whosoever shall say unto this mountain')
     expect(speak.notes).toContain('Be thou removed')
     // The speaker's notes follow the slide's own words.
     expect(item.slides[1]!.notes).toBe(
@@ -75,7 +102,38 @@ test.describe('without PowerPoint', () => {
     )
   })
 
-  test('+ Add content → PowerPoint… files the deck in the folder chosen', async () => {
+  test('Text only keeps the words and the speaker’s notes, in the default theme', async () => {
+    const item = await importDeck(h, 'text')
+    expect(shownSlides(item)).toEqual([
+      'Faith That Moves Mountains',
+      'Have faith in God',
+      'Speak to the mountain',
+      'Believe that you receive'
+    ])
+    for (const slide of item.slides) {
+      expect(slide.kind).toBe('text')
+      expect(slide.layers.every((l) => l.kind === 'text'), 'a text import brought a picture or a shape').toBe(true)
+    }
+    expect(wordsOf(item.slides[2]!)).toContain('Whosoever shall say unto this mountain')
+    expect(item.slides[1]!.notes).toContain('Tell the story of the fig tree before reading verse 22.')
+  })
+
+  test('the dialog says Images needs PowerPoint, and starts on Editable slides', async () => {
+    const dlg = await openImport(h)
+    try {
+      const images = dlg.getByRole('radio', { name: /^Images/ })
+      await expect(images).toBeDisabled()
+      await expect(dlg.getByText('Needs PowerPoint on this computer')).toBeVisible()
+      await expect(dlg.getByRole('radio', { name: /^Editable slides/ })).toBeChecked()
+      await expect(dlg.getByRole('radio', { name: /^Text only/ })).toBeEnabled()
+      await dlg.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dlg).toHaveCount(0)
+    } finally {
+      await noPick(h)
+    }
+  })
+
+  test('+ Add content → Import PowerPoint… files the deck in the folder chosen', async () => {
     /*
      * The folder asked for was ignored: items were filed before the library had
      * loaded them, and updateItem skips an item it has not loaded, so every
@@ -84,15 +142,10 @@ test.describe('without PowerPoint', () => {
     const before = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
     const songs = before.folders.find((f) => f.name === 'Songs')!
     const known = new Set(before.items.map((i) => i.id))
-    await h.app.evaluate((_, paths) => {
-      process.env.AUTOSERMON_E2E_OPEN_PATHS = paths
-    }, JSON.stringify([DECK]))
+    const dlg = await openImport(h)
     try {
-      await goTo(h.page, 'service')
-      await h.page.getByRole('button', { name: /Add content/ }).first().click()
-      await h.page.getByRole('menuitem', { name: 'PowerPoint…' }).click()
-      await h.page.selectOption('select[aria-label="Library folder"]', songs.id)
-      await h.page.getByRole('button', { name: 'Continue', exact: true }).click()
+      await dlg.getByLabel('Library folder').selectOption(songs.id)
+      await dlg.getByRole('button', { name: 'Import', exact: true }).click()
 
       await expect
         .poll(async () => (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).items.find((i) => !known.has(i.id))?.folderId, {
@@ -101,9 +154,7 @@ test.describe('without PowerPoint', () => {
         })
         .toBe(songs.id)
     } finally {
-      await h.app.evaluate(() => {
-        delete process.env.AUTOSERMON_E2E_OPEN_PATHS
-      })
+      await noPick(h)
     }
   })
 })
@@ -148,6 +199,18 @@ test.describe('with PowerPoint', () => {
     await goTo(h.page, 'service')
     for (const id of ids) await expect(h.page.locator(`[data-media-dock] [data-asset-id="${id}"]`)).toHaveCount(0)
     await expect(h.page.locator('[data-media-dock] [class*="shelf"]', { hasText: 'PowerPoint' })).toHaveCount(0)
+  })
+
+  test('Editable slides are built from the file even here, with nothing drawn by PowerPoint', async () => {
+    const item = await importDeck(h, 'slides')
+    expect(shownSlides(item)).toHaveLength(4)
+    for (const slide of item.slides) {
+      expect(slide.kind).toBe('text')
+      expect(wordsOf(slide)).toContain(slide.title ?? 'no title')
+    }
+    // One deck by this name is enough for the tests after this one.
+    await invoke(h.page, 'library:deleteItem', item.id)
+    await invoke(h.page, 'library:purgeDeleted', item.id)
   })
 
   test('shows the notes under the canvas in the slide editor, and keeps what is typed there', async () => {

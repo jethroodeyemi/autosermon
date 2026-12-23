@@ -78,7 +78,7 @@ export const fieldChanges = (before: Record<string, unknown>, after: Record<stri
   return out
 }
 
-/** Splits words into slides at blank lines, as Quick import does by paragraph. */
+/** Splits words into slides at blank lines, as Import text does by paragraph. */
 export const paragraphs = (text: string): string[] =>
   text
     .replace(/\r\n?/g, '\n')

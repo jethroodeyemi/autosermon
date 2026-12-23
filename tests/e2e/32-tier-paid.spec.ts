@@ -400,9 +400,8 @@ test.describe('the account page reports each paid tier honestly', () => {
     await asPlan('pro')
     await openSettings('account')
 
-    // Scale appears in the comparison so an operator can see the ladder, but
-    // it is marked as a conversation and nothing on the page sells it.
-    await expect(h.page.getByText('by arrangement')).toBeVisible()
+    // The plans themselves are on the site: nothing on the page sells one.
+    await expect(h.page.getByRole('button', { name: 'Manage', exact: true })).toBeVisible()
     for (const label of [/buy/i, /choose/i, /^start scale/i, /upgrade to scale/i]) {
       await expect(h.page.getByRole('button', { name: label })).toHaveCount(0)
     }

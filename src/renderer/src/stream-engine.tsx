@@ -301,7 +301,7 @@ const Engine: React.FC = () => {
     outputs?.find((o) => !isStageOutput(o) && o.enabled && o.id !== overlayId) ?? outputs?.find((o) => !isStageOutput(o)) ?? null
   const timerSeconds = timer?.remaining ?? 0
   const timerActive = timer?.running ?? false
-  const timerLabel = timer?.currentSessionName ?? undefined
+  const timerLabel = timer?.label ?? undefined
   const viewProps = useMemo(
     () => (program ? { state: program, width, themes, timerSeconds, timerActive, timerLabel, resolveAsset } : null),
     [program, width, themes, timerSeconds, timerActive, timerLabel, resolveAsset]

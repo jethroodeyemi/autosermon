@@ -216,38 +216,20 @@ test('Automatic slides: Clear after is saved as typed, held to its range, and re
   await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 120 } })
 })
 
-test('B6: a screen’s Edit scripture theme opens the theme it sets verses in, its own or else the default', async () => {
-  /*
-   * The scripture theme editor is gone: verses are set in themes, edited in
-   * the theme editor like any other. The right-click entry opens the one this
-   * screen uses, and never one a screen edited before it.
-   */
-  const out = await placeholder(`${P} edited screen`)
-  const editIt = async (): Promise<void> => {
+test('B6: a screen’s right-click menu turns it on or off, and edits no theme', async () => {
+  // Verses are set in themes, edited in the theme editor from Themes, as any theme is.
+  const out = await placeholder(`${P} menu screen`)
+  const enabled = async (): Promise<boolean | undefined> => (await program()).outputs.find((o) => o.id === out.id)?.enabled
+  for (const [entry, next] of [
+    ['Turn off', false],
+    ['Turn on', true]
+  ] as const) {
     await block(out.id).click({ button: 'right', position: { x: 8, y: 8 } })
     const menu = h.page.locator('[role="menu"]').last()
-    await menu.getByRole('menuitem', { name: `Edit “${out.name}” scripture theme…` }).click()
+    await expect(menu.getByRole('menuitem')).toHaveText([entry, 'Remove placeholder'])
+    await menu.getByRole('menuitem', { name: entry }).click()
+    await expect.poll(enabled).toBe(next)
   }
-  const closeEditor = (): Promise<void> =>
-    h.page.evaluate(() =>
-      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: Record<string, unknown>) => void } } }).__STORE__
-        .getState()
-        .setOverlay({ editorOpen: false })
-    )
-
-  // None of its own: the default.
-  await editIt()
-  await expect.poll(() => storeState<boolean>('editorOpen')).toBe(true)
-  expect(await storeState<string | null>('editorThemeId')).toBe((await program()).scriptureLayoutId ?? 'layout-scripture')
-  await closeEditor()
-  await expect.poll(() => storeState<boolean>('editorOpen')).toBe(false)
-
-  // Its own: that one.
-  await invoke(h.page, 'program:updateOutput', out.id, { scriptureLayoutId: 'layout-scripture-lower-third' })
-  await editIt()
-  await expect.poll(() => storeState<string | null>('editorThemeId')).toBe('layout-scripture-lower-third')
-  await closeEditor()
-
   await invoke(h.page, 'program:removeOutput', out.id)
 })
 
@@ -271,7 +253,7 @@ test('the sample screens: no button of their own; set up (as the assistant does)
   }
 })
 
-test('right-click Turn off/on and Black out/End blackout drive the same switches their rows do', async () => {
+test('right-click Turn off and Turn on drive the same switch the row does', async () => {
   const out = await placeholder(`${P} menu screen`)
   const openMenu = () => block(out.id).click({ button: 'right', position: { x: 8, y: 8 } })
   const menu = () => h.page.locator('[role="menu"]').last()
@@ -285,24 +267,12 @@ test('right-click Turn off/on and Black out/End blackout drive the same switches
   await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.enabled), (v) => v === true, 'Turn on never re-enabled the output')
 
   await openMenu()
-  await menu().getByRole('menuitem', { name: 'Black out' }).click()
-  await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.blackout), (v) => v === true, 'Black out never set it')
-
-  await openMenu()
-  await menu().getByRole('menuitem', { name: 'End blackout' }).click()
-  await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.blackout), (v) => v === false, 'End blackout never cleared it')
-
-  await openMenu()
   await menu().getByRole('menuitem', { name: 'Remove placeholder' }).click()
   await until(() => program().then((p) => p.outputs.some((o) => o.id === out.id)), (gone) => gone === false, 'Remove placeholder never removed it')
 })
 
-test('Blackout this screen switch and the Background colour (Clear) reach the output', async () => {
+test('the Background colour and its Clear reach the output', async () => {
   const out = await placeholder(`${P} bg screen`)
-  await block(out.id).locator('[title="Blackout this screen — currently off"]').click()
-  await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.blackout), (v) => v === true, 'the Blackout switch never reached the output')
-  await block(out.id).locator('[title="Blackout this screen — currently on"]').click()
-
   const swatch = block(out.id).locator('[data-output-background]')
   await swatch.fill('#ff00aa')
   await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.background), (v) => v === '#ff00aa', 'the colour swatch never reached the output')

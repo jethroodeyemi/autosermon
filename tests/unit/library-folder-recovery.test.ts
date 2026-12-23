@@ -47,7 +47,7 @@ const start = async (): Promise<void> => {
   handlers.clear()
   const settings = defaultSettings()
   ctx = {
-    paths: { library: dir },
+    paths: { root: dir, library: dir },
     settings: () => settings,
     onSettingsChanged: () => () => undefined,
     handle: (key: string, fn: Handler) => void handlers.set(key, fn),

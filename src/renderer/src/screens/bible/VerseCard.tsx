@@ -170,15 +170,14 @@ export function useVerseActions(): VerseActions {
         push('error', `Could not send ${ref} to the output. ${err instanceof Error ? err.message : ''}`.trim())
         return
       }
-      const general = st.settings?.bible.general
-      if (source === 'detection' && general?.addDetectedToChatOnGoLive) addToHistory(ref, verses)
-      if (general?.openBibleOnGoLive) {
-        // Chat keeps the operator on their results; the chapter still loads so
-        // switching to Bible later lands in the right place without having
-        // moved them now. The browser is already showing this chapter.
-        if (source === 'detection') st.setVerseTab('bible')
-        if (source !== 'browse') void st.loadChapter(ref, { keepVerse: shown[0].verse })
+      // Chat keeps the operator on their results; the chapter still loads so
+      // switching to Bible later lands in the right place without having
+      // moved them now. The browser is already showing this chapter.
+      if (source === 'detection') {
+        addToHistory(ref, verses)
+        st.setVerseTab('bible')
       }
+      if (source !== 'browse') void st.loadChapter(ref, { keepVerse: shown[0].verse })
     },
     [push, addToHistory]
   )
@@ -356,7 +355,6 @@ export interface VerseCardProps {
   onMenu: (e: React.MouseEvent, v: Verse) => void
   starred?: boolean
   onStar?: (v: Verse) => void
-  hoverPreview?: boolean
   cardRef?: React.Ref<HTMLElement>
 }
 
@@ -371,7 +369,6 @@ export const VerseCard: React.FC<VerseCardProps> = ({
   onMenu,
   starred,
   onStar,
-  hoverPreview,
   cardRef
 }) => {
   const translation = useStore((st) => st.translation)
@@ -433,7 +430,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
     <article
       ref={cardRef}
       className={cx(s.card, variant === 'chapter' && s.cardChapter, selected && s.cardSel, live && s.cardLive)}
-      title={hoverPreview ? `${cur.ref} — ${preview(cur.text)}` : `${cur.ref} · click to go live`}
+      title={`${cur.ref} — ${preview(cur.text)}`}
       onClick={(e) => {
         onSelect?.(cur)
         // No preview stage here either: a plain click sends the verse to the

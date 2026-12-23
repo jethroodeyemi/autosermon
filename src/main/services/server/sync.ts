@@ -56,7 +56,9 @@ const APPLY_TIMEOUT_MS = 8000
 /** How far a playing video may be from the other desk's before it is moved, in seconds. */
 const VIDEO_TOLERANCE_S = 0.5
 
-type Channel = 'program' | 'timer'
+type Channel = 'program' | 'timer' | 'timers'
+const CHANNELS: readonly Channel[] = ['program', 'timer', 'timers']
+const isChannel = (value: unknown): value is Channel => (CHANNELS as readonly unknown[]).includes(value)
 
 interface Peer {
   url: string
@@ -110,10 +112,10 @@ export class SyncManager {
    * took the operator's next change on this desk for the other desk's own
    * frame coming back, and the other desk threw it away.
    */
-  private applying: Record<Channel, { origin: string; at: number } | null> = { program: null, timer: null }
+  private applying: Record<Channel, { origin: string; at: number } | null> = { program: null, timer: null, timers: null }
   /** Applies run one after another per channel, in the order the frames came. */
-  private chain: Record<Channel, Promise<void>> = { program: Promise.resolve(), timer: Promise.resolve() }
-  private applied = { program: 0, timer: 0 }
+  private chain: Record<Channel, Promise<void>> = { program: Promise.resolve(), timer: Promise.resolve(), timers: Promise.resolve() }
+  private applied: Record<Channel, number> = { program: 0, timer: 0, timers: 0 }
 
   constructor(private readonly deps: SyncDeps) {}
 
@@ -130,7 +132,7 @@ export class SyncManager {
     this.running = false
     for (const peer of this.peers.values()) this.closePeer(peer)
     this.peers.clear()
-    this.applying = { program: null, timer: null }
+    this.applying = { program: null, timer: null, timers: null }
   }
 
   /** Re-read settings and open/close outbound connections to match. */
@@ -188,7 +190,7 @@ export class SyncManager {
    * already knows about the change ignores it; otherwise it is this desk's.
    */
   stamp(channel?: string): { origin: string; at: number } {
-    const mirroring = channel === 'program' || channel === 'timer' ? this.applying[channel] : null
+    const mirroring = isChannel(channel) ? this.applying[channel] : null
     if (mirroring) return { origin: mirroring.origin, at: mirroring.at }
     let at = this.now()
     /*
@@ -207,7 +209,7 @@ export class SyncManager {
      * seconds or minutes out. The stamps are only ever compared with each
      * other, so running ahead of the wall clock does no harm.
      */
-    if ((channel === 'program' || channel === 'timer') && this.deps.mode() === 'peer') {
+    if (isChannel(channel) && this.deps.mode() === 'peer') {
       at = Math.max(at, this.applied[channel] + 1)
       this.applied[channel] = at
     }
@@ -267,7 +269,7 @@ export class SyncManager {
        * Off still fed anyone who asked, and a Slave could drive the desk it
        * was supposed to be following.
        */
-      socket.send(JSON.stringify({ sub: ['program', 'timer'], sync: true }))
+      socket.send(JSON.stringify({ sub: CHANNELS, sync: true }))
     } catch {
       /* closed between open and send */
     }
@@ -375,7 +377,7 @@ export class SyncManager {
         const socket = peer.socket
         if (socket) {
           try {
-            socket.send(JSON.stringify({ unsub: ['program', 'timer'] }))
+            socket.send(JSON.stringify({ unsub: CHANNELS }))
             this.subscribe(socket)
           } catch {
             /* the close handler does the retry */
@@ -416,6 +418,19 @@ export class SyncManager {
       if (!state) return
       this.applied.timer = at
       this.apply('timer', origin, at, () => this.applyTimer(state))
+      return
+    }
+    if (channel === 'timers') {
+      peer.refused = false
+      if (!Array.isArray(data.state)) return
+      const states = data.state
+      /*
+       * Not weighed by the frame's own stamp: a running timer sends a frame a
+       * second, and one that crossed a Pause made here would be the later of
+       * the two. Each clock says when someone last moved it, and the timers
+       * service takes the later of those.
+       */
+      this.apply('timers', origin, at, () => this.deps.controls.timersAdopt(states, origin, this.deps.mode() === 'slave'))
     }
   }
 
@@ -561,27 +576,15 @@ export class SyncManager {
   }
 
   /**
-   * Become the clock the other desk is running.
+   * Become the clock of a desk from before there were several timers.
    *
-   * Its mode, length and target are taken as they are — a count-to-time stays
-   * a count-to-time and a ten-minute countdown stays ten minutes — and the
-   * clock is moved only when it differs: a different setting, a different
-   * run state or a position more than two seconds away. A frame that matches
-   * what is already running does nothing, which is what stops two desks that
-   * follow each other from resetting each other every second.
+   * That desk has the one, and it is the Session timer here. A later desk
+   * says which of its timers this is and sends every one of them on
+   * `timers`, which is what is followed. A frame that matches what is
+   * already running does nothing, which is what stops two desks that follow
+   * each other from resetting each other every second.
    */
   private async applyTimer(state: TimerState): Promise<void> {
-    const controls = this.deps.controls
-    const local = controls.timerState()
-    if (
-      !local ||
-      local.mode !== state.mode ||
-      local.duration !== state.duration ||
-      local.targetTime !== state.targetTime ||
-      local.running !== state.running ||
-      Math.abs(local.remaining - state.remaining) > 2
-    ) {
-      await controls.timerAdopt(state)
-    }
+    if (state.timerId === undefined) await this.deps.controls.timerAdopt(state)
   }
 }

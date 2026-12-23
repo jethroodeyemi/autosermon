@@ -102,6 +102,13 @@
   white-space: nowrap;
 }
 
+.saveStatus {
+  font-size: 11px;
+  color: var(--fg-muted);
+  flex: none;
+  white-space: nowrap;
+}
+
 .toolGroup {
   position: relative;
   display: flex;
@@ -144,43 +151,21 @@
 }
 
 /* Split save control */
-.saveWrap {
-  display: flex;
-  flex: none;
-}
-.saveBtn {
+.doneBtn {
   height: 30px;
+  flex: none;
   padding: 0 14px;
   border: 1px solid var(--inverted);
-  border-radius: var(--r) 0 0 var(--r);
+  border-radius: var(--r);
   background: var(--inverted);
   color: var(--inverted-fg);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
-.saveBtn:hover {
+.doneBtn:hover {
   background: var(--inverted-hover);
   border-color: var(--inverted-hover);
-}
-.saveCaret {
-  height: 30px;
-  width: 26px;
-  border: 1px solid var(--inverted);
-  border-left: 1px solid #999;
-  border-radius: 0 var(--r) var(--r) 0;
-  background: var(--inverted);
-  color: var(--inverted-fg);
-  font-size: 11px;
-  cursor: pointer;
-}
-.saveCaret:hover {
-  background: var(--inverted-hover);
-  border-color: var(--inverted-hover);
-}
-/* The split in the button: a pale line on the light theme's black button is a stripe, not a seam. */
-:global(:root[data-theme='light']) .saveCaret {
-  border-left-color: #525252;
 }
 
 /* ----------------------------------------------------------- popovers */
@@ -427,6 +412,9 @@
 .thumbLive {
   border-color: var(--danger);
 }
+.thumbOff > * {
+  opacity: 0.35;
+}
 .groupDot {
   width: 6px;
   height: 6px;
@@ -474,8 +462,8 @@
 }
 /* An entry a layer is dragged over: it takes a copy when dropped. */
 .entryRow[data-drop-target] .thumb {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--info);
+  box-shadow: 0 0 0 1px var(--info);
 }
 /* A category's name over its themes in the theme editor's rail. */
 .entryGroup {
@@ -774,7 +762,7 @@
 .marquee {
   position: absolute;
   border: 1px solid var(--info);
-  background: rgba(139, 156, 245, 0.12);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
   pointer-events: none;
 }
 .gridOverlay {
@@ -1140,7 +1128,7 @@
   z-index: 1;
 }
 .notesGrip:hover {
-  background: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--border-hover);
 }
 .notesHead {
   display: flex;

@@ -1,62 +1,48 @@
 /**
- * Timer screen — the countdown, the stage clock and the service schedule.
+ * Schedule: the order of service, as sessions with their times.
  *
- * The timer itself lives in the main process (so the audience display, the
- * remote and this window all agree); everything here drives it through
- * `timer:*` and renders `store.timer`. The clock interpolates between the
- * state pushes so it never looks like it stutters on stage.
+ * Making and changing schedules is all this screen does. A schedule runs on
+ * one timer, chosen in its header; the timers are made in the Presentation
+ * screen's Timer tab. What running a schedule means (whose turn it is, what
+ * comes next) is the main process's (main/services/timer.ts), whichever
+ * screen is open.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Id, OverrunPolicy, Playlist, Schedule, Session, TimerMode, TimerState } from '@shared/types'
+import React, { useCallback, useMemo, useState } from 'react'
+import type { Id, OverrunPolicy, Schedule, Session, TimerState } from '@shared/types'
 import { SCHEDULE_VERSION } from '@shared/types'
 import { makeId } from '@shared/defaults'
+import { SESSION_TIMER_ID, scheduleTimer } from '@shared/timers'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
 import { useShallow } from 'zustand/react/shallow'
-import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
   Button,
   ConfirmDialog,
   Empty,
   Modal,
   PromptDialog,
-  Segmented,
   Select,
   cx,
   useMenu,
   useToast
 } from '@/components/ui'
-import { TimeOfDayInput } from '@/components/TimeOfDayInput'
-import { minutes, pad, relativeDate, timerDisplay } from '@/lib/format'
-import { useLiveRemaining } from '@/lib/timerLive'
+import { minutes, relativeDate } from '@/lib/format'
 import { ScheduleTable } from './ScheduleTable'
 import { ScheduleReview } from './ScheduleReview'
 import { SessionDialog } from './SessionDialog'
 import { SCHEDULE_FILE_EXTENSIONS } from '@/lib/scheduleFiles'
-import css from './timer.module.css'
+import css from './schedule.module.css'
 
 /* ------------------------------------------------------------ options */
 
 /**
- * The footer switches. They belong to the main-process timer, which saves
- * them in timer.json and acts on them whichever screen is open; this screen
- * only shows them and sends changes. See `applyBehaviourPatch` in
- * main/services/timer.ts.
+ * The footer switches. They belong to the main process, which saves them in
+ * timer.json and acts on them whichever screen is open; this screen only
+ * shows them and sends changes. See `applySwitches` in main/services/timer.ts.
  */
-type TimerOptionKey = 'autoPlay' | 'allowOverrun' | 'useDurations' | 'triggerOnce' | 'overrunPolicy'
+type ScheduleOption = 'autoPlay' | 'useDurations' | 'triggerOnce' | 'overrunPolicy'
 
 /* ---------------------------------------------------------- utilities */
-
-const clampField = (raw: string): number => Math.min(59, Math.max(0, Number(raw) || 0))
-
-const splitDuration = (seconds: number): { h: string; m: string; s: string } => {
-  const total = Math.max(0, Math.trunc(seconds))
-  return {
-    h: pad(Math.floor(total / 3600)),
-    m: pad(Math.floor(total / 60) % 60),
-    s: pad(total % 60)
-  }
-}
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -65,19 +51,6 @@ const imageName = (path: string): string => {
   const file = path.split(/[\\/]/).pop() ?? ''
   const words = file.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
   return words || 'Imported schedule'
-}
-
-/**
- * The clock's digits, ticking on their own.
- *
- * The interpolation redraws four times a second; done at the screen it
- * redrew the whole schedule table with it. Only the digits change.
- */
-const LiveRemaining: React.FC = () => {
-  const remaining = useStore((s) => s.timer.remaining)
-  const running = useStore((s) => s.timer.running)
-  const allowOverrun = useStore((s) => s.timer.allowOverrun)
-  return <>{timerDisplay(useLiveRemaining(remaining, running, allowOverrun))}</>
 }
 
 /* --------------------------------------------------------- sub-views */
@@ -166,32 +139,26 @@ const TemplatesModal: React.FC<{
 
 /* ------------------------------------------------------------ screen */
 
-export const TimerScreen: React.FC = () => {
-  /*
-   * Everything about the timer but the seconds left: those tick every second,
-   * and only the clock (LiveRemaining) and two colour thresholds read them.
-   */
-  const timer = useStore(
-    useShallow((s) => {
-      const { remaining: _remaining, ...rest } = s.timer
-      return rest
-    })
+export const ScheduleScreen: React.FC = () => {
+  // What it shows of the running schedule, and not the clock, which ticks every second.
+  const running = useStore(
+    useShallow((s) => ({
+      sessionId: s.timer.currentSessionId,
+      autoPlay: s.timer.autoPlay,
+      useDurations: s.timer.useDurations,
+      triggerOnce: s.timer.triggerOnce,
+      overrunPolicy: s.timer.overrunPolicy
+    }))
   )
-  const overrunning = useStore((s) => s.timer.remaining < 0)
-  const nearlyUp = useStore((s) => s.timer.remaining <= 30 && s.timer.running)
   const schedule = useStore((s) => s.schedule)
   const schedules = useStore((s) => s.schedules)
   const playlists = useStore((s) => s.playlists)
   const items = useStore((s) => s.items)
-  const panels = useStore((s) => s.settings?.panels)
+  const timers = useStore((s) => s.timers)
   const churchAutoLive = useStore((s) => s.settings?.bible.general.autoLiveKinds)
-  const remotePin = useStore((s) => s.settings?.network.remote?.pin ?? '')
-  const server = useStore((s) => s.server)
   const saveSchedule = useStore((s) => s.saveSchedule)
   const refreshTimer = useStore((s) => s.refreshTimer)
   const refreshLibrary = useStore((s) => s.refreshLibrary)
-  const refreshServer = useStore((s) => s.refreshServer)
-  const savePanelSizes = useStore((s) => s.savePanelSizes)
 
   const { push } = useToast()
   const { menu, openUnder } = useMenu()
@@ -202,17 +169,16 @@ export const TimerScreen: React.FC = () => {
   /* --------------------------------------------------------- options */
 
   const setOption = useCallback(
-    <K extends TimerOptionKey>(key: K, value: TimerState[K]): void => {
+    <K extends ScheduleOption>(key: K, value: TimerState[K]): void => {
       void api['timer:set']({ [key]: value })
         .then(() => refreshTimer())
-        .catch((err: unknown) => push('error', `Could not change the timer setting. ${errText(err)}`))
+        .catch((err: unknown) => push('error', `Could not change the schedule’s setting. ${errText(err)}`))
     },
     [api, refreshTimer, push]
   )
 
   /* ------------------------------------------------------ local state */
 
-  const [compact, setCompact] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<Session | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Session | null>(null)
@@ -239,34 +205,10 @@ export const TimerScreen: React.FC = () => {
   // every other AI feature.
   const imageGate = useAiEntitlement()
 
-  /*
-   * The type, length and target being set: a pending change (timerDraft)
-   * over the clock's own. They reach the clock, and the screens, at Reset.
-   */
-  const draft = useStore((s) => s.timerDraft)
-  const editTimer = useStore((s) => s.editTimer)
-  const resetClock = useStore((s) => s.resetTimer)
-  const staged = {
-    mode: draft?.mode ?? timer.mode,
-    duration: draft?.duration ?? timer.duration,
-    targetTime: draft?.targetTime ?? timer.targetTime
-  }
-
-  const [fields, setFields] = useState(() => splitDuration(staged.duration))
-  const typing = useRef(false)
-
-  useEffect(() => {
-    if (!typing.current) setFields(splitDuration(staged.duration))
-  }, [staged.duration])
-
-
-  const panelIds = useMemo(() => ['controls', 'clock'], [])
-  const { initialSizes, onSizes } = useLocalPanelSizes('timer', panels, savePanelSizes, panelIds)
-
   /* ---------------------------------------------------------- schedule */
 
   const persist = useCallback(
-    async (list: Session[], name?: string): Promise<void> => {
+    async (changes: Partial<Pick<Schedule, 'name' | 'sessions' | 'timerId'>>): Promise<void> => {
       const base: Schedule =
         schedule ?? {
           id: makeId(),
@@ -277,7 +219,7 @@ export const TimerScreen: React.FC = () => {
           version: SCHEDULE_VERSION
         }
       try {
-        await saveSchedule({ ...base, name: name ?? base.name, sessions: list, updatedAt: Date.now() })
+        await saveSchedule({ ...base, ...changes, updatedAt: Date.now() })
       } catch (err) {
         push('error', `The schedule could not be saved. ${errText(err)}`)
       }
@@ -285,24 +227,20 @@ export const TimerScreen: React.FC = () => {
     [schedule, saveSchedule, push]
   )
 
-  const currentIndex = sessions.findIndex((s) => s.id === timer.currentSessionId)
-  const currentSession = currentIndex >= 0 ? sessions[currentIndex] : null
-  const nextSession = currentIndex >= 0 ? sessions[currentIndex + 1] ?? null : sessions[0] ?? null
-
   const triggerArmed = useCallback(
-    (s: Session): boolean => s.triggerItemId != null && (!timer.triggerOnce || !s.triggered),
-    [timer.triggerOnce]
+    (s: Session): boolean => s.triggerItemId != null && (!running.triggerOnce || !s.triggered),
+    [running.triggerOnce]
   )
 
   /*
    * Start on a row.
    *
-   * The timer does the rest, the same as for a start from anywhere else:
-   * dynamic adjustment, the session's length (its duration, or the time to the
-   * next start with Use durations off), and its slide trigger (once, with
-   * Trigger once on). This screen used to do those itself, so they happened
-   * only here; and auto play was an effect on this screen, so it only ran
-   * while the screen was open. The timer rolls into the next session itself.
+   * The main process does the rest, the same as for a start from anywhere
+   * else: dynamic adjustment, the session's length (its duration, or the time
+   * to the next start with Use durations off), and its slide trigger (once,
+   * with Trigger once on). This screen used to do those itself, so they
+   * happened only here; and auto play was an effect on this screen, so it only
+   * ran while the screen was open.
    */
   const startSession = useCallback(
     async (s: Session): Promise<void> => {
@@ -319,50 +257,9 @@ export const TimerScreen: React.FC = () => {
 
   /* ---------------------------------------------------------- actions */
 
-  const pushDuration = (next: { h: string; m: string; s: string }): void => {
-    editTimer({ duration: clampField(next.h) * 3600 + clampField(next.m) * 60 + clampField(next.s) })
-  }
-
-  const onField = (key: 'h' | 'm' | 's', raw: string): void => {
-    typing.current = true
-    const next = { ...fields, [key]: raw.replace(/\D/g, '').slice(0, 2) }
-    setFields(next)
-    pushDuration(next)
-  }
-
-  const nudgeField = (key: 'h' | 'm' | 's', by: number): void => {
-    const next = { ...fields, [key]: pad(Math.min(59, Math.max(0, clampField(fields[key]) + by))) }
-    setFields(next)
-    pushDuration(next)
-  }
-
-  const blurFields = (): void => {
-    typing.current = false
-    setFields((f) => ({ h: pad(clampField(f.h)), m: pad(clampField(f.m)), s: pad(clampField(f.s)) }))
-  }
-
-  const setMode = (mode: TimerMode): void => editTimer({ mode })
-
-  const toggleRun = async (): Promise<void> => {
-    try {
-      await api[timer.running ? 'timer:pause' : 'timer:start']()
-      await refreshTimer()
-    } catch (err) {
-      push('error', `The timer did not respond. ${errText(err)}`)
-    }
-  }
-
-  const resetTimer = async (): Promise<void> => {
-    try {
-      await resetClock()
-    } catch (err) {
-      push('error', `The timer did not respond. ${errText(err)}`)
-    }
-  }
-
   const resetTriggers = async (): Promise<void> => {
     try {
-      // The timer clears the flags and saves them back to the library.
+      // The main process clears the flags and saves them back to the library.
       await api['timer:resetTriggers']()
       push('success', 'Slide triggers re-armed.')
     } catch (err) {
@@ -376,38 +273,6 @@ export const TimerScreen: React.FC = () => {
       push('success', `Loaded “${sch.name}”.`)
     } catch (err) {
       push('error', `Could not load that schedule. ${errText(err)}`)
-    }
-  }
-
-  /**
-   * Turns a playlist into a schedule of one session per song.
-   *
-   * A new schedule, not this one with its contents replaced. It used to write
-   * over whatever was loaded, keeping its id and taking the playlist's name —
-   * so an operator who picked "1st Service" here, reasonably enough, watched
-   * their imported order of service become forty one-minute songs, under the
-   * same name, with nothing to undo it.
-   */
-  const fromPlaylist = async (p: Playlist): Promise<void> => {
-    try {
-      const built = await api['timer:sessionFromPlaylist'](p.id)
-      if (built.length === 0) {
-        push('warn', `“${p.name}” has nothing to schedule.`)
-        return
-      }
-      await saveSchedule({
-        id: makeId(),
-        // Named apart from the playlist so the two never read as one thing in
-        // a list of schedules, which is how this was mistaken for a service.
-        name: `${p.name} (songs)`,
-        sessions: built,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        version: SCHEDULE_VERSION
-      })
-      push('success', `Built ${built.length} sessions from “${p.name}”.`)
-    } catch (err) {
-      push('error', `Could not build a schedule from “${p.name}”. ${errText(err)}`)
     }
   }
 
@@ -432,7 +297,7 @@ export const TimerScreen: React.FC = () => {
   const renameSchedule = async (name: string): Promise<void> => {
     const named = name.trim()
     if (!schedule || !named || named === schedule.name) return
-    await persist(sessions, named)
+    await persist({ name: named })
   }
 
   /** Imports a .assched / .assvc document the operator picks from disk. */
@@ -547,9 +412,9 @@ export const TimerScreen: React.FC = () => {
    *
    * Through the main process: this page may only connect to this computer, so
    * a fetch from here was refused for every other one. It loads as a schedule
-   * of its own rather than over the one open here, like Build one from a
-   * playlist; under a new id if this library already has one by that id (every
-   * install starts with the same sample schedule).
+   * of its own rather than over the one open here; under a new id if this
+   * library already has one by that id (every install starts with the same
+   * sample schedule).
    */
   const adoptFromPeer = async (peer: { name: string; url: string }): Promise<void> => {
     setNetworkPeers(null)
@@ -588,6 +453,7 @@ export const TimerScreen: React.FC = () => {
 
   const saveTemplate = async (name: string): Promise<void> => {
     const copy: Schedule = {
+      ...schedule,
       id: makeId(),
       name,
       sessions: sessions.map((s) => ({ ...s, id: makeId(), triggered: false })),
@@ -597,9 +463,9 @@ export const TimerScreen: React.FC = () => {
     }
     try {
       /*
-       * Saved to the library only. Loading the copy would give the timer a
-       * schedule whose sessions are all new, so the session running would be
-       * dropped, and putting the original back would not bring it back.
+       * Saved to the library only. Loading the copy would run a schedule whose
+       * sessions are all new, so the session running would be dropped, and
+       * putting the original back would not bring it back.
        */
       await api['library:saveSchedule'](copy)
       await refreshLibrary(['schedules'])
@@ -612,11 +478,10 @@ export const TimerScreen: React.FC = () => {
   /**
    * Removes a schedule from the library.
    *
-   * The same operation whether the operator found it under Templates or under
-   * Load schedule: a template is a schedule that has not been loaded. Deleting
-   * the one that *is* loaded also empties the Timer, because leaving the
-   * screen showing an order of service that no longer exists is how an
-   * operator ends up running a service the app cannot save anything back to.
+   * A template is a schedule that has not been loaded. Deleting
+   * the one that *is* loaded leaves none loaded, because leaving the screen
+   * showing an order of service that no longer exists is how an operator ends
+   * up running a service the app cannot save anything back to.
    */
   const deleteSchedule = async (sch: Schedule): Promise<void> => {
     try {
@@ -640,31 +505,11 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
-  const copyRemoteLink = async (): Promise<void> => {
-    try {
-      let status = server
-      if (!status.running) {
-        status = await api['server:start']()
-        await refreshServer()
-      }
-      const url = status.remoteUrl ?? (status.url ? `${status.url.replace(/\/$/, '')}/remote` : null)
-      if (!url) {
-        push('error', 'No network address found. Check Settings → Network.')
-        return
-      }
-      await api['system:clipboardWrite'](url)
-      if (remotePin) push('success', `Remote link copied — ${url}`)
-      else push('warn', `Remote link copied. Set a remote PIN in Settings → Network to use it.`)
-    } catch (err) {
-      push('error', `Could not start the remote server. ${errText(err)}`)
-    }
-  }
-
   /* Session CRUD */
 
   const submitSession = (s: Session): void => {
     const exists = sessions.some((x) => x.id === s.id)
-    void persist(exists ? sessions.map((x) => (x.id === s.id ? s : x)) : [...sessions, s])
+    void persist({ sessions: exists ? sessions.map((x) => (x.id === s.id ? s : x)) : [...sessions, s] })
   }
 
   const duplicateSession = (s: Session): void => {
@@ -672,113 +517,64 @@ export const TimerScreen: React.FC = () => {
     const copy: Session = { ...s, id: makeId(), name: `${s.name} (copy)`, triggered: false }
     const list = sessions.slice()
     list.splice(idx + 1, 0, copy)
-    void persist(list)
+    void persist({ sessions: list })
   }
 
   const moveSession = (from: number, to: number): void => {
     const list = sessions.slice()
     const [row] = list.splice(from, 1)
     list.splice(to, 0, row)
-    void persist(list)
+    void persist({ sessions: list })
   }
-
-  /* Compact stage view leaves on Escape. */
-  useEffect(() => {
-    if (!compact) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setCompact(false)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [compact])
-
-  /* ------------------------------------------------------- derived UI */
-
-  const paneBg = timer.running
-    ? nearlyUp || overrunning
-      ? 'rgba(229,72,77,.06)'
-      : 'rgba(70,167,88,.05)'
-    : 'var(--bg)'
-  const clockColor = overrunning || nearlyUp ? 'var(--danger)' : 'var(--fg)'
-  const currentName = currentSession ? currentSession.name : 'No session running'
-  const hint = overrunning ? 'Overrunning' : timer.running ? 'Running' : 'Not running'
-  const nextLine = nextSession
-    ? `Next · ${nextSession.name}${nextSession.start ? ` at ${nextSession.start}` : ''} · ${minutes(nextSession.duration)}`
-    : sessions.length
-      ? 'Last session'
-      : 'No schedule loaded'
 
   const scheduleMenu = (e: React.MouseEvent): void =>
     openUnder(
       e,
       [
-        {
-          label: 'Load schedule',
-          items: [
-            { label: 'Start new schedule…', onSelect: () => setNewScheduleOpen(true) },
-            { label: 'From file…', onSelect: () => void scheduleFromFile() },
-            {
-              label: 'From image (AI)',
-              disabled: importing,
-              onSelect: () => void scheduleFromImage()
-            },
-            { label: 'From network…', disabled: importing, onSelect: () => void scheduleFromNetwork() },
-            ...(schedules.length || playlists.length ? [{ sep: true }] : []),
-            ...schedules.map((sch) => ({
-              label: sch.name,
-              checked: sch.id === schedule?.id,
-              onSelect: () => void loadSchedule(sch)
-            })),
-            /*
-             * Playlists one level down, because they are not schedules.
-             * Listed flat beside them, and named the same by an import that
-             * makes both, "From 1st Service" read as another way of loading
-             * the first service rather than as a way of replacing it with its
-             * own song list.
-             */
-            ...(playlists.length
-              ? [
-                  { sep: true },
-                  {
-                    label: 'Build one from a playlist',
-                    items: playlists.map((p) => ({
-                      label: p.name,
-                      onSelect: () => void fromPlaylist(p)
-                    }))
-                  }
-                ]
-              : []),
-            /*
-             * Deleting is not on the row that loads.
-             *
-             * These rows are chosen in a hurry on a Sunday morning and a
-             * delete beside a load is a delete that eventually happens by
-             * accident. It goes to the dialog that already lists every saved
-             * order of service with a Load and a Delete beside each — which
-             * an operator with two identically named schedules never found,
-             * because it was called Templates.
-             */
-            ...(schedules.length
-              ? [{ sep: true }, { label: 'Manage schedules…', onSelect: () => setTemplatesOpen(true) }]
-              : [])
-          ]
-        },
-        { label: 'Save as template', onSelect: () => setTemplateNameOpen(true) },
-        { label: 'Rename schedule…', disabled: !schedule, onSelect: () => setRenameOpen(true) },
-        {
-          label: 'Export schedule…',
-          disabled: !schedule || sessions.length === 0,
-          onSelect: () => void exportSchedule()
-        },
-        { label: 'Schedules…', onSelect: () => setTemplatesOpen(true) },
-        { label: 'Remote access link', onSelect: () => void copyRemoteLink() },
+        ...schedules.map((sch) => ({
+          label: sch.name,
+          checked: sch.id === schedule?.id,
+          onSelect: () => void loadSchedule(sch)
+        })),
+        ...(schedules.length ? [{ sep: true }] : []),
+        { label: 'New schedule…', onSelect: () => setNewScheduleOpen(true) },
+        { label: 'From file…', onSelect: () => void scheduleFromFile() },
+        { label: 'From image (AI)…', disabled: importing, onSelect: () => void scheduleFromImage() },
+        { label: 'From network…', disabled: importing, onSelect: () => void scheduleFromNetwork() },
         { sep: true },
-        { label: compact ? 'Exit compact mode' : 'Compact mode', onSelect: () => setCompact((c) => !c) }
+        { label: 'Rename…', disabled: !schedule, onSelect: () => setRenameOpen(true) },
+        { label: 'Save as template…', disabled: !schedule, onSelect: () => setTemplateNameOpen(true) },
+        { label: 'Export…', disabled: !schedule || sessions.length === 0, onSelect: () => void exportSchedule() },
+        /*
+         * Deleting is not on the row that loads.
+         *
+         * These rows are chosen in a hurry on a Sunday morning and a delete
+         * beside a load is a delete that eventually happens by accident. It
+         * goes to the dialog that lists every saved order of service with a
+         * Load and a Delete beside each.
+         */
+        { sep: true },
+        { label: 'Manage schedules…', disabled: schedules.length === 0, onSelect: () => setTemplatesOpen(true) }
       ],
       250
+    )
+
+  /** The timer the sessions run on; undefined when they have none. */
+  const timer = scheduleTimer(schedule, timers)
+
+  const timerMenu = (e: React.MouseEvent): void =>
+    openUnder(
+      e,
+      [
+        ...timers.map((t) => ({
+          label: t.name,
+          checked: t.id === timer?.id,
+          onSelect: () => void persist({ timerId: t.id === SESSION_TIMER_ID ? undefined : t.id })
+        })),
+        ...(timers.length ? [{ sep: true }] : []),
+        { label: 'None', checked: schedule?.timerId === null, onSelect: () => void persist({ timerId: null }) }
+      ],
+      200
     )
 
   const dialogs = (
@@ -819,7 +615,7 @@ export const TimerScreen: React.FC = () => {
         session={editing}
         items={items}
         playlists={playlists}
-        churchAutoLive={churchAutoLive ?? ['song', 'verse']}
+        churchAutoLive={churchAutoLive ?? ['verse']}
         onClose={() => {
           setDialogOpen(false)
           setEditing(null)
@@ -872,7 +668,7 @@ export const TimerScreen: React.FC = () => {
         confirmLabel="Delete"
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) void persist(sessions.filter((x) => x.id !== pendingDelete.id))
+          if (pendingDelete) void persist({ sessions: sessions.filter((x) => x.id !== pendingDelete.id) })
         }}
       />
       <ConfirmDialog
@@ -882,7 +678,7 @@ export const TimerScreen: React.FC = () => {
         confirmLabel="Delete"
         message={
           pendingDeleteSchedule?.schedule.id === schedule?.id
-            ? 'It is loaded. Deleting it also clears the Timer.'
+            ? 'It is the schedule loaded now'
             : null
         }
         onClose={() => setPendingDeleteSchedule(null)}
@@ -894,38 +690,13 @@ export const TimerScreen: React.FC = () => {
     </>
   )
 
-  /* ---------------------------------------------------- compact stage */
-
-  if (compact) {
-    return (
-      <main className={css.screen} data-screen-label="Timer">
-        <div className={css.compact} style={{ background: paneBg }}>
-          <button
-            type="button"
-            className={cx(css.hBtn, css.hBtnMuted, css.compactExit)}
-            title="Exit compact (Esc)"
-            onClick={() => setCompact(false)}
-          >
-            Exit compact
-          </button>
-          <div className={css.compactSession}>{currentName}</div>
-          <div className={css.compactClock} style={{ color: clockColor }} title="Time remaining">
-            <LiveRemaining />
-          </div>
-          <div className={css.compactNext}>{nextLine}</div>
-        </div>
-        {dialogs}
-      </main>
-    )
-  }
-
   /* ---------------------------------------------------------- render */
 
   return (
-    <main className={css.screen} data-screen-label="Timer">
+    <main className={css.screen} data-screen-label="Schedule">
       <div className={css.header}>
         <span className={css.title}>
-          Timer
+          Schedule
           {/* Which schedule is loaded, and a click renames it. */}
           {schedule && (
             <button type="button" className={css.scheduleName} title="Rename schedule" onClick={() => setRenameOpen(true)}>
@@ -933,182 +704,28 @@ export const TimerScreen: React.FC = () => {
             </button>
           )}
         </span>
-        <button type="button" className={css.hBtn} onClick={scheduleMenu}>
-          Load schedule ▾
-        </button>
-        <button type="button" className={css.hBtn} onClick={() => setTemplateNameOpen(true)}>
-          Save template
-        </button>
-        <button
-          type="button"
-          className={css.hBtn}
-          title="Manage saved schedules"
-          onClick={() => setTemplatesOpen(true)}
-        >
-          Schedules
-        </button>
-        <button
-          type="button"
-          className={css.hBtn}
-          title="Copy a link to control the timer from a phone"
-          onClick={() => void copyRemoteLink()}
-        >
-          Remote link
-        </button>
-        <button
-          type="button"
-          className={cx(css.hBtn, css.hBtnMuted)}
-          title="Compact stage view"
-          onClick={() => setCompact(true)}
-        >
-          Compact
+        {schedule && (
+          <button type="button" className={css.hBtn} title="The timer these sessions run on" aria-haspopup="menu" onClick={timerMenu}>
+            Timer: {timer?.name ?? (schedule.timerId === null ? 'None' : 'Not available')} ▾
+          </button>
+        )}
+        <button type="button" className={css.hBtn} aria-haspopup="menu" onClick={scheduleMenu}>
+          Schedules ▾
         </button>
       </div>
 
       <div className={css.body}>
-        <PanelGroup
-          id="timer"
-          className={css.split}
-          style={{ flex: 'none' }}
-          panels={[
-            { id: 'controls', defaultSize: 420, minSize: 330, maxSize: 640 },
-            { id: 'clock', flex: true }
-          ]}
-          initialSizes={initialSizes}
-          onSizes={onSizes}
-        >
-          <div className={css.controls}>
-            <Segmented<TimerMode>
-              fill
-              value={staged.mode}
-              onChange={setMode}
-              options={[
-                { value: 'countdown', label: 'Countdown' },
-                { value: 'countto', label: 'Countdown to time' }
-              ]}
-            />
-
-            {staged.mode === 'countdown' ? (
-              <div className={css.fields}>
-                {(['h', 'm', 's'] as const).map((key, i) => (
-                  <React.Fragment key={key}>
-                    <label className={css.field}>
-                      <span className={css.fieldLabel}>
-                        {key === 'h' ? 'Hours' : key === 'm' ? 'Minutes' : 'Seconds'}
-                      </span>
-                      <input
-                        className={css.timeInput}
-                        inputMode="numeric"
-                        value={fields[key]}
-                        aria-label={key === 'h' ? 'Hours' : key === 'm' ? 'Minutes' : 'Seconds'}
-                        onFocus={(e) => {
-                          typing.current = true
-                          e.currentTarget.select()
-                        }}
-                        onBlur={blurFields}
-                        onChange={(e) => onField(key, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'ArrowUp') {
-                            e.preventDefault()
-                            nudgeField(key, e.shiftKey ? 10 : 1)
-                          } else if (e.key === 'ArrowDown') {
-                            e.preventDefault()
-                            nudgeField(key, e.shiftKey ? -10 : -1)
-                          }
-                        }}
-                      />
-                    </label>
-                    {i < 2 && <span className={css.sep}>:</span>}
-                  </React.Fragment>
-                ))}
-              </div>
-            ) : (
-              <div className={css.fields}>
-                <label className={css.field}>
-                  <span className={css.fieldLabel}>Target time</span>
-                  <TimeOfDayInput
-                    className={css.targetInput}
-                    value={staged.targetTime}
-                    aria-label="Target time"
-                    onChange={(targetTime) => editTimer({ targetTime })}
-                  />
-                </label>
-              </div>
-            )}
-
-            <div className={css.actions}>
-              <button
-                type="button"
-                className={css.startBtn}
-                title="Start / pause (Shift+S)"
-                onClick={() => void toggleRun()}
-              >
-                {timer.running ? 'Pause' : 'Start'}
-              </button>
-              <button
-                type="button"
-                className={cx(css.ghostBtn, draft && css.ghostBtnPending)}
-                title={draft ? 'Put the new time on the clock' : 'Reset to the entered duration'}
-                data-timer-pending={draft ? '' : undefined}
-                onClick={() => void resetTimer()}
-              >
-                Reset
-              </button>
-            </div>
-            {draft && <div className={css.pendingHint}>Press Reset to use the new time</div>}
-          </div>
-
-          <div className={css.clockPane} style={{ background: paneBg }}>
-            <div style={{ minWidth: 0 }}>
-              <div className={css.metaLabel}>Current</div>
-              <div className={css.metaName}>{currentName}</div>
-              <div className={css.metaHint}>{hint}</div>
-            </div>
-            <div
-              className={css.clock}
-              style={{ color: clockColor }}
-              title={overrunning ? 'Overrun' : 'Time remaining'}
-              aria-live="off"
-            >
-              <LiveRemaining />
-            </div>
-          </div>
-        </PanelGroup>
-
         <div className={css.tableWrap}>
           {sessions.length === 0 ? (
             <div className={css.emptyWrap}>
               <Empty dashed>
                 <span style={{ color: 'var(--fg-muted)' }}>No sessions yet</span>
-                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                  <Button
-                    variant="primary"
-                    onClick={() => {
-                      setEditing(null)
-                      setDialogOpen(true)
-                    }}
-                  >
-                    + Add session
-                  </Button>
-                  <Button
-                    title="Build a schedule from a playlist"
-                    disabled={playlists.length === 0}
-                    onClick={(e) =>
-                      openUnder(
-                        e,
-                        playlists.map((p) => ({ label: p.name, onSelect: () => void fromPlaylist(p) }))
-                      )
-                    }
-                  >
-                    From a playlist ▾
-                  </Button>
-                </div>
               </Empty>
             </div>
           ) : (
             <ScheduleTable
               sessions={sessions}
-              currentSessionId={timer.currentSessionId}
+              currentSessionId={running.sessionId}
               triggerArmed={triggerArmed}
               onStart={(s) => void startSession(s)}
               onEdit={(s) => {
@@ -1119,9 +736,9 @@ export const TimerScreen: React.FC = () => {
               onDelete={(s) => setPendingDelete(s)}
               onMove={moveSession}
               onMinister={(s, minister) =>
-                void persist(
-                  sessions.map((x) => (x.id === s.id ? { ...x, minister: minister || undefined } : x))
-                )
+                void persist({
+                  sessions: sessions.map((x) => (x.id === s.id ? { ...x, minister: minister || undefined } : x))
+                })
               }
             />
           )}
@@ -1155,25 +772,19 @@ export const TimerScreen: React.FC = () => {
         <OptionToggle
           label="Auto play"
           title="Start the next session when this one ends"
-          checked={timer.autoPlay}
+          checked={running.autoPlay}
           onChange={(v) => setOption('autoPlay', v)}
-        />
-        <OptionToggle
-          label="Allow overrun"
-          title="Keep counting past zero"
-          checked={timer.allowOverrun}
-          onChange={(v) => setOption('allowOverrun', v)}
         />
         <OptionToggle
           label="Use durations"
           title="Time each session by its duration, not the next start time"
-          checked={timer.useDurations}
+          checked={running.useDurations}
           onChange={(v) => setOption('useDurations', v)}
         />
         <OptionToggle
           label="Trigger once"
           title="Slide triggers fire only the first time"
-          checked={timer.triggerOnce}
+          checked={running.triggerOnce}
           onChange={(v) => setOption('triggerOnce', v)}
         />
         <div style={{ flex: 1 }} />
@@ -1182,7 +793,7 @@ export const TimerScreen: React.FC = () => {
           title="How later sessions absorb a late start or overrun"
           aria-label="Dynamic adjustment"
           style={{ height: 28 }}
-          value={timer.overrunPolicy}
+          value={running.overrunPolicy}
           onChange={(e) => setOption('overrunPolicy', e.target.value as OverrunPolicy)}
           options={[
             { value: 'none', label: 'No adjustment' },

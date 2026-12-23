@@ -103,6 +103,10 @@ export interface Services {
     getMacro: (id: string) => import('../shared/types').Macro | undefined
     /** Every macro, in the library's order: startup runs them, the LAN API lists them. */
     macros: () => import('../shared/types').Macro[]
+    /** The timers, in the library's order; their clocks are `timers`. */
+    timers: () => import('../shared/types').AppTimer[]
+    /** Saves a timer, new or edited, under a name no other has; its clock takes the change up as `timers.refresh` says. */
+    saveTimer: (timer: import('../shared/types').AppTimer) => import('../shared/types').AppTimer
     /** The collections the Macros tab lists them in: the LAN API names each macro's. */
     macroCollections: () => import('../shared/types').MacroCollection[]
     /** Every message, in the library's order: the LAN API and the phone page list them. */
@@ -310,6 +314,10 @@ export interface Services {
     setStageMessage: (text: string | null) => void
     /** Switches one stage screen to a layout, or every stage screen with a null output. */
     setStageLayout: (outputId: string | null, layoutId: string) => void
+    /** Runs a macro, as a click on it does; says how many of its actions ran. */
+    triggerMacro: (id: string) => number
+    /** Does one action a slide or a macro can have, as a timer's action does; `by` names who asked in the log. */
+    runAction: (action: import('../shared/types').SlideActionDraft, by: string) => number
   }
   timer?: {
     state: () => import('../shared/types').TimerState
@@ -323,25 +331,63 @@ export interface Services {
      * its printed end whenever it is started (src/shared/session-times.ts).
      */
     startSession: (id: string, timing?: { began?: number }, options?: { screens?: boolean }) => void
+    /** Puts up the slide the session just started triggers, for the director when the operator started it; false with none to fire. */
+    fireHeldTrigger: (id: string) => boolean
     /**
-     * The transport, as the Timer's own buttons, for a slide's timer actions.
-     * `next` with `screens: false` moves the clock on without the next
-     * session's trigger slide or clear, as `startSession` does.
+     * The transport, for whatever names no timer (a shortcut, the phone page,
+     * an older slide action): it drives the timer the current session is on,
+     * else the Session timer, else the first there is. `next` starts the next
+     * session; with `screens: false`, without its trigger slide or clear, as
+     * `startSession` does.
      */
     start: () => void
     pause: () => void
     reset: () => void
     next: (options?: { screens?: boolean }) => void
-    /** The clock's own settings, as `timer:set` takes them; the LAN API drives the clock through this. */
+    /** That timer's settings and the schedule's switches, as `timer:set` takes them; the LAN API drives the timer through this. */
     set: (patch: Partial<import('../shared/types').TimerState> & Record<string, unknown>) => import('../shared/types').TimerState
-    /** Becomes the clock another desk is running (sync): its mode, length, target and where it stands. */
-    adopt: (from: import('../shared/types').TimerState) => void
+    /** A timer's clock moved: whoever shows the transport's timer hears of it. */
+    clockMoved: () => void
+    /** The time of the session on a timer has run out: what starts the next (auto play), or null when nothing does. */
+    sessionOver: (sessionId: string) => (() => void) | null
     /** Whether the loaded schedule has this session. */
     hasSession: (id: string) => boolean
     /** The running schedule item's name, or null when nothing is running. */
     currentSessionName: () => string | null
-    /** The order of service loaded in the Timer, which is the one being run. */
+    /** The order of service that is loaded, which is the one being run. */
     scheduleId: () => string | null
+  }
+  /** The timers' clocks (AppTimer). Start, pause and reset throw for a timer that has gone. */
+  timers?: {
+    /** Where every timer stands, in the library's order. */
+    states: () => import('../shared/types').AppTimerState[]
+    /** The same as other computers are told, with any another desk is running that this library does not have. */
+    shared: () => import('../shared/types').SharedTimerState[]
+    has: (id: string) => boolean
+    /** The length and the time of day a timer's clock was last set to: an edit since then waits for Reset. */
+    setTo: (id: string) => { duration: number; targetTime: string } | undefined
+    start: (id: string) => void
+    pause: (id: string) => void
+    reset: (id: string) => void
+    /** Puts a timer's settings on its clock now, running or not, where an edit to one that runs waits for Reset. */
+    retime: (id: string) => void
+    /**
+     * Runs a session of the schedule on a timer: a countdown to the session's
+     * end, or up from when it began. The timer it was on before is released.
+     */
+    runSession: (id: string, session: import('../shared/types').TimerSession, began?: number) => void
+    /** Takes the session off whatever timer it is on, which goes back to its own setting. */
+    releaseSession: (sessionId: string) => void
+    /** The schedule is over: the timer its last session is on stops, a countdown at zero. */
+    finishSession: (sessionId: string) => void
+    /** The session was renamed: the name above the timer follows. */
+    renameSession: (sessionId: string, name: string) => void
+    /** The library's timers changed: takes up new ones, edits and deletions. */
+    refresh: () => void
+    /** Becomes the clocks another desk is running (sync). `origin` is that desk's device id. */
+    adopt: (states: unknown, origin: string, follow?: boolean) => void
+    /** Becomes the one clock a desk from before there were several is running, as the Session timer. */
+    adoptOlder: (from: import('../shared/types').TimerState) => void
   }
   transcription?: {
     status: () => import('../shared/types').TranscriptionStatus

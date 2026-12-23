@@ -64,8 +64,8 @@ export const liveEntryIn = (
 /**
  * The next entry from `at` in the direction given that is an item with
  * slides, or null at the end of the order. Headings, items since deleted and
- * items with nothing to show are passed over: going live on one of those did
- * nothing, and Next stopped there.
+ * items with nothing to show, or whose every slide is disabled, are passed
+ * over: going live on one of those did nothing, and Next stopped there.
  */
 export const stepEntry = (
   playlist: Playlist,
@@ -76,7 +76,7 @@ export const stepEntry = (
   const ids = playlist.itemIds
   for (let i = at + dir; i >= 0 && i < ids.length; i += dir) {
     const item = lookup(ids[i]!)
-    if (item && item.slides.length > 0) return { item, at: i }
+    if (item && item.slides.some((slide) => !slide.disabled)) return { item, at: i }
   }
   return null
 }

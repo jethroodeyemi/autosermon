@@ -57,8 +57,7 @@
   --danger: #e5484d;
   --success: #46a758;
   --warning: #f0a24b;
-  --info: #8b9cf5;
-  --accent: #7c3aed;
+  --info: #3b82f6;
 
   /* The account button's disc. */
   --avatar: linear-gradient(135deg, #333, #111);
@@ -137,7 +136,7 @@
   --danger: #ce2c31;
   --success: #2a7e3b;
   --warning: #ad5700;
-  --info: #4c5fd5;
+  --info: #0b63e5;
   --avatar: linear-gradient(135deg, #f2f2f2, #dcdcdc);
   --scrim: rgba(0, 0, 0, 0.4);
   --shadow-menu: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
@@ -183,6 +182,13 @@ button,
 textarea {
   font-family: inherit;
   color: inherit;
+}
+
+/* A native list opens in the app's colors, whatever its field is drawn on: from a field with no fill, Chromium made it white. */
+option,
+optgroup {
+  background: var(--surface);
+  color: var(--fg);
 }
 
 button {

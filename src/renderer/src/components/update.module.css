@@ -32,14 +32,6 @@
   }
 }
 
-.dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--inverted);
-}
-
 .notes {
   margin: 0;
   font-size: 13px;

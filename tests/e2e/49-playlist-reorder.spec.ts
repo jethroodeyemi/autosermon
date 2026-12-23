@@ -1,5 +1,5 @@
 /**
- * Dragging a service item to a new place in the running order.
+ * Dragging a presentation to a new place in the running order.
  *
  * The rows are draggable, the above/below indicator draws, and the handler
  * computes the right index — but the row sits inside the list, and the row's
@@ -41,7 +41,7 @@ const row = (name: string) =>
     .first()
 
 test('the sample playlist starts in a known order', async () => {
-  expect(await order()).toEqual(['Service Assets', 'Amazing Grace', 'Sample Sermon', 'Untitled item'])
+  expect(await order()).toEqual(['Service Assets', 'Amazing Grace', 'Sample Sermon', 'Untitled presentation'])
 })
 
 test('dragging the last item onto the first puts it first, not back at the end', async () => {

@@ -120,10 +120,8 @@ describe('the re-rank timeout', () => {
   })
 })
 
-describe('the paraphrase model setting', () => {
-  const run = async (choice: string, provider = 'gemini'): Promise<string> => {
-    const settings = defaultSettings()
-    settings.bible.paraphrase.model = choice
+describe('the model that ranks paraphrases', () => {
+  const run = async (provider: string): Promise<string> => {
     let asked = ''
     const ai = {
       configured: () => true,
@@ -133,23 +131,18 @@ describe('the paraphrase model setting', () => {
         return { text: '{"matches":[{"n":1,"confidence":95}]}', provider, model: asked }
       }
     }
-    const ctx = { services: { ai }, settings: () => settings } as unknown as ServiceContext
+    const ctx = { services: { ai }, settings: () => defaultSettings() } as unknown as ServiceContext
     const out = await rerankParaphrase({ ctx }, 'he could do everything', [CANDIDATE], 40)
     expect(out?.[0]?.verse.ref).toBe('Philippians 4:13')
     return asked
   }
 
-  it('is the fastest model by default, because it runs while the preacher speaks', async () => {
-    expect(defaultSettings().bible.paraphrase.model).toBe('fast')
-    expect(await run('fast')).toBe('gemini-flash-lite-latest')
+  it('is the provider’s fastest, because it runs while the preacher speaks', async () => {
+    expect(await run('gemini')).toBe('gemini-flash-lite-latest')
   })
 
-  it('can be the model chosen under AI providers', async () => {
-    expect(await run('default')).toBe('the-operators-model')
-  })
-
-  it('falls back to the chosen model where a vendor has no quicker one', async () => {
-    expect(await run('fast', 'cloud')).toBe('the-operators-model')
-    expect(await run('fast', 'ollama')).toBe('the-operators-model')
+  it('is the model chosen under AI providers where a vendor has no quicker one', async () => {
+    expect(await run('cloud')).toBe('the-operators-model')
+    expect(await run('ollama')).toBe('the-operators-model')
   })
 })

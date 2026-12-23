@@ -271,7 +271,6 @@ const showing = (text: string): ProgramState =>
     scriptureLayoutId: null,
     notesLayoutId: null,
     blackout: false,
-    showTimer: false,
     // The app's own shows cut.
     transition: { kind: 'none', duration: 0 },
     stageMessage: null,

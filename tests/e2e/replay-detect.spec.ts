@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { devModels, invoke, launch, storeState, type Harness } from './helpers'
+import { devModels, invoke, launch, NO_AI_KEYS, storeState, type Harness } from './helpers'
 import type { Detection } from '../../src/shared/types'
 
 const RUNS = process.env.RUNS ?? ''
@@ -34,7 +34,7 @@ const paragraphs = (lineLog: Array<{ text: string }>): string[] =>
 
 test('replay every recorded transcript through the detector', async () => {
   test.skip(!RUNS || !existsSync(RUNS), 'set RUNS to a directory of run.json files')
-  const h: Harness = await launch()
+  const h: Harness = await launch({ env: NO_AI_KEYS })
 
   /*
    * A real driver has to be running, because `transcribe:pushText` is refused
@@ -55,7 +55,7 @@ test('replay every recorded transcript through the detector', async () => {
     transcription: { mode: 'local', localBinary: binary!, microphoneId: 'no-such-microphone' },
     bible: {
       searchMode: 'offline',
-      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 }
+      paraphrase: { enabled: true, threshold: 75 }
     }
   })
   const offered = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')

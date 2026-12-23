@@ -148,6 +148,76 @@ test('a ticker scrolls in the browser, and keeps going through an unrelated upda
   await invoke(h.page, 'program:clear')
 })
 
+test('a timer in a prop counts in the browser, and one that scales to fit fills its box and stays in it', async () => {
+  let prop = 'prop-countdown'
+  const clock = (): Promise<{ text: string; size: number; inside: boolean } | null> =>
+    display.evaluate((id) => {
+      const el = document.querySelector(`#propl [data-prop="${id}"] .timerly`) as HTMLElement | null
+      if (!el) return null
+      const words = document.createRange()
+      words.selectNodeContents(el)
+      const ink = words.getBoundingClientRect()
+      const box = el.parentElement!.getBoundingClientRect()
+      return {
+        text: el.textContent ?? '',
+        size: parseFloat(getComputedStyle(el).fontSize),
+        inside: ink.left >= box.left - 1 && ink.right <= box.right + 1
+      }
+    }, prop)
+  const start = async (seconds: number): Promise<void> => {
+    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: seconds, allowOverrun: false })
+    await invoke(h.page, 'timer:reset')
+  }
+  const at = async (text: string): Promise<{ size: number; inside: boolean }> => {
+    await expect.poll(async () => (await clock())?.text, { timeout: 10_000 }).toBe(text)
+    return (await clock())!
+  }
+
+  await start(90)
+  await invoke(h.page, 'program:showProp', prop)
+  await at('1:30')
+  await invoke(h.page, 'timer:start')
+  await expect.poll(async () => (await clock())?.text, { timeout: 10_000 }).toMatch(/^1:2\d$/)
+  await invoke(h.page, 'timer:pause')
+  await invoke(h.page, 'program:clearProps')
+
+  const wide = (autofit: string) => ({
+    id: '96-fit',
+    name: '96 Fit',
+    slide: {
+      id: '96-fit-s',
+      kind: 'text',
+      background: { type: 'solid', value: 'transparent' },
+      transition: { kind: 'cut', duration: 0 },
+      layers: [
+        {
+          id: '96-fit-l', kind: 'timer', name: 'Timer', rect: { x: 100, y: 100, w: 900, h: 500 }, rotation: 0, opacity: 1, visible: true, locked: false,
+          format: 'ms', showSessionName: false, hideWhenInactive: false, onEnd: 'zero', onOverrun: 'color',
+          style: { fontFamily: 'Geist', fontSize: 200, fontWeight: 700, color: '#ffffff', align: 'center', verticalAlign: 'middle', lineHeight: 1, letterSpacing: 0, padding: 0, autofit }
+        }
+      ]
+    },
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  })
+  await invoke(h.page, 'props:save', wide('both'))
+  await start(599)
+  prop = '96-fit'
+  await invoke(h.page, 'program:showProp', prop)
+  const short = await at('9:59')
+  expect(short.size, 'it did not grow to its box').toBeGreaterThan(220)
+  expect(short.inside, 'it runs past the sides of its box').toBe(true)
+  // Longer digits are fitted again, and shorter ones after them.
+  await start(5400)
+  const long = await at('01:30:00')
+  expect(long.inside, 'an hour’s digits run past the sides of their box').toBe(true)
+  expect(long.size).toBeLessThan(short.size)
+  await start(599)
+  expect((await at('9:59')).size).toBe(short.size)
+  await start(90)
+  await invoke(h.page, 'program:clear')
+})
+
 test('the control API reports the props and messages up, and puts a prop up and down', async () => {
   const token = 'spec-96-token'
   await invoke(h.page, 'settings:patch', { network: { api: { enabled: true, token } } })

@@ -58,7 +58,6 @@ const MIME: Record<string, string> = {
   '.flac': 'audio/flac'
 }
 
-type DisplaysListener = (displays: DisplayInfo[]) => void
 
 let mainWindow: BrowserWindow | null = null
 /**
@@ -73,7 +72,6 @@ const projectionWindows = new Map<string, BrowserWindow>()
 /** Which display each output was opened on; null means a movable window. */
 const outputDisplays = new Map<string, number | null>()
 let displaysWired = false
-const displayListeners = new Set<DisplaysListener>()
 
 /* ------------------------------------------------------------- plumbing */
 
@@ -663,14 +661,6 @@ export function identifyDisplays(cards: IdentifyCard[], ms = 5000): number {
   return identifyWindows.length
 }
 
-/** Subscribe to display topology changes; returns an unsubscribe function. */
-export function onDisplaysChanged(listener: DisplaysListener): () => void {
-  displayListeners.add(listener)
-  return () => {
-    displayListeners.delete(listener)
-  }
-}
-
 /* ------------------------------------------------------------------ asset:// */
 
 /**
@@ -928,13 +918,6 @@ export function initWindows(deps: WindowsDeps): void {
     }
 
     deps.emit({ type: 'displays:changed', displays })
-    for (const listener of displayListeners) {
-      try {
-        listener(displays)
-      } catch (err) {
-        log.error('windows: a displays:changed listener threw', err)
-      }
-    }
   }
 
   screen.on('display-added', notify)

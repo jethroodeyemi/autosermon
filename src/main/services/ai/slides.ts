@@ -5,7 +5,7 @@
  * `regex` and `javascript` are deterministic so a church with no provider
  * configured — or no internet on a Sunday morning — still gets its slides.
  * They, and the slides every mode ends in, are built by text-templates.ts: the
- * one engine Quick import and the template editor use as well.
+ * one engine Import text and the template editor use as well.
  */
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'

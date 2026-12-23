@@ -6,7 +6,8 @@
  * the slide's menu, the item's menu and Ctrl+R; words typed into a slide's
  * field; a group picked from its bar; a slide broken in two with Insert slide
  * break and Alt+Enter, and joined back with Backspace at its start; ↑ and ↓
- * across slides; Ctrl+Z and Ctrl+Shift+Z; Save, Done, and leaving with edits.
+ * across slides; Ctrl+Z and Ctrl+Shift+Z; saved by itself as it is typed, on
+ * leaving, and asked about only when it cannot be.
  * What it did is read back from the saved item (its slides, their looks and
  * the song's order) and from the thumbnails, never from the editor's code.
  *
@@ -18,6 +19,7 @@
  */
 import { expect, test, type Locator } from '@playwright/test'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { allSaved, doneButton, edited, refuseSaves } from './saving'
 import { MOD, nativeKey } from './keys'
 import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
@@ -129,7 +131,6 @@ const rows = (): Locator => editor().locator('[data-reflow-slide]')
 const field = (i: number): Locator => editor().locator(`[data-reflow-slide][data-index="${i}"] textarea`)
 const thumbs = (): Locator => editor().locator('[data-reflow-thumb]')
 const groupBar = (i: number): Locator => editor().getByRole('button', { name: `Group of slide ${i + 1}` })
-const unsaved = (): Locator => editor().getByText('Unsaved changes', { exact: true })
 const deck = (): Locator => h.page.getByRole('region', { name: 'Slide deck' })
 const card = (i: number): Locator => h.page.locator(`[data-tour="slides"] [data-slide-index="${i}"]`).first()
 
@@ -195,7 +196,7 @@ test('Reflow on the deck lists every slide’s words under its number and group,
   await expect(editor()).toHaveCount(0)
 })
 
-test('typing changes the draft and its thumbnail, and the library only on Save', async () => {
+test('typing changes the draft and its thumbnail, and is saved by itself', async () => {
   await freshSong()
   await openFromDeck()
   await field(2).click()
@@ -203,12 +204,9 @@ test('typing changes the draft and its thumbnail, and the library only on Save',
   await h.page.keyboard.type(' plonk')
   await expect(field(2)).toHaveValue('quill tag words plonk')
   await expect(thumbs().nth(2)).toContainText('quill tag words plonk')
-  await expect(unsaved()).toBeVisible()
-  expect((await savedWords())[2], 'the library took the words before Save').toBe('quill tag words')
-
-  await editor().getByRole('button', { name: 'Save', exact: true }).click()
-  await expect.poll(async () => (await savedWords())[2]).toBe('quill tag words plonk')
-  await expect(unsaved()).toHaveCount(0)
+  await expect(edited(editor())).toBeVisible()
+  await expect.poll(async () => (await savedWords())[2], 'the words were not saved by themselves').toBe('quill tag words plonk')
+  await expect(allSaved(editor())).toBeVisible()
   // The same box, with its style: only its words changed.
   const box = (await saved()).slides[2].layers.find((l) => l.kind === 'text') as TextLayer
   expect(box.id).toBe(`${P}-w2`)
@@ -238,7 +236,7 @@ test('a slide’s bar sets its group, from the item’s groups, the church’s, 
   await h.page.getByRole('menuitemcheckbox', { name: 'No group', exact: true }).click()
   await expect(groupBar(1)).toContainText('No group')
 
-  await editor().getByRole('button', { name: 'Done' }).click()
+  await doneButton(editor()).click()
   await expect(editor()).toHaveCount(0)
   await expect.poll(async () => (await saved()).slides.map((sl) => sl.group ?? null)).toEqual([`${P} Altar call`, null, 'Bridge'])
 })
@@ -296,10 +294,10 @@ test('Backspace at a slide’s start joins it to the one before; Ctrl+Z and Ctrl
   await h.page.keyboard.press(LINE_END)
   await h.page.keyboard.type(' wub')
   await expect(field(2)).toHaveValue('quill tag words wub')
-  await expect(unsaved()).toBeVisible()
+  await expect.poll(async () => (await savedWords())[2]).toBe('quill tag words wub')
   await h.page.keyboard.press(`${MODK}+Z`)
   await expect(field(2)).toHaveValue('quill tag words')
-  await expect(unsaved(), 'everything undone is nothing unsaved').toHaveCount(0)
+  await expect.poll(async () => (await savedWords())[2], 'the undo was not saved').toBe('quill tag words')
   await expect(editor().getByRole('button', { name: 'Undo' })).toBeDisabled()
 })
 
@@ -340,7 +338,6 @@ test('↑ at the very start of words that begin with a line break goes to the sl
   await h.page.keyboard.press('ArrowUp')
   await expect.poll(focused).toBe(S0)
   await h.page.keyboard.press('Escape')
-  await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard and close' }).click()
   await expect(editor()).toHaveCount(0)
 })
 
@@ -353,10 +350,10 @@ test('a slide the song also plays somewhere else is not joined, and says why', a
   await field(1).click()
   await h.page.keyboard.press(START)
   await h.page.keyboard.press('Backspace')
-  await expect(h.page.locator('[data-toast-stack] [role="status"]').filter({ hasText: 'also plays elsewhere in the song' })).toBeVisible()
+  await expect(h.page.locator('[data-toast-stack] [role="status"]').filter({ hasText: 'also plays elsewhere in the presentation' })).toBeVisible()
   await expect(rows()).toHaveCount(3)
   await expect(field(1)).toHaveValue('florp chorus line')
-  await expect(unsaved()).toHaveCount(0)
+  await expect(edited(editor())).toHaveCount(0)
 
   // The tag only ever plays after the chorus: it joins, and leaves the order.
   await field(2).click()
@@ -368,15 +365,31 @@ test('a slide the song also plays somewhere else is not joined, and says why', a
   await expect.poll(async () => (await saved()).arrangement).toEqual([S0, S1, S1])
 })
 
-test('leaving with unsaved edits asks “Discard changes?”, and Escape closes the question alone', async () => {
+test('Escape and Done each save what was just typed, and ask nothing', async () => {
+  for (const how of ['Escape', 'Done']) {
+    await freshSong()
+    await openFromDeck()
+    await field(1).click()
+    await h.page.keyboard.press(LINE_END)
+    await h.page.keyboard.type(` ${how}`)
+    if (how === 'Escape') await h.page.keyboard.press('Escape')
+    else await doneButton(editor()).click()
+    await expect(editor(), how).toHaveCount(0)
+    await expect(h.page.getByRole('dialog', { name: 'Discard changes?' }), how).toHaveCount(0)
+    expect((await savedWords())[1], `${how} lost the words`).toBe(`florp chorus line ${how}`)
+  }
+})
+
+test('leaving with edits the library cannot take asks “Discard changes?”, and Escape closes the question alone', async () => {
   await freshSong()
+  await refuseSaves(h, true)
   await openFromDeck()
   await field(1).click()
   await h.page.keyboard.press(LINE_END)
   await h.page.keyboard.type(' snork')
   await expect.poll(() => storeState<string[]>(h.page, 'unsavedWork')).toContain('reflow-editor')
 
-  await editor().getByRole('button', { name: 'Close' }).click()
+  await doneButton(editor()).click()
   const ask = h.page.getByRole('dialog', { name: 'Discard changes?' })
   await expect(ask).toBeVisible()
   await ask.getByRole('button', { name: 'Cancel' }).click()
@@ -390,28 +403,35 @@ test('leaving with unsaved edits asks “Discard changes?”, and Escape closes 
   await expect(ask, 'Escape did not close the question').toHaveCount(0)
   await expect(editor(), 'Escape for the question closed the editor').toBeVisible()
 
-  await editor().getByRole('button', { name: 'Close' }).click()
+  await doneButton(editor()).click()
   await ask.getByRole('button', { name: 'Discard and close' }).click()
   await expect(editor()).toHaveCount(0)
   expect((await savedWords())[1]).toBe('florp chorus line')
+  // And the deck shows what the library has, not the words it could not take.
+  await expect(card(1)).not.toContainText('snork')
   await expect.poll(() => storeState<string[]>(h.page, 'unsavedWork')).not.toContain('reflow-editor')
+  await refuseSaves(h, false)
 })
 
-test('the slide menu, the item menu and Ctrl+R on a slide open it, at that slide', async () => {
+test('the presentation’s menu opens it, and Ctrl+R on a slide opens it at that slide', async () => {
   await freshSong()
-  await card(1).click({ button: 'right' })
-  await h.page.getByRole('menuitem', { name: /^Reflow/ }).click()
-  await expect(editor()).toBeVisible()
-  await expect.poll(focused).toBe(S1)
-  await h.page.keyboard.press('Escape')
-  await expect(editor()).toHaveCount(0)
-
-  await deck().getByRole('button', { name: 'Service item options' }).click()
+  const folder = { id: `${P}-folder`, name: `${P} Folder`, parentId: null, createdAt: Date.now() }
+  await invoke(h.page, 'library:saveFolder', folder)
+  await invoke(h.page, 'library:saveItem', { ...(await saved()), folderId: folder.id })
+  await store('refreshLibrary', ['folders', 'items'])
+  await store('setLibraryView', { kind: 'folder', id: folder.id })
+  await h.page.locator(`[data-lib-item="${SONG}"]:visible`).first().click({ button: 'right' })
   await h.page.getByRole('menuitem', { name: 'Reflow', exact: true }).click()
   await expect(editor()).toBeVisible()
   await expect.poll(focused).toBe(S0)
   await h.page.keyboard.press('Escape')
   await expect(editor()).toHaveCount(0)
+
+  // Above the slides and on a slide it is not on the menu: the button is beside it.
+  await deck().getByRole('button', { name: 'Presentation options' }).click()
+  await expect(h.page.getByRole('menuitem', { name: 'Copy slides' })).toBeVisible()
+  await expect(h.page.getByRole('menuitem', { name: /^(Reflow|Edit slide|Theme)/ })).toHaveCount(0)
+  await h.page.keyboard.press('Escape')
 
   // Pressed as a keyboard does, so the window's own Reload (a development build's) would see it if the deck let it go.
   await h.page.evaluate(() => ((window as unknown as { __mark170?: number }).__mark170 = 1))
@@ -515,5 +535,5 @@ test('a 300-slide item opens at slide 200 in well under a second, drawing only w
 
   await store('closeOverlays')
   await expect(editor()).toHaveCount(0)
-  expect((await savedWords(LONG))[200], 'closing without Save wrote the edits').not.toMatch(/x$/)
+  expect((await savedWords(LONG))[200], 'what was typed was not saved').toMatch(/[^x]x{20}$/)
 })

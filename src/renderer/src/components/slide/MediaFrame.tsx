@@ -27,6 +27,7 @@ import {
   cropTransform,
   objectFitOf
 } from '@shared/media-fit'
+import { lastFrameOf, retireVideo } from '@/lib/leavingVideos'
 
 export interface MediaFrameProps {
   kind: 'image' | 'video'
@@ -66,18 +67,6 @@ export interface MediaFrameProps {
   volume?: number
 }
 
-/*
- * The frame each video was on when it was last taken off a page, by source.
- *
- * The operator's previews are drawn again on every page change, and a new
- * video element is black until its first frame decodes: going from Bible to
- * Presentation blinked every preview and started its background from the top,
- * while the screens themselves played on. The frame it left on is its poster
- * when it comes back, and `startedAt` seeks it to where the screens are.
- */
-const lastFrames = new Map<string, string>()
-const LAST_FRAMES = 12
-
 /** Where a video that went up at `startedAt` has got to, or null to leave it at the start. */
 export const joinedTime = (startedAt: number | undefined, duration: number, loop: boolean | undefined, now = Date.now()): number | null => {
   if (!startedAt || !Number.isFinite(duration) || duration <= 0) return null
@@ -87,71 +76,31 @@ export const joinedTime = (startedAt: number | undefined, duration: number, loop
 }
 
 /**
- * Lets a video's decoder go the moment the element leaves the page.
- *
- * Chromium keeps a <video> taken off the page decoding until it is garbage
- * collected. The desk draws its previews again on every page change, so
- * switching between screens while a 1080p clip played on the media layer left
- * dozens of hardware decoders running; the graphics card ran out, and the
- * clip on the audience screen dropped to a few frames a second and stayed
- * there after the desk was quiet again. Emptied and reloaded, an element
- * hands its decoder back at once.
+ * Lets go of the video `ref` holds when it leaves the page. `returns` is
+ * whether it opens on the frame it was on when it comes back (joinedVideo). A
+ * new source on the same element is not a leaving, since the element stays.
  */
-export const releaseVideo = (video: HTMLVideoElement): void => {
-  try {
-    video.pause()
-    video.removeAttribute('src')
-    video.load()
-  } catch {
-    // Already gone: nothing to hand back.
-  }
-}
-
-/**
- * Releases the video `ref` holds when it leaves the page. Called after
- * useJoinedVideo, so its last frame is kept first (effects clean up in the
- * order they were declared); a new source on the same element is not a
- * leaving, since the element stays on the page.
- */
-function useReleasedVideo(ref: React.RefObject<HTMLVideoElement>, src: string, isVideo: boolean): void {
+function useLeavingVideo(ref: React.RefObject<HTMLVideoElement>, src: string, isVideo: boolean, returns: boolean): void {
   useEffect(() => {
     const video = ref.current
     if (!video || !isVideo) return
     return () => {
-      if (!video.isConnected) releaseVideo(video)
+      if (!video.isConnected) retireVideo(video, returns ? src : null)
     }
-  }, [ref, src, isVideo])
+  }, [ref, src, isVideo, returns])
 }
 
-/** A playing video joins where the screens are, and leaves its last frame behind for next time. */
-function useJoinedVideo(
-  ref: React.RefObject<HTMLVideoElement>,
+/** A playing video joins where the screens are, over the frame it was last on when it `returns` to it. */
+function joinedVideo(
   src: string,
   startedAt: number | undefined,
   loop: boolean | undefined,
-  still: boolean | undefined
+  still: boolean | undefined,
+  returns: boolean
 ): { poster: string | undefined; onLoadedMetadata: ((e: React.SyntheticEvent<HTMLVideoElement>) => void) | undefined } {
-  useEffect(() => {
-    if (still) return
-    const video = ref.current
-    return () => {
-      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) return
-      try {
-        const canvas = document.createElement('canvas')
-        canvas.width = 320
-        canvas.height = Math.max(1, Math.round((320 * video.videoHeight) / video.videoWidth))
-        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
-        lastFrames.delete(src)
-        lastFrames.set(src, canvas.toDataURL('image/jpeg', 0.7))
-        if (lastFrames.size > LAST_FRAMES) lastFrames.delete(lastFrames.keys().next().value as string)
-      } catch {
-        // A frame the page may not read leaves no poster; the video still joins on time.
-      }
-    }
-  }, [ref, src, still])
   if (still) return { poster: undefined, onLoadedMetadata: undefined }
   return {
-    poster: lastFrames.get(src),
+    poster: returns ? lastFrameOf(src) : undefined,
     onLoadedMetadata: (e) => {
       const v = e.currentTarget
       const at = joinedTime(startedAt, v.duration, loop)
@@ -251,7 +200,7 @@ function useSteadyVideo(
       since = now
       steps.length = 0
       const at = v.currentTime
-      // Where it was, unless it joins the screens at their own place (useJoinedVideo).
+      // Where it was, unless it joins the screens at their own place (joinedVideo).
       v.addEventListener(
         'loadedmetadata',
         () => {
@@ -378,8 +327,10 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   const steady = useSteadyVideo(videoRef, src, video && !still && autoPlay !== false, startedAt)
   // A picture's address is used as it comes; a video's is the one it keeps playing.
   if (video) src = steady
-  const joined = useJoinedVideo(videoRef, src, startedAt, loop, !video || still)
-  useReleasedVideo(videoRef, src, video)
+  // One that plays once from its beginning does not come back where it was left: a countdown run again opened on its last frame.
+  const returns = video && !still && (loop !== false || Boolean(startedAt))
+  const joined = joinedVideo(src, startedAt, loop, !video || still, returns)
+  useLeavingVideo(videoRef, src, video, returns)
   const silent = useContext(SilentMedia)
   const over = useContext(SlideSound)
   const heardOnly = useContext(HeardOnly)
@@ -424,8 +375,8 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     : {}
 
   if (fit !== 'blur' && fit !== 'custom') {
-    // One element, as before this file existed: nothing about the three classic modes changes.
-    const css: React.CSSProperties = { ...style, width: '100%', height: '100%', objectFit, borderRadius: radius }
+    // One element, as before this file existed. A block: inline, a picture shorter than a line of text sits below its box's top.
+    const css: React.CSSProperties = { ...style, display: 'block', width: '100%', height: '100%', objectFit, borderRadius: radius }
     return video ? (
       <video ref={videoRef} src={src} style={css} data-media={tag} data-media-fit={fit ?? 'cover'} {...videoProps} />
     ) : (

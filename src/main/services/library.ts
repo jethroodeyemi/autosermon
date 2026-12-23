@@ -27,6 +27,7 @@ import {
   gradientBg,
   makeId,
   noFill,
+  HIGHLIGHT_COLOR,
   SAMPLE_SERMON,
   SHIPPED_FILLS,
   sampleSchedule,
@@ -45,7 +46,9 @@ import type {
 } from '@shared/ipc'
 import type { LibraryCollection } from '@shared/types'
 import { SCHEDULE_VERSION, segmentSings } from '@shared/types'
+import { presentationCount } from '@shared/running-order'
 import type {
+  AppTimer,
   AutoSermonDocKind,
   Background,
   DisplayLayout,
@@ -69,20 +72,24 @@ import type {
   TextStyle,
   TextTemplate,
   Theme,
-  ThemeCategory
+  ThemeCategory,
+  TimerFormat
 } from '@shared/types'
 import { PROPS_ADDED_IN, PROPS_RENAMED, sampleProps } from '@shared/props'
 import { coerceMacro, coerceMacroCollection, settleMacroCollections } from '@shared/macros'
+import { SESSION_TIMER_ID, coerceAppTimer, freeTimerName, newTimerId, sessionTimerFrom, timerIdOf } from '@shared/timers'
+import { withTimerRenamed } from '@shared/messages'
 import { MESSAGE_THEMES_ADDED_IN, sampleMessageThemes, sampleMessages } from '@shared/messages'
 import { BLUR_BLEED, backgroundSizeOf, blurRadius, cropTransform, layeredFit, objectFitOf } from '@shared/media-fit'
 import { boxFill } from '@shared/box-fill'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
 import { isGradientFill, isPolygonShape, polygonClip, polygonPoints } from '@shared/shape-geometry'
 import { qrSvg } from '@shared/qr'
+import { IMPORT_FILTERS, isPowerPointImport, isTextFile } from '@shared/import-files'
+import { kindOf } from '@shared/lyrics'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import {
-  ALL_DOC_EXTENSIONS,
   DOC_EXTENSIONS,
   DOC_LABELS,
   DocumentError,
@@ -131,6 +138,7 @@ import {
   writeRecordsAtomic
 } from './formats'
 import { importForeignFile, slidesFromText, type ForeignImport } from './importers'
+import { hasPowerPoint } from './docs/pptx-office'
 import { runTemplateScript } from './template-sandbox'
 import { buildSlides, scriptureSourceFrom, slidesFromTemplate, toDrafts, type SlideDraft } from './text-templates'
 import { themedItem } from '@shared/theming'
@@ -206,6 +214,7 @@ type CollectionName =
   | 'stageLayouts'
   | 'macros'
   | 'macroCollections'
+  | 'timers'
   | 'playlistFolders'
   | 'trash'
 
@@ -223,6 +232,7 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   stageLayouts: 'stage-layouts.json',
   macros: 'macros.json',
   macroCollections: 'macro-collections.json',
+  timers: 'timers.json',
   playlistFolders: 'playlist-folders.json',
   trash: 'trash.json'
 }
@@ -242,6 +252,7 @@ const COLLECTION_LABELS: Record<CollectionName, string> = {
   stageLayouts: 'stage layouts',
   macros: 'macros',
   macroCollections: 'macro collections',
+  timers: 'timers',
   playlistFolders: 'playlist folders',
   trash: 'deleted items'
 }
@@ -262,14 +273,16 @@ const COLLECTION_VERSION = 1
  * and items at 3 give their text boxes the names a theme matches them by
  * (NAMED_IN, shared/text-slots.ts). Themes at 5 take in the scripture and AI
  * notes layouts, which were a collection of their own (layouts.json, last
- * at 4) and are themes now (LAYOUTS_MERGED_IN).
+ * at 4) and are themes now (LAYOUTS_MERGED_IN). Timers at 2 hold the Session
+ * timer, which was not one of them before.
  */
 const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = {
   themes: 5,
   items: 3,
   stageLayouts: 1,
   props: 2,
-  messageThemes: 2
+  messageThemes: 2,
+  timers: 2
 }
 
 /**
@@ -528,11 +541,11 @@ const seedFolders = (): Folder[] =>
 export const folderNameForKind = (kind: ItemKind): string =>
   DEFAULT_FOLDERS.find((f) => f.kinds.includes(kind))?.name ?? 'Presentations'
 
-/** The kinds an import can be asked to make its items: the two an operator moves an item between. */
-const IMPORT_KINDS: ItemKind[] = ['song', 'presentation']
-
-/** The colour an imported item of a kind starts with, as the importers give it. */
-const kindColor = (kind: ItemKind): string => (kind === 'song' ? '#e0407a' : '#8b9cf5')
+/** An item with its kind as its words have it now (lyrics.ts). */
+const kindTold = (item: ServiceItem, folders: readonly Folder[]): ServiceItem => {
+  const { kindFrom: _before, ...rest } = item
+  return { ...rest, ...kindOf(item, folders) }
+}
 
 /**
  * The four items a brand-new library opens with.
@@ -601,7 +614,7 @@ const seedItems = (folders: Folder[]): ServiceItem[] => {
 
   const blank = newItem({
     kind: 'presentation',
-    name: 'Untitled item',
+    name: 'Untitled presentation',
     folderId: into('presentation'),
     color: '#8b9cf5',
     slides: [textSlide('', { background: NO_FILL })]
@@ -660,8 +673,6 @@ interface SearchHit {
   slideIndex?: number
   /** A session's schedule: its `id` is the session's own. */
   scheduleId?: Id
-  /** An item's own kind (song, presentation…). */
-  itemKind?: string
   /** An item found by its words rather than its name: the line that matched, on slideIndex. */
   match?: string
 }
@@ -850,7 +861,7 @@ const markedLine = (line: string, phrases: string[], color: string): string => {
       continue
     }
     out += esc(line.slice(last, match.index))
-    out += `<i style="font-style:inherit;color:${cssSafe(color) || '#8b9cf5'}">${esc(match[0])}</i>`
+    out += `<i style="font-style:inherit;color:${cssSafe(color) || HIGHLIGHT_COLOR}">${esc(match[0])}</i>`
     last = match.index + match[0].length
   }
   return out + esc(line.slice(last))
@@ -868,7 +879,7 @@ const textBody = (text: string, phrases: string[], style: TextStyle): string => 
   return lines.map((line) => markedLine(line, phrases, style.highlightColor)).join('<br>')
 }
 
-const staticClock = (format: 'ms' | 'hms'): string => (format === 'hms' ? '00:00:00' : '00:00')
+const staticClock = (format: TimerFormat): string => (format === 'hms' ? '00:00:00' : format === 's' ? '0' : '00:00')
 
 /** Media a slide needs, resolved to inline data URIs (nothing else loads offline). */
 type AssetUrls = Map<Id, string>
@@ -1126,6 +1137,7 @@ class LibraryStore {
   messageThemes: MessageTheme[] = []
   stageLayouts: StageLayout[] = []
   macros: Macro[] = []
+  timers: AppTimer[] = []
   macroCollections: MacroCollection[] = []
   playlistFolders: PlaylistFolder[] = []
   trash: TrashEntry[] = []
@@ -1313,7 +1325,7 @@ class LibraryStore {
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, themeCategories, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, macros, macroCollections, journal] =
+    const [items, playlists, folders, themes, themeCategories, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash, playlistFolders, macros, macroCollections, timers, journal] =
       await Promise.all([
         this.loadCollection('items', coerceItem),
         this.loadCollection('playlists', coercePlaylist),
@@ -1331,6 +1343,7 @@ class LibraryStore {
         this.loadCollection('playlistFolders', coercePlaylistFolder),
         this.loadCollection('macros', coerceMacro),
         this.loadCollection('macroCollections', coerceMacroCollection),
+        this.loadCollection('timers', coerceAppTimer),
         readJournal(this.journalFile())
       ])
     this.playlistFolders = playlistFolders.records
@@ -1461,6 +1474,21 @@ class LibraryStore {
      */
     this.macros = macros.records
     this.macroCollections = this.settledMacroCollections(macroCollections.records)
+
+    /*
+     * The timers, and the Session timer among them once: on a new library,
+     * and on one from before it was a timer like the others, which holds what
+     * the church had set (sessionTimerFrom). One deleted since stays deleted.
+     */
+    this.timers = timers.records
+    if (timers.version < versionOf('timers')) {
+      if (!this.getTimer(SESSION_TIMER_ID)) {
+        const clock = await readJsonFile(join(this.ctx.paths.root, 'timer.json'))
+        const stage = this.ctx.settings().display?.stageMessage as { auto?: unknown } | undefined
+        this.timers.unshift(sessionTimerFrom(clock.ok ? clock.value : null, stage?.auto))
+      }
+      this.markDirty('timers')
+    }
 
     /*
      * Built-ins that now ship with no fill, so a background from the media
@@ -1729,6 +1757,8 @@ class LibraryStore {
         return this.macros
       case 'macroCollections':
         return this.macroCollections
+      case 'timers':
+        return this.timers
       case 'playlistFolders':
         return this.playlistFolders
       default:
@@ -1940,6 +1970,22 @@ class LibraryStore {
     return this.messageThemes.find((theme) => theme.id === id)
   }
 
+  getTimer(id: Id): AppTimer | undefined {
+    return this.timers.find((timer) => timer.id === id)
+  }
+
+  /**
+   * A schedule new to this library. One whose timer is not here, since it was
+   * made on another computer or the Session timer has been deleted, goes on
+   * the one something new gets.
+   */
+  onOwnTimers(schedule: Schedule): Schedule {
+    if (schedule.timerId === null || this.getTimer(timerIdOf(schedule.timerId))) return schedule
+    const { timerId: _gone, ...rest } = schedule
+    const usual = this.timers.length > 0 ? newTimerId(this.timers) : null
+    return usual === undefined ? rest : { ...rest, timerId: usual }
+  }
+
   getMacro(id: Id): Macro | undefined {
     return this.macros.find((macro) => macro.id === id)
   }
@@ -2064,6 +2110,7 @@ class LibraryStore {
       stageLayouts: [...this.stageLayouts],
       macros: [...this.macros],
       macroCollections: [...this.macroCollections],
+      timers: [...this.timers],
       playlistFolders: [...this.playlistFolders],
       deleted: this.deletedList()
     }
@@ -2118,6 +2165,7 @@ class LibraryStore {
     if (want.has('stageLayouts')) out.stageLayouts = [...this.stageLayouts]
     if (want.has('macros')) out.macros = [...this.macros]
     if (want.has('macroCollections')) out.macroCollections = [...this.macroCollections]
+    if (want.has('timers')) out.timers = [...this.timers]
     if (want.has('playlistFolders')) out.playlistFolders = [...this.playlistFolders]
     if (want.has('media')) {
       out.media = mediaStore()?.list() ?? []
@@ -2144,16 +2192,11 @@ class LibraryStore {
     const entries: SearchEntry[] = []
 
     for (const item of this.items) {
-      const sub =
-        item.artist ??
-        `${item.kind.charAt(0).toUpperCase()}${item.kind.slice(1)} · ${item.slides.length} slide${
-          item.slides.length === 1 ? '' : 's'
-        }`
+      const sub = item.artist ?? `${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}`
       const body = [item.artist ?? '', ...item.tags, item.ccli ?? ''].join(' ')
       entries.push({
         id: item.id,
         kind: 'item',
-        itemKind: item.kind,
         title: item.name,
         sub,
         color: item.color,
@@ -2184,7 +2227,8 @@ class LibraryStore {
     }
 
     for (const playlist of this.playlists) {
-      const sub = `Service · ${playlist.itemIds.length} item${playlist.itemIds.length === 1 ? '' : 's'}`
+      const held = presentationCount(playlist)
+      const sub = `${held} presentation${held === 1 ? '' : 's'}`
       entries.push({
         id: playlist.id,
         kind: 'playlist',
@@ -2298,7 +2342,6 @@ class LibraryStore {
         sub: entry.sub,
         color: entry.color
       }
-      if (entry.itemKind !== undefined) hit.itemKind = entry.itemKind
       if (match) {
         hit.match = match.title
         if (match.slideIndex !== undefined) hit.slideIndex = match.slideIndex
@@ -2451,17 +2494,6 @@ const saveDialogFor = async (
   const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
   return result.canceled || !result.filePath ? null : result.filePath
 }
-
-const DOC_FILTERS = [
-  { name: 'AutoSermon documents', extensions: [...ALL_DOC_EXTENSIONS, ...FOREIGN_EXTENSIONS] },
-  { name: 'AutoSermon', extensions: ALL_DOC_EXTENSIONS },
-  { name: 'Text and lyrics', extensions: ['txt', 'md'] },
-  { name: 'ProPresenter', extensions: ['pro', 'pro6', 'pro5'] },
-  { name: 'Data', extensions: ['xml', 'json', 'csv'] },
-  { name: 'Run sheets and song sheets', extensions: ['pdf', 'docx'] },
-  { name: 'PowerPoint', extensions: PRESENTATION_EXTENSIONS },
-  { name: 'All files', extensions: ['*'] }
-]
 
 /** What a whole service is sent as: the run sheet and the choir's lists. */
 const SERVICE_FILTERS = [
@@ -2840,6 +2872,8 @@ const mod: ServiceModule = {
       getStageLayout: (id) => library.getStageLayout(id),
       getMacro: (id) => library.getMacro(id),
       macros: () => [...library.macros],
+      timers: () => library.timers,
+      saveTimer: (timer) => saveTimer(timer),
       macroCollections: () => [...library.macroCollections],
       messages: () => [...library.messages],
       messageThemeFor: (message) => library.messageThemeFor(message),
@@ -2858,10 +2892,10 @@ const mod: ServiceModule = {
 
     function saveItem(raw: ServiceItem): ServiceItem {
       const incoming = coerceItem(raw)
-      if (!incoming) throw new Error('That item could not be saved.')
+      if (!incoming) throw new Error('That presentation could not be saved.')
       const existing = library.getItem(incoming.id)
       const saved: ServiceItem = {
-        ...incoming,
+        ...kindTold(incoming, library.folders),
         createdAt: existing?.createdAt ?? incoming.createdAt,
         updatedAt: nowStamp()
       }
@@ -2874,8 +2908,8 @@ const mod: ServiceModule = {
     }
 
     /**
-     * saveItem for several items at once: Move to folder, Type or a theme for
-     * a selection. Each saveItem looks its item up and files the whole library
+     * saveItem for several items at once: Move to folder, or a theme for a
+     * selection. Each saveItem looks its item up and files the whole library
      * again, so a change to every song of a large library, sent one call an
      * item, was quadratic here. This is one pass, one filing and one write,
      * announced once with every id. Nothing is saved when one cannot be.
@@ -2885,7 +2919,7 @@ const mod: ServiceModule = {
       const incoming: ServiceItem[] = []
       for (const raw of raws) {
         const item = coerceItem(raw)
-        if (!item) throw new Error('Those items could not be saved.')
+        if (!item) throw new Error('Those presentations could not be saved.')
         incoming.push(item)
       }
       if (incoming.length === 0) return []
@@ -2894,7 +2928,7 @@ const mod: ServiceModule = {
       for (const item of incoming) {
         const i = at.get(item.id)
         const existing = i === undefined ? undefined : library.items[i]
-        const saved: ServiceItem = { ...item, createdAt: existing?.createdAt ?? item.createdAt, updatedAt: stamp }
+        const saved: ServiceItem = { ...kindTold(item, library.folders), createdAt: existing?.createdAt ?? item.createdAt, updatedAt: stamp }
         if (i === undefined) {
           at.set(saved.id, library.items.length)
           library.items.push(saved)
@@ -3012,7 +3046,7 @@ const mod: ServiceModule = {
 
     ctx.handle('library:duplicateItem', async (id) => {
       const source = library.getItem(id)
-      if (!source) throw new Error('That item is no longer in your library.')
+      if (!source) throw new Error('That presentation is no longer in your library.')
 
       const copy = structuredClone(source)
       const slideIds = new Map<Id, Id>()
@@ -3193,7 +3227,7 @@ const mod: ServiceModule = {
 
     /**
      * Puts a playlist or schedule from Recovery back, under its own id, so
-     * whatever named it (an order of service's Songs, the Timer) finds it again.
+     * whatever named it (an order of service's Songs, the Schedule page) finds it again.
      */
     function restoreList(entry: TrashEntry): void {
       if (entry.schedule) {
@@ -3406,9 +3440,10 @@ const mod: ServiceModule = {
         createdAt: existing?.createdAt ?? incoming.createdAt,
         updatedAt: nowStamp()
       }
-      upsert(library.schedules, saved)
+      const settled = existing ? saved : library.onOwnTimers(saved)
+      upsert(library.schedules, settled)
       library.markDirty('schedules')
-      return saved
+      return settled
     }
 
     ctx.handle('library:deleteSchedule', async (id) => {
@@ -3489,6 +3524,45 @@ const mod: ServiceModule = {
       library.macroCollections = library.settledMacroCollections(list)
       library.markDirty('macroCollections')
       return [...library.macroCollections]
+    })
+
+    /* ----------------------------------------------------------- timers */
+
+    function saveTimer(raw: unknown): AppTimer {
+      const incoming = coerceAppTimer(raw)
+      if (!incoming) throw new Error('That timer could not be saved.')
+      const existing = library.getTimer(incoming.id)
+      const saved: AppTimer = {
+        ...incoming,
+        name: freeTimerName(library.timers, incoming.name, incoming.id),
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.timers, saved)
+      library.markDirty('timers')
+      // A message names the timer it shows ({Timer: Welcome}): it goes on showing it under its new name.
+      if (existing && existing.name !== saved.name) {
+        for (const message of library.messages) {
+          const text = withTimerRenamed(message.text, existing.name, saved.name)
+          if (text === message.text) continue
+          message.text = text
+          message.updatedAt = nowStamp()
+          library.markDirty('messages')
+          const theme = library.messageThemeFor(message)
+          if (theme) ctx.services.program?.refreshMessage(message, theme)
+        }
+      }
+      ctx.services.timers?.refresh()
+      return saved
+    }
+
+    ctx.handle('timers:save', async (raw) => saveTimer(raw))
+
+    ctx.handle('timers:delete', async (id) => {
+      if (typeof id !== 'string' || !id) return
+      if (!removeById(library.timers, id)) return
+      library.markDirty('timers')
+      ctx.services.timers?.refresh()
     })
 
     /* ------------------------------------------------------------ props */
@@ -3659,7 +3733,7 @@ const mod: ServiceModule = {
         await mkdir(folder, { recursive: true })
       } else {
         const [chosen] = await openDialogFor(ctx, {
-          title: `Export ${items.length} items`,
+          title: `Export ${items.length} presentations`,
           buttonLabel: 'Export here',
           properties: ['openDirectory', 'createDirectory']
         })
@@ -3673,7 +3747,7 @@ const mod: ServiceModule = {
       const failed: Array<{ name: string; err: unknown }> = []
       const missing = new Set<string>()
       for (const item of items) {
-        const stem = safeFileName(item.name, 'Item')
+        const stem = safeFileName(item.name, 'Presentation')
         let fileName = `${stem}.${extension}`
         for (let n = 2; taken.has(fileName.toLowerCase()); n += 1) fileName = `${stem} ${n}.${extension}`
         taken.add(fileName.toLowerCase())
@@ -3698,7 +3772,7 @@ const mod: ServiceModule = {
         ctx.toast('warn', leftOutText([...missing]))
       }
       if (written === 0) return { canceled: true, path: null }
-      ctx.toast('success', `Exported ${written} item${written === 1 ? '' : 's'} to ${folder}`)
+      ctx.toast('success', `Exported ${written} presentation${written === 1 ? '' : 's'} to ${folder}`)
       log.info(`library: exported ${written} items to ${folder}`)
       return { canceled: false, path: folder }
     }
@@ -3720,7 +3794,7 @@ const mod: ServiceModule = {
                 .filter((item): item is ServiceItem => Boolean(item))
             : ids.map((id) => library.getItem(id)).filter((item): item is ServiceItem => Boolean(item))
           if (!playlist && items.length === 0) {
-            ctx.toast('warn', 'Select a service or some items to export first.')
+            ctx.toast('warn', 'Select a playlist or some presentations to export first.')
             return { canceled: true, path: null }
           }
           const at = nowStamp()
@@ -3754,7 +3828,7 @@ const mod: ServiceModule = {
           const items = [...new Set(ids)].map((id) => library.getItem(id)).filter((entry): entry is ServiceItem => Boolean(entry))
           const item = items[0]
           if (!item) {
-            ctx.toast('warn', 'Select an item to export first.')
+            ctx.toast('warn', 'Select a presentation to export first.')
             return { canceled: true, path: null }
           }
           if (items.length > 1) return exportItems(items)
@@ -3921,7 +3995,7 @@ const mod: ServiceModule = {
           created.playlists.push(playlist.id)
           library.markDirty('playlists')
           if (body.service.schedule) {
-            const schedule = reidSchedule(body.service.schedule, importCtx)
+            const schedule = library.onOwnTimers(reidSchedule(body.service.schedule, importCtx))
             upsert(library.schedules, schedule)
             created.schedules.push(schedule.id)
             library.markDirty('schedules')
@@ -3950,7 +4024,7 @@ const mod: ServiceModule = {
           break
         }
         case 'schedule': {
-          const schedule = reidSchedule(body.schedule, importCtx)
+          const schedule = library.onOwnTimers(reidSchedule(body.schedule, importCtx))
           upsert(library.schedules, schedule)
           created.schedules.push(schedule.id)
           library.markDirty('schedules')
@@ -4007,7 +4081,7 @@ const mod: ServiceModule = {
             library.markDirty('playlists')
           }
           for (const raw of body.backup.schedules) {
-            const schedule = reidSchedule(raw, importCtx)
+            const schedule = library.onOwnTimers(reidSchedule(raw, importCtx))
             upsert(library.schedules, schedule)
             created.schedules.push(schedule.id)
             library.markDirty('schedules')
@@ -4049,30 +4123,27 @@ const mod: ServiceModule = {
     }
 
     /**
-     * Files the items an import made where the operator said: in that folder,
-     * and as that kind, a song taking the song colour where it had the
-     * presentation one. The window used to do this after the import, saving
-     * every item a second time. A folder this library has not got is passed
-     * over, and the items are filed by kind as before.
+     * Files the items an import made where the operator said. The window used
+     * to do this after the import, saving every item a second time. A folder
+     * this library has not got is passed over, and the items are filed by kind
+     * as before.
      */
-    const fileInto = (ids: Id[], into: { folderId?: unknown; kind?: unknown }): void => {
+    const fileInto = (ids: Id[], into: { folderId?: unknown }): void => {
       const folderId = typeof into.folderId === 'string' && library.folders.some((f) => f.id === into.folderId) ? into.folderId : null
-      const kind = IMPORT_KINDS.find((k) => k === into.kind) ?? null
-      if (!folderId && !kind) return
+      if (!folderId) return
       const want = new Set(ids)
-      for (const item of library.items) {
-        if (!want.has(item.id)) continue
-        if (folderId) item.folderId = folderId
-        if (kind && item.kind !== kind) {
-          if (item.color === kindColor(item.kind)) item.color = kindColor(kind)
-          item.kind = kind
-        }
-      }
+      for (const item of library.items) if (want.has(item.id)) item.folderId = folderId
       library.markItemsDirty(ids)
     }
 
-    const importFiles = async (paths: string[], into?: { folderId?: unknown; kind?: unknown }): Promise<ImportResult> => {
+    const importFiles = async (
+      paths: string[],
+      into?: { folderId?: unknown; powerPoint?: unknown }
+    ): Promise<ImportResult> => {
+      const powerPoint = isPowerPointImport(into?.powerPoint) ? into.powerPoint : (ctx.settings().ui.powerPointImport ?? 'images')
       const created = emptyCreated()
+      /** The items made from other apps' files, which do not say what they are. */
+      const foreignIds = new Set<Id>()
       const problems: string[] = []
       let lastKind: AutoSermonDocKind | undefined
 
@@ -4089,7 +4160,7 @@ const mod: ServiceModule = {
           } else if (FOREIGN_EXTENSIONS.includes(extOf(file))) {
             // PowerPoint takes some seconds to open a deck and draw it; say it has started.
             if (PRESENTATION_EXTENSIONS.includes(extOf(file))) ctx.toast('info', `Importing ${basename(file)}…`)
-            const foreign = freshIds(await importForeignFile(file, defaultTheme()))
+            const foreign = freshIds(await importForeignFile(file, defaultTheme(), powerPoint))
             // Into the folder the file names, made if the library has none of that name.
             let folderId: Id | null = null
             if (foreign.folder) {
@@ -4105,9 +4176,10 @@ const mod: ServiceModule = {
             for (const item of foreign.items) {
               upsert(library.items, folderId ? { ...item, folderId } : item)
               created.items.push(item.id)
+              foreignIds.add(item.id)
             }
             for (const schedule of foreign.schedules) {
-              upsert(library.schedules, schedule)
+              upsert(library.schedules, library.onOwnTimers(schedule))
               created.schedules.push(schedule.id)
             }
             if (foreign.items.length > 0) library.markItemsDirty(foreign.items.map((item) => item.id))
@@ -4126,6 +4198,11 @@ const mod: ServiceModule = {
         }
       }
       if (into && created.items.length > 0) fileInto(created.items, into)
+      // Lyrics or not, by their words and the folder they are now in; before those with no folder are filed by it.
+      library.items.forEach((item, i) => {
+        if (foreignIds.has(item.id)) library.items[i] = kindTold(item, library.folders)
+      })
+      if (foreignIds.size > 0) library.markItemsDirty(foreignIds)
       // An item from another library names a folder this one has not got: it is filed by kind, as at a launch.
       if (created.items.length > 0) library.settleFolders()
 
@@ -4139,7 +4216,8 @@ const mod: ServiceModule = {
       // Nothing made and nothing said would leave the operator with no answer at all.
       if (total === 0 && problems.length === 0) problems.push('Nothing could be imported from that file.')
       if (total > 0) {
-        ctx.toast('success', `Imported ${total} item${total === 1 ? '' : 's'} from ${paths.length} file${paths.length === 1 ? '' : 's'}.`)
+        const what = total === created.items.length ? 'presentation' : 'item'
+        ctx.toast('success', `Imported ${total} ${what}${total === 1 ? '' : 's'} from ${paths.length} file${paths.length === 1 ? '' : 's'}.`)
       }
       for (const problem of problems.slice(0, 3)) ctx.toast('warn', problem)
 
@@ -4238,7 +4316,7 @@ const mod: ServiceModule = {
         created.playlists.push(playlist.id)
       }
       for (const schedule of built.schedules) {
-        upsert(library.schedules, schedule)
+        upsert(library.schedules, library.onOwnTimers(schedule))
         created.schedules.push(schedule.id)
       }
       if (built.items.length) library.markItemsDirty(created.items)
@@ -4269,11 +4347,26 @@ const mod: ServiceModule = {
           : await openDialogFor(ctx, {
               title: 'Import into your library',
               properties: ['openFile', 'multiSelections'],
-              filters: DOC_FILTERS
+              filters: IMPORT_FILTERS
             })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
       return importFiles(chosen, into && typeof into === 'object' ? into : undefined)
+    })
+
+    ctx.handle('doc:hasPowerPoint', () => hasPowerPoint())
+
+    ctx.handle('doc:textIsLyrics', async (paths) => {
+      let songs = 0
+      let others = 0
+      for (const file of Array.isArray(paths) ? paths : []) {
+        if (typeof file !== 'string' || !isTextFile(file)) continue
+        for (const item of (await importForeignFile(file)).items) {
+          if (kindTold(item, []).kind === 'song') songs += 1
+          else others += 1
+        }
+      }
+      return songs > others
     })
 
     /* ----------------------------------------------------------- restore */
@@ -4421,6 +4514,9 @@ const mod: ServiceModule = {
         library.macros = backup.macros
         library.macroCollections = library.settledMacroCollections(backup.macroCollections ?? [])
       }
+      // A backup from before there were timers says nothing about them: the ones here stay.
+      if (backup.timers) library.timers = backup.timers
+      ctx.services.timers?.refresh()
       library.trash = []
 
       /*
@@ -4474,6 +4570,7 @@ const mod: ServiceModule = {
         'stageLayouts',
         'macros',
         'macroCollections',
+        'timers',
         'playlistFolders',
         'trash'
       )
@@ -4517,7 +4614,7 @@ const mod: ServiceModule = {
       // That covers the files it took in, so the next save need not name the media again.
       ctx.services.media?.takeGained?.()
       ctx.emit({ type: 'library:changed' })
-      ctx.toast('success', `Restored ${created.items.length} item${created.items.length === 1 ? '' : 's'} from ${basename(file)}.`)
+      ctx.toast('success', `Restored ${created.items.length} presentation${created.items.length === 1 ? '' : 's'} from ${basename(file)}.`)
       if (absorbed.failed.length > 0) {
         const names = absorbed.failed.map((asset) => listed.get(asset.id)?.name || asset.file)
         log.warn(`library: media in ${file} could not be restored: ${names.join(', ')}`)
@@ -4554,7 +4651,7 @@ const mod: ServiceModule = {
     ctx.handle('doc:exportSlideImages', async (itemId) => {
       const item = library.getItem(itemId)
       if (!item) {
-        ctx.toast('warn', 'That item is no longer in your library.')
+        ctx.toast('warn', 'That presentation is no longer in your library.')
         return { canceled: true, path: null }
       }
       const ordered = orderedSlides(item)
@@ -4627,7 +4724,7 @@ const mod: ServiceModule = {
 
     /* -------------------------------------------------------- text tools */
 
-    ctx.handle('doc:importText', async (text, templateId, draftTemplate) => {
+    ctx.handle('doc:importText', async (text, templateId, draftTemplate, options) => {
       const body = typeof text === 'string' ? text : ''
       if (!body.trim()) return { slides: [] }
 
@@ -4635,7 +4732,10 @@ const mod: ServiceModule = {
       const draft = draftTemplate ? coerceTemplate(draftTemplate) : null
       const template =
         draft ?? (typeof templateId === 'string' && templateId ? library.getTemplate(templateId) : undefined)
-      if (!template) return { slides: slidesFromText(body) }
+      if (!template) {
+        const lines = isRecord(options) && typeof options.linesPerSlide === 'number' ? options.linesPerSlide : undefined
+        return { slides: slidesFromText(body, lines) }
+      }
 
       const bible = scriptureSourceFrom(ctx)
       if (template.processing === 'ai') {
@@ -4759,6 +4859,7 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     stageLayouts: library.stageLayouts,
     macros: library.macros,
     macroCollections: library.macroCollections,
+    timers: library.timers,
     playlistFolders: library.playlistFolders
   }
 }

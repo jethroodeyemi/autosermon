@@ -1,12 +1,12 @@
 /**
- * The Timer's switches, as they were kept before they moved into the timer.
+ * The schedule's switches, as they were kept before the main process had them.
  *
  * Auto play, Allow overrun, Use durations, Trigger once and Dynamic adjustment
- * used to be saved by the Timer screen in this window's localStorage, where the
+ * used to be saved by the page in this window's localStorage, where the
  * main-process timer (the clock every screen shows) never saw them. They are
- * the timer's own now, saved in timer.json with the rest of it. A church that
- * set them before keeps what it set: on the first start after the move,
- * whatever is stored here is handed to the timer once and then forgotten.
+ * saved in timer.json with the schedule now. A church that set them before
+ * keeps what it set: on the first start after the move, whatever is stored
+ * here is handed over once and then forgotten.
  */
 import type { OverrunPolicy } from '@shared/types'
 

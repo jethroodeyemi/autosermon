@@ -47,7 +47,6 @@ import type {
   TextTemplate,
   Theme,
   ThemeCategory,
-  TimerMode,
   TranscriptSession,
   TranscriptionMode,
   Verse,
@@ -226,6 +225,8 @@ export interface LibrarySnapshot {
   /** Macros, and the collections they are in. */
   macros: import('./types').Macro[]
   macroCollections: import('./types').MacroCollection[]
+  /** The timers; their clocks are `timers:states`. */
+  timers: import('./types').AppTimer[]
   /** Folders of playlists. */
   playlistFolders: import('./types').PlaylistFolder[]
   /**
@@ -527,7 +528,7 @@ export interface ApiSchema {
   'messages:saveTheme': (theme: MessageTheme) => Promise<MessageTheme>
   'messages:deleteTheme': (id: Id) => Promise<void>
   'library:search': (q: string) => Promise<
-    Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number; scheduleId?: Id; itemKind?: string; match?: string }>
+    Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number; scheduleId?: Id; match?: string }>
   >
 
   /* ----- documents / file formats ----- */
@@ -545,21 +546,30 @@ export interface ApiSchema {
     options?: { linesPerSlide?: number }
   ) => Promise<{ ok: boolean; created: ImportResult['created']; warnings: string[] }>
   /**
-   * `into` files the items the import makes: in that folder, and as that kind
-   * when it is a song or a presentation (a song taking the song colour where
-   * it had the presentation one; other kinds are ignored). Left out, or a
-   * field of it, main files them by kind as before.
+   * `folderId` is where the items it makes go; left out, or gone since, they
+   * are filed by what they are. `powerPoint` is how a PowerPoint file comes
+   * in; left out, as the last one did.
    */
-  'doc:import': (paths?: string[], into?: { folderId?: Id; kind?: import('./types').ItemKind }) => Promise<ImportResult>
+  'doc:import': (
+    paths?: string[],
+    into?: { folderId?: Id; powerPoint?: import('./import-files').PowerPointImport }
+  ) => Promise<ImportResult>
+  /** Whether PowerPoint is on this computer, to draw a deck's slides as it shows them. */
+  'doc:hasPowerPoint': () => Promise<boolean>
+  /** Whether what these text files hold is mostly lyrics, for the folder the import window offers. */
+  'doc:textIsLyrics': (paths: string[]) => Promise<boolean>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
   /**
    * `draft` is a template as the editor has it, unsaved, used in place of the
    * one `templateId` names; `warning` says why a template could not be followed.
+   * With no template, `linesPerSlide` cuts each block into slides of that many
+   * lines (1-12); left out, a slide is a whole blank-line separated block.
    */
   'doc:importText': (
     text: string,
     templateId: Id | null,
-    draft?: TextTemplate
+    draft?: TextTemplate | null,
+    options?: { linesPerSlide?: number }
   ) => Promise<{ slides: Slide[]; warning?: string }>
   /** `true` for several files; `{ directory: true }` for a folder picker. */
   'doc:openDialog': (
@@ -894,19 +904,32 @@ export interface ApiSchema {
   /** Hands a service the operator moved by hand back to the clock and the room. */
   'director:resume': () => Promise<import('./types').DirectorState>
 
-  /* ----- timer ----- */
+  /* ----- timers ----- */
   /**
-   * Applies a timer patch and returns the resulting state, so the caller can
-   * see what actually took effect (a target time is normalised, a duration is
-   * clamped). The Timer's switches ride here too, and are saved with the
-   * timer; only mode, duration or targetTime re-arm the clock.
+   * Saves a timer, new or edited. No two share a name (a second Welcome is
+   * Welcome 2), and a renamed one is renamed in the messages that show it.
+   */
+  'timers:save': (timer: import('./types').AppTimer) => Promise<import('./types').AppTimer>
+  /** Slides, messages, sessions and actions that name it are left; it reads as gone in them. */
+  'timers:delete': (id: Id) => Promise<void>
+  /** Where every timer stands; `timers:state` events follow. */
+  'timers:states': () => Promise<import('./types').AppTimerState[]>
+  'timers:start': (id: Id) => Promise<void>
+  'timers:pause': (id: Id) => Promise<void>
+  'timers:reset': (id: Id) => Promise<void>
+
+  /* ----- the schedule, and the timer it is on ----- */
+  /**
+   * Sets the schedule's switches, and the timer a control that names none
+   * drives (TimerState). Returns the resulting state, so the caller can see
+   * what actually took effect (a target time is normalised, a duration is
+   * clamped). Only mode, duration or targetTime set that timer's clock again.
    */
   'timer:set': (
     patch: Partial<{
-      mode: TimerMode
+      mode: import('./types').AppTimerMode
       duration: number
       targetTime: string
-      hidden: boolean
       autoPlay: boolean
       allowOverrun: boolean
       useDurations: boolean
@@ -922,7 +945,6 @@ export interface ApiSchema {
   'timer:setSchedule': (schedule: Schedule) => Promise<void>
   'timer:resetTriggers': () => Promise<void>
   'timer:state': () => Promise<import('./types').TimerState>
-  'timer:sessionFromPlaylist': (playlistId: Id) => Promise<Session[]>
   /**
    * The schedule another AutoSermon computer has loaded, fetched by the main
    * process (the renderer may only connect to this computer). `error` is the
@@ -977,6 +999,12 @@ export interface ApiSchema {
   'stream:graphicsCover': (outputId: string, covered: boolean) => Promise<void>
   /** For the stream window: the person detector's runtime and model, downloaded the first time. */
   'stream:visionFiles': () => Promise<{ loader: string; wasm: ArrayBuffer; model: ArrayBuffer }>
+  /** The video inputs this window shows now, under a name it gives itself: Auto framing follows only inputs shown somewhere. */
+  'inputs:showing': (surface: string, inputIds: Id[]) => Promise<void>
+  /** The video inputs shown in any window now. */
+  'inputs:inUse': () => Promise<Id[]>
+  /** Where Auto framing aims each input it follows, from the operator window, passed to every window. */
+  'inputs:framing': (frames: Record<Id, import('./types').FrameTarget | null>) => Promise<void>
   /** The Stream page is open (or not): its cameras and suggestions need the stream window running. */
   'stream:watch': (open: boolean) => Promise<void>
   /** From the stream window: a piece of the recording for this run. */
@@ -1087,7 +1115,7 @@ export const API_KEYS: ApiKey[] = [
   'macros:save', 'macros:delete', 'macros:saveCollections',
   'props:list', 'props:save', 'props:delete',
   'messages:save', 'messages:delete', 'messages:saveTheme', 'messages:deleteTheme',
-  'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
+  'doc:export', 'doc:import', 'doc:hasPowerPoint', 'doc:textIsLyrics', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
   'propresenter:scan', 'propresenter:pickWorkspace', 'propresenter:sync', 'propresenter:cancelSync',
   'media:list', 'media:urls', 'media:import', 'media:delete', 'media:url', 'media:reveal',
@@ -1113,13 +1141,14 @@ export const API_KEYS: ApiKey[] = [
   'program:displays', 'program:identifyScreens', 'program:state', 'program:snapshot',
   'program:looks', 'program:applyLook', 'program:saveLook', 'program:newLook', 'program:removeLook',
   'director:state', 'director:start', 'director:stop', 'director:autoLive', 'director:use', 'director:goToSegment', 'director:resume',
+  'timers:save', 'timers:delete', 'timers:states', 'timers:start', 'timers:pause', 'timers:reset',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:startSession', 'timer:next',
-  'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist', 'timer:scheduleFromPeer',
+  'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:scheduleFromPeer',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
   'recorder:openFolder', 'recorder:devices',
   'stream:state', 'stream:setKey', 'stream:clearKey', 'stream:start', 'stream:stop', 'stream:installEncoder',
   'stream:preview', 'stream:program', 'stream:cut', 'stream:transition', 'stream:take', 'stream:setOverlay',
-  'stream:setAutoMode', 'stream:graphicsCover', 'stream:watch', 'stream:visionFiles', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame',
+  'stream:setAutoMode', 'stream:graphicsCover', 'stream:watch', 'stream:visionFiles', 'inputs:showing', 'inputs:inUse', 'inputs:framing', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame',
   'atem:connect', 'atem:disconnect', 'atem:command',
   'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',
   'ai:assistantConfirm', 'ai:assistantAttach', 'ai:assistantStop',

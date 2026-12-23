@@ -1,5 +1,5 @@
 /* ============================================================
-   Timer screen — countdown, stage clock and service schedule.
+   Schedule screen.
    Values lifted from _design/AutoSermon.dc.html (<!-- TIMER -->).
    ============================================================ */
 
@@ -55,7 +55,7 @@
   color: var(--fg);
 }
 
-/* Header buttons: 30px, hairline, muted for the secondary ones. */
+/* Header buttons: 30px, hairline. */
 .hBtn {
   height: 30px;
   padding: 0 10px;
@@ -70,17 +70,6 @@
 .hBtn:hover {
   background: var(--hover);
 }
-.hBtnMuted {
-  color: var(--fg-muted);
-}
-.hBtnMuted:hover {
-  color: var(--fg);
-}
-.hBtnOn {
-  background: var(--hover);
-  color: var(--fg);
-  border-color: var(--border-hover);
-}
 
 /* ------------------------------------------------------ scroll body */
 
@@ -90,205 +79,6 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-}
-
-/* ----------------------------------------------------------- split */
-
-.split {
-  flex: none;
-  border-bottom: 1px solid var(--border);
-}
-
-.controls {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
-.fields {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.fieldLabel {
-  font-size: 11px;
-  color: var(--fg-subtle);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.timeInput {
-  width: 84px;
-  height: 56px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-lg);
-  background: var(--surface);
-  color: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 26px;
-  text-align: center;
-  outline: 0;
-  padding: 0;
-  transition: border-color 0.12s;
-}
-.timeInput:focus {
-  border-color: var(--border-focus);
-}
-/* Chromium spinners would fight the 26px mono type. */
-.timeInput::-webkit-outer-spin-button,
-.timeInput::-webkit-inner-spin-button {
-  appearance: none;
-  margin: 0;
-}
-
-.targetInput {
-  composes: timeInput;
-  width: 190px;
-  padding: 0 10px;
-}
-.targetInput::-webkit-calendar-picker-indicator {
-  filter: invert(0.55);
-  cursor: pointer;
-}
-
-.sep {
-  font-family: var(--font-mono);
-  font-size: 22px;
-  color: var(--fg-ghost);
-  padding-bottom: 14px;
-}
-
-.actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.startBtn {
-  height: 34px;
-  padding: 0 16px;
-  border: 1px solid var(--inverted);
-  border-radius: var(--r);
-  background: var(--inverted);
-  color: var(--inverted-fg);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  min-width: 90px;
-  transition: background 0.12s, border-color 0.12s;
-}
-.startBtn:hover {
-  background: var(--inverted-hover);
-  border-color: var(--inverted-hover);
-}
-
-.ghostBtn {
-  height: 34px;
-  padding: 0 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r);
-  background: transparent;
-  color: var(--fg);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-.ghostBtn:hover {
-  background: var(--hover);
-}
-/* ------------------------------------------------------ clock pane */
-
-.clockPane {
-  flex: 1;
-  padding: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  min-width: 0;
-  transition: background 0.3s;
-}
-
-.metaLabel {
-  font-size: 11px;
-  color: var(--fg-subtle);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.metaName {
-  font-size: 16px;
-  font-weight: 500;
-  margin-top: 4px;
-}
-
-.metaHint {
-  font-size: 12px;
-  color: var(--fg-subtle);
-  margin-top: 2px;
-}
-
-.clock {
-  font-family: var(--font-mono);
-  font-size: 96px;
-  font-weight: 500;
-  letter-spacing: -0.04em;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* --------------------------------------------------------- compact */
-
-.compact {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 24px;
-  padding: 32px 48px;
-  position: relative;
-  transition: background 0.3s;
-}
-
-.compactSession {
-  font-size: clamp(20px, 3.4vw, 44px);
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  text-align: center;
-}
-
-.compactClock {
-  font-family: var(--font-mono);
-  font-size: clamp(96px, 21vw, 320px);
-  font-weight: 500;
-  letter-spacing: -0.05em;
-  line-height: 0.9;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.compactNext {
-  font-size: clamp(13px, 1.6vw, 22px);
-  color: var(--fg-subtle);
-  text-align: center;
-}
-
-.compactExit {
-  position: absolute;
-  top: 16px;
-  right: 20px;
 }
 
 /* ----------------------------------------------------------- table */
@@ -301,7 +91,7 @@
 .thead,
 .row {
   display: grid;
-  grid-template-columns: 32px 1fr 200px 100px 180px 200px;
+  grid-template-columns: 32px 1fr 110px 120px 150px 150px;
   gap: 12px;
   align-items: center;
 }
@@ -376,6 +166,16 @@
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--fg-muted);
+}
+
+/* What the timer reads while the session runs on it, after its length. */
+.sessionTime {
+  margin-left: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--success);
+}
+.sessionTimeOver {
+  color: var(--danger);
 }
 
 .trigger {
@@ -674,9 +474,7 @@
 /*
  * What the app does during a session, beside its name.
  *
- * Quiet by default because on most rows it only confirms what the name already
- * says; a singing item is picked out because that is the one the song follower
- * runs through, and the one worth noticing when it is wrong.
+ * Quiet, because on most rows it only confirms what the name already says.
  */
 .kindTag {
   font-size: 11px;
@@ -687,11 +485,6 @@
   line-height: 16px;
   flex: none;
   white-space: nowrap;
-}
-
-.kindTagSings {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 /*
@@ -727,8 +520,8 @@
 }
 
 .pillOn {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--fg);
+  background: var(--hover);
   color: var(--fg);
 }
 
@@ -744,14 +537,4 @@
 .kindTagQuiet {
   color: var(--warning);
   border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-}
-
-/* Reset, when the type, length or target set will reach the clock with it (store timerDraft). */
-.ghostBtnPending {
-  border-color: var(--fg);
-}
-
-.pendingHint {
-  font-size: 12px;
-  color: var(--fg-muted);
 }

@@ -21,8 +21,8 @@
 }
 
 /*
- * Six tabs share the column: they close up, and a narrow column shortens
- * their names rather than pushing the last one out of sight.
+ * Six tabs share the column, edge to edge: a wide one spreads them, and a
+ * narrow one shortens their names rather than pushing the last out of sight.
  */
 .railTabs {
   flex: 1;
@@ -30,7 +30,7 @@
   gap: 0;
 }
 .railTabs > [role='tab'] {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 0 7px;
   white-space: nowrap;
@@ -117,6 +117,8 @@
 .tile {
   display: flex;
   flex-direction: column;
+  /* A button starts its contents at the left, each as wide as it likes: a long name ran on under its neighbours'. */
+  align-items: stretch;
   gap: 5px;
   padding: 0;
   border: 0;
@@ -365,30 +367,6 @@
   padding: 10px 12px;
   border-top: 1px solid var(--border);
 }
-.stageAuto {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--fg-subtle);
-}
-.stageAutoText {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-size: 12px;
-}
-.stageAutoText:disabled {
-  opacity: 0.5;
-}
 .stageMessage[data-stage-message-up] .textarea {
   border-color: var(--danger);
 }
@@ -463,11 +441,53 @@
   font-size: 12px;
   color: var(--fg-muted);
 }
-.timerSchedule {
+/* One thing a timer does by itself: when, and what. */
+.timerCue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.timerCueAt {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+/* What it does, in words, over the menu that changes it. */
+.timerCuePick {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 14px 0 8px;
+  gap: 8px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.timerCuePick:hover {
+  background: var(--hover);
+}
+.timerCuePick > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timerCuePick > svg {
+  flex: none;
+  color: var(--fg-subtle);
 }
 
 /* ------------------------------------------------------- media controls */
@@ -503,7 +523,7 @@
 }
 .transportTime {
   flex: none;
-  font-family: var(--mono, 'Geist Mono', monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-muted);
 }

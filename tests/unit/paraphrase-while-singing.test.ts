@@ -29,7 +29,7 @@ const contextSinging = (
           maxChunkWords: 0,
           priorChunks: 0
         },
-        general: { addDetectedToHistory: false }
+        general: {}
       }
     }),
     emit: () => undefined,
@@ -160,7 +160,7 @@ describe('paraphrase matching over an announced reference', () => {
             maxChunkWords: 0,
             priorChunks: 0
           },
-          general: { addDetectedToHistory: false }
+          general: {}
         }
       }),
       emit: () => undefined,

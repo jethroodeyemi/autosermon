@@ -200,9 +200,6 @@ test('the filename carries the schedule item that was running, not a fixed word'
   test.skip(!schedule || schedule.sessions.length === 0, 'no schedule to run an item from')
 
   const session = schedule!.sessions[0]
-  await invoke(h.page, 'settings:patch', {
-    recorder: { naming: 'session-timestamp' }
-  })
   await invoke(h.page, 'timer:startSession', session.id)
   await h.page.waitForTimeout(400)
 

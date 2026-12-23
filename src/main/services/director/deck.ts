@@ -1023,6 +1023,10 @@ export class DeckFollower {
    * where the sermon has got to, and the follower carries on from there.
    */
   sync(index: number | null, at: number): void {
+    this.goTo(index, at)
+  }
+
+  private goTo(index: number | null, at: number): void {
     if (index === this.place) return
     if (this.place !== null) this.left.set(this.place, at)
     this.cameFrom = this.place
@@ -1040,7 +1044,7 @@ export class DeckFollower {
   /** Records a move this follower made, once the screens have taken it, and what it was made on. */
   moved(index: number, at: number, why: string = 'words'): void {
     const from = this.place
-    this.sync(index, at)
+    this.goTo(index, at)
     if (why === 'words') this.confirmed = false
     this.lined = why === 'words' && index === this.lineTo
     this.linedFully = this.lined && this.lineFully
@@ -1161,7 +1165,7 @@ export class DeckFollower {
          */
         const n = request.slide
         if (to === null && place !== null && n !== undefined && this.pointLines[place + 1]?.has(n) && !this.pointLines[place]?.has(n)) to = place + 1
-      } else if (request.slide !== undefined) to = request.slide - 1
+      } else if (request.slide !== undefined) to = this.numbered(request.slide)
       // "Back to that slide" just after a "next slide" takes it back; otherwise it is the slide up, again.
       if (request.kind === 'again') {
         const last = this.lastAsked
@@ -1180,6 +1184,11 @@ export class DeckFollower {
       place = to
     }
     return moves
+  }
+
+  /** The place of the slide numbered `n`, for "go to slide five"; null or -1 for none to go to. */
+  protected numbered(n: number): number | null {
+    return n - 1
   }
 
   /** Whether every line of the slide up has been said since it went up (see COVERED_SHARE). */
@@ -1430,3 +1439,70 @@ export class DeckFollower {
     return null
   }
 }
+
+/**
+ * A deck with disabled slides, followed as the deck without them.
+ *
+ * Its places are the enabled slides', so "next slide" and the words of the
+ * sermon reach only those. To everything outside, a slide is its index in the
+ * item, as everywhere else.
+ */
+class EnabledDeck extends DeckFollower {
+  /** Each place's slide index. */
+  private readonly at: number[]
+
+  constructor(item: ServiceItem, options: DeckOptions = {}) {
+    const at = item.slides.flatMap((slide, i) => (slide.disabled ? [] : [i]))
+    super({ ...item, slides: at.map((i) => item.slides[i]!) }, options)
+    this.at = at
+  }
+
+  /** The place a slide is at: for a disabled one the operator put up, that of the slide before it, so the next follows it. */
+  private placeOf(index: number): number | null {
+    const after = this.at.findIndex((i) => i > index)
+    const place = (after < 0 ? this.at.length : after) - 1
+    return place < 0 ? null : place
+  }
+
+  private out(move: DeckMove | null): DeckMove | null {
+    return move && { ...move, to: this.at[move.to]! }
+  }
+
+  override get slide(): number | null {
+    const place = super.slide
+    return place === null ? null : this.at[place]!
+  }
+
+  override sync(index: number | null, at: number): void {
+    super.sync(index === null ? null : this.placeOf(index), at)
+  }
+
+  override moved(index: number, at: number, why?: string): void {
+    super.moved(this.at.indexOf(index), at, why)
+  }
+
+  override requests(line: string, text: string, at?: number): DeckMove[] {
+    return super.requests(line, text, at).map((move) => this.out(move)!)
+  }
+
+  override hear(...said: Parameters<DeckFollower['hear']>): DeckMove | null {
+    return this.out(super.hear(...said))
+  }
+
+  override meant(at: number): DeckMove | null {
+    return this.out(super.meant(at))
+  }
+
+  override slideQuoting(verses: Quoted[]): number | null {
+    const place = super.slideQuoting(verses)
+    return place === null ? null : this.at[place]!
+  }
+
+  protected override numbered(n: number): number | null {
+    return this.at.indexOf(n - 1)
+  }
+}
+
+/** The follower of a presentation: of its enabled slides only, when some are disabled. */
+export const followerOf = (item: ServiceItem, options?: DeckOptions): DeckFollower =>
+  item.slides.some((slide) => slide.disabled) ? new EnabledDeck(item, options) : new DeckFollower(item, options)

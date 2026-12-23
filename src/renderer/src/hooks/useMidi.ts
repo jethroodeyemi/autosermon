@@ -72,9 +72,6 @@ const run = (action: MidiAction): void => {
     case 'clearAudioLayer':
       void s.clearAudio()
       return
-    case 'blackout':
-      void window.autosermon['program:blackout'](!s.program.blackout)
-      return
     case 'timerStart':
       void window.autosermon['timer:start']()
       return

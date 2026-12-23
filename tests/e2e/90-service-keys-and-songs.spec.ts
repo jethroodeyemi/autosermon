@@ -73,7 +73,7 @@ test.beforeAll(async () => {
   asr = await startFakeAsr()
   await invoke(h.page, 'settings:patch', {
     transcription: { mode: 'remote', remoteUrl: asr.url },
-    songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true }
+    songs: { hotkeysEnabled: true }
   })
   for (const it of [song, deck]) await invoke(h.page, 'library:saveItem', it)
   await invoke(h.page, 'program:clear')
@@ -124,17 +124,31 @@ test.describe('one key, one thing', () => {
     await setStore('closeOverlays')
     await invoke(h.page, 'program:clear')
   })
+
+  test('a section key works in any presentation that has the section', async () => {
+    const talk = item('Keys Talk', 'presentation', [textSlide('Welcome'), textSlide('First point'), grouped('Say it together', 'Chorus')])
+    await invoke(h.page, 'library:saveItem', talk)
+    await setStore('refreshLibrary')
+    expect((await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).items.find((i) => i.id === talk.id)?.kind).toBe('presentation')
+    await open(talk)
+    await card(0).click()
+    await expect.poll(shown).toEqual({ itemId: talk.id, index: 0 })
+    await h.page.keyboard.press('c')
+    await expect.poll(shown, { timeout: 5000 }).toEqual({ itemId: talk.id, index: 2 })
+    await invoke(h.page, 'program:clear')
+  })
 })
 
 test.describe('songs made in the app', () => {
-  test('New song makes a song, with the pasted sections as groups, in Songs', async () => {
+  test('Import text makes a song, with the pasted sections as groups, in Songs', async () => {
     await open(deck)
     await h.page.click('button:has-text("+ Add content")')
-    await h.page.getByRole('menuitem').filter({ hasText: /^New song/ }).first().click()
-    const dialog = h.page.getByRole('dialog', { name: 'New song' })
+    await h.page.getByRole('menuitem').filter({ hasText: /^Import text/ }).first().click()
+    const dialog = h.page.getByRole('dialog', { name: 'Import text' })
     await expect(dialog).toBeVisible()
+    await dialog.getByLabel('Import into').selectOption('new')
     await dialog.getByLabel('Text to import').fill('[Verse 1]\nMade in the app today\n\nChorus:\nSing it once again')
-    await dialog.getByLabel('New item name').fill('Made In The App')
+    await dialog.getByLabel('Presentation name').fill('Made In The App')
     await expect(dialog).toContainText('2 slides ready', { timeout: 5000 })
     await dialog.getByRole('button', { name: 'Import' }).click()
 
@@ -147,16 +161,17 @@ test.describe('songs made in the app', () => {
     expect(snap.folders.find((f) => f.id === it.folderId)?.name).toBe('Songs')
   })
 
-  test('Type in the item menu turns a presentation into a song', async () => {
-    await open(deck)
-    await h.page.getByRole('button', { name: 'Service item options' }).click()
-    await h.page.getByRole('menuitem').filter({ hasText: /^Type/ }).first().locator('xpath=..').hover()
-    await h.page.waitForTimeout(400)
-    // The ticked kind makes the Type entries checkbox items.
-    await h.page.getByRole('menu', { name: 'Type' }).locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Song/ }).first().click()
-    await expect
-      .poll(async () => (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).items.find((i) => i.id === deck.id)?.kind)
-      .toBe('song')
+  test('a presentation becomes a song when lyrics are typed into it, and stops being one without them', async () => {
+    const kind = async (): Promise<string | undefined> =>
+      (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).items.find((i) => i.id === deck.id)?.kind
+    const lyrics = [
+      grouped('Morning light upon the mountain\nEvery valley hears it ring', 'Verse 1'),
+      grouped('Lift a song across the water\nAll the islands rise and sing', 'Chorus')
+    ]
+    await invoke(h.page, 'library:saveItem', { ...deck, slides: [...deck.slides, ...lyrics] })
+    await expect.poll(kind).toBe('song')
+    await invoke(h.page, 'library:saveItem', deck)
+    await expect.poll(kind).toBe('presentation')
   })
 })
 

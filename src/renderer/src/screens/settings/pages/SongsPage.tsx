@@ -49,9 +49,9 @@ const HexField: React.FC<{ group: Group; onCommit: (hex: string) => void }> = ({
     <Input
       mono
       value={draft ?? group.color}
-      aria-label={`${group.name} hex colour`}
+      aria-label={`${group.name} hex color`}
       aria-invalid={draft !== null && normaliseHex(draft) === null}
-      title={`${group.name} hex colour`}
+      title={`${group.name} hex color`}
       style={{ height: 28 }}
       onChange={(e) => {
         setDraft(e.target.value)
@@ -80,8 +80,8 @@ const GroupColor: React.FC<{ group: Group; onSave: (color: string) => Promise<un
         type="color"
         className={c.colorDot}
         value={held.shown}
-        title={`Pick a colour for ${group.name}`}
-        aria-label={`${group.name} colour`}
+        title={`Pick a color for ${group.name}`}
+        aria-label={`${group.name} color`}
         onChange={(e) => held.change(e.target.value)}
         onBlur={held.flush}
       />
@@ -163,21 +163,12 @@ export const SongsPage: React.FC = () => {
             checked={songs.hotkeysEnabled}
             onChange={(hotkeysEnabled) => void patchSettings({ songs: { hotkeysEnabled } })}
           />
-          <SwitchRow
-            label="Only when a song is open"
-            checked={songs.onlyWhenLyricDeck}
-            disabled={!songs.hotkeysEnabled}
-            onChange={(onlyWhenLyricDeck) => void patchSettings({ songs: { onlyWhenLyricDeck } })}
-          />
         </Card>
 
         <Card title="Groups">
           {groups.map((g, i) => (
             <div key={g.name} className={c.songRow}>
-              <span className={c.songName}>
-                <span className={c.swatch} style={{ background: g.color }} />
-                {g.name}
-              </span>
+              <span className={c.songName}>{g.name}</span>
               <GroupColor
                 group={g}
                 onSave={(color) => patchSettings({ songs: { groups: groups.map((x, j) => (j === i ? { ...x, color } : x)) } })}
@@ -220,7 +211,7 @@ export const SongsPage: React.FC = () => {
         open={resetOpen}
         title="Reset song groups"
         confirmLabel="Reset"
-        message="Colours and keys go back to their defaults."
+        message="Colors and keys go back to their defaults."
         onConfirm={() =>
           write(SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== OFF })))
         }

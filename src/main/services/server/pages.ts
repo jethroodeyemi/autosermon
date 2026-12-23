@@ -10,7 +10,8 @@
  */
 
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '../../../shared/entrance'
-import { EASE_CSS, FLOAT_TRAVEL, MOTION_BLUR, MOTION_TRAVEL, MOTION_ZOOM_FROM, SHINE_MASK, SIZE_FROM, TURN_FROM, motionKeyframes } from '../../../shared/motion'
+import { SESSION_TIMER_ID } from '../../../shared/timers'
+import { EASE_CSS, FLOAT_TRAVEL, MOTION_BLUR, MOTION_TRAVEL, MOTION_ZOOM_FROM, SHINE_MASK, SIZE_FROM, TICK_ANIMATION, TURN_FROM, motionKeyframes } from '../../../shared/motion'
 import { MAIN_SLOT, ROLE_PATTERNS, normalName } from '../../../shared/text-slots'
 
 /** HTML-escape for text interpolated into a page. */
@@ -261,9 +262,6 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 #medial{position:absolute;inset:0;background-position:center;background-repeat:no-repeat}
 #medial video{position:absolute;inset:0;width:100%;height:100%}
 #medial .dim{position:absolute;inset:0}
-#tbar{position:absolute;left:0;right:0;bottom:54px;text-align:center;opacity:0;transition:opacity 220ms ease;
-  font:600 104px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.7)}
-#tbar.over{color:#f87171}
 #net{position:fixed;left:18px;bottom:16px;display:flex;align-items:center;gap:8px;opacity:0;transition:opacity .35s ease;
   font:400 12px/1 Geist,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#a1a1a1;pointer-events:none}
 #net i{width:6px;height:6px;border-radius:50%;background:#a1a1a1;display:block;animation:bl 1.2s steps(1,end) infinite}
@@ -287,7 +285,7 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 /* A layer's own entrance (shared/motion.ts): the very keyframes the app's screens draw. */
 __MOTION__
 </style></head><body>
-<div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="tbar"></div><div id="black"></div></div>
+<div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="black"></div></div>
 <div id="net"><i></i><span>Reconnecting</span></div>
 <div id="offair"><span></span></div>
 <script>
@@ -299,11 +297,9 @@ var stage=document.getElementById('stage');
 var scenes=[document.getElementById('s0'),document.getElementById('s1')];
 var cur=0;
 var black=document.getElementById('black');
-var tbar=document.getElementById('tbar');
 var net=document.getElementById('net');
 var disp=(CFG&&CFG.display)||{};
-var prog=null,tmr=null,lastKey='@',clearTimer=0;
-var tBase=0,tAt=0,tRun=false;
+var prog=null,lastKey='@',clearTimer=0;
 /* This page's clock against the AutoSermon computer's: scrolling text keeps
    that computer's time, so it runs in step with the screens in the room. */
 var skew=0;
@@ -515,7 +511,7 @@ function marked(line,l){
   var parts=[];
   for(i=0;i<hs.length;i++)parts.push(rxEsc(hs[i]));
   var rx=new RegExp('('+parts.join('|')+')','g');
-  var col=css((l.style&&l.style.highlightColor)||'#8b9cf5')||'#8b9cf5';
+  var col=css((l.style&&l.style.highlightColor)||'#f0a24b')||'#f0a24b';
   var out='',last=0,m;
   while((m=rx.exec(line))!==null){
     if(!m[0].length){rx.lastIndex++;continue}
@@ -550,8 +546,9 @@ function fitMeta(st){
 /* ------------------------------------------------- message fill-ins */
 
 /* The same fill-ins as src/shared/messages.ts: {Name} typed before showing,
-   {Timer} and {Clock} live, kept current by paintTimer below. */
-var TOKRX=/\{([A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/g;
+   {Timer}, {Timer: Name} and {Clock} live, kept current by paintTimer below. */
+var TOKRX=/\{(timer\s*:\s*[^{}\s][^{}]{0,59}|[A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/gi;
+var OWNRX=/^timer\s*:\s*(.+)$/i;
 function fieldVal(values,name){
   values=values||{};
   if(typeof values[name]==='string')return values[name];
@@ -567,20 +564,25 @@ function tfmt(sec){
   return (neg?'-':'')+body;
 }
 function clockNow(){return new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
-function tokenNow(key){if(key==='clock')return clockNow();var r=remaining();return tfmt(r===null?0:shown(r))}
+function tokenNow(key,name){
+  if(key==='clock')return clockNow();
+  var s=ownNow(name?ownNamed(name):SESSION);return s===null?'':tfmt(s);
+}
 function msgBody(text,values,reserve){
   text=String(text==null?'':text);
   var out='',last=0,m;
   TOKRX.lastIndex=0;
   while((m=TOKRX.exec(text))!==null){
     out+=esc(text.slice(last,m.index));
-    var name=m[1].trim(),key=name.toLowerCase();
+    var name=m[1].trim(),key=name.toLowerCase(),named=OWNRX.exec(name);
+    named=named?named[1]:'';
+    if(named)key='timer';
     if(key==='timer'||key==='clock'){
       /* In scrolling text a live value keeps a fixed width, so the loop does
          not change length every time the timer ticks. */
-      out+='<span class="tok" data-tok="'+key+'" style="'+
+      out+='<span class="tok" data-tok="'+key+'"'+(named?' data-own="'+esc(named)+'"':'')+' style="'+
         (reserve?('display:inline-block;min-width:'+(key==='timer'?6:8)+'ch;text-align:center;'):'')+
-        'font-variant-numeric:tabular-nums">'+esc(tokenNow(key))+'</span>';
+        'font-variant-numeric:tabular-nums">'+esc(tokenNow(key,named))+'</span>';
     }else out+=esc(fieldVal(values,name));
     last=m.index+m[0].length;
   }
@@ -786,9 +788,11 @@ function layerBody(l,fill){
   }
   if(l.kind==='timer'){
     var mt=fitMeta(l.style);
-    return '<div class="ly" style="'+b+'"><div class="tx timerly" data-fmt="'+(l.format==='hms'?'hms':'ms')+
+    return '<div class="ly" style="'+b+'"><div class="tx timerly" data-fmt="'+(l.format==='hms'||l.format==='s'?l.format:'ms')+
+      (l.timerId?'" data-own="'+esc(l.timerId):'')+(l.pulse?'" data-pulse="1':'')+(mt.fit?'" data-max="'+mt.max:'')+
       '" data-hide="'+(l.hideWhenInactive?'1':'0')+'" data-end="'+(l.onEnd==='hide'?'hide':'zero')+
-      '" data-over="'+(l.onOverrun==='blink'?'blink':'color')+'" style="'+tCss(l.style)+'font-size:'+mt.max+'px">--:--</div></div>';
+      '" data-over="'+(l.onOverrun==='blink'?'blink':'color')+'" style="'+tCss(l.style)+
+      'font-variant-numeric:tabular-nums;white-space:nowrap;font-size:'+mt.start+'px">--:--</div></div>';
   }
   if(l.kind==='qr'){
     if(!l.text)return '';
@@ -848,8 +852,17 @@ function slideHtml(s,fill){
   if(!s)return '';
   var h=bgHtml(s.background||{});
   var ls=shownLayers(s.layers||[]);
-  for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill,i);
+  for(var i=0;i<ls.length;i++)h+=inBox(ls[i],layer(ls[i],fill,i));
   return h;
+}
+/* A slide's own layer set in its screen's theme's slide box (shared/slide-box.ts):
+   drawn as on a screen the box's size, cut to the box and its rounded corners. */
+function inBox(l,h){
+  var f=l&&l.inBox;
+  if(!f||!h)return h;
+  var r=f.rect||{},x=num(r.x,0),y=num(r.y,0);
+  return '<div style="position:absolute;left:'+x+'px;top:'+y+'px;width:'+num(r.w,W)+'px;height:'+num(r.h,H)+'px;overflow:hidden;border-radius:'+Math.max(0,num(f.radius,0))+'px">'+
+    '<div style="position:absolute;left:'+(num(f.x,0)-x)+'px;top:'+(num(f.y,0)-y)+'px;width:'+W+'px;height:'+H+'px;transform:scale('+num(f.scale,1)+');transform-origin:0 0">'+h+'</div></div>';
 }
 /* A slide's or a look's background: its fill, picture or video, and its dim. */
 function bgHtml(bg){
@@ -1063,6 +1076,8 @@ function applyOverlays(kind,list,fade){
 /* A font arriving after the first layout changes how long the words are:
    measure again, on the same clocks, so nothing starts over. */
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){
+  var ts=document.querySelectorAll('.timerly'),t;
+  for(t=0;t<ts.length;t++)ts[t].removeAttribute('data-shape');
   startScrolls(scenes[cur],prog&&prog.contentAt);
   var hosts=['props','messages'],j,key;
   for(j=0;j<hosts.length;j++){
@@ -1156,13 +1171,11 @@ function apply(st){
   prog=st;
   readAhead(st);
   keepUp(st);
-  /* Settings > Outputs > Timer font size, in pixels on this 1920x1080 stage. */
-  if(st)tbar.style.fontSize=Math.max(8,num(st.timerFontSize,150))+'px';
-  var dark=!st||!st.live||st.blackout||disp.blackout;
+  var dark=!st||!st.live||st.blackout;
   black.style.opacity=dark?'1':'0';
   var off=document.getElementById('offair');
   if(off){
-    var why=!st?'':(!st.live?'Output is off':((st.blackout||disp.blackout)?'Blacked out':''));
+    var why=!st?'':(!st.live?'Output is off':(st.blackout?'Blacked out':''));
     off.firstChild.textContent=why+(why&&disp.mirroring?' · '+disp.mirroring:'');
     off.style.opacity=why?'1':'0';
   }
@@ -1224,54 +1237,90 @@ function p2(n){return (n<10?'0':'')+n}
 function shown(sec){return sec>=0?Math.ceil(sec):Math.trunc(sec)}
 function fmt(sec,mode){
   var v=shown(sec),neg=v<0,s=Math.abs(v);
+  if(mode==='s')return (neg?'-':'')+s;
   var h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;
   var body=(mode==='hms'||h>0)?(p2(h)+':'+p2(m)+':'+p2(x)):(Math.floor(s/60)+':'+p2(x));
   return (neg?'-':'')+body;
 }
-function remaining(){
-  if(!tmr)return null;
-  return tRun?tBase-(Date.now()-tAt)/1000:tBase;
+/* The timers, by id, as the app last said: once a second while one runs. In
+   between, and through a drop in the wi-fi, each counts on here. */
+var own={};
+/* The one shown by what names no timer (src/shared/timers.ts SESSION_TIMER_ID); nothing shows it once it is deleted. */
+var SESSION='__SESSION__';
+function setOwn(list){
+  var next={},i,t;
+  for(i=0;list&&i<list.length;i++){
+    t=list[i];
+    if(t&&t.id)next[t.id]={t:t,v:num(t.value,num(t.seconds,0)),at:Date.now()};
+  }
+  own=next;
+  paintTimer();
 }
-/* The live fill-ins in messages: the timer and the time of day. */
+function ownNamed(name){
+  var k=String(name).trim().toLowerCase(),id;
+  for(id in own)if(Object.prototype.hasOwnProperty.call(own,id)&&String(own[id].t.name).trim().toLowerCase()===k)return id;
+  return '';
+}
+/* The second one shows (src/shared/timers.ts shownSeconds), or null when there is no such timer. */
+function ownNow(id){
+  var e=Object.prototype.hasOwnProperty.call(own,id)?own[id]:null;
+  if(!e)return null;
+  var up=e.t.mode==='elapsed',v=e.v;
+  if(e.t.running)v+=(up?1:-1)*(Date.now()-e.at)/1000;
+  /* Below zero only once the app has said so: not every timer goes on there. */
+  if(!up&&e.v>0&&v<0)v=0;
+  return (up?Math.floor(v):Math.ceil(v))||0;
+}
+/* The live fill-ins in messages: the timers and the time of day. */
 function paintTokens(){
   var toks=document.querySelectorAll('.tok'),i,now={};
   for(i=0;i<toks.length;i++){
-    var k=toks[i].getAttribute('data-tok');
-    if(!(k in now))now[k]=tokenNow(k);
-    if(toks[i].textContent!==now[k])toks[i].textContent=now[k];
+    var k=toks[i].getAttribute('data-tok'),o=toks[i].getAttribute('data-own')||'',key=k+':'+o;
+    if(!(key in now))now[key]=tokenNow(k,o);
+    if(toks[i].textContent!==now[key])toks[i].textContent=now[key];
   }
 }
+/* A timer's digits. In one that pulses they are a new element each second, so the pop starts over. */
+function putDigits(n,text){
+  if(n.getAttribute('data-pulse')!=='1'){n.textContent=text;return}
+  if(n.getAttribute('data-was')===text)return;
+  n.setAttribute('data-was',text);
+  n.innerHTML='<span style="display:inline-block;animation:__TICK__">'+esc(text)+'</span>';
+}
+/* A timer that fits its box is measured when its length changes (9:59 after
+   10:00) and not each second, with its digits at 0 and at rest, as on the
+   app's screens (lib/fit.ts). */
+function fitDigits(n){
+  if(!n.hasAttribute('data-max'))return;
+  var text=n.textContent,zeros=text.replace(/[0-9]/g,'0'),at=n.firstElementChild||n;
+  if(n.getAttribute('data-shape')===zeros)return;
+  n.setAttribute('data-shape',zeros);
+  at.textContent=zeros;
+  if(at!==n)at.style.animation='none';
+  fitOne(n);
+  at.textContent=text;
+  if(at!==n)at.style.animation='__TICK__';
+}
+/* A timer layer. */
+function paintLayer(n,id){
+  var s=ownNow(id),up=s!==null&&own[id].t.mode==='elapsed';
+  if(s===null||(n.getAttribute('data-hide')==='1'&&!own[id].t.running)||(s===0&&!up&&n.getAttribute('data-end')==='hide')){
+    n.style.visibility='hidden';
+    return;
+  }
+  n.style.visibility='visible';
+  putDigits(n,fmt(s,n.getAttribute('data-fmt')));
+  fitDigits(n);
+  if(!n.hasAttribute('data-ink'))n.setAttribute('data-ink',n.style.color);
+  var blink=n.getAttribute('data-over')==='blink';
+  if(s<0&&blink)n.classList.add('blink');else n.classList.remove('blink');
+  n.style.color=s<0&&!blink?'#f87171':n.getAttribute('data-ink');
+}
+/* Every one on the page: on the slide, and in the props and messages over it. */
 function paintTimer(){
   paintTokens();
-  var rem=remaining();
-  var visible=!!(prog&&prog.live&&!(prog.blackout||disp.blackout)&&(disp.showTimer==null?prog.showTimer:disp.showTimer)&&tmr&&rem!==null);
-  tbar.style.opacity=visible?'1':'0';
-  if(visible){
-    tbar.textContent=fmt(rem,'auto');
-    if(shown(rem)<0)tbar.classList.add('over');else tbar.classList.remove('over');
-  }
-  var ns=scenes[cur].querySelectorAll('.timerly');
-  for(var i=0;i<ns.length;i++){
-    var n=ns[i];
-    if(rem===null||(n.getAttribute('data-hide')==='1'&&(!tmr||(!tRun&&tBase===0)))){n.style.visibility='hidden';continue}
-    n.style.visibility='visible';
-    var over=shown(rem)<0;
-    if(rem<0&&n.getAttribute('data-end')==='hide'){n.style.visibility='hidden';continue}
-    n.textContent=fmt(over&&n.getAttribute('data-end')==='zero'&&!allowOver()?0:rem,n.getAttribute('data-fmt'));
-    if(over&&allowOver()){
-      if(n.getAttribute('data-over')==='blink')n.classList.add('blink');
-      else n.style.color='#f87171';
-    }else{n.classList.remove('blink')}
-  }
-}
-function allowOver(){return !!(tmr&&tmr.allowOverrun)}
-function setTimer(t){
-  if(!t)return;
-  tmr=t;
-  tBase=num(t.remaining,0);
-  tAt=Date.now();
-  tRun=!!t.running;
-  paintTimer();
+  var ns=document.querySelectorAll('.timerly');
+  for(var i=0;i<ns.length;i++)paintLayer(ns[i],ns[i].getAttribute('data-own')||SESSION);
 }
 window.setInterval(paintTimer,200);
 
@@ -1283,7 +1332,7 @@ function connect(){
   try{ws=new WebSocket(url)}catch(e){schedule();return}
   ws.onopen=function(){
     tries=0;backoff=600;net.style.opacity='0';
-    try{ws.send('{"sub":["program","timer"]}')}catch(e){}
+    try{ws.send('{"sub":["program","timers"]}')}catch(e){}
   };
   ws.onmessage=function(ev){
     var m=null;
@@ -1296,7 +1345,7 @@ function connect(){
       apply(d.state||null);
       return;
     }
-    if(m.ch==='timer'){setTimer(d.state||d);return}
+    if(m.ch==='timers'){setOwn(d.state);return}
   };
   ws.onerror=function(){try{ws.close()}catch(e){}};
   ws.onclose=function(){schedule()};
@@ -1324,7 +1373,9 @@ export const displayPage = (v: DisplayVars): string =>
       entrance: { ms: ENTRANCE_MS, stagger: ENTRANCE_STAGGER_MS, rise: ENTRANCE_RISE, zoomFrom: ENTRANCE_ZOOM_FROM, easing: ENTRANCE_EASING },
       motion: { ease: EASE_CSS, travel: MOTION_TRAVEL, blur: MOTION_BLUR, zoomFrom: MOTION_ZOOM_FROM, size: SIZE_FROM, turn: TURN_FROM, float: FLOAT_TRAVEL, shine: SHINE_MASK }
     }),
-    MOTION: motionKeyframes()
+    MOTION: motionKeyframes(),
+    TICK: TICK_ANIMATION,
+    SESSION: SESSION_TIMER_ID
   })
 
 /* -------------------------------------------------------------- remote */
@@ -1378,9 +1429,8 @@ body{padding:0}
 .deck button{border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
   padding:0;font-size:13px;color:var(--fg2)}
 .deck .next{font-size:15px;color:#000}
-.cuts{flex:none;margin:10px 20px 0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cuts{flex:none;margin:10px 20px 0;display:grid;gap:10px}
 .cuts button{height:52px;padding:0;font-size:13px}
-.cuts .lit{border-color:var(--dan);background:rgba(229,72,77,.14);color:#fca5a5}
 .rfoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:14px 20px 8px;font-size:11px;color:var(--fg3)}
 #toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);
@@ -1398,14 +1448,14 @@ body{padding:0}
 <div class="ft"><span id="nowl">Now showing</span><b id="nowct"></b></div>
 </div>
 <div class="tmr">
-<div><div class="k">Timer</div><div class="v" id="tv">--:--</div><div class="n" id="tn">idle</div></div>
+<div><div class="k" id="tk">Timer</div><div class="v" id="tv">--:--</div><div class="n" id="tn">idle</div></div>
 <div class="keys"><button id="tstart">Start</button><button id="tpause">Pause</button><button id="treset">Reset</button></div>
 </div>
 <div class="deck">
 <button id="prev"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>Previous</button>
 <button id="next" class="primary next"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>Next</button>
 </div>
-<div class="cuts"><button id="clear">Clear output</button><button id="black">Blackout</button></div>
+<div class="cuts"><button id="clear">Clear output</button></div>
 <div class="rfoot"><span>__DEVICE__ &middot; v__VERSION__</span><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
 </div>
 <div id="toast"></div>
@@ -1413,11 +1463,10 @@ body{padding:0}
 (function(){
 'use strict';
 var TOKEN=__TOKEN__;
-var tv=document.getElementById('tv'),tn=document.getElementById('tn'),now=document.getElementById('now');
+var tk=document.getElementById('tk'),tv=document.getElementById('tv'),tn=document.getElementById('tn'),now=document.getElementById('now');
 var nowk=document.getElementById('nowk'),nowct=document.getElementById('nowct'),nowbox=document.getElementById('nowbox');
 var clk=document.getElementById('clk');
 var live=document.getElementById('live'),livet=document.getElementById('livet'),toast=document.getElementById('toast');
-var blackBtn=document.getElementById('black');
 var tmr=null,prog=null,tBase=0,tAt=0,tRun=false,toastId=0;
 
 function say(msg){
@@ -1453,7 +1502,6 @@ tap('treset',function(){post('/timer/reset')});
 tap('next',function(){post('/output/next')});
 tap('prev',function(){post('/output/previous')});
 tap('clear',function(){post('/output/clear')});
-tap('black',function(){post('/output/blackout',{on:!(prog&&prog.blackout)})});
 
 function p2(n){return (n<10?'0':'')+n}
 /* The second the app's screens show (timer.ts displaySeconds). */
@@ -1464,11 +1512,16 @@ function fmt(sec){
   return (neg?'-':'')+(h>0?(p2(h)+':'+p2(m)+':'+p2(x)):(Math.floor(s/60)+':'+p2(x)));
 }
 function paint(){
-  if(tmr){
-    var rem=tRun?tBase-(Date.now()-tAt)/1000:tBase;
+  if(tmr&&tmr.timerId===null){
+    tk.textContent='Timer';tv.textContent='--:--';tn.textContent='no timers';tv.classList.remove('over');
+  }else if(tmr){
+    var up=tmr.mode==='elapsed',rem=tRun?tBase+(up?1:-1)*(Date.now()-tAt)/1000:tBase;
+    if(up)rem=Math.floor(rem);
+    /* The session on it, by name. */
+    tk.textContent=tmr.label||'Timer';
     tv.textContent=fmt(rem);
     if(shown(rem)<0)tv.classList.add('over');else tv.classList.remove('over');
-    tn.textContent=(tRun?'running':'paused')+' · '+(tmr.mode==='countto'?('to '+(tmr.targetTime||'--:--')):(Math.round((tmr.duration||0)/60)+' min'));
+    tn.textContent=(tRun?'running':'paused')+' · '+(up?'elapsed':tmr.mode==='countto'?('to '+(tmr.targetTime||'--:--')):(Math.round((tmr.duration||0)/60)+' min'));
     if(tRun)live.classList.remove('wait');
   }
   if(prog){
@@ -1510,7 +1563,6 @@ function paint(){
     for(j=0;j<msgs.length;j++)if(msgs[j]&&msgs[j].name)over.push(String(msgs[j].name));
     document.getElementById('nowl').textContent='Now showing'+(over.length?' · '+over.join(', '):'');
     if(prog.blackout||!prog.live)nowbox.classList.add('black');else nowbox.classList.remove('black');
-    if(prog.blackout)blackBtn.classList.add('lit');else blackBtn.classList.remove('lit');
   }
   // The wall clock, because a phone held in one hand is covering its own.
   var d=new Date();

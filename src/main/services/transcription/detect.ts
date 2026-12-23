@@ -1962,12 +1962,14 @@ export const chunkWords = (words: string[], min: number, max: number): string[] 
  */
 const QUOTE_WINDOWS: readonly number[] = [8, 14, 22]
 
+/** The fewest words worth matching: a shorter stretch fits half the Bible. */
+const QUOTE_MIN_WORDS = 6
+
+/** Earlier lines read with the newest, for a quotation split by a pause. */
+const PRIOR_LINES = 3
+
 /**
  * Every verse-sized piece of the window worth asking about, largest first.
- *
- * `maxChunkWords` still governs when the operator has set one; zero — which is
- * the default, and reads as "no limit" — now means the scales above rather
- * than one chunk of everything.
  *
  * Only pieces that reach into the newest line are returned. The window carries
  * the lines before it so a quotation split across two of them is still found
@@ -1976,10 +1978,9 @@ const QUOTE_WINDOWS: readonly number[] = [8, 14, 22]
  * the same answer — enough of it that the pass would still be running when the
  * next line superseded it.
  */
-export const quoteChunks = (words: string[], min: number, max: number, from = 0): string[] => {
-  const sizes = max > 0 ? [max] : [...QUOTE_WINDOWS].sort((a, b) => b - a)
-  const floor = Math.max(1, min)
-  if (words.length < floor) return []
+export const quoteChunks = (words: string[], from = 0): string[] => {
+  const sizes = [...QUOTE_WINDOWS].sort((a, b) => b - a)
+  if (words.length < QUOTE_MIN_WORDS) return []
   /*
    * Citations are taken out of the whole window and of the lines before it
    * separately, so the two word counts can disagree. Clamped here rather than
@@ -1989,7 +1990,7 @@ export const quoteChunks = (words: string[], min: number, max: number, from = 0)
   const newest = Math.min(Math.max(0, from), Math.max(0, words.length - 1))
   const out = new Set<string>()
   for (const size of sizes) {
-    for (const [start, end] of chunkRanges(words.length, Math.min(floor, size), size)) {
+    for (const [start, end] of chunkRanges(words.length, QUOTE_MIN_WORDS, size)) {
       if (end <= newest) continue
       out.add(words.slice(start, end).join(' '))
     }
@@ -3965,7 +3966,7 @@ export const createDetector = (
      */
     const priorWords =
       lines.length > 1 ? withoutCitations(lines.slice(0, -1).join(' ')).split(/\s+/).filter(Boolean).length : 0
-    const chunks = quoteChunks(words, para.minChunkWords, para.maxChunkWords, priorWords)
+    const chunks = quoteChunks(words, priorWords)
     if (!chunks.length) return []
 
     const t = translation()
@@ -4025,14 +4026,14 @@ export const createDetector = (
       const best = ranked[0]
       if (!best || best.percent < para.threshold) continue
       /*
-       * A rival is a verse that could have been offered instead. Under strict
-       * matching one that shares no wording with what was said never could:
+       * A rival is a verse that could have been offered instead. One that
+       * shares no wording with what was said never could:
        * "fear not, for I am with you, I will strengthen you and help you" is
        * Isaiah 41:10 at 77 with every word in it, and it was held back as a
        * near-tie with Daniel 10:19 at 76, which shares none of them.
        */
       const plausible = (h: (typeof ranked)[number]): boolean =>
-        !para.strict || overlapScore(chunk, h.hit.verse.text) >= 0.25
+        overlapScore(chunk, h.hit.verse.text) >= 0.25
       /*
        * Only for a clear quotation, though — half its words or more. "I was
        * twenty eight when I came to faith, and that was nineteen years ago"
@@ -4040,7 +4041,7 @@ export const createDetector = (
        * 0.29, and the genealogies beside it are exactly the family of verses
        * the margin is for.
        */
-      const clear = para.strict && overlapScore(chunk, best.hit.verse.text) >= 0.5
+      const clear = overlapScore(chunk, best.hit.verse.text) >= 0.5
       const runnerUp = clear ? ranked.slice(1).find(plausible) : ranked[1]
       if (runnerUp && best.percent - runnerUp.percent < DECISIVE_MARGIN) continue
       if (!plausible(best)) continue
@@ -5061,13 +5062,12 @@ export const createDetector = (
        * wrong place — so reading more earlier chunks made a quotation split by
        * a pause score lower, John 3:16 at 80 where the newest line alone gave
        * 96. Reduced to what each line added, the window is a list of arrivals
-       * again and `priorChunks` is how many of them go along for context.
+       * again and PRIOR_LINES is how many of them go along for context.
        */
-      const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
       lastLine = line
       lastLineRefs = new Set(inWindow.map(readAs))
       if (arrived) window.push(arrived)
-      if (window.length > priors + 1) window = window.slice(-(priors + 1))
+      if (window.length > PRIOR_LINES + 1) window = window.slice(-(PRIOR_LINES + 1))
 
       /*
        * And nothing to guess at where the speaker announced what he is reading.

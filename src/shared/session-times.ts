@@ -29,7 +29,7 @@ import type { OverrunPolicy, Session } from './types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-/** A part dynamic adjustment shrinks keeps at least this much, as on the Timer screen. */
+/** A part dynamic adjustment shrinks keeps at least this much, as on the Schedule page. */
 const SHORTEST_MS = 60_000
 /** A length when the sheet gives none. */
 export const DEFAULT_SESSION_SECONDS = 300
@@ -92,9 +92,16 @@ export interface SessionTiming {
  * each part counts its length from when it began.
  */
 export const sheetApplies = (sessions: readonly Session[], near: number): boolean => {
-  const printed = sessions.map((s) => clockNear(s.start, near)).filter((t): t is number => t !== null)
+  const printed: number[] = []
+  for (const session of sessions) {
+    // Read from the one before it: at half past ten at night, the 10:00 nearest is tomorrow's and the 11:00 this morning's.
+    const at = clockNear(session.start, printed.at(-1) ?? near)
+    if (at !== null) printed.push(at)
+  }
   if (!printed.length) return false
-  return near >= Math.min(...printed) - HOUR && near <= Math.max(...printed) + 1.5 * HOUR
+  const from = Math.min(...printed) - HOUR
+  const to = Math.max(...printed) + 1.5 * HOUR
+  return [-DAY, 0, DAY].some((day) => near >= from + day && near <= to + day)
 }
 
 /** When the morning is printed to end: the last printed item's end, read near `near`. */

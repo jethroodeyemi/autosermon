@@ -85,7 +85,7 @@ export const BibleScreen: React.FC = () => {
       const { items, activeItemId, ready } = useStore.getState()
       const item = items.find((i) => i.id === activeItemId)
       if (!item) {
-        push('warn', ready ? 'Open a service item in the Presentation tab first.' : 'The library is still loading. Try again in a moment.')
+        push('warn', ready ? 'Open a presentation in the Presentation tab first.' : 'The library is still loading. Try again in a moment.')
         return
       }
       void addSlides(item.id, assets.map(slideForAsset))

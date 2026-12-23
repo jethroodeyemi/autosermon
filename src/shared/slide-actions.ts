@@ -13,7 +13,7 @@
  * the main process reads them through `coerceSlideActions` before it keeps or
  * runs any; the renderer names them with `describeSlideAction`.
  */
-import type { Id, Macro, Slide, SlideAction } from './types'
+import type { Id, Macro, Slide, SlideAction, SlideActionDraft } from './types'
 import { makeId } from './defaults'
 
 /** More than any slide needs; a list longer than this is not one an operator built. */
@@ -68,6 +68,11 @@ export const coerceSlideAction = (raw: unknown): SlideAction | null => {
     case 'timer': {
       if (!(TIMER_OPS as readonly unknown[]).includes(raw.op)) return null
       const op = raw.op as TimerOp
+      // A timer by its id: it has a start, a pause and a reset; Next and the sessions are the schedule's.
+      if (raw.timerId !== undefined && raw.timerId !== null) {
+        const timerId = ref(raw.timerId)
+        return timerId && op !== 'next' ? { id, kind: 'timer', op, timerId } : null
+      }
       // Only Start names a session; on the others a session would mean nothing.
       const sessionId = op === 'start' ? ref(raw.sessionId) : null
       if (raw.sessionId !== undefined && raw.sessionId !== null && op === 'start' && !sessionId) return null
@@ -168,7 +173,7 @@ export const withActions = (slide: Slide, actions: SlideAction[]): Slide => {
 }
 
 /** An action before it has an id: what a menu entry makes. */
-export type ActionDraft = SlideAction extends infer A ? (A extends SlideAction ? Omit<A, 'id'> : never) : never
+export type ActionDraft = SlideActionDraft
 
 /** A new action with an id of its own. */
 export const newAction = (draft: ActionDraft): SlideAction => ({ ...draft, id: makeId() }) as SlideAction
@@ -179,6 +184,7 @@ export interface ActionNames {
   prop?: (id: Id) => string | undefined
   message?: (id: Id) => string | undefined
   session?: (id: Id) => string | undefined
+  timer?: (id: Id) => string | undefined
   stageLayout?: (id: Id) => string | undefined
   output?: (id: Id) => string | undefined
   look?: (id: Id) => string | undefined
@@ -219,6 +225,7 @@ export const describeSlideAction = (action: SlideAction, names: ActionNames = {}
     case 'message':
       return `${action.show ? 'Show' : 'Hide'} message ${quoted(names.message?.(action.messageId))}`
     case 'timer':
+      if (action.timerId) return `${action.op[0].toUpperCase()}${action.op.slice(1)} timer ${quoted(names.timer?.(action.timerId))}`
       if (action.op === 'start' && action.sessionId) return `Start ${quoted(names.session?.(action.sessionId))}`
       return action.op === 'next' ? 'Next session' : `${action.op[0].toUpperCase()}${action.op.slice(1)} timer`
     case 'stage-layout': {

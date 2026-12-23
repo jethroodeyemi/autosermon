@@ -12,11 +12,14 @@
  * opened again when the system's devices change; one that would not open for
  * another reason, such as another app having it, is tried again every few
  * seconds.
+ *
+ * Its picture is framed as the input says (Settings → Inputs → Framing):
+ * zoomed, panned and tilted, or following the person in it.
  */
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type { MediaCrop, VideoInput } from '@shared/types'
-import { cropTransform } from '@shared/media-fit'
 import { resolutionSize } from '@shared/inputs'
+import { useFramedPicture } from '@/framing/useFramedPicture'
 import { closeStream, deviceFailure, listDevices, openCamera, type DeviceFailure } from '@/stream/devices'
 import { CameraIcon } from '@/components/ui'
 
@@ -70,6 +73,7 @@ export const LiveInput: React.FC<{
   const index = input?.deviceIndex ?? 0
   const resolution = input?.resolution ?? 'auto'
   const frameRate = input?.frameRate ?? 30
+  useFramedPicture(video, input, Boolean(live && input && !holed), fit, crop)
   /*
    * A layout effect, so a page kept hidden (App's Freeze) lets go of the
    * camera as well: React 18 cleans up a layout effect when Suspense hides
@@ -159,17 +163,13 @@ export const LiveInput: React.FC<{
         autoPlay
         muted
         playsInline
-        style={{
-          ...FILL,
-          objectFit: fit,
-          // Zoomed in its box first, then turned round, so a mirrored camera still moves the way the operator drags it.
-          transform: [crop ? cropTransform(crop) : '', input.mirror ? 'scaleX(-1)' : ''].filter(Boolean).join(' ') || undefined
-        }}
+        // Its transform is the framing's (useFramedPicture): turned round first, then framed, then zoomed in its box, so a mirrored camera still moves the way the operator drags it.
+        style={{ ...FILL, objectFit: fit }}
       />
       {failure && device && showMissing && (
         <div style={{ ...FILL, display: 'grid', placeContent: 'center', gap: 2, padding: 6, textAlign: 'center', color: '#a1a1aa', fontSize: 12 }} data-video-input-failure={failure}>
           <span>{failure === 'missing' ? `${input.name} is not plugged in` : `Could not open ${input.name}`}</span>
-          {failure !== 'missing' && <span style={{ fontSize: 11, color: '#71717a' }}>{failure === 'denied' ? 'Allow the camera in Settings → Permissions' : 'Close other apps using it'}</span>}
+          {failure !== 'missing' && <span style={{ fontSize: 11, color: '#71717a' }}>{failure === 'denied' ? 'Allow the camera in Settings → Inputs' : 'Close other apps using it'}</span>}
         </div>
       )}
     </div>

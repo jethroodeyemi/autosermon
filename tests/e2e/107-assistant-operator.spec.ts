@@ -79,7 +79,7 @@ test.beforeAll(async () => {
   files = mkdtempSync(join(tmpdir(), 'spec107-files-'))
   h = await launch({ fakeAudio: true, env: { ...NO_AI_KEYS, OPENAI_API_KEY: 'spec107-not-a-real-key' } })
   await invoke<Settings>(h.page, 'settings:patch', {
-    ai: { defaultProvider: 'openai', defaultModel: 'fake-assistant', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1` } } }
+    ai: { defaultProvider: 'openai', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'fake-assistant' } } }
   })
   await openDrawer()
 })
@@ -158,7 +158,7 @@ test('a schedule with two sessions and a trigger, loaded in the Timer', async ()
   const schedule = (await invoke<{ schedules: Schedule[] }>(h.page, 'library:parts', ['schedules'], null)).schedules.find((s) => s.name === 'Sunday evening') as Schedule
   expect(schedule.sessions.map((s) => [s.name, s.duration])).toEqual([['Worship', 1200], ['Sermon', 2100]])
   expect(schedule.sessions[1]).toMatchObject({ triggerItemId: sermon.id, triggerSlideIndex: 0 })
-  // The Timer screen shows it, not only the timer behind it.
+  // The Schedule screen shows it, not only the timer behind it.
   await expect.poll(() => storeState<string>(h.page, 'schedule.name')).toBe('Sunday evening')
 })
 
@@ -207,19 +207,19 @@ test('a backup made', async () => {
 })
 
 test('deleting asks first: Cancel keeps the item, Confirm deletes it', async () => {
-  const target = (await items()).find((i) => i.name === 'Untitled item') as ServiceItem
-  model.script.push((req) => ({ calls: [act('delete_item', { itemId: itemId(req, 'Untitled item') })] }))
-  await ask('Delete the Untitled item')
+  const target = (await items()).find((i) => i.name === 'Untitled presentation') as ServiceItem
+  model.script.push((req) => ({ calls: [act('delete_item', { itemId: itemId(req, 'Untitled presentation') })] }))
+  await ask('Delete the Untitled presentation')
   const card = drawer().getByRole('group', { name: 'Confirm' }).last()
-  await expect(card).toContainText('Delete “Untitled item”')
+  await expect(card).toContainText('Delete “Untitled presentation”')
   model.script.push({ content: 'Kept it.' })
   await card.getByRole('button', { name: 'Cancel' }).click()
   await expect.poll(() => storeState<boolean>(h.page, 'assistantBusy')).toBe(false)
-  await expect(card).toContainText('Cancelled')
+  await expect(card).toContainText('Canceled')
   expect((await items()).some((i) => i.id === target.id)).toBe(true)
   expect(JSON.stringify(toolResults(model.requests.at(-1) as ChatRequest).at(-1))).toContain('"cancelled":true')
 
-  model.script.push((req) => ({ calls: [act('delete_item', { itemId: itemId(req, 'Untitled item') })] }))
+  model.script.push((req) => ({ calls: [act('delete_item', { itemId: itemId(req, 'Untitled presentation') })] }))
   await ask('Delete it after all')
   const again = drawer().getByRole('group', { name: 'Confirm' }).last()
   model.script.push({ content: 'Deleted it.' })

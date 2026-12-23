@@ -138,7 +138,7 @@ const openDeck = async (item: ServiceItem = song): Promise<void> => {
 
 test.beforeAll(async () => {
   h = await launch()
-  await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true } })
+  await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: true } })
   for (const item of [song, sectioned, plain, editDeck]) await invoke(h.page, 'library:saveItem', item)
   await h.page.evaluate(() => {
     const w = window as unknown as { __ACTIONS__: string[]; autosermon: { on: (cb: (e: { type: string; action?: string }) => void) => void } }
@@ -168,24 +168,12 @@ test.describe('a section key is a bare letter', () => {
     await expect.poll(liveIndex, { timeout: 5000 }).toBe(1)
   })
 
-  test('Ctrl+Shift+B is Blackout, and does not send the Bridge', async () => {
+  test('Ctrl+Shift+B, which was Blackout, does nothing: it does not send the Bridge', async () => {
     await openDeck()
-    const before = (await program()).blackout
-    /*
-     * A Mac's menu matches a key on the characters it types, which a key sent
-     * from a test does not carry for Shift+B. There the entry's own key is what
-     * a press is matched against, so that is checked, and the entry is run.
-     */
-    const press = async (): Promise<void> => {
-      if (process.platform !== 'darwin') return nativeKey(h, 'B', [MOD, 'shift'])
-      expect(await menuItem<string>(['Output', 'Blackout'], 'accelerator')).toBe('CmdOrCtrl+Shift+B')
-      await chooseMenu('Output', 'Blackout')
-    }
-    await press()
-    await expect.poll(async () => (await program()).blackout).toBe(!before)
-    expect(await liveIndex(), 'the Bridge went live under Blackout').toBeNull()
-    await press()
-    await expect.poll(async () => (await program()).blackout).toBe(before)
+    await nativeKey(h, 'B', [MOD, 'shift'])
+    await h.page.waitForTimeout(400)
+    expect((await program()).blackout, 'the old key still blacks the screens out').toBe(false)
+    expect(await liveIndex(), 'the Bridge went live').toBeNull()
   })
 
   test('Alt+B is not the Bridge either', async () => {
@@ -196,38 +184,23 @@ test.describe('a section key is a bare letter', () => {
   })
 })
 
-test.describe('Only when a song is open', () => {
-  test.afterAll(async () => {
-    await invoke(h.page, 'settings:patch', { songs: { onlyWhenLyricDeck: true } })
-  })
-
-  test('on, section keys leave a presentation alone; off, they work on its section names', async () => {
-    await invoke(h.page, 'settings:patch', { songs: { onlyWhenLyricDeck: true } })
+test.describe('the section keys, in whatever is open', () => {
+  test('they work in a song, and in a presentation whose slides have section names', async () => {
     await openDeck(sectioned)
     await h.page.keyboard.press('c')
-    await h.page.waitForTimeout(500)
-    expect(await liveIndex(), 'a presentation took a section key while the switch was on').toBeNull()
-
-    await invoke(h.page, 'settings:patch', { songs: { onlyWhenLyricDeck: false } })
-    await h.page.waitForTimeout(250)
-    await h.page.keyboard.press('c')
     await expect.poll(liveIndex, { timeout: 5000 }).toBe(1)
-    // A song works either way.
     await openDeck(song)
     await h.page.keyboard.press('b')
     await expect.poll(liveIndex, { timeout: 5000 }).toBe(2)
   })
 
-  test('E opens the editor on a plain presentation whichever way it is set', async () => {
-    for (const only of [true, false]) {
-      await invoke(h.page, 'settings:patch', { songs: { onlyWhenLyricDeck: only } })
-      await openDeck(plain)
-      await card(1).click()
-      await h.page.keyboard.press('e')
-      await expect.poll(() => storeState<boolean>(h.page, 'editorOpen'), { message: `E with the switch ${only ? 'on' : 'off'}` }).toBe(true)
-      await store('closeOverlays')
-      await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(false)
-    }
+  test('E opens the editor on a presentation with no sections', async () => {
+    await openDeck(plain)
+    await card(1).click()
+    await h.page.keyboard.press('e')
+    await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
+    await store('closeOverlays')
+    await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(false)
   })
 })
 
@@ -457,7 +430,7 @@ test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
     await bind('slideSearch', { key: 'Mod+é' })
     await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBeFalsy()
     // The menu was built, with the rest of it as it was.
-    expect(await accelerator('Output', 'Blackout')).toBe('CmdOrCtrl+Shift+B')
+    expect(await accelerator('Output', 'Clear Output')).toBe('CmdOrCtrl+Shift+X')
   })
 
   test('every key the menu is willing to show is one it can build with', async () => {
@@ -481,62 +454,6 @@ test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
       return bad
     }, spelled as string[])
     expect(refused, 'the menu refused these').toEqual([])
-  })
-})
-
-test.describe("Blackout's tick", () => {
-  const ticked = (): Promise<boolean> => menuItem<boolean>(['Output', 'Blackout'], 'checked')
-  /** Clicks the item, after the evaluate returns so what it does cannot race the reply. */
-  const clickBlackout = (): Promise<void> =>
-    h.app.evaluate(({ Menu }) => {
-      const item = Menu.getApplicationMenu()?.getMenuItemById('blackout')
-      setImmediate(() => item?.click())
-    })
-
-  test.beforeAll(async () => {
-    await invoke(h.page, 'program:blackout', false)
-    await expect.poll(ticked).toBe(false)
-  })
-  test.afterAll(async () => {
-    await invoke(h.page, 'program:blackout', false)
-  })
-
-  test('follows the program, whoever switches it', async () => {
-    await invoke(h.page, 'program:blackout', true)
-    await expect.poll(ticked, { message: 'the program is blacked out and the menu is not ticked' }).toBe(true)
-    // Shift+B, the key the header's button shares.
-    await openDeck()
-    await h.page.keyboard.press('Shift+B')
-    await expect.poll(async () => (await program()).blackout).toBe(false)
-    await expect.poll(ticked, { message: 'the program is back and the menu is still ticked' }).toBe(false)
-  })
-
-  test('a click after the program moved turns it the right way', async () => {
-    await invoke(h.page, 'program:blackout', true)
-    await expect.poll(ticked).toBe(true)
-    await clickBlackout()
-    await expect.poll(async () => (await program()).blackout).toBe(false)
-    await expect.poll(ticked, { message: 'the tick ended up opposite the program' }).toBe(false)
-    await clickBlackout()
-    await expect.poll(async () => (await program()).blackout).toBe(true)
-    await expect.poll(ticked).toBe(true)
-  })
-
-  test('the title bar shows the tick as it is', async () => {
-    test.skip(process.platform === 'darwin', 'a Mac has no title bar row')
-    await invoke(h.page, 'program:blackout', false)
-    await expect.poll(ticked).toBe(false)
-    await h.page.getByRole('menubar').getByRole('menuitem', { name: 'Output' }).click()
-    const entry = h.page.getByRole('menuitemcheckbox', { name: /Blackout/ })
-    await expect(entry).toHaveAttribute('aria-checked', 'false')
-    await h.page.keyboard.press('Escape')
-    await expect(entry).toBeHidden()
-    await invoke(h.page, 'program:blackout', true)
-    await expect.poll(ticked).toBe(true)
-    await h.page.getByRole('menubar').getByRole('menuitem', { name: 'Output' }).click()
-    await expect(entry).toHaveAttribute('aria-checked', 'true')
-    await h.page.keyboard.press('Escape')
-    await expect(entry).toBeHidden()
   })
 })
 
@@ -735,7 +652,7 @@ test.describe('Settings → Hotkeys records a key', () => {
   const resetKeys = (): Promise<unknown> =>
     invoke(h.page, 'settings:patch', {
       hotkeys: DEFAULT_HOTKEYS,
-      songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' })) }
+      songs: { hotkeysEnabled: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' })) }
     })
   /** A shortcut's row: the checkbox that turns it on is the one control that names it. */
   const row = (label: string) => h.page.getByLabel(`Enable ${label}`).locator('xpath=..')
@@ -745,8 +662,8 @@ test.describe('Settings → Hotkeys records a key', () => {
     await resetKeys()
     await store('closeOverlays')
     await store('setSettingsPage', 'hotkeys')
-    await expect(h.page.getByLabel('Enable Blackout')).toBeVisible({ timeout: 8000 })
-    await expect.poll(async () => (await saved()).blackout?.key).toBe('Shift+B')
+    await expect(h.page.getByLabel('Enable Clear video input')).toBeVisible({ timeout: 8000 })
+    await expect.poll(async () => (await saved()).clearVideoInputLayer?.key).toBe('Shift+V')
     await blurFocus(h.page)
     // A toast stays 4 s, so the last test's would answer for this one's.
     while ((await h.page.getByTitle('Dismiss').count()) > 0) await h.page.getByTitle('Dismiss').first().click({ timeout: 2000 }).catch(() => undefined)
@@ -759,54 +676,52 @@ test.describe('Settings → Hotkeys records a key', () => {
   })
 
   test('Set takes the next chord, and a modifier on its own does not end it', async () => {
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
-    await expect(row('Blackout').getByText('Press keys…')).toBeVisible()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
+    await expect(row('Clear video input').getByText('Press keys…')).toBeVisible()
     await h.page.keyboard.down('Shift')
     await h.page.keyboard.down('Alt')
-    await expect(row('Blackout').getByText('Press keys…'), 'a modifier alone ended the recording').toBeVisible()
+    await expect(row('Clear video input').getByText('Press keys…'), 'a modifier alone ended the recording').toBeVisible()
     await h.page.keyboard.press('L')
     await h.page.keyboard.up('Alt')
     await h.page.keyboard.up('Shift')
-    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+Alt+L')
-    await expect(row('Blackout').locator('kbd')).toHaveText(process.platform === 'darwin' ? '⌥⇧L' : 'Shift + Alt + L')
-    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
-    // Nothing else happened to the program while the key was being recorded.
-    expect((await program()).blackout).toBe(false)
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('Shift+Alt+L')
+    await expect(row('Clear video input').locator('kbd')).toHaveText(process.platform === 'darwin' ? '⌥⇧L' : 'Shift + Alt + L')
+    await expect(row('Clear video input').getByText('Press keys…')).toHaveCount(0)
   })
 
   test('Escape and Cancel stop recording and change nothing', async () => {
-    const set = row('Blackout').getByRole('button', { name: 'Set' })
+    const set = row('Clear video input').getByRole('button', { name: 'Set' })
     await set.click()
     await h.page.keyboard.press('Escape')
-    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
+    await expect(row('Clear video input').getByText('Press keys…')).toHaveCount(0)
     await set.click()
-    await row('Blackout').getByRole('button', { name: 'Cancel' }).click()
-    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
-    expect((await saved()).blackout.key).toBe('Shift+B')
+    await row('Clear video input').getByRole('button', { name: 'Cancel' }).click()
+    await expect(row('Clear video input').getByText('Press keys…')).toHaveCount(0)
+    expect((await saved()).clearVideoInputLayer.key).toBe('Shift+V')
   })
 
   test('a key another shortcut has is refused, and the shortcut keeps its own', async () => {
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('F1')
     await expect(toast(/is already used by Clear output/)).toBeVisible()
-    expect((await saved()).blackout.key).toBe('Shift+B')
-    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
+    expect((await saved()).clearVideoInputLayer.key).toBe('Shift+V')
+    await expect(row('Clear video input').getByText('Press keys…')).toHaveCount(0)
   })
 
   test('a shortcut that is off does not hold its key', async () => {
     await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'F1', enabled: false } } })
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('F1')
-    await expect.poll(async () => (await saved()).blackout.key).toBe('F1')
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('F1')
   })
 
   test('a menu command’s key is refused, and the menu does not run it', async () => {
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await nativeKey(h, 'N', [MOD])
-    await expect(toast(/is already used by New Item/)).toBeVisible()
-    expect((await saved()).blackout.key).toBe('Shift+B')
-    expect(await actions(), 'the menu ran New Item while its key was being recorded').toEqual([])
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await expect(toast(/is already used by New Presentation/)).toBeVisible()
+    expect((await saved()).clearVideoInputLayer.key).toBe('Shift+V')
+    expect(await actions(), 'the menu ran New Presentation while its key was being recorded').toEqual([])
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await nativeKey(h, 'Return', [MOD])
     await expect(toast(/is already used by Audience On/)).toBeVisible()
     expect(await actions()).toEqual([])
@@ -814,32 +729,32 @@ test.describe('Settings → Hotkeys records a key', () => {
 
   test('Alt and a menu’s letter is the title bar’s, and is refused too', async () => {
     test.skip(process.platform === 'darwin', 'a Mac has no title bar menus')
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('Alt+F')
     await expect(toast(/Alt \+ F is already used by the File menu/)).toBeVisible()
     await expect(h.page.getByRole('menu', { name: 'File' }), 'the File menu opened under the recorder').toHaveCount(0)
-    expect((await saved()).blackout.key).toBe('Shift+B')
+    expect((await saved()).clearVideoInputLayer.key).toBe('Shift+V')
   })
 
   test('a song section’s key is refused while the section has it', async () => {
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('C')
     await expect(toast(/C is already used by Chorus/)).toBeVisible()
-    expect((await saved()).blackout.key).toBe('Shift+B')
+    expect((await saved()).clearVideoInputLayer.key).toBe('Shift+V')
     // The section keys also answer to Shift, but a shortcut with Shift comes first, as Clear slide does.
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('Shift+J')
-    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+J')
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('Shift+J')
   })
 
   test('the slide arrows are for Next and Previous slide', async () => {
     await row('Next slide').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('ArrowRight')
     await expect.poll(async () => (await saved()).nextSlide.key).toBe('ArrowRight')
-    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await row('Clear video input').getByRole('button', { name: 'Set' }).click()
     await h.page.keyboard.press('ArrowLeft')
     await expect(toast(/is already used by Previous slide/)).toBeVisible()
-    expect((await saved()).blackout.key).toBe('Shift+B')
+    expect((await saved()).clearVideoInputLayer.key).toBe('Shift+V')
   })
 
   test('Slide search and Settings need Ctrl or Alt, or a function key: they work inside a text box', async () => {
@@ -857,37 +772,37 @@ test.describe('Settings → Hotkeys records a key', () => {
   })
 
   test('turning a shortcut on gives its key back, and is refused when someone has it now', async () => {
-    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'F1', enabled: false }, blackout: { key: 'F1', enabled: true } } })
-    await expect.poll(async () => (await saved()).blackout.key).toBe('F1')
+    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'F1', enabled: false }, clearVideoInputLayer: { key: 'F1', enabled: true } } })
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('F1')
     // Clicked, not checked: Playwright's check() fails when the box rightly stays as it was.
     await h.page.getByLabel('Enable Clear output').click()
     // A Mac writes the key as its keyboard does.
-    await expect(toast(/F1 is already used by Blackout/)).toBeVisible()
+    await expect(toast(/F1 is already used by Clear video input/)).toBeVisible()
     expect((await saved()).clearOutput.enabled).toBe(false)
     await expect(h.page.getByLabel('Enable Clear output')).not.toBeChecked()
 
-    await h.page.getByLabel('Enable Blackout').click()
-    await expect.poll(async () => (await saved()).blackout.enabled).toBe(false)
+    await h.page.getByLabel('Enable Clear video input').click()
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.enabled).toBe(false)
     await h.page.getByLabel('Enable Clear output').click()
     await expect.poll(async () => (await saved()).clearOutput.enabled).toBe(true)
-    await h.page.getByLabel('Enable Blackout').click()
+    await h.page.getByLabel('Enable Clear video input').click()
     await expect(toast(/F1 is already used by Clear output/)).toBeVisible()
-    expect((await saved()).blackout.enabled).toBe(false)
+    expect((await saved()).clearVideoInputLayer.enabled).toBe(false)
   })
 
   test('Reset to defaults asks first, and keeps the voice switch as it is', async () => {
-    await invoke(h.page, 'settings:patch', { hotkeys: { blackout: { key: 'Shift+J', enabled: true }, voiceSlideControl: { key: '', enabled: true } } })
-    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+J')
+    await invoke(h.page, 'settings:patch', { hotkeys: { clearVideoInputLayer: { key: 'Shift+J', enabled: true }, voiceSlideControl: { key: '', enabled: true } } })
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('Shift+J')
     await h.page.getByRole('button', { name: 'Reset to defaults' }).click()
     const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset shortcuts' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
-    expect((await saved()).blackout.key, 'Cancel reset the shortcuts').toBe('Shift+J')
+    expect((await saved()).clearVideoInputLayer.key, 'Cancel reset the shortcuts').toBe('Shift+J')
 
     await h.page.getByRole('button', { name: 'Reset to defaults' }).click()
     await dialog.getByRole('button', { name: 'Reset', exact: true }).click()
-    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+B')
+    await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('Shift+V')
     expect((await saved()).voiceSlideControl.enabled, 'Reset turned the voice commands off').toBe(true)
     await expect(toast('Shortcuts reset.')).toBeVisible()
   })
@@ -906,14 +821,14 @@ test.describe('Settings → Hotkeys records a key', () => {
 
 test.describe('Settings → Songs & lyrics', () => {
   type Group = { name: string; color: string; key: string; enabled: boolean }
-  type Songs = { hotkeysEnabled: boolean; onlyWhenLyricDeck: boolean; groups: Group[] }
+  type Songs = { hotkeysEnabled: boolean; groups: Group[] }
   const defaults: Group[] = SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
   const songs = (): Promise<Songs> => storeState<Songs>(h.page, 'settings.songs')
   const groupNow = async (name: string): Promise<Group> => (await songs()).groups.find((g) => g.name === name) as Group
   const resetSongs = (): Promise<unknown> =>
     invoke(h.page, 'settings:patch', {
       hotkeys: DEFAULT_HOTKEYS,
-      songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true, groups: defaults }
+      songs: { hotkeysEnabled: true, groups: defaults }
     })
   /** Changes one group, leaving the rest as the defaults. */
   const change = (name: string, over: Partial<Group>): Promise<unknown> =>
@@ -1050,7 +965,7 @@ test.describe('Settings → Songs & lyrics', () => {
   })
 
   test('the colour box keeps what is typed until it is a colour', async () => {
-    const hex = h.page.getByLabel('Chorus hex colour', { exact: true })
+    const hex = h.page.getByLabel('Chorus hex color', { exact: true })
     // Half a colour is not saved as the colour; the short form is read when the box is left.
     await hex.fill('#e0')
     await expect(hex).toHaveAttribute('aria-invalid', 'true')
@@ -1076,7 +991,7 @@ test.describe('Settings → Songs & lyrics', () => {
     await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#123456')
 
     // The picker beside it writes the same way.
-    await h.page.getByLabel('Chorus colour', { exact: true }).fill('#ff0000')
+    await h.page.getByLabel('Chorus color', { exact: true }).fill('#ff0000')
     await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#ff0000')
     await expect(hex).toHaveValue('#ff0000')
   })
@@ -1089,19 +1004,13 @@ test.describe('Settings → Songs & lyrics', () => {
     await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#ee0044')
     expect((await groupNow('Verse')).color, 'text that is not a colour was saved').toBe('#3b82f6')
     expect((await groupNow('Bridge')).enabled, 'a section with no key was switched on').toBe(false)
-    await expect(h.page.getByLabel('Verse hex colour', { exact: true })).toHaveValue('#3b82f6')
+    await expect(h.page.getByLabel('Verse hex color', { exact: true })).toHaveValue('#3b82f6')
   })
 
-  test('the Section hotkeys switch stops the keys, and Only when a song is open lets a presentation use them', async () => {
+  test('the Section hotkeys switch stops the keys and brings them back', async () => {
     const hotkeysSwitch = h.page.getByTitle(/^Section hotkeys/)
-    const onlySwitch = h.page.getByTitle(/^Only when a song is open/)
     await hotkeysSwitch.click()
     await expect.poll(async () => (await songs()).hotkeysEnabled).toBe(false)
-    // Greyed out, and a click that reaches it does nothing.
-    await expect(onlySwitch).toHaveClass(/disabledBlock/)
-    await onlySwitch.dispatchEvent('click')
-    await h.page.waitForTimeout(300)
-    expect((await songs()).onlyWhenLyricDeck, 'the greyed switch changed').toBe(true)
     await openDeck(song)
     await h.page.keyboard.press('c')
     await h.page.waitForTimeout(500)
@@ -1110,10 +1019,7 @@ test.describe('Settings → Songs & lyrics', () => {
     await store('setSettingsPage', 'songs')
     await hotkeysSwitch.click()
     await expect.poll(async () => (await songs()).hotkeysEnabled).toBe(true)
-    await expect(onlySwitch).not.toHaveClass(/disabledBlock/)
-    await onlySwitch.click()
-    await expect.poll(async () => (await songs()).onlyWhenLyricDeck).toBe(false)
-    await openDeck(sectioned)
+    await openDeck(song)
     await h.page.keyboard.press('c')
     await expect.poll(liveIndex, { timeout: 5000 }).toBe(1)
   })
@@ -1189,10 +1095,9 @@ test.describe('the shortcut sheet', () => {
     clearMessagesLayer: ['Slides', 'Clear messages'],
     clearVideoInputLayer: ['Slides', 'Clear video input'],
     clearAudioLayer: ['Slides', 'Clear audio'],
-    blackout: ['Slides', 'Blackout'],
-    quickImport: ['Slides', 'Quick import'],
-    toggleStageTimer: ['Timer', 'Start / pause stage timer'],
-    stageGoNext: ['Timer', 'Stage go next'],
+    quickImport: ['Slides', 'Import text'],
+    toggleStageTimer: ['Timer', 'Start / pause timer'],
+    stageGoNext: ['Timer', 'Next session'],
     quickTimer: ['Timer', 'Quick timer'],
     toggleRecording: ['Recorder', 'Start / stop recording']
   }
@@ -1233,7 +1138,7 @@ test.describe('the shortcut sheet', () => {
   const resetKeys = (): Promise<unknown> =>
     invoke(h.page, 'settings:patch', {
       hotkeys: DEFAULT_HOTKEYS,
-      songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' })) }
+      songs: { hotkeysEnabled: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' })) }
     })
 
   test.beforeEach(async () => {
@@ -1268,10 +1173,10 @@ test.describe('the shortcut sheet', () => {
 
   test('a key that was rebound shows its new key, and one switched off shows Off', async () => {
     await invoke(h.page, 'settings:patch', {
-      hotkeys: { blackout: { key: 'Shift+Alt+J', enabled: true }, clearMessagesLayer: { key: 'F6', enabled: false } }
+      hotkeys: { clearVideoInputLayer: { key: 'Shift+Alt+J', enabled: true }, clearMessagesLayer: { key: 'F6', enabled: false } }
     })
-    await expect.poll(async () => (await rowOf('Slides', 'Blackout'))?.combos).toEqual([caps('Shift+Alt+J')])
-    expect((await rowOf('Slides', 'Blackout'))?.off).toBe(false)
+    await expect.poll(async () => (await rowOf('Slides', 'Clear video input'))?.combos).toEqual([caps('Shift+Alt+J')])
+    expect((await rowOf('Slides', 'Clear video input'))?.off).toBe(false)
     const messages = await rowOf('Slides', 'Clear messages')
     expect(messages?.off, 'a shortcut that is off is not marked').toBe(true)
     expect(messages?.combos, 'its key is still shown').toEqual([caps('F6')])
@@ -1287,14 +1192,13 @@ test.describe('the shortcut sheet', () => {
     const accel = async (...path: string[]): Promise<string[]> => caps(chordOf(await menuItem<string>(path, 'accelerator')) ?? '')
     const menus: Array<[label: string, path: string[]]> = [
       ['New playlist', ['File', 'New Playlist']],
-      ['New item', ['File', 'New Item']],
+      ['New presentation', ['File', 'New Presentation']],
       ['Import…', ['File', 'Import…']],
       ['Export…', ['File', 'Export…']],
       // Ctrl+Alt is AltGr on Windows and Linux, so Back Up has a key on a Mac alone.
       ...(process.platform === 'darwin' ? ([['Back up…', ['File', 'Back Up…']]] as Array<[string, string[]]>) : []),
       ['Audience on', ['Output', 'Audience On']],
-      ['Clear output', ['Output', 'Clear Output']],
-      ['Blackout', ['Output', 'Blackout']]
+      ['Clear output', ['Output', 'Clear Output']]
     ]
     for (const [label, path] of menus) {
       const row = rows.find((r) => r.group === 'Menus' && r.label === label)
@@ -1327,13 +1231,13 @@ test.describe('the shortcut sheet', () => {
   test('the song sections list every section that has a key, and say when the keys are off', async () => {
     const enabled = SONG_GROUPS.filter(([, , key]) => key !== 'Off')
     expect(enabled.length, 'the default sections: more than the sheet used to show').toBeGreaterThan(10)
-    const row = await rowOf('Song sections', 'Jump to a song section')
+    const row = await rowOf('Sections', 'Jump to a section')
     expect(row?.songs).toEqual(enabled.map(([name, , key]) => ({ name, key })))
-    expect(row?.desc).toBe('While a song is open')
+    expect(row?.desc).toBe('In the open presentation')
     expect(row?.off).toBe(false)
 
     await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: false } })
-    await expect.poll(async () => (await rowOf('Song sections', 'Jump to a song section'))?.desc).toBe('Turned off in Settings → Songs & lyrics')
+    await expect.poll(async () => (await rowOf('Sections', 'Jump to a section'))?.desc).toBe('Turned off in Settings → Songs & lyrics')
     // A section whose switch is off is not in the list, and none left says so.
     await invoke(h.page, 'settings:patch', {
       songs: { hotkeysEnabled: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: false })) }
@@ -1359,7 +1263,7 @@ test.describe('the shortcut sheet', () => {
     await expect(dialog()).toBeHidden()
     expect(await storeState<string>(h.page, 'screen')).toBe('settings')
     expect(await storeState<string>(h.page, 'settingsPage')).toBe('hotkeys')
-    await expect(h.page.getByLabel('Enable Blackout')).toBeVisible()
+    await expect(h.page.getByLabel('Enable Clear video input')).toBeVisible()
     await goTo(h.page, 'service')
   })
 

@@ -134,7 +134,7 @@ const PalettePreviewView: React.FC<PalettePreviewProps> = ({ hit, verse, onOpen,
   const sub = verse
     ? verse.verse.translation
     : item
-      ? `${item.kind.charAt(0).toUpperCase()}${item.kind.slice(1)} · ${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}`
+      ? `${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}`
       : (hit?.sub ?? '')
 
   return (

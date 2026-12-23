@@ -15,7 +15,6 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { DisplayInfo, Output, OutputRole } from '@shared/types'
 import { displayColor } from '@shared/display-colors'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
-import { scriptureThemeOf } from '@shared/scripture-themes'
 import { Badge, Button, Card, Row, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useStore } from '@/store'
 import { NoteRow, SegRow, SelectRow, SwitchRow } from '../SettingsScreen'
@@ -122,7 +121,7 @@ const DisplayMap: React.FC<{
   displays: DisplayInfo[]
   outputs: Output[]
   live: boolean
-  onMenu: (e: React.MouseEvent, driver: Output | null, label: string) => void
+  onMenu: (e: React.MouseEvent, driver: Output, label: string) => void
 }> = ({ displays, outputs, live, onMenu }) => {
   const placed = displays.map((d, i) => {
     const same = displays.slice(0, i).filter((o) => o.bounds.x === d.bounds.x && o.bounds.y === d.bounds.y).length
@@ -145,7 +144,7 @@ const DisplayMap: React.FC<{
               className={c.displayMapScreen}
               data-display={d.id}
               data-display-color={color}
-              title={`${label}${d.label !== label ? ` · ${d.label}` : ''} · ${d.bounds.width}×${d.bounds.height} — right-click for options`}
+              title={`${label}${d.label !== label ? ` · ${d.label}` : ''} · ${d.bounds.width}×${d.bounds.height}${driver ? ' — right-click for options' : ''}`}
               style={{
                 left: `${((x - left) / width) * 100}%`,
                 top: `${((y - top) / height) * 100}%`,
@@ -154,7 +153,7 @@ const DisplayMap: React.FC<{
                 borderColor: color,
                 background: `color-mix(in srgb, ${color} 22%, var(--surface))`
               }}
-              onContextMenu={(e) => onMenu(e, driver, label)}
+              onContextMenu={(e) => driver && onMenu(e, driver, label)}
             >
               <span className={c.displayMapNumber} style={{ color }}>
                 {i + 1}
@@ -181,7 +180,6 @@ export const OutputsCard: React.FC = () => {
   const openStageEditor = useStore((st) => st.openStageEditor)
   const { push } = useToast()
   const { menu, openAt } = useMenu()
-  const openThemeEditor = useStore((st) => st.openThemeEditor)
 
   const [busy, setBusy] = useState(false)
 
@@ -221,52 +219,30 @@ export const OutputsCard: React.FC = () => {
       ? (stageLayoutFor(stageLayouts, o)?.name ?? 'Stage')
       : (themes.find((t) => t.id === o.themeId)?.name ?? 'As designed')
 
-  /** The theme a screen sets verses in, as the library has it: its own, else the default. */
-  const scriptureThemeFor = (o: Output | null): string | null => {
-    const id = scriptureThemeOf(themes, o?.scriptureLayoutId, program.scriptureLayoutId).id
-    return themes.some((t) => t.id === id) ? id : null
-  }
-
-  /** Right-click on a monitor or a placeholder: design it, or switch it off. */
-  const surfaceMenu = (o: Output | null, label: string): MenuItemSpec[] => [
-    isStageOutput(o)
-      ? {
-          label: `Edit “${label}” stage layout…`,
-          onSelect: () => openStageEditor(stageLayoutFor(stageLayouts, o)?.id ?? null, o?.id ?? null)
-        }
-      : {
-          label: `Edit “${label}” scripture theme…`,
-          disabled: scriptureThemeFor(o) === null,
-          onSelect: () => {
-            const id = scriptureThemeFor(o)
-            if (id) openThemeEditor(id)
-          }
-        },
-    ...(o
-      ? ([
+  /** Right-click on a screen: a stage screen's layout, on or off, and Remove where there is no monitor. */
+  const surfaceMenu = (o: Output, label: string): MenuItemSpec[] => [
+    ...(isStageOutput(o)
+      ? [
+          {
+            label: `Edit “${label}” stage layout…`,
+            onSelect: () => openStageEditor(stageLayoutFor(stageLayouts, o)?.id ?? null, o.id)
+          },
+          { sep: true }
+        ]
+      : []),
+    {
+      label: o.enabled ? 'Turn off' : 'Turn on',
+      onSelect: () => void patch(o.id, { enabled: !o.enabled })
+    },
+    ...(o.windowed || disconnected(o)
+      ? [
           { sep: true },
           {
-            label: o.enabled ? 'Turn off' : 'Turn on',
-            onSelect: () => void patch(o.id, { enabled: !o.enabled })
-          },
-          {
-            label: o.blackout ? 'End blackout' : 'Black out',
-            onSelect: () => void patch(o.id, { blackout: !o.blackout })
-          },
-          ...(o.windowed || disconnected(o)
-            ? [
-                { sep: true },
-                {
-                  label: o.windowed ? 'Remove placeholder' : 'Remove screen',
-                  danger: true,
-                  onSelect: () =>
-                    void run('Could not remove that output.', () =>
-                      window.autosermon['program:removeOutput'](o.id)
-                    )
-                }
-              ]
-            : [])
-        ] satisfies MenuItemSpec[])
+            label: o.windowed ? 'Remove placeholder' : 'Remove screen',
+            danger: true,
+            onSelect: () => void run('Could not remove that output.', () => window.autosermon['program:removeOutput'](o.id))
+          }
+        ]
       : [])
   ]
 
@@ -314,7 +290,7 @@ export const OutputsCard: React.FC = () => {
         Monitors and placeholders, together, because they are the same thing to
         the operator: a surface the program can be sent to. A monitor arrives
         by being plugged in; a placeholder by being made here. Right-click
-        either to design what it shows.
+        either to turn it on or off.
       */}
       {/*
         The monitors as the computer has them arranged, each in its colour, the
@@ -380,13 +356,11 @@ export const OutputsCard: React.FC = () => {
           key={o.id}
           className={c.outputBlock}
           data-output={o.id}
-          /* Right-click a screen to design it, as the slide list does. */
           onContextMenu={(e) =>
             /*
-              The same menu as the screen's tile, so both open the editor on
-              this screen's theme, and neither offers to remove a monitor —
-              the main process refuses that, and a monitor's output comes back
-              the moment the screen is seen again.
+              The same menu as the screen's tile. Neither offers to remove a
+              monitor: the main process refuses that, and a monitor's output
+              comes back the moment the screen is seen again.
             */
             openAt(e, surfaceMenu(o, o.name))
           }
@@ -512,20 +486,9 @@ export const OutputsCard: React.FC = () => {
                   )}
                 </span>
               </Row>
-
-              <SwitchRow
-                label="Timer on this screen"
-                checked={o.showTimer}
-                onChange={(showTimer) => void patch(o.id, { showTimer })}
-              />
             </>
           )}
 
-          <SwitchRow
-            label="Blackout this screen"
-            checked={o.blackout}
-            onChange={(blackout) => void patch(o.id, { blackout })}
-          />
         </div>
       ))}
       {menu}

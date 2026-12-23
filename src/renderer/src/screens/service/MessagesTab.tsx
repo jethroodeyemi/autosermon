@@ -9,8 +9,9 @@
  */
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import type { Message } from '@shared/types'
-import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageParts, messageTextLayerId, missingFields } from '@shared/messages'
+import type { AppTimer, Id, Message } from '@shared/types'
+import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageParts, messageTextLayerId, missingFields, timerToken } from '@shared/messages'
+import { SESSION_TIMER_ID, timerNamed } from '@shared/timers'
 import { useStore } from '@/store'
 import {
   Button,
@@ -28,7 +29,7 @@ import { SlideViewAuto } from '@/components/slide/SlideView'
 import { blankMessage, copyMessage } from '@/lib/overlays'
 import { useAssetResolver } from './SlideCard'
 import { TransitionSlider } from './TransitionSlider'
-import { TimerCard } from './TimerTab'
+import { TimerCard } from './TimerCard'
 import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -302,6 +303,7 @@ const MessageDetail: React.FC<{
 }> = ({ message, up, ask, open }) => {
   const saveMessage = useStore((st) => st.saveMessage)
   const messageThemes = useStore((st) => st.messageThemes)
+  const timers = useStore((st) => st.timers)
   const resolveAsset = useAssetResolver()
   const { push } = useToast()
   const { menu, openUnder } = useMenu()
@@ -340,7 +342,14 @@ const MessageDetail: React.FC<{
   }, [message.dismiss])
 
   const fields = useMemo(() => messageFields(text), [text])
-  const showsTimer = useMemo(() => messageParts(text).some((p) => p.kind === 'live' && p.token === 'timer'), [text])
+  /** The timers the words show ({Timer}, {Timer: Welcome}), each once. */
+  const shownTimers = useMemo(() => {
+    const shown = messageParts(text).flatMap((p) =>
+      p.kind === 'live' && p.token === 'timer' ? [p.timer ? timerNamed(timers, p.timer) : timers.find((t) => t.id === SESSION_TIMER_ID)] : []
+    )
+    return [...new Set(shown)].filter((t): t is AppTimer => t !== undefined)
+  }, [text, timers])
+  const [openTimer, setOpenTimer] = useState<Id | null>(null)
   const theme = messageThemes.find((t) => t.id === message.themeId) ?? messageThemes[0] ?? null
 
   /*
@@ -450,8 +459,13 @@ const MessageDetail: React.FC<{
               openUnder(
                 e,
                 [
-                  { label: 'Timer', right: '{Timer}', onSelect: () => insert('{Timer}') },
-                  { label: 'Clock', right: '{Clock}', onSelect: () => insert('{Clock}') },
+                  // {Timer} is the Session timer, under whatever name it has now.
+                  ...timers.map((t) => ({
+                    label: t.name,
+                    right: 'Timer',
+                    onSelect: () => insert(timerToken(t.id === SESSION_TIMER_ID ? undefined : t.name))
+                  })),
+                  { label: 'Clock', onSelect: () => insert('{Clock}') },
                   { label: 'Fill-in…', onSelect: () => setAskingField(true) }
                 ],
                 180
@@ -476,8 +490,10 @@ const MessageDetail: React.FC<{
         />
       </div>
 
-      {/* The timer {Timer} shows, set and started here, as ProPresenter shows a message's timer in the message. */}
-      {showsTimer && <TimerCard startOpen={false} where="message" />}
+      {/* The timers it shows, set and started here, as ProPresenter shows a message's timer in the message. */}
+      {shownTimers.map((t) => (
+        <TimerCard key={t.id} timer={t} where="message" open={openTimer === t.id} onOpen={(on) => setOpenTimer(on ? t.id : null)} />
+      ))}
 
       {fields.map((field) => (
         <label key={field} className={r.field}>

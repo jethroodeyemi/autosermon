@@ -64,6 +64,8 @@ export interface InspectorLayerProps {
    * `main` is the theme's own box, Text, which is always one.
    */
   themeBox?: { on: boolean; main: boolean; onChange: (on: boolean) => void }
+  /** In a theme, whether slides' own pictures and videos fit inside this layer (shared/slide-box.ts). */
+  slideBox?: { on: boolean; onChange: (on: boolean) => void }
   /** The text boxes a Visibility condition can name: the slide's, or the theme's. */
   boxNames: string[]
   /** The layer's Visibility (shared/visibility.ts); null is Always. */
@@ -84,6 +86,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   onMedia,
   onPickMedia,
   themeBox,
+  slideBox,
   boxNames,
   onShowWhen,
   onDuplicate,
@@ -174,6 +177,13 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             onChange={(e) => themeBox.onChange(e.target.checked)}
           />
           Styles slides’ “{layer.name}” text
+        </label>
+      )}
+
+      {slideBox && (
+        <label className={s.check} title="Each slide’s own pictures, videos and fixed text boxes are scaled to fit in this layer">
+          <input type="checkbox" aria-label="Slides fit inside" checked={slideBox.on} onChange={(e) => slideBox.onChange(e.target.checked)} />
+          Slides fit inside
         </label>
       )}
 

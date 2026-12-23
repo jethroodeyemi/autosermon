@@ -19,7 +19,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { devModels, invoke, launch, storeState, type Harness } from './helpers'
+import { NO_AI_KEYS, devModels, invoke, launch, storeState, type Harness } from './helpers'
 import type { Detection, TranscriptLine } from '../../src/shared/types'
 
 const SERMON = process.env.SERMON ?? ''
@@ -64,7 +64,8 @@ test('play a sermon through the app', async () => {
   const found = engine()
   test.skip(!found, 'no whisper engine and model on this machine')
 
-  const h: Harness = await launch()
+  // With a key in the environment the app would ask a model which verses were meant; only NOTES=1 may use one.
+  const h: Harness = await launch(process.env.NOTES === '1' ? {} : { env: NO_AI_KEYS })
   const audio = pcmOf(SERMON)
   const seconds = audio.length / 16_000
 
@@ -90,8 +91,6 @@ test('play a sermon through the app', async () => {
       searchMode: 'offline',
       paraphrase: {
         enabled: true,
-        strict: true,
-        mode: 'offline',
         threshold: Number(process.env.THRESHOLD ?? '75')
       },
       /*

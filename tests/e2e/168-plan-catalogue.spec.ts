@@ -7,14 +7,14 @@
  * gateway (./cloud-gateway.ts) and check what an operator actually meets:
  *
  *   1. Standard switched off is offered nowhere: not in setup's plan step,
- *      not in Settings → Account, and every upgrade names Pro instead, in the
- *      window's Web output lock and at the main process's display route.
+ *      and every upgrade names Pro instead: Settings → Account's note on more
+ *      devices, the Web output lock, and the main process's display route.
  *      Switched back on, it is back at the next refresh.
  *   2. The list read survives a relaunch with no network.
  *   3. A server from before the plan table answers a 404 page: the bundled
  *      table stays in force, and the app does not keep asking.
  *   4. A church still on Standard after it is switched off keeps every
- *      feature it pays for, and sees its tier as no longer offered.
+ *      feature it pays for, and Settings → Account names its tier and price.
  *
  * Specs 31, 32 and 38 cover the bundled table itself.
  */
@@ -62,10 +62,10 @@ async function openSettings(page: Page, id: string, tab?: string): Promise<void>
   await page.waitForTimeout(400)
 }
 
-/** Settings → Account's Plans card. */
-const plansCard = (page: Page): Locator =>
+/** Settings → Account's Plan card. */
+const planCard = (page: Page): Locator =>
   // The page is a section too, and holds the card: the innermost match, last in the document, is the card.
-  page.locator('section').filter({ has: page.locator('[class*="cardTitle"]', { hasText: /^Plans$/ }) }).last()
+  page.locator('section').filter({ has: page.locator('[class*="cardTitle"]', { hasText: /^Plan$/ }) }).last()
 
 /** The devices card's warning, shown once no seat is free. */
 const seatNote = (page: Page): Locator =>
@@ -149,14 +149,10 @@ test.describe('Standard switched off', () => {
     await closeSetup(h.page)
   })
 
-  test('Settings → Account lists Free, Pro and Scale, and names Pro for more seats', async () => {
+  test('Settings → Account shows the plan it is on, and names Pro for more seats', async () => {
     await openSettings(h.page, 'account')
-    const card = plansCard(h.page)
-    await expect(card).toContainText('Free')
-    await expect(card).toContainText('$30 / month')
-    await expect(card).toContainText('Scale')
-    await expect(card).toContainText('by arrangement')
-    await expect(card).not.toContainText('Standard')
+    await expect(planCard(h.page)).toContainText('Free')
+    await expect(planCard(h.page).getByRole('button', { name: 'See plans' })).toBeVisible()
 
     // Free's one seat is this computer, so the note offers the next tier with more.
     await expect(seatNote(h.page)).toContainText('Pro covers 3.')
@@ -180,12 +176,11 @@ test.describe('Standard switched off', () => {
     gw.plans = { version: 'spec168-all', plans: seededPlans() }
     await invoke(h.page, 'account:refresh')
     await openSettings(h.page, 'account')
-    await expect(plansCard(h.page)).toContainText('Standard')
-    await expect(plansCard(h.page)).toContainText('$14 / month')
+    await expect(seatNote(h.page)).toContainText('Standard covers 2.')
 
     gw.plans = withoutStandard()
     await invoke(h.page, 'account:refresh')
-    await expect(plansCard(h.page)).not.toContainText('Standard')
+    await expect(seatNote(h.page)).toContainText('Pro covers 3.')
   })
 
   test('the list survives a relaunch with no network', async () => {
@@ -207,10 +202,6 @@ test.describe('Standard switched off', () => {
     const held = await invoke<AccountState>(again.page, 'account:state')
     expect(held.signedIn).toBe(true)
     expect(held.catalog?.version).toBe(NO_STANDARD)
-
-    await openSettings(again.page, 'account')
-    await expect(plansCard(again.page)).toContainText('Pro')
-    await expect(plansCard(again.page)).not.toContainText('Standard')
 
     await openSetupAt(again.page, 3)
     await expect(planCards(again.page)).toHaveCount(2)
@@ -243,8 +234,6 @@ test.describe('a server from before the plan table', () => {
     expect((await invoke<AccountState>(h.page, 'account:state')).catalog).toBeUndefined()
 
     await openSettings(h.page, 'account')
-    const card = plansCard(h.page)
-    for (const text of ['Free', 'Standard', '$14 / month', 'Pro', '$30 / month', 'Scale']) await expect(card).toContainText(text)
     await expect(seatNote(h.page)).toContainText('Standard covers 2.')
 
     await openSetupAt(h.page, 3)
@@ -308,19 +297,11 @@ test.describe('a church on Standard after it is switched off', () => {
     expect(route.text).not.toContain('included with')
   })
 
-  test('Settings → Account shows its tier as current and no longer offered, beside the ones that are', async () => {
+  test('Settings → Account names its tier, and what it is billed beside Manage', async () => {
     await openSettings(h.page, 'account')
-    const card = plansCard(h.page)
-    for (const text of ['Free', 'Pro', 'Scale']) await expect(card).toContainText(text)
-    const own = card
-      .locator('div')
-      .filter({ has: h.page.getByText('Standard', { exact: true }) })
-      .filter({ hasText: 'no longer offered' })
-      .last()
-    await expect(own).toContainText('current')
-    await expect(card.getByText('no longer offered')).toHaveCount(1)
-    // What it is billed, on the row that opens billing.
-    await expect(h.page.getByText('$14 / month').first()).toBeVisible()
+    await expect(planCard(h.page).getByText('Standard', { exact: true })).toBeVisible()
+    await expect(planCard(h.page)).toContainText('$14 / month')
+    await expect(planCard(h.page).getByRole('button', { name: 'Manage' })).toBeVisible()
   })
 
   test('setup offers only the tiers on sale', async () => {

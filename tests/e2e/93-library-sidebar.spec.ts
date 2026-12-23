@@ -143,7 +143,7 @@ test.describe('a playlist in the lower list', () => {
   })
 
   test('the + offers a section heading', async () => {
-    await bottom().getByRole('button', { name: 'Add service item' }).click()
+    await bottom().getByRole('button', { name: 'Add content', exact: true }).click()
     await expect(h.page.locator('[role="menu"]')).toContainText('Section heading')
     await h.page.keyboard.press('Escape')
   })

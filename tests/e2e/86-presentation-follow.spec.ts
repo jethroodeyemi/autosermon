@@ -46,7 +46,7 @@ test.beforeAll(async () => {
     'Believe that you receive'
   ])
 
-  // Through the store, as the Timer screen loads one, so it is the one on show there.
+  // Through the store, as the Schedule screen loads one, so it is the one on show there.
   await h.page.evaluate(
     async (sch) =>
       (window as unknown as { __STORE__: { getState: () => { saveSchedule: (s: unknown) => Promise<void> } } }).__STORE__
@@ -82,15 +82,15 @@ test('the session names its presentation in Edit session, and a change there is 
   await goTo(h.page, 'timer')
   const row = h.page.getByRole('row').filter({ hasText: 'The WORD' })
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
-  const picker = h.page.getByRole('dialog').getByRole('combobox', { name: 'Presentation', exact: true })
-  await expect(picker).toHaveAttribute('data-value', deck.id)
+  const picker = h.page.getByRole('dialog').getByRole('combobox', { name: 'Presentation or playlist', exact: true })
+  await expect(picker).toHaveAttribute('data-value', `item:${deck.id}`)
   await expect(picker).toHaveText('faith-sermon')
   // Its list finds it by name, and None takes it off.
   await picker.click()
-  await h.page.getByRole('textbox', { name: 'Search presentation' }).fill('faith')
-  const list = h.page.getByRole('listbox', { name: 'Presentation' })
+  await h.page.getByRole('textbox', { name: 'Search presentation or playlist' }).fill('faith')
+  const list = h.page.getByRole('listbox', { name: 'Presentation or playlist' })
   await expect(list.getByRole('option')).toHaveCount(1)
-  await h.page.getByRole('textbox', { name: 'Search presentation' }).fill('')
+  await h.page.getByRole('textbox', { name: 'Search presentation or playlist' }).fill('')
   await list.locator('[data-value=""]').click()
   await expect(picker).toHaveText('None')
   await h.page.getByRole('button', { name: 'Save session' }).click()
@@ -102,7 +102,7 @@ test('the session names its presentation in Edit session, and a change there is 
 
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
   await picker.click()
-  await h.page.getByRole('listbox', { name: 'Presentation' }).locator(`[data-value="${deck.id}"]`).click()
+  await h.page.getByRole('listbox', { name: 'Presentation or playlist' }).locator(`[data-value="item:${deck.id}"]`).click()
   await expect(picker).toHaveText('faith-sermon')
   await h.page.getByRole('button', { name: 'Save session' }).click()
   await expect.poll(saved).toBe(deck.id)

@@ -37,8 +37,7 @@ test.beforeAll(async () => {
   h = await launch({ env: NO_AI_KEYS })
   asr = await startFakeAsr()
   await invoke(h.page, 'settings:patch', {
-    transcription: { mode: 'remote', remoteUrl: asr.url },
-    bible: { paraphrase: { mode: 'offline' } }
+    transcription: { mode: 'remote', remoteUrl: asr.url }
   })
 })
 

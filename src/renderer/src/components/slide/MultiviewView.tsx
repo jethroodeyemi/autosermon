@@ -139,6 +139,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               preview={preview}
               stageLayouts={stageLayouts}
               still={!moving.has(output.id)}
+              live={live}
             />
           ) : (
             <ProgramView
@@ -171,7 +172,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
             }}
           >
             {output.name}
-            {!output.enabled ? ' · off' : output.blackout ? ' · black' : ''}
+            {output.enabled ? '' : ' · off'}
           </span>
         </div>
       ))}

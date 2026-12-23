@@ -19,6 +19,7 @@ import type {
   AiNote,
   AiProviderInfo,
   AiReach,
+  AppTimer,
   Background,
   HeardRequest,
   Detection,
@@ -70,6 +71,7 @@ import type {
   WindowResume
 } from '@shared/ipc'
 import { passageOf, takesReadingBack } from '@shared/passage'
+import { stepSlide } from '@shared/stage'
 import { newId } from '@/lib/id'
 import { leavingPage } from '@/lib/leavingPage'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
@@ -229,9 +231,9 @@ export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt, sa
  *
  * The director is asked first because it resolves the order of service itself
  * and reports the item it is in, so nothing here depends on the renderer's own
- * copy being current. With the director off the Timer still knows which item
- * is running, and a church that only runs the clock should get the same
- * behaviour; there the renderer's schedule is the one the Timer was handed.
+ * copy being current. With the director off the schedule still knows which
+ * item is running, and a church that only runs the clock should get the same
+ * behaviour; there the renderer's schedule is the one that was loaded.
  */
 /** The item of the last slide on the screens, through any verse or note shown since. */
 let liveSlideItemId: Id | null = null
@@ -318,6 +320,7 @@ const LIBRARY_LISTS = [
   'stageLayouts',
   'macros',
   'macroCollections',
+  'timers',
   'playlistFolders',
   'deleted'
 ] as const
@@ -339,7 +342,7 @@ const adoptedLists = (st: AppState, got: Partial<Pick<AppState, (typeof LIBRARY_
   /*
    * The loaded schedule follows its library copy: the timer writes an
    * adjustment or a fired trigger back there, from whichever screen started
-   * the session, and the Timer screen has to show it — and must not save its
+   * the session, and the Schedule screen has to show it — and must not save its
    * older copy over it on the next edit.
    */
   const loaded = st.schedule
@@ -377,6 +380,7 @@ const SHELL_PARTS: LibraryCollection[] = [
   'stageLayouts',
   'macros',
   'macroCollections',
+  'timers',
   'playlistFolders',
   'trash'
 ]
@@ -615,11 +619,14 @@ const withDetection = (detections: Detection[], detection: Detection): Detection
  * The open item's selected slide, while the item has been opened and nothing
  * is up on the slide layer: Next puts that slide up, not the one after it. A
  * song just opened went up from its second slide, its first verse skipped.
+ * A disabled one is passed over for the next that is not.
  */
 const cuedSlide = (st: AppState): { itemId: Id; index: number } | null => {
   if (!st.cued || !st.activeItemId || st.program.content?.type === 'slide') return null
   const item = st.items.find((i) => i.id === st.activeItemId)
-  return item?.slides[st.selectedSlideIndex] ? { itemId: item.id, index: st.selectedSlideIndex } : null
+  if (!item?.slides[st.selectedSlideIndex]) return null
+  const index = stepSlide(item.slides, st.selectedSlideIndex - 1, 1)
+  return index < 0 ? null : { itemId: item.id, index }
 }
 
 /**
@@ -774,7 +781,7 @@ const sessionAutoLive = (state: AppState): AutoLiveKind[] | null => {
   return segmentSings(kind) ? [] : null
 }
 
-/** What part of the service the Timer is in, when the director is not running. */
+/** The session running, when the director is not. */
 const sessionKindNow = (state: AppState): SegmentKind | null => {
   const id = state.timer.currentSessionId
   if (!id) return null
@@ -793,7 +800,7 @@ const sessionKindNow = (state: AppState): SegmentKind | null => {
  * choice, transcription with its state and mode, the recorder with each take.
  */
 export const assistantWindowFacts = (state: AppState): Record<string, unknown> => {
-  const own = sessionAutoLive(state)
+  const own = ownAutoLive(state) ?? (singingByDefault(state) ? ['song'] : null)
   const director = state.director
   return {
     autoLive: {
@@ -805,18 +812,6 @@ export const assistantWindowFacts = (state: AppState): Record<string, unknown> =
     recording: { video: state.recorder.video.state, audio: state.recorder.audio.state },
     runningService: director?.enabled ? { schedule: director.scheduleName, at: director.segmentName, playlistId: director.playlistId } : null
   }
-}
-
-/** A pending change to the timer's type, length or target (AppState.timerDraft). */
-export type TimerDraft = Partial<Pick<TimerState, 'mode' | 'duration' | 'targetTime'>>
-
-/** What of a draft the clock does not already have; null when it has it all. */
-const pendingDraft = (draft: TimerDraft, timer: TimerState): TimerDraft | null => {
-  const next: TimerDraft = { ...draft }
-  for (const key of Object.keys(next) as Array<keyof TimerDraft>) {
-    if (next[key] === timer[key]) delete next[key]
-  }
-  return Object.keys(next).length ? next : null
 }
 
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
@@ -972,6 +967,8 @@ export interface AppState {
   /** Macros (the rail's Macros tab), and the collections they are listed in. */
   macros: Macro[]
   macroCollections: MacroCollection[]
+  /** The timers. What each reads is in lib/timers.ts. */
+  timers: AppTimer[]
   deleted: import('@shared/ipc').LibrarySnapshot['deleted']
 
   /* ----------------------------------------------- navigation / ui */
@@ -1072,17 +1069,8 @@ export interface AppState {
   updateHistory: boolean
 
   /* ----------------------------------------------------------- timer */
+  /** The schedule as it runs, and the timer the session is on. */
   timer: TimerState
-  /**
-   * The timer's type, length or target as the operator is setting them, not
-   * yet on the clock: Reset puts them on it (resetTimer).
-   *
-   * An edit on the Timer screen or the Timer tab went to the screens as it
-   * was typed, and a running countdown started again at each keystroke (8
-   * Oct). Shared, so both places show the same pending change. The
-   * assistant, the phone remote and slide actions still set the clock at once.
-   */
-  timerDraft: TimerDraft | null
   schedule: Schedule | null
 
   /* -------------------------------------------------------- recorder */
@@ -1128,8 +1116,10 @@ export interface AppState {
   /** 'pick' chooses one picture or video for a caller (lib/mediaPick.ts) rather than adding slides. */
   mediaModal: null | 'media' | 'image' | 'video' | 'pick' | 'library'
   translationsModal: boolean
-  /** Quick import, open as itself, as New song, or as the AI slide builder. */
-  quickImportOpen: boolean | 'song' | 'ai'
+  /** Import text, or the same window as the AI slide builder. */
+  quickImportOpen: boolean | 'ai'
+  /** The files picked to import, while the import dialog asks about them. */
+  importPaths: string[] | null
   /** Quick timer: a countdown started from any screen (QuickTimerModal). */
   quickTimerOpen: boolean
   /** File → Back Up…, asking whether the media files go in (BackUpModal). */
@@ -1140,7 +1130,7 @@ export interface AppState {
   recoverDraftKey: string | null
   /** Recovered changes: the unsaved drafts kept from before, offered back at start (DraftRecoveryModal). */
   draftRecoveryOpen: boolean
-  /** A menu-bar command waiting for the screen that carries it out (New playlist, New item). */
+  /** A menu-bar command waiting for the screen that carries it out (New playlist, New presentation). */
   menuRequest: 'playlist:new' | 'item:new' | null
   transcriptHistoryOpen: boolean
   /** `translations`, when given, is what to show instead of [translation, ...starred] — see VerseActions.compare. */
@@ -1158,7 +1148,7 @@ export interface AppState {
   reflow: { itemId: Id; slide: number } | null
   /** The stage layout editor, open on a layout (null: the first). */
   stageEditor: { layoutId: Id | null; outputId?: Id | null } | null
-  /** The editors holding edits not yet saved (hooks/useUnsavedWork.ts): Escape elsewhere leaves them open, and closing the window asks. */
+  /** The editors holding edits not yet saved (hooks/useUnsavedWork.ts): closing the window, or the assistant closing the windows, saves them first. */
   unsavedWork: string[]
 
   /* -------------------------------------------------------- assistant */
@@ -1264,10 +1254,7 @@ export interface AppActions {
    * Makes an item in the default theme (unless `themeId` is given, null
    * meaning none). The `slides` passed are made for it and take that theme.
    */
-  createItem: (
-    partial?: Partial<ServiceItem> & { playlistId?: Id | null },
-    opts?: { activate?: boolean }
-  ) => Promise<ServiceItem>
+  createItem: (partial?: Partial<ServiceItem> & { playlistId?: Id | null }) => Promise<ServiceItem>
   /** Inserts slides as they are: copies, pasted slides, media. */
   addSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
   /** Inserts slides made for this item, which take its theme. */
@@ -1312,6 +1299,9 @@ export interface AppActions {
   saveMacroCollections: (list: MacroCollection[]) => Promise<MacroCollection[]>
   /** Runs a macro's actions now; the number run. */
   triggerMacro: (id: Id) => Promise<number>
+  /* timers */
+  saveTimer: (t: AppTimer) => Promise<AppTimer>
+  deleteTimer: (id: Id) => Promise<void>
   /** Opens the stage layout editor, on this layout or the first. */
   /** `outputId` is the stage screen it was opened for, when there is one: its Output objects cannot show it. */
   openStageEditor: (layoutId?: Id | null, outputId?: Id | null) => void
@@ -1398,19 +1388,16 @@ export interface AppActions {
 
   /* timer */
   refreshTimer: () => Promise<void>
-  /** Change the pending type, length or target (timerDraft). */
-  editTimer: (patch: TimerDraft) => void
-  /** Reset the clock, putting a pending change on it first. */
-  resetTimer: () => Promise<void>
 
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
     | 'searchOpen' | 'editorOpen' | 'assistantOpen' | 'mediaModal'
-    | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'backupOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
+    | 'translationsModal' | 'quickImportOpen' | 'importPaths' | 'quickTimerOpen' | 'backupOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen' | 'unsavedWork' | 'reflow'>>) => void
   /** Closes every overlay; `keepUnsaved` leaves the slide, theme or reflow editor open while it holds edits not yet saved. */
-  closeOverlays: (keepUnsaved?: boolean) => void
+  /** Closes every window over the page. `keep` leaves the slide, theme and reflow editors open: all of them, or those holding edits not saved. */
+  closeOverlays: (keep?: 'editors' | 'unsaved') => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
   /** Opens the reflow editor on an item (the open one by default), at a slide. */
@@ -1452,7 +1439,6 @@ const emptyProgram: ProgramState = {
   scriptureLayoutId: null,
   notesLayoutId: null,
   blackout: false,
-  showTimer: false,
   transition: { kind: 'fade', duration: 220 }
 }
 
@@ -1562,6 +1548,7 @@ const bootWindow = async (set: StoreApi<Store>['setState'], get: StoreApi<Store>
       stageLayouts: shell.stageLayouts ?? [],
       macros: shell.macros ?? [],
       macroCollections: shell.macroCollections ?? [],
+      timers: shell.timers ?? [],
       playlistFolders: shell.playlistFolders ?? [],
       deleted: shell.deleted ?? [],
       displays,
@@ -1666,6 +1653,7 @@ export const useStore = create<Store>()(
     stageLayouts: [],
     macros: [],
     macroCollections: [],
+    timers: [],
     deleted: [],
 
     // Bible, not Service: a service starts with scripture on the screen, and
@@ -1716,7 +1704,6 @@ export const useStore = create<Store>()(
     updateHistory: true,
 
     timer: emptyTimer,
-    timerDraft: null,
     schedule: null,
 
     recorder: emptyRecorder,
@@ -1739,6 +1726,7 @@ export const useStore = create<Store>()(
     mediaModal: null,
     translationsModal: false,
     quickImportOpen: false,
+    importPaths: null,
     quickTimerOpen: false,
     backupOpen: false,
     recoverDraftKey: null,
@@ -1844,7 +1832,7 @@ export const useStore = create<Store>()(
            * while the Bible screen was open; a church that works from Slides
            * during the sermon found the history empty afterwards.
            */
-          if (get().detections[0]?.id === e.detection.id && get().settings?.bible.general.addDetectedToHistory) {
+          if (get().detections[0]?.id === e.detection.id) {
             get().addToHistory(e.detection.ref, e.detection.verses)
           }
           /*
@@ -1954,12 +1942,7 @@ export const useStore = create<Store>()(
                 heardAt: e.detection.heardAt,
                 settled: e.detection.settled
               }
-            ).then(() => {
-              // "…when sent live" is true of Auto live too, not only of a click.
-              if (get().settings?.bible.general.addDetectedToChatOnGoLive) {
-                get().addToHistory(e.detection.ref, e.detection.verses)
-              }
-            })
+            ).then(() => get().addToHistory(e.detection.ref, e.detection.verses))
           }
           break
         case 'transcription:version': {
@@ -2073,8 +2056,7 @@ export const useStore = create<Store>()(
           set({ director: e.state })
           break
         case 'timer:state':
-          // Set on the clock some other way (the assistant, a quick timer): no longer waiting for Reset.
-          set((st) => ({ timer: e.state, timerDraft: st.timerDraft && pendingDraft(st.timerDraft, e.state) }))
+          set({ timer: e.state })
           break
         case 'displays:changed':
           set({ displays: e.displays })
@@ -2362,6 +2344,7 @@ export const useStore = create<Store>()(
         stageLayouts: snapshot.stageLayouts ?? [],
         macros: snapshot.macros ?? [],
         macroCollections: snapshot.macroCollections ?? [],
+        timers: snapshot.timers ?? [],
         playlistFolders: snapshot.playlistFolders ?? []
       })
       const items = shareItems(st.items, snapshot.items)
@@ -2388,7 +2371,13 @@ export const useStore = create<Store>()(
       if (!item) return
       const next = { ...mutate(item), updatedAt: Date.now() }
       set((st) => ({ items: st.items.map((i) => (i.id === id ? next : i)) }))
-      return api()['library:saveItem'](next)
+      try {
+        return await api()['library:saveItem'](next)
+      } catch (err) {
+        // Shown before it is written: one the library could not take is taken back, unless it has changed again since.
+        set((st) => ({ items: st.items.map((i) => (i === next ? item : i)) }))
+        throw err
+      }
     },
 
     async updateItems(ids, mutate) {
@@ -2403,7 +2392,12 @@ export const useStore = create<Store>()(
       }
       if (next.size === 0) return []
       set((st) => ({ items: st.items.map((i) => next.get(i.id) ?? i) }))
-      return api()['library:saveItems']([...next.values()])
+      try {
+        return await api()['library:saveItems']([...next.values()])
+      } catch (err) {
+        set((st) => ({ items: st.items.map((i) => (next.get(i.id) === i ? byId.get(i.id)! : i)) }))
+        throw err
+      }
     },
 
     /*
@@ -2450,7 +2444,7 @@ export const useStore = create<Store>()(
       }
     },
 
-    async createItem(partial, opts) {
+    async createItem(partial) {
       const now = Date.now()
       /*
        * The default theme, unless the caller names one — and worn, not just
@@ -2466,7 +2460,7 @@ export const useStore = create<Store>()(
       const item: ServiceItem = {
         id: newId(),
         kind: 'presentation',
-        name: 'Untitled item',
+        name: 'Untitled presentation',
         color: '#8b9cf5',
         slides: [],
         tags: [],
@@ -2480,16 +2474,6 @@ export const useStore = create<Store>()(
       item.slides = themeNewSlides(item.slides ?? [], theme)
       delete (item as Partial<ServiceItem> & { playlistId?: Id | null }).playlistId
       const saved = await api()['library:saveItem'](item)
-      /*
-       * Opens the new item on the deck unless the caller says otherwise.
-       *
-       * A background helper — "Add to quick outputs" making its container the
-       * first time, the media dialog filing a stray drop — wants the library
-       * entry and nothing else: switching the deck to it moved the operator
-       * away from whatever they were running mid-service, for an item they
-       * never asked to see.
-       */
-      const activate = opts?.activate !== false
       set((st) => ({ items: [...st.items, saved] }))
       /*
        * Into the active playlist unless the caller says otherwise.
@@ -2509,16 +2493,14 @@ export const useStore = create<Store>()(
          * first, the deck showed it on its own for a moment and then among
          * the rest of the playlist.
          */
-        if (activate) {
-          set((st) => ({
-            activeItemId: saved.id,
-            activeEntry: pl && pl.id === st.activePlaylistId ? pl.itemIds.length : null,
-            shownAlone: null,
-            deckReveal: st.deckReveal + 1,
-            deckReading: null,
-            selectedSlideIndex: 0
-          }))
-        }
+        set((st) => ({
+          activeItemId: saved.id,
+          activeEntry: pl && pl.id === st.activePlaylistId ? pl.itemIds.length : null,
+          shownAlone: null,
+          deckReveal: st.deckReveal + 1,
+          deckReading: null,
+          selectedSlideIndex: 0
+        }))
       }
       return saved
     },
@@ -2781,6 +2763,17 @@ export const useStore = create<Store>()(
 
     triggerMacro: (id) => api()['program:triggerMacro'](id),
 
+    async saveTimer(t) {
+      const saved = await api()['timers:save'](t)
+      set((st) => ({ timers: upsertBy(st.timers, saved) }))
+      return saved
+    },
+
+    async deleteTimer(id) {
+      await api()['timers:delete'](id)
+      set((st) => ({ timers: st.timers.filter((t) => t.id !== id) }))
+    },
+
     openStageEditor: (layoutId = null, outputId = null) => set({ stageEditor: { layoutId, outputId } }),
     closeStageEditor: () => set({ stageEditor: null }),
 
@@ -2953,10 +2946,11 @@ export const useStore = create<Store>()(
       const { itemId, index: cur } = st.liveSlideAt()
       const item = st.items.find((i) => i.id === itemId)
       if (!item) return
-      if (cur + 1 < item.slides.length) return get().goLiveSlide(item.id, cur + 1)
+      const on = stepSlide(item.slides, cur, 1)
+      if (on >= 0) return get().goLiveSlide(item.id, on)
       // Roll onto the next item in the playlist.
       const next = besideInPlaylist(st, item.id, 1)
-      if (next) await get().goLiveSlide(next.item.id, 0, next.at)
+      if (next) await get().goLiveSlide(next.item.id, stepSlide(next.item.slides, -1, 1), next.at)
     },
 
     async prevSlide() {
@@ -2966,9 +2960,10 @@ export const useStore = create<Store>()(
       const { itemId, index: cur } = st.liveSlideAt()
       const item = st.items.find((i) => i.id === itemId)
       if (!item) return
-      if (cur - 1 >= 0) return get().goLiveSlide(item.id, cur - 1)
+      const back = stepSlide(item.slides, cur, -1)
+      if (back >= 0) return get().goLiveSlide(item.id, back)
       const prev = besideInPlaylist(st, item.id, -1)
-      if (prev) await get().goLiveSlide(prev.item.id, prev.item.slides.length - 1, prev.at)
+      if (prev) await get().goLiveSlide(prev.item.id, stepSlide(prev.item.slides, prev.item.slides.length, -1), prev.at)
     },
 
     /*
@@ -3174,26 +3169,17 @@ export const useStore = create<Store>()(
       set({ timer: await api()['timer:state']() })
     },
 
-    editTimer: (patch) => set((st) => ({ timerDraft: pendingDraft({ ...st.timerDraft, ...patch }, st.timer) })),
-
-    async resetTimer() {
-      const draft = get().timerDraft
-      if (draft) await api()['timer:set'](draft)
-      await api()['timer:reset']()
-      set({ timerDraft: null })
-      await get().refreshTimer()
-    },
-
     /* ----------------------------------------------------- overlays */
 
     setOverlay: (patch) => set(patch as Partial<AppState>),
 
-    closeOverlays: (keepUnsaved) =>
+    closeOverlays: (keep) =>
       set((st) => ({
         searchOpen: false,
         mediaModal: null,
         translationsModal: false,
         quickImportOpen: false,
+        importPaths: null,
         quickTimerOpen: false,
         backupOpen: false,
         draftRecoveryOpen: false,
@@ -3203,18 +3189,12 @@ export const useStore = create<Store>()(
         shortcutsOpen: false,
         updateOpen: false,
         /*
-         * With `keepUnsaved` the slide editor or theme editor holding edits not
-         * yet saved stays: Escape on the palette above it, or the assistant
-         * closing windows, took its drafts with it. It leaves by its own
-         * question ("Discard unsaved changes?").
+         * Escape closes what is on top, so an editor under the palette stays:
+         * it answers its own Escape, which saves it first. The assistant
+         * closing the windows leaves one whose edits could not be saved.
          */
-        ...(keepUnsaved === true && st.editorOpen && st.unsavedWork.includes('slide-editor')
-          ? {}
-          : { editorOpen: false, editorThemeId: null }),
-        // The reflow editor the same way: its own question ("Discard changes?") lets its edits go.
-        ...(keepUnsaved === true && st.reflow !== null && st.unsavedWork.includes('reflow-editor')
-          ? {}
-          : { reflow: null })
+        ...(keep === 'editors' || (keep === 'unsaved' && st.unsavedWork.includes('slide-editor')) ? {} : { editorOpen: false, editorThemeId: null }),
+        ...(keep === 'editors' || (keep === 'unsaved' && st.unsavedWork.includes('reflow-editor')) ? {} : { reflow: null })
       })),
 
     openEditor: (itemId, slideIndex) =>
@@ -3441,7 +3421,8 @@ export const remoteRoll = async (itemId: Id, delta: 1 | -1): Promise<boolean> =>
   const st = useStore.getState()
   const next = besideInPlaylist(st, itemId, delta)
   if (!next) return false
-  await st.goLiveSlide(next.item.id, delta > 0 ? 0 : next.item.slides.length - 1, next.at)
+  const { slides } = next.item
+  await st.goLiveSlide(next.item.id, stepSlide(slides, delta > 0 ? -1 : slides.length, delta), next.at)
   return true
 }
 

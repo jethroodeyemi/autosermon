@@ -25,11 +25,12 @@ test.describe.configure({ mode: 'serial' })
 test('the monitors are mapped as arranged, each in its colour, and Identify names each on itself', async () => {
   const h = await launch()
   try {
-    // A second monitor to the right of the first.
+    // Another monitor, to the right of the ones this computer has.
     await h.app.evaluate(({ screen }, id) => {
       const real = screen.getAllDisplays.bind(screen)
       const primary = screen.getPrimaryDisplay()
-      const fake = { ...primary, id, label: '155 right', internal: false, bounds: { ...primary.bounds, x: primary.bounds.x + primary.bounds.width } }
+      const right = Math.max(...real().map((d) => d.bounds.x + d.bounds.width))
+      const fake = { ...primary, id, label: '155 right', internal: false, bounds: { ...primary.bounds, x: right } }
       screen.getAllDisplays = () => [...real(), fake as ReturnType<typeof real>[number]]
       screen.emit('display-added', {}, fake)
     }, FAKE)

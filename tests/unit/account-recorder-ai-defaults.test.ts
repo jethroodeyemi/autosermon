@@ -14,10 +14,9 @@ import { effectiveAiProvider } from '../../src/renderer/src/lib/aiProvider'
 const AT = new Date(2026, 0, 17, 10, 30, 0)
 
 describe('recording file names', () => {
-  it('are what the settings example says they are', () => {
-    // The example used to be typed by hand as "worship_…", which no file was.
-    expect(recordingBaseName('session-timestamp', 'Worship', AT)).toBe('Worship-2026-01-17_10-30-00')
-    expect(recordingBaseName('timestamp', 'Worship', AT)).toBe('2026-01-17_10-30-00')
+  it('are the session and when it was recorded', () => {
+    expect(recordingBaseName('Worship', AT)).toBe('Worship-2026-01-17_10-30-00')
+    expect(recordingBaseName('', AT)).toBe('Service-2026-01-17_10-30-00')
   })
 
   it('make a session name safe for every file system', () => {
@@ -26,28 +25,16 @@ describe('recording file names', () => {
   })
 })
 
-describe('the recorder naming migration', () => {
-  it('keeps timestamp-only names for a church that had switched the session name off', () => {
-    const data = migrateSettings({ version: 2, recorder: { naming: 'session-timestamp', includeSessionName: false } })
-    const recorder = data.recorder as Record<string, unknown>
-    expect(recorder.naming).toBe('timestamp')
-    expect('includeSessionName' in recorder).toBe(false)
-  })
-
-  it('changes nothing else, and drops the switch', () => {
-    for (const naming of ['session-timestamp', 'timestamp']) {
-      const data = migrateSettings({ version: 2, recorder: { naming, includeSessionName: true } })
-      const recorder = data.recorder as Record<string, unknown>
-      expect(recorder.naming).toBe(naming)
-      expect('includeSessionName' in recorder).toBe(false)
+describe('the recorder’s two old naming settings', () => {
+  it('are dropped, and the rest of the recorder’s settings stay', () => {
+    for (const old of [{ naming: 'session-timestamp', includeSessionName: false }, { naming: 'timestamp', includeSessionName: true }]) {
+      const data = migrateSettings({ version: 2, recorder: { ...old, format: 'wav' } })
+      expect(data.recorder).toEqual({ format: 'wav' })
     }
-    const stamped = migrateSettings({ version: 2, recorder: { naming: 'timestamp', includeSessionName: false } })
-    expect((stamped.recorder as Record<string, unknown>).naming).toBe('timestamp')
   })
 
   it('brings a file to the version a fresh install writes', () => {
     expect(migrateSettings({ version: 2 }).version).toBe(defaultSettings().version)
-    expect('includeSessionName' in defaultSettings().recorder).toBe(false)
   })
 })
 

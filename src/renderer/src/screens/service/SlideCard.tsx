@@ -12,9 +12,9 @@ import { CANVAS, makeId } from '@shared/defaults'
 import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
 import { useAssetResolver } from '@/lib/assets'
-import { useStore } from '@/store'
-import { cx } from '@/components/ui'
+import { cx, DisabledIcon } from '@/components/ui'
 import { SlideActionBadges } from './slideActions'
+import { SlideTime } from './goToNext'
 import { CARD_FRAME, deckSized } from './deckSize'
 import s from './service.module.css'
 
@@ -73,6 +73,10 @@ export interface SlideCardProps {
   /** Why the program's slide is not on the screens, when this is it. */
   held?: string | null
   groupColor?: string
+  /** How long it stays up before it goes on by itself, in seconds; absent while it stays (shared/go-to-next.ts). */
+  goesAfter?: number
+  /** It goes on to the first slide. */
+  goesToFirst?: boolean
   draggable: boolean
   dropSide: 'left' | 'right' | null
   /**
@@ -92,18 +96,15 @@ export interface SlideCardProps {
 }
 
 /** True when a slide draws the countdown, the only thing on a thumbnail that changes by itself. */
-const drawsTimer = (slide: Slide): boolean => slide.layers.some((l) => l.kind === 'timer')
-
 /**
  * The thumbnail itself.
  *
  * Its own asset resolver, so a picture arriving repaints the cards that draw
- * it and no others; and the clock read only by a slide that shows one, so a
- * running timer redraws the timer slides instead of the whole deck.
+ * it and no others. A timer on a slide reads its own clock (lib/timers.ts),
+ * so a running one redraws its own digits and nothing else.
  */
 const ThumbView: React.FC<{ slide: Slide; width: number }> = ({ slide, width }) => {
   const resolveAsset = useAssetResolver()
-  if (drawsTimer(slide)) return <TimedThumb slide={slide} width={width} resolveAsset={resolveAsset} />
   return <SlideView transparency still deferFit slide={slide} width={width} resolveAsset={resolveAsset} />
 }
 
@@ -115,30 +116,6 @@ const ThumbView: React.FC<{ slide: Slide; width: number }> = ({ slide, width }) 
  */
 const Thumb = React.memo(ThumbView)
 
-const TimedThumb: React.FC<{ slide: Slide; width: number; resolveAsset: (id: string) => string | undefined }> = ({
-  slide,
-  width,
-  resolveAsset
-}) => {
-  const timerSeconds = useStore((st) => st.timer?.remaining ?? 0)
-  const timerActive = useStore((st) => st.timer?.running ?? false)
-  // The session running now, as the screens show it, so the thumbnail matches them.
-  const timerLabel = useStore((st) => st.timer?.currentSessionName ?? undefined)
-  return (
-    <SlideView
-      transparency
-      still
-      deferFit
-      slide={slide}
-      width={width}
-      timerSeconds={timerSeconds}
-      timerActive={timerActive}
-      timerLabel={timerLabel}
-      resolveAsset={resolveAsset}
-    />
-  )
-}
-
 const SlideCardView: React.FC<SlideCardProps> = ({
   slide,
   index,
@@ -147,6 +124,8 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   live,
   held = null,
   groupColor,
+  goesAfter,
+  goesToFirst = false,
   draggable,
   dropSide,
   inOpenItem = true,
@@ -160,7 +139,10 @@ const SlideCardView: React.FC<SlideCardProps> = ({
 }) => {
   const num = String(index + 1).padStart(2, '0')
   const name = slideName(slide)
-  const tip = held ? `Slide ${index + 1}${name ? ` · ${name}` : ''} · hidden while ${held}` : name || undefined
+  const off = Boolean(slide.disabled)
+  const tip = held
+    ? `Slide ${index + 1}${name ? ` · ${name}` : ''} · hidden while ${held}`
+    : [name, off ? 'Disabled' : ''].filter(Boolean).join(' · ') || undefined
   // The picture inside the frame, at the canvas's shape.
   const picture = width - CARD_FRAME
   const pictureHeight = picture * (CANVAS.height / CANVAS.width)
@@ -174,8 +156,9 @@ const SlideCardView: React.FC<SlideCardProps> = ({
       data-section-slide-index={inOpenItem ? undefined : index}
       data-slide-live={live || undefined}
       data-slide-held={held ? true : undefined}
+      data-slide-disabled={off || undefined}
       tabIndex={0}
-      aria-label={`Slide ${index + 1}${slide.group ? `, ${slide.group}` : ''}`}
+      aria-label={`Slide ${index + 1}${slide.group ? `, ${slide.group}` : ''}${off ? ', disabled' : ''}`}
       aria-current={live ? true : undefined}
       // No key handling of its own: Enter, E and Ctrl+E are the screen's (ServiceScreen onKeyDown).
       draggable={draggable}
@@ -202,7 +185,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
       onContextMenu={(e) => onContext(index, e)}
     >
       <div
-        className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld)}
+        className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld, off && s.thumbOff)}
         // The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit).
         data-fit-cell=""
       >
@@ -211,6 +194,11 @@ const SlideCardView: React.FC<SlideCardProps> = ({
           <Thumb slide={slide} width={picture} />
         </div>
         {slide.actions?.length ? <SlideActionBadges actions={slide.actions} /> : null}
+        {off && (
+          <span className={s.offMark}>
+            <DisabledIcon />
+          </span>
+        )}
       </div>
 
       {/* As ProPresenter's: the slide's number and its name, in its group's colour. A click puts it up; Edit slide is on its menu and E. */}
@@ -222,6 +210,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
             <span className={s.slideName}>{name}</span>
           </span>
         )}
+        {goesAfter !== undefined && <SlideTime seconds={goesAfter} loops={goesToFirst} up={live || held !== null} />}
       </div>
     </div>
   )

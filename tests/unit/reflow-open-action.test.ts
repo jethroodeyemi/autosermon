@@ -6,8 +6,8 @@
  * the same item at another slide, it said it had opened the editor while the
  * keyboard stayed where it was. What is pinned here:
  *
- *  - another item is refused while the open one holds unsaved edits, and
- *    opened in its place when it holds none;
+ *  - another item is opened in its place once what the open one holds is
+ *    saved, and refused when that cannot be;
  *  - the same item at a slide is a new request the open editor follows (a new
  *    object, so the editor sees it), its draft kept;
  *  - the same item with no slide leaves it as it is, and says so.
@@ -47,11 +47,11 @@ afterEach(() => {
 })
 
 describe('open_reflow_editor over an open reflow editor', () => {
-  it('refuses another item while the open one holds unsaved edits', async () => {
+  it('refuses another item while the open one holds edits that cannot be saved', async () => {
     useStore.setState({ reflow: { itemId: 'it-a', slide: 1 }, unsavedWork: ['reflow-editor'] })
     const before = useStore.getState().reflow
     const res = await open({ itemId: 'it-b' })
-    expect(res).toMatchObject({ ok: false, error: 'The reflow editor has unsaved changes. Save or close it first.' })
+    expect(res).toMatchObject({ ok: false, error: 'The reflow editor could not save its changes.' })
     expect(useStore.getState().reflow).toBe(before)
   })
 

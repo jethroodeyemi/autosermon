@@ -8,7 +8,7 @@ export const VOICE_COMMANDS: ReadonlyArray<readonly [label: string, said: string
   ['Verse navigation', '“next verse” · “previous verse” · “next chapter”'],
   ['Verse jumps', '“go to verse 5” · “jump to verse 16”'],
   ['Slides', '“next slide” · “previous slide”'],
-  ['Screen', '“clear screen” · “blackout”']
+  ['Screen', '“clear screen”']
 ]
 
 /** Said aloud, a reference is found by verse detection and needs no switch. */

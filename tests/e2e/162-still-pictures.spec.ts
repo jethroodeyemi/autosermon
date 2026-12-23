@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { textSlide } from '../../src/shared/defaults'
+import { blankStageLayout, newStageObject } from '../../src/shared/stage'
 import type { MediaPreview } from '../../src/shared/ipc'
 import type { Background, MediaAsset, Output, ServiceItem } from '../../src/shared/types'
 
@@ -253,4 +254,32 @@ test('a stage screen’s next-slide picture is drawn still, and its current slid
   await expect.poll(() => plays(stage, '[data-stage-picture="current"]'), { timeout: 15_000 }).toBe(true)
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:updateOutput', ON.id, { role: 'audience' })
+})
+
+test('the Program preview of a stage layout made of screens plays one of its pictures, and the stage screen plays them all', async () => {
+  const layout = {
+    ...blankStageLayout(`${P} Screens`),
+    id: `${P}-layout`,
+    objects: [
+      { ...newStageObject('current-slide'), id: `${P}-now`, rect: { x: 0, y: 0, w: 900, h: 506 } },
+      { ...newStageObject('output'), id: `${P}-screen`, outputId: ON.id, rect: { x: 960, y: 0, w: 900, h: 506 } }
+    ]
+  }
+  await invoke(h.page, 'library:saveStageLayout', layout)
+  await invoke(h.page, 'program:updateOutput', OFF.id, { role: 'stage', stageLayoutId: layout.id, enabled: true })
+  await h.page.evaluate((id) => {
+    const S = (window as unknown as { __STORE__: { getState: () => { setProgramWatching: (w: string) => void } } }).__STORE__
+    S.getState().setProgramWatching(id)
+  }, OFF.id)
+  await invoke(h.page, 'program:showMedia', motion())
+  const preview = h.page.locator('[data-program-preview]:visible')
+  const objects = (page: Page | Locator): Promise<Record<string, number>> =>
+    page.locator('[data-stage-object-id]').evaluateAll((els) => Object.fromEntries(els.map((el) => [el.getAttribute('data-stage-object-id')!, el.querySelectorAll('video').length])))
+  await expect.poll(() => objects(preview), { timeout: 15_000 }).toEqual({ [`${P}-now`]: 0, [`${P}-screen`]: 1 })
+  await expect.poll(() => preview.locator(`[data-stage-object-id="${P}-now"] img[data-media-poster]`).count(), { timeout: 15_000 }).toBe(1)
+  const stage = await awaitWindow(OFF.id)
+  await expect.poll(() => objects(stage), { timeout: 15_000 }).toEqual({ [`${P}-now`]: 1, [`${P}-screen`]: 1 })
+  await invoke(h.page, 'program:clearMedia')
+  await invoke(h.page, 'program:updateOutput', OFF.id, { role: 'audience', enabled: false })
+  await invoke(h.page, 'library:deleteStageLayout', layout.id)
 })

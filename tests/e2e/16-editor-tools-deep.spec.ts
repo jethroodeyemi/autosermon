@@ -12,7 +12,7 @@
  * inspector, so a control that renders but writes nothing fails here.
  */
 import { expect, test } from '@playwright/test'
-import { launch, storeState, type Harness } from './helpers'
+import { launch, pickFont, storeState, type Harness } from './helpers'
 import type { ServiceItem } from '../../src/shared/types'
 
 let h: Harness
@@ -183,11 +183,8 @@ test.describe('text layer options', () => {
   })
 
   test('the font list offers every shipped family', async () => {
-    const font = h.page.locator('select').first()
-    const options = await font.locator('option').allTextContents()
-    for (const family of ['Geist Mono', 'Inter', 'Anton', 'Georgia', 'Courier New']) {
-      expect(options.join('|')).toContain(family)
-    }
+    const panel = h.page.locator('[class*="rightPane"]')
+    for (const family of ['Geist Mono', 'Inter', 'Anton', 'Georgia', 'Courier New']) await pickFont(panel, family)
   })
 
   test('the text-look presets are all offered and applying one keeps the layer', async () => {

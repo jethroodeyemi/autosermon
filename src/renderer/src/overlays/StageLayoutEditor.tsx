@@ -5,8 +5,9 @@
  * left, the canvas in the middle — painted by the same StageView a stage
  * screen uses, so what is arranged here is what the platform sees — and the
  * objects and the inspector on the right. Edits happen on a working copy with
- * its own undo history; Save writes it through the store, Cancel throws it
- * away.
+ * its own undo history; Done, Ctrl+S and opening another layout write it
+ * through the store, as leaving the slide editor does, and Discard changes
+ * puts back the one the library has.
  *
  * It behaves like the slide editor: the same keys (Delete, Ctrl+C/X/V, Ctrl+D,
  * Ctrl+Z and Ctrl+Y, Ctrl+A, arrows, Ctrl+S, Esc), Shift- and Ctrl-click to
@@ -27,9 +28,11 @@ import type {
   StageObjectKind,
   StageShowWhen,
   TextLayer,
-  TextStyle
+  TextStyle,
+  TimerFormat
 } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
+import { SESSION_TIMER_ID, newTimerId, timerIdOf } from '@shared/timers'
 import {
   STAGE_CONDITION_SOURCES,
   STAGE_CONDITION_TESTS,
@@ -49,26 +52,26 @@ import { useStore } from '@/store'
 import { useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
-  Badge,
   Button,
   ConfirmDialog,
   Input,
   PromptDialog,
   Segmented,
   Select,
-  Spinner,
   cx,
   useMenu,
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
 import { StageView } from '@/components/slide/StageView'
+import { TimerSelect } from '@/components/TimerSelect'
 import { useAssetResolver } from '@/lib/assets'
 import { keyLabel } from '@/lib/chord'
 import { clipFrom, clipStageObjects, copyStageObjects } from '@/lib/editorClipboard'
 import { NO_SNAP, RegionBox, SnapLines, type SnapState } from './layout/RegionBox'
 import { HexField, toHex, withAlpha } from './layout/HexField'
 import { InspectorText } from './editor/InspectorText'
+import { SaveStatus } from './editor/SaveStatus'
 import { discardAndLeave } from './editor/leave'
 import s from './layout/layout.module.css'
 import st from './layout/stage.module.css'
@@ -223,14 +226,14 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   /*
    * The screen the editor was opened for, while the layout it was opened on is
    * the one being edited. Painted as that screen (so an Output object showing
-   * it is named, not nested), but never blacked out: this is where the layout
-   * is designed. Another layout in the list is not on that screen.
+   * it is named, not nested). Another layout in the list is not on that screen.
    */
   const onOpened = draft !== null && draft.id === find(initialId)?.id
   const host = onOpened ? (program.outputs.find((o) => o.id === hostId) ?? null) : null
-  const canvasOutput = host ? { ...host, blackout: false } : null
-  const baseline = useRef<string>(JSON.stringify(draft))
-  const dirty = draft !== null && JSON.stringify(draft) !== baseline.current
+  const canvasOutput = host
+  /** The layout as the library has it. State, not a ref: a second Save in a row changes nothing else, and the header kept saying "Unsaved changes". */
+  const [kept, setKept] = useState<string>(() => JSON.stringify(draft))
+  const dirty = draft !== null && JSON.stringify(draft) !== kept
   const coalesceRef = useRef<{ key: string; at: number } | null>(null)
 
   /**
@@ -277,7 +280,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const load = (layout: StageLayout | null): void => {
     const copy = layout ? clone(layout) : null
     coalesceRef.current = null
-    baseline.current = JSON.stringify(copy)
+    setKept(JSON.stringify(copy))
     setHist({ past: [], present: copy, future: [] })
     setSelection([])
   }
@@ -322,43 +325,44 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const [snap, setSnap] = useState<SnapState>(NO_SNAP)
   /** A box being swept over the canvas, in percent of it, to pick the objects it touches. */
   const [sweep, setSweep] = useState<{ from: { x: number; y: number }; to: { x: number; y: number }; adding: boolean } | null>(null)
-  const [saving, setSaving] = useState(false)
+  /** Something has been saved since the editor opened. */
+  const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** What waits on "Discard changes?": leaving, or opening another layout. */
+  /** What waits on "Discard changes?": the menu's, or going on over changes that could not be saved. */
   const [confirmFor, setConfirmFor] = useState<{ then: () => void } | null>(null)
   const [renaming, setRenaming] = useState<StageLayout | null>(null)
   const [deleting, setDeleting] = useState<StageLayout | null>(null)
-  /** The window is being closed (or the app quit) over unsaved edits. */
+  /** The window is being closed (or the app quit) over edits that could not be saved. */
   const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
   const [tab, setTab] = useState<'shape' | 'text'>('shape')
   /** Keeps width:height while a selected object resizes, by typed fields or by a handle on the canvas. */
   const [locked, setLocked] = useState(false)
 
-  /** Runs `then` now, or once the operator has agreed to lose what is not saved. */
+  /** Runs `then` once the changes are saved. Only changes that could not be are asked about. */
   const guard = (then: () => void): void => {
-    if (dirty) setConfirmFor({ then })
-    else then()
+    if (!dirty) then()
+    else void store().then((ok) => (ok ? then() : setConfirmFor({ then })))
   }
 
   const close = useCallback((): void => closeStageEditor(), [closeStageEditor])
+  /** Done and Escape. */
   const requestClose = (): void => guard(close)
 
   /*
-   * Closing the window, Exit, or the assistant closing windows over unsaved
-   * edits asks first, as the slide editor does (hooks/useUnsavedWork.ts). The
+   * Closing the window, Exit, or the assistant closing windows saves the
+   * changes first, as the slide editor does (hooks/useUnsavedWork.ts). The
    * draft agreed to be discarded is let go, and an edit after it holds again.
    */
   const [released, setReleased] = useState<StageLayout | null>(null)
-  useUnsavedWork(
-    'stage-editor',
-    dirty && draft !== released,
-    useCallback((quit: boolean) => {
+  useUnsavedWork('stage-editor', dirty && draft !== released, {
+    save: () => store(),
+    ask: (quit) => {
       setConfirmFor(null)
       setRenaming(null)
       setDeleting(null)
       setLeaving({ quit })
-    }, [])
-  )
+    }
+  })
 
   /* ------------------------------------------------------- geometry */
 
@@ -460,6 +464,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const add = (kind: StageObjectKind): void => {
     if (!draft) return
     const obj = newStageObject(kind)
+    const timerId = kind === 'timer' ? newTimerId(useStore.getState().timers) : undefined
+    if (timerId) obj.timer = { timerId }
     // Not exactly on top of one already there, so a second one can be seen and grabbed.
     for (let i = 0; i < 8 && draft.objects.some((o) => o.rect.x === obj.rect.x && o.rect.y === obj.rect.y); i += 1) {
       obj.rect.x = Math.min(CANVAS.width - obj.rect.w, obj.rect.x + 40)
@@ -591,8 +597,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       const saved = await saveStageLayout({ ...stored, name: name.trim() })
       // The open copy takes the new name without losing what is being edited.
       if (draft?.id === saved.id) {
-        const base = JSON.parse(baseline.current) as StageLayout
-        baseline.current = JSON.stringify({ ...base, name: saved.name })
+        setKept((k) => JSON.stringify({ ...(JSON.parse(k) as StageLayout), name: saved.name }))
         setHist((h) => ({
           past: h.past.map((x) => ({ ...x, name: saved.name })),
           present: h.present ? { ...h.present, name: saved.name } : h.present,
@@ -626,26 +631,39 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'A stage screen needs a layout. Make another before deleting this one.' : undefined, onSelect: () => setDeleting(l) }
   ]
 
-  /** Saves and closes; with `stay`, saves and keeps editing (Ctrl+S). */
-  const save = async (stay = false): Promise<void> => {
-    if (!draft) return
-    if (!dirty) {
-      if (!stay) close()
-      return
-    }
-    setSaving(true)
+  /** Writes the layout to the library; false when it could not, with why above the canvas. */
+  const store = async (): Promise<boolean> => {
+    if (!draft || !dirty) return true
     setError(null)
     try {
       await saveStageLayout(draft)
-      baseline.current = JSON.stringify(draft)
-      toast.push('success', `“${draft.name}” saved`)
-      if (!stay) close()
+      setKept(JSON.stringify(draft))
+      setSaved(true)
+      return true
     } catch (err) {
       setError(`Could not save the layout. ${errorText(err)}`)
-    } finally {
-      setSaving(false)
+      return false
     }
   }
+
+  /** Ctrl+S, and Save in the ⋯ menu: sends the changes to the stage screens, and keeps the editor open. */
+  const save = async (): Promise<void> => {
+    if (!draft) return
+    const wrote = dirty
+    if (!(await store())) return
+    if (wrote) toast.push('success', `“${draft.name}” saved`)
+  }
+
+  const moreItems = (): MenuItemSpec[] => [
+    { label: 'Save', right: keyLabel('Mod+S'), disabled: !dirty, onSelect: () => void save() },
+    { sep: true },
+    {
+      label: 'Discard changes',
+      danger: true,
+      disabled: !dirty,
+      onSelect: () => setConfirmFor({ then: () => load(find(draft?.id ?? null)) })
+    }
+  ]
 
   /* ------------------------------------------------------- keyboard */
 
@@ -692,7 +710,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     }
     if (mod && key === 's') {
       stop()
-      void save(true)
+      void save()
       return
     }
     // Bold, italic and underline, as the Text tab's buttons promise; also while typing in a field.
@@ -807,7 +825,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       ['clock', 'Clock'],
       ['timer', 'Timer'],
       ['message', 'Stage message'],
-      ['item', 'Item'],
+      ['item', 'Presentation name'],
       ['group', 'Group'],
       ['text', 'Text'],
       ['output', 'Output']
@@ -868,11 +886,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       }}
     >
       <header className={s.header}>
-        <Button variant="subtle" title="Back (Esc)" onClick={requestClose}>
-          ← Back
-        </Button>
         <span className={s.title}>Stage layout</span>
-        {dirty && <Badge>Unsaved</Badge>}
         <span className="spacer" />
         <Button
           variant="subtle"
@@ -894,17 +908,12 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
         >
           ↷
         </Button>
-        <Button variant="subtle" title="Discard changes" onClick={requestClose}>
-          Cancel
+        <SaveStatus unsaved={dirty} asYouWork={false} autosave={{ failed: error !== null, saved }} />
+        <Button variant="subtle" icon title="More" aria-label="More" disabled={!draft} onClick={(e) => openUnder(e, moreItems(), 200)}>
+          ⋯
         </Button>
-        <Button
-          variant="primary"
-          disabled={saving || !draft}
-          title={`Save (${keyLabel('Mod+S')})`}
-          onClick={() => void save()}
-        >
-          {saving ? <Spinner /> : null}
-          {saving ? 'Saving…' : 'Save layout'}
+        <Button variant="primary" title="Done (Esc)" onClick={requestClose}>
+          Done
         </Button>
       </header>
 
@@ -987,7 +996,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 {tool('Clock', 'clock')}
                 {tool('Timer', 'timer')}
                 {tool('Stage message', 'message')}
-                {tool('Item', 'item')}
+                {tool('Presentation name', 'item')}
                 {tool('Group', 'group')}
                 {tool('Text', 'text')}
                 {tool('Output', 'output')}
@@ -1020,7 +1029,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     themes={themes}
                     timerSeconds={timer.remaining}
                     timerActive={timer.running}
-                    timerLabel={timer.currentSessionName ?? undefined}
+                    timerLabel={timer.label ?? undefined}
                     resolveAsset={resolveAsset}
                     itemName={itemName}
                     preview
@@ -1396,6 +1405,10 @@ const ALIGN: Array<[Parameters<typeof alignObjects>[2], string, string]> = [
   ['bottom', '⤓', 'Align bottom']
 ]
 
+/** A condition on a timer, as its value in the source list: this and the timer's id. */
+const ON_TIMER = 'timer:'
+const timerSource = (id: Id | null | undefined): string => `${ON_TIMER}${timerIdOf(id)}`
+
 /**
  * Where the box is and how it looks, and when it shows: ProPresenter's Shape
  * tab. Place and size, the object's own words, screen and conditions are the
@@ -1427,6 +1440,7 @@ const ShapeTab: React.FC<{
     onOwn({ rect: next })
   }
 
+  const timers = useStore((x) => x.timers)
   const box = obj.style.boxBackground
   const border = obj.border ?? null
   const shadow = obj.boxShadow ?? null
@@ -1531,16 +1545,22 @@ const ShapeTab: React.FC<{
         )}
         {obj.kind === 'timer' && (
           <>
+            <TimerSelect
+              value={obj.timer?.timerId}
+              onChange={(timerId) => onOwn({ timer: { ...obj.timer, timerId: timerId ?? undefined } })}
+              style={{ width: '100%', height: 32 }}
+            />
             <div className={ed.two}>
               <label className={ed.fieldLabel}>
                 Format
                 <Select
                   title="Timer format"
                   value={obj.timer?.format ?? 'ms'}
-                  onChange={(e) => onOwn({ timer: { ...obj.timer, format: e.target.value === 'hms' ? 'hms' : 'ms' } })}
+                  onChange={(e) => onOwn({ timer: { ...obj.timer, format: e.target.value as TimerFormat } })}
                   options={[
                     { value: 'ms', label: '5:00' },
-                    { value: 'hms', label: '0:05:00' }
+                    { value: 'hms', label: '0:05:00' },
+                    { value: 's', label: '300' }
                   ]}
                   style={{ height: 28 }}
                 />
@@ -1556,7 +1576,7 @@ const ShapeTab: React.FC<{
               </label>
             </div>
             <Check
-              label="Show session name"
+              label="Show name"
               checked={obj.timer?.showName !== false}
               onChange={(showName) => onOwn({ timer: { ...obj.timer, showName } })}
             />
@@ -1738,9 +1758,20 @@ const ShapeTab: React.FC<{
               <Select
                 title="Condition source"
                 aria-label="Condition source"
-                value={c.source}
-                onChange={(e) => condition(i, { source: e.target.value as StageCondition['source'] })}
-                options={STAGE_CONDITION_SOURCES.map((x) => ({ value: x.source, label: x.label }))}
+                value={c.source === 'timer' ? timerSource(c.timerId) : c.source}
+                onChange={(e) => {
+                  const v = e.target.value
+                  const id = v.startsWith(ON_TIMER) ? v.slice(ON_TIMER.length) : null
+                  condition(i, { source: id ? 'timer' : (v as StageCondition['source']), timerId: id === SESSION_TIMER_ID ? undefined : (id ?? undefined) })
+                }}
+                options={[
+                  ...STAGE_CONDITION_SOURCES.flatMap((x) =>
+                    x.source === 'timer' ? timers.map((t) => ({ value: timerSource(t.id), label: t.name })) : [{ value: x.source, label: x.label }]
+                  ),
+                  ...(c.source === 'timer' && !timers.some((t) => t.id === timerIdOf(c.timerId))
+                    ? [{ value: timerSource(c.timerId), label: 'Not available' }]
+                    : [])
+                ]}
                 style={{ flex: 1, minWidth: 0, height: 28 }}
               />
               <Select

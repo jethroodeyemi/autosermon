@@ -246,6 +246,12 @@ const timerOrThrow = (): NonNullable<ServiceContext['services']['timer']> => {
   return timer
 }
 
+const timersOrThrow = (): NonNullable<ServiceContext['services']['timers']> => {
+  const timers = ctxOrThrow().services.timers
+  if (!timers) throw new Error('AutoSermon is still starting. Try again in a moment.')
+  return timers
+}
+
 const controls: Controls = {
   programState,
   timerState,
@@ -388,9 +394,10 @@ const controls: Controls = {
   step,
 
   /*
-   * The clock is driven directly, not through the operator window: the phone
-   * remote, the API and a sync follower all use it, and that window can be
-   * closed (a Mac keeps running with none).
+   * The timers are driven directly, not through the operator window: the
+   * phone remote, the API and a sync follower all use them, and that window
+   * can be closed (a Mac keeps running with none). Start, pause and reset
+   * without a timer's name go to the one the current session is on.
    */
   timerStart: async (seconds) => {
     const timer = timerOrThrow()
@@ -412,13 +419,23 @@ const controls: Controls = {
   },
 
   timerAdopt: async (from) => {
-    timerOrThrow().adopt(from)
+    timersOrThrow().adoptOlder(from)
   },
 
   timerSession: async (sessionId) => {
     const timer = ctxOrThrow().services.timer
     if (!timer) throw new Error('AutoSermon is still starting. Try again in a moment.')
     timer.startSession(sessionId)
+  },
+
+  timers: () => ctxRef?.services.timers?.states() ?? [],
+
+  timersRun: async (op, id) => {
+    timersOrThrow()[op](id)
+  },
+
+  timersAdopt: async (from, origin, follow) => {
+    timersOrThrow().adopt(from, origin, follow)
   }
 }
 
@@ -447,7 +464,7 @@ const mirroredOutput = (): Output | null => {
 /**
  * How the browser display paints what is up: as the screen it mirrors does,
  * in that screen's theme and looks (display.ts), with that screen's layers,
- * colour, blackout and timer.
+ * colour and timer.
  */
 const displayConfig = (state: ProgramState | null = programState()): Record<string, unknown> => {
   const settings = ctxRef?.settings()
@@ -488,16 +505,6 @@ const displayConfig = (state: ProgramState | null = programState()): Record<stri
     // Its own colour (a livestream's green), wherever nothing covers it.
     background: mirror?.role === 'stage' ? null : (mirror?.background ?? null),
     /*
-     * A screen can black out or hide the timer on its own, the same as any
-     * real output (ProgramView.tsx's `state.blackout || output?.blackout`
-     * and `output.showTimer`) — the browser used to read only the
-     * program-wide flags, so a screen blacked out individually stayed lit
-     * in every tab watching it on the network.
-     */
-    blackout: mirror?.blackout === true,
-    // With no screen to follow, the page keeps to the program-wide "Show timer".
-    showTimer: mirror ? mirror.showTimer === true : null,
-    /*
      * This computer's clock as the frame left it. Scrolling text keeps time
      * from when a prop went up, by this clock; a phone or a smart TV whose own
      * clock is a few seconds out would otherwise run its ticker out of step
@@ -521,6 +528,7 @@ const snapshotFor = (channel: Channel): unknown => {
     return { state, display: displayConfig(state) }
   }
   if (channel === 'timer') return { state: timerState() }
+  if (channel === 'timers') return { state: ctxRef?.services.timers?.shared() ?? [] }
   const session = ctxRef?.services.transcription?.currentSession() ?? null
   return session
     ? { session: { id: session.id, title: session.title, startedAt: session.startedAt }, lines: session.lines.slice(-50) }
@@ -576,8 +584,8 @@ const broadcast = (channel: string, payload: unknown): void => {
   const display = channel === 'program' ? displayConfig((payload ?? null) as ProgramState | null) : undefined
   const data = display ? { state: payload, display } : { state: payload }
   const fresh = (): Stamp => (sync ? sync.stamp(channel) : { origin: deviceId(), at: Date.now() })
-  // Program and timer frames that are not news are not sent (frames.ts); the transcript is a
-  // stream of lines, not a state, and a repeated line is a repeated line.
+  // Program and timer frames that are not news are not sent (frames.ts); the timers service sends
+  // only news of its own; the transcript is a stream of lines, not a state, and a repeated line is a repeated line.
   const stamp = channel === 'program' || channel === 'timer' ? frames.stampFor(channel, payload, display, fresh) : fresh()
   if (!stamp) return
   try {

@@ -16,7 +16,7 @@ import { useStore, type AssistantMessage } from '@/store'
 import { CLOUD_AI_LIVE } from '@shared/cloud'
 import type { AssistantAttachment } from '@shared/types'
 import { useLocalPanelSizes } from '@/components/layout/Panels'
-import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { Button, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { openAssistantTarget } from './assistant/windowActions'
 import s from './assistant/assistant.module.css'
 import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
@@ -70,7 +70,7 @@ const ConfirmCard: React.FC<{ m: AssistantMessage; disabled: boolean; onAnswer: 
         ))}
       </ul>
       {card.answer ? (
-        <span className={s.confirmAnswer}>{card.answer === 'yes' ? 'Confirmed' : 'Cancelled'}</span>
+        <span className={s.confirmAnswer}>{card.answer === 'yes' ? 'Confirmed' : 'Canceled'}</span>
       ) : (
         <span className={s.confirmButtons}>
           <Button size="sm" variant={danger ? 'danger' : 'primary'} disabled={disabled} onClick={() => onAnswer(true)}>
@@ -128,7 +128,6 @@ const MessageRow = React.memo(function MessageRow({
         <ul className={s.log} aria-label="What the assistant did">
           {m.log.map((entry, i) => (
             <li key={`${entry.action}-${i}`} className={cx(s.logEntry, !entry.ok && s.logFailed)}>
-              <Dot color={entry.ok ? 'var(--accent)' : 'var(--danger, #e5484d)'} size={5} />
               <span className={s.logText}>{entry.summary}</span>
               {entry.link ? (
                 <button type="button" className={s.logLink} onClick={() => entry.link && openAssistantTarget(entry.link.target, push)}>
@@ -428,7 +427,6 @@ export const AssistantDrawer: React.FC = () => {
       </div>
 
       <header className={s.header}>
-        <Dot color="var(--accent)" />
         <span className={s.title}>Assistant</span>
         {drawerKey && <span className={s.hint}>{drawerKey}</span>}
         <Button size="sm" variant="subtle" icon title="New conversation" aria-label="New conversation" disabled={messages.length === 0 || busy} onClick={clearAssistant}>

@@ -260,7 +260,7 @@ test('offline: nobody on the lead camera (the real detector says so), Assist off
 test('online: the model says the choir is singing, and Auto cuts to it', async () => {
   test.setTimeout(120_000)
   await invoke(h.page, 'settings:patch', {
-    ai: { defaultProvider: 'openai', defaultModel: 'gpt-4o-mini', providers: { openai: { baseUrl: `${model.url}/v1` } } },
+    ai: { defaultProvider: 'openai', providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'gpt-4o-mini' } } },
     stream: { auto: { mode: 'auto', vision: 'online' } }
   })
   await expect.poll(async () => (await stream()).auto.signals['cam:choir'], { timeout: 30_000 }).toEqual({ people: 12, motion: 0.8 * 0.2 })

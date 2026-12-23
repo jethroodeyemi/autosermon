@@ -4,14 +4,15 @@
  * It used to drop what was typed without a word: Cancel, Esc, the ✕ and a click
  * outside all closed it at once, and Open full editor opened the editor on the
  * slide as it was before the typing. A drag that selects text and lets go
- * outside the box is enough to do the same by accident. Now leaving with
- * unsaved words asks first, and Open full editor saves them on the way.
+ * outside the box is enough to do the same by accident. Now every way out saves
+ * the words, but Cancel, which lets them go and asks first.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
+import { refuseSaves } from './saving'
 import { textSlide } from '../../src/shared/defaults'
 import type { ServiceItem, Slide, TextLayer } from '../../src/shared/types'
 
@@ -194,34 +195,54 @@ test.describe('leaving with words typed', () => {
     expect(await updatedAt()).toBe(before)
   })
 
-  test('Escape, ✕ and a click outside ask the same, and Escape on the question keeps the words', async () => {
-    await typeSomething()
+  test('Escape, ✕ and a click outside each save the words and close, without asking', async () => {
     for (const how of ['escape', 'close', 'outside'] as const) {
+      await reseed()
+      await typeSomething(`Left by ${how}`)
       if (how === 'escape') await page.keyboard.press('Escape')
       else if (how === 'close') await dialog().getByTitle('Close').click()
       else await clickOutside()
-      await expect(confirm(), how).toBeVisible()
-      // Escape answers the question only: it neither discards nor closes the edit.
-      await page.keyboard.press('Escape')
+      await expect(dialog(), how).toHaveCount(0)
       await expect(confirm(), how).toHaveCount(0)
-      await expect(dialog(), how).toBeVisible()
-      await expect(box('Words'), how).toHaveValue('Typed and not saved')
+      expect(layerTexts((await slides())[0]), how).toEqual([`Left by ${how}`, 'John 3:16'])
     }
   })
 
-  test('a click outside the question keeps the words too', async () => {
+  test('words that cannot be saved are asked about: Escape on the question keeps them, Discard lets them go', async () => {
     await typeSomething()
-    await page.keyboard.press('Escape')
-    await expect(confirm()).toBeVisible()
-    await clickOutside()
-    await expect(confirm()).toHaveCount(0)
-    await expect(dialog()).toBeVisible()
-    await expect(box('Words')).toHaveValue('Typed and not saved')
+    await refuseSaves(h, true)
+    try {
+      await page.keyboard.press('Escape')
+      await expect(confirm()).toBeVisible()
+      await expect(page.getByRole('status').filter({ hasText: 'Could not save that edit' }).first()).toBeVisible()
+      // Escape answers the question only: it neither discards nor closes the edit.
+      await page.keyboard.press('Escape')
+      await expect(confirm()).toHaveCount(0)
+      await expect(dialog()).toBeVisible()
+      await expect(box('Words')).toHaveValue('Typed and not saved')
+
+      // A click outside the question keeps them too.
+      await dialog().getByTitle('Close').click()
+      await expect(confirm()).toBeVisible()
+      await clickOutside()
+      await expect(confirm()).toHaveCount(0)
+      await expect(box('Words')).toHaveValue('Typed and not saved')
+
+      await page.keyboard.press('Escape')
+      await confirm().getByRole('button', { name: 'Discard' }).click()
+      await expect(dialog()).toHaveCount(0)
+    } finally {
+      await refuseSaves(h, false)
+    }
+    // The deck and the box, opened again, are the slide's own words.
+    await expect(page.locator('[data-slide-index="0"]').first()).toContainText('Amazing grace')
+    await openByMenu(0)
+    await expect(box('Words')).toHaveValue('Amazing grace\nhow sweet the sound')
   })
 
   test('opened again after Discard, it starts from the slide, not from the old words', async () => {
     await typeSomething()
-    await page.keyboard.press('Escape')
+    await dialog().getByRole('button', { name: 'Cancel', exact: true }).click()
     await confirm().getByRole('button', { name: 'Discard' }).click()
     await expect(dialog()).toHaveCount(0)
     await openByMenu(0)
@@ -231,7 +252,7 @@ test.describe('leaving with words typed', () => {
   test('a change in the second text box counts', async () => {
     await openByMenu(0)
     await box('Reference').fill('John 3:17')
-    await page.keyboard.press('Escape')
+    await dialog().getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(confirm()).toBeVisible()
   })
 })
@@ -269,30 +290,14 @@ test.describe('saving', () => {
   test('a save that fails keeps the dialog open with the words, and says so', async () => {
     await openByMenu(0)
     await box('Words').fill('Will not save yet')
-    const failing = (on: boolean): Promise<void> =>
-      h.app.evaluate(({ ipcMain }, shouldFail) => {
-        const registry = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
-        const g = globalThis as unknown as { __REAL_INVOKE__?: (...a: unknown[]) => unknown }
-        if (shouldFail) {
-          const real = registry.get('autosermon:invoke')!
-          g.__REAL_INVOKE__ = real
-          registry.set('autosermon:invoke', (event: unknown, key: unknown, ...args: unknown[]) => {
-            if (key === 'library:saveItem') throw new Error('disk is full')
-            return real(event, key, ...args)
-          })
-        } else if (g.__REAL_INVOKE__) {
-          registry.set('autosermon:invoke', g.__REAL_INVOKE__)
-          g.__REAL_INVOKE__ = undefined
-        }
-      }, on)
-    await failing(true)
+    await refuseSaves(h, true)
     try {
       await dialog().getByRole('button', { name: 'Save', exact: true }).click()
       await expect(page.getByRole('status').filter({ hasText: 'Could not save that edit' })).toBeVisible()
       await expect(dialog()).toBeVisible()
       await expect(box('Words')).toHaveValue('Will not save yet')
     } finally {
-      await failing(false)
+      await refuseSaves(h, false)
     }
     // With the disk back, the same press saves.
     await dialog().getByRole('button', { name: 'Save', exact: true }).click()

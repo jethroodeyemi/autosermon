@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ActionEnv, ActionOutcome, ConversationScope } from '../../src/main/services/ai/actions/types'
 import type { ServerStatus } from '../../src/shared/ipc'
-import type { Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Settings, StreamCamera, Theme } from '../../src/shared/types'
+import type { Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Session, Settings, StreamCamera, Theme } from '../../src/shared/types'
 
 vi.mock('electron', () => {
   const display = {
@@ -138,7 +138,7 @@ describe('library', () => {
   })
 
   it('renames an item and moves it to another folder, by the names the operator used', async () => {
-    const out = await act('update_item', { itemId: 'Untitled item', name: 'Announcements', folderId: 'Songs' })
+    const out = await act('update_item', { itemId: 'Untitled presentation', name: 'Announcements', folderId: 'Songs' })
     expect(out.summary).toContain('Announcements')
     const item = await itemNamed('Announcements')
     const folders = (await parts('folders')) as Folder[]
@@ -195,13 +195,16 @@ describe('library', () => {
     expect(!checked.ok && checked.error).toMatch(/"title".*not an argument.*It takes: itemId, name/)
     const missing = checkArgs(actionNamed('create_item')!.args, {})
     expect(!missing.ok && missing.error).toMatch(/args.name is required/)
-    const wrong = checkArgs(actionNamed('create_item')!.args, { name: 'x', kind: 'film' })
-    expect(!wrong.ok && wrong.error).toMatch(/must be one of "song"/)
+    const wrong = checkArgs(actionNamed('create_template')!.args, { name: 'x', processing: 'film' })
+    expect(!wrong.ok && wrong.error).toMatch(/must be one of "simple"/)
+    // An item's type is worked out from its words; there is none to give.
+    const typed = checkArgs(actionNamed('create_item')!.args, { name: 'x', kind: 'song' })
+    expect(!typed.ok && typed.error).toMatch(/"kind".*not an argument/)
     // Forgiving about form: a number as a string, a case-insensitive choice.
     const loose = checkArgs(actionNamed('add_slides')!.args, { itemId: 'x', slides: ['a'], at: '2' })
     expect(loose.ok && loose.value.at).toBe(2)
-    const cased = checkArgs(actionNamed('create_item')!.args, { name: 'x', kind: 'Song' })
-    expect(cased.ok && cased.value.kind).toBe('song')
+    const cased = checkArgs(actionNamed('create_template')!.args, { name: 'x', processing: 'Regex' })
+    expect(cased.ok && cased.value.processing).toBe('regex')
   })
 })
 
@@ -397,16 +400,12 @@ describe('screens and stage', () => {
     await act('clear_stage_message')
   })
 
-  it('sends a slide out, clears, and blacks out', async () => {
+  it('sends a slide out and clears', async () => {
+    const content = async (): Promise<{ type: string } | null> => (await app.call<{ content: { type: string } | null }>('program:state')).content
     await act('show_slide', { itemId: 'Amazing Grace', slide: 0 })
-    let state = await app.call<{ content: { type: string } | null; blackout: boolean }>('program:state')
-    expect(state.content?.type).toBe('slide')
+    expect((await content())?.type).toBe('slide')
     await act('clear')
-    await act('blackout', { on: true })
-    state = await app.call('program:state')
-    expect(state.content).toBeNull()
-    expect(state.blackout).toBe(true)
-    await act('blackout', { on: false })
+    expect(await content()).toBeNull()
   })
 })
 
@@ -437,23 +436,28 @@ describe('timer and schedules', () => {
     await expect(act('add_session', { session: { name: 'Bad', start: 'quarter past' } })).rejects.toThrow(/start must be a time/)
   })
 
-  it('a session given a song list loses its slide trigger, and cannot have both', async () => {
+  it('a session is linked to a playlist or a presentation, not both, and keeps its trigger', async () => {
     const sermon = await itemNamed('Sample Sermon')
     const pl = ((await parts('playlists')) as Playlist[])[0]
     const made = await act('create_schedule', {
-      name: 'Songs and slide',
+      name: 'Linked',
       startsAt: 'when started',
       load: false,
       sessions: [{ name: 'Praise', minutes: 15, trigger: { itemId: sermon.id, slide: 0 } }]
     })
-    const find = async (): Promise<Schedule> => ((await parts('schedules')) as Schedule[]).find((s) => s.id === made.data?.scheduleId) as Schedule
-    const session = (await find()).sessions[0]
-    expect(session.triggerItemId).toBe(sermon.id)
-    await expect(
-      act('update_session', { scheduleId: made.data?.scheduleId, sessionId: session.id, changes: { playlistId: pl.id, trigger: { itemId: sermon.id, slide: 0 } } })
-    ).rejects.toThrow(/one or the other/)
-    await act('update_session', { scheduleId: made.data?.scheduleId, sessionId: session.id, changes: { playlistId: pl.id } })
-    expect((await find()).sessions[0]).toMatchObject({ playlistId: pl.id, triggerItemId: null, triggerSlideIndex: null })
+    const scheduleId = made.data?.scheduleId as string
+    const find = async (): Promise<Session> => (((await parts('schedules')) as Schedule[]).find((s) => s.id === scheduleId) as Schedule).sessions[0]
+    const sessionId = (await find()).id
+    const change = (changes: Record<string, unknown>): Promise<ActionOutcome> => act('update_session', { scheduleId, sessionId, changes })
+    await expect(change({ playlistId: pl.id, presentationId: sermon.id })).rejects.toThrow(/one or the other/)
+    await change({ playlistId: pl.id })
+    expect(await find()).toMatchObject({ playlistId: pl.id, presentationId: null, triggerItemId: sermon.id, triggerSlideIndex: 0 })
+    // The other one takes its place, and is what the result reports.
+    const out = await change({ presentationId: sermon.id })
+    expect(await find()).toMatchObject({ playlistId: null, presentationId: sermon.id, triggerItemId: sermon.id })
+    expect(out.data?.session).toMatchObject({ presentationId: sermon.id })
+    await change({ presentationId: null })
+    expect(await find()).toMatchObject({ playlistId: null, presentationId: null })
   })
 
   it('will not guess how a schedule starts or what its sessions put up: it asks, with the choices', async () => {
@@ -512,9 +516,20 @@ describe('timer and schedules', () => {
     })
     const l = ((await parts('schedules')) as Schedule[]).find((s) => s.id === loose.data?.scheduleId) as Schedule
     expect(l.sessions.map((s) => s.start)).toEqual([undefined, undefined])
-    // A session that sings from a playlist has the follower, not a trigger, and is not asked about.
+    // A session with a playlist or a presentation linked is followed, needs no trigger and is not asked about.
     const pl = ((await parts('playlists')) as Playlist[])[0]
-    await expect(act('create_schedule', { name: 'Songs', startsAt: 'when started', load: false, sessions: [{ name: 'Praise', minutes: 15, playlistId: pl.id }] })).resolves.toBeTruthy()
+    const talk = await itemNamed('Sample Sermon')
+    await expect(
+      act('create_schedule', {
+        name: 'Songs',
+        startsAt: 'when started',
+        load: false,
+        sessions: [
+          { name: 'Praise', minutes: 15, playlistId: pl.id },
+          { name: 'Sermon', minutes: 30, presentationId: talk.id }
+        ]
+      })
+    ).resolves.toBeTruthy()
     await expect(act('create_schedule', { name: 'Bad', startsAt: 'teatime', sessions: [] })).rejects.toThrow(/startsAt must be a clock time/)
   })
 
@@ -585,24 +600,24 @@ describe('settings', () => {
   })
 
   it('changes a shortcut, refusing one that is taken', async () => {
-    await expect(act('set_hotkey', { action: 'blackout', key: 'F1' })).rejects.toThrow(/already the shortcut for clearOutput/)
-    await act('set_hotkey', { action: 'blackout', key: 'Shift+K' })
-    expect(app.settings.hotkeys.blackout.key).toBe('Shift+K')
+    await expect(act('set_hotkey', { action: 'quickTimer', key: 'F1' })).rejects.toThrow(/already the shortcut for clearOutput/)
+    await act('set_hotkey', { action: 'quickTimer', key: 'Shift+K' })
+    expect(app.settings.hotkeys.quickTimer.key).toBe('Shift+K')
   })
 
   it('refuses the keys the Hotkeys page refuses', async () => {
     // A menu command, a title bar menu and a song section's key are taken before any hotkey is.
-    await expect(act('set_hotkey', { action: 'blackout', key: 'Ctrl+N' })).rejects.toThrow(/already the shortcut for New Item/)
-    await expect(act('set_hotkey', { action: 'blackout', key: 'C' })).rejects.toThrow(/already the shortcut for Chorus/)
+    await expect(act('set_hotkey', { action: 'quickTimer', key: 'Ctrl+N' })).rejects.toThrow(/already the shortcut for New Presentation/)
+    await expect(act('set_hotkey', { action: 'quickTimer', key: 'C' })).rejects.toThrow(/already the shortcut for Chorus/)
     // Find Slide works inside a text box, so a letter alone would open it while typing.
     await expect(act('set_hotkey', { action: 'slideSearch', key: 'K' })).rejects.toThrow(/needs Ctrl, Alt or a function key/)
     // Turning one on gives its key back.
-    await act('set_hotkey', { action: 'blackout', enabled: false })
-    await act('set_hotkey', { action: 'blackout', key: 'Ctrl+Shift+J' })
-    expect(app.settings.hotkeys.blackout).toEqual({ key: 'Mod+Shift+J', enabled: false })
+    await act('set_hotkey', { action: 'quickTimer', enabled: false })
+    await act('set_hotkey', { action: 'quickTimer', key: 'Ctrl+Shift+J' })
+    expect(app.settings.hotkeys.quickTimer).toEqual({ key: 'Mod+Shift+J', enabled: false })
     await act('set_hotkey', { action: 'clearOutput', enabled: false })
-    await act('set_hotkey', { action: 'blackout', key: 'F1', enabled: true })
-    await expect(act('set_hotkey', { action: 'clearOutput', enabled: true })).rejects.toThrow(/already the shortcut for blackout/)
+    await act('set_hotkey', { action: 'quickTimer', key: 'F1', enabled: true })
+    await expect(act('set_hotkey', { action: 'clearOutput', enabled: true })).rejects.toThrow(/already the shortcut for quickTimer/)
   })
 })
 

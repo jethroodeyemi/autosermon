@@ -10,7 +10,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, pickFont, storeState, type Harness } from './helpers'
+import { moreButton, unsaved } from './saving'
 import type { Output, ProgramState, StageLayout } from '../../src/shared/types'
 
 let h: Harness
@@ -175,15 +176,18 @@ test.afterAll(async () => {
   await h?.close()
 })
 
+const importTextOpen = (): Promise<boolean> => storeState<boolean>(h.page, 'quickImportOpen')
+
 test('with a menu or a dialog open, the editor keeps the app’s keys from the live deck', async () => {
   await openEditor(LAYOUT)
-  // A dialog: an unsaved change, then Cancel asks whether to discard it.
+  // A dialog: an unsaved change, then Discard changes asks first.
   await editor().locator('[data-stage-add="clock"]').click()
-  await editor().getByRole('button', { name: 'Cancel' }).click()
+  await moreButton(editor()).click()
+  await h.page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
   await expect(h.page.getByRole('dialog')).toBeVisible()
-  await h.page.keyboard.press('Shift+B')
+  await h.page.keyboard.press('Shift+I')
   await h.page.waitForTimeout(300)
-  expect((await program()).blackout, 'Shift+B blacked the room out from behind the dialog').toBe(false)
+  expect(await importTextOpen(), 'Shift+I opened Import text from behind the dialog').toBe(false)
   // Escape is the dialog's own: it closes, and the editor stays.
   await h.page.keyboard.press('Escape')
   await expect(h.page.getByRole('dialog')).toHaveCount(0)
@@ -192,18 +196,18 @@ test('with a menu or a dialog open, the editor keeps the app’s keys from the l
   // A menu: the canvas's.
   await editor().locator('[data-stage-canvas]').click({ button: 'right', position: { x: 20, y: 20 } })
   await expect(h.page.getByRole('menu')).toBeVisible()
-  await h.page.keyboard.press('Shift+B')
+  await h.page.keyboard.press('Shift+I')
   await h.page.waitForTimeout(300)
-  expect((await program()).blackout, 'Shift+B blacked the room out from behind the menu').toBe(false)
+  expect(await importTextOpen(), 'Shift+I opened Import text from behind the menu').toBe(false)
   await h.page.keyboard.press('Escape')
   await expect(h.page.getByRole('menu')).toHaveCount(0)
   await expect(editor()).toBeVisible()
 
-  // With nothing open the editor's own keys are back (Shift+B still goes nowhere).
+  // With nothing open the editor's own keys are back (Shift+I still goes nowhere).
   await blank()
-  await h.page.keyboard.press('Shift+B')
+  await h.page.keyboard.press('Shift+I')
   await h.page.waitForTimeout(300)
-  expect((await program()).blackout).toBe(false)
+  expect(await importTextOpen()).toBe(false)
   await leaveEditor()
 })
 
@@ -274,7 +278,7 @@ test('a box follows the pointer to the pixel, and a click that wobbles moves not
   await h.page.mouse.move(cx + 1, cy + 1)
   await h.page.mouse.up()
   expect(await box()).toMatchObject({ x: 100, y: 100 })
-  await expect(editor().getByText('Unsaved', { exact: true })).toHaveCount(0)
+  await expect(unsaved(editor())).toHaveCount(0)
 
   // 48 canvas pixels is not on the 1% grid (19.2), and lands where the pointer put it.
   await h.page.mouse.move(cx, cy)
@@ -380,7 +384,7 @@ test('the Text tab: font, align, case, colour, line height, padding, outline and
   const box = editor().locator('[data-stage-canvas] [data-stage-object-id="b"] > div')
   const panel = inspector()
 
-  await panel.getByTitle('Font family').selectOption('Inter')
+  await pickFont(panel, 'Inter')
   await expect(box).toHaveCSS('font-family', /Inter/)
 
   await panel.getByTitle('Align right').click()
@@ -471,7 +475,7 @@ test('the editor opened for a screen stops treating it as the host once another 
   await leaveEditor()
 })
 
-test('the timer paints the session name in the editor and its thumbnails, until Show session name is off', async () => {
+test('the timer paints the session name in the editor and its thumbnails, until Show name is off', async () => {
   const schedule = {
     id: `${P}-schedule`,
     name: `${P} Schedule`,
@@ -487,9 +491,9 @@ test('the timer paints the session name in the editor and its thumbnails, until 
   const label = editor().locator('[data-stage-canvas] [data-stage-object-id="tm"] [data-stage-timer-label]')
   await expect(label).toHaveText(`${P} Welcome`)
   await row('tm').click()
-  await inspector().getByLabel('Show session name').uncheck()
+  await inspector().getByLabel('Show name').uncheck()
   await expect(label).toHaveCount(0)
-  await inspector().getByLabel('Show session name').check()
+  await inspector().getByLabel('Show name').check()
   await expect(label).toHaveText(`${P} Welcome`)
   await leaveEditor()
 

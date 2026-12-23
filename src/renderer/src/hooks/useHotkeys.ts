@@ -28,12 +28,12 @@ export function useHotkeys(): void {
         return !!b?.enabled && sameChord(b.key, combo)
       }
 
-      // Escape always closes the topmost overlay, even while typing.
+      // Escape always closes the topmost overlay, even while typing. An editor under it stays, and answers its own.
       if (e.key === 'Escape') {
         if (s.searchOpen || s.editorOpen || s.mediaModal || s.translationsModal ||
-            s.quickImportOpen || s.quickTimerOpen || s.backupOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
+            s.quickImportOpen || s.importPaths || s.quickTimerOpen || s.backupOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
           e.preventDefault()
-          s.closeOverlays(true)
+          s.closeOverlays('editors')
           return
         }
         if (s.assistantOpen) {
@@ -139,9 +139,6 @@ export function useHotkeys(): void {
       } else if (matches('clearAudioLayer')) {
         e.preventDefault()
         void s.clearAudio()
-      } else if (matches('blackout')) {
-        e.preventDefault()
-        void window.autosermon['program:blackout'](!s.program.blackout)
       } else if (matches('stageGoNext')) {
         e.preventDefault()
         void window.autosermon['timer:next']()

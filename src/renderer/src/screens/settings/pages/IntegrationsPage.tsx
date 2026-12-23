@@ -291,7 +291,7 @@ const ImportTab: React.FC = () => {
         <>
           <Card
             title="Libraries"
-            desc="“Songs” imports as songs, the rest as presentations"
+            desc="“Songs” brings in the words, the rest keep their design"
             actions={
               <AllNone
                 chosen={libraries.length}

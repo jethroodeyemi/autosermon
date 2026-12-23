@@ -80,21 +80,12 @@ test.describe('"+ Add content"', () => {
     await h.page.keyboard.press('Escape')
   })
 
-  test('Bible verse switches the screen', async () => {
-    await goTo(h.page, 'service')
-    await addContent('Bible verse')
-    await expect.poll(() => storeState<string>(h.page, 'screen')).toBe('verses')
-    /*
-     * The menu goes with the click. Presentation is kept, frozen, while
-     * another page shows, and a menu it had open stayed on the screen over
-     * the next page with nothing to close it (user, on a MacBook, 9 Dec 2026).
-     */
-    await expect(h.page.getByRole('menu')).toHaveCount(0)
-    await h.page.evaluate(() => window.__STORE__.getState().setScreen('service'))
-    await expect(h.page.getByRole('menu')).toHaveCount(0)
-  })
-
   test('a menu open as the page changes by a key is put away, not left over the next page', async () => {
+    /*
+     * Presentation is kept, frozen, while another page shows, and a menu it
+     * had open stayed on the screen over the next page with nothing to close
+     * it (user, on a MacBook, 9 Dec 2026).
+     */
     await goTo(h.page, 'service')
     await h.page.getByRole('button', { name: /Add content/ }).first().click()
     await expect(h.page.getByRole('menu')).toHaveCount(1)
@@ -105,10 +96,10 @@ test.describe('"+ Add content"', () => {
     await expect(h.page.getByRole('menu')).toHaveCount(0)
   })
 
-  test('Quick import opens the quick-import dialog', async () => {
+  test('Import text… opens its window', async () => {
     await goTo(h.page, 'service')
-    await addContent('Quick import')
-    await expect.poll(() => storeState<unknown>(h.page, 'quickImportOpen')).toBe(true)
+    await addContent('Import text')
+    await expect(h.page.getByRole('dialog', { name: 'Import text' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 
@@ -116,18 +107,24 @@ test.describe('"+ Add content"', () => {
    * Bug 33: "Live slides" and "From network" sat here, under a button that
    * promises to add content, and added none. The web display has its switch
    * with the outputs (132-live-slides.spec.ts), and other computers are listed
-   * in Settings → Network; this menu holds only what adds content.
+   * in Settings → Network. Nor two entries for one window, or one that only
+   * went to the Bible page (22 Dec): this menu holds only what adds content.
    */
   test('it lists only what adds content', async () => {
     await goTo(h.page, 'service')
     await h.page.getByRole('button', { name: /Add content/ }).first().click()
-    const names = (await h.page.getByRole('menuitem').allTextContents()).map((n) => n.replace(/\s+/g, ' ').trim())
-    for (const wanted of ['New song', 'New presentation', 'Quick import', 'Import a service…', 'PowerPoint…', 'Song files…', 'Media', 'Bible verse']) {
-      expect(names.some((n) => n.startsWith(wanted)), `${wanted} is missing`).toBe(true)
-    }
-    for (const gone of ['Live slides', 'From network', 'Web display', 'Network display']) {
-      expect(names.some((n) => n.startsWith(gone)), `${gone} adds no content`).toBe(false)
-    }
+    // Its own entries, not the title bar's; with a playlist open it can take a heading too.
+    const names = (await h.page.locator('[role="menu"]').getByRole('menuitem').allTextContents()).map((n) => n.replace(/\s+/g, ' ').trim())
+    // A shortcut shown beside an entry is part of its text.
+    expect(names.map((n) => n.replace(/….*$/, '…'))).toEqual([
+      'New presentation',
+      'Import text…',
+      'Import files…',
+      'Import PowerPoint…',
+      'Import a service…',
+      'Media…',
+      'Section heading…'
+    ])
     await h.page.keyboard.press('Escape')
   })
 })
@@ -164,12 +161,17 @@ test.describe('toolbar Theme ▾', () => {
 })
 
 /* ======================================================================== */
-/*  Service item "···" menu: the entries 119-imports.spec.ts does not cover */
+/*  Presentation "···" menu: the entries 119-imports.spec.ts does not cover */
 /* ======================================================================== */
 
-test.describe('service item options', () => {
+test.describe('presentation options', () => {
   const openItemMenu = async (): Promise<void> => {
-    await h.page.getByRole('button', { name: 'Service item options' }).click()
+    await h.page.getByRole('button', { name: 'Presentation options' }).click()
+  }
+  /** The menu on the presentation's own row in the library: it also has what the toolbar shows as buttons. */
+  const openRowMenu = async (it: ServiceItem): Promise<void> => {
+    await h.page.evaluate((id) => window.__STORE__.getState().setLibraryView({ kind: 'folder', id }), it.folderId!)
+    await h.page.locator(`[data-lib-item="${it.id}"]:visible`).first().click({ button: 'right' })
   }
 
   test('Edit name opens Rename, and it renames the item', async () => {
@@ -177,24 +179,28 @@ test.describe('service item options', () => {
     await open(it)
     await openItemMenu()
     await h.page.getByRole('menuitem', { name: 'Edit name' }).click()
-    const dialog = h.page.getByRole('dialog', { name: 'Rename service item' })
+    const dialog = h.page.getByRole('dialog', { name: 'Rename presentation' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('textbox').fill('136 Renamed')
     await dialog.getByRole('button', { name: 'Rename' }).click()
     await expect.poll(async () => (await currentItem(it.id)).name).toBe('136 Renamed')
   })
 
-  test('Type → Presentation turns a song back into a presentation', async () => {
-    const it = await saveItem(item('136 Song To Presentation', [textSlide('Verse')], { kind: 'song' }))
+  test('nothing in it asks whether this is a song or a presentation', async () => {
+    const it = await saveItem(item('136 No Type', [textSlide('Verse')], { kind: 'song' }))
     await open(it)
     await openItemMenu()
-    await h.page.getByRole('menuitem').filter({ hasText: /^Type/ }).first().hover()
-    await h.page.waitForTimeout(250)
-    await h.page.getByRole('menu', { name: 'Type' }).getByRole('menuitemcheckbox').filter({ hasText: /^Presentation/ }).click()
-    await expect.poll(async () => (await currentItem(it.id)).kind).toBe('presentation')
+    const menu = h.page.locator('[role="menu"]')
+    await expect(menu.getByRole('menuitem', { name: 'Edit name', exact: true })).toBeVisible()
+    await expect(menu.getByRole('menuitem').filter({ hasText: /^Type/ })).toHaveCount(0)
+    await h.page.keyboard.press('Escape')
+    await openRowMenu(it)
+    await expect(menu.getByRole('menuitem', { name: 'Edit slide', exact: true })).toBeVisible()
+    await expect(menu.getByRole('menuitem').filter({ hasText: /^Type/ })).toHaveCount(0)
+    await h.page.keyboard.press('Escape')
   })
 
-  test('Theme applies through the item menu too', async () => {
+  test('Theme applies through the library row’s menu too', async () => {
     const theme = {
       id: `136-item-theme-${makeId()}`,
       name: '136 Item Menu Theme',
@@ -210,21 +216,28 @@ test.describe('service item options', () => {
     await h.page.evaluate((t) => window.__STORE__.getState().saveTheme(t), theme)
     const it = await saveItem(item('136 Item Menu Theme Target', [textSlide('A slide')]))
     await open(it)
-    await openItemMenu()
-    await h.page.getByRole('menuitem', { name: 'Theme' }).hover()
+    await openRowMenu(it)
+    await h.page.locator('[role="menu"]').getByRole('menuitem', { name: 'Theme' }).hover()
     await h.page.waitForTimeout(250)
     await pickTheme(h.page, null, 'My themes', theme.name)
     await expect.poll(async () => (await currentItem(it.id)).themeId).toBe(theme.id)
   })
 
-  test('Edit service item opens the slide editor on this item', async () => {
-    const it = await saveItem(item('136 Edit Service Item', [textSlide('Editable')]))
+  test('Edit slide opens the slide editor on this presentation', async () => {
+    const it = await saveItem(item('136 Edit Slide', [textSlide('Editable')]))
     await open(it)
-    await openItemMenu()
-    await h.page.getByRole('menuitem', { name: 'Edit service item' }).click()
-    await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
-    await expect.poll(() => storeState<string | null>(h.page, 'editorItemId')).toBe(it.id)
-    await h.page.evaluate(() => window.__STORE__.getState().closeOverlays())
+    const opened = async (): Promise<void> => {
+      await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
+      await expect.poll(() => storeState<string | null>(h.page, 'editorItemId')).toBe(it.id)
+      await h.page.evaluate(() => window.__STORE__.getState().closeOverlays())
+      await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(false)
+    }
+    // The button above the slides, and the entry on the presentation's row in the library.
+    await deck().getByRole('button', { name: 'Edit slide', exact: true }).click()
+    await opened()
+    await openRowMenu(it)
+    await h.page.locator('[role="menu"]').getByRole('menuitem', { name: 'Edit slide', exact: true }).click()
+    await opened()
   })
 
   test('Export… saves an .asitem file', async () => {
@@ -265,7 +278,7 @@ test.describe('service item options', () => {
 })
 
 /* ======================================================================== */
-/*  Deck toolbar: filter, clear filter, grid/list, size, Present             */
+/*  Deck toolbar: filter, clear filter, grid/list, size                      */
 /* ======================================================================== */
 
 test.describe('deck toolbar', () => {
@@ -403,17 +416,6 @@ test.describe('deck toolbar', () => {
     await h.page.evaluate((w) => window.__STORE__.getState().setThumbWidth(w), from)
   })
 
-  test('▶ Present sends slide 0 live and turns the screens on', async () => {
-    const it = await saveItem(item('136 Present Button', [textSlide('First'), textSlide('Second')]))
-    await open(it)
-    await invoke(h.page, 'program:clear')
-    await h.page.getByTitle('Present from the first slide').click()
-    await expect
-      .poll(async () => (await invoke<{ content: { itemId?: string; slideIndex?: number } | null }>(h.page, 'program:state')).content)
-      .toMatchObject({ itemId: it.id, slideIndex: 0 })
-    await expect.poll(async () => (await invoke<{ live: boolean }>(h.page, 'program:state')).live).toBe(true)
-    await invoke(h.page, 'program:clear')
-  })
 })
 
 /* ======================================================================== */
@@ -421,7 +423,7 @@ test.describe('deck toolbar', () => {
 /* ======================================================================== */
 
 test.describe('empty and no-item states', () => {
-  test('"No service item selected" offers Open on the first item of the open playlist', async () => {
+  test('"No presentation selected" offers Open on the first one of the open playlist', async () => {
     await goTo(h.page, 'service')
     const before = await storeState<ServiceItem[]>(h.page, 'items')
     const playlists = await storeState<Playlist[]>(h.page, 'playlists')
@@ -430,7 +432,7 @@ test.describe('empty and no-item states', () => {
     const firstId = playlists.find((p) => p.id === openId)?.itemIds.find((id) => before.some((i) => i.id === id))
     const first = before.find((i) => i.id === firstId) ?? before[0]
     await setActiveItem(null)
-    await expect(h.page.getByText('No service item selected')).toBeVisible()
+    await expect(h.page.getByText('No presentation selected')).toBeVisible()
     await h.page.getByRole('button', { name: new RegExp(`^Open “${first.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}”$`) }).click()
     await expect.poll(() => storeState<string | null>(h.page, 'activeItemId')).toBe(first.id)
   })
@@ -440,7 +442,7 @@ test.describe('empty and no-item states', () => {
     await goTo(h.page, 'service')
     await setActiveItem(it.id)
     await h.page.locator('[data-tour="slides"]').getByRole('button', { name: '+ Add content' }).click()
-    await expect(h.page.getByRole('menuitem', { name: 'New song' })).toBeVisible()
+    await expect(h.page.getByRole('menuitem', { name: 'New presentation' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 
@@ -455,7 +457,7 @@ test.describe('empty and no-item states', () => {
 
     await expect(deck().getByText('Your library is empty')).toBeVisible()
     await deck().getByRole('button', { name: '+ Add content', exact: true }).click()
-    await expect(h.page.getByRole('menuitem', { name: 'New song' })).toBeVisible()
+    await expect(h.page.getByRole('menuitem', { name: 'New presentation' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 })
@@ -734,7 +736,7 @@ test.describe('playlist CRUD', () => {
     await expect.poll(async () => (await snapshot()).playlists.map((p) => p.name)).toContain('136 Fresh Playlist')
   })
 
-  test('New playlist, Rename, Duplicate, Export, Load into timer schedule, and Delete with its confirm', async () => {
+  test('New playlist, Rename, Duplicate, Export, and Delete with its confirm', async () => {
     const now = Date.now()
     const base: Playlist = { id: '136-playlist-a', name: '136 Playlist A', itemIds: [], createdAt: now, updatedAt: now }
     await invoke(h.page, 'library:savePlaylist', base)
@@ -772,12 +774,9 @@ test.describe('playlist CRUD', () => {
     const song = await saveItem(item('136 Schedule Song', [textSlide('A verse')], { kind: 'song' }))
     await invoke(h.page, 'library:savePlaylist', { ...base, name: '136 Playlist A Renamed', itemIds: [song.id] })
     await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
-    const before = await storeState<Array<{ id: string }>>(h.page, 'schedules')
     await playlistRow('136-playlist-a').click({ button: 'right' })
-    await h.page.getByRole('menuitem', { name: 'Load into timer schedule' }).click()
-    await expect.poll(() => storeState<string>(h.page, 'screen')).toBe('timer')
-    await expect.poll(async () => (await storeState<Array<{ id: string }>>(h.page, 'schedules')).length).toBeGreaterThan(before.length)
-    await h.page.evaluate(() => window.__STORE__.getState().setScreen('service'))
+    await expect(h.page.getByRole('menuitem', { name: /schedule/i }), 'a schedule is made on the Schedule page').toHaveCount(0)
+    await h.page.keyboard.press('Escape')
 
     await playlistRow('136-playlist-a').click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
@@ -944,8 +943,8 @@ test.describe('library drag and drop', () => {
     const folders = await storeState<Array<{ id: string; name: string }>>(h.page, 'folders')
     await h.page.evaluate((id) => window.__STORE__.getState().setLibraryView({ kind: 'folder', id }), folders[0].id)
     await expect(h.page.locator('[data-library-region="bottom"]')).toHaveAttribute('data-shows', 'folder')
-    await h.page.locator('[data-library-region="bottom"]').getByRole('button', { name: 'Add service item' }).click()
-    await expect(h.page.getByRole('menuitem', { name: 'New song' })).toBeVisible()
+    await h.page.locator('[data-library-region="bottom"]').getByRole('button', { name: 'Add content', exact: true }).click()
+    await expect(h.page.getByRole('menuitem', { name: 'New presentation' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 
@@ -961,13 +960,13 @@ test.describe('library drag and drop', () => {
     await h.page.evaluate((id) => window.__STORE__.getState().setActivePlaylist(id), emptyPlaylist.id)
     await expect(h.page.getByText('This playlist is empty')).toBeVisible()
     await h.page.locator('[data-library-region="bottom"]').getByRole('button', { name: '+ Add content' }).click()
-    await expect(h.page.getByRole('menuitem', { name: 'New song' })).toBeVisible()
+    await expect(h.page.getByRole('menuitem', { name: 'New presentation' })).toBeVisible()
     await h.page.keyboard.press('Escape')
 
     await h.page.evaluate((id) => window.__STORE__.getState().setLibraryView({ kind: 'folder', id }), emptyFolder.id)
     await expect(h.page.getByText('This folder is empty')).toBeVisible()
     await h.page.locator('[data-library-region="bottom"]').getByRole('button', { name: '+ Add content' }).click()
-    await expect(h.page.getByRole('menuitem', { name: 'New song' })).toBeVisible()
+    await expect(h.page.getByRole('menuitem', { name: 'New presentation' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 })

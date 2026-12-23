@@ -648,28 +648,6 @@ test.describe('blackout and clear', () => {
     expect(await painted()).toBe('Still loaded behind the black')
   })
 
-  test('blackout hides the timer overlay too', async () => {
-    const settings = await invoke<Settings>(h.page, 'settings:patch', {
-      display: { timer: { show: true } }
-    })
-    expect(settings.display.timer.show).toBe(true)
-    try {
-      await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 754 })
-      await show({ type: 'message', text: 'Timer overlay check' }, 'Timer overlay')
-      await out.waitForFunction(() => /\d+:\d\d/.test(document.body.innerText), undefined, {
-        timeout: 10_000
-      })
-
-      await invoke(h.page, 'program:blackout', true)
-      await out.waitForFunction(() => !/\d+:\d\d/.test(document.body.innerText), undefined, {
-        timeout: 10_000
-      })
-      expect(await out.evaluate(() => document.body.innerText)).not.toMatch(/\d+:\d\d/)
-    } finally {
-      await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
-    }
-  })
-
   test('clear empties the projector and resets the transition', async () => {
     const item = await saveItem(`${P}-clear`, `${P} clear`, [
       slide(`${P}-c0`, [textLayer(`${P}-c1`, 'About to be cleared')], {

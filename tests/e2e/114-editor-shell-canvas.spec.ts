@@ -14,6 +14,7 @@
  */
 import { expect, test, type Locator } from '@playwright/test'
 import { invoke, launch, storeState, type Harness } from './helpers'
+import { edited, saveNow, unsaved } from './saving'
 import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, Message, MessageTheme, Prop, ServiceItem, Slide, Theme } from '../../src/shared/types'
@@ -228,7 +229,6 @@ const tool = (scope: Locator, title: string): Locator => scope.locator(`[class*=
 const layerRows = (scope: Locator): Locator => scope.locator('[data-editor-layer]')
 const layerIds = (scope: Locator): Promise<string[]> =>
   scope.locator('[data-editor-layer]').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-layer') ?? ''))
-const unsaved = (scope: Locator): Locator => scope.getByText('Unsaved changes', { exact: true })
 /** The newest toast with this text: the one a test just caused, not one left by the test before. */
 const toast = (text: string | RegExp): Locator => h.page.locator('.pretty').filter({ hasText: text }).last()
 /** How many times these words were toasted: the same words said again count up on one toast (data-count). */
@@ -256,7 +256,6 @@ const wall = async (): Promise<string> => {
   return c?.type === 'slide' ? `${c.itemId}:${c.slideIndex}` : ''
 }
 
-const saveButton = (scope: Locator): Locator => scope.getByRole('button', { name: 'Save', exact: true })
 const slideRows = (scope: Locator): Locator => scope.locator('[data-editor-slide]')
 const slideIds = (scope: Locator): Promise<string[]> =>
   slideRows(scope).evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-slide') ?? ''))
@@ -375,7 +374,7 @@ test.describe('Picking on the stage', () => {
     await h.page.mouse.click(empty.x, empty.y)
     expect(await pickedRows(scope), 'the empty stage kept the pick').toEqual([])
     await expect(scope.locator('[data-editor-handle]')).toHaveCount(0)
-    expect(await unsaved(scope).count(), 'picking is not an edit').toBe(0)
+    expect(await edited(scope).count(), 'picking is not an edit').toBe(0)
   })
 
   test('a Ctrl click adds a layer to the pick, and on a layer already picked takes it out', async () => {
@@ -388,7 +387,7 @@ test.describe('Picking on the stage', () => {
 
     await clickLayer(A, ['ControlOrMeta'])
     expect(await pickedRows(scope)).toEqual([B])
-    expect(await unsaved(scope).count()).toBe(0)
+    expect(await edited(scope).count()).toBe(0)
   })
 })
 
@@ -405,7 +404,7 @@ test.describe('Moving a layer', () => {
 
     await dragDoc(CENTRE[A], { x: CENTRE[A].x + 37, y: CENTRE[A].y + 23 })
     expect(await boxOf(scope), '137,523 should snap to the 10 unit grid').toEqual({ x: 140, y: 520, w: 300, h: 200 })
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
     expect(await pickedRows(scope)).toEqual([A])
 
     await h.page.keyboard.press('ControlOrMeta+z')
@@ -523,7 +522,7 @@ test.describe('Moving a layer', () => {
     const scope = await openItemEditor()
     await dragDoc(CENTRE[B], { x: CENTRE[B].x + 100, y: CENTRE[B].y + 100 })
     expect(await pickedRows(scope), 'a locked layer was picked by the press').toEqual([])
-    await expect(unsaved(scope), 'a locked layer was moved').toHaveCount(0)
+    await expect(edited(scope), 'a locked layer was moved').toHaveCount(0)
     await pick(scope, B)
     expect(await boxOf(scope)).toEqual({ x: 700, y: 560, w: 400, h: 120 })
     await expect(scope.locator('[data-editor-handle]'), 'a locked layer offers handles').toHaveCount(0)
@@ -600,7 +599,7 @@ test.describe('The box that sweeps up layers', () => {
     await expect(scope.locator('[data-editor-marquee]'), 'the box stayed after the release').toHaveCount(0)
     expect((await pickedRows(scope)).sort(), 'the box picks what it touches and drops the earlier pick').toEqual([A, B])
     await expect(scope.getByText('2 layers selected')).toBeVisible()
-    expect(await unsaved(scope).count()).toBe(0)
+    expect(await edited(scope).count()).toBe(0)
   })
 
   /*
@@ -690,7 +689,7 @@ test.describe('The canvas menu', () => {
       expect(await pickedRows(scope), `${label} did not pick the new layer`).toEqual(added)
       await expect(scope.locator(`[data-editor-layer="${added[0]}"] [class*="layerGlyph"]`)).toHaveText({ text: 'T', timer: '◷', html: '</>' }[kind])
     }
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect.poll(async () => (await savedItem()).slides[0].layers.map((l) => l.kind)).toEqual(['text', 'shape', 'shape', 'text', 'timer', 'html'])
   })
 
@@ -736,7 +735,7 @@ test.describe('The canvas menu', () => {
     await expect(layerRows(scope), 'the copy lost its layers').toHaveCount(3)
     const ids = await slideIds(scope)
     expect(new Set(ids).size, 'the copy has its original id').toBe(3)
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
   })
 
   test('Paste slide stays off in a prop, which is one slide', async () => {
@@ -747,7 +746,7 @@ test.describe('The canvas menu', () => {
     await h.page.keyboard.press('Escape')
     await h.page.keyboard.press('ControlOrMeta+v')
     await expect(layerRows(scope), 'Ctrl+V pasted into a prop').toHaveCount(1)
-    await expect(unsaved(scope)).toHaveCount(0)
+    await expect(edited(scope)).toHaveCount(0)
   })
 
   test('Slide properties opens the Slide tab', async () => {
@@ -919,10 +918,10 @@ test.describe('The keyboard', () => {
     await openItemEditor()
     const before = await wall()
     await h.page.keyboard.press('PageDown')
-    await h.page.keyboard.press('Shift+B')
+    await h.page.keyboard.press('Shift+I')
     await h.page.waitForTimeout(300)
     expect(await wall(), 'PageDown reached the service').toBe(before)
-    expect((await storeState<ProgramState>(h.page, 'program')).blackout, 'the blackout key reached the service').toBe(false)
+    expect(await storeState<boolean>(h.page, 'quickImportOpen'), 'the Import text key reached the service').toBe(false)
   })
 })
 
@@ -951,19 +950,18 @@ test.describe('Escape', () => {
     await expect(editor()).toBeVisible()
   })
 
-  test('with nothing else open and edits unsaved, asks before closing', async () => {
+  test('with nothing else open, saves what was just edited and closes, without a question', async () => {
     const scope = await openItemEditor()
     await tool(scope, 'Text box').click()
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
     const empty = await onScreen(EMPTY.x, EMPTY.y)
     await h.page.mouse.click(empty.x, empty.y)
     expect(await pickedRows(scope), 'the new layer stayed picked').toEqual([])
 
     await h.page.keyboard.press('Escape')
-    const dialog = h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })
-    await expect(dialog).toBeVisible()
-    await expect(editor(), 'the dialog closed the editor underneath it').toBeVisible()
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(editor()).toHaveCount(0)
+    await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toHaveCount(0)
+    const item = (await snapshot()).items.find((i) => i.id === ITEM)
+    expect(item?.slides[0].layers, 'the edit went with the editor').toHaveLength(4)
   })
 })

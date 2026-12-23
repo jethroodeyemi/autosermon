@@ -116,15 +116,10 @@ test.describe('Audience and Stage', () => {
 test.describe('account menu', () => {
   const open = () => h.page.locator('[data-tour="account"]').click()
 
-  test('Settings and Permissions open the right page', async () => {
+  test('Settings opens the Account page', async () => {
     await open()
     await h.page.getByRole('menuitem', { name: 'Settings' }).click()
     await expect.poll(() => storeState<string | null>(h.page, 'settingsPage')).toBe('account')
-    await h.page.keyboard.press('Escape')
-
-    await open()
-    await h.page.getByRole('menuitem', { name: 'Permissions' }).click()
-    await expect.poll(() => storeState<string | null>(h.page, 'settingsPage')).toBe('permissions')
     await h.page.keyboard.press('Escape')
   })
 
@@ -183,24 +178,6 @@ test.describe('account menu', () => {
   })
 })
 
-test.describe('the blackout chip ends every blacked-out screen, even a removed one', () => {
-  test('clicking it clears a blackout the output picker still had, and the others', async () => {
-    const outputs = await invoke<Array<{ id: string; name: string }>>(h.page, 'program:setupScreens')
-    for (const o of outputs) await invoke(h.page, 'program:updateOutput', o.id, { blackout: true })
-    await h.page.waitForTimeout(200)
-
-    const chip = h.page.locator('[data-blackout-chip]')
-    await expect(chip).toBeVisible()
-    await chip.click()
-
-    await expect.poll(async () => {
-      const state = await program()
-      return state.outputs.some((o) => o.blackout)
-    }).toBe(false)
-    await expect(chip).toHaveCount(0)
-  })
-})
-
 test.describe('update button', () => {
   test('shows "Restarting…" while installing', async () => {
     await h.page.evaluate(() =>
@@ -250,12 +227,12 @@ test.describe('the Auto menu: Start, Stop, segment jumps, and what it must not t
     await h.page.keyboard.press('Escape')
   })
 
-  test('Start with an order of service that has no items warns, rather than starting anything', async () => {
+  test('Start with a schedule that has no sessions warns, rather than starting anything', async () => {
     const empty = await loadIntoTimer({ ...makeSchedule('AutoHeaderEmpty', []), sessions: [] })
     await invoke(h.page, 'director:use', null, null)
     await h.page.locator('[data-tour="auto"]').click()
     await h.page.getByRole('menuitem', { name: `Start — ${empty.name}` }).click()
-    await expect(h.page.getByRole('status').filter({ hasText: /has no items/i })).toBeVisible()
+    await expect(h.page.getByRole('status').filter({ hasText: /has no sessions/i })).toBeVisible()
     expect((await director()).enabled).toBe(false)
     // Put the real schedule back for the rest of this block.
     await loadIntoTimer(scheduleA)
@@ -289,7 +266,7 @@ test.describe('the Auto menu: Start, Stop, segment jumps, and what it must not t
     expect((await director()).playlistId, 'Start discarded the playlist chosen for this service').toBe(playlistA.id)
   })
 
-  test('the "N items, from Timer" row, then the running menu while it is enabled', async () => {
+  test('the menu offers to stop the service while it is running', async () => {
     await h.page.locator('[data-tour="auto"]').click()
     await expect(h.page.getByRole('menuitem', { name: 'Stop running the service' })).toBeVisible()
     await h.page.keyboard.press('Escape')

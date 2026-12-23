@@ -108,7 +108,7 @@ curl -H "Authorization: Bearer $TOKEN" http://10.0.0.154:9876/api/v1/status
 
 ### `GET /library`
 
-Playlists and service items, ids and names only. Slide content is not exposed.
+Playlists and presentations, ids and names only. Slide content is not exposed.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://10.0.0.154:9876/api/v1/library
@@ -265,16 +265,20 @@ The phone remote's PIN does not reach these: they need the token.
 
 ---
 
-## Timer
+## Timers
 
 ### `GET /timer`
+
+The timer the current session is on, or the first one there is. `label` is the
+session running on it. `timerId` is `null` when there are no timers.
 
 ```json
 {
   "ok": true,
   "timer": {
-    "mode": "countdown", "running": true, "remaining": 412, "duration": 600,
-    "currentSessionId": "se_…"
+    "timerId": "session-timer", "mode": "countto", "running": true,
+    "remaining": 412, "duration": 600, "label": "Sermon",
+    "currentSessionId": "se_…", "currentSessionName": "Sermon"
   }
 }
 ```
@@ -293,12 +297,43 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 ### `POST /timer/session`
 
-Start a specific schedule session, firing its slide trigger if it has one.
+Start a session of the loaded schedule on the schedule's timer, firing its slide
+trigger if it has one.
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
      -d '{"sessionId":"se_abc"}' \
      http://10.0.0.154:9876/api/v1/timer/session
+```
+
+### `GET /timers`
+
+Every timer. `seconds` is what it shows: time left, below zero past its end,
+or, for `elapsed`, time gone. `mode` is `countdown`, `countto` (to a time of
+day) or `elapsed`. `session`, on a timer a session is running on, has when it
+is meant to end (`end`, in milliseconds) and its planned `length` in seconds.
+
+```json
+{
+  "ok": true,
+  "timers": [
+    {
+      "id": "session-timer", "name": "Session timer", "mode": "countdown", "running": true, "seconds": 412,
+      "session": { "id": "se_…", "name": "Sermon", "end": 1798221600000, "length": 2400 }
+    },
+    { "id": "tm_…", "name": "New Year", "mode": "countto", "running": true, "seconds": 3600 }
+  ]
+}
+```
+
+### `POST /timers/start` · `POST /timers/pause` · `POST /timers/reset`
+
+One timer, by `id` or by `name` (in any case). The answer says how it stands.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"name":"New Year"}' \
+     http://10.0.0.154:9876/api/v1/timers/start
 ```
 
 ---
@@ -366,6 +401,7 @@ Subscribe to a channel and receive every change:
 | --- | --- |
 | `program` | The full `ProgramState` whenever the output changes |
 | `timer` | The `TimerState`, once per second while running |
+| `timers` | Every timer as `GET /timers` lists them, once per second while one runs |
 | `transcript` | Each transcript line as it is finalised |
 
 The server sends a ping every 30 seconds and drops sockets that stop answering.

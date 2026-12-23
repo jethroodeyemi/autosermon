@@ -1,10 +1,13 @@
 /**
- * Version.
+ * General: which pages the app shows, setup and the tour, and updates.
+ *
+ * Turning a page off hides its tab in the header; a page that is off still
+ * says so and leads back here, so nothing gets stranded.
  *
  * The version and paths come from the main process, and the update line is
  * the store's `update` — the same `update:status` the header's button reads —
  * so the two never disagree and the page shows an update found before it was
- * opened.
+ * opened. Its id stays `version`: Help → About and the update notice open it.
  *
  * Every platform gets the same actions here: Download when an update is on
  * offer (a Mac that cannot install its own gets the disk image in the
@@ -17,9 +20,9 @@
  */
 import React, { useEffect, useState } from 'react'
 import type { ApiSchema } from '@shared/ipc'
-import type { UpdateStatus } from '@shared/types'
+import type { Settings, UpdateStatus } from '@shared/types'
 import { useStore } from '@/store'
-import { Card, useToast } from '@/components/ui'
+import { Button, Card, Spinner, useToast } from '@/components/ui'
 import {
   ActionRow,
   InfoRow,
@@ -28,6 +31,7 @@ import {
   PageHead,
   Stack,
   StatusRow,
+  SwitchRow,
   useSettings,
   type StatusTone
 } from '../SettingsScreen'
@@ -56,12 +60,22 @@ const STATE_LABEL: Record<UpdateStatus['state'], string> = {
 
 const PLATFORM_NAME: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 
+/** The pages that can be turned off, by the name on their tab. */
+const PAGES: Array<{ id: keyof Settings['features']; label: string }> = [
+  { id: 'slides', label: 'Presentation' },
+  { id: 'bible', label: 'Bible' },
+  { id: 'timer', label: 'Schedule' },
+  { id: 'recorder', label: 'Recorder' },
+  { id: 'stream', label: 'Stream' }
+]
+
 /** The one action an update status offers, the same on every platform. */
 const updateAction = (status: UpdateStatus): 'download' | 'install' | 'retry' | null =>
   status.state === 'available' ? 'download' : status.state === 'ready' ? 'install' : status.state === 'error' ? 'retry' : null
 
-export const VersionPage: React.FC = () => {
+export const GeneralPage: React.FC = () => {
   const settings = useSettings()
+  const patchSettings = useStore((s) => s.patchSettings)
   const setOverlay = useStore((s) => s.setOverlay)
   const status = useStore((s) => s.update)
   const { push } = useToast()
@@ -124,31 +138,15 @@ export const VersionPage: React.FC = () => {
     <>
       <PageHead id="version" />
       <Stack>
-        <Card title="Version">
-          <InfoRow label="Current version" value={info?.version ?? __APP_VERSION__} />
-          <InfoRow
-            label="Platform"
-            value={
-              info
-                ? `${PLATFORM_NAME[info.platform] ?? info.platform} · ${info.arch}${info.store ? ' · Microsoft Store' : ''}`
-                : infoError
-                  ? 'Unavailable'
-                  : 'Reading…'
-            }
-          />
-          {infoError ? <NoteRow tone="warn">Could not read the app information. {infoError}</NoteRow> : null}
-          {userData ? (
-            <ActionRow
-              label="App data folder"
-              desc={userData}
-              button="Open folder"
-              onClick={() => {
-                void window.autosermon['app:openPath'](userData).catch(() =>
-                  push('error', 'Could not open the folder.')
-                )
-              }}
+        <Card title="Pages">
+          {PAGES.map(({ id, label }) => (
+            <SwitchRow
+              key={id}
+              label={label}
+              checked={settings.features[id]}
+              onChange={(on) => void patchSettings({ features: { [id]: on } })}
             />
-          ) : null}
+          ))}
         </Card>
 
         {/*
@@ -168,13 +166,24 @@ export const VersionPage: React.FC = () => {
           <ActionRow label="Tour" button="Start" onClick={() => setOverlay({ tourOpen: true })} />
         </Card>
 
-        <Card title="Updates">
-          <ActionRow
-            label="Check for updates"
-            button="Check now"
-            busy={state === 'checking'}
-            onClick={() => void check()}
+        <Card title="Version">
+          <InfoRow
+            label={`AutoSermon ${info?.version ?? __APP_VERSION__}`}
+            value={
+              info
+                ? `${PLATFORM_NAME[info.platform] ?? info.platform} · ${info.arch}${info.store ? ' · Microsoft Store' : ''}`
+                : infoError
+                  ? 'Unavailable'
+                  : 'Reading…'
+            }
+            right={
+              <Button disabled={state === 'checking'} onClick={() => void check()}>
+                {state === 'checking' ? <Spinner /> : null}
+                Check for updates
+              </Button>
+            }
           />
+          {infoError ? <NoteRow tone="warn">Could not read the app information. {infoError}</NoteRow> : null}
           {showStatus ? (
             <StatusRow
               label="Update status"
@@ -213,6 +222,18 @@ export const VersionPage: React.FC = () => {
           ) : null}
           {state === 'ready' ? (
             <NoteRow tone="warn">Installing restarts AutoSermon; wait until after the service</NoteRow>
+          ) : null}
+          {userData ? (
+            <ActionRow
+              label="App data folder"
+              desc={userData}
+              button="Open folder"
+              onClick={() => {
+                void window.autosermon['app:openPath'](userData).catch(() =>
+                  push('error', 'Could not open the folder.')
+                )
+              }}
+            />
           ) : null}
         </Card>
       </Stack>

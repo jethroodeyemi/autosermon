@@ -229,7 +229,7 @@ const apply = (settings: Settings, patch: unknown): void => {
 const startLibrary = async (dir: string, settings: Settings): Promise<{ call: <T = unknown>(key: string, ...args: unknown[]) => Promise<T> }> => {
   const handlers = new Map<string, Handler>()
   await library.register({
-    paths: { library: dir },
+    paths: { root: dir, library: dir },
     settings: () => settings,
     onSettingsChanged: () => () => undefined,
     handle: (key: string, fn: Handler) => handlers.set(key, fn),

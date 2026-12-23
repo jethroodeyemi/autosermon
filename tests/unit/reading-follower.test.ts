@@ -121,7 +121,7 @@ interface App {
 
 const app = (): App => {
   const settings: Settings = defaultSettings()
-  settings.voice.requests = { ...settings.voice.requests, mode: 'suggest' }
+  settings.voice.requests = { mode: 'suggest' }
   let content: ProgramContent | null = null
   const shows: App['shows'] = []
   const heard: HeardRequest[] = []

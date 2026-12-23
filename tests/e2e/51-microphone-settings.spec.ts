@@ -1,7 +1,7 @@
 /**
- * Settings › Transcription › Microphone and Advanced, driven rather than read.
+ * Settings › Transcription › Microphone and Options, driven rather than read.
  *
- * Every row on these two tabs is a promise about what the app will do with
+ * Every row on these two cards is a promise about what the app will do with
  * the audio, and a promise nothing checks is a promise nobody keeps. The
  * input-level meter in particular showed a flat bar even with a working
  * microphone, so it is tested against a real capture device rather than by
@@ -9,6 +9,7 @@
  */
 import { expect, test } from '@playwright/test'
 import { invoke, launch, type Harness } from './helpers'
+import { flip, openPage, rowOf, selectRow } from './settings-kit'
 import type { Settings } from '../../src/shared/types'
 
 let h: Harness
@@ -16,40 +17,15 @@ let h: Harness
 test.beforeAll(async () => {
   // A fake device that emits a steady tone, and no permission prompt.
   h = await launch({ fakeAudio: true })
-  await open('microphone')
+  await open()
 })
 test.afterAll(async () => {
   await h?.close()
 })
 
-/** Opens Settings › Transcription on the given tab. */
-async function open(tab: 'transcription' | 'microphone' | 'advanced'): Promise<void> {
-  await h.page.evaluate(() => {
-    const store = (window as unknown as {
-      __STORE__: { getState: () => { setSettingsPage: (p: string) => void } }
-    }).__STORE__
-    store.getState().setSettingsPage('transcription')
-  })
-  await h.page.waitForTimeout(250)
-  const label = tab === 'transcription' ? 'Transcription' : tab === 'microphone' ? 'Microphone' : 'Advanced'
-  await h.page.locator(`button:has-text("${label}")`).last().click()
-  await h.page.waitForTimeout(250)
-}
+const open = (): Promise<void> => openPage(h, 'transcription')
 
 const settings = (): Promise<Settings> => invoke<Settings>(h.page, 'settings:get')
-
-/**
- * One settings row, found by the label it shows.
- *
- * `Row` renders label and description in a left block and the control on the
- * right, so the row is the element that has both — reached from the label
- * rather than from a CSS-module class name that changes on every build.
- */
-const row = (label: string) =>
-  h.page.locator('[class*="row"]').filter({ hasText: label }).first()
-
-/** A switch row is itself the button — see the Row primitive. */
-const toggle = (label: string) => row(label)
 
 /** The meter's painted width as a fraction of its track. */
 const meterLevel = (): Promise<number> =>
@@ -64,17 +40,17 @@ const meterLevel = (): Promise<number> =>
   })
 
 test('the microphone list is the real device list', async () => {
-  await open('microphone')
-  const options = await h.page.locator('select').first().locator('option').allTextContents()
-  expect(options[0], 'the default entry must come first so a fresh install works').toContain('Default')
-  expect(options.length, 'no capture devices were offered at all').toBeGreaterThan(1)
+  await open()
+  const options = selectRow(h.page, 'Microphone').locator('option')
+  await expect(options.first(), 'the default entry must come first so a fresh install works').toContainText('Default')
+  await expect.poll(() => options.count(), 'no capture devices were offered at all').toBeGreaterThan(1)
 
   const reported = await invoke<Array<{ id: string }>>(h.page, 'transcribe:devices').catch(() => [])
   expect(Array.isArray(reported)).toBe(true)
 })
 
 test('the input level test opens the microphone and the meter actually moves', async () => {
-  await open('microphone')
+  await open()
   expect(await meterLevel(), 'the meter should read nothing before the test starts').toBeLessThanOrEqual(0.02)
 
   await h.page.locator('button:has-text("Test")').first().click()
@@ -95,102 +71,50 @@ test('the input level test opens the microphone and the meter actually moves', a
   await expect.poll(async () => meterLevel(), { timeout: 6000 }).toBeLessThanOrEqual(0.02)
 })
 
-test('noise reduction, sample rate and device all reach the setting the capture reads', async () => {
-  await open('microphone')
+test('noise reduction and the device reach the settings the capture reads', async () => {
+  await open()
 
   const before = (await settings()).transcription
-  await toggle('Noise reduction').click()
-  await expect
-    .poll(async () => (await settings()).transcription.noiseReduction, { timeout: 5000 })
-    .toBe(!before.noiseReduction)
+  await flip(h.page, 'Noise reduction')
+  await expect.poll(async () => (await settings()).transcription.noiseReduction, { timeout: 5000 }).toBe(!before.noiseReduction)
+  await flip(h.page, 'Noise reduction')
+  await expect.poll(async () => (await settings()).transcription.noiseReduction, { timeout: 5000 }).toBe(before.noiseReduction)
 
-  await h.page.locator('button:has-text("16 kHz")').click()
-  await expect.poll(async () => (await settings()).transcription.sampleRate, { timeout: 5000 }).toBe(16000)
-  await h.page.locator('button:has-text("48 kHz")').click()
-  await expect.poll(async () => (await settings()).transcription.sampleRate, { timeout: 5000 }).toBe(48000)
-
-  // Put noise reduction back the way it was found.
-  await toggle('Noise reduction').click()
-  await expect
-    .poll(async () => (await settings()).transcription.noiseReduction, { timeout: 5000 })
-    .toBe(before.noiseReduction)
+  const device = selectRow(h.page, 'Microphone')
+  const second = await device.locator('option').nth(1).getAttribute('value')
+  await device.selectOption(second!)
+  await expect.poll(async () => (await settings()).transcription.microphoneId, { timeout: 5000 }).toBe(second)
+  await device.selectOption('default')
+  await expect.poll(async () => (await settings()).transcription.microphoneId, { timeout: 5000 }).toBe('default')
 })
 
-test('every Advanced row writes the setting it names', async () => {
-  await open('advanced')
+test('Keep transcripts sets how long they are kept, and Never keeps none', async () => {
+  await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true, historyDays: 90 } })
+  await open()
+  const keep = selectRow(h.page, 'Keep transcripts')
+  await expect(keep).toHaveValue('90')
 
-  const before = (await settings()).transcription
+  await keep.selectOption({ label: '1 year' })
+  await expect.poll(async () => (await settings()).transcription.historyDays, { timeout: 5000 }).toBe(365)
 
-  // Keep transcript history: one name for the feature, here and in the window it keeps.
-  await toggle('Keep transcript history').click()
-  await expect
-    .poll(async () => (await settings()).transcription.keepHistory, { timeout: 5000 })
-    .toBe(!before.keepHistory)
-  await toggle('Keep transcript history').click()
-  await expect
-    .poll(async () => (await settings()).transcription.keepHistory, { timeout: 5000 })
-    .toBe(before.keepHistory)
+  await keep.selectOption({ label: 'Never' })
+  // Asked first when there are transcripts to lose.
+  const ask = h.page.getByRole('dialog', { name: 'Delete saved transcripts?' })
+  if (await ask.isVisible({ timeout: 1500 }).catch(() => false)) await ask.getByRole('button', { name: 'Delete' }).click()
+  await expect.poll(async () => (await settings()).transcription.keepHistory, { timeout: 5000 }).toBe(false)
+  await expect(keep).toHaveValue('0')
 
-  // Retention, in days
-  const retention = row('Retention').locator('input').first()
-  await retention.fill('45')
-  await retention.press('Enter')
-  await expect.poll(async () => (await settings()).transcription.historyDays, { timeout: 5000 }).toBe(45)
-
-  // Silence timeout, in seconds
-  const silence = row('Silence timeout').locator('input').first()
-  await silence.fill('12')
-  await silence.press('Enter')
-  await expect.poll(async () => (await settings()).transcription.silenceTimeout, { timeout: 5000 }).toBe(12)
-
-  /*
-   * No Punctuation switch: only the Deepgram and AssemblyAI drivers read it,
-   * and neither could be chosen, so it did nothing in any mode. It is gone,
-   * with its setting.
-   */
-  await expect(h.page.getByText('Punctuation', { exact: true })).toHaveCount(0)
-  expect('punctuation' in (await settings()).transcription).toBe(false)
-
-  await invoke(h.page, 'settings:patch', {
-    transcription: { historyDays: before.historyDays, silenceTimeout: before.silenceTimeout }
-  })
+  await keep.selectOption({ label: '90 days' })
+  await expect.poll(async () => {
+    const t = (await settings()).transcription
+    return [t.keepHistory, t.historyDays]
+  }).toEqual([true, 90])
 })
 
-test('Transcript history › Open really opens it', async () => {
-  await open('advanced')
-  // Anchored, so "Keep transcript history" above it is not the row found.
-  await h.page
-    .locator('[class*="row"]')
-    .filter({ hasText: /^Transcript history/ })
-    .getByRole('button', { name: 'Open', exact: true })
-    .click()
-  await expect
-    .poll(
-      async () =>
-        h.page.evaluate(() => {
-          const store = (window as unknown as {
-            __STORE__: { getState: () => { transcriptHistoryOpen: boolean } }
-          }).__STORE__
-          return store.getState().transcriptHistoryOpen
-        }),
-      { timeout: 6000 }
-    )
-    .toBe(true)
-  // The window has the name of the row that opened it, not a third one.
-  await expect(h.page.getByRole('dialog', { name: 'Transcript history' })).toBeVisible()
-
-  await h.page.keyboard.press('Escape')
-  await h.page.waitForTimeout(300)
-})
-
-test('the silence timeout the operator set is the one the pipeline uses', async () => {
-  // Settings that only reach settings.json are decoration. This one decides
-  // when a paragraph breaks, so the running service has to read it back.
-  await invoke(h.page, 'settings:patch', { transcription: { silenceTimeout: 21 } })
-  await expect.poll(async () => (await settings()).transcription.silenceTimeout, { timeout: 5000 }).toBe(21)
-
-  const profile = h.userData
-  await h.app.close()
-  h = await launch({ userData: profile, fakeAudio: true })
-  expect((await settings()).transcription.silenceTimeout, 'the value did not survive a restart').toBe(21)
+test('Requests from the room is one choice of three', async () => {
+  await open()
+  for (const [label, mode] of [['Ignore', 'off'], ['Act', 'act'], ['Suggest', 'suggest']] as const) {
+    await rowOf(h.page, 'Requests from the room').getByRole('tab', { name: label, exact: true }).click()
+    await expect.poll(async () => (await settings()).voice.requests.mode, { timeout: 5000 }).toBe(mode)
+  }
 })

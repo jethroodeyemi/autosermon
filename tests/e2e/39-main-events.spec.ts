@@ -27,9 +27,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeWorkspace } from './propresenter-fixture'
-import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { goTo, invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { newAppTimer } from '../../src/shared/timers'
 import type {
   AiNote,
+  AppTimerState,
   Detection,
   HeardRequest,
   DisplayInfo,
@@ -39,7 +41,8 @@ import type {
   TimerState,
   TranscriptLine,
   TranscriptionStatus,
-  UpdateStatus
+  UpdateStatus,
+  VideoInput
 } from '../../src/shared/types'
 import type { AccountState } from '../../src/shared/entitlements'
 
@@ -139,6 +142,11 @@ async function startBackend(): Promise<FakeBackend> {
         return
       }
       if (path.endsWith('/chat/completions')) {
+        // Matching a paraphrase asks the model too. Refused, it is matched on this computer, and takes no reply queued for a test.
+        if (Buffer.concat(chunks).includes('You match spoken words from a sermon')) {
+          json(503, { error: 'spec39 does not match verses' })
+          return
+        }
         try {
           chatBodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
         } catch {
@@ -255,14 +263,12 @@ test.beforeAll(async () => {
   await recordEvents(h.page)
   await invoke(h.page, 'settings:setSecret', 'openai', 'spec39-openai-key')
   await invoke<Settings>(h.page, 'settings:patch', {
-    transcription: { mode: 'remote', remoteUrl: asr.url, silenceTimeout: 60, keepHistory: true },
-    // An online paraphrase pass would measure a model provider, not this app.
-    bible: { paraphrase: { mode: 'offline' }, aiNotes: { enabled: true } },
+    transcription: { mode: 'remote', remoteUrl: asr.url, keepHistory: true },
+    bible: { aiNotes: { enabled: true } },
     ai: {
       defaultProvider: 'openai',
-      defaultModel: 'spec39-model',
       assistantEnabled: true,
-      providers: { openai: { baseUrl: `${backend.url}/v1` } }
+      providers: { openai: { baseUrl: `${backend.url}/v1`, defaultModel: 'spec39-model' } }
     }
   })
 })
@@ -293,6 +299,9 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'propresenter:progress',
   'program:state',
   'timer:state',
+  'timers:state',
+  'inputs:inUse',
+  'inputs:framing',
   'displays:changed',
   'library:changed',
   'settings:changed',
@@ -394,6 +403,70 @@ test.describe('timer:state', () => {
     await invoke(h.page, 'timer:pause')
     await waitFor(h.page, 'timer:state', (e) => !e.state.running)
     await expect.poll(async () => (await storeState<TimerState>(h.page, 'timer')).running).toBe(false)
+  })
+})
+
+test.describe('timers:state', () => {
+  test('a timer is told to the windows as it is made, each second it runs, and as it goes', async () => {
+    await clearEvents(h.page)
+    const timer = { ...newAppTimer('Spec 39'), id: 'spec39-timer', duration: 90 }
+    await invoke(h.page, 'timers:save', timer)
+    const at = (e: Extract<MainEvent, { type: 'timers:state' }>): AppTimerState | undefined => e.states.find((t) => t.id === timer.id)
+    const made = await waitFor(h.page, 'timers:state', (e) => !!at(e))
+    expect(at(made)).toMatchObject({ name: 'Spec 39', running: false, seconds: 90 })
+
+    await goTo(h.page, 'service')
+    await h.page.getByRole('tablist', { name: 'Rail' }).getByRole('tab', { name: 'Timer' }).click()
+    const digits = h.page.locator(`[data-app-timer="${timer.id}"] [data-app-timer-time]`)
+    await expect(digits).toHaveText('1:30')
+
+    await invoke(h.page, 'timers:start', timer.id)
+    await waitFor(h.page, 'timers:state', (e) => at(e)?.running === true)
+    await clearEvents(h.page)
+    await expect.poll(async () => (await seen(h.page, 'timers:state')).length, { timeout: 8000 }).toBeGreaterThan(1)
+    const ticks = (await seen(h.page, 'timers:state')).map((e) => at(e)!.seconds)
+    expect(ticks[ticks.length - 1], 'a running timer must be counting down').toBeLessThan(ticks[0]!)
+    await expect(digits).toHaveText(/^1:2\d$/)
+
+    await invoke(h.page, 'timers:delete', timer.id)
+    await waitFor(h.page, 'timers:state', (e) => !at(e))
+    await expect(digits).toHaveCount(0)
+  })
+})
+
+/* ============================================================ video inputs */
+
+test.describe('inputs:inUse and inputs:framing', () => {
+  test('Auto framing starts on an input as it goes on the screens, and hands the shot back as it comes off', async () => {
+    const inputs = (await storeState<Settings>(h.page, 'settings')).inputs
+    // No camera has this name: which input is on show, and letting go of it, are the same with one that is missing.
+    const input: VideoInput = {
+      id: 'spec39-input',
+      name: 'Spec 39 camera',
+      device: 'Spec 39 camera',
+      resolution: 'auto',
+      frameRate: 30,
+      audioInputId: null,
+      mirror: false,
+      framing: { zoom: 2, x: 0.5, y: 0.5, follow: true }
+    }
+    await invoke(h.page, 'settings:patch', { inputs: { ...inputs, video: [input] } })
+    await goTo(h.page, 'service')
+    const following = h.page.locator(`video[data-auto-framing="${input.id}"]`)
+    await expect(following, 'nobody sees it yet').toHaveCount(0)
+
+    await clearEvents(h.page)
+    await invoke(h.page, 'program:showVideoInput', input.id)
+    await waitFor(h.page, 'inputs:inUse', (e) => e.inputIds.includes(input.id))
+    await expect(following).toHaveCount(1)
+
+    await clearEvents(h.page)
+    await invoke(h.page, 'program:clearVideoInput')
+    await waitFor(h.page, 'inputs:inUse', (e) => !e.inputIds.includes(input.id))
+    await expect(following).toHaveCount(0)
+    const framed = await waitFor(h.page, 'inputs:framing', (e) => input.id in e.frames)
+    expect(framed.frames[input.id], 'back to its own pan and tilt').toBeNull()
+    await invoke(h.page, 'settings:patch', { inputs })
   })
 })
 
@@ -741,7 +814,7 @@ test.describe('transcription events over a real socket', () => {
   })
 
   test('transcription:request says what the room asked for and what was done about it', async () => {
-    await invoke(h.page, 'settings:patch', { voice: { requests: { mode: 'suggest', scripture: true } } })
+    await invoke(h.page, 'settings:patch', { voice: { requests: { mode: 'suggest' } } })
     await freshSession(h.page)
     await clearEvents(h.page)
     asr.say('Media, can you please give us John chapter 3 verse 16 to 17.')
@@ -1033,10 +1106,10 @@ test.describe('menu:action', () => {
    * Delivery is all these can assert, and that is itself the finding.
    *
    * `menu.ts` sends `slide:search`, `help:shortcuts`, `settings:open`,
-   * `output:golive`, `output:clear`, `output:blackout`, `playlist:new`,
-   * `item:new`, `doc:*`, `output:display:*`, `help:*` and
+   * `output:golive`, `output:clear`, `playlist:new`,
+   * `item:new`, `doc:*`, `help:*` and
    * `app:checkUpdates`. `useMainEvents` switches on `search`, `assistant`,
-   * `shortcuts`, `quickImport`, `clearOutput`, `goLive`, `blackout`,
+   * `shortcuts`, `quickImport`, `clearOutput`, `goLive`,
    * `settings` and `onboarding`. The two sets do not intersect, so every item
    * in the application menu falls through to `default: break` and does
    * nothing — confirmed by clicking Settings…, Find Slide… and Keyboard

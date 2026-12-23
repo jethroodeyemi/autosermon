@@ -32,8 +32,8 @@ const context = (): Parameters<typeof createDetector>[0] =>
     settings: () => ({
       bible: {
         defaultTranslation: 'KJV',
-        paraphrase: { enabled: false, strict: false, mode: 'offline', threshold: 60, minChunkWords: 3, maxChunkWords: 0, priorChunks: 0 },
-        general: { addDetectedToHistory: false }
+        paraphrase: { enabled: false, threshold: 60 },
+        general: {}
       }
     }),
     emit: () => undefined,

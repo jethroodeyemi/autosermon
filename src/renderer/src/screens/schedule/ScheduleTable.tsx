@@ -3,19 +3,21 @@
  *
  * Rows are drag-reorderable, the minister cell edits in place, and every row
  * carries the right-click menu the design specifies (Start / Edit / Duplicate /
- * Move up / Move down / Delete).
+ * Move up / Move down / Delete). The session running has what its timer reads
+ * beside its length.
  */
 import React, { useState } from 'react'
 import type { Id, Session } from '@shared/types'
-import { AUTO_LIVE_KINDS, SEGMENT_KIND_NAMES, segmentKind, segmentSings } from '@shared/types'
+import { AUTO_LIVE_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
 import { cx, useMenu } from '@/components/ui'
-import { minutes, pad, timeRange } from '@/lib/format'
-import css from './timer.module.css'
+import { minutes, pad, timeRange, timerDisplay } from '@/lib/format'
+import { useAppTimers } from '@/lib/timers'
+import css from './schedule.module.css'
 import { isMac } from '@/lib/chord'
 
 export interface ScheduleTableProps {
   sessions: Session[]
-  /** Session currently driving the timer, tinted green. */
+  /** The session running, tinted green. */
   currentSessionId: Id | null
   /** True when a session's trigger is armed and will fire on start. */
   triggerArmed: (session: Session) => boolean
@@ -25,6 +27,16 @@ export interface ScheduleTableProps {
   onDelete: (session: Session) => void
   onMove: (from: number, to: number) => void
   onMinister: (session: Session, minister: string) => void
+}
+
+/** What the timer a session is running on reads, on its own so that only it turns with the seconds. */
+const SessionTime: React.FC<{ sessionId: Id }> = ({ sessionId }) => {
+  const timer = useAppTimers().find((t) => t.session?.id === sessionId)
+  return timer ? (
+    <span className={cx(css.sessionTime, timer.seconds < 0 && css.sessionTimeOver)} data-session-time="">
+      {timerDisplay(timer.seconds)}
+    </span>
+  ) : null
 }
 
 export const ScheduleTable: React.FC<ScheduleTableProps> = ({
@@ -146,10 +158,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                 * makes from the name is sometimes wrong in a way only the
                 * operator can see.
                 */}
-              <span
-                className={cx(css.kindTag, segmentSings(s.kind) && css.kindTagSings)}
-                title="Session type"
-              >
+              <span className={css.kindTag} title="Session type">
                 {SEGMENT_KIND_NAMES[s.kind ?? segmentKind(s.name)]}
               </span>
               {/*
@@ -192,6 +201,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
 
             <span role="cell" className={css.cellMono}>
               {minutes(s.duration)}
+              {current && <SessionTime sessionId={s.id} />}
             </span>
 
             <span role="cell" style={{ minWidth: 0 }}>

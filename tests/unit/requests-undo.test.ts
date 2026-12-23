@@ -18,7 +18,7 @@ const ASK = 'Media, can you please give us John chapter 3 verse 16.'
 
 const app = (mode: RequestMode): { ctx: ServiceContext; heard: HeardRequest[]; screen: () => ProgramContent | null } => {
   const settings: Settings = defaultSettings()
-  settings.voice.requests = { ...settings.voice.requests, mode }
+  settings.voice.requests = { mode }
   const heard: HeardRequest[] = []
   let content: ProgramContent | null = null
   const ctx = {

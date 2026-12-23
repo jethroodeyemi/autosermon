@@ -1,7 +1,7 @@
 /**
  * Four things an operator met on a fresh install, each driven the way they met it.
  *
- * - A screen's blackout came back on the next launch, and nothing outside
+ * - The screens were black, by the HTTP API's blackout, and nothing outside
  *   Settings said so: the header read "Output on" over a black screen.
  * - Videos played in every slide thumbnail.
  * - The Program preview's output choice went back to All outputs whenever
@@ -13,6 +13,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { saveNow } from './saving'
 import type { MediaAsset, Output, ProgramState, ServiceItem, Slide, TextLayer } from '../../src/shared/types'
 
 let h: Harness
@@ -41,51 +42,6 @@ test.describe('blackout', () => {
     await expect(chip()).toHaveCount(0)
   })
 
-  test('one screen’s blackout is named in the header and the Program panel', async () => {
-    const [first] = await invoke<Output[]>(h.page, 'program:outputs')
-    expect(first, 'the harness has no output to black out').toBeTruthy()
-    await invoke(h.page, 'program:updateOutput', first.id, { enabled: true, blackout: true })
-    await expect(chip()).toHaveText(`${first.name} blacked out`)
-
-    // Live, the status line must not call that screen live.
-    await invoke(h.page, 'program:setLive', true)
-    const status = h.page.locator('[data-right-rail]').getByText(new RegExp(`${first.name} blacked out`))
-    await expect(status.first()).toBeVisible()
-    await invoke(h.page, 'program:setLive', false)
-
-    await chip().click()
-    await expect
-      .poll(async () => (await program()).outputs.find((o) => o.id === first.id)?.blackout)
-      .toBe(false)
-  })
-
-  test('a screen left blacked out at closing is not blacked out on the next launch', async () => {
-    const [first] = await invoke<Output[]>(h.page, 'program:outputs')
-    await invoke(h.page, 'program:updateOutput', first.id, { blackout: true })
-    // Saved as it is: the setting really reached the file before closing.
-    await expect
-      .poll(async () => {
-        const s = await invoke<{ display: { outputs: Output[] } }>(h.page, 'settings:get')
-        return s.display.outputs.find((o) => o.id === first.id)?.blackout
-      })
-      .toBe(true)
-
-    const profile = h.userData
-    await h.app.close()
-    h = await launch({ userData: profile })
-    await goTo(h.page, 'service')
-
-    const st = await program()
-    expect(st.outputs.find((o) => o.id === first.id), 'the screen itself must come back').toBeTruthy()
-    expect(st.outputs.filter((o) => o.blackout).map((o) => o.name), 'no screen may start blacked out').toEqual([])
-    expect(st.blackout).toBe(false)
-    await expect(chip()).toHaveCount(0)
-
-    // An unrelated settings change must not bring the stored blackout back.
-    await invoke(h.page, 'settings:patch', { panels: { e2e104: [1] } })
-    await h.page.waitForTimeout(600)
-    expect((await program()).outputs.filter((o) => o.blackout)).toEqual([])
-  })
 })
 
 /* ---------------------------------------------------------- thumbnails */
@@ -132,7 +88,7 @@ test('the Program preview keeps the output chosen when the screen changes', asyn
   const outputs = await invoke<Output[]>(h.page, 'program:outputs')
   const target = outputs[0]
   await goTo(h.page, 'service')
-  const picker = h.page.locator('button[title="Output to preview"]').first()
+  const picker = h.page.locator('button[title="Outputs"]').first()
   await picker.click()
   await h.page
     .locator('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')
@@ -144,11 +100,11 @@ test('the Program preview keeps the output chosen when the screen changes', asyn
   await goTo(h.page, 'bible')
   await goTo(h.page, 'timer')
   await goTo(h.page, 'service')
-  await expect(h.page.locator('button[title="Output to preview"]').first()).toContainText(target.name)
+  await expect(h.page.locator('button[title="Outputs"]').first()).toContainText(target.name)
 
   // And the Bible screen's copy of the rail shows the same choice.
   await goTo(h.page, 'bible')
-  await expect(h.page.locator('button[title="Output to preview"]').first()).toContainText(target.name)
+  await expect(h.page.locator('button[title="Outputs"]').first()).toContainText(target.name)
   await goTo(h.page, 'service')
 })
 
@@ -235,7 +191,7 @@ test.describe('editing a slide’s words', () => {
     const box = (await frame.boundingBox())!
     await h.page.mouse.click(box.x + 6, box.y + 6)
     await expect(editable).toHaveCount(0)
-    await h.page.locator('button[title^="Save ("]').click()
+    await saveNow(h.page)
     await h.page.waitForTimeout(400)
 
     const items = await storeState<ServiceItem[]>(h.page, 'items')
@@ -289,4 +245,26 @@ test('the transcript dragged all the way up leaves the list above its header, at
   await resize(w0, h0)
   await page.locator(`${group} > [role="separator"]`).dblclick()
   await goTo(page, 'service')
+})
+
+/* ------------------------------------------ the open presentation's name */
+
+test('in a narrower window the open presentation keeps its name; its slide count gives way', async () => {
+  const { page } = h
+  await goTo(page, 'service')
+  const size = (): Promise<number[]> => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.isVisible())!.getSize())
+  const resize = (w: number, ht: number): Promise<void> =>
+    h.app.evaluate(({ BrowserWindow }, [width, height]) => {
+      BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.isVisible())?.setSize(width, height)
+    }, [w, ht])
+  const [w0, h0] = await size()
+  const name = page.locator('section[aria-label="Slide deck"] [class*="itemName"]')
+  await expect(name).toBeVisible()
+  for (const w of [1280, 1360, 1440]) {
+    await resize(w, h0)
+    await page.waitForTimeout(250)
+    const got = await name.evaluate((el) => ({ name: el.getBoundingClientRect().width, whole: el.scrollWidth, room: el.parentElement!.getBoundingClientRect().width }))
+    expect(got.name, `${w}: ${JSON.stringify(got)}`).toBeGreaterThanOrEqual(Math.min(got.whole, got.room) - 1)
+  }
+  await resize(w0, h0)
 })

@@ -72,6 +72,19 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     }
     return out
   })
+  /*
+   * The sizes as last set, drawn yet or not, which is what the handlers work
+   * from and save. They used to be read, and saved, inside a setSizes updater.
+   * React can run those while it draws: a handle let go of right after its
+   * last move saved in the middle of the drawing, which started it again, and
+   * the screen was drawn fifty times over before React stopped it with
+   * "Maximum update depth exceeded".
+   */
+  const latest = useRef(sizes)
+  const resize = (next: Record<string, number>): void => {
+    latest.current = next
+    setSizes(next)
+  }
 
   // Adopt persisted sizes once they arrive (settings load asynchronously).
   const adopted = useRef(false)
@@ -80,15 +93,13 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     const keys = Object.keys(initialSizes)
     if (keys.length === 0) return
     adopted.current = true
-    setSizes((prev) => {
-      const next = { ...prev }
-      for (const p of panels) {
-        if (p.flex) continue
-        const v = initialSizes[p.id]
-        if (typeof v === 'number') next[p.id] = clamp(v, p.minSize ?? 120, p.maxSize ?? 900)
-      }
-      return next
-    })
+    const next = { ...latest.current }
+    for (const p of panels) {
+      if (p.flex) continue
+      const v = initialSizes[p.id]
+      if (typeof v === 'number') next[p.id] = clamp(v, p.minSize ?? 120, p.maxSize ?? 900)
+    }
+    resize(next)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSizes])
 
@@ -111,7 +122,7 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
   }
   /** Where a resize starts from: the size on screen, which a small window can hold under the size kept. */
   const startOf = (panelId: string): number => {
-    const kept = sizes[panelId] ?? 260
+    const kept = latest.current[panelId] ?? 260
     const shown = flexPanel?.minSize === undefined ? null : shownSize(panelId)
     return shown === null ? kept : Math.min(kept, shown)
   }
@@ -126,7 +137,7 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     const spec = panels.find((p) => p.id === d.panelId)
     const min = spec?.minSize ?? 120
     const next = clamp(d.startSize + delta, min, Math.max(min, Math.min(spec?.maxSize ?? 900, d.room)))
-    setSizes((prev) => (prev[d.panelId] === next ? prev : { ...prev, [d.panelId]: next }))
+    if (latest.current[d.panelId] !== next) resize({ ...latest.current, [d.panelId]: next })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [horizontal, panels])
 
@@ -136,10 +147,7 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     setDragging(null)
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
-    setSizes((cur) => {
-      onSizes?.(cur)
-      return cur
-    })
+    onSizes?.(latest.current)
   }, [onSizes])
 
   useEffect(() => {
@@ -172,11 +180,8 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
   const resetPanel = (panelId: string) => () => {
     const spec = panels.find((p) => p.id === panelId)
     if (!spec?.defaultSize) return
-    setSizes((prev) => {
-      const next = { ...prev, [panelId]: spec.defaultSize as number }
-      onSizes?.(next)
-      return next
-    })
+    resize({ ...latest.current, [panelId]: spec.defaultSize })
+    onSizes?.(latest.current)
   }
 
   /** Keyboard resize for accessibility: arrows nudge, Home resets. */
@@ -187,17 +192,14 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     const inc = horizontal ? 'ArrowRight' : 'ArrowDown'
     if (e.key !== dec && e.key !== inc && e.key !== 'Home') return
     e.preventDefault()
-    setSizes((prev) => {
-      const cur = prev[panelId] === undefined ? (spec?.defaultSize ?? 260) : startOf(panelId)
-      const raw =
-        e.key === 'Home'
-          ? spec?.defaultSize ?? 260
-          : cur + (e.key === inc ? step : -step) * sign
-      const min = spec?.minSize ?? 120
-      const next = { ...prev, [panelId]: clamp(raw, min, Math.max(min, Math.min(spec?.maxSize ?? 900, roomFor(cur)))) }
-      onSizes?.(next)
-      return next
-    })
+    const cur = latest.current[panelId] === undefined ? (spec?.defaultSize ?? 260) : startOf(panelId)
+    const raw =
+      e.key === 'Home'
+        ? spec?.defaultSize ?? 260
+        : cur + (e.key === inc ? step : -step) * sign
+    const min = spec?.minSize ?? 120
+    resize({ ...latest.current, [panelId]: clamp(raw, min, Math.max(min, Math.min(spec?.maxSize ?? 900, roomFor(cur)))) })
+    onSizes?.(latest.current)
   }
 
   const nodes = React.Children.toArray(children)

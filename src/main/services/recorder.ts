@@ -112,15 +112,12 @@ const readDisk = async (): Promise<{ free: number; total: number }> => {
 
 /* --------------------------------------------------------------- naming */
 
-// The naming itself is shared with Settings → Recorder, whose example is
-// this function's own output (see shared/recording-name.ts).
 const sanitize = sanitizeRecordingName
 
 /**
  * What was happening when the take started.
  *
- * The schedule item first, because that is what the setting promises: "uses
- * the running schedule item, so files sort by what was happening". It used to
+ * The schedule item first, so files sort by what was happening. It used to
  * read the TRANSCRIPT session's title instead, which is a different thing
  * entirely and defaults to "Service" — so every recording a church ever made
  * was called Service, whether the schedule said Welcome, Worship or Sermon,
@@ -133,15 +130,7 @@ const sessionName = (): string => {
   return sanitize(title && title.trim().length > 0 ? title : 'Service')
 }
 
-/**
- * One choice decides the name. There used to be two — the pattern and an
- * "Include session name" switch — and the switch only ever did what
- * "Timestamp only" already did; settings migration 2 folded it in.
- */
-const baseName = (): string => {
-  const naming = ctx?.settings().recorder.naming ?? 'session-timestamp'
-  return recordingBaseName(naming, naming === 'session-timestamp' ? sessionName() : '')
-}
+const baseName = (): string => recordingBaseName(sessionName())
 
 const exists = async (path: string): Promise<boolean> => {
   try {

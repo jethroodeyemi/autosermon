@@ -60,7 +60,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Slides',
     bindings: [
-      { name: 'nextSlide', label: 'Next slide', desc: 'Continues into the next item at the end' },
+      { name: 'nextSlide', label: 'Next slide', desc: 'Continues into the next presentation at the end' },
       { name: 'prevSlide', label: 'Previous slide' },
       { name: 'clearOutput', label: 'Clear output' },
       { name: 'clearSlideLayer', label: 'Clear slide layer', desc: 'Leaves the background up' },
@@ -69,8 +69,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { name: 'clearMessagesLayer', label: 'Clear messages' },
       { name: 'clearVideoInputLayer', label: 'Clear video input' },
       { name: 'clearAudioLayer', label: 'Clear audio' },
-      { name: 'blackout', label: 'Blackout', desc: 'Hides the output without clearing it' },
-      { name: 'quickImport', label: 'Quick import' },
+      { name: 'quickImport', label: 'Import text' },
       {
         label: 'Also advances the deck',
         desc: 'On the Presentation screen',
@@ -101,7 +100,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     id: 'Menus',
     bindings: [
       { label: 'New playlist', fixed: [chips('Mod+Shift+N')] },
-      { label: 'New item', fixed: [chips('Mod+N')] },
+      { label: 'New presentation', fixed: [chips('Mod+N')] },
       { label: 'Import…', fixed: [chips('Mod+O')] },
       { label: 'Export…', fixed: [chips('Mod+Shift+E')] },
       // A Mac's only: Ctrl+Alt is AltGr elsewhere (main/menu.ts).
@@ -112,7 +111,6 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       },
       { label: 'Audience on', fixed: [chips('Mod+Enter')] },
       { label: 'Clear output', fixed: [chips('Mod+Shift+X')] },
-      { label: 'Blackout', fixed: [chips('Mod+Shift+B')] },
       { label: 'Zoom in, out, actual size', fixed: [chips('Mod+='), chips('Mod+-'), chips('Mod+0')] },
       { label: 'Full screen', fixed: [isMac ? ['⌃⌘F'] : ['F11']] }
     ]
@@ -150,10 +148,9 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Timer',
     bindings: [
-      { name: 'toggleStageTimer', label: 'Start / pause stage timer' },
-      { name: 'stageGoNext', label: 'Stage go next', desc: 'Starts the next schedule item' },
-      { name: 'quickTimer', label: 'Quick timer', desc: 'A countdown from any screen' },
-      { label: 'Exit compact', desc: 'In the compact stage view', fixed: [['Esc']] }
+      { name: 'toggleStageTimer', label: 'Start / pause timer' },
+      { name: 'stageGoNext', label: 'Next session', desc: 'Starts the next session of the schedule' },
+      { name: 'quickTimer', label: 'Quick timer', desc: 'A countdown from any screen' }
     ]
   },
   {
@@ -308,14 +305,14 @@ export const ShortcutsModal: React.FC = () => {
           </React.Fragment>
         ))}
 
-        <div className={s.sectionLabel}>Song sections</div>
+        <div className={s.sectionLabel}>Sections</div>
         <div className={s.hkCard}>
           <div className={cx(s.hkRow, !songKeysOn && s.hkOff)}>
             <span className={s.hkLabel}>
-              <span>Jump to a song section</span>
+              <span>Jump to a section</span>
               <span className={s.hkDesc}>
                 {songKeysOn
-                  ? 'While a song is open'
+                  ? 'In the open presentation'
                   : 'Turned off in Settings → Songs & lyrics'}
               </span>
             </span>

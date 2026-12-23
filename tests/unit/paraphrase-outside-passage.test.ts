@@ -47,8 +47,8 @@ const detector = (found: Detection[]): ReturnType<typeof createDetector> =>
       settings: () => ({
         bible: {
           defaultTranslation: 'KJV',
-          paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75, minChunkWords: 6, maxChunkWords: 0, priorChunks: 3 },
-          general: { addDetectedToHistory: false }
+          paraphrase: { enabled: true, threshold: 75 },
+          general: {}
         }
       }),
       emit: () => undefined,

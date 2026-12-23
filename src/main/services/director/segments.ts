@@ -862,7 +862,7 @@ export class SegmentTracker {
    * Holds the item the operator chose for its printed length, and moves the
    * rest of the sheet so the next item is due that long after the click.
    *
-   * The length is what the Timer counts down for it; failing that, the gap to
+   * The length is what its timer counts down; failing that, the gap to
    * the next printed time; failing both, there is nothing to measure and the
    * item is held until it is handed back, as before.
    */

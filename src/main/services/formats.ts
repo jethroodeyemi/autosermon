@@ -16,12 +16,14 @@ import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { crc32, createDeflateRaw, createInflateRaw, inflateRaw } from 'node:zlib'
 import { strFromU8 } from 'fflate'
-import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
+import { CANVAS, HIGHLIGHT_COLOR_WAS, defaultTextStyle, makeId } from '@shared/defaults'
 import { coerceScroll } from '@shared/props'
 import { coerceDismiss } from '@shared/messages'
 import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
 import { coerceSlideActions } from '@shared/slide-actions'
 import { coerceMacro, coerceMacroCollection } from '@shared/macros'
+import { coerceAppTimer } from '@shared/timers'
+import { coerceGoToNext, goToNextSeconds } from '@shared/go-to-next'
 import { isLayerEntrance } from '@shared/entrance'
 import { coerceLookMove, coerceMotion } from '@shared/motion'
 import { QR_TEXT_MAX } from '@shared/qr'
@@ -29,7 +31,7 @@ import { NEXT_THEME_MAX_S } from '@shared/verse-slide'
 import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
 import { MAIN_SLOT, normalName } from '@shared/text-slots'
 import { cleanCategoryName, isFixedCategory } from '@shared/theme-categories'
-import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
+import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS, segmentKind, segmentSings } from '@shared/types'
 import { PROPRESENTER_ORIGIN } from './media-use'
 import type {
   AutoLiveKind,
@@ -71,8 +73,11 @@ import type {
   ThemeTextSlot,
   Transition
 } from '@shared/types'
+import { DOC_EXTENSIONS, FOREIGN_EXTENSIONS, PRESENTATION_EXTENSIONS } from '@shared/import-files'
 
 /* ------------------------------------------------------------- constants */
+
+export { DOC_EXTENSIONS, FOREIGN_EXTENSIONS, PRESENTATION_EXTENSIONS }
 
 /** Bumped whenever the container or a payload gains a breaking change. */
 export const FORMAT_VERSION = 1
@@ -84,20 +89,9 @@ export const FORMAT_VERSION = 1
  */
 const MAX_PART_BYTES = 500_000_000
 
-export const DOC_EXTENSIONS: Record<AutoSermonDocKind, string> = {
-  service: 'assvc',
-  item: 'asitem',
-  theme: 'astheme',
-  template: 'astpl',
-  schedule: 'assched',
-  layout: 'aslayout',
-  bible: 'asbible',
-  backup: 'asbak'
-}
-
 export const DOC_LABELS: Record<AutoSermonDocKind, string> = {
-  service: 'AutoSermon service',
-  item: 'AutoSermon item',
+  service: 'AutoSermon playlist',
+  item: 'AutoSermon presentation',
   theme: 'AutoSermon theme',
   template: 'AutoSermon template',
   schedule: 'AutoSermon schedule',
@@ -115,14 +109,6 @@ const KIND_BY_EXT = Object.entries(DOC_EXTENSIONS).reduce<Record<string, AutoSer
 )
 
 export const ALL_DOC_EXTENSIONS: string[] = Object.values(DOC_EXTENSIONS)
-
-/** Foreign formats `doc:import` understands, handled by `importers.ts`. */
-/** PowerPoint: the current format and its slide-show form, and the old binary ones. */
-export const PRESENTATION_EXTENSIONS = ['pptx', 'ppsx', 'ppt', 'pps']
-
-export const FOREIGN_EXTENSIONS = [
-  'txt', 'md', 'pro', 'pro6', 'pro5', 'xml', 'json', 'csv', 'pdf', 'docx', ...PRESENTATION_EXTENSIONS
-]
 
 export const extOf = (file: string): string => extname(file).replace(/^\./, '').toLowerCase()
 
@@ -237,7 +223,8 @@ export const coerceTextStyle = (v: unknown): TextStyle => {
   if (typeof v.boxRadius === 'number' && Number.isFinite(v.boxRadius) && v.boxRadius > 0) o.boxRadius = Math.min(1000, v.boxRadius)
   o.stroke = coerceStroke(v.stroke)
   o.shadow = coerceShadow(v.shadow)
-  setStr(o, 'highlightColor', v.highlightColor)
+  // The old default was nobody's choice: it is read as the default there is now.
+  if (v.highlightColor !== HIGHLIGHT_COLOR_WAS) setStr(o, 'highlightColor', v.highlightColor)
   return defaultTextStyle(o)
 }
 
@@ -286,18 +273,24 @@ export const coerceLayer = (v: unknown): Layer | null => {
     ...(coerceMotion(v.motion) ? { motion: coerceMotion(v.motion) } : {}),
     ...(coerceShadow(v.shadow) ? { shadow: coerceShadow(v.shadow) } : {}),
     // Its Visibility conditions, only when it has any (shared/visibility.ts).
-    ...(coerceLayerShowWhen(v.showWhen) ? { showWhen: coerceLayerShowWhen(v.showWhen) } : {})
+    ...(coerceLayerShowWhen(v.showWhen) ? { showWhen: coerceLayerShowWhen(v.showWhen) } : {}),
+    // A theme's slide box, only when it is one (shared/slide-box.ts). Where a slide is drawn in one (inBox) is never kept.
+    ...(v.slideBox === true ? { slideBox: true } : {})
   }
   switch (kind) {
     case 'text': {
       // Kept only when there is a setting to keep, so text that never scrolled stays as it was written.
       const scroll = coerceScroll(v.scroll)
+      const highlights = strList(v.highlights)
+      const style = coerceTextStyle(v.style)
+      // Words highlighted already keep the color they were highlighted in.
+      if (highlights.length && isRecord(v.style) && v.style.highlightColor === HIGHLIGHT_COLOR_WAS) style.highlightColor = HIGHLIGHT_COLOR_WAS
       return {
         ...base,
         kind: 'text',
         text: str(v.text),
-        style: coerceTextStyle(v.style),
-        highlights: strList(v.highlights),
+        style,
+        highlights,
         linkedKey: nullableStr(v.linkedKey),
         ...(scroll ? { scroll } : {})
       }
@@ -306,11 +299,13 @@ export const coerceLayer = (v: unknown): Layer | null => {
       return {
         ...base,
         kind: 'timer',
-        format: oneOf(v.format, ['ms', 'hms'] as const, 'ms'),
+        ...(nullableStr(v.timerId) ? { timerId: str(v.timerId) } : {}),
+        format: oneOf(v.format, ['ms', 'hms', 's'] as const, 'ms'),
         showSessionName: bool(v.showSessionName, false),
         hideWhenInactive: bool(v.hideWhenInactive, false),
         onEnd: oneOf(v.onEnd, ['zero', 'hide'] as const, 'zero'),
         onOverrun: oneOf(v.onOverrun, ['color', 'blink'] as const, 'color'),
+        ...(v.pulse === true ? { pulse: true } : {}),
         style: coerceTextStyle(v.style)
       }
     case 'html':
@@ -389,6 +384,10 @@ export const coerceSlide = (v: unknown): Slide | null => {
   // Each one read on its own: one that cannot be read is dropped, and the rest are kept.
   const actions = coerceSlideActions(v.actions)
   if (actions.length > 0) slide.actions = actions
+  if (v.disabled === true) slide.disabled = true
+  const goToNext = v.goToNext === null ? null : (goToNextSeconds(v.goToNext) ?? undefined)
+  if (goToNext !== undefined) slide.goToNext = goToNext
+  if (v.ownLook === true) slide.ownLook = true
   return slide
 }
 
@@ -398,19 +397,22 @@ export const coerceItem = (v: unknown): ServiceItem | null => {
   const item: ServiceItem = {
     id: str(v.id) || makeId(),
     kind: oneOf(v.kind, ITEM_KINDS, 'presentation'),
-    name: str(v.name, 'Untitled item'),
+    name: str(v.name, 'Untitled presentation'),
     color: str(v.color, '#8b9cf5'),
     slides: arr(v.slides).map(coerceSlide).filter(notNull),
     tags: strList(v.tags),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
+  if (v.kindFrom === 'words') item.kindFrom = 'words'
   if (typeof v.artist === 'string') item.artist = v.artist
   if (typeof v.copyright === 'string') item.copyright = v.copyright
   if (typeof v.ccli === 'string') item.ccli = v.ccli
   if (typeof v.themeId === 'string' || v.themeId === null) item.themeId = nullableStr(v.themeId)
   if (Array.isArray(v.arrangement)) item.arrangement = strList(v.arrangement)
   else if (v.arrangement === null) item.arrangement = null
+  const goToNext = coerceGoToNext(v.goToNext)
+  if (goToNext) item.goToNext = goToNext
   if (typeof v.folderId === 'string' || v.folderId === null) item.folderId = nullableStr(v.folderId)
   return item
 }
@@ -674,25 +676,50 @@ const coerceSession = (v: unknown): Session | null => {
   return s
 }
 
+/**
+ * Copies of a session, given the type their own names say.
+ *
+ * Until version 3 a session made with Duplicate kept the original's type
+ * whatever it was renamed to, and nothing on the row said so: copies of
+ * "Praise & Worship" named Prayer, Word and Closing stayed Songs, with every
+ * verse held back through them. Sessions right after one whose own name gives
+ * its type, with that type under names that say another, are such copies.
+ */
+const retypeCopies = (sessions: Session[]): Session[] => {
+  let original: SegmentKind | undefined
+  return sessions.map((s) => {
+    const named = segmentKind(s.name)
+    // "Other" on a named part is how a church has the app do nothing in it, so that one is left.
+    if (s.kind && s.kind !== 'other' && s.kind === original && named !== original && named !== 'other') return { ...s, kind: named }
+    if (s.kind !== original) original = s.kind === named ? s.kind : undefined
+    return s
+  })
+}
+
 export const coerceSchedule = (v: unknown): Schedule | null => {
   if (!isRecord(v)) return null
   const now = Date.now()
   const version = num(v.version, 1)
   let sessions = arr(v.sessions).map(coerceSession).filter(notNull)
   /*
-   * Songs joined Auto live in version 2 (SCHEDULE_VERSION). Before, a session's
-   * own list held back verses and notes and never songs, so a list written
-   * then keeps its songs going up. "Nothing" was nothing, and stays so.
+   * Songs joined Auto live in version 2 (SCHEDULE_VERSION), and the slides of a
+   * talk in 3. Before, a session's own list held back verses and notes and
+   * never these, so a list written then keeps them going up. "Nothing" was
+   * nothing, and stays so.
    */
-  if (version < 2) {
+  if (version < 3) {
+    const wentUp = (s: Session): boolean => version < 2 || !segmentSings(s.kind ?? segmentKind(s.name))
     sessions = sessions.map((s) =>
-      s.autoLive?.length && !s.autoLive.includes('song') ? { ...s, autoLive: ['song', ...s.autoLive] } : s
+      s.autoLive?.length && !s.autoLive.includes('song') && wentUp(s) ? { ...s, autoLive: ['song', ...s.autoLive] } : s
     )
+    sessions = retypeCopies(sessions)
   }
   return {
     id: str(v.id) || makeId(),
     name: str(v.name, 'Untitled schedule'),
     sessions,
+    // Absent is the Session timer, null is none.
+    ...(v.timerId === null ? { timerId: null } : str(v.timerId) ? { timerId: str(v.timerId) } : {}),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now),
     version: SCHEDULE_VERSION
@@ -836,7 +863,8 @@ const coerceStageObject = (v: unknown): StageObject | null => {
   }
   if (object.kind === 'timer' && isRecord(v.timer)) {
     const timer: NonNullable<StageObject['timer']> = {}
-    if (v.timer.format === 'ms' || v.timer.format === 'hms') timer.format = v.timer.format
+    if (typeof v.timer.timerId === 'string' && v.timer.timerId) timer.timerId = v.timer.timerId
+    if (v.timer.format === 'ms' || v.timer.format === 'hms' || v.timer.format === 's') timer.format = v.timer.format
     if (typeof v.timer.showName === 'boolean') timer.showName = v.timer.showName
     if (typeof v.timer.overrunColor === 'string' && v.timer.overrunColor) timer.overrunColor = v.timer.overrunColor
     object.timer = timer
@@ -860,7 +888,12 @@ const coerceShowWhen = (v: unknown): StageShowWhen | null => {
     // The timer runs or stops; everything else has words or none.
     const tests = source === 'timer' ? ['running', 'stopped'] : ['has-text', 'no-text']
     if (!tests.includes(raw.test as string)) continue
-    conditions.push({ source, test: raw.test as StageCondition['test'] })
+    conditions.push({
+      source,
+      test: raw.test as StageCondition['test'],
+      // Which timer; without it, the Session timer.
+      ...(source === 'timer' && typeof raw.timerId === 'string' && raw.timerId ? { timerId: raw.timerId } : {})
+    })
   }
   return conditions.length ? { match: v.match === 'any' ? 'any' : 'all', conditions } : null
 }
@@ -991,6 +1024,8 @@ export interface BackupPayload {
   /** Macros and their collections; absent in older backups, read the same way as props. */
   macros?: import('../../shared/types').Macro[]
   macroCollections?: import('../../shared/types').MacroCollection[]
+  /** The timers; absent in older backups, read the same way as props. */
+  timers?: import('../../shared/types').AppTimer[]
   /** Playlist folders; absent in older backups, read the same way as props. */
   playlistFolders?: PlaylistFolder[]
 }
@@ -1133,6 +1168,7 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
         ...(Array.isArray(raw.macroCollections)
           ? { macroCollections: raw.macroCollections.map(coerceMacroCollection).filter(notNull) }
           : {}),
+        ...(Array.isArray(raw.timers) ? { timers: raw.timers.map(coerceAppTimer).filter(notNull) } : {}),
         ...(Array.isArray(raw.playlistFolders)
           ? { playlistFolders: raw.playlistFolders.map(coercePlaylistFolder).filter(notNull) }
           : {})

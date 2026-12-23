@@ -1,34 +1,35 @@
 /**
  * Create / edit one schedule session.
  *
- * Beyond the obvious fields this owns the "Trigger" picker: a service item plus
- * a slide index that is pushed to the audience display the moment the session
- * starts, which is how the design wires the schedule to the program output.
+ * Beyond the obvious fields it says what the session is linked to, a playlist
+ * or any one presentation, which is what Auto follows in it (session-link.ts),
+ * and its trigger: a slide sent live the moment the session starts.
  */
 import React, { useMemo, useState } from 'react'
 import type { AutoLiveKind, Folder, Playlist, PlaylistFolder, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
 import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, inheritedAutoLive, offeredKind, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { playlistTree } from '@shared/playlist-tree'
+import { presentationCount } from '@shared/running-order'
+import { guessedKind, linkIsSung, linkedIds } from '@shared/session-link'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Textarea, cx } from '@/components/ui'
 import { SearchSelect, type SearchOption } from '@/components/ui/SearchSelect'
 import { folderTree } from '@/lib/folders'
 import { minutes, timeRange } from '@/lib/format'
-import css from './timer.module.css'
+import css from './schedule.module.css'
 
 export interface SessionDialogProps {
   open: boolean
   /** null creates a new session. */
   session: Session | null
-  /** Library items offered by the trigger picker. */
+  /** What the session can be linked to, and its trigger be a slide of. */
   items: ServiceItem[]
-  /** Song lists an item of the service can be told to sing from. */
   playlists: Playlist[]
   /**
-   * What the church allows live by itself (Settings → Bible & AI). A session
-   * that has not overridden it is shown its part of that: the songs in a
-   * singing item, the rest elsewhere (inheritedAutoLive).
+   * What the church allows live by itself besides slides (Settings → Bible &
+   * AI). A session that has not overridden it is shown its slides alone where
+   * it sings, and all of it elsewhere (inheritedAutoLive).
    */
   churchAutoLive: AutoLiveKind[]
   onClose: () => void
@@ -40,16 +41,13 @@ interface Draft {
   /**
    * What part of the service this is.
    *
-   * Empty means "read it from the name", which is what the app has always done
-   * and is right nearly always. It is a field because a name can defeat any
-   * reading of it: a sermon called "Work as Worship" is not a singing item, and
-   * a singing item called "Choir Ministration" was followed for songs by
-   * nothing until an operator could say so.
+   * Empty means "work it out", from the name and from what is linked, which is
+   * right nearly always. It is a field because a name can defeat any reading
+   * of it: a sermon called "Work as Worship" is not a singing item.
    */
   kind: SegmentKind | ''
-  /** The song list this part of the service sings from; '' means the service's own. */
+  /** What it is linked to: one of these, or both on a schedule from before 22 Dec 2026; '' for none. */
   playlistId: string
-  /** The presentation this part is preached from; '' means none. */
   presentationId: string
   /**
    * What may go live by itself here, or null to leave it to the church's
@@ -64,7 +62,7 @@ interface Draft {
   triggerSlideIndex: number
 }
 
-const emptyDraft = (): Draft => ({
+const EMPTY_DRAFT: Draft = {
   name: '',
   kind: '',
   playlistId: '',
@@ -76,13 +74,15 @@ const emptyDraft = (): Draft => ({
   notes: '',
   triggerItemId: '',
   triggerSlideIndex: 0
-})
+}
 
-const toDraft = (s: Session | null): Draft =>
+/** `guess` is the type the session would have with none chosen (guessedKind). */
+const toDraft = (s: Session | null, guess: (s: Session) => SegmentKind): Draft =>
   s
     ? {
         name: s.name,
-        kind: s.kind ?? '',
+        // Every session is saved with a type. One that is what it would be anyway was chosen by nobody.
+        kind: !s.kind || s.kind === segmentKind(s.name) || s.kind === guess(s) ? '' : s.kind,
         playlistId: s.playlistId ?? '',
         presentationId: s.presentationId ?? '',
         autoLive: s.autoLive ?? null,
@@ -93,7 +93,7 @@ const toDraft = (s: Session | null): Draft =>
         triggerItemId: s.triggerItemId ?? '',
         triggerSlideIndex: s.triggerSlideIndex ?? 0
       }
-    : emptyDraft()
+    : EMPTY_DRAFT
 
 /** A readable one-line label for a slide inside the trigger picker. */
 export const slideLabel = (slide: Slide, index: number): string => {
@@ -145,39 +145,56 @@ export const itemOptions = (items: readonly ServiceItem[], folders: readonly Fol
 }
 
 /** Playlists as the Playlists list orders them, under their playlist folder; those at the top first. */
-export const playlistOptions = (playlists: readonly Playlist[], folders: readonly PlaylistFolder[], items: readonly ServiceItem[]): SearchOption[] => {
-  const kinds = new Map(items.map((i) => [i.id, i.kind]))
+export const playlistOptions = (playlists: readonly Playlist[], folders: readonly PlaylistFolder[]): SearchOption[] => {
   const rows = playlistTree(playlists, folders, new Set()).flatMap((row) => (row.kind === 'playlist' ? [row.playlist] : []))
   const top = rows.filter((p) => !p.folderId || !folders.some((x) => x.id === p.folderId))
   const inFolders = rows.filter((p) => !top.includes(p))
-  return [...top, ...inFolders].map((p) => {
-    const songs = p.itemIds.filter((id) => kinds.get(id) === 'song').length
-    return {
-      value: p.id,
-      label: p.name,
-      group: top.includes(p) ? 'Playlists' : folderPath(p.folderId, folders),
-      sub: `${songs} song${songs === 1 ? '' : 's'}`
-    }
-  })
+  return [...top, ...inFolders].map((p) => ({
+    value: p.id,
+    label: p.name,
+    group: top.includes(p) ? 'Playlists' : folderPath(p.folderId, folders),
+    sub: `${presentationCount(p)} presentation${presentationCount(p) === 1 ? '' : 's'}`
+  }))
+}
+
+type Link = Pick<Draft, 'playlistId' | 'presentationId'>
+
+/** Both a playlist and a presentation, on a schedule from when a session named each apart: kept, and followed, until something else is chosen. */
+const BOTH = 'both'
+
+/** What a session is linked to, as its one picker holds it. */
+export const linkValue = ({ playlistId, presentationId }: Link): string =>
+  playlistId && presentationId ? BOTH : playlistId ? `playlist:${playlistId}` : presentationId ? `item:${presentationId}` : ''
+
+/** The link a choice in that picker makes; null to leave the one there is. */
+export const linkChosen = (value: string): Link | null => {
+  if (value === BOTH) return null
+  const [what, id = ''] = [value.slice(0, value.indexOf(':')), value.slice(value.indexOf(':') + 1)]
+  return { playlistId: what === 'playlist' ? id : '', presentationId: what === 'item' ? id : '' }
+}
+
+/** The picker's list: the playlists, then every presentation under its folder; first, a pair from before. */
+export const linkOptions = (playlists: readonly SearchOption[], items: readonly SearchOption[], link: Link): SearchOption[] => {
+  const all = [
+    ...playlists.map((o) => ({ ...o, value: `playlist:${o.value}` })),
+    ...items.map((o) => ({ ...o, value: `item:${o.value}` }))
+  ]
+  if (linkValue(link) !== BOTH) return all
+  const name = (list: readonly SearchOption[], id: string): string => list.find((o) => o.value === id)?.label ?? 'Missing'
+  return [{ value: BOTH, label: `${name(playlists, link.playlistId)} + ${name(items, link.presentationId)}`, group: 'Linked now' }, ...all]
+}
+
+/** The trigger's presentations: the linked ones first, then the rest under their folders. */
+export const triggerOptions = (items: readonly SearchOption[], linked: readonly string[]): SearchOption[] => {
+  if (!linked.length) return [...items]
+  const byId = new Map(items.map((o) => [o.value, o]))
+  const first = linked.flatMap((id) => byId.get(id) ?? [])
+  const taken = new Set(first.map((o) => o.value))
+  return [...first.map((o) => ({ ...o, group: 'Linked' })), ...items.filter((o) => !taken.has(o.value))]
 }
 
 /**
- * Whether the Trigger fields are shown, and what they hold saved, for the Songs
- * list `playlistId` ('' for None).
- *
- * They go once a list is chosen here, and their trigger with them. A session
- * that came with both keeps its trigger while its list is the one it came
- * with: the importer and Build one from a playlist give a singing item its
- * playlist and the song the Timer starts it on, and editing its start time
- * used to throw that song away without a word.
- */
-export const triggerShown = (playlistId: string, session: Session | null): boolean =>
-  !playlistId || (playlistId === (session?.playlistId ?? '') && Boolean(session?.triggerItemId))
-
-const KIND_LABELS: Record<string, string> = { song: 'Song', presentation: 'Presentation', scripture: 'Scripture', media: 'Media', assets: 'Assets' }
-
-/**
- * Made only while it is open. The Timer screen holds it closed the rest of the
+ * Made only while it is open. The Schedule screen holds it closed the rest of the
  * time, and its pickers list the whole library, sorted under its folders: on
  * thousands of songs that was paid on every visit to the screen and on every
  * change to the library while there. It opens on the session it is given.
@@ -193,13 +210,17 @@ const SessionForm: React.FC<SessionDialogProps> = ({
   onClose,
   onSubmit
 }) => {
-  const [draft, setDraft] = useState<Draft>(() => toDraft(session))
+  const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items])
+  /** The type of a session nobody chose one for. */
+  const guess = (s: Pick<Session, 'name' | 'playlistId' | 'presentationId'>): SegmentKind =>
+    guessedKind(s.name, linkIsSung(s, playlists, (id) => byId.get(id)))
+  const [draft, setDraft] = useState<Draft>(() => toDraft(session, guess))
   const [touched, setTouched] = useState(false)
   // Another session given while open starts again from it.
   const [seeded, setSeeded] = useState(session)
   if (seeded !== session) {
     setSeeded(session)
-    setDraft(toDraft(session))
+    setDraft(toDraft(session, guess))
     setTouched(false)
   }
 
@@ -209,15 +230,18 @@ const SessionForm: React.FC<SessionDialogProps> = ({
   // Settings → Bible & AI → General: whether None here still sings from the rest of the service.
   const outside = useStore((st) => st.settings?.bible.general.followOutsideSession === true)
   const playlistFolders = useStore((st) => st.playlistFolders)
-  const presentations = useMemo(() => items.filter((i) => i.kind === 'presentation'), [items])
-  const songLists = useMemo(() => playlistOptions(playlists, playlistFolders, items), [playlists, playlistFolders, items])
-  const presentationChoices = useMemo(() => itemOptions(presentations, folders), [presentations, folders])
-  const itemChoices = useMemo(() => itemOptions(items, folders, (i) => KIND_LABELS[i.kind] ?? i.kind), [items, folders])
-
-  const triggerItem = useMemo(
-    () => items.find((i) => i.id === draft.triggerItemId) ?? null,
-    [items, draft.triggerItemId]
+  const link = useMemo<Link>(
+    () => ({ playlistId: draft.playlistId, presentationId: draft.presentationId }),
+    [draft.playlistId, draft.presentationId]
   )
+  const guessed = guess({ name: draft.name.trim() || 'x', ...link })
+  const type = draft.kind || guessed
+  const lists = useMemo(() => playlistOptions(playlists, playlistFolders), [playlists, playlistFolders])
+  const presentations = useMemo(() => itemOptions(items.filter((i) => i.slides.length > 0), folders), [items, folders])
+  const links = useMemo(() => linkOptions(lists, presentations, link), [lists, presentations, link])
+  const triggers = useMemo(() => triggerOptions(presentations, linkedIds(link, playlists)), [presentations, link, playlists])
+
+  const triggerItem = byId.get(draft.triggerItemId) ?? null
 
   const slideChoices = useMemo<SearchOption[]>(
     () => (triggerItem?.slides ?? []).map((sl, i) => ({ value: String(i), label: slideLabel(sl, i), ...(sl.group ? { sub: sl.group } : {}) })),
@@ -230,13 +254,9 @@ const SessionForm: React.FC<SessionDialogProps> = ({
     touched && (!Number(draft.durationMin) || Number(draft.durationMin) < 1) ? 'At least one minute.' : null
   const valid = !!draft.name.trim() && Number(draft.durationMin) >= 1
 
-  const withTrigger = triggerShown(draft.playlistId, session)
-
   const submit = (): void => {
     setTouched(true)
     if (!valid) return
-    // Hidden Trigger fields are not saved: a trigger nobody can see would still go live.
-    const trigger = withTrigger ? triggerItem : null
     const next: Session = {
       id: session?.id ?? makeId(),
       name: draft.name.trim(),
@@ -247,7 +267,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
        * its start time silently threw away what part of the service it was and
        * the app stopped following songs through it.
        */
-      kind: draft.kind || segmentKind(draft.name.trim()),
+      kind: type,
       // Written only when this item overrode the church's setting, so an
       // untouched session stays inheriting rather than being pinned to
       // whatever the setting happened to be the day it was edited.
@@ -258,13 +278,13 @@ const SessionForm: React.FC<SessionDialogProps> = ({
       duration: durationSeconds,
       minister: draft.minister.trim() ? draft.minister.trim() : undefined,
       notes: draft.notes.trim() ? draft.notes.trim() : undefined,
-      triggerItemId: trigger ? trigger.id : null,
-      triggerSlideIndex: trigger ? draft.triggerSlideIndex : null,
+      triggerItemId: triggerItem ? triggerItem.id : null,
+      triggerSlideIndex: triggerItem ? draft.triggerSlideIndex : null,
       // Re-arm the trigger whenever the target changed.
       triggered:
         session?.triggered === true &&
-        session.triggerItemId === (trigger ? trigger.id : null) &&
-        session.triggerSlideIndex === (trigger ? draft.triggerSlideIndex : null)
+        session.triggerItemId === (triggerItem ? triggerItem.id : null) &&
+        session.triggerSlideIndex === (triggerItem ? draft.triggerSlideIndex : null)
     }
     onSubmit(next)
     onClose()
@@ -316,16 +336,14 @@ const SessionForm: React.FC<SessionDialogProps> = ({
             value={draft.kind && offeredKind(draft.kind)}
             onChange={(e) => patch({ kind: e.target.value as SegmentKind | '' })}
           >
-            <option value="">
-              {`From the name — ${SEGMENT_KIND_NAMES[segmentKind(draft.name.trim() || 'x')]}`}
-            </option>
+            <option value="">{`Automatic (${SEGMENT_KIND_NAMES[guessed]})`}</option>
             {OFFERED_SEGMENT_KINDS.map((k) => (
               <option key={k} value={k}>
                 {SEGMENT_KIND_NAMES[k]}
               </option>
             ))}
           </Select>
-          <span className={css.formHint}>Decides whether songs or scripture are followed</span>
+          <span className={css.formHint}>Verses stay off the screens during Songs</span>
         </label>
 
         {/*
@@ -368,8 +386,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
             <span className={css.pillGap} aria-hidden="true" />
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
               // Following the setting, the kinds it allows here are the ones shown on.
-              const shown =
-                draft.autoLive ?? inheritedAutoLive(draft.kind || segmentKind(draft.name.trim() || 'x'), churchAutoLive)
+              const shown = draft.autoLive ?? inheritedAutoLive(type, churchAutoLive)
               const on = shown.includes(kind)
               return (
                 <button
@@ -431,100 +448,59 @@ const SessionForm: React.FC<SessionDialogProps> = ({
 
         <div className={css.triggerBox}>
           {/*
-            Which songs this part of the service is singing from.
-
-            A service does not sing one list all morning — the opening worship,
-            the thanksgiving set and the closing songs are three lists — and a
-            follower given all of them at once is choosing between six settings
-            of the same chorus. Naming one here says what is being sung now,
-            and the follower moves freely within it.
+            What this part of the service is sung or spoken from: one choice,
+            whatever is in it (session-link.ts). It is what Auto follows here
+            and nothing else, so a chorus in six settings is only the one
+            being sung this morning.
           */}
           <label className={css.formField}>
-            <span className={css.formLabel}>Songs</span>
+            <span className={css.formLabel}>Presentation or playlist</span>
             <SearchSelect
-              aria-label="Songs"
-              value={draft.playlistId}
+              aria-label="Presentation or playlist"
+              value={linkValue(link)}
               none={{ value: '', label: 'None' }}
-              options={songLists}
-              onChange={(playlistId) => patch({ playlistId })}
+              options={links}
+              onChange={(value) => patch(linkChosen(value) ?? {})}
             />
-            {/*
-              With None the director sings from the list another session names
-              (servicePlaylist) only when the church follows songs outside the
-              session; otherwise this session follows none.
-            */}
             <span className={css.formHint}>
-              {draft.playlistId
-                ? 'Only songs in this list are followed'
-                : outside
-                  ? 'Follows the playlist the rest of the service uses'
-                  : 'No songs are followed'}
+              {items.length === 0
+                ? 'No presentations yet. Add one on the Presentation screen'
+                : draft.playlistId || draft.presentationId
+                  ? 'Auto follows it as it is sung or spoken'
+                  : outside
+                    ? 'Follows the playlist the rest of the service uses'
+                    : 'No slides are followed'}
             </span>
           </label>
 
-          {/*
-            The presentation this part of the service is preached from, followed
-            the way the songs are: by what the speaker says.
-          */}
-          <label className={css.formField}>
-            <span className={css.formLabel}>Presentation</span>
-            <SearchSelect
-              aria-label="Presentation"
-              value={draft.presentationId}
-              none={{ value: '', label: 'None' }}
-              options={presentationChoices}
-              onChange={(presentationId) => patch({ presentationId })}
-            />
-            <span className={css.formHint}>
-              {presentations.length === 0
-                ? 'No presentations yet. Import one on the Presentation screen'
-                : 'Slides advance as the speaker preaches'}
-            </span>
-          </label>
-
-          {/*
-            The trigger is for an item that is not singing.
-
-            Once a session names a playlist there is nothing for it to do: the
-            follower finds the song and the slide from what it hears, and moves
-            between them as the choir does. A fixed slide sent at the start
-            would only be the first thing it then replaces. One the session
-            already had beside its list stays shown (`triggerShown`): it is what
-            the Timer starts the session on when Auto is not running.
-          */}
-          {withTrigger && (
-            <div className={css.formField}>
-              <span className={css.formLabel}>Trigger</span>
-              <span className={css.formHint}>Sends a slide live when this session starts</span>
-            </div>
-          )}
-          {!withTrigger ? null : items.length === 0 ? (
-            <span className={css.formHint}>No service items yet. Add one on the Presentation screen</span>
-          ) : (
-            <div className={css.formRow}>
-              <label className={css.formField}>
-                <span className={css.formLabel}>Service item</span>
-                <SearchSelect
-                  aria-label="Service item"
-                  value={draft.triggerItemId}
-                  none={{ value: '', label: 'No trigger' }}
-                  options={itemChoices}
-                  onChange={(triggerItemId) => patch({ triggerItemId, triggerSlideIndex: 0 })}
-                />
-              </label>
-              <label className={css.formField}>
-                <span className={css.formLabel}>Slide</span>
-                <SearchSelect
-                  aria-label="Slide"
-                  disabled={!triggerItem || triggerItem.slides.length === 0}
-                  value={String(draft.triggerSlideIndex)}
-                  placeholder={triggerItem ? 'This item has no slides' : 'Pick an item first'}
-                  options={slideChoices}
-                  onChange={(v) => patch({ triggerSlideIndex: Number(v) })}
-                />
-              </label>
-            </div>
-          )}
+          <div className={css.formField}>
+            <span className={css.formLabel}>Trigger</span>
+            <span className={css.formHint}>Sends a slide live when this session starts</span>
+          </div>
+          <div className={css.formRow}>
+            <label className={css.formField}>
+              <span className={css.formLabel}>Presentation</span>
+              <SearchSelect
+                aria-label="Trigger presentation"
+                disabled={items.length === 0}
+                value={draft.triggerItemId}
+                none={{ value: '', label: 'No trigger' }}
+                options={triggers}
+                onChange={(triggerItemId) => patch({ triggerItemId, triggerSlideIndex: 0 })}
+              />
+            </label>
+            <label className={css.formField}>
+              <span className={css.formLabel}>Slide</span>
+              <SearchSelect
+                aria-label="Trigger slide"
+                disabled={!triggerItem || triggerItem.slides.length === 0}
+                value={String(draft.triggerSlideIndex)}
+                placeholder={triggerItem ? 'No slides' : 'Choose a presentation first'}
+                options={slideChoices}
+                onChange={(v) => patch({ triggerSlideIndex: Number(v) })}
+              />
+            </label>
+          </div>
         </div>
 
         <label className={css.formField}>

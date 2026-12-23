@@ -17,6 +17,7 @@ import { coerceItem, coerceSchedule, coerceSlide, isRecord, PRESENTATION_EXTENSI
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
 import { looksLikeServicePlan, planToSessions, readServicePlans } from './docs/service-plan'
+import type { PowerPointImport } from '@shared/import-files'
 import { importPresentation } from './docs/pptx-import'
 import { readPresentation, slidesFrom } from './docs/propresenter-read'
 import { slidesWithMedia } from './docs/propresenter-slides'
@@ -62,7 +63,7 @@ export const makeItem = (
 ): ServiceItem => ({
   id: makeId(),
   kind,
-  name: name.trim() || 'Untitled item',
+  name: name.trim() || 'Untitled presentation',
   color: kind === 'song' ? '#e0407a' : '#8b9cf5',
   slides,
   tags: [],
@@ -159,13 +160,63 @@ export const sectionChunks = (paragraphs: string[]): TextChunk[] => {
   return out
 }
 
+/** The most lines a slide can be cut to: more is "no limit". */
+export const MAX_LINES_PER_SLIDE = 12
+
+/**
+ * Lines cut into slides of `perSlide` lines.
+ *
+ * A blank line ends a slide early, so a verse of three lines at two a slide
+ * makes a slide of two and a slide of one, not a slide that runs on into the
+ * chorus. A section label on a line of its own ("[Chorus]", "Verse 2:",
+ * "Bridge") starts a new section even with no blank line before it, because
+ * lyrics copied from a website rarely have one, and like a paragraph's label
+ * it names the group of what follows and is left off the slides.
+ */
+export const lineChunks = (text: string, perSlide: number): TextChunk[] => {
+  const size = Math.max(1, Math.min(MAX_LINES_PER_SLIDE, Math.round(perSlide)))
+  const out: TextChunk[] = []
+  let group: string | undefined
+  let stanza: string[] = []
+  const flush = (): void => {
+    for (let i = 0; i < stanza.length; i += size) {
+      const chunk = stanza.slice(i, i + size).join('\n')
+      out.push(group ? { text: chunk, group } : { text: chunk })
+    }
+    stanza = []
+  }
+  for (const raw of normalise(text).split('\n')) {
+    const line = raw.trim()
+    if (!line) {
+      flush()
+      continue
+    }
+    const named = canonicalGroup(line)
+    if (named) {
+      flush()
+      group = named
+      continue
+    }
+    stanza.push(line)
+  }
+  flush()
+  return out
+}
+
 /**
  * The no-template fallback: one slide per blank-line separated block, with
  * section labels read as the slides' groups (see `sectionChunks`). Pasted
  * lyrics made into a song keep their Verse and Chorus that way, which is what
  * the section keys and the song follower go by.
+ *
+ * With `linesPerSlide`, each block is cut into slides of that many lines as
+ * well (see `lineChunks`): pasted lyrics come out two lines a slide without a
+ * blank line typed between every pair.
  */
-export const slidesFromText = (text: string): Slide[] => {
+export const slidesFromText = (text: string, linesPerSlide?: number): Slide[] => {
+  if (typeof linesPerSlide === 'number' && Number.isFinite(linesPerSlide) && linesPerSlide >= 1) {
+    return slidesFromChunks(lineChunks(text, linesPerSlide))
+  }
   const paragraphs = splitParagraphs(text)
   if (paragraphs.length > 0) return slidesFromChunks(sectionChunks(paragraphs))
   const lines = splitLines(text)
@@ -757,7 +808,7 @@ const parseJsonImport = (text: string, name: string, theme: Theme | null = null)
   }
 
   if (result.items.length === 0 && result.schedules.length === 0) {
-    result.warnings.push(`${name}: no items or schedule rows were recognised in this JSON file.`)
+    result.warnings.push(`${name}: no presentation or schedule was found in this JSON file.`)
   } else {
     // An item, a slide or a session read whole keeps the id it was written with.
     result.keepsIds = true
@@ -1076,8 +1127,14 @@ const inTheme = (read: ForeignImport, theme: Theme | null): ForeignImport =>
  * Read one foreign file. Warnings explain anything that could not be parsed.
  *
  * `theme` is the default theme, worn by whatever the file gives only words for.
+ * `powerPoint` is how a PowerPoint file comes in: as pictures of its slides,
+ * as slides to edit, or as its words.
  */
-export const importForeignFile = async (file: string, theme: Theme | null = null): Promise<ForeignImport> => {
+export const importForeignFile = async (
+  file: string,
+  theme: Theme | null = null,
+  powerPoint: PowerPointImport = 'images'
+): Promise<ForeignImport> => {
   const name = basename(file)
   const ext = extname(file).replace(/^\./, '').toLowerCase()
   /*
@@ -1097,8 +1154,9 @@ export const importForeignFile = async (file: string, theme: Theme | null = null
   }
   if (PRESENTATION_EXTENSIONS.includes(ext)) {
     try {
-      const deck = await importPresentation(file)
-      return { items: deck.item ? [deck.item] : [], schedules: [], warnings: deck.warnings }
+      const deck = await importPresentation(file, powerPoint)
+      const read = { items: deck.item ? [deck.item] : [], schedules: [], warnings: deck.warnings }
+      return powerPoint === 'text' ? inTheme(read, theme) : read
     } catch (err) {
       const failed = empty()
       failed.warnings.push(`${name}: import failed (${(err as Error).message}).`)

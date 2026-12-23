@@ -4,7 +4,7 @@
  * The program service decides when (only for a slide that is sent live, never
  * for a repaint or a sync peer's mirror) and in which phase; this file does
  * each action through the same calls the desk's own buttons make — Clear all,
- * the media dock, the Props and Messages panes, the Timer's transport, the
+ * the media dock, the Props and Messages panes, the timers' transport, the
  * stage controls, the Audio tab, the Stream page and the Recorder.
  * Everything it reaches arrives as `ActionTargets`, so the order and the
  * skipping can be tested without a program behind them.
@@ -61,6 +61,8 @@ export interface ActionTargets {
     startSession: (id: Id, timing?: { began?: number }, options?: { screens?: boolean }) => void
     hasSession: (id: Id) => boolean
   }
+  /** The timers, for a Timer action that names one. */
+  timers?: { has: (id: Id) => boolean; start: (id: Id) => void; pause: (id: Id) => void; reset: (id: Id) => void }
   /** A macro by id, for a Macro action; absent where there are none. */
   macro?: (id: Id) => Macro | undefined
   /** Whether a video input is still in Settings → Inputs, and putting one up. */
@@ -134,6 +136,11 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
     }
 
     case 'timer': {
+      if (action.timerId) {
+        if (action.op === 'next' || !t.timers?.has(action.timerId)) return skip(`timer ${action.timerId} is no longer in the library`)
+        t.timers[action.op](action.timerId)
+        return true
+      }
       const timer = t.timer
       if (!timer) return skip('the timer is not running yet')
       if (action.op === 'start' && action.sessionId) {
@@ -220,7 +227,7 @@ export const runSlideActions = (phase: ActionPhase, raw: unknown, targets: Actio
  * returns how many ran. There is no slide to keep up, so a Clear all runs
  * where the macro lists it. One that fails is logged and the rest still run.
  */
-export const runMacro = (macro: Macro, targets: ActionTargets): number => {
+export const runMacro = (macro: Pick<Macro, 'id' | 'name' | 'actions'>, targets: ActionTargets): number => {
   let ran = 0
   const actions = expandMacros(coerceSlideActions(macro.actions), targets.macro, (why) => targets.log(`macro “${macro.name}”: ${why}`), new Set([macro.id]))
   for (const action of actions) {

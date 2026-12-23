@@ -123,6 +123,31 @@ export interface LayerBase {
   shadow?: LayerShadow | null
   /** Shown on the screens only while these hold (shared/visibility.ts); absent is always. */
   showWhen?: LayerShowWhen | null
+  /**
+   * In a theme: each slide's own pictures and videos, its background picture
+   * or video among them, and the text boxes the theme leaves where they are,
+   * are drawn scaled to fit inside this layer, as a slide beside a camera
+   * (shared/slide-box.ts). A theme's first such layer is the one; on a slide
+   * or a prop it does nothing.
+   */
+  slideBox?: boolean
+  /**
+   * One of a slide's own layers set in its screen's theme's slide box: drawn
+   * at the box's size and cut to it (shared/slide-box.ts). Made as the slide
+   * is painted, never saved.
+   */
+  inBox?: SlideBoxFit | null
+}
+
+/** Where a slide is drawn in its theme's slide box (shared/slide-box.ts). */
+export interface SlideBoxFit {
+  /** The box, in canvas units: what is drawn in it is cut to it, its corners rounded by `radius`. */
+  rect: Rect
+  radius: number
+  /** The slide's whole canvas, scaled by this, its top-left corner at x, y in canvas units. */
+  scale: number
+  x: number
+  y: number
 }
 
 /** How a layer moves (shared/motion.ts): the effect of one step of its entrance or exit. */
@@ -264,13 +289,21 @@ export interface TextScroll {
   separator: string
 }
 
+/** How a timer reads: `ms` is 5:00 (1:05:00 past the hour), `hms` always 0:05:00, `s` the seconds alone, 300. */
+export type TimerFormat = 'ms' | 'hms' | 's'
+
 export interface TimerLayer extends LayerBase {
   kind: 'timer'
-  format: 'ms' | 'hms'
+  /** The timer it shows (AppTimer); absent is the Session timer. */
+  timerId?: Id | null
+  format: TimerFormat
+  /** Its name above the time: the session's, or the timer's own. */
   showSessionName: boolean
   hideWhenInactive: boolean
   onEnd: 'zero' | 'hide'
   onOverrun: 'color' | 'blink'
+  /** The digits pop as each second comes, for a countdown the room counts along with. */
+  pulse?: boolean
   style: TextStyle
 }
 
@@ -383,6 +416,25 @@ export interface Slide {
   timerSessionId?: Id | null
   /** What else happens when this slide goes live, in order. */
   actions?: SlideAction[]
+  /**
+   * Next, Previous and automatic following pass over it, and the stage
+   * screens do not show it as the next slide. A click still puts it up.
+   */
+  disabled?: boolean
+  /**
+   * Goes on to the next slide by itself this many seconds after it goes up,
+   * once its video has played through (shared/go-to-next.ts): its own time in
+   * place of its presentation's, or null to stay up. Absent, the
+   * presentation's.
+   */
+  goToNext?: number | null
+  /**
+   * Its design is its own, as that of a PowerPoint slide brought in to edit
+   * is: a screen's theme draws it whole, as it does a picture of a slide,
+   * and leaves its words and its background as they were made
+   * (shared/slide-box.ts). Giving the presentation a theme ends it.
+   */
+  ownLook?: boolean
 }
 
 /**
@@ -399,7 +451,8 @@ export type SlideAction =
   | { id: Id; kind: 'media'; assetId: Id }
   | { id: Id; kind: 'prop'; propId: Id; show: boolean }
   | { id: Id; kind: 'message'; messageId: Id; show: boolean }
-  | { id: Id; kind: 'timer'; op: 'start' | 'pause' | 'reset' | 'next'; sessionId?: Id | null }
+  /** The timer `timerId` names; without one, the schedule's (TimerState). Next is the schedule's, and a session started is too. */
+  | { id: Id; kind: 'timer'; op: 'start' | 'pause' | 'reset' | 'next'; sessionId?: Id | null; timerId?: Id | null }
   /** Stage screens: one (or every one, with null) switches to a layout. */
   | { id: Id; kind: 'stage-layout'; outputId: Id | null; layoutId: Id }
   /** The stage message: shown with `text`, taken down with null. */
@@ -422,6 +475,9 @@ export type SlideAction =
   | { id: Id; kind: 'switcher'; op: 'cut'; source: string }
   | { id: Id; kind: 'switcher'; op: 'macro'; index: number }
   | { id: Id; kind: 'switcher'; op: 'black'; on: boolean }
+
+/** An action before it has an id: what a menu entry makes, and what a timer does at a moment (TimerCue). */
+export type SlideActionDraft = SlideAction extends infer A ? (A extends SlideAction ? Omit<A, 'id'> : never) : never
 
 /**
  * Which of a theme's text boxes a verse goes in, as ProPresenter's Bible
@@ -476,11 +532,17 @@ export interface Look {
 
 /* ------------------------------------------------- library / service items */
 
+/**
+ * What an item is to Auto and to the library's filing. An operator is not
+ * asked: a song and a presentation are told apart by the words (lyrics.ts).
+ */
 export type ItemKind = 'song' | 'presentation' | 'scripture' | 'media' | 'assets'
 
 export interface ServiceItem {
   id: Id
   kind: ItemKind
+  /** The kind was told from the words, so it is told again as they change. Absent for a song known to be one. */
+  kindFrom?: 'words'
   name: string
   /** Accent dot colour in the sidebar. */
   color: string
@@ -491,6 +553,12 @@ export interface ServiceItem {
   slides: Slide[]
   /** Arrangement: slide ids in playback order; null = natural order. */
   arrangement?: Id[] | null
+  /**
+   * Go to next timer: every slide without a time of its own goes on to the
+   * next after `seconds` (null, only those with one), and `loop` goes on from
+   * the last to the first.
+   */
+  goToNext?: { seconds: number | null; loop: boolean }
   folderId?: Id | null
   tags: string[]
   createdAt: number
@@ -1083,7 +1151,85 @@ export interface ModelSetup {
 
 /* ------------------------------------------------------------ timer */
 
-export type TimerMode = 'countdown' | 'countto'
+/** What a timer counts: down for a length, down to a time of day, or up from zero. */
+export type AppTimerMode = 'countdown' | 'countto' | 'elapsed'
+
+/** What a timer does by itself: sends a slide live as a click on it does, or any action a slide or a macro has. */
+export type TimerCueAction = { kind: 'slide'; itemId: Id; slideId: Id } | SlideActionDraft
+
+/** A moment a timer acts at. */
+export interface TimerCue {
+  id: Id
+  /** Whole seconds left on a countdown; seconds gone on a timer counting up. */
+  at: number
+  /** Null until one is chosen: nothing happens then. */
+  action: TimerCueAction | null
+}
+
+/**
+ * A timer, as ProPresenter's are: a name, a type and a clock of its own.
+ * There can be any number. Slides, props, messages, stage layouts, slide
+ * actions, macros and a schedule's sessions name one by its id.
+ *
+ * A library starts with one, called Session timer (SESSION_TIMER_ID). It is a
+ * timer like the others; its id is what anything that names no timer means,
+ * as everything did while there was only the one.
+ */
+export interface AppTimer {
+  id: Id
+  name: string
+  mode: AppTimerMode
+  /** Seconds, for a countdown. */
+  duration: number
+  /** "HH:MM", for a countdown to a time: the next time the clock reads it. */
+  targetTime: string
+  /** On past zero, below it; off, it stops there. */
+  allowOverrun: boolean
+  cues: TimerCue[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** The session of the schedule a timer is running. */
+export interface TimerSession {
+  id: Id
+  name: string
+  /** Epoch ms: when it is meant to end, which a countdown runs to. */
+  end: number
+  /** Its planned length in seconds. */
+  length: number
+}
+
+/** Where a timer stands. */
+export interface AppTimerState {
+  id: Id
+  name: string
+  mode: AppTimerMode
+  running: boolean
+  /** Whole seconds as shown: left, below zero while it overruns, or, counting up, gone. */
+  seconds: number
+  /** Its type, length or time was changed after it was set: Reset takes the change up. */
+  pending?: boolean
+  /** The session running on it; Reset puts the timer back to its own setting. */
+  session?: TimerSession
+}
+
+/** The same as it goes to other computers: the browser display, and a desk following this one (sync). */
+export interface SharedTimerState extends AppTimerState {
+  /** Where it stands between two seconds, so a clock taken from it is not up to a second out. */
+  value: number
+  /** The length and the time of day it was set to, for a desk whose own timer is set to others. */
+  duration?: number
+  targetTime?: string
+  /**
+   * When someone last started, paused or reset it. Two desks compare these:
+   * the later one is the clock. Absent, nobody has, and there is nothing to
+   * follow. Compared only with each other, never with a computer's clock.
+   */
+  moved?: number
+  /** Who did: the desk that sent it, or another it has it from. */
+  by?: 'desk' | 'sync'
+}
 
 /**
  * What the app does during a stretch of the service.
@@ -1184,17 +1330,17 @@ export const segmentSings = (kind: SegmentKind | null | undefined): boolean =>
   kind === 'praise' || kind === 'thanksgiving'
 
 /**
- * What goes up by itself during an item that has not said, out of what the
- * church allows.
+ * What goes up by itself during an item that has not said.
  *
- * A singing item shows its songs and nothing else: a verse or a point
- * arriving over the lyrics the congregation is reading is held back
- * (store/index.ts sessionAutoLive). Any other item has no songs to follow.
+ * The slides of what it is linked to always do. A singing item shows them and
+ * nothing else: a verse or a point arriving over the lyrics the congregation
+ * is reading is held back (store/index.ts sessionAutoLive). Any other item
+ * shows what the church's setting allows as well.
  */
 export const inheritedAutoLive = (
   kind: SegmentKind | null | undefined,
   church: readonly AutoLiveKind[]
-): AutoLiveKind[] => church.filter((k) => (k === 'song') === segmentSings(kind))
+): AutoLiveKind[] => ['song', ...(segmentSings(kind) ? [] : church.filter((k) => k !== 'song'))]
 
 /**
  * Which kind an item's name means, in the order the tests have to run.
@@ -1268,7 +1414,9 @@ const KINDS: Array<[RegExp, SegmentKind]> = [
   [
     /\bdedication\b|\bbirthday\b|\bmarriage\b|\bspecials?\b|\bchild naming\b|\bsend[\s-]?off\b|\bfarewell\b|\banniversar\w+\b/i,
     'specials'
-  ]
+  ],
+  // "Word" with nothing else to go by ("Youth Word"). A word of welcome was taken above.
+  [/\bword\b/i, 'word']
 ]
 
 /** What part of the service an item's name describes. */
@@ -1307,7 +1455,7 @@ export interface Session {
    */
   kind?: SegmentKind
   minister?: string
-  /** Service item to trigger when the session starts. */
+  /** The presentation, and the slide of it, sent live when the session starts. */
   triggerItemId?: Id | null
   triggerSlideIndex?: number | null
   triggered: boolean
@@ -1323,25 +1471,21 @@ export interface Session {
    */
   autoLive?: AutoLiveKind[]
   /**
-   * The playlist this part of the service sings from.
+   * What this part of the service is linked to, and Auto follows in it: a
+   * playlist, or one presentation (session-link.ts). One of the two is set; a
+   * schedule from before 22 Dec 2026 can have both.
    *
-   * A service does not sing one list all morning: the opening worship, the
-   * thanksgiving set and the closing songs are three different lists, and a
-   * follower given all of them at once is choosing between six settings of the
-   * same chorus. Naming one per item is the church saying what is being sung
-   * now, and the follower moves freely within it.
+   * What is sung is followed line by line, what is spoken as the speaker says
+   * "next slide" or goes on to the next slide's words and notes. A service
+   * does not sing one list all morning, and a follower given all of its songs
+   * at once is choosing between six settings of the same chorus: what is
+   * linked is the church saying what is on now.
    *
-   * Absent means the service's own playlist, which is what a schedule with one
-   * list wants.
+   * With neither, nothing is followed here, unless Follow songs outside the
+   * session is on.
    */
   playlistId?: Id | null
-  /**
-   * The presentation this part of the service is preached from.
-   *
-   * Followed the way the songs are: the director moves through its slides as
-   * the speaker says "next slide" or "go back", or goes on to preach what the
-   * next slide says. Its slides' notes are what that is recognised by.
-   */
+  /** One presentation, sung or spoken. */
   presentationId?: Id | null
 }
 
@@ -1349,6 +1493,12 @@ export interface Schedule {
   id: Id
   name: string
   sessions: Session[]
+  /**
+   * The timer its sessions run on, one after another: a countdown runs to
+   * each one's end, one counting up starts with it. Absent is the Session
+   * timer (SESSION_TIMER_ID); null is none.
+   */
+  timerId?: Id | null
   createdAt: number
   updatedAt: number
   /**
@@ -1365,34 +1515,44 @@ export interface Schedule {
  * 2: Songs joined Auto live. A session's own list said nothing about songs,
  * which went up whatever it said; a list from before keeps them, and
  * "Nothing" (an empty list) stays nothing.
+ *
+ * 3: Songs became Slides, a linked presentation's as well as a song's. Its
+ * slides went up in a talk whatever the list said, and keep going up.
  */
-export const SCHEDULE_VERSION = 2
+export const SCHEDULE_VERSION = 3
 
 export type OverrunPolicy = 'none' | 'compress' | 'shift'
 
+/**
+ * The schedule as it runs, and the timer the transport drives: the one the
+ * current session is on, else the Session timer, else the first there is
+ * (main/services/timer.ts). Every timer by itself is an AppTimerState.
+ */
 export interface TimerState {
-  mode: TimerMode
+  /** Which timer that is; null when there are none. Absent from an older desk, which had only the one. */
+  timerId?: Id | null
+  mode: AppTimerMode
   running: boolean
-  /** Seconds remaining; negative once overrunning. */
+  /** Seconds remaining, negative once overrunning; counting up, seconds gone. */
   remaining: number
-  /** Configured duration in seconds. */
+  /** Configured duration in seconds; while a session runs on it, the session's. */
   duration: number
   /** Target wall-clock time for 'countto' mode, "HH:MM". */
   targetTime: string
   /**
    * The exact instant (epoch ms) a 'countto' clock runs to, which may be past.
    * A session counts to its end this way: to the second, and never moved on to
-   * tomorrow as a time of day typed on the Timer is. Absent from an older desk.
+   * tomorrow as a time of day set on a timer is. Absent from an older desk.
    */
   targetAt?: number | null
+  /** The session running on that timer, by name: what a screen writes above it. */
+  label?: string | null
   currentSessionId: Id | null
   /**
-   * The name of the item being timed.
+   * The current session's name, whatever timer it is on, or none.
    *
    * Carried with the state rather than looked up from the schedule, because
-   * the screens that most need it — the projection windows — do not hold the
-   * schedule, and a countdown with nothing above it makes the platform work
-   * out for itself what is running out.
+   * the windows that show it do not all hold the schedule.
    */
   currentSessionName: string | null
   autoPlay: boolean
@@ -1536,9 +1696,6 @@ export interface Output {
   notesBoxes?: NoteBoxes | null
   /** Theme applied to slide content here. null leaves the slide as authored. */
   themeId: Id | null
-  /** Cuts this screen alone. The program's own blackout cuts all of them. */
-  blackout: boolean
-  showTimer: boolean
   /**
    * Which of the program's layers this screen paints.
    *
@@ -1637,8 +1794,8 @@ export interface StageObject {
   showWhen?: StageShowWhen | null
   /** A clock's format; absent is this computer's own. */
   clock?: { hours?: 12 | 24; seconds?: boolean }
-  /** A timer's format: `ms` is 5:00 (1:05:00 past the hour), `hms` always 0:05:00. */
-  timer?: { format?: 'ms' | 'hms'; showName?: boolean; overrunColor?: string }
+  /** Which timer (absent is the Session timer), and how it reads. */
+  timer?: { timerId?: Id | null; format?: TimerFormat; showName?: boolean; overrunColor?: string }
   /** A stage message box flashes this colour a few times when a message goes up or changes. Absent is off. */
   flash?: { on: boolean; color: string }
 }
@@ -1652,6 +1809,8 @@ export type StageConditionTest = 'has-text' | 'no-text' | 'running' | 'stopped'
 export interface StageCondition {
   source: StageConditionSource
   test: StageConditionTest
+  /** With `timer`: which one; absent is the Session timer. */
+  timerId?: Id | null
 }
 
 /** "Object is shown when all (or any) of the following conditions are met." */
@@ -1774,6 +1933,8 @@ export interface ProgramState {
   propsFadeMs?: number
   /** Wall-clock time the slide layer's content went up, for scrolling text on a slide. */
   contentAt?: number
+  /** Wall-clock time the slide that is up goes on to the next by itself (Go to next timer); absent while it stays. */
+  nextAt?: number
   /**
    * Wall-clock time the media layer's background went up; the same one sent
    * again keeps it. A video drawn later — the operator's preview after a page
@@ -1819,18 +1980,15 @@ export interface ProgramState {
    *
    * They are the default every output paints with; an output that names its
    * own overrides them. Mirrored onto the program rather than read from
-   * settings by each renderer, exactly as `showTimer` is, so the audience
-   * window needs nothing but this one state push to paint correctly.
+   * settings by each renderer, so the audience window needs nothing but this
+   * one state push to paint correctly.
    */
   scriptureLayoutId: Id | null
   notesLayoutId: Id | null
   /** How verses read on every screen (Settings › Bible & AI), mirrored like the themes above. */
   verseFormat?: VerseFormat
-  /** Blackout across every output; an output can also cut itself. */
+  /** Every audience screen black, with what is up kept: the LAN API's POST /output/blackout. The app has no control of its own for it. */
   blackout: boolean
-  showTimer: boolean
-  /** Settings › Outputs › Timer font size, in pixels on a 1920×1080 screen, mirrored like showTimer. */
-  timerFontSize?: number
   transition: Transition
   /**
    * How long what is up now took to reach the screens from the room, in ms,
@@ -1896,7 +2054,7 @@ export interface DirectorState {
    *
    * Reported rather than looked up by the caller: the renderer keeps its own
    * copy of the loaded schedule and that copy can be behind, which is how the
-   * header came to offer to run a service the Timer was no longer showing.
+   * header came to offer to run a service that was no longer loaded.
    */
   scheduleName: string | null
   segmentCount: number
@@ -1933,8 +2091,8 @@ export interface DirectorState {
    */
   heldByOperator: boolean
   /**
-   * The presentation this part of the service is followed through, and where
-   * in it the follower is; null when the item names none.
+   * The presentation this part of the service is spoken from, and where in it
+   * the follower is; null when what it is linked to is sung, or nothing.
    */
   presentation: {
     itemId: Id
@@ -1950,7 +2108,7 @@ export interface DirectorState {
    * The renderer has its own copy of a schedule and the two can be different
    * things: the director keeps the order of service it started on, because
    * re-resolving mid-service would move the service under the operator, while
-   * the Timer shows whatever has been loaded since. The header was naming its
+   * the Schedule page shows whatever has been loaded since. The header was naming its
    * item from one and listing its items from the other, so it read "Praise and
    * Worship" above a list that had no such item — and jumping to the fifth
    * item of the list moved the director to the fifth item of a different
@@ -1981,23 +2139,15 @@ export interface DirectorState {
   shownSettled?: boolean | null
 }
 
-/** The stage message's words kept between launches, and the one the timer shows by itself. */
+/**
+ * The stage message's words kept between launches. One shown by itself near
+ * the end of a timer ("Time up") is an action of that timer (AppTimer.cues);
+ * until 21 Dec it was a setting here, `auto`, which a library from before
+ * hands on to its Session timer (shared/timers.ts sessionTimerFrom).
+ */
 export interface StageMessageSettings {
   /** What is typed in the Stage tab's box, shown or not: it was empty after every restart (user, Nov 2026). */
   text: string
-  /**
-   * Shown by itself near the end of the running timer ("Time up" a minute and
-   * a half before, say), and taken down when the timer is reset or the next
-   * session starts. The same in an auto service, whose sessions are the
-   * timer's. Off, nothing happens by itself.
-   */
-  auto: {
-    show: boolean
-    text: string
-    /** Seconds before the timer reaches zero. */
-    seconds: number
-    hide: boolean
-  }
 }
 
 export type ProgramContent =
@@ -2118,7 +2268,6 @@ export type MidiAction =
   | 'clearMessagesLayer'
   | 'clearVideoInputLayer'
   | 'clearAudioLayer'
-  | 'blackout'
   | 'timerStart'
   | 'timerPause'
   | 'timerReset'
@@ -2222,6 +2371,8 @@ export type AssistantTarget =
   | { kind: 'folder'; id: Id }
   | { kind: 'schedule'; id?: Id }
   | { kind: 'screen'; screen: 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings' }
+  /** A tab of the right column of the Presentation and Bible screens. */
+  | { kind: 'rail'; tab: 'audio' | 'messages' | 'props' | 'stage' | 'timer' | 'macros' }
   | { kind: 'settings'; page: string; tab?: string | null }
   | { kind: 'media' }
   | { kind: 'file'; path: string }
@@ -2338,13 +2489,20 @@ export type AutoLiveKind = 'song' | 'verse' | 'point' | 'application' | 'quote' 
  * make the same choice for itself and the two lists must not drift.
  */
 export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string; hint: string }> = [
-  { kind: 'song', label: 'Songs', hint: 'Song slides, as the songs are sung' },
+  { kind: 'song', label: 'Slides', hint: 'The linked presentation, as it is sung or spoken' },
   { kind: 'verse', label: 'Verses', hint: 'Scripture read or paraphrased' },
   { kind: 'point', label: 'Points', hint: 'The point being made, in one line' },
   { kind: 'application', label: 'Applications', hint: 'What the congregation is asked to do' },
   { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, word for word' },
   { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes' }
 ]
+
+/**
+ * The ones Settings offers for every session. Slides are not among them:
+ * linking a presentation or a playlist to a session is what sends them, and
+ * that session's own list can leave them out.
+ */
+export const AUTO_LIVE_SETTING_KINDS = AUTO_LIVE_KINDS.filter(({ kind }) => kind !== 'song')
 
 /**
  * How far the app may go when the room asks it for something.
@@ -2355,38 +2513,6 @@ export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string;
  * two minutes.
  */
 export type RequestMode = 'off' | 'suggest' | 'act'
-
-export interface RequestSettings {
-  mode: RequestMode
-  /** Showing a passage, moving inside it, correcting it, putting it back. */
-  scripture: boolean
-  /** Moving inside the deck that is live. It never loads another item. */
-  deck: boolean
-  /** "In the Amplified" — for one reading, or as the working translation. */
-  translation: boolean
-  /** Keeping a verse up past its clear time, and letting it go again. */
-  holdTimer: boolean
-  /**
-   * Clearing the screens on request. Off by default: it is the one action a
-   * whole congregation sees fail, and nobody asked for it in fifteen
-   * recorded services.
-   */
-  takeDown: boolean
-  /**
-   * Following a reader who says a bare "verse 7" with nothing else.
-   *
-   * Off by default because the recordings cannot tell it from preaching:
-   * "Verse 7." is an instruction in one service and a sermon in another. On,
-   * it may only step inside the passage already on the screens.
-   */
-  followReader: boolean
-  /** A song asked for is only ever offered to the operator, never started. */
-  song: 'off' | 'suggest'
-  /** What this church calls the desk: "media, can you give us…". */
-  deskWords: string[]
-  /** How many times one verse may have its clear time extended. */
-  holdRenewals: number
-}
 
 /* ------------------------------------------------------------------ stream */
 
@@ -2422,6 +2548,29 @@ export interface VideoInput {
   audioInputId: Id | null
   /** Shown flipped, as a mirror. */
   mirror: boolean
+  /**
+   * Zoomed in, panned and tilted, or following the person, everywhere it
+   * shows (shared/framing.ts); absent is the whole picture.
+   */
+  framing?: VideoInputFraming
+}
+
+/** A video input's framing (Settings → Inputs): a camera's digital zoom, pan and tilt, and Auto framing. */
+export interface VideoInputFraming {
+  /** 1 is the whole picture; 2 shows the middle half of it, across and down; up to FRAMING_ZOOM_MAX. */
+  zoom: number
+  /** The middle of what shows, 0 to 1 across the picture (its pan) and down it (its tilt). */
+  x: number
+  y: number
+  /** Auto framing: keeps the person in the middle of the picture as they move, at this zoom. */
+  follow: boolean
+}
+
+/** Where a video input's picture is framed: the middle of what shows, 0 to 1 across and down, and the zoom. */
+export interface FrameTarget {
+  x: number
+  y: number
+  zoom: number
 }
 
 /** A sound input: a capture card's sound, or a line from the desk. */
@@ -2758,10 +2907,8 @@ export interface Settings {
     language: string
     microphoneId: string
     noiseReduction: boolean
-    sampleRate: 16000 | 44100 | 48000
     keepHistory: boolean
     historyDays: number
-    silenceTimeout: number
     /**
      * How many candidate transcriptions the local model keeps while decoding.
      *
@@ -2781,17 +2928,9 @@ export interface Settings {
     searchMode: 'online' | 'offline'
     /** Keep past searches in the Chat tab rather than only the latest. */
     updateHistory: boolean
+    /** How close a search result must be, 0–100 (the Search tab's Threshold). */
     threshold: number
-    paraphrase: {
-      enabled: boolean
-      mode: 'online' | 'offline'
-      model: string
-      strict: boolean
-      threshold: number
-      minChunkWords: number
-      maxChunkWords: number
-      priorChunks: number
-    }
+    paraphrase: { enabled: boolean; threshold: number }
     aiNotes: { enabled: boolean; guidance: string }
     general: {
       /**
@@ -2811,15 +2950,6 @@ export interface Settings {
        * Off, a passage goes up whole, as an operator's own choice always does.
        */
       followReading: boolean
-      followNewDetections: boolean
-      addDetectedToHistory: boolean
-      addDetectedToChatOnGoLive: boolean
-      followLiveInBibleTab: boolean
-      openBibleOnGoLive: boolean
-      goLiveOnEnter: boolean
-      hoverPreview: boolean
-      directColor: string
-      paraphraseColor: string
       /**
        * How sure a paraphrase must be before Auto live sends it out.
        *
@@ -2884,7 +3014,6 @@ export interface Settings {
        */
       outputId: Id | null
     }
-    timer: { show: boolean; fontSize: number }
     /**
      * Seconds an unchanged slide the app put up stays before it clears itself.
      *
@@ -2930,7 +3059,6 @@ export interface Settings {
   }
   songs: {
     hotkeysEnabled: boolean
-    onlyWhenLyricDeck: boolean
     groups: Array<{ name: string; color: string; key: string; enabled: boolean }>
   }
   props: {
@@ -2951,7 +3079,7 @@ export interface Settings {
      * have done and changes nothing, so a church can watch a month of
      * Sundays before letting it touch the screens.
      */
-    requests: RequestSettings
+    requests: { mode: RequestMode }
   }
   recovery: { retentionDays: number }
   integrations: {
@@ -2970,8 +3098,6 @@ export interface Settings {
     videoAudioId: string
     audioId: string
     outputFolder: string
-    /** The one naming choice; an "include session name" switch was folded in (settings migration 2). */
-    naming: 'session-timestamp' | 'timestamp'
     videoBitrate: number
     audioOnlyEnabled: boolean
   }
@@ -2993,11 +3119,6 @@ export interface Settings {
   }
   features: { slides: boolean; timer: boolean; bible: boolean; recorder: boolean; stream: boolean }
   midi: {
-    /** The output the test note goes to. */
-    deviceId: string
-    channel: number
-    note: number
-    velocity: number
     /** The input listened to for bindings; empty means every input. */
     inputId: string
     /**
@@ -3013,7 +3134,6 @@ export interface Settings {
   ai: {
     /** '' is "none chosen": the first connected provider is used, and none until one is. */
     defaultProvider: AiProviderId | ''
-    defaultModel: string
     providers: Record<AiProviderId, AiProviderConfig>
     assistantEnabled: boolean
   }
@@ -3027,7 +3147,7 @@ export interface Settings {
     /** The interactive walkthrough has been completed or skipped. */
     tourDone: boolean
     /**
-     * Theme stamped on new service items, chosen during onboarding.
+     * Theme stamped on new presentations, chosen during onboarding.
      *
      * Null means "no theme", which is what a fresh item used to always get.
      */
@@ -3061,17 +3181,22 @@ export interface Settings {
       openPlaylistId: Id | null
     }
     /**
-     * Quick import's choices from the last import, offered again: the
-     * template for each way in (Quick import, New song, the AI builder; ''
-     * is "No template" chosen, null or absent never chosen), and for Quick
-     * import whether the text went into the open item or a new one, and a
-     * new one's type. Null is never chosen.
+     * Import text's choices from the last import, offered again: the template
+     * for each kind of text (a song's, any other text, the AI builder; '' is
+     * "No template" chosen, null or absent never chosen), whether the text
+     * went into the open item or a new one, and which kind a new one was: its
+     * template is the one shown before any text is in. Null is never chosen.
+     * `lines` is Lines per slide for each kind of text, with no template (0 is
+     * "No limit"; absent, never chosen).
      */
     quickImport: {
       templates: Partial<Record<'text' | 'song' | 'ai', Id | '' | null>>
       dest: 'active' | 'new' | null
       kind: 'presentation' | 'song' | null
+      lines?: Partial<Record<'text' | 'song' | 'ai', number>>
     }
+    /** How a PowerPoint file was last imported, offered again and used where nothing is asked. Null, never chosen: images. */
+    powerPointImport: import('./import-files').PowerPointImport | null
   }
 }
 
@@ -3134,6 +3259,7 @@ export type LibraryCollection =
   | 'stageLayouts'
   | 'macros'
   | 'macroCollections'
+  | 'timers'
   | 'trash'
   | 'media'
 
@@ -3149,6 +3275,8 @@ export type MainEvent =
   | { type: 'program:state'; state: ProgramState }
   | { type: 'director:state'; state: DirectorState }
   | { type: 'timer:state'; state: TimerState }
+  /** Where every timer of the operator's own stands, in the library's order. */
+  | { type: 'timers:state'; states: AppTimerState[] }
   | { type: 'displays:changed'; displays: DisplayInfo[] }
   /**
    * The library changed. `collections` names what, when the sender knows;
@@ -3178,6 +3306,10 @@ export type MainEvent =
   | { type: 'assistant:stream'; id: string; delta: string; done: boolean; step?: string }
   | { type: 'menu:action'; action: string }
   | { type: 'ai:reach'; reach: AiReach }
+  /** The video inputs shown anywhere now: Auto framing follows only these (main/services/framing.ts). */
+  | { type: 'inputs:inUse'; inputIds: Id[] }
+  /** Where Auto framing aims each input it follows, from the operator window (renderer/src/framing); null is let go. */
+  | { type: 'inputs:framing'; frames: Record<Id, FrameTarget | null> }
 
 export interface RecorderStatus {
   video: { state: 'idle' | 'recording' | 'paused'; elapsed: number; file: string | null }
@@ -3191,9 +3323,9 @@ export interface RecorderStatus {
 /**
  * An editor's unsaved draft, kept on disk while it is edited (main/services/app.ts).
  *
- * A window that crashes, or an app that ends without its "Discard unsaved
- * changes?" answered (a power cut, a crash), leaves it there; the next start
- * offers it back (DraftRecovery). Save and Discard take it away.
+ * A window that crashes, or an app that ends before it is saved (a power cut),
+ * leaves it there; the next start offers it back (DraftRecovery). Saving and
+ * Discard take it away.
  */
 export interface EditorDraftRecord {
   /** `<kind>:<id>`: what it is a draft of. */
@@ -3206,6 +3338,8 @@ export interface EditorDraftRecord {
   doc: unknown
   /** When it last changed, ms. */
   at: number
+  /** Left for later in the recovery window: the editor still offers it, and a start does not ask again. */
+  later?: boolean
 }
 
 export interface UpdateStatus {

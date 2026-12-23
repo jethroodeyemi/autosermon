@@ -164,6 +164,42 @@ test('a click on the tile runs it', async () => {
   await invoke(h.page, 'program:clear')
 })
 
+/*
+ * Long names ran on over the tiles beside them (user, 21 Dec): the tile was as
+ * wide as its name. Two next to each other, at the smallest tiles and the
+ * largest.
+ */
+test('a long name is cut to its own tile, at every tile size', async () => {
+  const at = Date.now()
+  const names = ['A long macro name for the start of the evening', 'Another long macro name for the end of the evening']
+  for (const [i, name] of names.entries()) {
+    await invoke(h.page, 'macros:save', { id: `${P}-long-${i}`, name, color: '#1d4ed8', icon: 'bolt', actions: [], startup: false, createdAt: at + i, updatedAt: at + i })
+  }
+  await expect(tile(names[1])).toBeVisible()
+  const size = tab().getByRole('slider')
+  const was = await size.inputValue()
+  for (const edge of ['min', 'max'] as const) {
+    await size.fill((await size.getAttribute(edge))!)
+    for (const name of names) {
+      const cut = await tile(name).evaluate((el) => {
+        const words = el.lastElementChild as HTMLElement
+        const pane = el.closest('[data-macros]')!
+        return {
+          past: words.getBoundingClientRect().right - el.getBoundingClientRect().right,
+          before: el.getBoundingClientRect().left - words.getBoundingClientRect().left,
+          sideways: pane.scrollWidth - pane.clientWidth
+        }
+      })
+      expect(cut.past, `“${name}” runs past its tile at the ${edge} size`).toBeLessThanOrEqual(0.5)
+      expect(cut.before, `“${name}” runs out before its tile at the ${edge} size`).toBeLessThanOrEqual(0.5)
+      expect(cut.sideways, 'the pane scrolls sideways').toBeLessThanOrEqual(0)
+    }
+  }
+  await size.fill(was)
+  for (const i of [0, 1]) await invoke(h.page, 'macros:delete', `${P}-long-${i}`)
+  await expect(tile(names[1])).toHaveCount(0)
+})
+
 test('the right-click menu: color, icon, startup, rename, duplicate, a macro in a macro, delete', async () => {
   await onTile('Walk in', [/^Change color›$/, /^Green$/])
   await onTile('Walk in', [/^Change icon›$/, /Star/])

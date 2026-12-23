@@ -161,14 +161,6 @@ test('the remote still drives the live output', async () => {
 
   await page.locator('#clear').click()
   await expect.poll(async () => (await program()).content, { timeout: 10_000 }).toBeNull()
-
-  await page.locator('#black').click()
-  await expect.poll(async () => (await program()).blackout, { timeout: 10_000 }).toBe(true)
-  await expect(page.locator('#black'), 'an active blackout must look active').toHaveClass(/lit/)
-  await expect(page.locator('#now')).toContainText('BLACKOUT')
-
-  await page.locator('#black').click()
-  await expect.poll(async () => (await program()).blackout, { timeout: 10_000 }).toBe(false)
   await page.close()
 })
 

@@ -57,8 +57,7 @@ export const color = {
   danger: '#e5484d',
   success: '#46a758',
   warning: '#f0a24b',
-  info: '#8b9cf5',
-  accent: '#7c3aed',
+  info: '#3b82f6',
 
   /** The account button's disc. */
   avatar: 'linear-gradient(135deg, #333, #111)',
@@ -107,7 +106,7 @@ export const lightColor = {
   danger: '#ce2c31',
   success: '#2a7e3b',
   warning: '#ad5700',
-  info: '#4c5fd5',
+  info: '#0b63e5',
   avatar: 'linear-gradient(135deg, #f2f2f2, #dcdcdc)',
   scrim: 'rgba(0,0,0,.4)'
 } as const

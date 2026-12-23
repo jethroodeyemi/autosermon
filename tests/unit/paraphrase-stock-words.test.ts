@@ -33,8 +33,8 @@ const detectorWith = (answer: (query: string) => Hit[], found: Detection[]): Ret
       settings: () => ({
         bible: {
           defaultTranslation: 'KJV',
-          paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75, minChunkWords: 6, maxChunkWords: 0, priorChunks: 3 },
-          general: { addDetectedToHistory: false }
+          paraphrase: { enabled: true, threshold: 75 },
+          general: {}
         }
       }),
       emit: () => undefined,
@@ -179,8 +179,8 @@ describe('a citation after its own quotation', () => {
         settings: () => ({
           bible: {
             defaultTranslation: 'KJV',
-            paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75, minChunkWords: 6, maxChunkWords: 0, priorChunks: 3 },
-            general: { addDetectedToHistory: false }
+            paraphrase: { enabled: true, threshold: 75 },
+            general: {}
           }
         }),
         emit: () => undefined,

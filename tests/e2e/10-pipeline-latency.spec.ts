@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { invoke, launch, NO_AI_KEYS, storeState, type Harness } from './helpers'
 import type { Detection, SearchResult } from '../../src/shared/types'
 
 function testKey(): string | undefined {
@@ -32,8 +32,8 @@ const KEY = testKey()
 let h: Harness
 
 test.beforeAll(async () => {
-  if (KEY) process.env.GEMINI_API_KEY = KEY
-  h = await launch()
+  // No AI provider: these are the budgets of the work done on this computer.
+  h = await launch({ env: NO_AI_KEYS })
 })
 
 test.afterAll(async () => {
@@ -121,7 +121,6 @@ test.describe('detection pipeline', () => {
 
 test.describe('offline detection budget', () => {
   test('offline paraphrase matching keeps up with continuous speech', async () => {
-    await invoke(h.page, 'settings:patch', { bible: { paraphrase: { mode: 'offline' } } })
     // Warm the semantic index before timing it.
     await invoke(h.page, 'bible:search', {
       text: 'warm up',
@@ -151,23 +150,32 @@ test.describe('offline detection budget', () => {
 test.describe('online detection budget', () => {
   test.skip(!KEY, 'Needs GEMINI_API_KEY: measures a real provider round trip.')
 
+  /** A church with a provider connected: a copy of the app with the key. */
+  let online: Harness
+
+  test.beforeAll(async () => {
+    if (!KEY) return
+    online = await launch({ env: { ...NO_AI_KEYS, GEMINI_API_KEY: KEY } })
+    await invoke(online.page, 'settings:patch', { ai: { defaultProvider: 'gemini' } })
+  })
+
+  test.afterAll(async () => {
+    await online?.close()
+  })
+
   test('online paraphrase re-rank stays inside a speaking pause', async () => {
-    await invoke(h.page, 'settings:patch', {
-      ai: { defaultProvider: 'gemini', defaultModel: 'gemini-flash-latest' },
-      bible: { paraphrase: { mode: 'online' } }
-    })
     /*
      * Verse matching ready, as on a church's computer, where the app prepared
      * it long before the first paraphrase. This profile is new, so it is built
      * now; a query in those first seconds falls back to the words alone (and,
      * on a busy machine, here found "strength to strength", Psalm 84:7).
      */
-    expect((await invoke<{ ok: boolean }>(h.page, 'bible:buildIndex', 'KJV')).ok).toBe(true)
+    expect((await invoke<{ ok: boolean }>(online.page, 'bible:buildIndex', 'KJV')).ok).toBe(true)
 
     // Assert the ANSWER as well as the clock. Timing alone would pass while
     // the call silently fell back to the lexical index, which is exactly the
     // bug this file exists to catch.
-    const check = await invoke<SearchResult[]>(h.page, 'bible:search', {
+    const check = await invoke<SearchResult[]>(online.page, 'bible:search', {
       text: 'he said he could do everything through the one who gives him strength',
       translation: 'KJV',
       mode: 'ai',
@@ -179,7 +187,7 @@ test.describe('online detection budget', () => {
 
     const ms = await median(5, async () => {
       const t0 = Date.now()
-      await invoke<SearchResult[]>(h.page, 'bible:search', {
+      await invoke<SearchResult[]>(online.page, 'bible:search', {
         text: 'he said he could do everything through the one who gives him strength',
         translation: 'KJV',
         mode: 'ai',
@@ -200,12 +208,12 @@ test.describe('online detection budget', () => {
   test('the online path degrades to the local match when the model is unreachable', async () => {
     // Point the provider at a black hole and confirm the operator still gets a
     // result rather than an empty panel.
-    await invoke(h.page, 'settings:patch', {
+    await invoke(online.page, 'settings:patch', {
       ai: { providers: { gemini: { baseUrl: 'http://127.0.0.1:9/v1' } } }
     })
 
     const t0 = Date.now()
-    const results = await invoke<SearchResult[]>(h.page, 'bible:search', {
+    const results = await invoke<SearchResult[]>(online.page, 'bible:search', {
       text: 'god loved the world so much he gave his only son',
       translation: 'KJV',
       mode: 'ai',
@@ -217,7 +225,7 @@ test.describe('online detection budget', () => {
     expect(results.length, 'must fall back to the local match').toBeGreaterThan(0)
     expect(elapsed, `fallback took ${elapsed}ms`).toBeLessThan(9000)
 
-    await invoke(h.page, 'settings:patch', {
+    await invoke(online.page, 'settings:patch', {
       ai: { providers: { gemini: { baseUrl: '' } } }
     })
   })
@@ -225,8 +233,6 @@ test.describe('online detection budget', () => {
 
 test.describe('sustained load', () => {
   test('detection does not degrade over a sermon-length run of lines', async () => {
-    await invoke(h.page, 'settings:patch', { bible: { paraphrase: { mode: 'offline' } } })
-
     const lines = [
       'turn with me to Romans chapter 8',
       'the apostle Paul writes from prison',

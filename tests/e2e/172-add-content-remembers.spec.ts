@@ -22,9 +22,23 @@ const folderOf = (d: Locator): Locator => d.locator('select[aria-label="Library 
 const playlistOf = (d: Locator): Locator => d.locator('select[aria-label="Playlist"]')
 
 /** "+ Add content", then one of its entries. */
-async function addContent(entry: 'New presentation' | 'New song' | 'Quick import'): Promise<void> {
+async function addContent(entry: 'New presentation' | 'Import text'): Promise<void> {
   await h.page.getByRole('button', { name: /Add content/ }).first().click()
   await h.page.getByRole('menuitem').filter({ hasText: new RegExp(`^${entry}`) }).first().click()
+}
+
+/** Lyrics, and what is plainly something else: the words say which (shared/lyrics.ts). */
+const LYRICS = '[Verse 1]\nRemembered line\n\n[Chorus]\nSung once again'
+const NOTICES = 'Offering: give online or at the back.\n\n1. Children go to the hall after the second song.\n\n2. Prayer meeting: Wednesday at 19:30 in the side room.\n\nTea and coffee: downstairs from 11:30.'
+
+/** Import text, making a new presentation of these words. */
+async function newText(words: string): Promise<Locator> {
+  await addContent('Import text')
+  const d = h.page.getByRole('dialog', { name: 'Import text' })
+  await expect(d).toBeVisible()
+  await d.getByLabel('Import into').selectOption('new')
+  await d.getByLabel('Text to import').fill(words)
+  return d
 }
 
 const openPlaylist = (id: string | null): Promise<void> =>
@@ -82,23 +96,22 @@ test('a new presentation is offered the folder and playlist chosen last time', a
   await d.getByRole('button', { name: 'Cancel' }).click()
 })
 
-test('a song keeps its own folder, and Quick import offers the same choice', async () => {
+test('a song keeps its own folder, apart from a presentation’s', async () => {
   const songFolder = folders[1]
-  await addContent('New song')
-  let d = h.page.getByRole('dialog', { name: 'New song' })
-  await expect(d).toBeVisible()
-  await d.getByLabel('Text to import').fill('[Verse 1]\nRemembered line')
-  await d.getByLabel('New item name').fill('Remembered song')
+  let d = await newText(LYRICS)
+  await d.getByLabel('Presentation name').fill('Remembered song')
   await d.getByLabel('Library folder').selectOption(songFolder.id)
   await d.getByLabel('Playlist').selectOption('')
   await d.getByRole('button', { name: 'Import', exact: true }).click()
   await expect(d).toBeHidden()
 
   // A song: the song folder, and "Not in a playlist" as chosen.
-  await addContent('New song')
-  d = h.page.getByRole('dialog', { name: 'New song' })
+  d = await newText(LYRICS)
   await expect(d.getByLabel('Library folder')).toHaveValue(songFolder.id)
   await expect(d.getByLabel('Playlist')).toHaveValue('')
+  // The same window for notices: the folder chosen for presentations.
+  await d.getByLabel('Text to import').fill(NOTICES)
+  await expect(d.getByLabel('Library folder')).toHaveValue(folders[2].id)
   await d.getByRole('button', { name: 'Cancel' }).click()
 
   // A presentation: still the folder chosen for presentations.
@@ -142,40 +155,41 @@ test('the choice survives a restart', async () => {
   await expect(playlistOf(d)).toHaveValue(playlists[1].id)
   await d.getByRole('button', { name: 'Cancel' }).click()
 
-  await addContent('New song')
-  const song = h.page.getByRole('dialog', { name: 'New song' })
+  const song = await newText(LYRICS)
   await expect(song.getByLabel('Library folder')).toHaveValue(folders[1].id)
   await song.getByRole('button', { name: 'Cancel' }).click()
 })
 
-test('Quick import offers the template, the place and the type chosen last time', async () => {
+test('Import text offers the template and the place chosen last time, a song’s apart from the rest', async () => {
   const templates = await h.page.evaluate(
     () => (window as unknown as { __STORE__: { getState: () => { templates: Array<{ id: string; processing?: string }> } } }).__STORE__.getState().templates
   )
   const template = templates.find((t) => t.processing !== 'ai')
   expect(template, 'the library has no template to choose').toBeTruthy()
-  // An item open, so "Append to" is what Quick import would offer if it forgot.
+  // An item open, and the last text added to it, so the open item is what it would offer if it forgot.
   await h.page.evaluate(() => {
     const st = (window as unknown as { __STORE__: { getState: () => { items: Array<{ id: string }>; setActiveItem: (id: string) => void } } }).__STORE__.getState()
     if (st.items[0]) st.setActiveItem(st.items[0].id)
   })
+  await invoke(h.page, 'settings:patch', { ui: { quickImport: { templates: {}, dest: 'active', kind: 'presentation' } } })
 
-  await addContent('Quick import')
-  let d = h.page.getByRole('dialog', { name: 'Quick import' })
+  await addContent('Import text')
+  let d = h.page.getByRole('dialog', { name: 'Import text' })
   await expect(d).toBeVisible()
   await d.getByLabel('Text to import').fill('Remembered heading\n\nRemembered point')
   await d.getByLabel('Template').selectOption(template!.id)
   await d.getByLabel('Import into').selectOption('new')
-  await d.getByLabel('Item type').selectOption('song')
-  await d.getByLabel('New item name').fill('Remembered import')
+  await d.getByLabel('Presentation name').fill('Remembered import')
   await d.getByRole('button', { name: 'Import', exact: true }).click()
   await expect(d).toBeHidden()
   await expect.poll(() => JSON.parse(readFileSync(join(h.userData, 'settings.json'), 'utf8')).ui?.quickImport?.dest, { timeout: 10_000 }).toBe('new')
 
-  await addContent('Quick import')
-  d = h.page.getByRole('dialog', { name: 'Quick import' })
+  await addContent('Import text')
+  d = h.page.getByRole('dialog', { name: 'Import text' })
   await expect(d.getByLabel('Template')).toHaveValue(template!.id)
   await expect(d.getByLabel('Import into')).toHaveValue('new')
-  await expect(d.getByLabel('Item type')).toHaveValue('song')
+  // Lyrics have never had one chosen.
+  await d.getByLabel('Text to import').fill(LYRICS)
+  await expect(d.getByLabel('Template')).toHaveValue('')
   await d.getByRole('button', { name: 'Cancel' }).click()
 })

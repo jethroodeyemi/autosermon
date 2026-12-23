@@ -43,7 +43,6 @@ export const UpdateButton: React.FC = () => {
       title={update.state === 'error' ? 'Try again' : update.version ? `What's new in ${update.version}` : "What's new"}
       onClick={() => setOverlay({ updateOpen: true })}
     >
-      <span className={s.dot} aria-hidden />
       {label}
     </button>
   )

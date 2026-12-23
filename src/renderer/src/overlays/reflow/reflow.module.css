@@ -4,30 +4,6 @@
  * own (editor/editor.module.css), so the two editors look like one app.
  */
 
-.closeBtn {
-  width: 28px;
-  height: 28px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-  transition: color 0.12s, background 0.12s;
-}
-.closeBtn:hover {
-  color: var(--fg);
-  background: var(--hover);
-}
-
-.doneBtn {
-  border-radius: var(--r);
-}
-
 .panes {
   flex: 1;
   display: flex;

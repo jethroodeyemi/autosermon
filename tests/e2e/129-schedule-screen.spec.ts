@@ -1,14 +1,13 @@
 /**
- * The Timer screen, every control clicked.
+ * The Schedule screen, every control clicked.
  *
- * The specs before this one drove the timer over IPC (`timer:start`,
- * `timer:startSession`, `timer:resetTriggers`) and set sessions through the
+ * The specs before this one drove the schedule over IPC
+ * (`timer:startSession`, `timer:resetTriggers`) and set sessions through the
  * store. They never pressed the buttons, so three things went wrong where
  * only a click goes:
  *
- *   - "Save template" loaded the copy into the timer. Its sessions are all
- *     new, so the session that was running was dropped ("No session
- *     running") for the rest of the service.
+ *   - "Save as template" loaded the copy. Its sessions are all new, so the
+ *     session that was running was dropped for the rest of the service.
  *   - "Reset triggers" also stopped following the running session, and said
  *     the triggers were re-armed even when they were not.
  *   - Choosing a Songs list in the session dialog hides the Trigger fields,
@@ -16,8 +15,13 @@
  *     removed without first clearing the list.
  *
  * Everything else here pins what each control does: the observable effect is
- * read from the timer (`timer:state`), the library (`library:snapshot`), the
- * store, settings or the program output, never from the control's own look.
+ * read from the running schedule (`timer:state`), the timers
+ * (`timers:states`), the library (`library:snapshot`), the store, settings or
+ * the program output, never from the control's own look.
+ *
+ * The timers have no controls here since 21 Dec: they are in the Presentation
+ * screen's Timer tab (140, 183). A schedule runs on one of them, chosen in its
+ * header (22 Dec; for a day each session chose its own).
  *
  * Importing a schedule from a file, an image or the network belongs to the
  * overlays spec; those menu entries are only checked for being in the menu.
@@ -28,7 +32,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
-import type { ProgramState, Schedule, ServiceItem, Session, Settings, TimerState } from '../../src/shared/types'
+import type { AppTimer, AppTimerState, ProgramState, Schedule, ServiceItem, Session, Settings, TimerState } from '../../src/shared/types'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 
 let h: Harness
@@ -66,12 +70,12 @@ test.afterEach(async () => {
 /* ------------------------------------------------------------- shortcuts */
 
 const timerState = (): Promise<TimerState> => invoke<TimerState>(page, 'timer:state')
-/** The length the fields hold: on the clock once Reset is pressed (8 Oct). */
-const stagedDuration = async (): Promise<number> =>
-  (await storeState<number | undefined>(page, 'timerDraft.duration')) ?? (await timerState()).duration
-const reset = (): Promise<void> => page.getByRole('button', { name: 'Reset', exact: true }).click()
+const clocks = (): Promise<AppTimerState[]> => invoke<AppTimerState[]>(page, 'timers:states')
+/** The names of the sessions running, by the timer each is on. */
+const onTimers = async (): Promise<Record<string, string>> =>
+  Object.fromEntries((await clocks()).flatMap((t) => (t.session ? [[t.name, t.session.name]] : [])))
 /**
- * The schedule the timer itself holds, from the file it keeps (written 400ms
+ * The schedule that is loaded, from the file it is kept in (written 400ms
  * after a change). `timer:state` carries the running session, not the schedule.
  */
 const timerSchedule = async (): Promise<Schedule | null> => {
@@ -124,7 +128,7 @@ async function makeSchedule(tag: string, trigger?: { itemId: string; slide: numb
   }
 }
 
-/** Loads a schedule the way the screen does: saved, kept by the store, given to the timer. */
+/** Loads a schedule the way the screen does: saved, kept by the store, given to the main process. */
 async function load(s: Schedule): Promise<void> {
   await page.evaluate(async (next) => {
     await (
@@ -144,9 +148,15 @@ const deck = async (): Promise<ServiceItem> => {
 }
 
 const row = (name: string): Locator => page.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+/** What the timer reads, beside its name on the row of the session running on it. */
+const rowTime = (name: string): Locator => row(name).locator('[data-session-time]')
+/** The header's choice of the timer the loaded schedule runs on. */
+const timerButton = (): Locator => page.getByTitle('The timer these sessions run on')
 const dialogOf = (name: string | RegExp): Locator => page.getByRole('dialog', { name })
 const toast = (text: string | RegExp): Locator => page.getByRole('status').filter({ hasText: text })
 
+/** One of the session dialog's searchable lists, by its name. */
+const chooser = (dlg: Locator, name: string): Locator => dlg.getByRole('combobox', { name, exact: true })
 /** The labelled input, select or textarea of a form field in the session dialog. */
 const field = (dlg: Locator, label: string): Locator =>
   dlg
@@ -155,19 +165,23 @@ const field = (dlg: Locator, label: string): Locator =>
     .locator('input, select, textarea, [role="combobox"]')
 /** Picks a value in one of the session editor's searchable lists (SearchSelect). */
 const pick = async (dlg: Locator, label: string, value: string): Promise<void> => {
-  await field(dlg, label).click()
+  await chooser(dlg, label).click()
   await page.locator(`[role="listbox"][aria-label="${label}"] [role="option"][data-value="${value}"]`).click()
 }
 
-/** Opens the Load schedule menu (its top level). */
+/** Opens the header's Schedules menu. */
 async function openMenu(): Promise<void> {
-  await page.getByRole('button', { name: /Load schedule/ }).first().click()
+  await page.getByRole('button', { name: /^Schedules/ }).click()
   await expect(page.getByRole('menu').first()).toBeVisible()
 }
 
-async function openLoadSubmenu(): Promise<void> {
+/** Opens the Schedules dialog, the way the menu offers it. */
+async function openManager(): Promise<Locator> {
   await openMenu()
-  await page.getByRole('menuitem', { name: 'Load schedule' }).hover()
+  await page.getByRole('menuitem', { name: 'Manage schedules…', exact: true }).click()
+  const dlg = dialogOf('Schedules')
+  await expect(dlg).toBeVisible()
+  return dlg
 }
 
 /** Types into a prompt dialog and confirms it with its button. */
@@ -184,20 +198,27 @@ async function prompt(title: string, label: string, text: string, confirm: strin
 test.describe('schedule menu, templates and the Schedules dialog', () => {
   test.describe.configure({ mode: 'serial' })
 
-  test('the Load schedule menu ticks the loaded schedule, and picking another loads it', async () => {
+  test('the Schedules menu ticks the loaded schedule, and picking another loads it', async () => {
     const a = await makeSchedule('Menu A')
     const b = await makeSchedule('Menu B')
     await invoke(page, 'library:saveSchedule', b)
     await load(a)
 
-    await openLoadSubmenu()
+    await openMenu()
     // The loaded one carries a tick; the other does not.
     await expect(page.getByRole('menuitemcheckbox', { name: a.name + ' ✓', exact: true })).toBeVisible()
     await expect(page.getByRole('menuitemcheckbox', { name: b.name, exact: true })).toBeVisible()
-    // The three ways in beside them.
-    for (const entry of ['Start new schedule…', 'From file…', 'From image (AI)', 'From network…', 'Manage schedules…']) {
-      await expect(page.getByRole('menuitem', { name: entry })).toBeVisible()
-    }
+    // Then every way to make one, and what the loaded one can do.
+    await expect(page.locator('[role="menu"]').getByRole('menuitem')).toHaveText([
+      'New schedule…',
+      'From file…',
+      'From image (AI)…',
+      'From network…',
+      'Rename…',
+      'Save as template…',
+      'Export…',
+      'Manage schedules…'
+    ])
     await page.getByRole('menuitemcheckbox', { name: b.name, exact: true }).click()
 
     await expect.poll(() => storeState<string>(page, 'schedule.id')).toBe(b.id)
@@ -206,29 +227,16 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
     await expect(row('Menu B Sermon')).toBeVisible()
   })
 
-  test('Build one from a playlist adds an "(songs)" schedule and keeps the one that was loaded', async () => {
-    const loaded = await makeSchedule('Playlist base')
-    await load(loaded)
-    await openLoadSubmenu()
-    await page.getByRole('menuitem', { name: 'Build one from a playlist' }).hover()
-    await page.getByRole('menuitem', { name: 's129 Songs set' }).click()
-
-    await expect.poll(async () => (await snapshot()).schedules.find((s) => s.name === 's129 Songs set (songs)')?.sessions.length).toBe(2)
-    await expect(toast(/Built 2 sessions/)).toBeVisible()
-    expect((await saved(loaded.id))?.sessions.length, 'the schedule that was loaded was overwritten').toBe(3)
-    await expect(page.getByRole('button', { name: 's129 Songs set (songs)', exact: true })).toBeVisible()
-  })
-
-  test('Save template makes a copy in the library and leaves the running session running', async () => {
+  test('Save as template makes a copy in the library and leaves the running session running', async () => {
     const sch = await makeSchedule('Template')
     await load(sch)
     const praise = sch.sessions[1]
     await row('Template Praise').getByRole('button', { name: 'Start', exact: true }).click()
     await expect.poll(async () => (await timerState()).currentSessionId).toBe(praise.id)
-    await expect(page.getByText('Template Praise', { exact: true }).first()).toBeVisible()
+    await expect(rowTime('Template Praise')).toBeVisible()
 
-    // The header button.
-    await page.getByRole('button', { name: 'Save template', exact: true }).click()
+    await openMenu()
+    await page.getByRole('menuitem', { name: 'Save as template…', exact: true }).click()
     await prompt('Save schedule template', 'Template name', 's129 Template one', 'Save template')
     await expect(toast('Saved “s129 Template one” as a template.')).toBeVisible()
     const copy = (await snapshot()).schedules.find((s) => s.name === 's129 Template one')
@@ -242,25 +250,17 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
     expect(state.currentSessionId, 'saving a template dropped the running session').toBe(praise.id)
     expect((await timerScheduleSettled())?.id, 'saving a template loaded the copy').toBe(sch.id)
     expect(await storeState<string>(page, 'schedule.id')).toBe(sch.id)
-    await expect(page.getByText('No session running')).toHaveCount(0)
+    await expect(rowTime('Template Praise')).toBeVisible()
 
-    // The menu entry and the Schedules dialog's button go the same way.
-    await openMenu()
-    await page.getByRole('menuitem', { name: 'Save as template' }).click()
+    // The Schedules dialog's button goes the same way.
+    const dlg = await openManager()
+    await dlg.getByRole('button', { name: 'Save current as template' }).click()
     await prompt('Save schedule template', 'Template name', 's129 Template two', 'Save template')
     await expect.poll(async () => (await snapshot()).schedules.some((s) => s.name === 's129 Template two')).toBe(true)
     expect((await timerState()).currentSessionId).toBe(praise.id)
-
-    await page.getByRole('button', { name: 'Schedules', exact: true }).click()
-    const dlg = dialogOf('Schedules')
-    await expect(dlg).toBeVisible()
-    await dlg.getByRole('button', { name: 'Save current as template' }).click()
-    await prompt('Save schedule template', 'Template name', 's129 Template three', 'Save template')
-    await expect.poll(async () => (await snapshot()).schedules.some((s) => s.name === 's129 Template three')).toBe(true)
-    expect((await timerState()).currentSessionId).toBe(praise.id)
     expect((await timerScheduleSettled())?.id).toBe(sch.id)
-    // The new templates are listed in the dialog that is still open.
-    await expect(dlg.getByText('s129 Template three')).toBeVisible()
+    // The new template is listed in the dialog that is still open.
+    await expect(dlg.getByText('s129 Template two')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(dlg).toBeHidden()
   })
@@ -269,24 +269,26 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
     const sch = await makeSchedule('Rename')
     await load(sch)
     await openMenu()
-    await page.getByRole('menuitem', { name: 'Rename schedule…' }).click()
+    await page.getByRole('menuitem', { name: 'Rename…', exact: true }).click()
     await expect(dialogOf('Rename schedule').getByLabel('Schedule name')).toHaveValue(sch.name)
     await prompt('Rename schedule', 'Schedule name', 's129 Renamed by menu', 'Rename')
     await expect.poll(async () => (await saved(sch.id))?.name).toBe('s129 Renamed by menu')
     await expect(page.getByRole('button', { name: 's129 Renamed by menu', exact: true })).toBeVisible()
     await expect.poll(async () => (await timerSchedule())?.name).toBe('s129 Renamed by menu')
+
+    // And from its name in the header.
+    await page.getByRole('button', { name: 's129 Renamed by menu', exact: true }).click()
+    await prompt('Rename schedule', 'Schedule name', 's129 Renamed by name', 'Rename')
+    await expect.poll(async () => (await saved(sch.id))?.name).toBe('s129 Renamed by name')
   })
 
-  test('Schedules opens the list from the menu; Load loads, Delete asks first, Done and Esc close', async () => {
+  test('Manage schedules… opens the list; Load loads, Delete asks first, Done and Esc close', async () => {
     const keep = await makeSchedule('Dialog keep')
     const drop = await makeSchedule('Dialog drop')
     await invoke(page, 'library:saveSchedule', drop)
     await load(keep)
 
-    await openMenu()
-    await page.getByRole('menuitem', { name: 'Schedules…' }).click()
-    const dlg = dialogOf('Schedules')
-    await expect(dlg).toBeVisible()
+    const dlg = await openManager()
     await expect(dlg.getByText('· loaded')).toHaveCount(1)
 
     // Load
@@ -315,169 +317,43 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
     // Done closes it; Esc closes it.
     await dlg.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(dlg).toBeHidden()
-    await page.getByRole('button', { name: 'Schedules', exact: true }).click()
-    await expect(dlg).toBeVisible()
+    await openManager()
     await page.keyboard.press('Escape')
     await expect(dlg).toBeHidden()
   })
 
-  test('Remote link starts the server and puts the /remote address on the clipboard', async () => {
-    await invoke(page, 'settings:patch', { network: { port: 20181 } })
-    await invoke(page, 'server:stop').catch(() => undefined)
-    await invoke(page, 'system:clipboardWrite', 'nothing yet')
-
-    await page.getByRole('button', { name: 'Remote link', exact: true }).click()
-    await expect.poll(async () => (await invoke<{ running: boolean }>(page, 'server:status')).running).toBe(true)
-    await expect.poll(() => invoke<string>(page, 'system:clipboardRead')).toMatch(/^https?:\/\/.+:20181\/remote\/?$/)
-    await expect(toast(/Remote link copied/)).toBeVisible()
-
-    // The menu entry does the same.
-    await invoke(page, 'system:clipboardWrite', 'nothing yet')
+  test('the screen has the schedule and nothing of the timers’ own', async () => {
+    await load(await makeSchedule('Only'))
+    const screen = page.locator('[data-screen-label="Schedule"]')
+    await expect(screen).toBeVisible()
+    await expect(page.locator('header').getByRole('button', { name: 'Schedule', exact: true })).toBeVisible()
+    for (const gone of ['Remote link', 'Compact', 'Pause', 'Reset', '+ New timer', 'Save template']) {
+      await expect(screen.getByRole('button', { name: gone, exact: true }), gone).toHaveCount(0)
+    }
+    // Its timer is one choice in the header, not a column or a field of each session.
+    await expect(timerButton()).toHaveText('Timer: Session timer ▾')
+    await expect(screen.getByRole('columnheader')).toHaveText(['', 'Session', 'Time', 'Duration', 'Minister', 'Actions'])
+    await expect(screen.getByRole('table').locator('select')).toHaveCount(0)
+    // One Start for each session and none for a clock.
+    await expect(screen.getByRole('button', { name: 'Start', exact: true })).toHaveCount(3)
+    await expect(screen.locator('[data-app-timer]')).toHaveCount(0)
+    await expect(screen.getByRole('tab')).toHaveCount(0)
+    await expect(screen.getByRole('switch')).toHaveText(['Auto play', 'Use durations', 'Trigger once'])
     await openMenu()
-    await page.getByRole('menuitem', { name: 'Remote access link' }).click()
-    await expect.poll(() => invoke<string>(page, 'system:clipboardRead')).toMatch(/:20181\/remote\/?$/)
-    await invoke(page, 'server:stop')
-  })
-
-  test('Compact shows the clock alone; Exit compact, Esc and the menu leave it', async () => {
-    const sch = await makeSchedule('Compact')
-    await load(sch)
-    await row('Compact Welcome').getByRole('button', { name: 'Start', exact: true }).click()
-    await expect.poll(async () => (await timerState()).currentSessionId).toBe(sch.sessions[0].id)
-
-    await page.getByRole('button', { name: 'Compact', exact: true }).click()
-    const exit = page.getByRole('button', { name: 'Exit compact' })
-    await expect(exit).toBeVisible()
-    await expect(page.getByText('Compact Welcome', { exact: true })).toBeVisible()
-    await expect(page.getByText(/^Next · Compact Praise/)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Load schedule ▾' })).toHaveCount(0)
-
-    await exit.click()
-    await expect(page.getByRole('button', { name: 'Compact', exact: true })).toBeVisible()
-
-    await page.getByRole('button', { name: 'Compact', exact: true }).click()
-    await expect(exit).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Compact mode' })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Remote access link' })).toHaveCount(0)
     await page.keyboard.press('Escape')
-    await expect(exit).toBeHidden()
-    await expect(page.getByRole('button', { name: 'Compact', exact: true })).toBeVisible()
-
-    // The menu has it both ways.
-    await openMenu()
-    await page.getByRole('menuitem', { name: 'Compact mode' }).click()
-    await expect(exit).toBeVisible()
-    await exit.click()
-    await expect(exit).toBeHidden()
   })
 })
 
-/* ============================================================== clock */
+/* ============================================================ switches */
 
-test.describe('the clock and its buttons', () => {
+test.describe('the switches under the table', () => {
   test.describe.configure({ mode: 'serial' })
 
-  // A session run above leaves the clock counting to its end: back to a plain countdown, as an operator would.
-  test.beforeAll(async () => {
-    await invoke(page, 'timer:pause')
-    await invoke(page, 'timer:set', { mode: 'countdown', duration: 300 })
-  })
-
-  test('the mode tabs switch between a countdown and a countdown to a time', async () => {
-    await expect(page.getByRole('tab', { name: 'Countdown', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await page.getByRole('tab', { name: 'Countdown to time' }).click()
-    await expect(page.getByLabel('Target time')).toBeVisible()
-    await expect(page.getByLabel('Minutes', { exact: true })).toHaveCount(0)
-
-    // The new type and time reach the clock with Reset.
-    await page.getByLabel('Target time').fill('21:30')
-    expect((await timerState()).mode).toBe('countdown')
-    await reset()
-    await expect.poll(async () => (await timerState()).mode).toBe('countto')
-    expect((await timerState()).targetTime).toBe('21:30')
-
-    await page.getByRole('tab', { name: 'Countdown', exact: true }).click()
-    await expect(page.getByLabel('Minutes', { exact: true })).toBeVisible()
-    await reset()
-    await expect.poll(async () => (await timerState()).mode).toBe('countdown')
-  })
-
-  test('Hours, Minutes and Seconds set the length, put on the clock by Reset; the arrows nudge, Shift by ten', async () => {
-    const hours = page.getByLabel('Hours', { exact: true })
-    const minutes = page.getByLabel('Minutes', { exact: true })
-    const seconds = page.getByLabel('Seconds', { exact: true })
-    await hours.fill('0')
-    await minutes.fill('7')
-    await seconds.fill('30')
-    await expect.poll(stagedDuration).toBe(450)
-
-    await seconds.press('ArrowUp')
-    await expect.poll(stagedDuration).toBe(451)
-    await seconds.press('Shift+ArrowUp')
-    await expect.poll(stagedDuration).toBe(461)
-    await seconds.press('ArrowDown')
-    await expect.poll(stagedDuration).toBe(460)
-    await seconds.press('Shift+ArrowDown')
-    await expect.poll(stagedDuration).toBe(450)
-    await minutes.press('ArrowUp')
-    await expect.poll(stagedDuration).toBe(510)
-    await hours.press('Shift+ArrowUp')
-    await expect.poll(stagedDuration).toBe(10 * 3600 + 510)
-    // Not below nothing.
-    await hours.fill('0')
-    await minutes.fill('0')
-    await seconds.fill('0')
-    await seconds.press('ArrowDown')
-    await expect.poll(stagedDuration).toBe(0)
-    // And only digits are taken.
-    await minutes.fill('1a2')
-    await expect(minutes).toHaveValue('12')
-    await expect.poll(stagedDuration).toBe(720)
-    await reset()
-    await expect.poll(async () => (await timerState()).duration).toBe(720)
-    expect(await storeState(page, 'timerDraft')).toBeNull()
-  })
-
-  test('Start runs it and becomes Pause; Reset rewinds', async () => {
-    await page.getByLabel('Hours', { exact: true }).fill('0')
-    await page.getByLabel('Minutes', { exact: true }).fill('2')
-    await page.getByLabel('Seconds', { exact: true }).fill('0')
-    await reset()
-    await expect.poll(async () => (await timerState()).duration).toBe(120)
-
-    await page.getByRole('button', { name: 'Start', exact: true }).first().click()
-    await expect.poll(async () => (await timerState()).running).toBe(true)
-    await expect(page.getByText('Running', { exact: true })).toBeVisible()
-    await page.waitForTimeout(1500)
-    await page.getByRole('button', { name: 'Pause', exact: true }).click()
-    await expect.poll(async () => (await timerState()).running).toBe(false)
-    const paused = await timerState()
-    expect(paused.remaining, 'the clock did not count').toBeLessThan(120)
-    await expect(page.getByRole('button', { name: 'Start', exact: true }).first()).toBeVisible()
-
-    await page.getByRole('button', { name: 'Reset', exact: true }).click()
-    await expect.poll(async () => (await timerState()).remaining).toBe(120)
-    expect((await timerState()).running).toBe(false)
-
-    await expect(page.getByRole('button', { name: /display/i })).toHaveCount(0)
-  })
-
-  test('the divider between the controls and the clock is dragged and the size is kept', async () => {
-    const handle = page.locator('[data-panel-group="timer"] > [role="separator"]')
-    const controls = page.locator('[data-panel-group="timer"] > [data-panel="controls"]')
-    const before = (await controls.boundingBox())!.width
-    const box = (await handle.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2, { steps: 6 })
-    await page.mouse.up()
-    const after = (await controls.boundingBox())!.width
-    expect(after, 'the controls panel did not follow the drag').toBeGreaterThan(before + 40)
-    await expect.poll(async () => (await settings()).panels?.timer?.[0] ?? 0, { timeout: 10_000 }).toBeGreaterThan(before + 40)
-  })
-
-  test('the four switches and Dynamic adjustment reach the timer, Trigger once included', async () => {
+  test('the three switches and Dynamic adjustment reach the running schedule', async () => {
     for (const [label, key] of [
       ['Auto play', 'autoPlay'],
-      ['Allow overrun', 'allowOverrun'],
       ['Use durations', 'useDurations'],
       ['Trigger once', 'triggerOnce']
     ] as const) {
@@ -503,7 +379,7 @@ test.describe('the clock and its buttons', () => {
 test.describe('the schedule table', () => {
   test.describe.configure({ mode: 'serial' })
 
-  test('a row starts with its button and with Enter, and the screen follows', async () => {
+  test('a row starts with its button and with Enter, and shows what its timer reads', async () => {
     const sch = await makeSchedule('Start')
     await load(sch)
     await row('Start Praise').getByRole('button', { name: 'Start', exact: true }).click()
@@ -513,14 +389,78 @@ test.describe('the schedule table', () => {
     expect(state.mode).toBe('countto')
     expect(state.running).toBe(true)
     expect(state.duration).toBe(1200)
-    // Past the session's end at the hour the spec runs, it is already overrunning.
-    await expect(page.getByText(/^(Running|Overrunning)$/)).toBeVisible()
+    // Past the session's end at the hour the spec runs, it is already below zero.
+    await expect(rowTime('Start Praise')).toHaveText(/^-?\d+:\d\d/)
+    await expect(page.locator('[data-session-time]')).toHaveCount(1)
 
     await row('Start Sermon').focus()
     await page.keyboard.press('Enter')
     await expect.poll(async () => (await timerState()).currentSessionId).toBe(sch.sessions[2].id)
     expect((await timerState()).duration).toBe(2400)
-    await expect(page.getByText('Current', { exact: true }).locator('..')).toContainText('Start Sermon')
+    await expect(rowTime('Start Sermon')).toBeVisible()
+    await expect(rowTime('Start Praise')).toHaveCount(0)
+    // Paused, the row still has the time it stands at.
+    await invoke(page, 'timer:pause')
+    await expect(rowTime('Start Sermon')).toBeVisible()
+  })
+
+  test('a schedule runs on the timer its header names; None gives its sessions no time', async () => {
+    const now = Date.now()
+    const own: AppTimer = { id: 's129-own', name: 's129 Service clock', mode: 'countdown', duration: 900, targetTime: '10:00', allowOverrun: true, cues: [], createdAt: now, updatedAt: now }
+    await invoke(page, 'timers:save', own)
+    const sch = await makeSchedule('Timer')
+    await load(sch)
+    const chosen = async (): Promise<string | null | undefined> => (await saved(sch.id))?.timerId
+    const choose = async (name: string): Promise<void> => {
+      await timerButton().click()
+      await page.getByRole('menuitemcheckbox', { name: new RegExp(`^${name}`) }).click()
+    }
+
+    // Nothing chosen is the Session timer. Each timer is offered, and None.
+    await expect(timerButton()).toHaveText('Timer: Session timer ▾')
+    await timerButton().click()
+    await expect(page.getByRole('menuitemcheckbox')).toHaveText(['Session timer✓', 's129 Service clock', 'None'])
+    await page.keyboard.press('Escape')
+
+    // Every session runs on it, one after the other.
+    await row('Timer Praise').getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(onTimers).toEqual({ 'Session timer': 'Timer Praise' })
+    await row('Timer Sermon').getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(onTimers).toEqual({ 'Session timer': 'Timer Sermon' })
+
+    // Another one chosen while a session runs: the session goes on there, and the first timer stops.
+    await choose('s129 Service clock')
+    await expect(timerButton()).toHaveText('Timer: s129 Service clock ▾')
+    await expect.poll(chosen).toBe('s129-own')
+    await expect.poll(onTimers).toEqual({ 's129 Service clock': 'Timer Sermon' })
+    expect((await timerState()).timerId).toBe('s129-own')
+    const running = (await clocks()).filter((t) => t.running).map((t) => t.name)
+    expect(running, 'the timer the session was on went on').toEqual(['s129 Service clock'])
+    await expect(rowTime('Timer Sermon')).toBeVisible()
+    await row('Timer Welcome').getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(onTimers).toEqual({ 's129 Service clock': 'Timer Welcome' })
+
+    // On none: it is still the current session, with no time beside it.
+    await choose('None')
+    await expect(timerButton()).toHaveText('Timer: None ▾')
+    await expect.poll(chosen).toBeNull()
+    await expect.poll(onTimers).toEqual({})
+    expect((await timerState()).currentSessionId).toBe(sch.sessions[0].id)
+    await expect(rowTime('Timer Welcome')).toHaveCount(0)
+
+    // Back on the Session timer, which is what nothing chosen means.
+    await choose('Session timer')
+    await expect.poll(chosen).toBeUndefined()
+    await expect.poll(onTimers).toEqual({ 'Session timer': 'Timer Welcome' })
+
+    // A timer that is deleted leaves its schedule without one, and the header says so.
+    await choose('s129 Service clock')
+    await expect.poll(chosen).toBe('s129-own')
+    await invoke(page, 'timers:delete', 's129-own')
+    await expect(timerButton()).toHaveText('Timer: Not available ▾')
+    await row('Timer Praise').getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(async () => (await timerState()).currentSessionId).toBe(sch.sessions[1].id)
+    expect(await onTimers()).toEqual({})
   })
 
   test('the minister cell edits in place: Enter and clicking away save, Escape cancels, empty clears', async () => {
@@ -624,7 +564,8 @@ test.describe('the schedule table', () => {
     await load(sch)
     const names = (): Promise<string[]> => savedNames(sch.id)
 
-    await row('Order Sermon').dragTo(row('Order Welcome'))
+    // Taken by its name: the middle of a row is its minister, which a click edits.
+    await row('Order Sermon').getByText('Order Sermon', { exact: true }).dragTo(row('Order Welcome').getByText('Order Welcome', { exact: true }))
     await expect.poll(names).toEqual(['Order Sermon', 'Order Welcome', 'Order Praise'])
 
     await row('Order Praise').focus()
@@ -660,7 +601,7 @@ test.describe('the schedule table', () => {
     // The service goes on: the session is still the current one.
     const state = await timerState()
     expect(state.currentSessionId, 'Reset triggers stopped following the running session').toBe(praise.id)
-    await expect(page.getByText('No session running')).toHaveCount(0)
+    await expect(rowTime('Reset Praise')).toBeVisible()
 
     // And it is armed for real: starting the session again puts the slide up.
     await invoke(page, 'program:clear')
@@ -686,25 +627,15 @@ test.describe('the schedule table', () => {
     await invoke(page, 'timer:set', { triggerOnce: true })
   })
 
-  test('an empty schedule offers + Add session and From a playlist', async () => {
-    await openLoadSubmenu()
-    await page.getByRole('menuitem', { name: 'Start new schedule…' }).click()
+  test('a new schedule is empty, and + Add session fills it', async () => {
+    await openMenu()
+    await page.getByRole('menuitem', { name: 'New schedule…', exact: true }).click()
     await prompt('New schedule', 'Schedule name', 's129 Empty', 'Create')
     await expect(page.getByText('No sessions yet')).toBeVisible()
     await expect.poll(async () => (await snapshot()).schedules.find((s) => s.name === 's129 Empty')?.sessions.length).toBe(0)
     const empty = (await snapshot()).schedules.find((s) => s.name === 's129 Empty')!
 
-    // From a playlist: builds a separate schedule; the empty one stays empty.
-    await page.getByRole('button', { name: 'From a playlist ▾' }).click()
-    await page.getByRole('menuitem', { name: 's129 Songs set' }).click()
-    await expect.poll(async () => (await snapshot()).schedules.some((s) => s.name === 's129 Songs set (songs)')).toBe(true)
-    expect((await saved(empty.id))?.sessions.length).toBe(0)
-
-    // + Add session in the empty state, on the schedule just built? It has sessions now: load the empty one again.
-    await openLoadSubmenu()
-    await page.getByRole('menuitemcheckbox', { name: 's129 Empty', exact: true }).click()
-    await expect(page.getByText('No sessions yet')).toBeVisible()
-    await page.getByRole('button', { name: '+ Add session' }).first().click()
+    await page.getByRole('button', { name: '+ Add session' }).click()
     const dlg = dialogOf('Add session')
     await expect(dlg).toBeVisible()
     await field(dlg, 'Session').fill('Opening prayer')
@@ -713,7 +644,7 @@ test.describe('the schedule table', () => {
     await expect.poll(() => savedNames(empty.id)).toEqual(['Opening prayer'])
     await expect(page.getByText('No sessions yet')).toHaveCount(0)
 
-    // The button under the table adds another at the end.
+    // Pressed again, it adds another at the end.
     await page.getByRole('button', { name: '+ Add session' }).click()
     await field(dialogOf('Add session'), 'Session').fill('Closing prayer')
     await dialogOf('Add session').getByRole('button', { name: 'Add session', exact: true }).click()
@@ -743,25 +674,27 @@ test.describe('the session dialog', () => {
 
     await field(dlg, 'Session').fill('Thanksgiving')
     // The type is read from the name until one is chosen.
-    await expect(field(dlg, 'Type').locator('option[value=""]')).toHaveText(/From the name/)
-    await field(dlg, 'Type').selectOption('offering')
+    await expect(field(dlg, 'Type').locator('option[value=""]')).toHaveText('Automatic (Songs)')
+    await field(dlg, 'Type').selectOption('welcome')
     await field(dlg, 'Start time').fill('10:15')
     await expect(dlg.getByText(/^10:15/)).toBeVisible()
     await field(dlg, 'Duration (minutes)').fill('0')
     await field(dlg, 'Session').press('ControlOrMeta+Enter')
     await expect(dlg.getByText('At least one minute.')).toBeVisible()
     await field(dlg, 'Duration (minutes)').fill('12')
+    // The timer is the schedule's, so a session has none to choose.
+    await expect(field(dlg, 'Timer')).toHaveCount(0)
     await field(dlg, 'Minister').fill('Elder Sade')
     await field(dlg, 'Notes').fill('Collect the envelopes first')
-    await pick(dlg, 'Service item', item.id)
-    await pick(dlg, 'Slide', '2')
+    await pick(dlg, 'Trigger presentation', item.id)
+    await pick(dlg, 'Trigger slide', '2')
 
     await field(dlg, 'Notes').press('ControlOrMeta+Enter')
     await expect(dlg).toBeHidden()
     await expect.poll(() => savedNames(sch.id)).toEqual(['New Welcome', 'New Praise', 'New Sermon', 'Thanksgiving'])
     const made = (await savedSession(sch.id, 'Thanksgiving'))!
     expect(made).toMatchObject({
-      kind: 'offering',
+      kind: 'welcome',
       start: '10:15',
       duration: 720,
       minister: 'Elder Sade',
@@ -781,7 +714,7 @@ test.describe('the session dialog', () => {
 
   test('Auto live: following the setting shows what the item takes of it, one is taken out or added, Nothing and Use the setting go back', async () => {
     const original = (await settings()).bible.general.autoLiveKinds
-    await invoke(page, 'settings:patch', { bible: { general: { autoLiveKinds: ['song', 'verse', 'point'] } } })
+    await invoke(page, 'settings:patch', { bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
     const sch = await makeSchedule('Auto')
     await load(sch)
     const dlg = dialogOf('Edit session')
@@ -793,8 +726,8 @@ test.describe('the session dialog', () => {
 
     await edit()
     await pressed('Use the setting', true)
-    // A singing item takes the church's songs and holds verses and notes back over them.
-    await pressed('Songs', true)
+    // A singing item has its slides, and holds verses and notes back over them.
+    await pressed('Slides', true)
     await pressed('Verses', false)
     await pressed('Points', false)
     await pressed('Quotes', false)
@@ -802,9 +735,9 @@ test.describe('the session dialog', () => {
     await pill('Verses').click()
     await pressed('Use the setting', false)
     await pressed('Verses', true)
-    await pressed('Songs', true)
-    await pill('Songs').click()
-    await pressed('Songs', false)
+    await pressed('Slides', true)
+    await pill('Slides').click()
+    await pressed('Slides', false)
     await pill('Quotes').click()
     await pressed('Quotes', true)
     await dlg.getByRole('button', { name: 'Save session' }).click()
@@ -814,7 +747,7 @@ test.describe('the session dialog', () => {
     await pressed('Use the setting', false)
     await pressed('Verses', true)
     await pressed('Quotes', true)
-    await pressed('Songs', false)
+    await pressed('Slides', false)
     await pill('Verses').click()
     await pressed('Verses', false)
     await pill('Nothing').click()
@@ -828,7 +761,7 @@ test.describe('the session dialog', () => {
     await edit()
     await pill('Use the setting').click()
     await pressed('Use the setting', true)
-    await pressed('Songs', true)
+    await pressed('Slides', true)
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Auto Praise'))?.autoLive).toBeUndefined()
     await expect(row('Auto Praise').getByText('Nothing auto')).toHaveCount(0)
@@ -861,51 +794,69 @@ test.describe('the session dialog', () => {
     await page.keyboard.press('Escape')
   })
 
-  test('choosing a Songs list hides the trigger, and the old trigger is not saved with it', async () => {
+  test('one list links a session to a playlist or a presentation, and its trigger stays', async () => {
     const item = await deck()
-    const sch = await makeSchedule('Songs', { itemId: item.id, slide: 1 })
+    const sch = await makeSchedule('Linked', { itemId: item.id, slide: 1 })
     await load(sch)
-    const praise = sch.sessions[1]
-    await expect(row('Songs Praise').getByText('◈ trigger')).toBeVisible()
+    await expect(row('Linked Praise').getByText('◈ trigger')).toBeVisible()
 
-    await row('Songs Praise').getByRole('button', { name: 'Edit', exact: true }).click()
+    await row('Linked Praise').getByRole('button', { name: 'Edit', exact: true }).click()
     const dlg = dialogOf('Edit session')
-    await expect(field(dlg, 'Service item')).toHaveAttribute('data-value', item.id)
-    await pick(dlg, 'Songs', 's129-playlist')
-    await expect(field(dlg, 'Service item')).toHaveCount(0)
+    const link = chooser(dlg, 'Presentation or playlist')
+    await expect(link).toHaveText('None')
+    await expect(dlg.getByText('No slides are followed')).toBeVisible()
+    for (const gone of ['Songs', 'Service item']) await expect(chooser(dlg, gone), `${gone} is still asked`).toHaveCount(0)
+    await expect(chooser(dlg, 'Trigger presentation')).toHaveAttribute('data-value', item.id)
+
+    await pick(dlg, 'Presentation or playlist', 'playlist:s129-playlist')
+    await expect(dlg.getByText('Auto follows it as it is sung or spoken')).toBeVisible()
+    await expect(chooser(dlg, 'Trigger presentation'), 'linking a playlist took the trigger off').toHaveAttribute('data-value', item.id)
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect(dlg).toBeHidden()
+    await expect
+      .poll(async () => savedSession(sch.id, 'Linked Praise'))
+      .toMatchObject({ playlistId: 's129-playlist', presentationId: null, triggerItemId: item.id, triggerSlideIndex: 1 })
+    await expect(row('Linked Praise').getByText('◈ trigger')).toBeVisible()
 
-    await expect.poll(async () => (await savedSession(sch.id, 'Songs Praise'))?.playlistId).toBe('s129-playlist')
-    const after = (await savedSession(sch.id, 'Songs Praise'))!
-    expect(after.triggerItemId, 'a trigger nobody can see was kept').toBeNull()
-    expect(after.triggerSlideIndex ?? null).toBeNull()
-    await expect(row('Songs Praise').getByText('◈ trigger')).toHaveCount(0)
+    // A presentation chosen in the same list takes the playlist's place.
+    await row('Linked Praise').getByRole('button', { name: 'Edit', exact: true }).click()
+    await expect(link).toHaveAttribute('data-value', 'playlist:s129-playlist')
+    await pick(dlg, 'Presentation or playlist', `item:${item.id}`)
+    await expect(link).toHaveText(item.name)
+    await dlg.getByRole('button', { name: 'Save session' }).click()
+    await expect
+      .poll(async () => savedSession(sch.id, 'Linked Praise'))
+      .toMatchObject({ playlistId: null, presentationId: item.id, triggerItemId: item.id })
+
+    // Started, its trigger goes up.
+    await invoke(page, 'program:clear')
+    await row('Linked Praise').getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(async () => (await programState()).content).toMatchObject({ type: 'slide', itemId: item.id, slideIndex: 1 })
+  })
+
+  test('None takes the link off, and No trigger the trigger', async () => {
+    const item = await deck()
+    const sch = await makeSchedule('Unlinked', { itemId: item.id, slide: 2 })
+    sch.sessions[1] = { ...sch.sessions[1]!, playlistId: 's129-playlist' }
+    await load(sch)
+    await row('Unlinked Praise').getByRole('button', { name: 'Edit', exact: true }).click()
+    const dlg = dialogOf('Edit session')
+    await pick(dlg, 'Presentation or playlist', '')
+    await expect(chooser(dlg, 'Presentation or playlist')).toHaveText('None')
+    await pick(dlg, 'Trigger presentation', '')
+    await expect(chooser(dlg, 'Trigger presentation')).toHaveText('No trigger')
+    await expect(chooser(dlg, 'Trigger slide')).toBeDisabled()
+    await dlg.getByRole('button', { name: 'Save session' }).click()
+    await expect
+      .poll(async () => savedSession(sch.id, 'Unlinked Praise'))
+      .toMatchObject({ playlistId: null, presentationId: null, triggerItemId: null, triggerSlideIndex: null })
+    await expect(row('Unlinked Praise').getByText('◈ trigger')).toHaveCount(0)
 
     // Started, it puts nothing up of its own.
     await invoke(page, 'program:clear')
-    await row('Songs Praise').getByRole('button', { name: 'Start', exact: true }).click()
-    await expect.poll(async () => (await timerState()).currentSessionId).toBe(praise.id)
+    await row('Unlinked Praise').getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(async () => (await timerState()).currentSessionId).toBe(sch.sessions[1]!.id)
     await page.waitForTimeout(600)
-    expect((await programState()).content, 'a hidden trigger went live').toBeNull()
-  })
-
-  test('the Songs list can be set back, and the trigger fields come back empty', async () => {
-    const sch = await makeSchedule('Back')
-    await load(sch)
-    await row('Back Praise').getByRole('button', { name: 'Edit', exact: true }).click()
-    const dlg = dialogOf('Edit session')
-    await pick(dlg, 'Songs', 's129-playlist')
-    await dlg.getByRole('button', { name: 'Save session' }).click()
-    await expect.poll(async () => (await savedSession(sch.id, 'Back Praise'))?.playlistId).toBe('s129-playlist')
-
-    await row('Back Praise').getByRole('button', { name: 'Edit', exact: true }).click()
-    await expect(field(dlg, 'Songs')).toHaveAttribute('data-value', 's129-playlist')
-    await pick(dlg, 'Songs', '')
-    await expect(field(dlg, 'Songs')).toHaveText('None')
-    await expect(field(dlg, 'Service item')).toHaveAttribute('data-value', '')
-    await expect(field(dlg, 'Slide')).toBeDisabled()
-    await dlg.getByRole('button', { name: 'Save session' }).click()
-    await expect.poll(async () => (await savedSession(sch.id, 'Back Praise'))?.playlistId ?? null).toBeNull()
+    expect((await programState()).content, 'a trigger taken off went live').toBeNull()
   })
 })

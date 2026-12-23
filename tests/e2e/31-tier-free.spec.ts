@@ -666,14 +666,10 @@ test.describe('the UI blocks what Free cannot start', () => {
   })
 
   test('the schedule importer names no plan: it runs on the church’s own provider', async () => {
-    /** The importer's menu row, read with the Load schedule submenu open. */
+    /** The importer's row in the Schedules menu. */
     const importerLabel = async (): Promise<string> => {
       await goTo(page, 'timer')
-      await page.getByRole('button', { name: /Load schedule/ }).first().click()
-      await page.waitForTimeout(300)
-      // The importer lives in the "Load schedule" submenu, which opens on hover.
-      await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'Load schedule' }).first().hover()
-      await page.waitForTimeout(300)
+      await page.getByRole('button', { name: /^Schedules/ }).click()
       const item = page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'From image (AI)' }).first()
       await item.waitFor({ state: 'visible' })
       const label = (await item.innerText()).trim()
@@ -692,7 +688,7 @@ test.describe('the UI blocks what Free cannot start', () => {
     // it used to ask for Standard here too.
     await invoke(page, 'settings:patch', { ai: { defaultProvider: 'openai' } })
     await page.waitForTimeout(300)
-    expect(await importerLabel()).toBe('From image (AI)')
+    expect(await importerLabel()).toBe('From image (AI)…')
   })
 
   test('the web display cannot be started from the program panel either', async () => {
@@ -703,7 +699,7 @@ test.describe('the UI blocks what Free cannot start', () => {
      * route the settings page does not own.
      */
     await goTo(page, 'service')
-    await page.locator('button[title="Output to preview"]').first().click()
+    await page.locator('button[title="Outputs"]').first().click()
     await page.waitForTimeout(300)
 
     await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Web display/ }).first().click()

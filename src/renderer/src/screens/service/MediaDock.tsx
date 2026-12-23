@@ -1298,7 +1298,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           <div className={s.binRule} aria-hidden />
           <button
             type="button"
-            className={cx(s.shelf, s.shelfStock, stockOpen && s.shelfOn)}
+            className={cx(s.shelf, stockOpen && s.shelfOn)}
             aria-current={stockOpen || undefined}
             title="Free images and video"
             onClick={() => go(STOCK)}
@@ -1310,7 +1310,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           </button>
           <button
             type="button"
-            className={cx(s.shelf, s.shelfStock, inputsOpen && s.shelfOn)}
+            className={cx(s.shelf, inputsOpen && s.shelfOn)}
             aria-current={inputsOpen || undefined}
             title="Cameras and capture cards, live"
             data-shelf-inputs=""

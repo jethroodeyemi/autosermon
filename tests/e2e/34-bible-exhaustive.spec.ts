@@ -18,7 +18,8 @@ import { createServer, type Server } from 'node:http'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, NO_AI_KEYS, storeState, type Harness } from './helpers'
+import { startFakeModel, textOf } from './fake-model'
 import type {
   BibleBook,
   BibleTranslation,
@@ -41,8 +42,8 @@ async function confirmDestination(page: Page, itemName: string): Promise<void> {
   await page.waitForSelector('text=Library folder', { timeout: 5000 })
   // The dialog opens on whatever item is already being worked on; these tests
   // want a fresh one so the assertion names exactly where the slide landed.
-  await page.selectOption('select[aria-label="Item"]', ' new')
-  await page.fill('input[aria-label="New item name"]', itemName)
+  await page.selectOption('select[aria-label="Presentation"]', ' new')
+  await page.fill('input[aria-label="Presentation name"]', itemName)
   await page.click('button:has-text("Add slide")')
   await expect(page.locator('text=Library folder')).toHaveCount(0, { timeout: 5000 })
 }
@@ -54,7 +55,8 @@ const SCRATCH = join(tmpdir(), 'autosermon-e2e-34-bible')
 
 test.beforeAll(async () => {
   mkdirSync(SCRATCH, { recursive: true })
-  h = await launch()
+  // No AI provider, so matching by meaning stays on this computer and repeats.
+  h = await launch({ env: NO_AI_KEYS })
   await goTo(h.page, 'bible')
 })
 
@@ -435,9 +437,7 @@ test.describe('text search', () => {
 
 test.describe('ranking and thresholds', () => {
   test.beforeAll(async () => {
-    // Keep the meaning-matching tier local and deterministic: the online
-    // re-rank is a model call, and this group is about the ranking rules.
-    await patch({ bible: { paraphrase: { enabled: true, mode: 'offline' } } })
+    await patch({ bible: { paraphrase: { enabled: true } } })
     // The semantic tier is only itself once its index exists; before that the
     // service deliberately widens searches, which would mask the thresholds.
     const built = await invoke<{ ok: boolean; vectors: number }>(h.page, 'bible:buildIndex', 'KJV')
@@ -517,19 +517,25 @@ test.describe('ranking and thresholds', () => {
     }
   })
 
-  test('Cloud keeps the word hits even with the online re-rank in play', async () => {
-    // With a provider configured the semantic tier is re-scored by a model.
-    // Whatever the model decides, the literal matches must survive it.
-    await patch({ bible: { paraphrase: { enabled: true, mode: 'online' } } })
+  test('Cloud keeps the word hits whatever a connected model says of them', async () => {
+    // With a provider connected the semantic tier is re-scored by a model.
+    // This one says none of the verses is meant: the literal matches survive it.
+    const model = await startFakeModel()
+    model.answer = () => ({ content: JSON.stringify({ matches: [] }) })
+    await invoke(h.page, 'settings:setSecret', 'openai', 'spec34-not-a-key')
+    await patch({ ai: { defaultProvider: 'openai', providers: { openai: { baseUrl: `${model.url}/v1` } } } })
     try {
       const local = await search('Jethro', 'text', 0, 60)
       const cloud = await search('Jethro', 'ai', 0, 60)
+      expect(model.requests.some((r) => /match spoken words/.test(textOf(r))), 'the model was never asked').toBe(true)
       const found = new Set(cloud.map((r) => r.verse.ref))
       for (const hit of local) {
         expect(found.has(hit.verse.ref), `${hit.verse.ref} was lost to the re-rank`).toBe(true)
       }
     } finally {
-      await patch({ bible: { paraphrase: { mode: 'offline' } } })
+      await invoke(h.page, 'settings:clearSecret', 'openai')
+      await patch({ ai: { defaultProvider: '', providers: { openai: { baseUrl: '' } } } })
+      await model.close()
     }
   })
 })
@@ -541,7 +547,7 @@ test.describe('ranking and thresholds', () => {
 test.describe('detection', () => {
   test.beforeAll(async () => {
     await patch({
-      bible: { paraphrase: { enabled: true, mode: 'offline', strict: true, threshold: 60 } }
+      bible: { paraphrase: { enabled: true, threshold: 60 } }
     })
   })
 
@@ -623,7 +629,7 @@ test.describe('detection', () => {
      * found a home in a genealogy — Genesis 11:25 at 72%. Naming a book is
      * announcement enough for the citation stripper.
      */
-    await patch({ bible: { paraphrase: { enabled: true, strict: true, threshold: 60 } } })
+    await patch({ bible: { paraphrase: { enabled: true, threshold: 60 } } })
     const refs = (await detect('Turn with me to Psalm one hundred and nineteen this morning.')).map(
       (d) => d.ref
     )
@@ -643,10 +649,9 @@ test.describe('detection', () => {
     // paraphrase from a sentence that borrows biblical vocabulary ("please
     // stand as we sing the next song" scores in the seventies against Psalm
     // 96:1), and "the strict word-overlap gate in the detection service is
-    // what that is for". This is the shipped configuration — strict on, the
-    // default 60% bar — and with Auto live on these go straight to the
+    // what that is for". With Auto live on these go straight to the
     // congregation, which the same file calls far worse than no verse at all.
-    await patch({ bible: { paraphrase: { enabled: true, strict: true, threshold: 60 } } })
+    await patch({ bible: { paraphrase: { enabled: true, threshold: 60 } } })
     for (const line of [
       'please stand as we sing the next song of praise to the lord together',
       'I was twenty eight when I came to faith, and that was nineteen years ago',
@@ -1031,8 +1036,7 @@ test.describe('the chapter browser', () => {
     expect((await programState()).content).toBeNull()
   })
 
-  test('Enter sends a verse only when the operator asked it to', async () => {
-    await patch({ bible: { general: { goLiveOnEnter: false } } })
+  test('Enter sends the selected verse, and so does Shift+Enter', async () => {
     await h.page.getByLabel('Bible reference').fill('Psalm 23:1')
     await h.page.getByRole('button', { name: 'Load' }).click()
     await expect.poll(async () => (await storeState<Verse[]>(h.page, 'chapterVerses')).length).toBe(6)
@@ -1040,17 +1044,16 @@ test.describe('the chapter browser', () => {
     const list = h.page.getByRole('group', { name: /arrow keys move/i })
     await list.focus()
     await list.press('Enter')
-    await h.page.waitForTimeout(400)
-    expect((await programState()).content, 'the setting is off, so Enter must not go live').toBeNull()
-    await expect(h.page.getByRole('status').filter({ hasText: /Go live on Enter key/i })).toBeVisible()
-
-    // Shift+Enter is the documented way through, whatever the setting says.
-    await list.press('Shift+Enter')
     await expect.poll(async () => (await liveScripture())?.type).toBe('scripture')
     expect((await programState()).content).toMatchObject({ ref: 'Psalms 23:1' })
 
+    // Shift+Enter is the key every card and row on this screen answers to.
     await invoke(h.page, 'program:clear')
-    await patch({ bible: { general: { goLiveOnEnter: true } } })
+    await list.press('Home')
+    await list.press('Shift+Enter')
+    await expect.poll(async () => (await liveScripture())?.type).toBe('scripture')
+    expect((await programState()).content).toMatchObject({ ref: 'Psalms 23:1' })
+    await invoke(h.page, 'program:clear')
   })
 
   test('Browse Bible drills books to chapters to verses and loads the result', async () => {
@@ -1071,8 +1074,7 @@ test.describe('the chapter browser', () => {
     expect(await storeState<string>(h.page, 'bibleRef')).toBe('Habakkuk 3:2')
   })
 
-  test('the Bible tab follows the live verse when it is asked to', async () => {
-    await patch({ bible: { general: { followLiveInBibleTab: true } } })
+  test('the Bible tab follows the live verse', async () => {
     await h.page.getByLabel('Bible reference').fill('Psalm 23:1')
     await h.page.getByRole('button', { name: 'Load' }).click()
     await expect.poll(async () => (await storeState<Verse[]>(h.page, 'chapterVerses')).length).toBe(6)
@@ -1102,7 +1104,6 @@ test.describe('the chapter browser', () => {
      * the whole sermon while Matthew 19:26 was detected at full confidence and
      * live on every screen in the building.
      */
-    await patch({ bible: { general: { followLiveInBibleTab: true } } })
     await h.page.getByLabel('Bible reference').fill('Genesis 1')
     await h.page.getByRole('button', { name: 'Load' }).click()
     await expect.poll(async () => storeState<string>(h.page, 'bibleRef')).toBe('Genesis 1')
@@ -1129,7 +1130,6 @@ test.describe('the chapter browser', () => {
   test('but not while the operator is part way through typing a reference', async () => {
     // Loading a chapter rewrites the reference box, so chasing a verse that
     // goes live mid-keystroke would throw away what was being typed.
-    await patch({ bible: { general: { followLiveInBibleTab: true } } })
     await h.page.getByLabel('Bible reference').fill('Genesis 1')
     await h.page.getByRole('button', { name: 'Load' }).click()
     await expect.poll(async () => storeState<string>(h.page, 'bibleRef')).toBe('Genesis 1')

@@ -8,6 +8,7 @@ import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER, normaliseChord, 
 import type { AutoSermonDocKind, MidiAction, MidiBinding, Slide } from '@shared/types'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
 import { checkPeer } from '@shared/sync-peers'
+import { POWERPOINT_IMPORTS, isPowerPointImport } from '@shared/import-files'
 import { DEVICE_INDEXES, INTERNAL_SETTINGS, SECRET_SETTINGS, SETTINGS_BY_ACTION, SETTINGS_GUIDE } from '../settings-guide'
 import { kindForFile } from '../../../formats'
 import { saidWhere, saidWhich } from '../said'
@@ -42,7 +43,7 @@ const settingAt = (root: unknown, path: string): unknown => {
   return value === undefined && INDEX_KEYS.has(path) ? 0 : value
 }
 
-const SETTINGS_PAGES = ['account', 'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'inputs', 'network', 'features', 'midi', 'hotkeys', 'version'] as const
+const SETTINGS_PAGES = ['account', 'version', 'transcription', 'bible', 'ai', 'display', 'inputs', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'network', 'midi', 'hotkeys'] as const
 
 /** A refusal that sends the operator to type a secret where it belongs. */
 const secretRefusal = (page: string, what: string): ActionError =>
@@ -107,7 +108,7 @@ export const checkSetting = (env: ActionEnv, path: string, raw: unknown): unknow
 const DOC_KINDS: AutoSermonDocKind[] = ['item', 'service', 'theme', 'template', 'schedule']
 
 const exportedFile = (env: ActionEnv, res: { canceled: boolean; path: string | null }, what: string, several = false) => {
-  if (res.canceled || !res.path) return { summary: `The ${what} ${several ? 'were' : 'was'} cancelled` }
+  if (res.canceled || !res.path) return { summary: `The ${what} ${several ? 'were' : 'was'} canceled` }
   env.scope.files.add(res.path)
   return { summary: `Saved the ${what} to ${res.path}`, data: { path: res.path }, link: link('Show in folder', { kind: 'file', path: res.path }) }
 }
@@ -158,7 +159,7 @@ const askWhereItGoes = async (env: ActionEnv, action: string, a: Record<string, 
   )
 }
 
-const MIDI_ACTIONS: MidiAction[] = ['nextSlide', 'prevSlide', 'clearOutput', 'clearSlideLayer', 'clearMediaLayer', 'clearPropsLayer', 'clearMessagesLayer', 'clearVideoInputLayer', 'clearAudioLayer', 'blackout', 'timerStart', 'timerPause', 'timerReset', 'stageGoNext', 'toggleTranscription']
+const MIDI_ACTIONS: MidiAction[] = ['nextSlide', 'prevSlide', 'clearOutput', 'clearSlideLayer', 'clearMediaLayer', 'clearPropsLayer', 'clearMessagesLayer', 'clearVideoInputLayer', 'clearAudioLayer', 'timerStart', 'timerPause', 'timerReset', 'stageGoNext', 'toggleTranscription']
 
 const SCREENS = ['service', 'verses', 'timer', 'recorder', 'stream', 'settings'] as const
 
@@ -341,12 +342,14 @@ export const systemActions: ActionSpec[] = [
     ipc: ['doc:import', 'library:saveItem', 'library:deleteItem', 'library:purgeDeleted'],
     notes:
       'Where a presentation or document goes is the operator’s to say: folderId puts the new item in that folder (null: no folder); itemId adds its slides to an existing item instead. ' +
-      'With neither, the action answers needsAnswer with the folders and items to offer. AutoSermon files keep their own places.',
+      'With neither, the action answers needsAnswer with the folders and items to offer. AutoSermon files keep their own places. ' +
+      'powerPoint is how a PowerPoint comes in: images is each slide as a picture, exactly as PowerPoint shows it (needs PowerPoint on this computer, which read scope app tells); slides is text, pictures and shapes that can be changed here; text is the words in the default theme. Left out, the way last chosen.',
     args: object({
       attachmentIds: opt(list(str('Attachment id.'), 'Attached files; the operator picks when left out.')),
       folderId: opt(nullable(id('Library folder for the new item; null: none'))),
       itemId: opt(id('An existing item to add the slides to, instead of a new item')),
-      playlistId: opt(id('Playlist to add the new items to'))
+      playlistId: opt(id('Playlist to add the new items to')),
+      powerPoint: opt(oneOf(POWERPOINT_IMPORTS, 'How a PowerPoint comes in.'))
     }),
     async run(a, env) {
       const files = attachedFiles(env, a.attachmentIds)
@@ -354,7 +357,10 @@ export const systemActions: ActionSpec[] = [
       const target = a.itemId ? await R.item(env, a.itemId) : null
       const folder = a.folderId ? await R.folder(env, a.folderId) : null
       // Made in the folder asked for; with none, or into an item, filed by kind.
-      const into = folder && !target ? { folderId: folder.id } : undefined
+      const into = {
+        ...(folder && !target ? { folderId: folder.id } : {}),
+        ...(isPowerPointImport(a.powerPoint) ? { powerPoint: a.powerPoint } : {})
+      }
       const res = await env.ctx.invoke('doc:import', files.length ? files.map((f) => f.path) : undefined, into)
       if (!res.ok) throw new ActionError(res.error ?? 'Nothing could be imported.')
       if (target && res.created.items.length) {
@@ -403,23 +409,24 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'import_text',
     domain: 'data',
-    summary: 'Turn pasted words into slides through a text import template (Quick import), as a new item or added to one.',
+    summary: 'Turn pasted words into slides, through a text import template or by lines (Import text), as a new item or added to one.',
     risk: 'change',
     runs: 'main',
     ipc: ['doc:importText', 'library:saveItem'],
-    notes: 'Where the slides go is the operator’s to say: itemId adds them to that item; folderId (null: no folder) makes a new item there. With neither, it answers needsAnswer with the choices.',
+    notes: 'Where the slides go is the operator’s to say: itemId adds them to that item; folderId (null: no folder) makes a new item there. With neither, it answers needsAnswer with the choices. With no templateId, linesPerSlide is Lines per slide (lyrics: 2); left out, a slide runs to the next blank line.',
     args: object({
       text: str('The words.'),
       templateId: opt(id('Text import template (read scope "templates")')),
+      linesPerSlide: opt(int('Lines per slide, with no template.', { minimum: 1, maximum: 12 })),
       itemId: opt(id('Item to add the slides to')),
       folderId: opt(nullable(id('Folder for the new item; null: none'))),
-      name: opt(str('Name of the new item, when no itemId.')),
-      kind: opt(oneOf(['song', 'presentation', 'scripture'], 'Kind of the new item.'))
+      name: opt(str('Name of the new item, when no itemId.'))
     }),
     async run(a, env) {
       await askWhereItGoes(env, 'import_text', a, typeof a.name === 'string' && a.name.trim() ? [a.name.trim()] : [])
       const templateId = a.templateId ? (await R.template(env, a.templateId)).id : null
-      const { slides } = await env.ctx.invoke('doc:importText', String(a.text), templateId)
+      const lines = !templateId && typeof a.linesPerSlide === 'number' ? { linesPerSlide: a.linesPerSlide } : undefined
+      const { slides } = await env.ctx.invoke('doc:importText', String(a.text), templateId, null, lines)
       if (!slides.length) throw new ActionError('No slides came out of that text.')
       if (a.itemId) {
         const before = await R.item(env, a.itemId)
@@ -429,10 +436,9 @@ export const systemActions: ActionSpec[] = [
       }
       const theme = defaultTheme(env)
       const now = Date.now()
-      const kind = (a.kind as 'song' | 'presentation' | 'scripture' | undefined) ?? 'presentation'
       const saved = await saveItem(
         env,
-        { id: makeId(), kind, name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Imported text', color: kind === 'song' ? '#e5484d' : '#8b9cf5', slides: themeNewSlides(slides, theme), tags: [], arrangement: null, folderId: a.folderId ? (await R.folder(env, a.folderId)).id : null, themeId: theme?.id ?? null, createdAt: now, updatedAt: now },
+        { id: makeId(), kind: 'presentation', name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Imported text', color: '#8b9cf5', slides: themeNewSlides(slides, theme), tags: [], arrangement: null, folderId: a.folderId ? (await R.folder(env, a.folderId)).id : null, themeId: theme?.id ?? null, createdAt: now, updatedAt: now },
         null
       )
       return { summary: `Made ${q(saved.name)} with ${slides.length} slides`, data: { itemId: saved.id }, link: openItem(saved.id) }
@@ -538,14 +544,16 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'stop_server',
     domain: 'network',
-    summary: 'Stop the local server.',
+    summary: 'Stop the local server, which switches the web display off too.',
     risk: 'change',
     runs: 'main',
-    ipc: ['server:stop'],
+    ipc: ['server:stop', 'settings:patch'],
     args: object({}),
     async run(_a, env) {
+      const web = (await env.ctx.invoke('settings:get')).display.web.enabled
+      if (web) await env.ctx.invoke('settings:patch', { display: { web: { enabled: false } } })
       await env.ctx.invoke('server:stop')
-      return { summary: 'Stopped the local server' }
+      return { summary: web ? 'Stopped the local server and switched the web display off' : 'Stopped the local server' }
     }
   },
   {
@@ -596,7 +604,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'add_midi_binding',
     domain: 'midi',
-    summary: 'Make a MIDI note or controller do an action (next slide, clear, blackout, timer…).',
+    summary: 'Make a MIDI note or controller do an action (next slide, clear, timer…).',
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
@@ -845,14 +853,14 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'window',
     domain: 'app',
-    summary: 'Minimise or maximise the AutoSermon window.',
+    summary: 'Minimize or maximize the AutoSermon window.',
     risk: 'change',
     runs: 'main',
     ipc: ['window:minimize', 'window:maximize'],
     args: object({ op: oneOf(['minimize', 'maximize'], 'What to do.') }),
     async run(a, env) {
       await env.ctx.invoke(a.op === 'minimize' ? 'window:minimize' : 'window:maximize')
-      return { summary: a.op === 'minimize' ? 'Minimised the window' : 'Maximised the window' }
+      return { summary: a.op === 'minimize' ? 'Minimized the window' : 'Maximized the window' }
     }
   },
   {
@@ -932,7 +940,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_screen',
     domain: 'ui',
-    summary: 'Open a main screen: service (Presentation), verses (Bible), timer, recorder, stream, settings.',
+    summary: 'Open a main screen: service (Presentation), verses (Bible), timer (Schedule), recorder, stream, settings.',
     risk: 'read',
     runs: 'renderer',
     store: ['setScreen', 'showPlaylist'],
@@ -945,7 +953,7 @@ export const systemActions: ActionSpec[] = [
     risk: 'read',
     runs: 'renderer',
     store: ['setSettingsPage'],
-    notes: 'Pages: account, permissions, transcription (tabs Transcription, Microphone, Advanced), bible (Detection, Search, AI notes, General, Translations), ai, display (Screens, Web display, Timer), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), recorder, stream (Stream, Switcher, Automatic switching), network, features, midi, hotkeys, version.',
+    notes: 'Pages: account, version (named General: the pages shown, setup, updates), transcription (speech, microphone, requests from the room, how long transcripts are kept), bible (tabs Detection, AI notes, General, Translations), ai, display (named Outputs: Screens, Web display), inputs (Video, Audio), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), recorder, stream (Stream, Switcher, Automatic switching), network, midi, hotkeys.',
     args: object({ page: oneOf(SETTINGS_PAGES, 'Which page.'), tab: opt(str('Tab on that page.')) })
   },
   {
@@ -1003,7 +1011,7 @@ export const systemActions: ActionSpec[] = [
     runs: 'renderer',
     store: ['openReflowEditor'],
     notes:
-      'Already open on the item: goes to the slide, keeping unsaved edits. Read scope item gives the same words, slide by slide; update_slide, duplicate_slide and delete_slides change them without the editor.',
+      'Already open on the item: goes to the slide. Read scope item gives the same words, slide by slide; update_slide, duplicate_slide and delete_slides change them without the editor.',
     args: object({ itemId: id('Item'), slide: opt(int('0-based slide.', { minimum: 0 })) }),
     async prepare(a, env) {
       const item = await R.item(env, a.itemId)
@@ -1098,16 +1106,16 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_window',
     domain: 'ui',
-    summary: 'Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new.',
+    summary: 'Open a window: media, translations, import text (paste words into slides), the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new.',
     risk: 'read',
     runs: 'renderer',
     store: ['setOverlay'],
-    args: object({ window: oneOf(['media', 'translations', 'quick_import', 'new_song', 'ai_slides', 'transcript_history', 'shortcuts', 'quick_timer', 'recovered_changes', 'tour', 'whats_new', 'search'], 'Which window.') })
+    args: object({ window: oneOf(['media', 'translations', 'import_text', 'ai_slides', 'transcript_history', 'shortcuts', 'quick_timer', 'recovered_changes', 'tour', 'whats_new', 'search'], 'Which window.') })
   },
   {
     name: 'close_windows',
     domain: 'ui',
-    summary: 'Close every open window and editor, except an editor with unsaved edits.',
+    summary: 'Close every open window and editor, saving what is being edited. An editor whose changes could not be saved stays open.',
     risk: 'read',
     runs: 'renderer',
     store: ['closeOverlays'],

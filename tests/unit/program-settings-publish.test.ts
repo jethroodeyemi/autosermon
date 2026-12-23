@@ -67,7 +67,8 @@ describe('a settings change', () => {
   })
 
   it('to what the screens show is sent, once', () => {
-    change({ ...settings, display: { ...settings.display, timer: { ...settings.display.timer, fontSize: settings.display.timer.fontSize + 1 } } })
+    const general = { ...settings.bible.general, showTranslation: !settings.bible.general.showTranslation }
+    change({ ...settings, bible: { ...settings.bible, general } })
     expect(sent).toBe(1)
     change({ ...settings, ui: { ...settings.ui, thumbWidth: settings.ui.thumbWidth + 10 } })
     expect(sent).toBe(1)

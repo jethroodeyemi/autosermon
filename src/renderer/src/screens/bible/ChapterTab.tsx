@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
-import { Button, Empty, cx, useMenu, useToast } from '@/components/ui'
+import { Button, Empty, cx, useMenu } from '@/components/ui'
 import { useStore, withBookName } from '@/store'
 import { BrowsePopover } from './BrowsePopover'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
@@ -36,7 +36,6 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const currentVerseIndex = useStore((st) => st.currentVerseIndex)
   const setCurrentVerse = useStore((st) => st.setCurrentVerse)
   const moveVerse = useStore((st) => st.moveVerse)
-  const settings = useStore((st) => st.settings)
   const setOverlay = useStore((st) => st.setOverlay)
   /*
    * The program as the two things this tab reads from it, not whole: it is
@@ -58,13 +57,11 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
 
   const actions = useVerseActions()
   const { menu, openAt } = useMenu()
-  const { push } = useToast()
   const [draft, setDraft] = useState(bibleRef)
   const [refError, setRefError] = useState<string | null>(null)
   const [browseOpen, setBrowseOpen] = useState(false)
   const currentRef = useRef<HTMLElement>(null)
 
-  const general = settings?.bible.general
   const installed = useMemo(() => translations.filter((t) => t.installed), [translations])
   const missing = !loading && installed.length > 0 && !installed.some((t) => t.id === translation)
   const noneInstalled = !loading && translations.length > 0 && installed.length === 0
@@ -117,7 +114,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   }, [currentVerseIndex, chapterVerses])
 
   /**
-   * "Follow live verse in Bible tab": chase whatever the output is showing.
+   * Chase whatever the output is showing.
    * Only a *change* of live reference moves the cursor, so the operator can
    * still walk the chapter by hand while a verse stays on screen.
    *
@@ -126,7 +123,6 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
    */
   const followed = useRef<string | null>(null)
   useEffect(() => {
-    if (!general?.followLiveInBibleTab) return
     const live = programVerse
     if (!live || live === followed.current) return
 
@@ -145,8 +141,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
      * between books every few minutes. Watched on a recorded service, the
      * browser sat on Genesis 1 — where it opens — for the entire sermon while
      * the panel beside it filled with Matthew 19:26 at full confidence and
-     * that verse was live on every screen in the building. The setting is on
-     * by default and reads as broken, because within a chapter it works.
+     * that verse was live on every screen in the building.
      *
      * `loadChapter` takes the whole reference and places the cursor on its
      * verse — by number, which a translation that leaves verses out needs —
@@ -159,7 +154,6 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     programVerse,
     programVerseNumber,
     chapterVerses,
-    general?.followLiveInBibleTab,
     setCurrentVerse,
     loadChapter,
     draft,
@@ -205,8 +199,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       const verse = chapterVerses[currentVerseIndex]
       if (!verse) return
       e.preventDefault()
-      if (general?.goLiveOnEnter || e.shiftKey) goLive(verse, currentVerseIndex)
-      else push('info', 'Press Shift+Enter to go live, or turn on “Go live on Enter key” in settings.')
+      goLive(verse, currentVerseIndex)
     }
   }
 
@@ -328,7 +321,6 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
               variant="chapter"
               live={showing.has(v.ref)}
               selected={i === currentVerseIndex}
-              hoverPreview={general?.hoverPreview ?? false}
               cardRef={i === currentVerseIndex ? currentRef : undefined}
               onSelect={() => setCurrentVerse(i)}
               onGoLive={(verse) => goLive(verse, i)}

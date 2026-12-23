@@ -17,6 +17,7 @@ import { defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, Prop, Slide, StageLayout, StageObject, Theme } from '../../src/shared/types'
 import { CANVAS } from './editor-kit'
+import { doneButton, saveNow } from './saving'
 
 let h: Harness
 const P = 'e144'
@@ -88,14 +89,10 @@ const slideEditor = (label: string): Locator => h.page.locator(`[data-screen-lab
 const layerRow = (editor: Locator, name: string): Locator => editor.locator('[data-editor-layer]').filter({ hasText: name }).first()
 const stageEditor = (): Locator => h.page.locator('[data-stage-editor]')
 
-const closeSlideEditor = async (label: string, discard = true): Promise<void> => {
+const closeSlideEditor = async (label: string): Promise<void> => {
   const editor = slideEditor(label)
   if ((await editor.count()) === 0) return
-  const unsaved = (await editor.getByText('Unsaved changes', { exact: true }).count()) > 0
-  await editor.getByRole('button', { name: 'Close', exact: true }).click()
-  if (unsaved && discard) {
-    await h.page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard and close', exact: true }).click()
-  }
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
 }
 
@@ -136,7 +133,7 @@ test('a layer copied in one theme pastes into a prop, after the theme editor has
   await editor.locator(CANVAS).first().click({ button: 'right', position: { x: 20, y: 20 } })
   await menuItem('Paste').click()
   await expect(layerRow(editor, `${P} bar`)).toBeVisible()
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect
     .poll(async () => (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.id === `${P}-prop`)?.slide.layers.map((l) => l.name))
     .toContain(`${P} bar`)
@@ -156,7 +153,7 @@ test('a layer dragged from the layer list onto another theme is copied there, an
   await expect(target).toHaveAttribute('aria-current', 'true')
   await expect(layerRow(editor, `${P} bar`)).toBeVisible()
   await expect(layerRow(editor, `${P} bar`)).toHaveAttribute('data-selected', 'true')
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect.poll(async () => (await snapshot()).themes.find((t) => t.id === `${P}-b`)?.layers.map((l) => l.name)).toContain(`${P} bar`)
   // The one it came from is as it was.
   expect((await snapshot()).themes.find((t) => t.id === `${P}-a`)!.layers.map((l) => l.name)).toEqual([`${P} bar`])
@@ -179,7 +176,7 @@ test('a stage layout’s text box pastes into a theme, and a theme’s back into
   await expect(editor).toBeVisible()
   await editor.locator(CANVAS).first().click({ button: 'right', position: { x: 20, y: 20 } })
   await menuItem('Paste').click()
-  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect
     .poll(async () => (await snapshot()).themes.find((t) => t.id === `${P}-b`)?.layers.some((l) => l.kind === 'text' && (l as { text: string }).text === 'Alpha words'))
     .toBe(true)
@@ -196,12 +193,14 @@ test('a stage layout’s text box pastes into a theme, and a theme’s back into
   await stage.locator('[data-stage-canvas]').click({ position: { x: 10, y: 10 } })
   await h.page.keyboard.press('Control+v')
   await expect(stage.locator('[data-stage-object-row-id]')).toHaveCount(1)
-  await stage.getByRole('button', { name: /^Save/ }).first().click()
+  await saveNow(h.page)
   await expect.poll(async () => (await snapshot()).stageLayouts.find((l) => l.id === `${P}-s2`)?.objects.length).toBe(1)
   const box = (await snapshot()).stageLayouts.find((l) => l.id === `${P}-s2`)!.objects[0]!
   // A shape becomes a box of its colour, with its corners.
   expect(box).toMatchObject({ kind: 'text', rect: { x: 100, y: 820, w: 1720, h: 200 }, radius: 24 })
   expect(box.style.boxBackground).toBe('#c03030')
+  await doneButton(stage).click()
+  await expect(stage).toHaveCount(0)
 })
 
 test('a stage object dragged onto another layout is copied there', async () => {
@@ -213,7 +212,7 @@ test('a stage object dragged onto another layout is copied there', async () => {
   await alpha.dragTo(stage.locator(`[data-stage-layout="${P}-s2"]`))
   await expect(stage.locator(`[data-stage-layout="${P}-s2"]`)).toHaveAttribute('aria-pressed', 'true')
   await expect(stage.locator('[data-stage-object-row-id]')).toHaveCount(before + 1)
-  await stage.getByRole('button', { name: /^Save/ }).first().click()
+  await saveNow(h.page)
   await expect
     .poll(async () => (await snapshot()).stageLayouts.find((l) => l.id === `${P}-s2`)?.objects.some((o) => o.text === 'Alpha words'))
     .toBe(true)

@@ -1,11 +1,11 @@
 /**
- * Songs in a session's Auto live.
+ * Slides in a session's Auto live.
  *
  * Reported from the desk: a Songs item set to Nothing still put its songs up.
- * A session's Auto live covered verses and notes only, and song slides went
- * up whatever it said. Songs are now one of its kinds: a singing item that
- * says nothing still has its songs go up, Nothing means nothing, and an item
- * can leave just Songs out so the operator puts them up by hand.
+ * A session's Auto live covered verses and notes only, and slides went up
+ * whatever it said. Slides are one of its kinds: an item that says nothing
+ * still has its slides go up, whatever Settings allows, Nothing means nothing,
+ * and an item can leave just Slides out so the operator puts them up by hand.
  *
  * Driven through the session dialog, and sung to the director through the
  * fake remote transcript, as spec 68 does.
@@ -121,17 +121,17 @@ test.afterAll(async () => {
   await h?.close()
 })
 
-test('a singing item on the church setting shows Songs on, and Songs off is Nothing', async () => {
+test('a singing item on the church setting shows Slides on, and Slides off is Nothing', async () => {
   await goTo(h.page, 'timer')
   const row = h.page.locator('[role="row"]', { hasText: 'Praise & Worship' }).first()
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
   const dialog = h.page.getByRole('dialog')
   await expect(dialog.getByRole('button', { name: 'Use the setting' })).toHaveAttribute('aria-pressed', 'true')
-  // The church's setting, as this item takes it: its songs, and nothing over them.
-  await expect(dialog.getByRole('button', { name: 'Songs', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  // The church's setting, as this item takes it: its slides, and nothing over them.
+  await expect(dialog.getByRole('button', { name: 'Slides', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog.getByRole('button', { name: 'Verses', exact: true })).toHaveAttribute('aria-pressed', 'false')
 
-  await dialog.getByRole('button', { name: 'Songs', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Slides', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Nothing', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog.getByText('Nothing goes live automatically')).toBeVisible()
   await dialog.getByRole('button', { name: 'Save session' }).click()
@@ -146,11 +146,11 @@ test('with Nothing, the songs are followed but not put up', async () => {
   expect(state.content?.type ?? null, 'a song slide went up during an item set to Nothing').not.toBe('slide')
 })
 
-test('with Verses but not Songs, the songs stay the operator’s to put up', async () => {
+test('with Verses but not Slides, the songs stay the operator’s to put up', async () => {
   await load(scheduleWith(praise({ autoLive: ['verse'] })))
   await sing()
   await h.page.waitForTimeout(2500)
-  expect((await program()).content?.type ?? null, 'a song slide went up with Songs left out').not.toBe('slide')
+  expect((await program()).content?.type ?? null, 'a song slide went up with Slides left out').not.toBe('slide')
 })
 
 test('on the church setting, the songs go up by themselves', async () => {
@@ -165,13 +165,18 @@ test('on the church setting, the songs go up by themselves', async () => {
     .toBe(GRACE.id)
 })
 
-test('and the church can take Songs off for every item', async () => {
-  await invoke(h.page, 'settings:patch', { bible: { general: { autoLiveKinds: ['verse', 'point', 'application', 'quote'] } } })
+test('and with nothing chosen in Settings: linking the songs is enough', async () => {
+  const before = (await invoke<{ bible: { general: { autoLiveKinds: string[] } } }>(h.page, 'settings:get')).bible.general.autoLiveKinds
+  await invoke(h.page, 'settings:patch', { bible: { general: { autoLiveKinds: [] } } })
   try {
     await sing()
-    await h.page.waitForTimeout(2500)
-    expect((await program()).content?.type ?? null, 'a song slide went up with Songs off in Settings').not.toBe('slide')
+    await expect
+      .poll(async () => {
+        const c = (await program()).content
+        return c?.type === 'slide' ? c.itemId : null
+      }, { timeout: 10_000, message: 'no song slide went up with nothing chosen in Settings' })
+      .toBe(GRACE.id)
   } finally {
-    await invoke(h.page, 'settings:patch', { bible: { general: { autoLiveKinds: ['song', 'verse', 'point', 'application', 'quote'] } } })
+    await invoke(h.page, 'settings:patch', { bible: { general: { autoLiveKinds: before } } })
   }
 })

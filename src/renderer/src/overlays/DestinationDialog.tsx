@@ -16,7 +16,7 @@ import type { Id, ItemKind } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, Input, Modal } from '@/components/ui'
 import { folderTree, indentedName } from '@/lib/folders'
-import { rememberAddTo, rememberedFolder, rememberedPlaylist } from '@/lib/addTo'
+import { folderFor, rememberAddTo, rememberedFolder, rememberedPlaylist } from '@/lib/addTo'
 
 export interface Destination {
   folderId: Id
@@ -34,11 +34,11 @@ export interface DestinationDialogProps {
   /**
    * Whether the operator picks an item as well as a folder.
    *
-   * Slides go INTO an item. A whole item — an import, a new song — only needs
+   * Slides go INTO an item. A whole item, such as a new presentation, only needs
    * a folder and, if they want it in this Sunday's order, a playlist.
    */
   pickItem?: boolean
-  /** Narrows the item list. */
+  /** What a new one is made of: a song's folder is remembered apart from the rest. */
   kind?: ItemKind
   confirmLabel?: string
   onConfirm: (destination: Destination) => void
@@ -104,7 +104,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
     // The last choice, kept in Settings: a second verse in the same sermon is one Enter away, after a restart too.
     const remembered = rememberedFolder(kind === 'song')
     const working = pickItem && current?.folderId && st.folders.some((f) => f.id === current.folderId) ? current.folderId : null
-    setFolderId(remembered ?? working ?? st.folders[0]?.id ?? '')
+    setFolderId(remembered ?? working ?? folderFor(kind === 'song'))
     const playlist = rememberedPlaylist()
     setPlaylistId(playlist === '' ? NO_PLAYLIST : (playlist ?? st.activePlaylistId ?? NO_PLAYLIST))
     setItemId(pickItem && current ? current.id : NEW_ITEM)
@@ -112,15 +112,12 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
   }, [open, pickItem, what, kind])
 
   /** Items already in the chosen folder — the only ones this can land in. */
-  const inFolder = useMemo(
-    () => items.filter((i) => i.folderId === folderId && (!kind || i.kind === kind || i.kind === 'presentation')),
-    [items, folderId, kind]
-  )
+  const inFolder = useMemo(() => items.filter((i) => i.folderId === folderId), [items, folderId])
 
   /*
-   * The item the slides will go into: only one the Item list shows. The item
+   * The item the slides will go into: only one the list shows. The item
    * the operator was working in is seeded, but the remembered folder can be a
-   * different one, and then the list offers "New item…" while the old id was
+   * different one, and then the list offers "New presentation…" while the old id was
    * still the one sent — slides landed in an item nobody was looking at.
    */
   const chosenItem = itemId !== NEW_ITEM && inFolder.some((i) => i.id === itemId) ? itemId : NEW_ITEM
@@ -189,9 +186,9 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
 
             {pickItem && (
               <div style={row}>
-                <span style={label}>Item</span>
-                <select style={select} value={chosenItem} aria-label="Item" onChange={(e) => setItemId(e.target.value)}>
-                  <option value={NEW_ITEM}>New item…</option>
+                <span style={label}>Presentation</span>
+                <select style={select} value={chosenItem} aria-label="Presentation" onChange={(e) => setItemId(e.target.value)}>
+                  <option value={NEW_ITEM}>New presentation…</option>
                   {inFolder.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.name} · {i.slides.length} slides
@@ -202,8 +199,8 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
                   <Input
                     size="md"
                     value={newName}
-                    placeholder="Item name"
-                    aria-label="New item name"
+                    placeholder="Name"
+                    aria-label="Presentation name"
                     onChange={(e) => setNewName(e.target.value)}
                   />
                 )}

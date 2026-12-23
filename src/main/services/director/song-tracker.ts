@@ -71,15 +71,17 @@ const COAST_SECONDS = 6
 /** Slack past a line's expected end before the next line is assumed: a held last note is not the next line. */
 const LINE_SLACK = 1.2
 
-/** The printed lines of a slide, as the follower reads them: a cue in brackets is no line. */
+/** The printed lines of a slide, as the follower reads them: a cue in brackets is no line, and a disabled slide has none. */
 export const slideLines = (slide: Slide): string[] =>
-  slide.layers
-    .filter((layer) => layer.kind === 'text')
-    .map((layer) => (layer.kind === 'text' ? layer.text : ''))
-    .join('\n')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !/^\(.*\)$/.test(line))
+  slide.disabled
+    ? []
+    : slide.layers
+        .filter((layer) => layer.kind === 'text')
+        .map((layer) => (layer.kind === 'text' ? layer.text : ''))
+        .join('\n')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line && !/^\(.*\)$/.test(line))
 
 /** Keys a singer adds between the words of a line ("hey"). */
 const INTERJECTIONS = new Set(['hj'])

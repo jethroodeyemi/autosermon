@@ -17,7 +17,7 @@
  * written over.
  */
 import { createHash } from 'node:crypto'
-import type { Folder, Id, Look, LibraryCollection, Macro, MacroCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, ThemeCategory } from '@shared/types'
+import type { AppTimer, Folder, Id, Look, LibraryCollection, Macro, MacroCollection, MediaAsset, Message, MessageTheme, Output, Playlist, PlaylistFolder, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, ThemeCategory } from '@shared/types'
 import type { ServiceContext } from '../../../context'
 import { assetsInUse, assetsOnScreen } from '../../media-use'
 
@@ -42,6 +42,8 @@ export type UndoKind =
   | 'macro'
   /** The Macros tab's collections, as one record: id is 'macroCollections'. */
   | 'macroCollections'
+  /** A timer: how it is set, not where its clock stands. */
+  | 'timer'
 
 export interface UndoChange {
   kind: UndoKind
@@ -193,7 +195,8 @@ const COLLECTIONS: Partial<Record<UndoKind, LibraryCollection>> = {
   message: 'messages',
   messageTheme: 'messageThemes',
   template: 'templates',
-  macro: 'macros'
+  macro: 'macros',
+  timer: 'timers'
 }
 
 /** Reads a record as it is now; undefined when it is not there. A collection is read once per reader. */
@@ -227,7 +230,7 @@ const reader = (ctx: ServiceContext) => {
 }
 
 const NOUN: Record<UndoKind, string> = {
-  item: 'an item',
+  item: 'a presentation',
   playlist: 'a playlist',
   schedule: 'a schedule',
   folder: 'a folder',
@@ -244,7 +247,8 @@ const NOUN: Record<UndoKind, string> = {
   media: 'a media file',
   looks: 'the saved looks',
   macro: 'a macro',
-  macroCollections: 'the macro collections'
+  macroCollections: 'the macro collections',
+  timer: 'a timer'
 }
 
 /** What to call a record when the undo says what it left alone: its name in quotes, else what kind of thing it is. */
@@ -347,7 +351,7 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
         return 'done'
       }
       const saved = await ctx.invoke('library:saveSchedule', before as Schedule)
-      // The Timer runs its own copy; the one it has loaded follows.
+      // The schedule running is a copy of its own; the loaded one follows.
       if (ctx.services.timer?.scheduleId() === saved.id) await ctx.invoke('timer:setSchedule', saved)
       return 'done'
     }
@@ -379,6 +383,10 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
       return 'done'
     case 'macroCollections':
       await ctx.invoke('macros:saveCollections', before as MacroCollection[])
+      return 'done'
+    case 'timer':
+      if (before === null) await ctx.invoke('timers:delete', id)
+      else await ctx.invoke('timers:save', before as AppTimer)
       return 'done'
     case 'theme':
       if (before === null) await ctx.invoke('library:deleteTheme', id)

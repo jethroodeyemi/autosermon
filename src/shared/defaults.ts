@@ -58,6 +58,11 @@ export const SONG_GROUPS: Array<[string, string, string]> = [
   ['Turnaround', '#22c55e', 'Off']
 ]
 
+/** The color highlighted words take until another is chosen: the amber of a verse's reference. */
+export const HIGHLIGHT_COLOR = '#f0a24b'
+/** What it was up to 1.0.15, which every text box saved then carries whether or not it highlights a word. */
+export const HIGHLIGHT_COLOR_WAS = '#8b9cf5'
+
 export const defaultTextStyle = (over: Partial<TextStyle> = {}): TextStyle => ({
   fontFamily: 'Geist',
   fontSize: null,
@@ -78,7 +83,7 @@ export const defaultTextStyle = (over: Partial<TextStyle> = {}): TextStyle => ({
   boxOpacity: 72,
   stroke: null,
   shadow: null,
-  highlightColor: '#8b9cf5',
+  highlightColor: HIGHLIGHT_COLOR,
   ...over
 })
 
@@ -971,7 +976,6 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
   openAssistant: { key: 'Shift+A', enabled: true },
   nextSlide: { key: 'Space', enabled: true },
   prevSlide: { key: 'Backspace', enabled: true },
-  blackout: { key: 'Shift+B', enabled: true },
   openSettings: { key: 'Mod+,', enabled: true }
 }
 
@@ -990,7 +994,7 @@ export const REFLOW_SIZES = {
 } as const
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 6,
+  version: 7,
   account: {
     deviceName: 'This computer',
     deviceId: makeId(),
@@ -1007,10 +1011,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     language: 'en',
     microphoneId: 'default',
     noiseReduction: false,
-    sampleRate: 48000,
     keepHistory: true,
     historyDays: 90,
-    silenceTimeout: 8,
     /*
      * One, because a beam buys nothing on a window this short.
      *
@@ -1043,12 +1045,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     threshold: 80,
     paraphrase: {
       enabled: true,
-      // Online by default: the local index is lexical and cannot recognise a
-      // real paraphrase. With no provider configured this degrades to the
-      // local match rather than failing.
-      mode: 'online',
-      model: 'fast',
-      strict: true,
       /*
        * Measured, not chosen. At 60 a forty-minute exposition of Psalm 119
        * raised twenty-four passages, eighteen of them nowhere near the one
@@ -1060,10 +1056,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        * It matters more than a tidier panel: with Auto live on, a paraphrase
        * at this confidence goes straight to the congregation.
        */
-      threshold: 75,
-      minChunkWords: 6,
-      maxChunkWords: 0,
-      priorChunks: 3
+      threshold: 75
     },
     aiNotes: {
       enabled: false,
@@ -1084,15 +1077,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     general: {
       followNamedVersion: true,
       followReading: true,
-      followNewDetections: false,
-      addDetectedToHistory: true,
-      addDetectedToChatOnGoLive: true,
-      followLiveInBibleTab: true,
-      openBibleOnGoLive: true,
-      goLiveOnEnter: true,
-      hoverPreview: true,
-      directColor: '#22c55e',
-      paraphraseColor: '#f97316',
       /*
        * High on purpose. Below this a paraphrase still reaches the panel for
        * the operator to look at; above it, the app is sure enough to put it in
@@ -1100,12 +1084,12 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        */
       autoLiveThreshold: 85,
       /*
-       * The songs as they are sung and the verses as they are read. The AI
-       * notes (points, applications, quotes, summaries) are offered and off
-       * until a church turns them on: what the app writes by itself goes up
-       * only when it has been asked to (7 Oct).
+       * The verses as they are read. The slides a session is linked to go up
+       * without a word here. The AI notes (points, applications, quotes,
+       * summaries) are offered and off until a church turns them on: what the
+       * app writes by itself goes up only when it has been asked to (7 Oct).
        */
-      autoLiveKinds: ['song', 'verse'],
+      autoLiveKinds: ['verse'],
       /*
        * A session follows what it names and nothing else (18 Oct). A settings
        * file from before this has no value, and reads as off too.
@@ -1122,7 +1106,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   display: {
     displayId: null,
     web: { enabled: false, outputId: null },
-    timer: { show: false, fontSize: 150 },
     /*
      * Two minutes: long enough that a verse is still up while it is being
      * expounded, short enough that it is not still up during the next thing.
@@ -1141,12 +1124,11 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     liveLookId: null,
     // Silent until the operator turns a clip's sound on; then every clip after it has sound too.
     mediaSound: { muted: true, volume: 1 },
-    stageMessage: { text: '', auto: { show: false, text: 'Time up', seconds: 90, hide: true } }
+    stageMessage: { text: '' }
   },
   inputs: { video: [], audio: [] },
   songs: {
     hotkeysEnabled: true,
-    onlyWhenLyricDeck: true,
     groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
   },
   // ProPresenter's default prop transition.
@@ -1158,22 +1140,9 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
      * The rules were written against fifteen recorded services and measured
      * on all of them, but no recording says what the operator did about any
      * request — so the app writes what it would have done and leaves the
-     * screens alone until somebody turns it up. Take-down and following a
-     * bare "verse 7" stay off even then; both are measured as unsafe or
-     * unevidenced, and both are listed in Settings with the reason.
+     * screens alone until somebody turns it up.
      */
-    requests: {
-      mode: 'suggest',
-      scripture: true,
-      deck: true,
-      translation: true,
-      holdTimer: true,
-      takeDown: false,
-      followReader: false,
-      song: 'suggest',
-      deskWords: ['media', 'technical', 'graphics'],
-      holdRenewals: 3
-    }
+    requests: { mode: 'suggest' }
   },
   recovery: { retentionDays: 60 },
   integrations: { proPresenter: false, proPresenterFolder: '' },
@@ -1182,7 +1151,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     videoAudioId: 'default',
     audioId: 'default',
     outputFolder: '',
-    naming: 'session-timestamp',
     videoBitrate: 6_000_000,
     audioOnlyEnabled: false
   },
@@ -1197,12 +1165,11 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     api: { enabled: false, token: '' }
   },
   features: { slides: true, timer: true, bible: true, recorder: true, stream: true },
-  midi: { deviceId: '', channel: 1, note: 60, velocity: 127, inputId: '', bindings: [] },
+  midi: { inputId: '', bindings: [] },
   hotkeys: DEFAULT_HOTKEYS,
   ai: {
     // No provider until the church connects one of its own: Cloud is not live.
     defaultProvider: '',
-    defaultModel: '',
     providers: {
       cloud: { hasKey: false },
       openai: { hasKey: false, defaultModel: 'gpt-4o-mini' },
@@ -1226,7 +1193,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     programWatching: 'all',
     lastOpen: { playlistId: null, itemId: null, entry: null, screen: 'verses' },
     addTo: { folderId: null, songFolderId: null, playlistId: null, openPlaylistId: null },
-    quickImport: { templates: {}, dest: null, kind: null }
+    quickImport: { templates: {}, dest: null, kind: null },
+    powerPointImport: null
   },
   ...over
 })

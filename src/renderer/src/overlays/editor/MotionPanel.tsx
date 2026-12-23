@@ -483,7 +483,7 @@ const Timeline: React.FC<{
                   left: `${(b.start / total) * 100}%`,
                   width: `${Math.max(2, ((b.end - b.start) / total) * 100)}%`,
                   borderRadius: 3,
-                  background: 'var(--accent)',
+                  background: 'var(--info)',
                   opacity: 0.85
                 }}
               />

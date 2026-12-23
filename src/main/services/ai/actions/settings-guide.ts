@@ -33,46 +33,28 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'transcription.remoteUrl': g('transcription', 'Address of the other AutoSermon for remote mode.'),
   'transcription.language': g('transcription', 'Recognition language code (en, es, fr, pt, yo…).'),
   'transcription.noiseReduction': g('transcription', 'Noise reduction on the microphone (can cut held notes; off for choirs).'),
-  'transcription.sampleRate': g('transcription', 'Microphone capture rate in Hz.', { values: ['16000', '44100', '48000'] }),
   'transcription.keepHistory': g('transcription', 'Keep past transcripts.'),
   'transcription.historyDays': g('transcription', 'Days transcripts are kept.', { min: 1, max: 3650 }),
-  'transcription.silenceTimeout': g('transcription', 'Seconds of silence before a line is closed.', { min: 1, max: 120 }),
   'transcription.beamSize': g('transcription', 'Local decoding beam (1 is fastest).', { min: 1, max: 8 }),
 
   /* Bible & AI */
   'bible.searchMode': g('bible', 'Scripture search online (also by meaning, uses the AI provider) or offline (words and references only); the command palette, the LAN API and the assistant follow it.', { values: ['online', 'offline'] }),
   'bible.updateHistory': g('bible', 'Keep past searches in the Chat tab.'),
-  'bible.threshold': g('bible', 'How close a search match must be, 0–100.', { min: 0, max: 100 }),
+  'bible.threshold': g('bible', 'How close a search match must be, 0–100 (Threshold on the Bible screen’s Search tab).', { min: 0, max: 100 }),
   'bible.paraphrase.enabled': g('bible', 'Detect verses that are paraphrased, not only read by reference.'),
-  'bible.paraphrase.mode': g('bible', 'Paraphrase detection online (AI ranking) or offline.', { values: ['online', 'offline'] }),
-  'bible.paraphrase.model': g('bible', 'AI ranking model: the fastest for the provider, or the provider’s default model.', { values: ['fast', 'default'] }),
-  'bible.paraphrase.strict': g('bible', 'Strict paraphrase matching.'),
   'bible.paraphrase.threshold': g('bible', 'How sure a paraphrase must be to show, 0–100.', { min: 0, max: 100 }),
-  'bible.paraphrase.minChunkWords': g('bible', 'Shortest stretch of words checked.', { min: 0, max: 100 }),
-  'bible.paraphrase.maxChunkWords': g('bible', 'Longest stretch of words checked (0: no limit).', { min: 0, max: 200 }),
-  'bible.paraphrase.priorChunks': g('bible', 'Context lines checked with each.', { min: 0, max: 20 }),
   'bible.aiNotes.enabled': g('bible', 'Write AI notes (points, quotes, applications) from the sermon.'),
   'bible.aiNotes.guidance': g('bible', 'Guidance for how AI notes are written.'),
   'bible.general.followNamedVersion': g('bible', 'Switch to a version the preacher names, if installed.'),
   'bible.general.followReading': g('bible', 'Show a passage one verse at a time and follow the reader through it (with Auto live on).'),
-  'bible.general.followNewDetections': g('bible', 'Jump the Detected panel to each new verse.'),
-  'bible.general.addDetectedToHistory': g('bible', 'Add detected verses to the search history.'),
-  'bible.general.addDetectedToChatOnGoLive': g('bible', 'Add a detected verse to the search history when it is sent live.'),
-  'bible.general.followLiveInBibleTab': g('bible', 'The Bible tab follows what is live.'),
-  'bible.general.openBibleOnGoLive': g('bible', 'Open the Bible tab when a verse goes live.'),
-  'bible.general.goLiveOnEnter': g('bible', 'Enter in search sends the verse live.'),
-  'bible.general.hoverPreview': g('bible', 'Preview a verse on hover.'),
-  'bible.general.directColor': g('bible', 'Colour of verses read by reference.'),
-  'bible.general.paraphraseColor': g('bible', 'Colour of paraphrased verses.'),
   'bible.general.autoLiveThreshold': g('bible', 'How sure a paraphrase must be before Auto live sends it, 0–100.', { min: 0, max: 100 }),
-  'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself (remove "verse" to stop verses going up by themselves, "song" for songs).', { items: ['song', 'verse', 'point', 'application', 'quote', 'summary'] }),
+  'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself besides the slides linked to a session, which always go up while it is on (remove "verse" to stop verses going up by themselves).', { items: ['verse', 'point', 'application', 'quote', 'summary'] }),
   'bible.general.verseNumbers': g('bible', 'Verse numbers before each verse on the screens, whatever theme it is set in: small and raised, in line, or none.', { values: ['superscript', 'inline', 'hidden'] }),
   'bible.general.showTranslation': g('bible', 'Show the translation after the reference on the screens ("John 3:16 (KJV)"); a licensed one always shows it.'),
-  'bible.general.followOutsideSession': g('bible', 'Follow songs outside the session: while the app runs the service, a session with no playlist of its own sings from the service’s playlist (and one that does not sing, from the next session’s too). Off (the default), a session follows only the playlist and presentation it names, so one naming neither puts no song up; verses and notes are unaffected. Name a playlist on a session with update_session instead, to follow songs there only.'),
+  'bible.general.followOutsideSession': g('bible', 'Follow songs outside the session: while the app runs the service, a session with nothing linked sings from the service’s playlist (and one that does not sing, from the next session’s too). Off (the default), a session follows only the presentation or playlist linked to it, so one with nothing linked puts no slide up; verses and notes are unaffected. Link one with update_session instead, to follow it there only.'),
 
   /* AI providers */
   'ai.defaultProvider': g('ai', 'The AI provider used ("" picks the first connected).', { values: ['', 'cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] }),
-  'ai.defaultModel': g('ai', 'The model used with the default provider ("" for its default).'),
   'ai.assistantEnabled': g('ai', 'The assistant is on.'),
   'ai.providers.openai.defaultModel': g('ai', 'OpenAI model.'),
   'ai.providers.anthropic.defaultModel': g('ai', 'Anthropic model.'),
@@ -83,37 +65,21 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   /* Outputs */
   'display.web.enabled': g('display', 'The web display: the program in any browser on the network.'),
   'display.web.outputId': g('display', 'The screen whose look the web display copies (null: the first that is on).'),
-  'display.timer.show': g('display', 'Show the timer on the audience screens.'),
-  'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 24, max: 600 }),
   'display.mediaSound.muted': g('display', 'Videos from the media library go up with their sound off (the media controls set it).'),
   'display.mediaSound.volume': g('display', 'Volume videos from the media library go up with, 0–1.', { min: 0, max: 1 }),
-  'display.stageMessage.auto.show': g('display', 'Show a stage message by itself near the end of the running timer, an auto service included.'),
-  'display.stageMessage.auto.text': g('display', 'The stage message shown near the end of the timer.'),
-  'display.stageMessage.auto.seconds': g('display', 'Seconds before the timer ends that the stage message shows.', { min: 5, max: 3600 }),
-  'display.stageMessage.auto.hide': g('display', 'Take that stage message down when the timer is reset or the next session starts.'),
   'display.autoClearSeconds': g('display', 'Seconds before something the app put up by itself clears (0: never).', { min: 0, max: 3600 }),
   'display.outputOnLaunch': g('display', 'Turn the output on when AutoSermon opens, when a switched-on screen is on another monitor or is a placeholder.'),
   'display.videoPlayback': g('display', 'Largest video the screens play: auto (1080p copies of larger videos), 720 (720p copies, for a slower computer) or original (every file as it is). Huge pictures also show from a lighter copy, except with original.', { values: ['auto', '720', 'original'] }),
 
   /* Songs */
-  'songs.hotkeysEnabled': g('songs', 'Section hotkeys (V, C, B…) jump to song sections.'),
-  'songs.onlyWhenLyricDeck': g('songs', 'Section hotkeys only while a song is open.'),
+  'songs.hotkeysEnabled': g('songs', 'Section hotkeys (V, C, B…) jump to an open song’s sections.'),
   'songs.groups': g('songs', 'Song sections: [{name, color, key, enabled}].'),
 
   /* Props */
   'props.fadeMs': g('themes', 'How long props and messages fade in and out, ms.', { min: 0, max: 5000 }),
 
   /* Requests from the room */
-  'voice.requests.mode': g('bible', 'Requests from the room ("media, give us John 3"): off, suggest (writes what it would do) or act.', { values: ['off', 'suggest', 'act'] }),
-  'voice.requests.scripture': g('bible', 'Requests may show and move scripture.'),
-  'voice.requests.deck': g('bible', 'Requests may move inside the live deck.'),
-  'voice.requests.translation': g('bible', 'Requests may change the translation.'),
-  'voice.requests.holdTimer': g('bible', 'Requests may keep a verse up longer.'),
-  'voice.requests.takeDown': g('bible', 'Requests may clear the screens.'),
-  'voice.requests.followReader': g('bible', 'Follow a reader who says a bare "verse 7".'),
-  'voice.requests.song': g('bible', 'A song asked for is offered to the operator, or ignored.', { values: ['off', 'suggest'] }),
-  'voice.requests.deskWords': g('bible', 'What the church calls the desk: ["media", "technical"].'),
-  'voice.requests.holdRenewals': g('bible', 'How many times one verse may be kept up longer.', { min: 0, max: 20 }),
+  'voice.requests.mode': g('transcription', 'Requests from the room ("media, give us John 3"): off, suggest (writes what it would do) or act.', { values: ['off', 'suggest', 'act'] }),
 
   /* Recovery */
   'recovery.retentionDays': g('recovery', 'Days deleted items stay in Recovery.', { min: 1, max: 3650 }),
@@ -124,7 +90,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
 
   /* Recorder */
   'recorder.outputFolder': g('recorder', 'Recordings folder ("" for the default).'),
-  'recorder.naming': g('recorder', 'File names: session name and time, or time only.', { values: ['session-timestamp', 'timestamp'] }),
   'recorder.videoBitrate': g('recorder', 'Video bitrate in bits per second (6000000 is 6 Mbps).', { min: 500_000, max: 50_000_000 }),
   'recorder.audioOnlyEnabled': g('recorder', 'Keep the audio-only recorder ready.'),
 
@@ -137,11 +102,11 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'network.api.enabled': g('network', 'The LAN API.'),
 
   /* Features */
-  'features.slides': g('features', 'The Presentation tab.'),
-  'features.timer': g('features', 'The Timer tab.'),
-  'features.bible': g('features', 'The Bible tab.'),
-  'features.recorder': g('features', 'The Recorder tab.'),
-  'features.stream': g('features', 'The Stream tab.'),
+  'features.slides': g('version', 'The Presentation tab.'),
+  'features.timer': g('version', 'The Schedule tab.'),
+  'features.bible': g('version', 'The Bible tab.'),
+  'features.recorder': g('version', 'The Recorder tab.'),
+  'features.stream': g('version', 'The Stream tab.'),
 
   /* Stream */
   'stream.switcher': g('stream', 'Who makes the picture: app (this computer, from its cameras) or atem.', { values: ['app', 'atem'] }),
@@ -169,10 +134,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'stream.auto.transition': g('stream', 'In Auto: a cut, or the transition (auto).', { values: ['cut', 'auto'] }),
 
   /* MIDI */
-  'midi.deviceId': g('midi', 'MIDI output for the test note.'),
-  'midi.channel': g('midi', 'Test note channel.', { min: 1, max: 16 }),
-  'midi.note': g('midi', 'Test note number.', { min: 0, max: 127 }),
-  'midi.velocity': g('midi', 'Test note velocity.', { min: 0, max: 127 }),
   'midi.inputId': g('midi', 'MIDI input listened to ("" for every input).'),
 
   /* Account, version, look */

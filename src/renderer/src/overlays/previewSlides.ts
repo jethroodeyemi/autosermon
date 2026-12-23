@@ -2,7 +2,7 @@
  * The slides a preview shows, kept as the ones already drawn where only their
  * ids differ.
  *
- * Quick import splits the text again after each pause in the typing, and the
+ * Import text splits the text again after each pause in the typing, and the
  * splitter gives every slide and text box a new id each time. So every
  * thumbnail was a new slide, mounted and fitted again: a sermon's two hundred
  * of them for one word changed in one. A slide the same in all but its ids is

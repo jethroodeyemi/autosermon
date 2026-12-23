@@ -4,14 +4,14 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (275)
+## Actions (278)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `create_item` | change | main | Make a library item (presentation, song…) with slides, optionally adding it to a playlist. | `library:saveItem`, `library:savePlaylist` |
-| `update_item` | change | main | Rename an item, move it to another folder, or change its kind, colour, credits, tags or arrangement. | `library:saveItem` |
+| `create_item` | change | main | Make a presentation (a song’s words, sermon slides, notices…) with slides, optionally adding it to a playlist. | `library:saveItem`, `library:savePlaylist` |
+| `update_item` | change | main | Rename an item, move it to another folder, or change its credits, tags or arrangement. | `library:saveItem` |
 | `duplicate_item` | change | main | Copy an item ("… copy"), optionally into a playlist after the original. | `library:duplicateItem`, `library:savePlaylist` |
 | `delete_item` | destructive | main | Delete an item (it goes to Recovery and leaves every playlist). | `library:deleteItem` |
 | `restore_deleted` | change | main | Bring an item, playlist or schedule back from Recovery. | `library:restoreItem` |
@@ -31,7 +31,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `add_playlist_heading` | change | main | Put a section heading into a playlist ("Worship", "Sermon"). | `library:savePlaylist` |
 | `rename_playlist_heading` | change | main | Rename a heading in a playlist. | `library:savePlaylist` |
 | `delete_playlist` | destructive | main | Delete a playlist (to Recovery); its items stay in the library. | `library:deletePlaylist` |
-| `create_template` | change | main | Make a text import template (how Quick import splits words into slides). | `library:saveTemplate` |
+| `create_template` | change | main | Make a text import template (how Import text splits words into slides). | `library:saveTemplate` |
 | `update_template` | change | main | Change a text import template. | `library:saveTemplate` |
 | `delete_template` | destructive | main | Delete a text import template. | `library:deleteTemplate` |
 | `proofread` | read | main | Correct spelling, grammar and punctuation in some text, keeping the voice and any quoted scripture. | `ai:proofread` |
@@ -46,13 +46,15 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `add_media_slides` | change | main | Add one slide per picture or video, each filling the screen as an image or video layer (background: true puts it in the slide’s background). | `library:saveItem` |
 | `update_slide` | change | main | Change a slide’s words, title, group, notes, background or transition. | `library:saveItem`, `props:save`, `messages:saveTheme` |
 | `delete_slides` | destructive | main | Remove slides from an item. | `library:saveItem` |
+| `disable_slides` | change | main | Disable slides, or enable them again. Next, Previous and automatic following pass over a disabled slide; a click still puts it up. | `library:saveItem` |
+| `set_go_to_next` | change | main | Set the Go to next timer: a presentation whose slides go on by themselves (a slideshow), or stay up until someone moves on. | `library:saveItem` |
 | `move_slide` | change | main | Move a slide to another position in its item. | `library:saveItem` |
-| `duplicate_slide` | change | main | Copy a slide, placing the copy right after it. | `library:saveItem` |
+| `duplicate_slide` | change | main | Copy a slide, placing the copy right after it, or where `at` says ("end"). | `library:saveItem` |
 | `add_layer` | change | main | Add a layer (text, image, video, shape, timer, icon, HTML) to a slide, a theme, a prop or a message theme. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
 | `update_layer` | change | main | Change a layer: its words, style, place and size, picture, fit, scrolling, fill, timer format… | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
 | `remove_layer` | change | main | Remove a layer. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
 | `arrange_layer` | change | main | Bring a layer to the front, send it to the back, or move it one step. | `library:saveItem`, `props:save`, `messages:saveTheme`, `library:saveTheme` |
-| `set_slide_actions` | change | main | Set what else happens when a slide goes live: clear a layer, show media, a prop or a message, drive the timer, switch stage screens. | `library:saveItem` |
+| `set_slide_actions` | change | main | Set what else happens when a slide goes live: clear a layer, show media, a prop or a message, drive the timer, switch stage screens, run a macro. | `library:saveItem` |
 | `add_slide_action` | change | main | Add one action to a slide’s list (see set_slide_actions for the kinds). | `library:saveItem` |
 | `remove_slide_action` | change | main | Remove one action from a slide. | `library:saveItem` |
 
@@ -108,7 +110,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `create_message` | change | main | Make a message: words put over everything, in a message theme, with fill-ins typed each time ({Child}) and live {Timer} / {Clock}. | `messages:save` |
+| `create_message` | change | main | Make a message: words put over everything, in a message theme, with fill-ins typed each time ({Child}) and live {Timer} / {Timer: a timer’s name} / {Clock}. | `messages:save` |
 | `update_message` | change | main | Change a message’s name, words, theme, dismissal or phone-page listing. | `messages:save` |
 | `delete_message` | destructive | main | Delete a message (taken off the screens first). | `messages:delete` |
 | `show_message` | live | main | Put a message up, with a value for each of its fill-ins. | `program:showMessage` |
@@ -140,19 +142,15 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `show_scripture` | live | main | Put a Bible passage on the screens, in an installed translation. | `bible:parseRef`, `bible:verses`, `program:show` |
 | `show_media` | live | main | Put a picture or video on the media layer, under whatever slide is up. | `program:showMedia` |
 | `media_controls` | live | main | Play, pause, restart, seek or skip the video on the media layer, or set its loop, sound and volume, on every screen. | `program:mediaTransport` |
-| `show_video_input` | live | main | Put a video input (a camera or capture card, live) on the video input layer, beneath the media, on every screen. | `program:showVideoInput` |
-| `play_audio` | live | main | Play an audio file from the media library on the audio layer (the Audio tab), from the start, out of this computer. | `program:playAudio` |
-| `audio_controls` | live | main | Play, pause, skip to the next or previous track, seek, set the volume or Repeat of the audio layer. | `program:audioTransport` |
 | `show_ai_note` | live | renderer | Put an AI note from the notes panel on the screens. | store.goLive |
 | `show_detection` | live | renderer | Put a verse the transcript raised (Detected panel) on the screens. | store.goLive |
 | `clear` | live | main | Clear the screens: everything, or one layer (slide, media, props, messages, video input, audio). | `program:clear`, `program:clearSlide`, `program:clearMedia`, `program:clearProps`, `program:clearMessages`, `program:clearVideoInput`, `program:clearAudio`, store.clearLive, store.clearSlide, store.clearMedia, store.clearProps, store.clearMessages, store.clearVideoInput, store.clearAudio |
-| `blackout` | live | main | Cut every screen to black (on), or bring them back (off). | `program:blackout` |
 | `set_output_live` | live | main | Turn the audience screens on (open them) or off — the header’s Audience button. The stage screens are set_stage_live. | `program:setLive`, store.setAudience |
 | `set_stage_live` | live | main | Turn the stage screens (the ones facing the platform) on or off — the header’s Stage button, apart from the audience screens. | `program:setStageLive`, store.setStage |
 | `retranslate_live` | live | main | Show the verse on the screens in another installed translation. | `program:retranslate` |
 | `identify_screens` | live | main | Show each monitor its number, colour and screen name for a few seconds, to tell which connection is which (Identify in Settings → Outputs). | `program:identifyScreens` |
 | `setup_screens` | live | main | Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience. | `program:setupScreens` |
-| `add_output` | change | main | Add a screen: on a monitor, or a placeholder window. | `program:addOutput` |
+| `add_output` | change | main | Add a placeholder screen: a window with no monitor behind it. A monitor’s screen comes with the monitor: to use a monitor, change its own screen (update_output). | `program:addOutput` |
 | `update_output` | change | main | Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, colour, timer, layers, monitor. | `program:updateOutput` |
 | `use_look` | live | main | Switch every audience screen to a saved look: its layers and themes. | `program:applyLook` |
 | `new_look` | change | main | Save the audience screens as they are now as a new look. | `program:newLook` |
@@ -160,42 +158,47 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `remove_look` | destructive | main | Remove a saved look (the screens need one; the live one gives way to the first left). | `program:removeLook` |
 | `remove_output` | destructive | main | Remove a placeholder screen (a connected monitor can only be switched off). | `program:removeOutput` |
 | `set_output_display` | live | main | Choose the monitor the main output uses (null: pick automatically). | `program:setDisplay`, store.setDisplay |
+| `show_video_input` | live | main | Put a video input (a camera or capture card, live) on the video input layer, beneath the media, on every screen. | `program:showVideoInput` |
+| `play_audio` | live | main | Play an audio file from the media library on the audio layer (the Audio tab), from the start, out of this computer. | `program:playAudio` |
+| `audio_controls` | live | main | Play, pause, skip to the next or previous track, seek, set the volume or Repeat of the audio layer. | `program:audioTransport` |
 
-### timer — Timer, schedules (orders of service), running a service
+### timer — Timers, schedules (orders of service) and their sessions, running a service
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `set_timer` | live | main | Set the countdown (minutes or seconds) or a count-to time, and start it. | `timer:set`, `timer:start` |
-| `start_timer` | live | main | Start (or resume) the timer. | `timer:start` |
-| `pause_timer` | live | main | Pause the timer. | `timer:pause` |
-| `reset_timer` | live | main | Reset the timer to its length. | `timer:reset` |
-| `timer_next` | live | main | Move the Timer on to the next session of the schedule (its trigger slide goes up). | `timer:next` |
-| `set_timer_options` | change | main | The Timer’s switches: auto play into the next session, allow overrun, use durations, trigger once, what overruns do. | `timer:set` |
+| `set_timer` | live | main | Set a timer to a length (minutes, seconds) or a time to count down to, and start it. | `timers:save`, `timers:reset`, `timers:start` |
+| `start_timer` | live | main | Start a timer, or go on with a paused one. | `timer:start`, `timers:start` |
+| `pause_timer` | live | main | Pause a timer. | `timer:pause`, `timers:pause` |
+| `reset_timer` | live | main | Reset a timer to its own length or time, stopped. | `timer:reset`, `timers:reset` |
+| `create_timer` | change | main | Make a timer: a named countdown, countdown to a time of day, or elapsed timer, for slides, props, messages and stage layouts to show and schedules to run on. | `timers:save`, `timers:start` |
+| `update_timer` | change | main | Rename a timer, or change its type, length, time, overrun or what it does by itself. | `timers:save` |
+| `delete_timer` | destructive | main | Delete a timer. What shows it shows nothing in its place, and a session set to it has no timer. | `timers:delete` |
+| `timer_next` | live | main | Go on to the next session of the schedule (its trigger slide goes up). A running service goes on with it. | `timer:next` |
+| `set_timer_options` | change | main | The schedule’s switches: auto play into the next session, use durations, trigger once, dynamic adjustment. | `timer:set` |
 | `reset_triggers` | change | main | Re-arm every session’s slide trigger. | `timer:resetTriggers` |
 | `start_session` | live | main | Start one session of the loaded schedule (moves a running service there too). | `timer:startSession` |
-| `create_schedule` | change | main | Make a schedule (order of service) with its sessions, and load it in the Timer. | `library:saveSchedule`, `timer:setSchedule`, store.saveSchedule |
-| `update_schedule` | change | main | Rename a schedule, or replace its sessions (send them all, in order; an entry with an id keeps that session’s other settings). | `library:saveSchedule`, `timer:setSchedule` |
+| `create_schedule` | change | main | Make a schedule (order of service) with its sessions, and load it. | `library:saveSchedule`, `timer:setSchedule`, store.saveSchedule |
+| `update_schedule` | change | main | Rename a schedule, choose the timer it runs on, or replace its sessions (send them all, in order; an entry with an id keeps that session’s other settings). | `library:saveSchedule`, `timer:setSchedule` |
 | `add_session` | change | main | Add a session to a schedule. | `library:saveSchedule`, `timer:setSchedule` |
-| `update_session` | change | main | Change one session: name, minutes, start, kind, minister, notes, trigger, playlist, presentation, auto live. | `library:saveSchedule`, `timer:setSchedule` |
+| `update_session` | change | main | Change one session: name, minutes, start, kind, minister, notes, the presentation or playlist linked to it, trigger, auto live. | `library:saveSchedule`, `timer:setSchedule` |
 | `remove_session` | change | main | Take a session out of a schedule. | `library:saveSchedule`, `timer:setSchedule` |
 | `move_session` | change | main | Move a session to another place in its schedule. | `library:saveSchedule`, `timer:setSchedule` |
-| `load_schedule` | change | main | Load a schedule in the Timer (the order of service that runs). | `timer:setSchedule`, store.saveSchedule |
+| `load_schedule` | change | main | Load a schedule (the order of service that runs). | `timer:setSchedule`, store.saveSchedule |
 | `duplicate_schedule` | change | main | Copy a schedule (a template for next week). | `library:saveSchedule` |
-| `delete_schedule` | destructive | main | Delete a schedule (to Recovery). Deleting the loaded one empties the Timer. | `library:deleteSchedule`, `timer:setSchedule` |
-| `schedule_from_playlist` | change | main | Make a schedule of one session per item of a playlist. | `timer:sessionFromPlaylist`, `library:saveSchedule`, `timer:setSchedule` |
+| `delete_schedule` | destructive | main | Delete a schedule (to Recovery). Deleting the loaded one leaves an empty schedule loaded. | `library:deleteSchedule`, `timer:setSchedule` |
 | `schedule_from_peer` | change | main | Copy the schedule another AutoSermon computer on the network has loaded. | `timer:scheduleFromPeer`, `library:saveSchedule`, `timer:setSchedule` |
 | `schedule_from_image` | change | main | Read a photographed or scanned run sheet (an attached picture) into a schedule. | `ai:scheduleFromImage`, `library:saveSchedule`, `timer:setSchedule` |
-| `start_service` | live | main | Run a service: the app follows the order of service, starts transcription and auto live (the header’s Run service). | `director:use`, `transcribe:start`, `director:start`, store.setAutoLive |
+| `start_service` | live | main | Run a service: the app follows the order of service, starts transcription and auto live (the header’s Run service). | `director:use`, `transcribe:start`, `director:start`, `timer:setSchedule`, store.setAutoLive |
 | `stop_service` | live | main | Stop the app running the service (the screens stay as they are). | `director:stop` |
-| `choose_service` | change | main | Choose the order of service and playlist the app will run (without starting). | `director:use` |
-| `go_to_segment` | live | main | Move a running service to one of its items (it stays there until moved or handed back). | `director:goToSegment` |
+| `choose_service` | change | main | Choose the order of service and playlist the app will run (without starting): the schedule is loaded, where the header looks for it. | `director:use`, `timer:setSchedule` |
+| `go_to_segment` | live | main | Move a running service to one of its sessions (it stays there until moved or handed back). | `director:goToSegment` |
 | `resume_service` | live | main | Hand a service moved by hand back to the clock and the room. | `director:resume` |
 
 ### bible — Bible translations, scripture search and display
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `search_scripture` | read | main | Find verses by reference, phrase or topic; returns the verse text. | `bible:search` |
+| `search_scripture` | read | main | Find verses by reference or words, and by topic when the search on the Bible screen is Online; returns the verse text. | `bible:search` |
 | `set_translation` | change | main | Choose the Bible translation in use (searches, the browser, what goes on the screens). | `settings:patch`, store.setTranslation |
 | `star_translation` | change | main | Star a translation (it shows first in the pickers) or unstar it. | `settings:patch` |
 | `install_translation` | change | main | Download and install a free translation from the catalogue (read scope "catalog"). | `bible:install` |
@@ -231,7 +234,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `accept_request` | live | main | Carry out a request from the room that the app only offered. | `transcribe:requestAccept` |
 | `undo_request` | live | main | Put back what a request from the room changed, while it can still be undone. | `transcribe:requestUndo` |
 | `set_auto_live` | live | renderer | Turn the Auto live switch on or off, for everything, a running service included (off, it is still followed and nothing goes up or comes down by itself). To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds. | `director:autoLive`, store.setAutoLive |
-| `set_auto_live_kinds` | change | main | Choose what Auto live may put on the screens by itself: songs, verses, points, applications, quotes, summaries. | `settings:patch` |
+| `set_auto_live_kinds` | change | main | Choose what Auto live may put on the screens by itself besides the slides linked to a session: verses, points, applications, quotes, summaries. | `settings:patch` |
 
 ### recorder — Recording
 
@@ -297,10 +300,10 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `set_setting` | change | main | Change one setting by its key (read scope "settings" shows them with their meaning). | `settings:patch` |
 | `add_input` | change | main | Add a video input (a camera or capture card the screens can show live) or an audio input (a sound input a video input can take its sound from), in Settings → Inputs. | `settings:patch` |
-| `update_input` | change | main | Change a video or audio input: its name, device, and for video its resolution, frame rate, sound and mirror. | `settings:patch` |
+| `update_input` | change | main | Change a video or audio input: its name, device, and for video its resolution, frame rate, sound, mirror and framing (zoom, pan, tilt, Auto framing). | `settings:patch` |
 | `remove_input` | change | main | Remove a video or audio input from Settings → Inputs; slides that show a removed video input show nothing there. | `settings:patch` |
+| `set_setting` | change | main | Change one setting by its key (read scope "settings" shows them with their meaning). | `settings:patch` |
 | `remove_ai_key` | destructive | main | Forget a stored AI provider key (a new one is typed in Settings › AI providers). | `settings:clearSecret` |
 | `test_ai_provider` | read | main | Check that an AI provider answers with the key stored for it. | `ai:testProvider` |
 | `reset_settings` | destructive | main | Put every setting back to its default (the library is untouched). | `settings:reset` |
@@ -317,7 +320,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `export_slide_images` | change | main | Save every slide of an item as a picture. | `doc:exportSlideImages` |
 | `import_files` | change | main | Import documents into the library: AutoSermon files, PowerPoint, ProPresenter, Word, PDF, text, lyrics (attached, or picked by the operator). | `doc:import`, `library:saveItem`, `library:deleteItem`, `library:purgeDeleted` |
 | `import_service_documents` | change | main | Build a whole service from the documents a church sends before it: the run sheet and the song sheets together (a schedule and a playlist). | `service:import` |
-| `import_text` | change | main | Turn pasted words into slides through a text import template (Quick import), as a new item or added to one. | `doc:importText`, `library:saveItem` |
+| `import_text` | change | main | Turn pasted words into slides, through a text import template or by lines (Import text), as a new item or added to one. | `doc:importText`, `library:saveItem` |
 | `scan_propresenter` | read | main | Look at a ProPresenter workspace: its libraries, media folders and playlists (the operator picks the folder when no path is given). | `propresenter:scan`, `propresenter:pickWorkspace` |
 | `import_propresenter` | change | renderer | Import chosen libraries, media folders and playlists from a ProPresenter workspace (scan it first). Safe to run again. | `propresenter:sync`, `propresenter:scan`, store.runProPresenterSync |
 | `cancel_propresenter_import` | change | main | Stop a running ProPresenter import (what is in stays). | `propresenter:cancelSync`, store.cancelProPresenterSync |
@@ -327,7 +330,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `start_server` | change | main | Start the local server: the web display, the phone remote, the media upload page, sync and the API. | `server:start`, store.refreshServer |
-| `stop_server` | change | main | Stop the local server. | `server:stop` |
+| `stop_server` | change | main | Stop the local server, which switches the web display off too. | `server:stop`, `settings:patch` |
 | `copy_link` | change | main | Copy a link to the clipboard: the web display, the phone remote, the media upload page or the API. | `server:status`, `system:clipboardWrite` |
 | `set_sync` | change | main | Keep other AutoSermons in step: the sync mode and the other computers’ addresses. | `settings:patch` |
 
@@ -335,7 +338,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `add_midi_binding` | change | main | Make a MIDI note or controller do an action (next slide, clear, blackout, timer…). | `settings:patch` |
+| `add_midi_binding` | change | main | Make a MIDI note or controller do an action (next slide, clear, timer…). | `settings:patch` |
 | `remove_midi_binding` | change | main | Remove a MIDI binding. | `settings:patch` |
 | `set_hotkey` | change | main | Change a keyboard shortcut, or turn it on or off. | `settings:patch` |
 
@@ -371,7 +374,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer, recorder, stream, settings. | store.setScreen, store.showPlaylist |
+| `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer (Schedule), recorder, stream, settings. | store.setScreen, store.showPlaylist |
 | `open_settings` | read | renderer | Open a Settings page (and tab). | store.setSettingsPage |
 | `open_item` | read | renderer | Show an item’s slides on the Presentation screen, with a slide selected. | store.revealItem, store.showOpenItem, store.setScreen |
 | `select_slide` | read | renderer | Select a slide of the item that is open. | store.selectSlide |
@@ -384,8 +387,8 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_stage_layout_editor` | read | renderer | Open the stage layout editor (on a layout, for a stage screen). | store.openStageEditor |
 | `open_playlist` | read | renderer | Open a playlist in the Library tab. | store.showPlaylist, store.setActivePlaylist |
 | `open_folder` | read | renderer | Show a folder’s items in the Library tab. | store.setLibraryView |
-| `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
-| `close_windows` | read | renderer | Close every open window and editor, except an editor with unsaved edits. | store.closeOverlays |
+| `open_window` | read | renderer | Open a window: media, translations, import text (paste words into slides), the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
+| `close_windows` | read | renderer | Close every open window and editor, saving what is being edited. An editor whose changes could not be saved stays open. | store.closeOverlays |
 | `set_view` | change | renderer | Show slides as a grid or a list, and how big the thumbnails are. | store.setView, store.setThumbWidth |
 | `show_rail_tab` | read | renderer | Show Audio, Messages, Props, Stage, Timer or Macros in the right column of the Presentation and Bible screens. | store.setRailTab, store.setScreen |
 | `set_bible_tab` | read | renderer | Switch the Bible screen between its chapter browser and the chat search. | store.setVerseTab, store.setScreen |
@@ -400,7 +403,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (61)
+## Read scopes (62)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -420,19 +423,19 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `message_themes` | main | Message themes with their layers. |
 | `message_theme` | main | One message theme (id). |
 | `macros` | main | Macros with their actions, and the collections they are in, in order. |
-| `themes` | main | Themes by category, with their text boxes; Scripture and AI notes hold the ones made for verses and AI notes. |
+| `themes` | main | Themes by category, with their text boxes; Scripture and AI notes hold the ones made for verses and AI notes. A screen or a look can also have no theme for its slides: As designed, slides as they were made. |
 | `theme` | main | One theme (id). |
 | `stage_layouts` | main | Stage layouts with their objects. |
 | `stage_layout` | main | One stage layout (id). |
-| `outputs` | main | The screens: role, theme, the themes verses and AI notes are set in with the boxes that take them, stage layout, colour, layers, monitor. |
-| `looks` | main | Saved looks: each audience screen’s layers, theme and the themes verses and AI notes are set in, and which one is live. |
+| `outputs` | main | The screens: role, theme (As designed when it has none), the themes verses and AI notes are set in with the boxes that take them, stage layout, colour, layers, monitor. |
+| `looks` | main | Saved looks: each audience screen’s layers, theme (As designed is none: slides as they were made) and the themes verses and AI notes are set in, and which one is live. |
 | `displays` | main | Monitors connected. |
 | `program` | main | What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message. |
 | `inputs` | main | Video inputs (cameras and capture cards the screens show live) and audio inputs, from Settings → Inputs; read scope "devices" lists what is plugged in. |
-| `timer` | main | The timer and the schedule loaded in it. |
+| `timer` | main | Every timer, with where it stands, the session running on it and what it does by itself; and the loaded schedule, with the timer it runs on and its current session. |
 | `schedules` | main | Schedules (orders of service). |
 | `schedule` | main | One schedule (id) with its sessions. |
-| `director` | main | Whether the app is running the service, where it is, and the songs and presentation each item follows. |
+| `director` | main | Whether the app is running the service, where it is, and the presentation or playlist each session follows. |
 | `translations` | main | Installed Bible translations, the one in use and the starred ones. |
 | `catalog` | main | Translations that can be installed or bought. |
 | `verses` | main | The words of a passage (ref, translation). |
@@ -455,25 +458,25 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `midi` | main | MIDI bindings and settings. |
 | `hotkeys` | main | Keyboard shortcuts. |
 | `permissions` | main | Microphone, camera and network permission. |
-| `app` | main | Version, platform, disk space. |
+| `app` | main | Version, platform, disk space, and whether PowerPoint is on this computer. |
 | `attachments` | main | Files attached in this conversation. |
 | `attachment_text` | main | The words of an attached text file (id). |
 | `undo` | main | What undo_last can put back, newest last. |
 | `devices` | renderer | Microphones, cameras and MIDI devices this computer has, with the ones chosen. |
-| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item the operator has scrolled the deck to and the library highlights, while the open item stays the one Next and the toolbar act on (scrolledTo), editors, and a timer change typed but not yet put on the clock by Reset (timerAwaitingReset). |
+| `fonts` | renderer | The fonts a text box can be set in: the ones that come with AutoSermon, and the ones installed on this computer. |
+| `ui` | renderer | What the window has open: screen, settings page, item and slide selected, whether the deck shows the open playlist with the item at openEntry or the item on its own (deck), the item the operator has scrolled the deck to and the library highlights, while the open item stays the one Next and the toolbar act on (scrolledTo) and editors. |
 | `detections` | renderer | Verses the transcript raised (the Detected panel), newest first, each with its version; heldBack marks a chapter heard without its verse, which Auto live leaves for the operator. |
 | `notes` | renderer | AI notes from the sermon (the notes panel), newest first. |
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (264)
+## IPC keys (274)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
 | `app:info` | `open_app_folder`, read `app` |  |
 | `app:quit` | `quit_app` |  |
-| `app:setUnsaved` | — | An editor saying it holds unsaved edits, so closing the window asks first; not an operator act. |
-| `app:reportError` | — | A window passing on an error it caught, for the error report; not an operator act. |
+| `app:setUnsaved` | — | An editor saying it holds edits not saved yet, so closing the window saves them first; not an operator act. |
 | `editor:keepDraft` | — | The editor keeping its own unsaved draft on disk as it changes, so a crash does not lose it; not an operator act. |
 | `editor:dropDraft` | — | The editor letting its kept draft go once it is saved or discarded; not an operator act. |
 | `editor:drafts` | — | The drafts kept for the next start to offer back (the editor and the recovery window read them); not an operator act. |
@@ -488,6 +491,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `app:checkUpdates` | `check_updates` |  |
 | `app:downloadUpdate` | `download_update` |  |
 | `app:installUpdate` | `install_update` |  |
+| `app:reportError` | — | A window passing on an error it caught, for the error report; not an operator act. |
 | `account:state` | read `account` |  |
 | `account:signIn` | — | The browser sign-in shows the operator a code to enter; it is started from Settings › Account, which sign_in opens. |
 | `account:cancelSignIn` | — | Part of the sign-in the operator carries out in Settings › Account. |
@@ -508,8 +512,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `window:close` | — | Closing the window quits AutoSermon; quit_app asks first. |
 | `window:isMaximized` | — | Window chrome state, for the title bar’s button. |
 | `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
-| `settings:get` | read `settings`, `inputs` |  |
-| `settings:patch` | `set_default_theme`, `set_scripture_theme`, `set_notes_theme`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `set_setting`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
+| `settings:get` | read `settings`, read `inputs` |  |
+| `settings:patch` | `set_default_theme`, `set_scripture_theme`, `set_notes_theme`, `add_input`, `update_input`, `remove_input`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `add_stream_camera`, `update_stream_camera`, `remove_stream_camera`, `add_switch_rule`, `update_switch_rule`, `move_switch_rule`, `remove_switch_rule`, `set_setting`, `stop_server`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
 | `settings:reset` | `reset_settings` |  |
 | `settings:setSecret` | — | Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant. |
 | `settings:clearSecret` | `remove_ai_key` |  |
@@ -517,9 +521,9 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `settings:import` | `import_settings` |  |
 | `service:import` | `import_service_documents` |  |
 | `library:snapshot` | — | The whole library in one answer (tens of megabytes for a large church); the read scopes page it instead. |
-| `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `stage_layouts`, read `schedules`, read `media_shelves`, read `macros` |  |
+| `library:parts` | read `library`, read `items`, read `item`, read `playlists`, read `playlist`, read `folders`, read `recovery`, read `templates`, read `props`, read `messages`, read `message_themes`, read `themes`, read `stage_layouts`, read `schedules`, read `media_shelves`, read `macros`, read `timer` |  |
 | `library:looks` | — | What an output window paints with; read scopes themes and stage_layouts cover it. |
-| `library:saveItem` | `create_item`, `update_item`, `recap_slides`, `add_slides`, `add_media_slides`, `update_slide`, `delete_slides`, `move_slide`, `duplicate_slide`, `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `set_slide_actions`, `add_slide_action`, `remove_slide_action`, `apply_theme`, `import_files`, `import_text` |  |
+| `library:saveItem` | `create_item`, `update_item`, `recap_slides`, `add_slides`, `add_media_slides`, `update_slide`, `delete_slides`, `disable_slides`, `set_go_to_next`, `move_slide`, `duplicate_slide`, `add_layer`, `update_layer`, `remove_layer`, `arrange_layer`, `set_slide_actions`, `add_slide_action`, `remove_slide_action`, `apply_theme`, `import_files`, `import_text` |  |
 | `library:saveItems` | — | One change to a selection of items saved in one call; update_item and apply_theme make the same change to each. |
 | `library:deleteItem` | `delete_item`, `import_files` |  |
 | `library:restoreItem` | `restore_deleted` |  |
@@ -536,7 +540,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library:deleteTheme` | `delete_theme` |  |
 | `library:saveTemplate` | `create_template`, `update_template` |  |
 | `library:deleteTemplate` | `delete_template` |  |
-| `library:saveSchedule` | `create_schedule`, `update_schedule`, `add_session`, `update_session`, `remove_session`, `move_session`, `duplicate_schedule`, `schedule_from_playlist`, `schedule_from_peer`, `schedule_from_image` |  |
+| `library:saveSchedule` | `create_schedule`, `update_schedule`, `add_session`, `update_session`, `remove_session`, `move_session`, `duplicate_schedule`, `schedule_from_peer`, `schedule_from_image` |  |
 | `library:deleteSchedule` | `delete_schedule` |  |
 | `library:saveThemeCategory` | `create_theme_category`, `rename_theme_category` |  |
 | `library:deleteThemeCategory` | `delete_theme_category` |  |
@@ -556,6 +560,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `messages:deleteTheme` | `delete_message_theme` |  |
 | `doc:export` | `export` |  |
 | `doc:import` | `import_files` |  |
+| `doc:hasPowerPoint` | read `app` |  |
+| `doc:textIsLyrics` | read `app` |  |
 | `doc:exportSlideImages` | `export_slide_images` |  |
 | `doc:importText` | `import_text` |  |
 | `doc:openDialog` | — | A file picker for another screen’s flow. The assistant takes files as attachments, and the import actions open their own pickers. |
@@ -592,8 +598,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `bible:search` | `search_scripture` |  |
 | `bible:compare` | read `compare` |  |
 | `bible:buildIndex` | `build_search_index` |  |
-| `bible:buy` | `buy_translation` |  |
 | `bible:exportDetections` | — | A text file of this session’s own detected verses; the assistant already reads every one of them whole through read scope "detections" and can give them back in its own reply, which does not need a file. |
+| `bible:buy` | `buy_translation` |  |
 | `transcribe:start` | `start_service`, `start_transcription` |  |
 | `transcribe:stop` | `stop_transcription` |  |
 | `transcribe:pushAudio` | — | The window’s microphone stream to the recogniser, not something a person does. |
@@ -622,6 +628,11 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `transcribe:setupModel` | `setup_speech_model` |  |
 | `program:show` | `show_slide`, `show_scripture` |  |
 | `program:clear` | `clear` |  |
+| `program:showVideoInput` | `show_video_input` |  |
+| `program:clearVideoInput` | `clear` |  |
+| `program:playAudio` | `play_audio` |  |
+| `program:audioTransport` | `audio_controls` |  |
+| `program:clearAudio` | `clear` |  |
 | `program:retranslate` | `retranslate_live` |  |
 | `program:showMedia` | `show_media` |  |
 | `program:clearMedia` | `clear` |  |
@@ -629,7 +640,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:clearSlide` | `clear` |  |
 | `program:setLive` | `set_output_live` |  |
 | `program:setStageLive` | `set_stage_live` |  |
-| `program:blackout` | `blackout` |  |
+| `program:blackout` | — | What the HTTP API and a followed computer black the screens out with; in the app Clear all does it (clear). |
 | `program:setDisplay` | `set_output_display` |  |
 | `program:stageMessage` | `show_stage_message`, `clear_stage_message` |  |
 | `program:stageLayout` | `set_stage_layout` |  |
@@ -643,25 +654,20 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:hideMessage` | `hide_message` |  |
 | `program:toggleMessage` | `toggle_message` |  |
 | `program:clearMessages` | `clear` |  |
-| `program:showVideoInput` | `show_video_input` |  |
-| `program:clearVideoInput` | `clear` |  |
-| `program:playAudio` | `play_audio` |  |
-| `program:audioTransport` | `audio_controls` |  |
-| `program:clearAudio` | `clear` |  |
 | `program:outputs` | read `outputs` |  |
 | `program:addOutput` | `add_output` |  |
 | `program:removeOutput` | `remove_output` |  |
-| `program:looks` | read `looks` |  |
-| `program:applyLook` | `use_look` |  |
-| `program:saveLook` | `update_look`, `set_scripture_theme`, `set_notes_theme` |  |
-| `program:newLook` | `new_look` |  |
-| `program:removeLook` | `remove_look` |  |
-| `program:updateOutput` | `update_output`, `set_scripture_theme`, `set_notes_theme` |  |
+| `program:updateOutput` | `set_scripture_theme`, `set_notes_theme`, `update_output` |  |
 | `program:setupScreens` | `setup_screens` |  |
-| `program:identifyScreens` | `identify_screens` |  |
 | `program:displays` | read `displays` |  |
+| `program:identifyScreens` | `identify_screens` |  |
 | `program:state` | read `program` |  |
 | `program:snapshot` | — | A picture of the output for previews; the assistant reads the program state instead. |
+| `program:looks` | read `looks` |  |
+| `program:applyLook` | `use_look` |  |
+| `program:saveLook` | `set_scripture_theme`, `set_notes_theme`, `update_look` |  |
+| `program:newLook` | `new_look` |  |
+| `program:removeLook` | `remove_look` |  |
 | `director:state` | read `director` |  |
 | `director:start` | `start_service` |  |
 | `director:stop` | `stop_service` |  |
@@ -669,16 +675,21 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `director:use` | `start_service`, `choose_service` |  |
 | `director:goToSegment` | `go_to_segment` |  |
 | `director:resume` | `resume_service` |  |
-| `timer:set` | `set_timer`, `set_timer_options` |  |
-| `timer:start` | `set_timer`, `start_timer` |  |
+| `timers:save` | `set_timer`, `create_timer`, `update_timer` |  |
+| `timers:delete` | `delete_timer` |  |
+| `timers:states` | read `timer` |  |
+| `timers:start` | `set_timer`, `start_timer`, `create_timer` |  |
+| `timers:pause` | `pause_timer` |  |
+| `timers:reset` | `set_timer`, `reset_timer` |  |
+| `timer:set` | `set_timer_options` |  |
+| `timer:start` | `start_timer` |  |
 | `timer:pause` | `pause_timer` |  |
 | `timer:reset` | `reset_timer` |  |
 | `timer:startSession` | `start_session` |  |
 | `timer:next` | `timer_next` |  |
-| `timer:setSchedule` | `create_schedule`, `update_schedule`, `add_session`, `update_session`, `remove_session`, `move_session`, `load_schedule`, `delete_schedule`, `schedule_from_playlist`, `schedule_from_peer`, `schedule_from_image` |  |
+| `timer:setSchedule` | `create_schedule`, `update_schedule`, `add_session`, `update_session`, `remove_session`, `move_session`, `load_schedule`, `delete_schedule`, `schedule_from_peer`, `schedule_from_image`, `start_service`, `choose_service` |  |
 | `timer:resetTriggers` | `reset_triggers` |  |
 | `timer:state` | read `timer` |  |
-| `timer:sessionFromPlaylist` | `schedule_from_playlist` |  |
 | `timer:scheduleFromPeer` | `schedule_from_peer` |  |
 | `recorder:start` | `start_recording` |  |
 | `recorder:stop` | `stop_recording` |  |
@@ -700,13 +711,16 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stream:take` | `take_suggestion` |  |
 | `stream:setOverlay` | `set_stream_overlay` |  |
 | `stream:setAutoMode` | `set_auto_switching` |  |
+| `stream:graphicsCover` | — | The graphics screen telling the stream whether a look fills it, for the cut to the ATEM’s graphics input; plumbing between windows (the settings are stream.atem.graphics*). |
 | `stream:watch` | — | The Stream page saying it is open, so the stream window runs its cameras; not an operator act. |
 | `stream:visionFiles` | — | The stream window fetching its person detector; plumbing between windows. |
+| `inputs:showing` | — | A window saying which video inputs it shows, so Auto framing runs only for those; plumbing between windows. |
+| `inputs:inUse` | — | The operator window asking which video inputs are on show, for Auto framing; plumbing between windows. |
+| `inputs:framing` | — | The operator window telling the screens where Auto framing aims each camera; update_input turns it on. |
 | `stream:engineChunk` | — | The stream window handing its recording to the encoder; plumbing between windows. |
 | `stream:engineStatus` | — | The stream window reporting its devices; plumbing between windows. |
 | `stream:engineSignals` | — | The stream window reporting what each camera shows; plumbing between windows. |
 | `stream:engineFrame` | — | The stream window sending a still to the online vision model; plumbing between windows. |
-| `stream:graphicsCover` | — | The graphics screen telling the stream whether a look fills it, for the cut to the ATEM’s graphics input; plumbing between windows (the settings are stream.atem.graphics*). |
 | `atem:connect` | `connect_atem` |  |
 | `atem:disconnect` | `disconnect_atem` |  |
 | `atem:command` | `atem_fade_to_black`, `atem_key`, `atem_downstream_key`, `atem_transition`, `atem_fader`, `run_atem_macro`, `atem_recording`, `atem_audio`, `atem_multiview_window` |  |
@@ -777,7 +791,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `addNewSlides` | `add_slides` | |
 | `fileSlides` | `create_item`, `add_slides` | |
 | `updateSlide` | `update_slide`, `update_layer`, `add_layer`, `remove_layer` | |
-| `updateSlides` | `update_slide`, `apply_theme` | |
+| `updateSlides` | `update_slide`, `disable_slides`, `apply_theme` | |
 | `removeSlide` | `delete_slides` | |
 | `moveSlide` | `move_slide` | |
 | `savePlaylist` | `update_playlist`, `add_to_playlist`, `remove_from_playlist`, `reorder_playlist`, `add_playlist_heading` | |
@@ -788,15 +802,17 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `arrangePlaylists` | `move_playlist` | |
 | `saveTheme` | `create_theme`, `update_theme`, `duplicate_theme` | |
 | `saveProp` | `create_prop`, `update_prop`, `duplicate_prop` | |
+| `saveMacro` | `create_macro`, `update_macro`, `duplicate_macro` | |
+| `deleteMacro` | `delete_macro` | |
+| `saveMacroCollections` | `macro_collection`, `place_macro` | |
+| `triggerMacro` | `run_macro` | |
+| `saveTimer` | `set_timer`, `create_timer`, `update_timer` | |
+| `deleteTimer` | `delete_timer` | |
 | `deleteProp` | `delete_prop` | |
 | `saveMessage` | `create_message`, `update_message` | |
 | `deleteMessage` | `delete_message` | |
 | `saveMessageTheme` | `create_message_theme`, `update_message_theme` | |
 | `deleteMessageTheme` | `delete_message_theme` | |
-| `saveMacro` | `create_macro`, `update_macro`, `duplicate_macro` | |
-| `deleteMacro` | `delete_macro` | |
-| `saveMacroCollections` | `macro_collection`, `place_macro` | |
-| `triggerMacro` | `run_macro` | |
 | `saveStageLayout` | `create_stage_layout`, `update_stage_layout`, `add_stage_object`, `update_stage_object`, `remove_stage_object` | |
 | `deleteStageLayout` | `delete_stage_layout` | |
 | `duplicateStageLayout` | `duplicate_stage_layout` | |
@@ -845,9 +861,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setUpdateHistory` | `set_setting` | |
 | `clearHistory` | — | Clears the Chat tab’s past searches on screen; nothing is kept to lose or change. |
 | `addToHistory` | — | Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand. |
-| `refreshTimer` | — | The window following the Timer; it does so on every change. |
-| `editTimer` | `set_timer` | |
-| `resetTimer` | `reset_timer`, `set_timer` | |
+| `refreshTimer` | — | The window following the schedule; it does so on every change. |
 | `setOverlay` | `open_window` | |
 | `closeOverlays` | `close_windows` | |
 | `openEditor` | `open_editor` | |

@@ -26,21 +26,21 @@ describe('chunkWords', () => {
 })
 
 describe('quoteChunks', () => {
-  it('asks at several scales when no maximum is set', () => {
-    const got = quoteChunks(words(40), 6, 0)
+  it('asks at several scales', () => {
+    const got = quoteChunks(words(40))
     const sizes = new Set(got.map((c) => c.split(' ').length))
     expect(sizes.size).toBeGreaterThan(1)
     expect(Math.min(...sizes)).toBeLessThanOrEqual(8)
     expect(Math.max(...sizes)).toBeGreaterThanOrEqual(22)
   })
 
-  it('honours a maximum the operator set', () => {
-    const got = quoteChunks(words(40), 6, 10)
-    expect(got.every((c) => c.split(' ').length <= 10)).toBe(true)
+  it('asks nothing about fewer than six words', () => {
+    expect(quoteChunks(words(5))).toEqual([])
+    expect(quoteChunks(words(6))).toEqual([words(6).join(' ')])
   })
 
   it('only asks about pieces reaching into the newest line', () => {
-    const got = quoteChunks(words(60), 6, 0, 40)
+    const got = quoteChunks(words(60), 40)
     // Nothing wholly inside the first forty words, which were asked about when
     // they were new.
     expect(got.every((c) => Number(c.split(' ').pop()!.slice(1)) >= 40)).toBe(true)
@@ -48,11 +48,11 @@ describe('quoteChunks', () => {
   })
 
   it('still spans the join, so a quote split across two lines is found whole', () => {
-    const got = quoteChunks(words(60), 6, 0, 40)
+    const got = quoteChunks(words(60), 40)
     expect(got.some((c) => Number(c.split(' ')[0].slice(1)) < 40)).toBe(true)
   })
 
   it('never drops everything when the prior count overshoots', () => {
-    expect(quoteChunks(words(30), 6, 0, 999).length).toBeGreaterThan(0)
+    expect(quoteChunks(words(30), 999).length).toBeGreaterThan(0)
   })
 })

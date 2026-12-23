@@ -12,9 +12,8 @@
  * onto an item's slides — is shared with the main process and lives in
  * @shared/theming; it is re-exported here for the renderer.
  */
-import type { Layer, Slide, Theme } from '@shared/types'
-import { isThemeLayer } from '@shared/theming'
-import { themedLayers } from '@shared/text-slots'
+import type { Slide, Theme } from '@shared/types'
+import { slideInTheme } from '@shared/slide-box'
 
 export {
   copiedLayerId,
@@ -27,25 +26,17 @@ export {
   newSlideTheme
 } from '@shared/theming'
 
+/**
+ * The slide as the screen's theme paints it (shared/slide-box.ts): the
+ * theme's background; each text box styled and placed by the theme box it
+ * matches, by name or by what its name says it is (shared/text-slots.ts), so
+ * a theme that says "lower third" places one box there, never every text
+ * layer on top of each other; the theme's logos and lower thirds under the
+ * slide's content unless the theme puts them in front (Theme.stack); an item
+ * theme's own logos giving way to the screen's, since two logos is nobody's
+ * design; and in a theme with a slide box, the slide's own pictures and
+ * videos scaled to fit in it.
+ */
 export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined): Slide {
-  if (!theme) return slide
-  const layers: Layer[] = [
-    /*
-     * An item theme's own logos give way to the screen's. The screen's theme
-     * restyles the slide for that screen, and two logos is nobody's design.
-     */
-    /*
-     * Each text box styled and placed by the theme box it matches, by name or
-     * by what its name says it is (shared/text-slots.ts). A theme that says
-     * "lower third" places one box in it, never every text layer on top of
-     * each other.
-     */
-    // Logos and lower thirds the theme carries lie under the slide's content unless the theme puts them in front (Theme.stack).
-    ...themedLayers(
-      slide.layers.filter((l) => !isThemeLayer(l)),
-      theme.layers,
-      theme
-    )
-  ]
-  return { ...slide, background: { ...theme.background }, layers }
+  return theme ? slideInTheme(slide, theme) : slide
 }

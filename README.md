@@ -9,9 +9,9 @@ A cross-platform desktop app for macOS (Apple Silicon + Intel) and Windows.
 
 | Workspace | What it's for |
 | --- | --- |
-| **Service** | Playlists, service items, the slide grid, the program output and the live transcript. The screen an operator lives on during a service. |
+| **Service** | Playlists, presentations, the slide grid, the program output and the live transcript. The screen an operator lives on during a service. |
 | **Bible** | Scripture search, the chapter browser, and the feed of verses detected from the sermon as it's preached. |
-| **Timer** | The service schedule: countdowns, per-session timers, ministers, and slide triggers. |
+| **Schedule** | The order of service: sessions with their times, ministers and slide triggers, on the timer you choose. |
 | **Recorder** | Video and audio capture of the service. |
 | **Assistant** | An AI assistant that can act across the app — build slides, find verses, set timers, edit the schedule. |
 | **Settings** | 17 pages covering transcription, scripture/AI, displays, themes, templates, network, hotkeys and more. |
@@ -98,7 +98,7 @@ Every AutoSermon document is a zip container with a `manifest.json`, a
 | Extension | Contains |
 | --- | --- |
 | `.assvc` | A whole service: playlist, every item, its themes and schedule |
-| `.asitem` | One song or presentation |
+| `.asitem` | One presentation |
 | `.astheme` | A theme |
 | `.astpl` | A text-import template |
 | `.assched` | A service schedule |

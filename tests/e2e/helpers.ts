@@ -5,7 +5,7 @@
  * userData directory, so tests exercise the real main process, the real IPC
  * layer and the real on-disk library — not a mocked renderer.
  */
-import { _electron as electron, type CDPSession, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { _electron as electron, expect, type CDPSession, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -104,6 +104,19 @@ export const devModels = (): string => {
     : join(homedir(), '.config', 'autosermon', 'models')
 }
 
+/**
+ * Picks a font in a Font family list, by typing its name: the list holds every
+ * font on the computer and draws only its first rows.
+ */
+export async function pickFont(scope: Locator, name: string): Promise<void> {
+  const list = scope.getByRole('combobox', { name: 'Font family' })
+  await list.click()
+  const page = scope.page()
+  await page.getByLabel('Search font family').fill(name)
+  await page.locator(`[role="listbox"][aria-label="Font family"] [role="option"][data-value="${name}"]`).click()
+  await expect(list).toHaveAttribute('data-value', name)
+}
+
 /** Whether the in-app Clerk sign-in form can be exercised on this machine. */
 export const hasClerkKey = (): boolean => hasSecret('AUTOSERMON_CLERK_PUBLISHABLE_KEY')
 
@@ -153,7 +166,8 @@ export async function launch(
     args: [
       // Where the machine has a keyring, the app uses it, as it would outside the harness (keyring-preload.cjs).
       ...(!packaged && process.env.AUTOSERMON_E2E_KEYRING === '1' ? ['-r', join(ROOT, 'tests/e2e/keyring-preload.cjs')] : []),
-      ...(packaged ? [] : [join(ROOT, 'out/main/index.js'), '--no-sandbox']),
+      // A build kept somewhere else (electron-vite build --outDir), while an app is open on the usual one.
+      ...(packaged ? [] : [join(ROOT, process.env.AUTOSERMON_E2E_OUT || 'out', 'main/index.js'), '--no-sandbox']),
       // Keep CI runners honest: no GPU, deterministic window size.
       ...(options.gpu ? [] : ['--disable-gpu']),
       /*
@@ -407,7 +421,7 @@ export const nav = {
   service: 'header nav button:has-text("Presentation")',
   stream: 'header nav button:has-text("Stream")',
   bible: 'header nav button:has-text("Bible")',
-  timer: 'header nav button:has-text("Timer")',
+  timer: 'header nav button:has-text("Schedule")',
   recorder: 'header nav button:has-text("Recorder")',
   assistant: 'header nav button:has-text("Assistant")'
 }

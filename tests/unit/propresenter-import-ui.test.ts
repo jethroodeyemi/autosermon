@@ -232,7 +232,7 @@ describe('the progress bar', () => {
 describe('what happened when it finished', () => {
   it('reads the first import of the whole workspace', () => {
     expect(outcomeLines(FIRST_RUN)).toEqual([
-      { label: 'Items', value: `${grouped(3260)} added` },
+      { label: 'Presentations', value: `${grouped(3260)} added` },
       { label: 'Folders', value: '8 added' },
       { label: 'Slides', value: `${grouped(34_599)} · ${grouped(62_885)} lines` },
       { label: 'Playlists', value: '8 added' }
@@ -244,7 +244,7 @@ describe('what happened when it finished', () => {
     // Seven rows of zero with the one real number buried in them is not a
     // report. No media was chosen either time, so no media row at all.
     expect(outcomeLines(SECOND_RUN)).toEqual([
-      { label: 'Items', value: `${grouped(3260)} unchanged` },
+      { label: 'Presentations', value: `${grouped(3260)} unchanged` },
       { label: 'Slides', value: `${grouped(34_599)} · ${grouped(62_885)} lines` },
       { label: 'Playlists', value: '8 unchanged' }
     ])
@@ -259,13 +259,13 @@ describe('what happened when it finished', () => {
 
   it('names the parts of the workspace that did not arrive whole', () => {
     /*
-     * Items, not songs. Importing the eight libraries other than Songs left 19
+     * Presentations, not songs. Importing the eight libraries other than Songs left 19
      * empty, and those are countdowns and lower thirds that were never going
      * to hold text.
      */
     expect(outcomeWarnings(FIRST_RUN)).toEqual([
       '2 files could not be read.',
-      '35 items imported with no slides.'
+      '35 presentations imported with no slides.'
     ])
     expect(outcomeWarnings({ ...FIRST_RUN, unreadable: 0, emptyItems: 0, playlistItemsMissing: 1 })).toEqual([
       '1 playlist entry points at a presentation that was not imported.'
@@ -275,7 +275,7 @@ describe('what happened when it finished', () => {
 
   it('says a stopped import kept what it had', () => {
     expect(outcomeHeadline({ ...FIRST_RUN, cancelled: true, elapsedMs: 1200 })).toBe(
-      'Stopped after 1.2 s. Items imported so far are kept.'
+      'Stopped after 1.2 s. Presentations imported so far are kept.'
     )
   })
 

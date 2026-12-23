@@ -427,7 +427,7 @@ export const MediaModal: React.FC = () => {
        */
       const itemId = st.activeItemId
       if (!itemId) {
-        push('warn', 'Open a service item first.')
+        push('warn', 'Open a presentation first.')
         return
       }
       await st.addSlides(itemId, slides)
@@ -679,7 +679,7 @@ export const MediaModal: React.FC = () => {
         {mode === 'library' && (
           <div
             className={s.stack}
-            style={fileOver ? { outline: '2px dashed var(--accent)', outlineOffset: 3, borderRadius: 'var(--r-lg)' } : undefined}
+            style={fileOver ? { outline: '2px dashed var(--info)', outlineOffset: 3, borderRadius: 'var(--r-lg)' } : undefined}
             onDragOver={(e) => {
               // Files only: text dragged within the search box is the box's own.
               if (!Array.from(e.dataTransfer.types).includes('Files')) return

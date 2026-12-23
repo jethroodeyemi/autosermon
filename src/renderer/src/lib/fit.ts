@@ -32,6 +32,8 @@ const FIT_STEPS = 12
  * its source, and the epsilon went back to what correctness requires.
  */
 const FIT_EPSILON = 0.01
+/** How far, in CSS pixels, the box's sides worked out from its padding can be from where the layout put them: it rounds to 1/64. */
+const SIDE_ROUNDING = 0.04
 
 /**
  * The painted bounds of an element's text — the glyphs, not the box.
@@ -221,31 +223,64 @@ const anchorShift = (
  * "Scale to fit" and "Shrink only", which are otherwise the same mode under
  * two names. The ceiling is the height of the box, since a single line can
  * never be taller than the space it has to fit in.
+ *
+ * `digits` is for a clock: it is measured with its digits standing at 0
+ * (zeroDigits), so a fit made once for its length holds as it counts.
  */
 export const fitFontSize = (
   outer: HTMLElement,
   inner: HTMLElement,
   base: number,
-  options: { grow?: boolean } = {}
+  options: { grow?: boolean; digits?: boolean } = {}
 ): number => {
   /*
    * Measured with the words at rest. Words that come in a piece at a time
    * (shared/motion.ts) are each moved or scaled by their entrance, and the
    * ink read mid-entrance is where the pieces are passing through: a line
    * rising into a short bar measured as overflowing it, and the lyrics were
-   * fitted down to specks. While this attribute is on, an important rule in
-   * the motion sheet holds each piece's transform at none; an important
-   * declaration outranks an animation without restarting it.
+   * fitted down to specks. A timer's digits start each second larger than
+   * their own element, so no size of theirs was inside it, and the last ten
+   * seconds counted down at one pixel (22 Dec). While this attribute is on,
+   * an important rule in the motion sheet holds each piece's transform, and
+   * the digits', at none; an important declaration outranks an animation
+   * without restarting it.
    */
   inner.setAttribute(FITTING, '')
+  const putBack = options.digits ? zeroDigits(inner) : null
   try {
     return fitFontSizeAtRest(outer, inner, base, options)
   } finally {
+    putBack?.()
     inner.removeAttribute(FITTING)
   }
 }
 
-/** The attribute that holds a box's moving pieces at rest while it is measured (motion.ts motionKeyframes). */
+/** A clock's words with every digit a 0: the same from one second to the next while its length is the same. */
+export const clockShape = (text: string): string => text.replace(/\d/g, '0')
+
+/**
+ * Stands every digit in `el` at 0 until the function it returns is called.
+ *
+ * In a face with no figures of one width the 1 is narrower than the rest, so
+ * a clock fitted at 11:11 passed the sides of its box at 20:00, and one fitted
+ * each second changed size as it counted. A 0 is as wide as a face's digits get.
+ */
+const zeroDigits = (el: HTMLElement): (() => void) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const were: Array<[Node, string]> = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? ''
+    const zeros = clockShape(text)
+    if (zeros === text) continue
+    were.push([node, text])
+    node.nodeValue = zeros
+  }
+  return () => {
+    for (const [node, text] of were) node.nodeValue = text
+  }
+}
+
+/** The attribute that holds a box's moving pieces and pulsing digits at rest while it is measured (motion.ts motionKeyframes). */
 export const FITTING = 'data-fitting'
 
 const fitFontSizeAtRest = (
@@ -262,6 +297,7 @@ const fitFontSizeAtRest = (
   // Measured on the screen and compared there; what is written back is in the box's own pixels.
   const k = drawnScale(outer)
   const slack = FIT_EPSILON * k
+  const rounding = SIDE_ROUNDING * k
 
   const fitsAt = (px: number): boolean => {
     inner.style.fontSize = `${px}px`
@@ -280,6 +316,11 @@ const fitFontSizeAtRest = (
      * third rendered its lyrics at one pixel. Overflow is still caught — text
      * too wide to wrap paints outside this rect, which is the case that
      * matters.
+     *
+     * A timer's digits are in an element only as wide as they are, which no
+     * size of theirs is outside of: a long clock was fitted by its height
+     * alone and cut off at both ends. So the box's own sides count as well,
+     * give or take that fraction of a pixel.
      */
     const sides = inner.getBoundingClientRect()
     const ink = inkBounds(inner)
@@ -287,8 +328,8 @@ const fitFontSizeAtRest = (
     return (
       ink.top + shift >= box.top - slack &&
       ink.bottom + shift <= box.bottom + slack &&
-      ink.left >= sides.left - slack &&
-      ink.right <= sides.right + slack
+      ink.left >= Math.max(sides.left - slack, box.left - rounding) &&
+      ink.right <= Math.min(sides.right + slack, box.right + rounding)
     )
   }
   /** Sizes the text, and puts its ink on the edge it is anchored to. */

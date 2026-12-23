@@ -12,6 +12,7 @@
  */
 import { expect, test } from '@playwright/test'
 import { categoriesIn, goTo, invoke, launch, menuEntry, pickTheme, storeState, type Harness } from './helpers'
+import { saveNow } from './saving'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, Schedule, ServiceItem, Settings, Slide, Theme } from '../../src/shared/types'
 import { defaultTextStyle } from '../../src/shared/defaults'
@@ -163,7 +164,7 @@ test('the editor’s add-slide button takes the item’s theme too', async () =>
 
   await h.page.locator('button[title="Add slide"]').click()
   await h.page.locator('button[title="Add slide"]').click()
-  await h.page.locator('button[title^="Save ("]').click()
+  await saveNow(h.page)
   await expect.poll(async () => (await itemById(made.id)).slides.length, { timeout: 8000 }).toBe(2)
 
   const item = await itemById(made.id)
@@ -204,7 +205,7 @@ test('an item with no theme of its own adds new slides in the default theme', as
   await setOverlay({ editorOpen: true, editorItemId: bare.id })
   await h.page.waitForSelector('text=Slide editor', { timeout: 10_000 })
   await h.page.locator('button[title="Add slide"]').click()
-  await h.page.locator('button[title^="Save ("]').click()
+  await saveNow(h.page)
   await expect.poll(async () => (await itemById(bare.id)).slides.length, { timeout: 8000 }).toBe(3)
   const item = await itemById(bare.id)
   expectWears(item.slides[2]!, GOLD, 'editor slide')
@@ -271,17 +272,18 @@ test('a new presentation starts in the default theme, and looks it', async () =>
   made.slides.forEach((slide, i) => expectWears(slide, GOLD, `new presentation slide ${i + 1}`))
 })
 
-test('a song made through Quick import starts in the default theme', async () => {
+test('a song made through Import text starts in the default theme', async () => {
   await setDefaultTheme(BLUE.id)
   const before = await snapshot()
 
-  await setOverlay({ quickImportOpen: 'song' })
-  const dialog = h.page.getByRole('dialog', { name: 'New song' })
+  await setOverlay({ quickImportOpen: true })
+  const dialog = h.page.getByRole('dialog', { name: 'Import text' })
   await expect(dialog).toBeVisible()
+  await dialog.getByLabel('Import into').selectOption('new')
   await dialog
     .getByLabel('Text to import')
     .fill('[Verse 1]\nBlessed assurance, Jesus is mine\n\n[Chorus]\nThis is my story, this is my song')
-  await dialog.getByLabel('New item name').fill('E2E92 song')
+  await dialog.getByLabel('Presentation name').fill('E2E92 song')
   await dialog.getByRole('button', { name: 'Import', exact: true }).click()
 
   await expect.poll(async () => (await snapshot()).items.length, { timeout: 8000 }).toBe(before.items.length + 1)

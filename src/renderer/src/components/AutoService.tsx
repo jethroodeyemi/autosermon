@@ -4,7 +4,7 @@
  * This used to be a bar above the transcript that asked the operator to pick a
  * playlist first, then start transcription, then turn on Auto live, then press
  * Run service — four decisions to express one intention, and three of them
- * already answered elsewhere. The order of service loaded in the Timer names
+ * already answered elsewhere. The schedule loaded on the Schedule screen names
  * its own songs through the item each segment triggers, so the playlist never
  * needed asking for; and a service running itself with the microphone off or
  * scripture held back is not a thing anybody wants.
@@ -27,7 +27,7 @@ export const AutoService: React.FC = () => {
   /*
    * The schedule as the director resolved it, not as the renderer remembers
    * it. The renderer's copy can be behind — that is how this came to offer to
-   * run a service the Timer was no longer showing.
+   * run a service the Schedule screen was no longer showing.
    */
   const loadedSchedule = useStore((s) => s.schedule)
   const autoLive = useStore((s) => s.autoLive)
@@ -73,7 +73,7 @@ export const AutoService: React.FC = () => {
    *
    * The moment the menu is opened is the moment the answer is needed, and it
    * is the only moment guaranteed to be after whatever the operator last did
-   * in Timer — waiting for the renderer's own copy of the schedule to change
+   * in Schedule — waiting for the renderer's own copy of the schedule to change
    * meant the menu could still be offering the service before last.
    */
   const open = useCallback(
@@ -108,11 +108,11 @@ export const AutoService: React.FC = () => {
     const resolved = await window.autosermon['director:use'](null, state?.playlistId ?? null)
     setState(resolved)
     if (!resolved.scheduleId) {
-      push('warn', 'Load an order of service in Timer first.')
+      push('warn', 'Load a schedule on the Schedule page first.')
       return
     }
     if (resolved.segmentCount === 0) {
-      push('warn', `“${resolved.scheduleName}” has no items.`)
+      push('warn', `“${resolved.scheduleName}” has no sessions.`)
       return
     }
 
@@ -130,10 +130,9 @@ export const AutoService: React.FC = () => {
       setAutoLive(true)
       const next = await window.autosermon['director:start']()
       setState(next)
-      // A session follows only the playlist it names, unless Follow songs outside the session is on.
-      if (next.songCount === 0) {
-        push('warn', 'No songs to follow. Choose a playlist under Songs on a session in Timer.')
-      }
+      // A session follows what it is linked to and nothing else, unless Follow songs outside the session is on.
+      const linked = useStore.getState().schedule?.sessions.some((s) => s.playlistId || s.presentationId)
+      if (next.songCount === 0 && !linked) push('warn', 'Nothing to follow. Link a presentation or playlist to a session in Schedule.')
     } catch (err) {
       if (!transcriptionFailed) push('error', err instanceof Error ? err.message : 'Could not start the service.')
     } finally {
@@ -161,10 +160,10 @@ export const AutoService: React.FC = () => {
   }, [setAutoLive])
 
   /**
-   * Moves a running service onto the order of service the Timer has loaded.
+   * Moves a running service onto the schedule that is loaded.
    *
    * Resolving with no schedule named is what the header already does when
-   * idle, and it means "whatever the Timer is showing". Segment tracking
+   * idle, and it means "whatever is loaded". Segment tracking
    * starts again from the top, which is right: this is a different service.
    */
   const switchToLoaded = useCallback(async (): Promise<void> => {
@@ -202,14 +201,14 @@ export const AutoService: React.FC = () => {
         },
         { sep: true },
         {
-          label: named ? `${at?.segmentCount ?? 0} items, from Timer` : 'No order of service loaded',
+          label: named ? `${at?.segmentCount ?? 0} sessions, from Schedule` : 'No schedule loaded',
           disabled: true,
           onSelect: () => undefined
         }
       ]
     }
     /*
-     * The running order the director is actually in, not the one on the Timer.
+     * The running order the director is actually in, not the one loaded.
      *
      * These are two different things whenever an operator loads or edits a
      * schedule after starting the service, which the director deliberately
@@ -232,7 +231,7 @@ export const AutoService: React.FC = () => {
       ...(at.heldByOperator
         ? [
             { sep: true },
-            { label: `Held on ${at.segmentName ?? 'this item'}`, disabled: true, onSelect: () => undefined },
+            { label: `Held on ${at.segmentName ?? 'this session'}`, disabled: true, onSelect: () => undefined },
             { label: 'Resume order of service', onSelect: () => void resume() }
           ]
         : []),
@@ -305,7 +304,7 @@ export const AutoService: React.FC = () => {
               ? `Running ${name ?? 'the service'}`
               : name
                 ? `Run ${name} automatically`
-                : 'Load an order of service in Timer first'
+                : 'Load a schedule on the Schedule page first'
         }
         onClick={(e) => void open(e.currentTarget)}
         style={{

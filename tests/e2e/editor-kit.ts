@@ -25,6 +25,7 @@ import type {
   TimerLayer
 } from '../../src/shared/types'
 import { invoke, launch, type Harness } from './helpers'
+import { saveNow } from './saving'
 
 /** The editor's canvas, and the audience window's slide. */
 export const CANVAS = '[class*="frameClip"]'
@@ -620,7 +621,7 @@ export class Rig {
   /** Writes the editor's work to the library and waits for it to land. */
   async save(): Promise<void> {
     const before = (await this.saved()).updatedAt
-    await this.page.locator('button[title^="Save ("]').click()
+    await saveNow(this.page)
     await expect
       .poll(async () => (await this.saved()).updatedAt, { timeout: 10_000, message: 'Save did not reach the library' })
       .toBeGreaterThan(before)

@@ -22,7 +22,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync, readdirSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { devModels, invoke, launch, type Harness } from './helpers'
+import { devModels, invoke, launch, NO_AI_KEYS, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
 import { segmentKind } from '../../src/main/services/docs/service-plan'
@@ -129,7 +129,8 @@ test('plays a whole recorded service into the app and writes down what it did', 
     'set DOCS to the church documents, or SONGS to ground-truth song lists'
   )
 
-  const h: Harness = await launch()
+  // No AI provider: a church with no internet on a Sunday morning must still get its service run.
+  const h: Harness = await launch({ env: NO_AI_KEYS })
 
   /* ------------------------------------------------ the speech engine */
 
@@ -158,9 +159,7 @@ test('plays a whole recorded service into the app and writes down what it did', 
     transcription: { mode: 'local', localBinary: binary!, microphoneId: 'no-such-microphone' },
     bible: {
       searchMode: 'offline',
-      // Offline everywhere: a church with no internet on a Sunday morning must
-      // still get its service run.
-      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 },
+      paraphrase: { enabled: true, threshold: 75 },
       general: { autoLiveThreshold: 85 }
     }
   })

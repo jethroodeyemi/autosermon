@@ -147,13 +147,6 @@ test('the sound moves to another screen when its screen is cut or switched off, 
     })
   }
 
-  // That screen cut on its own: the others still show the clip, so one of them sounds instead.
-  await invoke(h.page, 'program:updateOutput', first, { blackout: true })
-  await expect.poll(sounding, { timeout: 20_000 }).toHaveLength(1)
-  expect(await sounding()).not.toContain(first)
-  await invoke(h.page, 'program:updateOutput', first, { blackout: false })
-  await expect.poll(sounding, { timeout: 20_000 }).toEqual([first])
-
   // Switched off: its window closes, and the sound goes to one still open.
   await invoke(h.page, 'program:updateOutput', first, { enabled: false })
   await expect.poll(sounding, { timeout: 20_000 }).toHaveLength(1)

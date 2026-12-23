@@ -11,7 +11,7 @@
 import React, { useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
 import { groupColor } from '@/theme/tokens'
-import { cx, Empty, Spinner } from '@/components/ui'
+import { cx, DisabledIcon, Empty, Spinner } from '@/components/ui'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { RailThumb } from './RailThumb'
 import { useRail } from './rail-view'
@@ -82,13 +82,14 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     data-index={i}
     data-selected={selected || undefined}
     data-live={live || undefined}
+    data-slide-disabled={slide.disabled || undefined}
     className={cx(
       s.slideRow,
       selected && s.slideRowOn,
       dragging && s.dragging,
       drop && (drop === 'after' ? s.dropAfter : s.dropBefore)
     )}
-    title={labelFor(slide, i)}
+    title={slide.disabled ? `${labelFor(slide, i)} · Disabled` : labelFor(slide, i)}
     onClick={() => onSelect(i)}
     onContextMenu={(e) => onContextMenu(i, e)}
     draggable={!themeMode}
@@ -103,13 +104,14 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     >
       {slide.group && <span className={s.groupDot} style={{ background: groupColor[slide.group] ?? 'var(--fg-ghost)' }} />}
       <span className="truncate">{labelFor(slide, i)}</span>
+      {slide.disabled && <DisabledIcon />}
     </span>
     <div className={s.slideGrid}>
       <span className={s.grip} aria-hidden>
         ⋮⋮
       </span>
       {/* The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit). */}
-      <div className={cx(s.thumb, selected && s.thumbOn, live && s.thumbLive)} data-fit-cell="">
+      <div className={cx(s.thumb, selected && s.thumbOn, live && s.thumbLive, slide.disabled && s.thumbOff)} data-fit-cell="">
         <RailThumb slide={slide} near={near} resolveAsset={resolveAsset} />
       </div>
     </div>

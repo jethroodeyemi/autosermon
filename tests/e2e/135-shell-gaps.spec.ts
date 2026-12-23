@@ -30,7 +30,7 @@ import {
   toast
 } from './settings-kit'
 import { writeWorkspace } from './propresenter-fixture'
-import type { BibleTranslation, Output, ProgramState, Settings } from '../../src/shared/types'
+import type { BibleTranslation, ProgramState, Settings } from '../../src/shared/types'
 
 /* ------------------------------------------------------------------ rig */
 
@@ -512,23 +512,4 @@ test.describe('the Bible screen and the header when something fails', () => {
     expect((await settingsOf(h)).ui.theme).toBe(was)
   })
 
-  test('End blackout clears every blacked-out screen it can, and says how many it could not', async () => {
-    const a = await invoke<Output>(h.page, 'program:addOutput', '135 A', null, { windowed: true, enabled: true })
-    const b = await invoke<Output>(h.page, 'program:addOutput', '135 B', null, { windowed: true, enabled: true })
-    await invoke(h.page, 'program:setLive', true)
-    await invoke(h.page, 'program:updateOutput', a.id, { blackout: true })
-    await invoke(h.page, 'program:updateOutput', b.id, { blackout: true })
-
-    await spyIpc(h, ['program:updateOutput'])
-    await failIpc(h, 'program:updateOutput', 1)
-    await h.page.locator('[data-blackout-chip]').click()
-    await expect(toast(h.page, 'Could not end the blackout on 1 screen.')).toBeVisible()
-    const outs = (await invoke<ProgramState>(h.page, 'program:state')).outputs
-    const still = outs.filter((o) => (o.id === a.id || o.id === b.id) && o.blackout)
-    expect(still.length, 'the screen after the failing one was left blacked out').toBe(1)
-
-    await invoke(h.page, 'program:setLive', false)
-    await invoke(h.page, 'program:removeOutput', a.id)
-    await invoke(h.page, 'program:removeOutput', b.id)
-  })
 })

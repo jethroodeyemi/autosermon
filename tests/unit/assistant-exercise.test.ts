@@ -22,6 +22,8 @@ import type {
   AiCompletionRequest,
   AiCompletionResponse,
   AiToolCall,
+  AppTimer,
+  AppTimerState,
   AssistantReply,
   Folder,
   Macro,
@@ -39,8 +41,10 @@ import type {
   StageLayout,
   TextTemplate,
   Theme,
-  ThemeCategory
+  ThemeCategory,
+  TimerState
 } from '../../src/shared/types'
+import { SESSION_TIMER_ID } from '../../src/shared/timers'
 
 vi.mock('electron', () => {
   const display = {
@@ -140,6 +144,26 @@ const exercise = async (action: string, args: Record<string, unknown> = {}, opti
   return { result, reply, card }
 }
 
+/** An action that is turned away, and what the model is told of why. */
+const refused = async (action: string, args: Record<string, unknown>, why: RegExp): Promise<void> => {
+  const call: AiToolCall = { id: `ex-${++calls}`, name: 'act', args: { action, args, explicit: true } }
+  script.push({ text: '', toolCalls: [call] }, { text: 'Done.', toolCalls: [] })
+  await assistant.ask(`Please ${action.replace(/_/g, ' ')}.`, {}, CONV)
+  script.length = 0
+  const result = resultOf(call.id)
+  expect(result.ok, `${action} went through`).toBe(false)
+  expect(String(result.error)).toMatch(why)
+}
+
+/** What the model is told when it looks at a scope. */
+const told = async <T>(args: Record<string, unknown>): Promise<T> => {
+  const call: AiToolCall = { id: `ex-${++calls}`, name: 'read', args }
+  script.push({ text: '', toolCalls: [call] }, { text: 'Done.', toolCalls: [] })
+  await assistant.ask('What is there?', {}, CONV)
+  script.length = 0
+  return resultOf(call.id) as T
+}
+
 /* -------------------------------------------------------------- reading */
 
 const parts = async <T>(key: string): Promise<T[]> => ((await app.call<Record<string, unknown>>('library:parts', [key], null))[key] as T[]) ?? []
@@ -200,7 +224,7 @@ describe('library', () => {
 
   it('create_item, update_item, duplicate_item', async () => {
     const folder = (await parts<Folder>('folders')).find((f) => f.name === 'Presentations') as Folder
-    const made = await exercise('create_item', { name: 'Ex item', kind: 'presentation', slides: ['One', 'Two'], folderId: folder.id })
+    const made = await exercise('create_item', { name: 'Ex item', slides: ['One', 'Two'], folderId: folder.id })
     itemId = made.result.itemId as string
     const created = await item(itemId)
     expect(created).toMatchObject({ name: 'Ex item', kind: 'presentation', folderId: folder.id })
@@ -383,6 +407,29 @@ describe('slides and layers', () => {
     expect((await item(itemId)).slides[1].background).toMatchObject({ type: 'video', assetId: clip.id, loop: true, autoplay: true })
     await exercise('update_slide', { itemId, slide: 1, background: { muted: false, loop: false } })
     expect((await item(itemId)).slides[1].background).toMatchObject({ type: 'video', assetId: clip.id, loop: false, autoplay: true, muted: false })
+  })
+
+  it('disable_slides, and back', async () => {
+    await exercise('disable_slides', { itemId, slides: [1, 2] })
+    expect((await item(itemId)).slides.map((s) => s.disabled ?? false).slice(0, 4)).toEqual([false, true, true, false])
+    await exercise('disable_slides', { itemId, slides: [1, 2], disabled: false })
+    expect((await item(itemId)).slides.some((s) => s.disabled)).toBe(false)
+  })
+
+  it('set_go_to_next: every slide, one of them, the loop, and none again', async () => {
+    await exercise('set_go_to_next', { itemId, seconds: 8 })
+    expect((await item(itemId)).goToNext).toEqual({ seconds: 8, loop: true })
+    await exercise('set_go_to_next', { itemId, slides: [1], seconds: null, loop: false })
+    const mixed = await item(itemId)
+    expect(mixed.goToNext).toEqual({ seconds: 8, loop: false })
+    expect(mixed.slides[1].goToNext).toBeNull()
+    expect(await told({ scope: 'item', id: itemId })).toMatchObject({ goToNext: { seconds: 8, loop: false }, slides: expect.arrayContaining([expect.objectContaining({ index: 1, goToNextSeconds: null })]) })
+    await refused('set_go_to_next', { itemId, slides: [1], loop: true }, /give seconds too/)
+    await refused('set_go_to_next', { itemId }, /Give seconds/)
+
+    await exercise('set_go_to_next', { itemId, seconds: null })
+    expect((await item(itemId)).goToNext).toBeUndefined()
+    expect((await item(itemId)).slides.some((s) => 'goToNext' in s)).toBe(false)
   })
 
   it('delete_slides, move_slide, duplicate_slide', async () => {
@@ -789,7 +836,7 @@ describe('schedules and the Timer’s switches', () => {
     expect((await schedule(scheduleId))?.name).toBe('Ex schedule 2')
   })
 
-  it('load_schedule, duplicate_schedule, schedule_from_playlist, delete_schedule', async () => {
+  it('load_schedule, duplicate_schedule, delete_schedule', async () => {
     await exercise('load_schedule', { scheduleId })
     expect(app.ctx.services.timer?.scheduleId()).toBe(scheduleId)
 
@@ -798,33 +845,139 @@ describe('schedules and the Timer’s switches', () => {
     expect(copied?.sessions.map((s) => s.name)).toEqual(['Welcome', 'Sermon'])
     expect(copied?.sessions[0].id).not.toBe((await schedule(scheduleId))?.sessions[0].id)
 
-    const sample = (await parts<Playlist>('playlists')).find((p) => p.name === 'Sample Service') as Playlist
-    const fromPlaylist = await exercise('schedule_from_playlist', { playlistId: sample.id, load: false })
-    const built = await schedule(fromPlaylist.result.scheduleId)
-    expect(built?.name).toBe('Sample Service (songs)')
-    expect(built?.sessions.length).toBeGreaterThan(0)
-    // A song's session names the playlist under Songs, as an imported service's
-    // does: with Follow songs outside the session off, Auto follows nothing else.
-    const kinds = new Map((await items()).map((i) => [i.id, i.kind]))
-    const lists = (built?.sessions ?? []).map((s) => [kinds.get(s.triggerItemId ?? ''), s.playlistId ?? null])
-    expect(lists).toContainEqual(['song', sample.id])
-    expect(lists).toContainEqual(['presentation', null])
-    for (const [kind, list] of lists) expect(list).toBe(kind === 'song' ? sample.id : null)
-
     await exercise('delete_schedule', { scheduleId: copy.result.scheduleId })
     expect(await schedule(copy.result.scheduleId)).toBeUndefined()
   })
 
-  it('set_timer_options and reset_triggers, read back from the Timer', async () => {
-    await exercise('set_timer_options', { allowOverrun: true, autoPlay: true, overrunPolicy: 'shift' })
-    expect(await app.call('timer:state')).toMatchObject({ allowOverrun: true, autoPlay: true, overrunPolicy: 'shift' })
+  it('a schedule’s timer: the one it is given, none, or the Session timer', async () => {
+    const made = await exercise('create_timer', { name: 'Ex service', minutes: 5 })
+    const timerId = made.result.timerId as string
+    const read = async (): Promise<unknown> => (await told<{ timer: unknown }>({ scope: 'schedule', id: scheduleId })).timer
+    expect(await read()).toBe('Session timer')
+    await exercise('update_schedule', { scheduleId, timerId: 'Ex service' })
+    expect((await schedule(scheduleId))?.timerId).toBe(timerId)
+    expect(await read()).toBe('Ex service')
 
-    // A session whose trigger has fired, as the Timer marks one.
+    await exercise('update_schedule', { scheduleId, timerId: null })
+    expect((await schedule(scheduleId))?.timerId).toBeNull()
+    expect(await read()).toBeNull()
+
+    // The Session timer goes without saying, so a schedule made before there were several reads the same.
+    await exercise('update_schedule', { scheduleId, timerId: 'Session timer' })
+    expect(await schedule(scheduleId)).not.toHaveProperty('timerId')
+    // It is the schedule's: a session takes none of its own.
+    const [first] = (await schedule(scheduleId))?.sessions ?? []
+    await refused('update_session', { scheduleId, sessionId: first.id, changes: { timerId: 'Ex service' } }, /changes has timerId; a session takes/)
+    await exercise('delete_timer', { timerId })
+  })
+
+  it('set_timer_options and reset_triggers, read back from the schedule', async () => {
+    await exercise('set_timer_options', { autoPlay: true, overrunPolicy: 'shift' })
+    expect(await app.call('timer:state')).toMatchObject({ autoPlay: true, overrunPolicy: 'shift' })
+
+    // A session whose trigger has fired, as the schedule marks one.
     const loaded = (await schedule(scheduleId)) as Schedule
     await app.call('timer:setSchedule', { ...loaded, sessions: loaded.sessions.map((s) => ({ ...s, triggered: true })) })
     await exercise('reset_triggers')
     await new Promise((r) => setTimeout(r, 50))
     expect((await schedule(scheduleId))?.sessions.every((s) => !s.triggered)).toBe(true)
+  })
+})
+
+/* --------------------------------------------------------------- timers */
+
+describe('the timers', () => {
+  const timers = (): Promise<AppTimer[]> => parts<AppTimer>('timers')
+  const timer = async (id: unknown): Promise<AppTimer | undefined> => (await timers()).find((t) => t.id === id)
+  const clock = async (id: unknown): Promise<AppTimerState | undefined> => (await app.call<AppTimerState[]>('timers:states')).find((t) => t.id === id)
+
+  it('create_timer, update_timer, start_timer, pause_timer, reset_timer, delete_timer', async () => {
+    const macro = await exercise('create_macro', { name: 'Ex midnight', actions: [{ kind: 'clear', target: 'all' }] })
+    const macroId = macro.result.macroId as string
+
+    const made = await exercise('create_timer', { name: 'New {Year}', targetTime: '0:00', actions: [{ atSeconds: 60, macroId }] })
+    const timerId = made.result.timerId as string
+    expect(await timer(timerId)).toMatchObject({ name: 'New Year', mode: 'countto', targetTime: '00:00', cues: [{ at: 60, action: { kind: 'macro', macroId } }] })
+    expect((await clock(timerId))?.running).toBe(false)
+
+    // A second of the same name gets one of its own: a message names a timer.
+    const twin = await exercise('create_timer', { name: 'new year', minutes: 5, start: true }, { explicit: true })
+    expect(twin.result.name).toBe('new year 2')
+    expect(await clock(twin.result.timerId)).toMatchObject({ running: true, seconds: 300 })
+
+    // Another length waits for Reset while it runs.
+    const waits = await exercise('update_timer', { timerId: twin.result.timerId, name: 'Doors', minutes: 2 })
+    expect(waits.result).toMatchObject({ waitsForReset: true })
+    expect(await clock(twin.result.timerId)).toMatchObject({ name: 'Doors', running: true, seconds: 300, pending: true })
+
+    await exercise('pause_timer', { timerId: twin.result.timerId })
+    expect((await clock(twin.result.timerId))?.running).toBe(false)
+    await exercise('reset_timer', { timerId: twin.result.timerId })
+    expect(await clock(twin.result.timerId)).toMatchObject({ running: false, seconds: 120 })
+    expect((await clock(twin.result.timerId))?.pending).toBeUndefined()
+    await exercise('start_timer', { timerId: 'Doors' })
+    expect(await clock(twin.result.timerId)).toMatchObject({ running: true, seconds: 120 })
+    // The Session timer has not moved for any of it.
+    expect((await app.call<TimerState>('timer:state')).running).toBe(false)
+
+    const gone = await exercise('delete_timer', { timerId: twin.result.timerId })
+    expect(gone.card).toContain('Delete the timer “Doors”')
+    expect(await timer(twin.result.timerId)).toBeUndefined()
+    expect(await clock(twin.result.timerId)).toBeUndefined()
+    await exercise('undo_last')
+    expect(await timer(twin.result.timerId)).toMatchObject({ name: 'Doors', duration: 120 })
+
+    for (const id of [timerId, twin.result.timerId]) await exercise('delete_timer', { timerId: id })
+    await exercise('delete_macro', { macroId })
+    expect((await timers()).map((t) => t.id)).toEqual([SESSION_TIMER_ID])
+  })
+
+  it('actions: a slide, or anything a slide’s actions can do, at a moment on the clock', async () => {
+    const item = (await items()).find((i) => i.slides.length > 1)!
+    const made = await exercise('create_timer', {
+      name: 'Ex cues',
+      minutes: 10,
+      actions: [
+        { atSeconds: 300, kind: 'clear', target: 'media' },
+        { atSeconds: 90, kind: 'stage-message', text: 'Time up' },
+        { atSeconds: 0, itemId: item.id, slide: 1 }
+      ]
+    })
+    const timerId = made.result.timerId as string
+    expect((await timer(timerId))?.cues.map(({ at, action }) => [at, action])).toEqual([
+      [300, { kind: 'clear', target: 'media' }],
+      [90, { kind: 'stage-message', text: 'Time up' }],
+      [0, { kind: 'slide', itemId: item.id, slideId: item.slides[1].id }]
+    ])
+    const read = await told<{ timers: Array<{ id: string; actions?: unknown[] }> }>({ scope: 'timer' })
+    expect(read.timers.find((t) => t.id === timerId)?.actions).toMatchObject([
+      { atSeconds: 300, does: 'Clear media' },
+      { atSeconds: 90, kind: 'stage-message', text: 'Time up', does: 'Stage message “Time up”' },
+      { atSeconds: 0, itemId: item.id, slide: 1 }
+    ])
+    await refused('update_timer', { timerId, actions: [{ atSeconds: 10 }] }, /needs an itemId and a slide, or a kind/)
+    await refused('update_timer', { timerId, actions: [{ atSeconds: 10, kind: 'nothing' }] }, /is not a slide action/)
+    await exercise('delete_timer', { timerId })
+  })
+
+  it('set_timer: the timer named, the main one without a name, and a first one where there are none', async () => {
+    const other = await exercise('create_timer', { name: 'Ex other', minutes: 1 })
+    await exercise('set_timer', { timerId: 'Ex other', minutes: 2, seconds: 30 }, { explicit: true })
+    expect(await clock(other.result.timerId)).toMatchObject({ running: true, seconds: 150 })
+    await exercise('delete_timer', { timerId: other.result.timerId })
+
+    const set = await exercise('set_timer', { minutes: 7, start: false }, { explicit: true })
+    expect(set.result).toMatchObject({ timerId: SESSION_TIMER_ID, name: 'Session timer' })
+    expect(await clock(SESSION_TIMER_ID)).toMatchObject({ running: false, seconds: 420 })
+    await exercise('start_timer', {}, { explicit: true })
+    expect(await clock(SESSION_TIMER_ID)).toMatchObject({ running: true })
+    await exercise('reset_timer', {}, { explicit: true })
+
+    await exercise('delete_timer', { timerId: SESSION_TIMER_ID })
+    await refused('start_timer', {}, /There are no timers/)
+    const first = await exercise('set_timer', { minutes: 3 }, { explicit: true })
+    expect(await clock(first.result.timerId)).toMatchObject({ running: true, seconds: 180 })
+    await exercise('delete_timer', { timerId: first.result.timerId })
   })
 })
 

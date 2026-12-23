@@ -268,35 +268,27 @@ test('removing a mapping removes it everywhere', async () => {
 test('the store is what the mapping drives, not a settings-only value', async () => {
   // Prove one non-clear action too, so this is not just testing clearLive.
   await invoke(h.page, 'settings:patch', {
-    midi: { bindings: [{ id: 'bo', kind: 'note', channel: 0, number: 60, action: 'blackout' }] }
+    midi: {
+      bindings: [
+        { id: 'go', kind: 'note', channel: 0, number: 60, action: 'timerStart' },
+        { id: 'stop', kind: 'note', channel: 0, number: 61, action: 'timerPause' }
+      ]
+    }
   })
   await h.page.waitForTimeout(400)
-
-  const was = await storeState<boolean>(h.page, 'program.blackout')
-  await press([0x90, 60, 100])
-  await expect.poll(async () => (await program()).blackout, { timeout: 5000 }).toBe(!was)
+  await invoke(h.page, 'timer:pause')
+  const running = (): Promise<boolean> => storeState<boolean>(h.page, 'timer.running')
 
   await press([0x90, 60, 100])
-  await expect.poll(async () => (await program()).blackout, { timeout: 5000 }).toBe(was)
-})
+  await expect.poll(running, { timeout: 5000 }).toBe(true)
 
-test('the test note goes out on the device, channel, note and velocity the settings name', async () => {
-  await invoke(h.page, 'settings:patch', { midi: { deviceId: 'out-1', channel: 3, note: 64, velocity: 100 } })
-  await openMidiPage()
-  const sent = (): Promise<number[][]> =>
-    h.page.evaluate(() => (window as unknown as { __FAKE_MIDI__: { sent: () => number[][] } }).__FAKE_MIDI__.sent())
-  const before = (await sent()).length
-  await h.page.getByRole('button', { name: 'Send test note' }).click()
-  // Note on, channel 3 (status 0x92), then note off 400 ms later.
-  await expect.poll(async () => (await sent()).slice(before), { timeout: 3000 }).toEqual([
-    [0x92, 64, 100],
-    [0x82, 64, 0]
-  ])
+  await press([0x90, 61, 100])
+  await expect.poll(running, { timeout: 5000 }).toBe(false)
 })
 
 test('bindings survive a restart', async () => {
   await invoke(h.page, 'settings:patch', {
-    midi: { inputId: 'pad-2', bindings: [{ id: 'survivor', kind: 'cc', channel: 7, number: 33, action: 'blackout' }] }
+    midi: { inputId: 'pad-2', bindings: [{ id: 'survivor', kind: 'cc', channel: 7, number: 33, action: 'timerStart' }] }
   })
   const before = (await settings()).midi
   expect(before.bindings.length, 'nothing was mapped, so a restart proves nothing').toBeGreaterThan(0)

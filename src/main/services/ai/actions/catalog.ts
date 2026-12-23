@@ -7,13 +7,14 @@ import { inputActions } from './domains/inputs'
 import { libraryActions } from './domains/library'
 import { lookActions } from './domains/looks'
 import { macroActions } from './domains/macros'
+import { appTimerActions } from './domains/timers'
 import { outputActions } from './domains/output'
 import { overlayActions } from './domains/overlays'
+import { scheduleActions } from './domains/schedule'
 import { slideActions } from './domains/slides'
 import { sourceActions } from './domains/sources'
 import { streamActions } from './domains/stream'
 import { systemActions } from './domains/system'
-import { timerActions } from './domains/timer'
 import { guidesFor } from './guide'
 import { MAIN_SCOPES, RENDERER_SCOPES } from './reads'
 import { signature } from './schema'
@@ -25,9 +26,10 @@ export const ACTIONS: ActionSpec[] = [
   ...lookActions,
   ...overlayActions,
   ...macroActions,
+  ...appTimerActions,
   ...outputActions,
   ...inputActions,
-  ...timerActions,
+  ...scheduleActions,
   ...sourceActions,
   ...streamActions,
   ...systemActions

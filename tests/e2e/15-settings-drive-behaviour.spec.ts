@@ -14,14 +14,14 @@
  */
 import { expect, test } from '@playwright/test'
 import { createServer } from 'node:net'
-import { invoke, launch, storeState, startFakeAsr, type FakeAsr, type Harness } from './helpers'
+import { invoke, launch, NO_AI_KEYS, storeState, startFakeAsr, type FakeAsr, type Harness } from './helpers'
 import type { Detection, SearchResult, ServerStatus, Settings, Verse } from '../../src/shared/types'
 
 let h: Harness
 let asr: FakeAsr
 
 test.beforeAll(async () => {
-  h = await launch()
+  h = await launch({ env: NO_AI_KEYS })
   // Remote mode against a local WebSocket ASR, so the specs drive a real
   // driver rather than a stand-in that only accepted pushed text.
   asr = await startFakeAsr()
@@ -95,7 +95,6 @@ test.describe('bible: search threshold', () => {
   })
 
   test('applies in full to semantic matching, where it means confidence', async () => {
-    await patch({ bible: { paraphrase: { mode: 'offline' } } })
     const query = {
       text: 'god loved the world so much he gave his only son',
       translation: 'KJV',
@@ -116,7 +115,7 @@ test.describe('bible: search threshold', () => {
 
 test.describe('bible: paraphrase enabled', () => {
   test('off suppresses semantic matching; on restores it', async () => {
-    await patch({ bible: { paraphrase: { enabled: true, mode: 'offline' } } })
+    await patch({ bible: { paraphrase: { enabled: true } } })
     // Warm the index so the comparison is about the setting, not the warm-up.
     await invoke(h.page, 'bible:search', {
       text: 'warm', translation: 'KJV', mode: 'ai', threshold: 0, limit: 5
@@ -139,9 +138,8 @@ test.describe('bible: paraphrase enabled', () => {
   })
 })
 
-test.describe('bible: paraphrase mode', () => {
-  test('offline keeps matching local and fast', async () => {
-    await patch({ bible: { paraphrase: { mode: 'offline' } } })
+test.describe('bible: matching by meaning with no AI provider', () => {
+  test('it stays on this computer, and fast', async () => {
     const t0 = Date.now()
     const results = await invoke<SearchResult[]>(h.page, 'bible:search', {
       text: 'god loved the world so much he gave his only son',
@@ -153,8 +151,7 @@ test.describe('bible: paraphrase mode', () => {
     const elapsed = Date.now() - t0
 
     expect(results.length).toBeGreaterThan(0)
-    // No provider round trip in offline mode.
-    expect(elapsed, `offline matching took ${elapsed}ms`).toBeLessThan(200)
+    expect(elapsed, `matching on this computer took ${elapsed}ms`).toBeLessThan(200)
   })
 })
 
@@ -166,7 +163,7 @@ test.describe('features: workspaces', () => {
     // Navigating there anyway must land on the disabled notice, not a blank.
     await h.page.evaluate(() => window.__STORE__.getState().setScreen('verses'))
     await h.page.waitForTimeout(300)
-    await expect(h.page.getByText(/The Bible workspace is turned off/i)).toBeVisible()
+    await expect(h.page.getByText('The Bible page is turned off')).toBeVisible()
 
     await patch({ features: { bible: true } })
     await expect(h.page.locator('header nav button:has-text("Bible")')).toBeVisible()
@@ -195,22 +192,21 @@ test.describe('hotkeys: enable flag', () => {
 test.describe('hotkeys: voice slide control', () => {
   test('off leaves the output alone; on lets speech drive it', async () => {
     await invoke(h.page, 'transcribe:start', 'remote')
-    const blackout = async (): Promise<boolean> =>
-      (await invoke<{ blackout: boolean }>(h.page, 'program:state')).blackout
+    const onScreen = async (): Promise<boolean> =>
+      (await invoke<{ content: unknown }>(h.page, 'program:state')).content !== null
 
     await patch({ hotkeys: { voiceSlideControl: { key: '', enabled: false } } })
-    await invoke(h.page, 'program:blackout', false)
+    await invoke(h.page, 'program:show', { type: 'message', text: 'Voice clears this' })
     await h.page.waitForTimeout(250)
-    await speak('blackout')
+    await speak('clear screen')
     await h.page.waitForTimeout(500)
-    expect(await blackout(), 'must not fire while off').toBe(false)
+    expect(await onScreen(), 'must not fire while off').toBe(true)
 
     await patch({ hotkeys: { voiceSlideControl: { key: '', enabled: true } } })
     await h.page.waitForTimeout(250)
-    await speak('blackout')
-    await expect.poll(blackout, { timeout: 4000 }).toBe(true)
+    await speak('clear screen')
+    await expect.poll(onScreen, { timeout: 4000 }).toBe(false)
 
-    await invoke(h.page, 'program:blackout', false)
     await patch({ hotkeys: { voiceSlideControl: { key: '', enabled: false } } })
     await invoke(h.page, 'transcribe:stop')
   })

@@ -11,6 +11,8 @@
 .tile {
   display: flex;
   flex-direction: column;
+  /* A button starts its contents at the left, each as wide as it likes: a long name ran on under its neighbours'. */
+  align-items: stretch;
   gap: 5px;
   padding: 0;
   border: 0;
@@ -44,7 +46,7 @@
   transform: scale(0.97);
 }
 .tile:focus-visible .face {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
 
@@ -101,10 +103,10 @@
 
 /* Where a dragged macro lands: before this one. */
 .dropBefore {
-  box-shadow: -3px 0 0 -1px var(--accent);
+  box-shadow: -3px 0 0 -1px var(--info);
 }
 .dropBefore.rowDrop {
-  box-shadow: 0 -2px 0 0 var(--accent);
+  box-shadow: 0 -2px 0 0 var(--info);
 }
 
 /* ------------------------------------------------------- edit dialog */

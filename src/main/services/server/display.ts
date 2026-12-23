@@ -14,24 +14,12 @@
  * would show it themed again on its own screens.
  */
 import type { NoteBoxes, ProgramContent, Slide, Theme, VerseBoxes, VerseFormat } from '../../../shared/types'
-import { isThemeLayer } from '../../../shared/theming'
-import { themeSlots, themedLayers } from '../../../shared/text-slots'
+import { slideInTheme } from '../../../shared/slide-box'
+import { themeSlots } from '../../../shared/text-slots'
 import { noteSlide, verseSlide } from '../../../shared/verse-slide'
 
-/** A slide in a screen's theme, as renderer/src/lib/theme.ts applyThemeToSlide makes it. */
-export const themedSlide = (slide: Slide, theme: Theme | null | undefined): Slide => {
-  if (!theme) return slide
-  return {
-    ...slide,
-    background: { ...theme.background },
-    // An item theme's own logos give way to the screen's, and each text box takes the theme box it matches.
-    layers: themedLayers(
-      slide.layers.filter((l) => !isThemeLayer(l)),
-      theme.layers,
-      theme
-    )
-  }
-}
+/** A slide in a screen's theme, as the app's own screens paint it (renderer/src/lib/theme.ts applyThemeToSlide). */
+export const themedSlide = (slide: Slide, theme: Theme | null | undefined): Slide => (theme ? slideInTheme(slide, theme) : slide)
 
 /** The themes the mirrored screen sets verses and AI notes in, with the boxes its look maps them to. */
 export interface DisplayWords {

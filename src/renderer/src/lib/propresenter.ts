@@ -138,7 +138,7 @@ export const took = (elapsedMs: number): string => {
 
 export const outcomeHeadline = (r: ProPresenterSyncResult): string => {
   if (!r.ok) return r.reason ?? 'The import did not run.'
-  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}. Items imported so far are kept.`
+  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}. Presentations imported so far are kept.`
   return `Finished in ${took(r.elapsedMs)}.`
 }
 
@@ -165,7 +165,7 @@ const changed = (created: number, updated: number, unchanged: number): string =>
 export const outcomeLines = (r: ProPresenterSyncResult): OutcomeLine[] => {
   const out: OutcomeLine[] = []
   const items = changed(r.itemsCreated, r.itemsUpdated, r.itemsUnchanged)
-  if (items) out.push({ label: 'Items', value: items })
+  if (items) out.push({ label: 'Presentations', value: items })
   if (r.foldersCreated) out.push({ label: 'Folders', value: `${n(r.foldersCreated)} added` })
   if (r.slides) out.push({ label: 'Slides', value: `${n(r.slides)} · ${plural(r.lines, 'line')}` })
   if (r.mediaImported || r.mediaSkipped) {
@@ -188,7 +188,7 @@ export const outcomeLines = (r: ProPresenterSyncResult): OutcomeLine[] => {
  * thing to go and look at, so they read as sentences rather than sitting in
  * the table above as another number.
  *
- * "Items" rather than "songs", because the count is not always songs: an
+ * "Presentations" rather than "songs", because the count is not always songs: an
  * import of the eight libraries other than Songs left 19 empty, and they are
  * countdowns and lower thirds that were never going to hold text.
  */
@@ -196,7 +196,7 @@ export const outcomeWarnings = (r: ProPresenterSyncResult): string[] => {
   const out: string[] = []
   if (r.unreadable) out.push(`${plural(r.unreadable, 'file')} could not be read.`)
   if (r.emptyItems) {
-    out.push(`${plural(r.emptyItems, 'item')} imported with no slides.`)
+    out.push(`${plural(r.emptyItems, 'presentation')} imported with no slides.`)
   }
   if (r.mediaMissing) {
     out.push(`${plural(r.mediaMissing, 'picture')} could not be found in the Media folder.`)

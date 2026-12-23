@@ -3,9 +3,8 @@
  *
  * Each of these was a report from reading the code, not from a Sunday, and
  * each would have broken a real service: a double-click that fired a slide's
- * actions three times; "Add to quick outputs" and "+ New playlist" that
- * quietly moved the deck, or filed a container item into whatever running
- * order was open; deleting the active playlist jumping the sidebar to a
+ * actions three times; a "+ New playlist" that quietly moved the deck;
+ * deleting the active playlist jumping the sidebar to a
  * stranger's running order while the deck kept the old item; Split
  * flattening a title-and-body slide into a repeated body; Select All picking
  * up slides a filter was hiding; a Delete key that always confirmed where
@@ -240,35 +239,10 @@ test.describe('a double-click does not send the same thing live a third time', (
 })
 
 /* ======================================================================== */
-/*  2. "Add to quick outputs" and "+ New playlist" no longer move the deck   */
+/*  2. "+ New playlist" no longer moves the deck                            */
 /* ======================================================================== */
 
-test.describe('quick outputs and new playlists leave the running order and deck alone', () => {
-  test('the first "Add to quick outputs" does not move the deck or join the open playlist', async () => {
-    const source = await saveItem(item('127 Quick Outputs Source', [textSlide('Send this one')]))
-    const pl = await savePlaylist(playlist('127 Open Order', [source.id]))
-    await goTo(h.page, 'service')
-    await h.page.evaluate((id) => window.__STORE__.getState().setActivePlaylist(id), pl.id)
-    await setActiveItem(source.id)
-    await expect(card(0)).toBeVisible({ timeout: 8000 })
-
-    await card(0).click({ button: 'right' })
-    await h.page.getByRole('menuitem', { name: 'Add to quick outputs' }).click()
-    await expect(toast('Added to')).toBeVisible()
-
-    expect(await storeState<string | null>(h.page, 'activeItemId'), 'the deck moved to the new container item').toBe(
-      source.id
-    )
-    const playlists = await storeState<Playlist[]>(h.page, 'playlists')
-    const openOrder = playlists.find((p) => p.id === pl.id)!
-    expect(openOrder.itemIds, 'quick outputs was filed into the open running order').toEqual([source.id])
-
-    const items = await storeState<ServiceItem[]>(h.page, 'items')
-    const quick = items.find((i) => i.name === 'Quick outputs')
-    expect(quick, 'quick outputs was never created').toBeTruthy()
-    expect(quick!.slides).toHaveLength(1)
-  })
-
+test.describe('a new playlist leaves the deck alone', () => {
   test('"+ New playlist" does not empty the deck', async () => {
     const source = await saveItem(item('127 New Playlist Source', [textSlide('Still on the deck')]))
     await goTo(h.page, 'service')
@@ -503,7 +477,7 @@ test.describe('Add Media with nothing open on the deck', () => {
     await dialog.getByRole('button', { name: new RegExp(asset.name) }).click()
     await dialog.getByRole('button', { name: 'Add' }).click()
 
-    await expect(toast('Open a service item first.')).toBeVisible()
+    await expect(toast('Open a presentation first.')).toBeVisible()
     const items = await storeState<ServiceItem[]>(h.page, 'items')
     expect(items.some((i) => i.name === 'Media'), 'a throwaway "Media" item was created').toBe(false)
     expect(await storeState<string | null>(h.page, 'activeItemId')).toBeNull()
@@ -511,7 +485,7 @@ test.describe('Add Media with nothing open on the deck', () => {
 })
 
 /* ======================================================================== */
-/*  9. Program panel: the output picker and Edit scripture theme            */
+/*  9. Program panel: the output picker and the preview's menu              */
 /* ======================================================================== */
 
 test.describe('program panel', () => {
@@ -524,54 +498,49 @@ test.describe('program panel', () => {
       null,
       { windowed: true }
     )
-    await h.page.getByTitle('Output to preview').click()
+    await h.page.locator('button[title="Outputs"]').click()
     await h.page.getByRole('menuitemcheckbox', { name: new RegExp(extra.name) }).click()
-    await expect(h.page.getByTitle('Output to preview')).toContainText(extra.name)
+    await expect(h.page.locator('button[title="Outputs"]')).toContainText(extra.name)
 
     await invoke(h.page, 'program:removeOutput', extra.id)
     await expect.poll(() => storeState<string>(h.page, 'programWatching')).toBe('all')
-    await expect(h.page.getByTitle('Output to preview')).toContainText('All outputs')
+    await expect(h.page.locator('button[title="Outputs"]')).toContainText('All outputs')
   })
 
-  test('"Edit scripture theme" opens the theme editor on the theme of the output being previewed', async () => {
+  test('each screen has a switch in the outputs list, turned with the list still open', async () => {
     await goTo(h.page, 'service')
-    // A scripture theme of the church's own for the second screen; the first keeps the one that ships.
-    const snap = await invoke<{ themes: Array<Record<string, unknown> & { id: string }> }>(h.page, 'library:snapshot')
-    const shipped = snap.themes.find((t) => t.id === 'layout-scripture')!
-    const own = { ...shipped, id: '127-own-scripture', name: '127 Own scripture', system: false, createdAt: Date.now(), updatedAt: Date.now() }
-    await invoke(h.page, 'library:saveTheme', own)
-    await expect
-      .poll(() => storeState<Array<{ id: string }>>(h.page, 'themes').then((t) => t.some((x) => x.id === own.id)))
-      .toBe(true)
-
-    const outputs = await invoke<Array<{ id: string; name: string }>>(h.page, 'program:outputs')
-    const a = outputs[0]
-    await invoke(h.page, 'program:updateOutput', a.id, { scriptureLayoutId: shipped.id })
-    const b = await invoke<{ id: string; name: string }>(h.page, 'program:addOutput', '127 Theme B', null, {
+    const extra = await invoke<{ id: string; name: string; enabled: boolean }>(h.page, 'program:addOutput', '127 Switched Output', null, {
       windowed: true
     })
-    await invoke(h.page, 'program:updateOutput', b.id, { scriptureLayoutId: own.id })
+    const enabled = async (): Promise<boolean | undefined> =>
+      (await invoke<Array<{ id: string; enabled: boolean }>>(h.page, 'program:outputs')).find((o) => o.id === extra.id)?.enabled
+    const watching = await storeState<string>(h.page, 'programWatching')
+    await h.page.locator('button[title="Outputs"]').click()
+    const turn = h.page.getByRole('switch', { name: `${extra.name} on` })
+    await expect(turn).toHaveAttribute('aria-checked', String(extra.enabled))
 
-    const editFor = async (output: { name: string }): Promise<void> => {
-      await h.page.getByTitle('Output to preview').click()
-      // The row's accessible name also carries its monitor hint ("Auto",
-      // "Display 1"...), so only the start of the name is matched.
-      await h.page.getByRole('menuitemcheckbox', { name: new RegExp(`^${output.name}`) }).click()
-      await h.page.locator('[data-program-preview]').click({ button: 'right' })
-      await h.page.getByRole('menuitem', { name: 'Edit scripture theme' }).click()
-      await expect.poll(() => storeState<boolean>(h.page, 'editorOpen')).toBe(true)
+    for (const next of [!extra.enabled, extra.enabled]) {
+      await turn.click()
+      await expect.poll(enabled, { message: 'the switch did not turn the screen' }).toBe(next)
+      await expect(turn, 'the switch does not say what the screen does').toHaveAttribute('aria-checked', String(next))
     }
-    const close = (): Promise<void> => h.page.evaluate(() => window.__STORE__.getState().closeOverlays())
+    // A switch is not a choice of what the panel shows.
+    expect(await storeState<string>(h.page, 'programWatching')).toBe(watching)
+    await h.page.keyboard.press('Escape')
+    await expect(turn).toHaveCount(0)
+    await invoke(h.page, 'program:removeOutput', extra.id)
+  })
 
-    await editFor(a)
-    await expect.poll(() => storeState<string | null>(h.page, 'editorThemeId')).toBe(shipped.id)
-    await close()
-
-    await editFor(b)
-    await expect.poll(() => storeState<string | null>(h.page, 'editorThemeId')).toBe(own.id)
-    await close()
-
-    await invoke(h.page, 'program:removeOutput', b.id)
-    await invoke(h.page, 'library:deleteTheme', own.id)
+  test('the preview’s right-click menu clears a layer or opens Output settings, and nothing else', async () => {
+    await goTo(h.page, 'service')
+    await h.page.locator('[data-program-preview]').click({ button: 'right' })
+    const menu = h.page.locator('[role="menu"]').last()
+    await expect(menu).toBeVisible()
+    const labels = await menu.getByRole('menuitem').evaluateAll((all) => all.map((el) => (el.firstElementChild?.textContent || el.textContent || '').trim()))
+    // It edits no theme, and moves no screen to another monitor: those are in Themes and in Settings → Outputs.
+    expect(labels.filter((l) => !/^Clear /.test(l) && l !== 'Output settings…'), labels.join(', ')).toEqual([])
+    await menu.getByRole('menuitem', { name: 'Output settings…' }).click()
+    await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('display')
+    await goTo(h.page, 'service')
   })
 })

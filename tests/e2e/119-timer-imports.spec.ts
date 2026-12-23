@@ -1,8 +1,8 @@
 /**
- * The Timer's three ways to bring a schedule in: From image (AI), From file…
- * and From network….
+ * The Schedule page's three ways to bring a schedule in: From file…, From
+ * image (AI)… and From network….
  *
- * Driven from the Load schedule menu the way an operator does it. The file
+ * Driven from its Schedules menu the way an operator does it. The file
  * picker is answered by the environment, the vision model is a scripted
  * server, and the other computer is a small server on 20132 that answers like
  * AutoSermon's. Each case checks what the library and the loaded schedule hold
@@ -50,10 +50,9 @@ async function pick(path?: string): Promise<void> {
   }, path ?? '')
 }
 
-/** Load schedule ▾ → the entry, with the submenu open the way a hover opens it. */
+/** Schedules ▾ → the entry. */
 async function loadMenu(entry: string): Promise<void> {
-  await page.getByRole('button', { name: /Load schedule/ }).first().click()
-  await page.getByRole('menuitem', { name: 'Load schedule' }).hover()
+  await page.getByRole('button', { name: /^Schedules/ }).click()
   await page.getByRole('menuitem', { name: entry }).click()
 }
 
@@ -94,7 +93,7 @@ test.beforeAll(async () => {
   h = await launch({ env: { ...NO_AI_KEYS, OPENAI_API_KEY: 'spec-119t-not-a-key' } })
   page = h.page
   await invoke(page, 'settings:patch', {
-    ai: { defaultProvider: 'openai', defaultModel: 'gpt-4o-mini', providers: { openai: { baseUrl: `${model.url}/v1` } } },
+    ai: { defaultProvider: 'openai', providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'gpt-4o-mini' } } },
     network: { syncPeers: [`127.0.0.1:${PEER_PORT}`] }
   })
   await page.evaluate(() =>
@@ -162,7 +161,7 @@ test.describe('From image (AI)', () => {
     const review = dialog('Schedule from image')
     await expect(review).toBeVisible()
     await expect(review.getByLabel('Schedule name')).toHaveValue('Sunday run sheet')
-    await expect(review).toContainText('3 items read from the image')
+    await expect(review).toContainText('3 sessions read from the image')
     const rows = review.locator('[data-review-session]')
     await expect(rows).toHaveCount(3)
     await expect(rows.nth(0)).toContainText('09:30')
@@ -291,8 +290,7 @@ test.describe('From image (AI)', () => {
     modelSays({ content: JSON.stringify(SHEET), delayMs: 1500 })
     await pick(picture('slow.png'))
     await loadMenu('From image (AI)')
-    await page.getByRole('button', { name: /Load schedule/ }).first().click()
-    await page.getByRole('menuitem', { name: 'Load schedule' }).hover()
+    await page.getByRole('button', { name: /^Schedules/ }).click()
     await expect(page.getByRole('menuitem', { name: 'From image (AI)' })).toBeDisabled()
     await expect(page.getByRole('menuitem', { name: 'From network…' })).toBeDisabled()
     await page.keyboard.press('Escape')

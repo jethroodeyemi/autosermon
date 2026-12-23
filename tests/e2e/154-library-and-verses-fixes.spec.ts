@@ -208,7 +208,7 @@ test('a built-in folder is deleted with what it holds, into Recovery, and stays 
   await folderRow('Presentations').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
   const confirm = page.getByRole('dialog', { name: 'Delete folder' })
-  await expect(confirm).toContainText(`Delete “Presentations” and its ${held} item`)
+  await expect(confirm).toContainText(`Delete “Presentations” and its ${held} presentation`)
   await confirm.getByRole('button', { name: 'Delete' }).click()
   await expect.poll(async () => (await snapshot()).folders.some((f) => f.name === 'Presentations')).toBe(false)
   // Not made again a moment later, nor its items re-filed.
@@ -297,7 +297,7 @@ test('playlist folders: made from +, a playlist dragged into one, and the order 
 /* ------------------------------------------------------------ the session */
 
 test('the session editor’s lists are searchable, grouped by folder, and offer no "Service playlist"', async () => {
-  const { items } = await snapshot()
+  const { items, folders } = await snapshot()
   const song1 = items.find((i) => i.kind === 'song')!
   const songs: Playlist = { id: `${P}-songs`, name: `${P} Opening worship`, itemIds: [song1.id], createdAt: Date.now(), updatedAt: Date.now() }
   await invoke(page, 'library:savePlaylist', songs)
@@ -319,18 +319,21 @@ test('the session editor’s lists are searchable, grouped by folder, and offer 
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit session' })
 
-  const songsPicker = dialog.getByRole('combobox', { name: 'Songs', exact: true })
-  await expect(songsPicker).toHaveText('None')
-  await songsPicker.click()
-  const list = page.getByRole('listbox', { name: 'Songs' })
+  const picker = dialog.getByRole('combobox', { name: 'Presentation or playlist', exact: true })
+  await expect(picker).toHaveText('None')
+  await picker.click()
+  const list = page.getByRole('listbox', { name: 'Presentation or playlist' })
   await expect(list.getByRole('option').filter({ hasText: 'Service playlist' })).toHaveCount(0)
-  await page.getByRole('textbox', { name: 'Search songs' }).fill('opening wor')
+  // The playlists, then every presentation under its library folder.
+  await expect(list.locator(`[data-value="playlist:${songs.id}"]`)).toHaveCount(1)
+  await expect(list.locator(`[data-value="item:${song1.id}"]`)).toHaveCount(1)
+  await expect(list).toContainText(folders.find((f) => f.id === song1.folderId)!.name)
+  await page.getByRole('textbox', { name: 'Search presentation or playlist' }).fill('opening wor')
   await expect(list.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Enter')
-  await expect(songsPicker).toHaveAttribute('data-value', songs.id)
+  await expect(picker).toHaveAttribute('data-value', `playlist:${songs.id}`)
   await expect(dialog).toBeVisible()
 
-  // Service item, grouped by the library's folders.
   await dialog.getByRole('button', { name: 'Save session' }).click()
   await expect
     .poll(async () => (await snapshot()).schedules.find((s) => s.id === schedule.id)?.sessions[0]?.playlistId)

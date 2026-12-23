@@ -114,10 +114,10 @@ test('each part of the service sings from the list it names', async () => {
 })
 
 /*
- * The editor offers None or a playlist, and the director follows a list the
+ * The editor offers None or a list by its name, and the director follows a list the
  * service names (@shared/service-playlist), never the library's first.
  */
-test('the session editor offers None or a playlist, and the director follows the list the service names', async () => {
+test('the session editor offers None or a list by its own name, and the director follows the list the service names', async () => {
   const h: Harness = await launch()
 
   const closing = song('The Blessing', ['The Lord bless you and keep you'])
@@ -147,16 +147,16 @@ test('the session editor offers None or a playlist, and the director follows the
   }, schedule)
 
   const dialog = h.page.getByRole('dialog')
-  const songs = dialog.getByRole('combobox', { name: 'Songs', exact: true })
+  const link = dialog.getByRole('combobox', { name: 'Presentation or playlist', exact: true })
 
   // An item with no list says None: there is no "Service playlist" to choose, which read as attached at random (12 Oct).
   const welcome = h.page.locator('[role="row"]', { hasText: 'Welcome' }).first()
   await expect(welcome, 'the schedule row never appeared').toBeVisible({ timeout: 10_000 })
   await welcome.getByRole('button', { name: 'Edit', exact: true }).click()
   await expect(dialog).toBeVisible()
-  await expect(songs).toHaveText('None')
-  await songs.click()
-  const options = h.page.getByRole('listbox', { name: 'Songs' }).getByRole('option')
+  await expect(link).toHaveText('None')
+  await link.click()
+  const options = h.page.getByRole('listbox', { name: 'Presentation or playlist' }).getByRole('option')
   await expect(options.first()).toHaveText('None')
   await expect(options.filter({ hasText: 'Service playlist' })).toHaveCount(0)
   await expect(options.filter({ hasText: 'Closing songs' })).toHaveCount(1)
@@ -174,7 +174,7 @@ test('the session editor offers None or a playlist, and the director follows the
   const closingRow = h.page.locator('[role="row"]', { hasText: 'Closing Songs' }).first()
   await closingRow.getByRole('button', { name: 'Edit', exact: true }).click()
   await expect(dialog).toBeVisible()
-  await expect(songs).toHaveAttribute('data-value', send.id)
+  await expect(link).toHaveAttribute('data-value', `playlist:${send.id}`)
 
   await h.close()
 })

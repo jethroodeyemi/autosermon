@@ -11,7 +11,7 @@
  *    second entry point into sanitize — `settings:import`, which replaces the
  *    whole blob from a file that arrived by email.
  *  - the pages with the thinnest coverage: Songs (section hotkeys), Network
- *    (API token, remote-media PIN), Recorder (file naming), Display (timer),
+ *    (API token, remote-media PIN), Recorder (what a take is called),
  *    Account (device name), AI providers (assistant switch).
  *
  * Every behavioural test here drives the setting through the same IPC the
@@ -95,27 +95,30 @@ async function stopServerHere(): Promise<void> {
 const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['bible', 'threshold'], lo: 0, hi: 100 },
   { path: ['bible', 'paraphrase', 'threshold'], lo: 0, hi: 100 },
-  { path: ['bible', 'paraphrase', 'minChunkWords'], lo: 0, hi: 100 },
-  { path: ['bible', 'paraphrase', 'maxChunkWords'], lo: 0, hi: 200 },
-  { path: ['bible', 'paraphrase', 'priorChunks'], lo: 0, hi: 20 },
-  { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
+  { path: ['display', 'autoClearSeconds'], lo: 0, hi: 3600 },
+  { path: ['display', 'mediaSound', 'volume'], lo: 0, hi: 1 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
+  { path: ['props', 'fadeMs'], lo: 0, hi: 5000 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
   // The Size slider's right end saves one slide across (DECK_SIZES.fill).
-  { path: ['ui', 'thumbWidth'], lo: 120, hi: 4000 }
+  { path: ['ui', 'thumbWidth'], lo: 120, hi: 4000 },
+  { path: ['ui', 'reflowTextSize'], lo: 12, hi: 36 },
+  { path: ['ui', 'reflowThumbWidth'], lo: 120, hi: 420 }
 ]
 
 const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
+  { path: ['voice', 'requests', 'mode'], values: ['off', 'suggest', 'act'] },
+  { path: ['bible', 'general', 'verseNumbers'], values: ['superscript', 'inline', 'hidden'] },
+  { path: ['display', 'videoPlayback'], values: ['auto', '720', 'original'] },
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   {
     path: ['transcription', 'cloudProvider'],
     values: [...(CLOUD_TRANSCRIPTION_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
-  { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
   // '' is "no provider chosen". Cloud is a value only while Cloud AI is live.
   {
     path: ['ai', 'defaultProvider'],
@@ -167,34 +170,6 @@ test.describe('validation: numbers', () => {
 
     await patch({ network: { port: 9876 } })
   })
-
-  test('numbers the settings pages bound are bounded in the service too', async () => {
-    // Every one of these has min/max on its control, so the UI cannot produce
-    // an out-of-band value — but the renderer is not the only writer. The
-    // assistant's `settings.set` tool takes an arbitrary dotted path and an
-    // arbitrary JSON literal (src/main/services/ai/assistant.ts), and an
-    // imported or hand-edited settings.json arrives the same way.
-    const cases: Array<{ path: string[]; lo: number; hi: number; control: string }> = [
-      { path: ['midi', 'channel'], lo: 1, hi: 16, control: 'MIDI › Channel (1–16)' },
-      { path: ['midi', 'note'], lo: 0, hi: 127, control: 'MIDI › Note (0–127)' },
-      { path: ['midi', 'velocity'], lo: 0, hi: 127, control: 'MIDI › Velocity (0–127)' },
-      // sanitize() clamps the timer size to the same 24-600 the control itself offers.
-      { path: ['display', 'timer', 'fontSize'], lo: 24, hi: 600, control: 'Outputs › Timer › Font size' }
-    ]
-
-    const before = await get()
-    const failures: string[] = []
-    for (const { path, lo, hi, control } of cases) {
-      const key = path.join('.')
-      const high = read(await patch(nest(path, 1_000_000)), path)
-      if (typeof high !== 'number' || high > hi) failures.push(`${key} (${control}): 1000000 kept as ${String(high)}`)
-      const low = read(await patch(nest(path, -5000)), path)
-      if (typeof low !== 'number' || low < lo) failures.push(`${key} (${control}): -5000 kept as ${String(low)}`)
-      await patch(nest(path, read(before, path)))
-    }
-
-    expect(failures, failures.join('\n')).toEqual([])
-  })
 })
 
 test.describe('validation: fixed choices', () => {
@@ -241,13 +216,12 @@ test.describe('validation: fixed choices', () => {
   })
 
   test('fixed-choice values the type pins are enforced by the service', async () => {
-    // These three are closed unions in src/shared/types.ts and closed selects
-    // in the UI, but they have no entry in the ENUMS table, so nothing checks
-    // them on the way in. sampleRate is the sharp one: transcription/index.ts
-    // resamples every audio frame with `settings.transcription.sampleRate`.
+    // Closed unions in src/shared/types.ts, checked on the way in: an unknown
+    // request mode used to behave as Act, the one that changes the screens.
     const cases: Array<{ path: string[]; values: readonly unknown[]; bad: unknown }> = [
-      { path: ['transcription', 'sampleRate'], values: [16000, 44100, 48000], bad: 1 },
-      { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'], bad: 'whatever' }
+      { path: ['voice', 'requests', 'mode'], values: ['off', 'suggest', 'act'], bad: 'whatever' },
+      { path: ['ui', 'powerPointImport'], values: ['images', 'slides', 'text', null], bad: 'whatever' },
+      { path: ['display', 'videoPlayback'], values: ['auto', '720', 'original'], bad: '4k' }
     ]
 
     const before = await get()
@@ -373,7 +347,7 @@ test.describe('songs: section hotkeys', () => {
   }
 
   test('a section key sends that section live, and the master switch stops it', async () => {
-    await patch({ songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true } })
+    await patch({ songs: { hotkeysEnabled: true } })
     await invoke(h.page, 'program:clear')
     await focusBody()
 
@@ -557,88 +531,24 @@ test.describe('account: device name', () => {
 })
 
 /* ===================================================================== */
-/* display page                                                          */
-/* ===================================================================== */
-
-test.describe('display: timer on the audience output', () => {
-  const showTimer = async (): Promise<boolean> =>
-    (await invoke<{ showTimer: boolean }>(h.page, 'program:state')).showTimer
-
-  test('the show-timer switch takes effect when it is flipped', async () => {
-    // `showTimer` is not an IPC key: program.ts refreshes it from settings
-    // inside publish(), and publish() only runs on a program mutation. So the
-    // question is whether flipping the switch alone moves the output, or
-    // whether the operator has to go and touch something else first.
-    await patch({ display: { timer: { show: true } } })
-    await h.page.waitForTimeout(800)
-    const onImmediately = await showTimer()
-    // Any unrelated program action; this one changes nothing else.
-    await invoke(h.page, 'program:clear')
-    await h.page.waitForTimeout(300)
-    const onAfterAnAction = await showTimer()
-
-    await patch({ display: { timer: { show: false } } })
-    await h.page.waitForTimeout(800)
-    const offImmediately = await showTimer()
-    await invoke(h.page, 'program:clear')
-    await h.page.waitForTimeout(300)
-    const offAfterAnAction = await showTimer()
-
-    expect(
-      { onImmediately, offImmediately },
-      `the switch only reached the output after an unrelated program action ` +
-        `(on: ${onImmediately} -> ${onAfterAnAction}, off: ${offImmediately} -> ${offAfterAnAction})`
-    ).toEqual({ onImmediately: true, offImmediately: false })
-  })
-
-  test('the switch reaches a network client once the output republishes', async () => {
-    // The browser display and any control client read `showTimer` off the
-    // program state they are served, so this is the path the room sees. The
-    // program:clear is the workaround for the sync gap above; without it this
-    // test would be measuring that bug instead of the network path.
-    const origin = await startServerHere()
-    await patch({ network: { api: { enabled: true, token: '33-timer-token' } } })
-
-    const apiShowTimer = async (): Promise<boolean | undefined> => {
-      const res = await fetch(`${origin}/api/v1/status`, {
-        headers: { Authorization: 'Bearer 33-timer-token' }
-      })
-      const body = (await res.json()) as { output: { showTimer: boolean } | null }
-      return body.output?.showTimer
-    }
-
-    await patch({ display: { timer: { show: true } } })
-    await invoke(h.page, 'program:clear')
-    await expect.poll(apiShowTimer, { timeout: 5000 }).toBe(true)
-
-    await patch({ display: { timer: { show: false } } })
-    await invoke(h.page, 'program:clear')
-    await expect.poll(apiShowTimer, { timeout: 5000 }).toBe(false)
-
-    await patch({ network: { api: { enabled: false, token: '' } } })
-    await stopServerHere()
-  })
-})
-
-/* ===================================================================== */
 /* features page                                                         */
 /* ===================================================================== */
 
-test.describe('features: the workspaces 05 and 15 do not cover', () => {
-  test('Presentation and Timer each hide their tab and block their screen', async () => {
-    // The Presentation workspace is the `slides` feature and the `service`
-    // screen, so the setting key, the label and the screen id all differ.
-    for (const [key, tab, workspace, screen] of [
-      ['slides', 'Presentation', 'Presentation', 'service'],
-      ['timer', 'Timer', 'Timer', 'timer']
+test.describe('pages: the ones 05 and 15 do not cover', () => {
+  test('Presentation and Schedule each hide their tab and block their screen', async () => {
+    // The Presentation page is the `slides` feature and the `service` screen,
+    // so the setting key, the label and the screen id all differ.
+    for (const [key, tab, screen] of [
+      ['slides', 'Presentation', 'service'],
+      ['timer', 'Schedule', 'timer']
     ] as const) {
       await patch({ features: { [key]: false } })
       await expect(h.page.locator(`header nav button:has-text("${tab}")`)).toBeHidden()
 
       // Reaching the screen another way (a hotkey, a restored session) must
-      // land on the notice rather than a half-rendered workspace.
+      // land on the notice rather than a half-rendered page.
       await h.page.evaluate((s) => window.__STORE__.getState().setScreen(s), screen)
-      await expect(h.page.getByText(new RegExp(`The ${workspace} workspace is turned off`, 'i'))).toBeVisible()
+      await expect(h.page.getByText(new RegExp(`The ${tab} page is turned off`, 'i'))).toBeVisible()
 
       await patch({ features: { [key]: true } })
       await expect(h.page.locator(`header nav button:has-text("${tab}")`)).toBeVisible()
@@ -666,27 +576,13 @@ test.describe('recorder: naming', () => {
     return basename(status.audio.file ?? '')
   }
 
-  test('the one naming choice decides the filename', async () => {
+  test('a take is named after the transcript’s session', async () => {
     // A transcript session has to exist for its name to be usable; its default
     // title is "Service <date> <time>", which the recorder slugifies.
     await invoke(h.page, 'transcribe:newSession')
-
-    await patch({ recorder: { naming: 'session-timestamp' } })
-    const withSession = await recordOnce()
-    expect(withSession, `session naming produced "${withSession}"`).toMatch(/^Service-\d{4}-\d{2}-\d{2}/)
-    expect(withSession).toMatch(/\.webm$/)
-
-    await patch({ recorder: { naming: 'timestamp' } })
-    const stampOnly = await recordOnce()
-    expect(stampOnly, `timestamp naming produced "${stampOnly}"`).toMatch(
-      /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
-    )
-
-    // The "Include session name" switch that duplicated Timestamp only is
-    // gone: it is not a setting any more, and sending it changes nothing.
-    const after = await patch({ recorder: { naming: 'session-timestamp', includeSessionName: false } })
-    expect(after.recorder.naming).toBe('session-timestamp')
-    expect(await recordOnce()).toMatch(/^Service-\d{4}-\d{2}-\d{2}/)
+    const file = await recordOnce()
+    expect(file).toMatch(/^Service-\d{4}-\d{2}-\d{2}/)
+    expect(file).toMatch(/\.webm$/)
   })
 })
 
@@ -739,7 +635,7 @@ test.describe('import', () => {
       ...before,
       ui: { ...before.ui, theme: 'neon', view: 'carousel', thumbWidth: 99_999 },
       bible: { ...before.bible, threshold: 5000, searchMode: 'psychic' },
-      transcription: { ...before.transcription, mode: 'telepathy', silenceTimeout: -900, historyDays: 99_999 },
+      transcription: { ...before.transcription, mode: 'telepathy', historyDays: 99_999 },
       network: { ...before.network, port: 1, syncMode: 'overlord' },
       display: { ...before.display, web: { ...before.display.web, port: 70_000 } }
     })
@@ -752,7 +648,6 @@ test.describe('import', () => {
     expect(after.bible.threshold).toBeLessThanOrEqual(100)
     expect(['online', 'offline']).toContain(after.bible.searchMode)
     expect(['cloud', 'local', 'remote']).toContain(after.transcription.mode)
-    expect(after.transcription.silenceTimeout).toBeGreaterThanOrEqual(0)
     expect(after.transcription.historyDays).toBeLessThanOrEqual(3650)
     expect(after.network.port).toBeGreaterThanOrEqual(1024)
     expect(['off', 'master', 'slave', 'peer']).toContain(after.network.syncMode)
@@ -781,7 +676,7 @@ test.describe('import', () => {
     expect(after.ui.theme).toBe('light')
     expect(after.songs.groups.length, 'a missing section must come back from the defaults').toBeGreaterThan(0)
     expect(after.hotkeys.slideSearch?.key).toBeTruthy()
-    expect(after.recorder.naming).toBe('session-timestamp')
+    expect(after.recorder.videoBitrate).toBeGreaterThan(0)
     expect(after.bible.paraphrase.threshold).toBeGreaterThan(0)
 
     await importFile('33-restore-2.json', before)

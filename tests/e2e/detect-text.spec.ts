@@ -76,7 +76,6 @@ test('find every reference in a clean transcript', async () => {
     bible: {
       paraphrase: {
         enabled: true,
-        strict: true,
         threshold: Number(process.env.THRESHOLD ?? '60')
       }
     }

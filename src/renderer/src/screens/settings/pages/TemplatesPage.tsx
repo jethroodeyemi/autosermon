@@ -114,6 +114,8 @@ export const TemplatesPage: React.FC = () => {
   if (editing) {
     return (
       <TemplateEditor
+        // Its own editor for each: nothing of one is left in the next.
+        key={editing.id}
         template={editing}
         onClose={() => {
           setEditingId(null)

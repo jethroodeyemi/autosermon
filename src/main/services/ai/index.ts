@@ -201,19 +201,16 @@ const UNCONNECTED: AiProviderId = 'openai'
 const defaults = (): { provider: AiProviderId; model: string } => {
   const settings = ctxRef?.settings()
   const chosen = settings?.ai.defaultProvider || null
-  const chosenModel = settings?.ai.defaultModel?.trim()
 
   const picked = pickAiProvider(chosen, isConfigured)
-  if (picked) {
-    return { provider: picked, model: picked === chosen && chosenModel ? chosenModel : modelFor(picked) }
-  }
+  if (picked) return { provider: picked, model: modelFor(picked) }
   // Nothing usable. Answer with the operator's own choice so error messages
   // name the provider they expect to be using; with none, Cloud when the
   // account is signed in but its plan has lapsed, so the refusal says that.
   const account = ctxRef?.services.account?.state()
   const paused = CLOUD_AI_LIVE && account?.signedIn === true && !account.active
   const named = chosen && (chosen !== 'cloud' || CLOUD_AI_LIVE) ? chosen : paused ? 'cloud' : UNCONNECTED
-  return { provider: named, model: chosenModel || modelFor(named) }
+  return { provider: named, model: modelFor(named) }
 }
 
 /* ----------------------------------------------------------- completion */

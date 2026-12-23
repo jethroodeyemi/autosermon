@@ -396,8 +396,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
               scriptureTheme: setIn(scriptureThemeOf(parts.themes ?? [], o.scriptureLayoutId, display?.scriptureLayoutId), o.scriptureLayoutId),
               notesTheme: setIn(notesThemeOf(parts.themes ?? [], o.notesLayoutId, display?.notesLayoutId), o.notesLayoutId)
             }),
-        ...(o.background ? { background: o.background } : {}),
-        ...(o.blackout ? { blackout: true } : {})
+        ...(o.background ? { background: o.background } : {})
       }))
     } catch {
       // Same.
@@ -408,11 +407,10 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
         facts.translationsInstalled = (ctx.services.bible?.installed() ?? []).map((t) => t.id)
         // A switch with what it governs: on its own a false reads as "nothing goes up", whatever the kinds say.
         facts.autoLive = { ...(asRecord(switchState.autoLive) ?? {}), kinds: settings.bible.general.autoLiveKinds, confidence: settings.bible.general.autoLiveThreshold }
-        const requests = settings.voice.requests
         facts.switches = {
           aiNotes: settings.bible.aiNotes.enabled,
-          paraphraseDetection: settings.bible.paraphrase.enabled ? settings.bible.paraphrase.mode : false,
-          requestsFromTheRoom: requests.mode === 'off' ? 'off' : { mode: requests.mode, handles: (['scripture', 'deck', 'translation', 'holdTimer', 'takeDown', 'followReader'] as const).filter((k) => requests[k]), songs: requests.song },
+          paraphraseDetection: settings.bible.paraphrase.enabled,
+          requestsFromTheRoom: settings.voice.requests.mode,
           webOutput: settings.display.web.enabled,
           featuresOff: (Object.keys(settings.features) as Array<keyof typeof settings.features>).filter((k) => !settings?.features[k])
         }
@@ -441,10 +439,15 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
           stageMessage: program.stageMessage?.text ?? null
         }
       }
-      const timer = ctx.services.timer?.state()
-      if (timer) facts.timer = { running: timer.running, mode: timer.mode, remainingSeconds: Math.round(timer.remaining), session: timer.currentSessionName }
+      facts.timers = (ctx.services.timers?.states() ?? []).map((t) => ({
+        name: t.name,
+        type: t.mode,
+        running: t.running,
+        reads: t.seconds,
+        ...(t.session ? { session: t.session.name } : {})
+      }))
       const loaded = ctx.services.timer?.scheduleId()
-      if (loaded) facts.scheduleInTimer = { id: loaded, name: nameOf(parts.schedules, loaded) }
+      if (loaded) facts.loadedSchedule = { id: loaded, name: nameOf(parts.schedules, loaded), currentSession: ctx.services.timer?.state().currentSessionName ?? null }
     } catch {
       // Same.
     }
@@ -496,12 +499,12 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '   Do only what was asked. Setting a screen up to show something (a layout with a timer and a message box) is not putting a message up or starting the timer. If what they ask for already exists, say so and offer to change it or make another. Make new things rather than rewriting ones that exist, unless asked to change those.',
       '',
       'Words',
-      '- A running order is a playlist (create_playlist). A schedule is the order of service with times, run by the Timer (create_schedule).',
+      '- A running order is a playlist (create_playlist). A schedule is the order of service: its sessions, with their times, on the Schedule page (create_schedule). A timer is a clock of its own, in the Timer tab (create_timer); a schedule’s sessions run on one, chosen by its timerId (update_schedule).',
       '- A screen’s look is its theme together with the themes its verses and AI notes are set in: for "use the lower third look" give update_output look: "Lower third", which sets all three of that name at once. set_scripture_theme and set_notes_theme choose one of them, and which of its text boxes take the words.',
       '- A livestream’s green is its keying green, #00b140 (what the video mixer keys out), not CSS green.',
       '- A picture or video put on a slide is an image or video layer (add_layer, a slide’s layers, add_media_slides), placed and sized like any layer; it goes in the slide’s background only when the operator says background.',
       '- A prop sits over the slides until taken down; a message is words over everything for a while; a stage layout is what a stage screen shows.',
-      '- Auto live: autoLive.on below is the switch (set_auto_live); autoLive.kinds is what goes up by itself while it is on, kept whether the switch is on or off. "Auto live for verses" (or for notes, or songs) means the kinds: change them with set_auto_live_kinds even while the switch is off.',
+      '- Auto live: autoLive.on below is the switch (set_auto_live); autoLive.kinds is what goes up by itself while it is on, besides the slides linked to the session, kept whether the switch is on or off. "Auto live for verses" (or for notes) means the kinds: change them with set_auto_live_kinds even while the switch is off. For one session’s slides, use update_session autoLive.',
       '- Never make up words the operator will show — lyrics, scripture, quotes. Read them from the library or the Bible (read item, verses), or ask for them.',
       '5. Finish with one or two short sentences, past tense, saying what you did. Do not list menus for the operator to click.',
       '',

@@ -15,6 +15,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
+import { doneButton, moreButton, unsaved } from './saving'
 import { defaultStageLayouts, textSlide } from '../../src/shared/defaults'
 import type {
   Output,
@@ -236,9 +237,10 @@ test('the Stage tab shows the stage message on the stage screen and nowhere else
 
 /*
  * What is typed in the box was empty after every restart (user, Nov 2026): it
- * is kept in Settings, and the automatic "Time up" is set beside it.
+ * is kept in Settings. A message at a moment of a timer is that timer's
+ * action (183-timers), not a second thing to set here.
  */
-test('the stage message box keeps its words for the next launch, and sets the automatic message', async () => {
+test('the stage message box keeps its words for the next launch, and is only its words, Hide and Show', async () => {
   await goTo(h.page, 'service')
   await h.page.locator('[data-rail-pane] [role="tab"]', { hasText: 'Stage' }).click()
   const box = h.page.locator('[data-stage-message-box]')
@@ -247,15 +249,9 @@ test('the stage message box keeps its words for the next launch, and sets the au
     .poll(async () => (await invoke<{ display: { stageMessage: { text: string } } }>(h.page, 'settings:get')).display.stageMessage.text)
     .toBe(`${P} Kept for Sunday`)
 
-  const auto = box.locator('[data-stage-message-auto]')
-  await auto.getByLabel('Show automatically').check()
-  await auto.getByLabel('Words shown automatically').fill(`${P} Time up`)
-  await auto.getByLabel('Minutes before the timer ends').fill('1.5')
-  await auto.getByLabel('Minutes before the timer ends').blur()
-  await expect
-    .poll(async () => (await invoke<{ display: { stageMessage: { auto: unknown } } }>(h.page, 'settings:get')).display.stageMessage.auto)
-    .toEqual({ show: true, text: `${P} Time up`, seconds: 90, hide: true })
-  await auto.getByLabel('Show automatically').uncheck()
+  await expect(box.getByRole('textbox')).toHaveCount(1)
+  await expect(box.getByRole('checkbox')).toHaveCount(0)
+  await expect(box.getByRole('button')).toHaveText([/^Hide$/, /^Show$/])
 })
 
 test('the stage screen shows the slide now and the one coming', async () => {
@@ -285,7 +281,7 @@ test('the stage screen shows the slide now and the one coming', async () => {
   await expect.poll(() => objectText(stage, 'current-text'), { timeout: 10_000 }).toBe(`${P} first line`)
 })
 
-test('the audience’s blackout leaves the stage screen showing; its own blackout cuts it', async () => {
+test('the audience’s blackout leaves the stage screen showing', async () => {
   const stage = await awaitWindow(STAGE.id)
   const audience = await awaitWindow(AUDIENCE.id)
   await invoke(h.page, 'program:blackout', true)
@@ -296,13 +292,6 @@ test('the audience’s blackout leaves the stage screen showing; its own blackou
   expect(await objectText(stage, 'message')).toBe(`${P} Two minutes`)
   await invoke(h.page, 'program:blackout', false)
   await expect.poll(() => painted(audience), { timeout: 10_000 }).toContain(`${P} first line`)
-
-  // Blackout this screen, on the stage screen itself.
-  await invoke(h.page, 'program:updateOutput', STAGE.id, { blackout: true })
-  await expect.poll(() => objectText(stage, 'current-text'), { timeout: 10_000 }).toBeNull()
-  expect(await painted(audience)).toContain(`${P} first line`)
-  await invoke(h.page, 'program:updateOutput', STAGE.id, { blackout: false })
-  await expect.poll(() => objectText(stage, 'current-text'), { timeout: 10_000 }).toBe(`${P} first line`)
 })
 
 test('the layout is switched from the Stage tab', async () => {
@@ -335,7 +324,7 @@ test('Hide takes the stage message down', async () => {
   await expect(box.getByRole('button', { name: 'Hide', exact: true })).toBeDisabled()
 })
 
-test('the editor adds a Text object, and Save keeps it', async () => {
+test('the editor adds a Text object, and Done keeps it', async () => {
   const stage = await awaitWindow(STAGE.id)
   await h.page.locator('[data-rail-pane] [data-stage-edit]').click()
   const editor = h.page.locator('[data-stage-editor]')
@@ -347,11 +336,11 @@ test('the editor adds a Text object, and Save keeps it', async () => {
   await editor.locator('[data-stage-add="text"]').click()
   await expect(editor.locator('[data-stage-object-row]')).toHaveCount(before + 1)
   await editor.locator('[data-stage-inspector] textarea[aria-label="Text"]').fill(`${P} Hello band`)
-  await expect(editor.getByText('Unsaved', { exact: true })).toBeVisible()
+  await expect(unsaved(editor)).toBeVisible()
   // Not on the screens until it is saved.
   expect(await objectText(stage, 'text')).toBeNull()
 
-  await editor.getByRole('button', { name: 'Save layout' }).click()
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
 
   const saved = async (): Promise<boolean> =>
@@ -372,15 +361,18 @@ test('the editor adds a Text object, and Save keeps it', async () => {
     .toBe(true)
 })
 
-test('Cancel throws the editor’s changes away', async () => {
+test('Discard changes puts the layout back as it is saved', async () => {
   await h.page.locator('[data-rail-pane] [data-stage-edit]').click()
   const editor = h.page.locator('[data-stage-editor]')
   await expect(editor).toBeVisible()
   const before = await editor.locator('[data-stage-object-row]').count()
   await editor.locator('[data-stage-add="clock"]').click()
   await expect(editor.locator('[data-stage-object-row]')).toHaveCount(before + 1)
-  await editor.getByRole('button', { name: 'Cancel' }).click()
-  await h.page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click()
+  await moreButton(editor).click()
+  await h.page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
+  await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(editor.locator('[data-stage-object-row]')).toHaveCount(before)
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
   const clocks = (await invoke<{ stageLayouts: StageLayout[] }>(h.page, 'library:snapshot')).stageLayouts
     .find((l) => l.id === 'stage-countdown')
@@ -443,12 +435,12 @@ test('a stage layout of Output objects is a multiview of the screens it names, o
   await expect(picker.locator(`option[value="${STAGE.id}"]`)).toHaveCount(1)
   await expect(picker.locator(`option[value="${MULTI.id}"]`)).toHaveCount(0)
   // Words are not styled on a picture of a screen.
-  await expect(editor.locator('[data-stage-inspector] select[title="Font family"]')).toHaveCount(0)
+  await expect(editor.locator('[data-stage-inspector] [role="combobox"][aria-label="Font family"]')).toHaveCount(0)
   await picker.selectOption(AUDIENCE.id)
   await editor.locator('[data-stage-add="output"]').click()
   await expect(editor.locator('[data-stage-object-row="output"]')).toHaveCount(2)
   await picker.selectOption(STAGE.id)
-  await editor.getByRole('button', { name: 'Save layout' }).click()
+  await doneButton(editor).click()
   await expect(editor).toHaveCount(0)
   await expect
     .poll(async () =>
@@ -489,7 +481,7 @@ test('a stage layout of Output objects is a multiview of the screens it names, o
 
   // The Program pane, watching it from the menu under the preview.
   const pane = '[data-tour="program"]'
-  await h.page.locator(`${pane} button[title="Output to preview"]`).click()
+  await h.page.locator(`${pane} button[title="Outputs"]`).click()
   await h.page.locator('[role="menu"]').last().getByRole('menuitemcheckbox', { name: `${P} Multiview` }).click()
   await expect.poll(() => h.page.evaluate(() => (window as unknown as { __STORE__: { getState: () => { programWatching: string } } }).__STORE__.getState().programWatching)).toBe(MULTI.id)
   const watched = `${pane} [data-stage-output="${MULTI.id}"]`
@@ -498,7 +490,7 @@ test('a stage layout of Output objects is a multiview of the screens it names, o
   await expect(h.page.locator(`${pane} [data-multiview]`)).toHaveCount(0)
 
   // And as its tile among All outputs.
-  await h.page.locator(`${pane} button[title="Output to preview"]`).click()
+  await h.page.locator(`${pane} button[title="Outputs"]`).click()
   await h.page.locator('[role="menu"]').last().getByRole('menuitemcheckbox', { name: 'All outputs' }).click()
   const tile = `${pane} [data-multiview] [data-stage-output="${MULTI.id}"]`
   await expect.poll(() => read(h.page, shown(tile, AUDIENCE.id)), { timeout: 10_000 }).toContain(`${P} first line`)
@@ -654,17 +646,17 @@ test('copy, paste, duplicate, undo and redo, select all, nudge and drag, by keys
   await h.page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await rows()).length).toBe(5)
 
-  // The editor keeps the app's own keys to itself: Shift+B is not a blackout here.
+  // The editor keeps the app's own keys to itself: Shift+I does not open Import text here.
   await blank()
-  await h.page.keyboard.press('Shift+B')
+  await h.page.keyboard.press('Shift+I')
   await h.page.waitForTimeout(300)
-  expect((await program()).blackout).toBe(false)
+  await expect(h.page.getByRole('dialog', { name: 'Import text' })).toHaveCount(0)
 
   // Ctrl+S saves and stays; a copy pastes into another layout.
   await row('k1').click()
   await h.page.keyboard.press('ControlOrMeta+c')
   await h.page.keyboard.press('ControlOrMeta+s')
-  await expect(editor().getByText('Unsaved', { exact: true })).toHaveCount(0)
+  await expect(unsaved(editor())).toHaveCount(0)
   await expect(editor()).toBeVisible()
   await expect.poll(async () => (await savedLayout(KEYS))?.objects.length).toBe(5)
   await editor().locator(`[data-stage-layout="${KEYS_B}"]`).click()
@@ -754,7 +746,7 @@ test('"Stage message has text" keeps the message box off the stage screen until 
   await editor().locator('[data-stage-inspector] select[title="Shown"]').selectOption('all')
   await editor().locator('[data-stage-condition="0"] select[title="Condition source"]').selectOption('message')
   await expect(editor().locator('[data-stage-condition="0"] select[title="Condition"]')).toHaveValue('has-text')
-  await editor().getByRole('button', { name: 'Save layout' }).click()
+  await doneButton(editor()).click()
   await expect(editor()).toHaveCount(0)
 
   await expect.poll(() => objectText(stage, 'message'), { timeout: 10_000 }).toBeNull()
@@ -773,7 +765,7 @@ test('a text style set in the Text tab reaches the stage screen', async () => {
   const tab = editor().locator('[data-stage-text-tab]')
   await tab.locator('button[title="Uppercase"]').click()
   await tab.getByText('Outline', { exact: true }).click()
-  await editor().getByRole('button', { name: 'Save layout' }).click()
+  await doneButton(editor()).click()
   await expect(editor()).toHaveCount(0)
 
   const look = (): Promise<{ transform: string; stroke: string } | null> =>

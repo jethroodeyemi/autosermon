@@ -7,16 +7,15 @@
  * program state as every audience screen, so it can never disagree with what
  * the congregation is reading — it only lays it out differently.
  *
- * The audience's blackout does not reach it: a stage screen keeps showing the
- * band where they are while the room is dark, as ProPresenter's does. Only its
- * own blackout (Settings › Outputs) cuts it.
+ * A blackout of the audience does not reach it: a stage screen keeps showing
+ * the band where they are while the room is dark.
  *
  * Kept cheap: every object is its own memoised component, so the timer's tick
  * repaints the timer, the clock keeps its own time, and text is refitted only
  * when its words or its box change.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Output, ProgramState, Slide, StageLayout, StageObject, TextStyle, Theme } from '@shared/types'
+import type { Output, ProgramState, Slide, StageLayout, StageObject, TextStyle, Theme, TimerFormat } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { formatClock } from '@shared/messages'
 import {
@@ -27,6 +26,7 @@ import {
   contentWords,
   formatStageClock,
   formatStageTimer,
+  movingPictures,
   outputObjectView,
   pictureOutputOf,
   stageConditionsHold,
@@ -36,6 +36,7 @@ import {
 import { faceLoadsFor, fitFontSize, sameFitInputs } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 import { applyThemeToSlide } from '@/lib/theme'
+import { nameAbove, useSessionTimerRuns, useShownTimer, useTimerRuns } from '@/lib/timers'
 import { everySecond } from '@/lib/wallClock'
 import { SilentMedia } from './MediaFrame'
 import { ProgramView } from './ProgramView'
@@ -48,7 +49,7 @@ export interface StageViewProps {
   state: ProgramState
   /** Rendered width in CSS px; height follows 16:9. */
   width: number
-  /** The stage screen being painted, for its own blackout. Null in an editor or a thumbnail of a layout. */
+  /** The stage screen being painted. Null in an editor or a thumbnail of a layout. */
   output?: Output | null
   /** For the picture of the slide: the audience screen's theme and scripture layout. */
   themes?: Theme[]
@@ -71,6 +72,8 @@ export interface StageViewProps {
    * (ProgramView's `still`). For a picture of a stage screen that is switched off.
    */
   still?: boolean
+  /** How many of its pictures play their videos (movingPictures), the rest drawn still. Every one of them when not given. */
+  live?: number
   className?: string
   style?: React.CSSProperties
 }
@@ -168,7 +171,7 @@ const StageText: React.FC<{
       return
     }
     // No size set: as large as the box allows. A size set: that, or smaller to fit.
-    fitFontSize(el, text, auto ? Math.max(1, box.h) : authored, { grow: auto || style.autofit === 'both' })
+    fitFontSize(el, text, auto ? Math.max(1, box.h) : authored, { grow: auto || style.autofit === 'both', digits: mono })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...fitInputs, faces()])
 
@@ -320,10 +323,10 @@ const TimerBox = React.memo(function TimerBox({
   scale: number
   seconds: number
   label?: string
-  format?: 'ms' | 'hms'
+  format?: TimerFormat
   overrunColor?: string
 }) {
-  const value = format === 'hms' ? formatStageTimer(seconds, 'hms') : timerDisplay(seconds)
+  const value = format === 'hms' || format === 's' ? formatStageTimer(seconds, format) : timerDisplay(seconds)
   return (
     <StageText
       style={style}
@@ -341,6 +344,28 @@ const TimerBox = React.memo(function TimerBox({
     </StageText>
   )
 })
+
+/** The timer an object shows, with the session on it or its own name above it; nothing once it has gone. */
+const LiveTimerBox: React.FC<{ obj: StageObject; scale: number; timerSeconds: number; timerLabel?: string }> = ({
+  obj,
+  scale,
+  timerSeconds,
+  timerLabel
+}) => {
+  const id = obj.timer?.timerId
+  const timer = useShownTimer(id)
+  if (timer === undefined || (timer === null && id)) return null
+  return (
+    <TimerBox
+      style={obj.style}
+      scale={scale}
+      seconds={timer?.seconds ?? timerSeconds}
+      label={obj.timer?.showName === false ? undefined : timer ? nameAbove(timer, id) : timerLabel}
+      format={obj.timer?.format}
+      overrunColor={obj.timer?.overrunColor}
+    />
+  )
+}
 
 /** The largest 16:9 frame inside a box, centred. */
 const pictureFrame = (w: number, h: number): React.CSSProperties => {
@@ -399,8 +424,8 @@ const NextSlide = React.memo(function NextSlide({ slide, theme, ...rest }: NextS
 
 /**
  * Another output, live and as it shows, letterboxed in its box: an audience
- * screen through ProgramView with its own theme, layers, blackout and corner
- * timer; a stage screen through its own stage layout. One level deep at most
+ * screen through ProgramView with its own theme and layers; a
+ * stage screen through its own stage layout. One level deep at most
  * (outputObjectView), and never the screen being painted.
  */
 const OutputBox = React.memo(function OutputBox({
@@ -419,7 +444,8 @@ const OutputBox = React.memo(function OutputBox({
   itemName,
   preview,
   placeholders,
-  still
+  still,
+  live
 }: {
   obj: StageObject
   w: number
@@ -437,6 +463,7 @@ const OutputBox = React.memo(function OutputBox({
   preview?: boolean
   placeholders?: boolean
   still: boolean
+  live?: number
 }) {
   const view = outputObjectView(obj.outputId, state.outputs, { host, depth })
   if (view.show === 'unset') {
@@ -488,6 +515,7 @@ const OutputBox = React.memo(function OutputBox({
           stageLayouts={stageLayouts}
           depth={depth + 1}
           still={quiet}
+          live={live}
         />
       )}
       {obj.caption !== false && (
@@ -509,7 +537,7 @@ const OutputBox = React.memo(function OutputBox({
           }}
         >
           {output.name}
-          {!output.enabled ? ' · off' : output.blackout ? ' · black' : ''}
+          {output.enabled ? '' : ' · off'}
         </span>
       )}
     </div>
@@ -539,6 +567,7 @@ const StageScreen: React.FC<StageViewProps> = ({
   stageLayouts = [],
   depth = 0,
   still = false,
+  live,
   className,
   style
 }) => {
@@ -550,18 +579,12 @@ const StageScreen: React.FC<StageViewProps> = ({
   /*
    * The picture of the slide is an audience screen's picture: the one the
    * object names, else the first that is on (pictureOutputOf), with its theme
-   * and layers, without its blackout (a stage screen keeps showing what is
-   * loaded while the room is dark) and without its corner timer (a stage
-   * layout has its own).
+   * and layers.
    */
-  const pictureOutputs = useMemo(
-    () => new Map(state.outputs.map((o) => [o.id, { ...o, blackout: false, showTimer: false }])),
-    [state.outputs]
-  )
   const pictureFor = (obj: StageObject): { output: Output | null; theme: Theme | null } => {
     const screen = pictureOutputOf(state.outputs, obj.outputId)
     return {
-      output: screen ? pictureOutputs.get(screen.id) ?? null : null,
+      output: screen ?? null,
       theme: screen?.themeId ? themes?.find((t) => t.id === screen.themeId) ?? null : null
     }
   }
@@ -582,13 +605,18 @@ const StageScreen: React.FC<StageViewProps> = ({
   const group = useMemo(() => contentGroup(content), [content])
   const item = contentItemName(content, (id) => itemName?.(id))
   const message = state.stageMessage?.text ?? ''
+  const timerRuns = useTimerRuns()
+  const timerRunning = useSessionTimerRuns(timerActive)
   // What "Shown when" reads.
   const facts = useMemo<StageFacts>(
-    () => ({ 'current-text': current, 'next-text': coming, notes, message, group, timerRunning: timerActive }),
-    [current, coming, notes, message, group, timerActive]
+    () => ({ 'current-text': current, 'next-text': coming, notes, message, group, timerRunning, timerRuns }),
+    [current, coming, notes, message, group, timerRunning, timerRuns]
   )
 
-  const blacked = output?.blackout === true
+  /** What is painted now. Its conditions are a screen's, not the editor's: a layout is designed with everything in view. */
+  const objects = (layout?.objects ?? []).filter((obj) => obj.visible && (placeholders || stageConditionsHold(obj.showWhen, facts)))
+  const moving = live === undefined ? null : movingPictures(objects, state.outputs, live, { host: output?.id, depth })
+  const quiet = (obj: StageObject): boolean => still || (moving !== null && !moving.has(obj.id))
   const label = (obj: StageObject): string | undefined => (placeholders ? STAGE_OBJECT_LABELS[obj.kind] : undefined)
 
   const body = (obj: StageObject): React.ReactNode => {
@@ -613,7 +641,7 @@ const StageScreen: React.FC<StageViewProps> = ({
               timerLabel={timerLabel}
               resolveAsset={resolveAsset}
               preview={preview}
-              still={still}
+              still={quiet(obj)}
             />
           </div>
         )
@@ -678,16 +706,7 @@ const StageScreen: React.FC<StageViewProps> = ({
       case 'clock':
         return <ClockBox style={obj.style} scale={scale} hours={obj.clock?.hours} seconds={obj.clock?.seconds} />
       case 'timer':
-        return (
-          <TimerBox
-            style={obj.style}
-            scale={scale}
-            seconds={timerSeconds}
-            label={obj.timer?.showName === false ? undefined : timerLabel}
-            format={obj.timer?.format}
-            overrunColor={obj.timer?.overrunColor}
-          />
-        )
+        return <LiveTimerBox obj={obj} scale={scale} timerSeconds={timerSeconds} timerLabel={timerLabel} />
       case 'output':
         return (
           <OutputBox
@@ -706,7 +725,8 @@ const StageScreen: React.FC<StageViewProps> = ({
             itemName={itemName}
             preview={preview}
             placeholders={placeholders}
-            still={still}
+            still={quiet(obj)}
+            live={live}
           />
         )
       default:
@@ -724,19 +744,15 @@ const StageScreen: React.FC<StageViewProps> = ({
         width,
         height,
         overflow: 'hidden',
-        background: blacked || !layout ? '#000' : layout.background || '#000',
+        background: layout?.background || '#000',
         ...style
       }}
     >
-      {!blacked &&
-        layout?.objects.map((obj) =>
-          // Its conditions are a screen's, not the editor's: a layout is designed with everything in view.
-          obj.visible && (placeholders || stageConditionsHold(obj.showWhen, facts)) ? (
-            <div key={obj.id} data-stage-object={obj.kind} data-stage-object-id={obj.id} style={boxStyle(obj, scale)}>
-              {body(obj)}
-            </div>
-          ) : null
-        )}
+      {objects.map((obj) => (
+        <div key={obj.id} data-stage-object={obj.kind} data-stage-object-id={obj.id} style={boxStyle(obj, scale)}>
+          {body(obj)}
+        </div>
+      ))}
     </div>
   )
 }

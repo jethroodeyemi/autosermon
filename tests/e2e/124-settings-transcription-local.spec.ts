@@ -97,7 +97,7 @@ const modelRow = (name: string) => row(new RegExp(`^${name}`))
 /** Leaves the Transcription page and comes back, so every list is read afresh. */
 async function reopen(): Promise<void> {
   await openPage(h, 'recorder')
-  await openPage(h, 'transcription', 'Transcription')
+  await openPage(h, 'transcription')
   await expect(h.page.getByRole('tab', { name: 'Local', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(engineRow()).toBeVisible()
 }
@@ -124,13 +124,20 @@ const installable = (): Promise<boolean> => invoke<boolean>(h.page, 'transcribe:
 /* --------------------------------------------------------- engine row */
 
 test.describe('the engine row', () => {
-  test('with the default NVIDIA model it says the engine is for Base and Small', async () => {
+  test('is not there for the default NVIDIA model, which brings its own, unless an engine is installed', async () => {
     test.skip(process.platform === 'darwin', 'the NVIDIA models are not offered on a Mac')
     await invoke(h.page, 'settings:patch', { transcription: { localModel: 'nvidia-nemotron-parakeet' } })
-    await reopen()
-    await expect(engineRow().getByText('For Base and Small')).toBeVisible()
-    await expect(engineRow().getByText('Needed')).toHaveCount(0)
+    await openPage(h, 'recorder')
+    await openPage(h, 'transcription')
+    await expect(modelRow('Small')).toBeVisible()
+    await expect(engineRow()).toHaveCount(0)
     await expect(h.page.getByText(/Without an engine, Local uses Cloud/)).toHaveCount(0)
+
+    // One that is there can still be changed.
+    fakeEngine(join(models(), 'bin'))
+    await reopen()
+    await expect(button(engineRow(), 'Change engine')).toBeVisible()
+    await expect(engineRow().getByText('Needed')).toHaveCount(0)
   })
 
   test('with a Whisper model and no engine it says Needed, and what happens without one', async () => {
@@ -495,7 +502,7 @@ test.describe('the model list', () => {
     haveModel('ggml-base.bin', BASE_BYTES)
     await openPage(h, 'recorder')
     await failIpc(h, 'transcribe:localModels', 1)
-    await openPage(h, 'transcription', 'Transcription')
+    await openPage(h, 'transcription')
 
     await expect(h.page.getByText(/Could not read the local model list\..*Simulated failure/)).toBeVisible()
     await button(h.page, 'Retry').click()

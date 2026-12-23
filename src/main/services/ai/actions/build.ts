@@ -16,6 +16,7 @@ import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
 import { MEDIA_FITS } from '@shared/media-fit'
 import { assetSrc } from '@shared/media'
 import { coerceSlideAction, type ActionNames } from '@shared/slide-actions'
+import { timerNamed } from '@shared/timers'
 import type {
   Background,
   Layer,
@@ -283,13 +284,13 @@ export const assetFor = (env: ActionEnv, ref: unknown, path: string): MediaAsset
 
 const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html', 'videoInput', 'qr'] as const
 
-const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'motion', 'shadow', 'showWhen', 'id']
+const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'motion', 'shadow', 'showWhen', 'slideBox', 'id']
 const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
   text: ['text', 'style', 'scroll', 'highlights', 'linkedKey'],
   image: ['assetId', 'url', 'fit', 'crop', 'radius', 'stroke'],
   video: ['assetId', 'url', 'fit', 'crop', 'radius', 'loop', 'autoplay', 'muted', 'stroke'],
   shape: ['shape', 'fill', 'stroke', 'radius'],
-  timer: ['format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'style'],
+  timer: ['timerId', 'format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'pulse', 'style'],
   icon: ['glyph', 'color'],
   html: ['html', 'css'],
   videoInput: ['inputId', 'fit', 'radius', 'stroke', 'crop'],
@@ -430,6 +431,12 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     else if (isLayerEntrance(spec.entrance)) next.entrance = spec.entrance
     else throw new ActionError(`${path}.entrance must be one of none, ${LAYER_ENTRANCES.join(', ')}.`)
   }
+  // In a theme, the layer slides' own pictures and videos fit inside (shared/slide-box.ts); false or null takes it off.
+  if (spec.slideBox !== undefined) {
+    if (spec.slideBox === true) next.slideBox = true
+    else if (spec.slideBox === false || spec.slideBox === null) delete next.slideBox
+    else throw new ActionError(`${path}.slideBox must be true or false.`)
+  }
   // Its Visibility (shared/visibility.ts): shown only while the conditions hold; null is always.
   if (spec.showWhen !== undefined) {
     if (spec.showWhen === null) delete next.showWhen
@@ -456,6 +463,10 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     }
   }
 
+  if (kind === 'timer' && spec.timerId !== undefined) {
+    if (spec.timerId === null) delete next.timerId
+    else next.timerId = timerFor(env, spec.timerId, `${path}.timerId`)
+  }
   if (kind === 'text' || kind === 'timer') {
     if (spec.style !== undefined) next.style = mergeStyle((base.style as TextStyle) ?? defaultTextStyle(), spec.style, `${path}.style`)
   }
@@ -548,6 +559,15 @@ export const withText = (slide: Slide, text: string): Slide => {
   return { ...slide, layers: [made, ...slide.layers] }
 }
 
+/** A timer, by id or name. */
+export const timerFor = (env: ActionEnv, ref: unknown, path: string): string => {
+  const timers = env.ctx.services.library?.timers() ?? []
+  const key = String(ref ?? '')
+  const timer = timers.find((t) => t.id === key) ?? timerNamed(timers, key)
+  if (!timer) throw new ActionError(`${path}: there is no timer "${key}". read scope "timer" lists them; left out, it is the Session timer.`)
+  return timer.id
+}
+
 /* -------------------------------------------------------- slide actions */
 
 export const SLIDE_ACTION_KINDS = [
@@ -569,7 +589,7 @@ export const SLIDE_ACTION_KINDS = [
 /** Every kind with its fields: the notes of the actions that take them, and the error a wrong one gets. */
 export const SLIDE_ACTION_SHAPES =
   'clear {target: all|slide|media|props|messages|videoInput|audio}; media {assetId}; prop {propId, show}; message {messageId, show}; ' +
-  'timer {op: start|pause|reset|next, sessionId (start only: that session of the loaded schedule)}; stage-layout {layoutId, outputId (null: every stage screen)}; ' +
+  'timer {op: start|pause|reset, timerId (left out: the timer of the session running), or op: next (the next session), or op: start with sessionId (that session of the loaded schedule)}; stage-layout {layoutId, outputId (null: every stage screen)}; ' +
   'stage-message {text, null to take it down}; look {lookId}; audio {assetId: an audio file}; video-input {inputId}; macro {macroId}; ' +
   'capture {target: stream|recording, op: start|stop}; switcher {op: cut, source} | {op: macro, index: an ATEM macro} | {op: black, on}.'
 
@@ -587,8 +607,9 @@ export const actionNamesFor = async (env: ActionEnv): Promise<ActionNames> => {
     asset: (id) => ctx.services.media?.get(id)?.name,
     prop: (id) => library?.getProp(id)?.name,
     message: (id) => library?.getMessage(id)?.name,
-    // A session's name is in the schedule the Timer has loaded; its id is enough to find it there.
+    // A session's name is in the loaded schedule; its id is enough to find it there.
     session: (id) => id,
+    timer: (id) => library?.timers().find((t) => t.id === id)?.name,
     stageLayout: (id) => library?.getStageLayout(id)?.name,
     output: (id) => outputs.find((o) => o.id === id)?.name,
     look: (id) => looks.find((l) => l.id === id)?.name,
@@ -633,8 +654,13 @@ export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action')
       break
     }
     case 'timer': {
+      if (raw.timerId) {
+        if (raw.op === 'next') throw new ActionError(`${path}: next goes on to the next session of the schedule; leave timerId out.`)
+        raw.timerId = timerFor(env, raw.timerId, `${path}.timerId`)
+        break
+      }
       if (raw.sessionId && raw.op === 'start' && env.ctx.services.timer && !env.ctx.services.timer.hasSession(String(raw.sessionId))) {
-        throw new ActionError(`${path}.sessionId: the schedule loaded in the Timer has no session "${String(raw.sessionId)}". Load its schedule first, or read scope "timer".`)
+        throw new ActionError(`${path}.sessionId: the loaded schedule has no session "${String(raw.sessionId)}". Load its schedule first, or read scope "timer".`)
       }
       break
     }
@@ -685,6 +711,7 @@ export const layerSummary = (layer: Layer): Record<string, unknown> => {
   if (!layer.visible) out.visible = false
   if (layer.opacity !== 1) out.opacity = layer.opacity
   if (layer.showWhen) out.showWhen = layer.showWhen
+  if (layer.slideBox) out.slideBox = true
   switch (layer.kind) {
     case 'text':
       out.text = layer.text.length > 300 ? `${layer.text.slice(0, 300)}…` : layer.text
@@ -701,7 +728,9 @@ export const layerSummary = (layer: Layer): Record<string, unknown> => {
       out.fill = layer.fill
       break
     case 'timer':
+      if (layer.timerId) out.timerId = layer.timerId
       out.format = layer.format
+      if (layer.pulse) out.pulse = true
       break
     case 'icon':
       out.glyph = layer.glyph

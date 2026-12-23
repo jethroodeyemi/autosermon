@@ -888,10 +888,7 @@ export const OnboardingModal: React.FC = () => {
                           <div className={s.rowMeta}>{desc}</div>
                         </div>
                         {ok ? (
-                          <span className={cx(s.permBtn, s.permOk)}>
-                            <span className={s.permDot} />
-                            Granted
-                          </span>
+                          <span className={cx(s.permBtn, s.permOk)}>Granted</span>
                         ) : askable ? (
                           <button
                             type="button"
@@ -923,7 +920,7 @@ export const OnboardingModal: React.FC = () => {
             {step === STEP.theme && (
               <>
                 <h1 className={s.h1}>Default theme</h1>
-                <p className={s.lede}>New service items start with this theme</p>
+                <p className={s.lede}>New presentations start with this theme</p>
                 <div className={s.themeGrid}>
                   {pickable.map((t) => (
                     <button

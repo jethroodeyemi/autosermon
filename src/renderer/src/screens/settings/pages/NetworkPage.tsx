@@ -100,6 +100,8 @@ export const NetworkPage: React.FC = () => {
   const setRunning = async (run: boolean): Promise<void> => {
     setBusy(true)
     try {
+      // The web display comes from this server: stopped on purpose, it is off, and a start does not bring it back.
+      if (!run && settings.display.web.enabled) await patchSettings({ display: { web: { enabled: false } } })
       const now = run ? await window.autosermon['server:start']() : await window.autosermon['server:stop']()
       await refreshServer()
       setPortDirty(false)
@@ -150,17 +152,6 @@ export const NetworkPage: React.FC = () => {
       <PageHead id="network" />
       <Stack>
         <Card title="Local server">
-          <InfoRow
-            label="Local IP address"
-            value={ip ?? 'Not available'}
-            right={
-              ip ? (
-                <Button size="sm" onClick={() => void copy(ip, 'IP address')}>
-                  Copy
-                </Button>
-              ) : undefined
-            }
-          />
           <StatusRow
             label="Server status"
             desc={server.running ? server.url ?? `Port ${server.port}` : server.startError}
@@ -276,52 +267,6 @@ export const NetworkPage: React.FC = () => {
           {net.remoteMedia.enabled && !server.running ? (
             <NoteRow tone="warn">Start the local server to reach this page</NoteRow>
           ) : null}
-          <ActionRow
-            label="Available computers"
-            desc={
-              found === null
-                ? undefined
-                : found.length === 0
-                  ? 'No servers found'
-                  : `${found.length} computer${found.length === 1 ? '' : 's'} found`
-            }
-            button={found ? 'Scan again' : 'Scan'}
-            busy={scanning}
-            onClick={() => void scan()}
-          />
-          {found && found.length > 0
-            ? found.map((f) => {
-                const asPeer = checkPeer(f.url, net.syncPeers, net.port)
-                return (
-                  <div key={f.url} className={c.listRow}>
-                    <span className={c.listMain}>
-                      {f.name}
-                      <span className={c.listSub}>{f.url}</span>
-                    </span>
-                    <Button size="sm" onClick={() => void copy(f.url, 'URL')}>
-                      Copy
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => void window.autosermon['app:openExternal'](f.url)}
-                      title="Open in browser"
-                    >
-                      Open
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={!asPeer.ok}
-                      title={asPeer.ok ? 'Add as a sync peer' : asPeer.reason}
-                      onClick={() => {
-                        if (asPeer.ok) void patchSettings({ network: { syncPeers: [...net.syncPeers, asPeer.entry] } })
-                      }}
-                    >
-                      Add peer
-                    </Button>
-                  </div>
-                )
-              })
-            : null}
         </Card>
 
         <Card title="Network sync">
@@ -345,7 +290,7 @@ export const NetworkPage: React.FC = () => {
           )}
           {/*
             Peers show whatever the mode. The list is also who may load this
-            computer's schedule ("Load schedule → From network" on theirs),
+            computer's schedule (Schedules → From network on theirs),
             which the server honours with sync off, and hiding it then left
             no way to add the other computer.
           */}
@@ -382,6 +327,40 @@ export const NetworkPage: React.FC = () => {
                 button="Add peer"
                 onClick={() => setAddPeer(true)}
               />
+              <ActionRow
+                label="Available computers"
+                desc={
+                  found === null
+                    ? undefined
+                    : found.length === 0
+                      ? 'No servers found'
+                      : `${found.length} computer${found.length === 1 ? '' : 's'} found`
+                }
+                button={found ? 'Scan again' : 'Scan'}
+                busy={scanning}
+                onClick={() => void scan()}
+              />
+              {(found ?? []).map((f) => {
+                const asPeer = checkPeer(f.url, net.syncPeers, net.port)
+                return (
+                  <div key={f.url} className={c.listRow}>
+                    <span className={c.listMain}>
+                      {f.name}
+                      <span className={c.listSub}>{f.url}</span>
+                    </span>
+                    <Button
+                      size="sm"
+                      disabled={!asPeer.ok}
+                      title={asPeer.ok ? 'Add as a sync peer' : asPeer.reason}
+                      onClick={() => {
+                        if (asPeer.ok) void patchSettings({ network: { syncPeers: [...net.syncPeers, asPeer.entry] } })
+                      }}
+                    >
+                      Add peer
+                    </Button>
+                  </div>
+                )
+              })}
             </>
           }
         </Card>

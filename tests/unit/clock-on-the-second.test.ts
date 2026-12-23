@@ -216,7 +216,6 @@ const state = {
   scriptureLayoutId: null,
   notesLayoutId: null,
   blackout: false,
-  showTimer: false,
   transition: { kind: 'none', duration: 0 },
   stageMessage: null,
   next: null

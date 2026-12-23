@@ -2,16 +2,16 @@
  * The browser display and the phone remote show the timer's second as the
  * app's screens show it.
  *
- * The computer sends the second its screens show (timer.ts displaySeconds:
- * rounded up while counting down, toward zero past it) and each page counts
+ * The computer sends the second its screens show (shared/timers.ts
+ * shownSeconds: rounded up while counting down, toward zero past it) and each page counts
  * on from it between frames. The pages rounded what they counted down, so
  * from a moment after each frame they showed a second less than the screens
  * in the room: 0:08 beside 0:09, "-0:01" half a second past zero where the
  * screens still show 0:00, and "-0:02" beside "-0:01". What is pinned here:
  *
- *  - between frames the display page shows the second the screens show, in
- *    its timer bar and in a message's {Timer};
- *  - it turns red past zero when the screens do, not a second before;
+ *  - between frames the display page shows the second the screens show, in a
+ *    message's {Timer};
+ *  - it goes past zero when the screens do, not a second before;
  *  - the phone remote writes the same digits.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,17 +75,18 @@ const displayRig = () => {
   FakeSocket.prototype.close = () => undefined
   new Function('window', 'document', 'location', 'WebSocket', 'navigator', script)(win, doc, { protocol: 'http:', host: 'test' }, FakeSocket, {})
   const send = (ch: string, data: unknown): void => socket.onmessage?.({ data: JSON.stringify({ ch, data }) })
-  send('program', { state: { live: true, blackout: false, showTimer: true, content: null, transition: { kind: 'none', duration: 0 } }, display: {} })
-  const bar = nodes.get('tbar') as { textContent: string; classes: Set<string> }
+  send('program', { state: { live: true, blackout: false, content: null, transition: { kind: 'none', duration: 0 } }, display: {} })
   return {
-    /** The computer's frame: the second its screens show from now. */
-    frame: (remaining: number, running = true): void =>
-      send('timer', { state: { remaining, running, allowOverrun: true, mode: 'countdown', duration: 600 } }),
-    /** What the bar and the {Timer} say once the page has painted, `ms` after the frame. */
-    after: (ms: number): { bar: string; over: boolean; token: string } => {
+    /** The computer's frames: the second its screens show from now, on the transport's timer and on the timers. */
+    frame: (remaining: number, running = true): void => {
+      send('timers', { state: [{ id: 'session-timer', name: 'Session timer', mode: 'countdown', running, seconds: remaining, value: remaining }] })
+      send('timer', { state: { timerId: 'session-timer', remaining, running, allowOverrun: true, mode: 'countdown', duration: 600 } })
+    },
+    /** What the {Timer} says once the page has painted, `ms` after the frame. */
+    after: (ms: number): string => {
       vi.setSystemTime(Date.now() + ms)
       for (const fn of every) fn()
-      return { bar: bar.textContent, over: bar.classes.has('over'), token: token.textContent }
+      return token.textContent
     }
   }
 }
@@ -103,24 +104,24 @@ describe('the display page between the computer’s frames', () => {
     const page = displayRig()
     // The screens show 0:09 from this frame until the next one, a second on.
     page.frame(9)
-    expect(page.after(300)).toEqual({ bar: '0:09', over: false, token: '0:09' })
-    expect(page.after(600)).toEqual({ bar: '0:09', over: false, token: '0:09' })
+    expect(page.after(300)).toBe('0:09')
+    expect(page.after(600)).toBe('0:09')
     page.frame(8)
-    expect(page.after(5)).toEqual({ bar: '0:08', over: false, token: '0:08' })
+    expect(page.after(5)).toBe('0:08')
   })
 
-  it('stays at 0:00 for the second after zero, then counts over with the screens, red when they are', () => {
+  it('stays at 0:00 for the second after zero, then counts over with the screens', () => {
     const page = displayRig()
     page.frame(0)
-    expect(page.after(500)).toEqual({ bar: '0:00', over: false, token: '0:00' })
+    expect(page.after(500)).toBe('0:00')
     page.frame(-1)
-    expect(page.after(500)).toEqual({ bar: '-0:01', over: true, token: '-0:01' })
+    expect(page.after(500)).toBe('-0:01')
   })
 
   it('shows a paused timer exactly as sent', () => {
     const page = displayRig()
     page.frame(125, false)
-    expect(page.after(700)).toEqual({ bar: '2:05', over: false, token: '2:05' })
+    expect(page.after(700)).toBe('2:05')
   })
 })
 

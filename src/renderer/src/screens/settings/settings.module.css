@@ -51,15 +51,6 @@
   background: var(--selected);
   color: var(--fg);
 }
-.navDot {
-  margin-left: auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warning);
-  flex: none;
-}
-
 .content {
   flex: 1;
   min-height: 0;
@@ -177,9 +168,6 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-}
-.noteDot {
-  margin-top: 6px;
 }
 .disabledBlock {
   opacity: 0.45;
@@ -473,18 +461,9 @@
   border-bottom: 0;
 }
 .songName {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  flex: none;
 }
 .keyCap {
   font-family: var(--font-mono);

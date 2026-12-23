@@ -221,7 +221,7 @@ export const TranscriptHistoryModal: React.FC = () => {
             <Button
               variant="primary"
               onClick={() => {
-                setSettingsPage('transcription', 'Advanced')
+                setSettingsPage('transcription')
                 close()
               }}
             >

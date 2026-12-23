@@ -592,15 +592,12 @@ export const RecorderScreen: React.FC = () => {
         width={520}
         title={helpFor?.kind === 'microphone' ? 'Microphone access' : 'Camera access'}
         footer={
-          <>
-            <Button onClick={() => setSettingsPage('permissions')}>Open permission settings</Button>
-            <Button
-              variant="primary"
-              onClick={() => void requestPermission(helpFor?.kind === 'microphone' ? 'microphone' : 'camera')}
-            >
-              Request access
-            </Button>
-          </>
+          <Button
+            variant="primary"
+            onClick={() => void requestPermission(helpFor?.kind === 'microphone' ? 'microphone' : 'camera')}
+          >
+            Request access
+          </Button>
         }
       >
         <div className={css.help}>

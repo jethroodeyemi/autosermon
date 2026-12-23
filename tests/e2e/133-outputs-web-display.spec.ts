@@ -1,5 +1,5 @@
 /**
- * Settings → Outputs › Web display and Timer tabs, driven through the real
+ * Settings → Outputs › Web display, driven through the real
  * controls, against a real server on a real port and a real browser page at
  * /display — the same rig spec 57 and 132-web-output use.
  *
@@ -15,7 +15,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
-import { card, clearClipboard, clipboardText, numberRow, openPage, recordShell, selectRow, shellCalls, switchRow } from './settings-kit'
+import { card, clearClipboard, clipboardText, openPage, recordShell, selectRow, shellCalls, switchRow } from './settings-kit'
 import type { Output, ServerStatus, Settings } from '../../src/shared/types'
 
 let h: Harness
@@ -64,7 +64,7 @@ test.afterAll(async () => {
   if (h) {
     await invoke(h.page, 'settings:patch', {
       network: { remoteMedia: { enabled: false }, remote: { pin: '' }, api: { enabled: false }, syncMode: 'off' },
-      display: { web: { enabled: false, outputId: null }, timer: { show: false, fontSize: 150 } }
+      display: { web: { enabled: false, outputId: null } }
     }).catch(() => undefined)
     await invoke(h.page, 'server:stop').catch(() => undefined)
   }
@@ -87,7 +87,7 @@ async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean, what: str
 
 /* --------------------------------------------------------------- tests */
 
-test('the Web display switch starts the server, and Local server shows it running', async () => {
+test('the Web display switch starts the server', async () => {
   expect((await status()).running).toBe(false)
   await switchRow(h.page, 'Web display').click()
   await until(() => status().then((s) => s.running), (v) => v === true, 'the Web display switch never started the server')
@@ -149,7 +149,7 @@ test('B4: a failed start leaves the switch off, not lit with a server that never
 test('B7: the URL row disappears while the server is stopped, and comes back once it starts', async () => {
   expect((await status()).running).toBe(false)
   const web = card(h.page, 'Web display')
-  await expect(web.locator('text=Start the server to get a URL')).toBeVisible()
+  await expect(web.getByText('URL', { exact: true })).toHaveCount(0)
   await expect(web.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
 
   await switchRow(h.page, 'Web display').click()
@@ -193,41 +193,6 @@ test('#37: Mirrors changes which screen the browser follows', async () => {
   await sel.selectOption('')
 })
 
-test('B5: the browser follows the mirrored screen’s own blackout and timer switch, not only the program-wide ones', async () => {
-  const out = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror C`, null, { windowed: true, enabled: true })
-  await invoke(h.page, 'settings:patch', { display: { web: { outputId: out.id }, timer: { show: true } } })
-  await invoke(h.page, 'program:setLive', true)
-  await invoke(h.page, 'program:setStageLive', true)
-  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
-  await invoke(h.page, 'timer:reset')
-
-  await display.goto(`http://127.0.0.1:${PORT}/display`)
-  const scene = () =>
-    display.evaluate(() => ({
-      black: getComputedStyle(document.getElementById('black')!).opacity,
-      tbar: getComputedStyle(document.getElementById('tbar')!).opacity
-    }))
-
-  // The screen's own "Timer on this screen" is on; the browser shows it
-  // without the program-wide "Show timer" switch needing to agree per output.
-  await invoke(h.page, 'program:updateOutput', out.id, { showTimer: true })
-  await until(scene, (s) => s.tbar === '1', 'the mirrored screen’s own timer switch never reached the browser')
-
-  // Blacking out THIS screen alone must black out the browser that mirrors it.
-  await invoke(h.page, 'program:updateOutput', out.id, { blackout: true })
-  await until(scene, (s) => s.black === '1' && s.tbar !== '1', 'the mirrored screen’s own blackout never reached the browser')
-  await invoke(h.page, 'program:updateOutput', out.id, { blackout: false })
-
-  // Turning the screen's own timer off hides it even while the program-wide switch stays on.
-  await invoke(h.page, 'program:updateOutput', out.id, { showTimer: false })
-  await until(scene, (s) => s.tbar !== '1', 'the mirrored screen’s own timer switch never hid the browser timer')
-
-  await invoke(h.page, 'program:setLive', false)
-  await invoke(h.page, 'program:setStageLive', false)
-  await invoke(h.page, 'program:removeOutput', out.id)
-  await invoke(h.page, 'settings:patch', { display: { web: { outputId: null }, timer: { show: false } } })
-})
-
 test('B5: a mirrored screen turned into a stage screen lets go of Mirrors instead of leaving a stale, silently-ignored choice', async () => {
   const out = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror D`, null, { windowed: true, enabled: true })
   await invoke(h.page, 'settings:patch', { display: { web: { outputId: out.id } } })
@@ -240,99 +205,20 @@ test('B5: a mirrored screen turned into a stage screen lets go of Mirrors instea
   await invoke(h.page, 'program:removeOutput', out.id)
 })
 
-test('B8: changing the Port while the server runs shows a restart note, and Restart server applies it', async () => {
-  expect((await status()).running).toBe(true)
-  const field = numberRow(h.page, 'Port', 1024, 65535)
-  await field.fill(String(PORT + 1))
-  await field.press('Enter')
-
-  const note = h.page.locator('text=/Still on port \\d+ until the server restarts/')
-  await expect(note).toBeVisible()
-
-  await h.page.getByRole('button', { name: 'Restart server' }).click()
-  await until(() => status().then((s) => s.port), (p) => p === PORT + 1, 'Restart server never applied the new port')
-  await expect(note).toHaveCount(0)
-
-  const field2 = numberRow(h.page, 'Port', 1024, 65535)
-  await field2.fill(String(PORT))
-  await field2.press('Enter')
-  await h.page.getByRole('button', { name: 'Restart server' }).click()
-  await until(() => status().then((s) => s.port), (p) => p === PORT, 'restoring the port never took effect')
-})
-
-test('#34: Local server Stop stops the server and leaves the web display off; Start starts it alone', async () => {
+test('with the server stopped elsewhere the card says so, and Start server brings the display back', async () => {
+  const web = card(h.page, 'Web display')
   expect((await status()).running).toBe(true)
   expect((await settingsOf()).display.web.enabled).toBe(true)
 
-  await h.page.locator('button[title="Stop the local server"]').click()
-  await until(() => status().then((s) => s.running), (v) => v === false, 'Stop never stopped the server')
-  expect((await settingsOf()).display.web.enabled, 'with no server there is nothing to show').toBe(false)
-  await expect(switchRow(h.page, 'Web display')).toHaveAttribute('title', 'Web display — currently off')
-
-  await h.page.locator('button[title="Start the local server"]').click()
-  await until(() => status().then((s) => s.running), (v) => v === true, 'Start never started the server')
-  expect((await settingsOf()).display.web.enabled, 'starting the server does not turn the web display on').toBe(false)
-  const res = await fetch(`http://127.0.0.1:${PORT}/display`)
-  expect(res.status, 'the display stays refused while its switch is off').toBe(403)
-
-  await switchRow(h.page, 'Web display').click()
-  await until(() => settingsOf().then((s) => s.display.web.enabled), (v) => v === true, 'the Web display switch never came back on')
-})
-
-test('#39: Network settings opens the Network page', async () => {
-  await h.page.getByRole('button', { name: 'Network settings' }).click()
-  await expect(h.page.locator('section h1').first()).toHaveText('Network')
+  // As Stop server does, on the Network page.
+  await invoke(h.page, 'server:stop')
+  await openPage(h, 'network')
   await openPage(h, 'display', 'Web display')
-})
+  await expect(web.getByText('The local server is stopped')).toBeVisible()
+  await expect(web.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
 
-test('#41/#42: Show timer and Font size reach the browser display', async () => {
-  await invoke(h.page, 'program:setLive', true)
-  await invoke(h.page, 'program:setStageLive', true)
-  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
-  await invoke(h.page, 'timer:reset')
-
-  await openPage(h, 'display', 'Timer')
-  await switchRow(h.page, 'Show timer').click()
-  await until(() => settingsOf().then((s) => s.display.timer.show), (v) => v === true, 'Show timer never reached settings')
-
-  const font = numberRow(h.page, 'Font size', 24, 600)
-  await font.fill('222')
-  await font.press('Enter')
-
-  await display.goto(`http://127.0.0.1:${PORT}/display`)
-  const tbar = () =>
-    display.evaluate(() => {
-      const el = document.getElementById('tbar')
-      return el ? { opacity: getComputedStyle(el).opacity, size: el.style.fontSize } : null
-    })
-  await until(tbar, (v) => v?.opacity === '1', 'the timer bar never showed on the browser display')
-  expect((await tbar())?.size).toBe('222px')
-
-  await switchRow(h.page, 'Show timer').click()
-  await until(tbar, (v) => v?.opacity !== '1', 'turning Show timer off never hid the browser timer bar')
-
-  await invoke(h.page, 'program:setLive', false)
-  await invoke(h.page, 'program:setStageLive', false)
-})
-
-test('with no audience screen to follow, the browser keeps to the program-wide Show timer', async () => {
-  const outputs = await invoke<Output[]>(h.page, 'program:outputs')
-  const roles = new Map(outputs.map((o) => [o.id, o.role]))
-  for (const o of outputs) await invoke(h.page, 'program:updateOutput', o.id, { role: 'stage' })
-
-  await invoke(h.page, 'program:setLive', true)
-  await invoke(h.page, 'program:setStageLive', true)
-  await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
-
-  await display.goto(`http://127.0.0.1:${PORT}/display`)
-  const opacity = () => display.evaluate(() => getComputedStyle(document.getElementById('tbar')!).opacity)
-  await until(opacity, (v) => v === '1', 'with only stage screens, Show timer never reached the browser')
-
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
-  await until(opacity, (v) => v !== '1', 'with only stage screens, Show timer off never hid the browser timer')
-
-  await invoke(h.page, 'program:setLive', false)
-  await invoke(h.page, 'program:setStageLive', false)
-  for (const [id, role] of roles) await invoke(h.page, 'program:updateOutput', id, { role })
+  await web.getByRole('button', { name: 'Start server' }).click()
+  await until(() => status().then((s) => s.running), (v) => v === true, 'Start server never started it')
+  await expect(web.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
+  expect((await fetch(`http://127.0.0.1:${PORT}/display`)).status).toBe(200)
 })

@@ -208,7 +208,7 @@ describe('coerceOutputLayers', () => {
 
 describe('soundOutputsOf', () => {
   type Screen = Parameters<typeof soundOutputsOf>[0][number]
-  const screen = (id: string, extra: Partial<Screen> = {}): Screen => ({ id, enabled: true, blackout: false, layers: ALL_LAYERS, ...extra })
+  const screen = (id: string, extra: Partial<Screen> = {}): Screen => ({ id, enabled: true, layers: ALL_LAYERS, ...extra })
   const all = (): boolean => true
   const every = (id: string | null) => ({ media: id, slides: id, props: id, messages: id })
 
@@ -232,10 +232,6 @@ describe('soundOutputsOf', () => {
     const wall = screen('wall', { layers: { ...ALL_LAYERS, slides: false, props: false, messages: false } })
     expect(soundOutputsOf([words, wall], all)).toEqual({ media: 'wall', slides: 'words', props: 'words', messages: 'words' })
     expect(soundOutputsOf([wall, words], all)).toEqual({ media: 'wall', slides: 'words', props: 'words', messages: 'words' })
-  })
-
-  it('a screen cut on its own hands its sound to one still showing the clip', () => {
-    expect(soundOutputsOf([screen('main', { blackout: true }), screen('foyer')], all)).toEqual(every('foyer'))
   })
 
   it('none when no screen can sound', () => {

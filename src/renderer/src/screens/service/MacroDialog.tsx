@@ -204,6 +204,7 @@ export const MacroDialog: React.FC<{
                         setOverlay({ mediaModal: 'pick' })
                       },
                       askStageMessage: () => askStageMessage(macro.id),
+                      clearsSlide: true,
                       macroId: macro.id
                     }),
                     220

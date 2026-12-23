@@ -5,23 +5,18 @@
  * services/app.ts), so a crash or a power cut in the middle of an edit loses
  * nothing. The next start lists what was kept: Open takes the operator into
  * the editor with the changes restored, Discard lets one go. Later leaves
- * them, and each is offered again under the editor's header when its
- * document is opened. A draft whose item, theme or prop has since been
- * deleted is let go without asking.
+ * them: each is offered under the editor's header when its document is
+ * opened, and no later start asks about it again. A draft whose item, theme
+ * or prop has since been deleted, or that holds only what the library already
+ * has, is let go without asking.
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Modal } from '@/components/ui'
-import type { EditorDraftRecord, ItemKind } from '@shared/types'
+import type { EditorDraftRecord } from '@shared/types'
+import { docOf } from './editor/docs'
+import { sameDoc } from './editor/drafts'
 import s from './overlays.module.css'
-
-const ITEM_KIND: Record<ItemKind, string> = {
-  song: 'Song',
-  presentation: 'Presentation',
-  scripture: 'Scripture',
-  media: 'Media',
-  assets: 'Assets'
-}
 
 const when = (at: number): string => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -35,19 +30,20 @@ export const DraftRecoveryModal: React.FC = () => {
   /** What a draft is of, from the library as it is now; null when that is gone. */
   const kindOf = (d: EditorDraftRecord): string | null => {
     const st = useStore.getState()
-    if (d.kind === 'item') {
-      const item = st.items.find((i) => i.id === d.id)
-      return item ? ITEM_KIND[item.kind] : null
-    }
+    if (d.kind === 'item') return st.items.some((i) => i.id === d.id) ? 'Presentation' : null
     if (d.kind === 'theme') return st.themes.some((t) => t.id === d.id) ? 'Theme' : null
     if (d.kind === 'prop') return st.props.some((p) => p.id === d.id) ? 'Prop' : null
     return st.messageThemes.some((t) => t.id === d.id) ? 'Message theme' : null
   }
 
-  /** The drafts still worth offering; the ones whose document is gone are let go. */
+  /** The drafts still worth offering; the ones whose document is gone, or saved as it stands, are let go. */
   const load = async (): Promise<EditorDraftRecord[]> => {
     const all = await window.autosermon['editor:drafts']().catch(() => [] as EditorDraftRecord[])
-    const live = all.filter((d) => kindOf(d) !== null)
+    const library = useStore.getState()
+    const live = all.filter((d) => {
+      const saved = docOf(d.kind, d.id, library)
+      return saved !== null && !sameDoc(d.doc, saved)
+    })
     for (const d of all) {
       if (!live.includes(d)) void window.autosermon['editor:dropDraft'](d.key).catch(() => undefined)
     }
@@ -55,12 +51,12 @@ export const DraftRecoveryModal: React.FC = () => {
     return live
   }
 
-  // Once the library is in, the first time: opened only when something was kept.
+  // Once the library is in, the first time: opened only when something was kept that has not been left for later.
   useEffect(() => {
     if (!ready || checked.current) return
     checked.current = true
     void load().then((live) => {
-      if (live.length > 0) setOverlay({ draftRecoveryOpen: true })
+      if (live.some((d) => !d.later)) setOverlay({ draftRecoveryOpen: true })
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready])
@@ -72,6 +68,14 @@ export const DraftRecoveryModal: React.FC = () => {
   }, [open])
 
   const close = (): void => setOverlay({ draftRecoveryOpen: false })
+
+  /** Closed without choosing: what is listed waits for its editor, and is not asked about at every start. */
+  const leave = (): void => {
+    close()
+    for (const d of drafts) {
+      if (!d.later) void window.autosermon['editor:keepDraft']({ ...d, later: true }).catch(() => undefined)
+    }
+  }
 
   const reopen = (d: EditorDraftRecord): void => {
     const st = useStore.getState()
@@ -93,7 +97,7 @@ export const DraftRecoveryModal: React.FC = () => {
   return (
     <Modal
       open={open}
-      onClose={close}
+      onClose={leave}
       title="Recovered changes"
       sub="Changes that were not saved before AutoSermon closed"
       width={520}
@@ -105,7 +109,7 @@ export const DraftRecoveryModal: React.FC = () => {
             </Button>
           )}
           <div className="spacer" />
-          <Button onClick={close}>{drafts.length > 0 ? 'Later' : 'Close'}</Button>
+          <Button onClick={leave}>{drafts.length > 0 ? 'Later' : 'Close'}</Button>
         </>
       }
     >

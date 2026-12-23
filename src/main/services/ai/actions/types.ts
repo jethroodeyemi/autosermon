@@ -52,7 +52,7 @@ export const DOMAIN_LABELS: Record<Domain, string> = {
   messages: 'Messages and message themes',
   macros: 'Macros: actions run together at one click, and their collections',
   output: 'What the screens show, and the screens themselves',
-  timer: 'Timer, schedules (orders of service), running a service',
+  timer: 'Timers, schedules (orders of service) and their sessions, running a service',
   bible: 'Bible translations, scripture search and display',
   transcription: 'Transcription, speech models, transcripts',
   recorder: 'Recording',
@@ -68,7 +68,7 @@ export const DOMAIN_LABELS: Record<Domain, string> = {
   assistant: 'The assistant itself'
 }
 
-/** A step the window takes after an action, with no result for the model (keeping the Timer in step, say). */
+/** A step the window takes after an action, with no result for the model (keeping the Schedule page in step, say). */
 export interface ActionEffect {
   name: string
   args: Record<string, unknown>
@@ -175,7 +175,7 @@ export interface ActionSpec {
   /** JSON schema of the arguments: an object. */
   args: JsonSchema
   risk: AssistantRisk
-  /** The risk of one call, where it depends on the arguments (a screen's look, or its blackout). */
+  /** The risk of one call, where it depends on the arguments (a screen's look, or its monitor). */
   riskFor?: (args: Record<string, unknown>) => AssistantRisk
   runs: ActionRuns
   /** Asks the operator first even though nothing is deleted: signing out, restarting. */

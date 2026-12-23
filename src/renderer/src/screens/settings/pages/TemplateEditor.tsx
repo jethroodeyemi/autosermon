@@ -2,11 +2,11 @@
  * Template editor.
  *
  * Replaces the templates page while a template is open, as the design does.
- * The preview pane is real: it hands the unsaved draft to `doc:importText`,
- * so what you see is exactly what an import would produce, and running it
- * changes nothing in the library.
+ * It saves as it is edited, as every setting does. The preview pane is real:
+ * it hands the draft to `doc:importText`, so what you see is exactly what an
+ * import would produce, and running it changes nothing in the library.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AiModelInfo,
   AiProviderId,
@@ -21,7 +21,6 @@ import {
   Card,
   CardBody,
   ConfirmDialog,
-  Dot,
   Empty,
   Input,
   Modal,
@@ -35,6 +34,8 @@ import {
 import { SlideView } from '@/components/slide/SlideView'
 import { AiProviderNeeded } from '@/components/AiProviderNeeded'
 import { effectiveAiProvider } from '@/lib/aiProvider'
+import { SaveStatus } from '@/overlays/editor/SaveStatus'
+import { useAutosave } from '@/overlays/editor/useAutosave'
 import c from '../settings.module.css'
 
 export const PROCESSING: Array<{ value: TemplateProcessing; label: string }> = [
@@ -96,6 +97,11 @@ const ICON_CATS = ['All', 'Files', 'Worship', 'Text', 'Symbols']
 const SAMPLE_TEXT =
   'Welcome to Grace Church.\n\nOur Christmas Eve service is on 24 December at 6pm in the main hall. Bring a friend and arrive early for coffee.\n\nWe will read John 3:16 together before the message.'
 
+const nameOf = (t: TextTemplate): string => t.name.trim() || 'Untitled template'
+
+/** A template as it would be saved, but for when: two that read the same are the same. */
+const asSaved = (t: TextTemplate): string => JSON.stringify({ ...t, name: nameOf(t), updatedAt: 0 })
+
 export const TemplateEditor: React.FC<{
   template: TextTemplate
   onClose: () => void
@@ -109,6 +115,9 @@ export const TemplateEditor: React.FC<{
   const { push } = useToast()
 
   const [draft, setDraft] = useState<TextTemplate>(template)
+  /** The template as the library has it. */
+  const kept = useRef(asSaved(template))
+  const [, setWrites] = useState(0)
   const [iconOpen, setIconOpen] = useState(false)
   const [scriptureOpen, setScriptureOpen] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
@@ -122,13 +131,6 @@ export const TemplateEditor: React.FC<{
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewWarning, setPreviewWarning] = useState<string | null>(null)
 
-  // Re-seed only when a different template is opened, so a background library
-  // refresh cannot discard in-progress edits.
-  useEffect(() => {
-    setDraft(template)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [template.id])
-
   useEffect(() => {
     let alive = true
     void window.autosermon['bible:translations']()
@@ -141,7 +143,7 @@ export const TemplateEditor: React.FC<{
     }
   }, [])
 
-  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(template), [draft, template])
+  const dirty = asSaved(draft) !== kept.current
 
   const set = <K extends keyof TextTemplate,>(key: K, value: TextTemplate[K]): void =>
     setDraft((d) => ({ ...d, [key]: value }))
@@ -156,15 +158,17 @@ export const TemplateEditor: React.FC<{
     }
   }, [draft.processing, draft.regex])
 
-  const save = async (close: boolean): Promise<void> => {
-    if (regexError) {
-      push('error', 'Fix the split pattern before saving.')
-      return
+  // Saved as it is edited, as every setting is; a split pattern that cannot be read waits until it can.
+  const autosave = useAutosave({
+    asYouWork: !regexError,
+    doc: draft,
+    unsaved: () => asSaved(draft) !== kept.current,
+    write: async () => {
+      await saveTemplate({ ...draft, name: nameOf(draft), updatedAt: Date.now() })
+      kept.current = asSaved(draft)
+      setWrites((n) => n + 1)
     }
-    await saveTemplate({ ...draft, name: draft.name.trim() || 'Untitled template', updatedAt: Date.now() })
-    push('success', 'Template saved.')
-    if (close) onClose()
-  }
+  })
 
   const runPreview = useCallback(async () => {
     setPreviewBusy(true)
@@ -203,32 +207,28 @@ export const TemplateEditor: React.FC<{
     }
   }
 
-  const back = (): void => {
-    if (dirty) setDiscardOpen(true)
-    else onClose()
+  /** Goes on once the changes are saved. Only changes that could not be are asked about. */
+  const leave = (then: () => void): void => {
+    if (regexError && dirty) setDiscardOpen(true)
+    else void autosave.flush().then((ok) => (ok ? then() : setDiscardOpen(true)))
   }
 
-  // A template picked in the palette goes the way Back does: at once, or after the discard question.
+  // A template picked in the palette goes the way Back does.
   useEffect(() => {
-    if (!switchTo) return
-    if (dirty) setDiscardOpen(true)
-    else onSwitch?.(true)
+    if (switchTo) leave(() => onSwitch?.(true))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [switchTo])
 
   return (
     <div>
       <div className={c.editorHead}>
-        <Button variant="subtle" onClick={back} title="Back to templates">
+        <Button variant="subtle" onClick={() => leave(onClose)} title="Back to templates">
           ← Back
         </Button>
         <h1 className={c.editorTitle}>Edit template</h1>
         <span className={c.editorName}>· {draft.name}</span>
         <span style={{ flex: 1 }} />
-        {dirty ? <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>Unsaved changes</span> : null}
-        <Button variant="primary" onClick={() => void save(true)}>
-          Save template
-        </Button>
+        <SaveStatus unsaved={dirty} asYouWork={!regexError} autosave={autosave} />
       </div>
 
       <div className={c.stack}>
@@ -274,7 +274,7 @@ export const TemplateEditor: React.FC<{
                     type="color"
                     value={draft.color}
                     title="Pick a color"
-                    aria-label="Template colour"
+                    aria-label="Template color"
                     onChange={(e) => set('color', e.target.value)}
                     style={{
                       width: 34,
@@ -290,7 +290,7 @@ export const TemplateEditor: React.FC<{
                     mono
                     size="md"
                     value={draft.color}
-                    title="Hex colour"
+                    title="Hex color"
                     onChange={(e) => set('color', e.target.value)}
                     style={{ width: 110 }}
                   />
@@ -485,7 +485,6 @@ export const TemplateEditor: React.FC<{
                       color: 'var(--warning)'
                     }}
                   >
-                    <Dot color="var(--warning)" />
                     Could not load {PROVIDER_NAMES[effectiveProvider]} models.
                     <Button size="xs" disabled={modelsBusy} onClick={() => void loadModels()}>
                       {modelsBusy ? <Spinner /> : null}↻ Retry
@@ -607,11 +606,15 @@ export const TemplateEditor: React.FC<{
 
       <ConfirmDialog
         open={discardOpen}
-        title="Discard changes"
+        title="Discard changes?"
         danger
         confirmLabel="Discard"
-        message="Your unsaved changes will be lost."
-        onConfirm={() => (switchTo ? onSwitch?.(true) : onClose())}
+        message={regexError ? 'The split pattern is not valid, so the changes cannot be saved.' : 'The changes could not be saved.'}
+        onConfirm={() => {
+          autosave.letGo()
+          if (switchTo) onSwitch?.(true)
+          else onClose()
+        }}
         onClose={() => {
           setDiscardOpen(false)
           if (switchTo) onSwitch?.(false)

@@ -5,7 +5,7 @@
  * pushes either already-recognised text (browser mode, Web Speech API) or raw
  * audio through `transcribe:pushText` / `transcribe:pushAudio`. Drivers here
  * receive audio already normalised to **16 kHz mono signed 16-bit little-endian
- * PCM** (index.ts resamples from `settings.transcription.sampleRate`), and every
+ * PCM** (the window resamples it on the way out), and every
  * driver funnels its results through a single `emitLine` callback so session
  * bookkeeping has one entry point.
  */

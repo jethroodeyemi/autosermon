@@ -22,6 +22,7 @@ import express, { type Express, type NextFunction, type Request, type RequestHan
 import type { ServiceContext } from '../../context'
 import type { LibrarySnapshot } from '../../../shared/ipc'
 import type {
+  AppTimerState,
   Id,
   Macro,
   MediaTransport,
@@ -35,6 +36,7 @@ import type {
   VerseRef
 } from '../../../shared/types'
 import { messageFields, messageValuesFrom, missingFields } from '../../../shared/messages'
+import { timerNamed } from '../../../shared/timers'
 import { QR_TEXT_MAX, qrSvg } from '../../../shared/qr'
 import { browsableMedia } from '../../../shared/media'
 import { quickSearchMode } from '../../../shared/bible-search'
@@ -124,9 +126,14 @@ export interface Controls {
   timerStart: (seconds?: number) => Promise<void>
   timerPause: () => Promise<void>
   timerReset: (seconds?: number) => Promise<void>
-  /** Becomes the clock another desk is running: its mode, length, target and place (sync). */
+  /** Becomes the one clock of a desk from before there were several timers (sync). */
   timerAdopt: (state: TimerState) => Promise<void>
   timerSession: (sessionId: Id) => Promise<void>
+  /** Where each timer stands. */
+  timers: () => AppTimerState[]
+  timersRun: (op: 'start' | 'pause' | 'reset', id: Id) => Promise<void>
+  /** Becomes the clocks another desk is running (sync). */
+  timersAdopt: (states: unknown, origin: string, follow: boolean) => Promise<void>
   /** The library's macros, for the API. */
   macros: () => Macro[]
   /** Runs a macro as a click on its tile does: the number of actions run, or null when there is no such macro. */
@@ -660,8 +667,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   /**
    * Whether this computer's plan includes the web display, and the switch is on.
    *
-   * The server that answers /display is the same one Network, the Timer
-   * screen's remote link and the media window start, so a plan or a switch
+   * The server that answers /display is the same one Network, the live header's
+   * remote link and the media window start, so a plan or a switch
    * check made only in the renderer (the old Web display switch) answered
    * /display on every plan, whenever the server happened to be running for
    * something else entirely. Both checks now live at the route: the page is
@@ -1022,7 +1029,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     /*
      * A machine the operator listed as a sync peer may read the running order.
      *
-     * "Load schedule -> From network" scans the LAN and fetches
+     * "Schedules -> From network" scans the LAN and fetches
      * /api/v1/schedule from the chosen computer, with no credential it could
      * possibly have — so on a default install the feature answered 404 and
      * could never work. The peer list is the operator saying which machines in
@@ -1084,7 +1091,6 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         ? {
             live: program.live,
             blackout: program.blackout,
-            showTimer: program.showTimer,
             displayId: program.displayId,
             content: contentSummary(program),
             /*
@@ -1398,13 +1404,13 @@ export const createHttpApp = (deps: HttpDeps): Express => {
 
   /**
    * The schedule this machine is running, so another AutoSermon on the LAN can
-   * adopt it ("Load schedule → From network"). Read-only: a peer copies the
+   * adopt it ("Schedules → From network"). Read-only: a peer copies the
    * run sheet, it does not take over the service.
    */
   api.get('/schedule', async (_req, res) => {
     try {
       const snapshot = await ctx.services.library?.snapshot()
-      // The one loaded on the Timer screen, then the one holding the running session, then the first.
+      // The one loaded on the Schedule screen, then the one holding the running session, then the first.
       const loaded = ctx.services.timer?.scheduleId() ?? null
       const active = controls.timerState()?.currentSessionId ?? null
       const schedule =
@@ -1453,12 +1459,33 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     guard(async (req, res) => {
       const sessionId = str(body(req).sessionId)
       if (!sessionId) return fail(res, 400, 'sessionId is required')
-      // The running order loaded on the Timer screen; the service only warns on the desk about one it lacks.
+      // The running order loaded on the Schedule screen; the service only warns on the desk about one it lacks.
       if (ctx.services.timer && !ctx.services.timer.hasSession(sessionId)) return fail(res, 404, 'session not found')
       await controls.timerSession(sessionId)
       json(res, 200, { ok: true, timer: controls.timerState() })
     })
   )
+
+  /* The timers, each by id or name. */
+  api.get('/timers', (_req, res) => {
+    json(res, 200, { ok: true, timers: controls.timers() })
+  })
+
+  const runTimer = (op: 'start' | 'pause' | 'reset'): RequestHandler =>
+    guard(async (req, res) => {
+      const payload = body(req)
+      const id = str(payload.id)
+      const name = str(payload.name)
+      if (!id && !name) return fail(res, 400, 'id or name is required')
+      const timer = id ? controls.timers().find((t) => t.id === id) : timerNamed(controls.timers(), name!)
+      if (!timer) return fail(res, 404, 'timer not found')
+      await controls.timersRun(op, timer.id)
+      json(res, 200, { ok: true, timer: controls.timers().find((t) => t.id === timer.id) ?? null })
+    })
+
+  api.post('/timers/start', runTimer('start'))
+  api.post('/timers/pause', runTimer('pause'))
+  api.post('/timers/reset', runTimer('reset'))
 
   /*
    * A licensed translation is served a passage at a time, never whole.

@@ -50,7 +50,8 @@ async function harness() {
   }
   await stock.register(ctx as never)
   const save = handlers.get('stock:save') as unknown as (r: StockResult, folder: string | null) => Promise<{ ok: boolean; error?: string }>
-  return { save, staged, updates }
+  const search = handlers.get('stock:search') as unknown as (kind: 'image' | 'video', query: string) => Promise<StockResult[]>
+  return { save, search, staged, updates }
 }
 
 const commons = (): void => {
@@ -99,5 +100,16 @@ describe('stock save', () => {
     const { save, updates } = await harness()
     await save({ ...picture('Sunrise?'), title: '' }, null)
     expect(updates[0]?.name).toBe('Sunrise?')
+  })
+})
+
+describe('stock search', () => {
+  it('says Commons is busy when it refuses a search, rather than that nothing was found', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: { code: 'cirrussearch-too-busy-error', info: 'Search is currently too busy.' } }), { status: 200 }))
+    )
+    const { search } = await harness()
+    await expect(search('image', 'sunrise')).rejects.toThrow('Wikimedia Commons is busy.')
   })
 })

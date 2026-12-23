@@ -66,7 +66,7 @@ test('Export… on picked rows writes one file each into one folder', async () =
   await row(ids[2]!).click({ modifiers: ['Shift'] })
   await row(ids[1]!).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Export…' }).click()
-  await expect(page.getByRole('status').filter({ hasText: 'Exported 3 items to' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('status').filter({ hasText: 'Exported 3 presentations to' })).toBeVisible({ timeout: 15_000 })
   expect(files()).toEqual([`${P} Grace 2.asitem`, `${P} Grace.asitem`, `${P} Holy.asitem`].sort())
 })
 

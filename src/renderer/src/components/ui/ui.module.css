@@ -507,6 +507,17 @@
   color: var(--fg-subtle);
   cursor: default;
 }
+/* An entry with a switch at its end: the entry and the switch are two things to click. */
+.menuRowSwitch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+}
+.menuRowSwitch .menuItem {
+  flex: 1;
+  min-width: 0;
+}
 .menuDot {
   width: 6px;
   height: 6px;

@@ -1,16 +1,32 @@
 /**
  * An editor with edits not yet saved, and what leaving it costs.
  *
- * The editor registers while it holds unsaved edits. Three things follow:
- * another overlay's Escape no longer closes it (the store's closeOverlays), the
- * assistant's close_windows leaves it open, and closing the window or Exit asks
- * the editor's own question instead of dropping the edits (main/closeGuard.ts).
+ * The editor registers while it holds unsaved edits. Two things follow: the
+ * assistant saves it before closing it or opening another in its place, and
+ * closing the window or Exit saves it first (main/closeGuard.ts). The editor's
+ * question, "Discard unsaved changes?", is for edits that could not be saved.
  */
 import { useEffect, useRef } from 'react'
 import { useStore } from '@/store'
 
-/** The question each registered editor asks, by key. */
-const askers = new Map<string, (quit: boolean) => void>()
+export interface UnsavedEditor {
+  /** Saves what is unsaved; false when it could not be. */
+  save: () => Promise<boolean>
+  /** Puts "Discard unsaved changes?" to the operator as the window is being left (or the app quit). */
+  ask: (quit: boolean) => void
+}
+
+/** Each registered editor, by key. */
+const editors = new Map<string, () => UnsavedEditor>()
+
+/** Registers the editor `key` until the function returned is called, which lets go of what it held. */
+export function registerEditor(key: string, editor: () => UnsavedEditor): () => void {
+  editors.set(key, editor)
+  return () => {
+    editors.delete(key)
+    markUnsavedWork(key, false)
+  }
+}
 
 /** Records that `key` holds unsaved edits (or no longer does), here and in main. */
 export function markUnsavedWork(key: string, on: boolean): void {
@@ -28,27 +44,33 @@ export async function leaveNow(quit: boolean): Promise<void> {
   await window.autosermon[quit ? 'app:quit' : 'window:close']()
 }
 
-/** Main saying the window is being closed (or the app quit): the editor with edits asks, else it goes. */
-export function leaveRequested(quit: boolean): void {
-  const key = useStore.getState().unsavedWork.find((k) => askers.has(k))
-  if (key) askers.get(key)?.(quit)
-  else void leaveNow(quit)
+/** Saves what the editor `key` holds; true when nothing of it is left unsaved. */
+export async function saveUnsavedWork(key: string): Promise<boolean> {
+  if (!useStore.getState().unsavedWork.includes(key)) return true
+  const editor = editors.get(key)
+  if (!editor || !(await editor().save())) return false
+  markUnsavedWork(key, false)
+  return true
 }
 
 /**
- * `key` holds unsaved edits while `unsaved` is true. `ask` puts the question
- * "Discard unsaved changes?" to the operator when the window is being left.
+ * Main saying the window is being closed (or the app quit): each editor with
+ * edits saves them, and the first that cannot asks. With none left, it goes.
  */
-export function useUnsavedWork(key: string, unsaved: boolean, ask: (quit: boolean) => void): void {
-  const asking = useRef(ask)
-  asking.current = ask
-  useEffect(() => {
-    askers.set(key, (quit) => asking.current(quit))
-    return () => {
-      askers.delete(key)
-      markUnsavedWork(key, false)
-    }
-  }, [key])
+export async function leaveRequested(quit: boolean): Promise<void> {
+  for (const key of useStore.getState().unsavedWork.filter((k) => editors.has(k))) {
+    if (await saveUnsavedWork(key)) continue
+    editors.get(key)?.().ask(quit)
+    return
+  }
+  await leaveNow(quit)
+}
+
+/** `key` holds unsaved edits while `unsaved` is true, and this is how it saves them or asks about them. */
+export function useUnsavedWork(key: string, unsaved: boolean, editor: UnsavedEditor): void {
+  const latest = useRef(editor)
+  latest.current = editor
+  useEffect(() => registerEditor(key, () => latest.current), [key])
   useEffect(() => {
     markUnsavedWork(key, unsaved)
   }, [key, unsaved])

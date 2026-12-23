@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { refuseSaves } from './saving'
 import { textSlide } from '../../src/shared/defaults'
 import type { Playlist, ProgramState, Schedule, ServiceItem, TextTemplate, Theme, TimerState } from '../../src/shared/types'
 
@@ -262,36 +263,44 @@ test('a template hit opens it in the template editor', async () => {
   await expect.poll(() => state<string | null>('templateEditId')).toBeNull()
 })
 
-test('picking another template while one holds edits asks before dropping them', async () => {
-  const row = await find('Zephyrwind Template', 'Zephyrwind Template')
-  await highlight(row)
-  await page.keyboard.press('Enter')
-  await expect(editingName('Zephyrwind Template')).toBeVisible()
-  await page.getByLabel('Name', { exact: true }).filter({ visible: true }).fill('Zephyrwind Template edited')
-  await expect(unsaved()).toBeVisible()
-
-  // Cancel keeps the edits and the template they belong to.
-  const pick = async (): Promise<void> => {
-    const other = await find('Brindlecove Template', 'Brindlecove Template')
-    await highlight(other)
+test('picking another template saves the open one’s edits and goes there; edits that could not be saved ask first', async () => {
+  const name = (): Locator => page.getByLabel('Name', { exact: true }).filter({ visible: true })
+  const pick = async (template: string): Promise<void> => {
+    await highlight(await find(template, template))
     await page.keyboard.press('Enter')
     await expect(box()).toBeHidden()
   }
-  await pick()
-  const discard = page.getByRole('dialog', { name: 'Discard changes' })
-  await expect(discard, 'the edits were dropped without asking').toBeVisible()
+  const savedName = async (): Promise<string | undefined> =>
+    (await state<TextTemplate[]>('templates')).find((t) => t.id === TEMPLATE)?.name
+
+  await pick('Zephyrwind Template')
+  await expect(editingName('Zephyrwind Template')).toBeVisible()
+  await name().fill('Zephyrwind Template edited')
+  await pick('Brindlecove Template')
+  await expect(editingName('Brindlecove Template')).toBeVisible()
+  await expect.poll(savedName, 'going to another template lost the edit').toBe('Zephyrwind Template edited')
+
+  // Cancel keeps the edits and the template they belong to.
+  await pick('Zephyrwind Template edited')
+  await expect(editingName('Zephyrwind Template edited')).toBeVisible()
+  await refuseSaves(h, true, ['library:saveTemplate'])
+  await name().fill('Zephyrwind Template lost')
+  await expect(unsaved()).toBeVisible()
+  await pick('Brindlecove Template')
+  const discard = page.getByRole('dialog', { name: 'Discard changes?' })
+  await expect(discard, 'edits that could not be saved were dropped without asking').toBeVisible()
   await discard.getByRole('button', { name: 'Cancel' }).click()
   await expect(discard).toBeHidden()
-  await expect(editingName('Zephyrwind Template edited')).toBeVisible()
+  await expect(name()).toHaveValue('Zephyrwind Template lost')
   await expect(unsaved()).toBeVisible()
 
   // Discard goes to the one picked, and nothing of the edit is saved.
-  await pick()
+  await pick('Brindlecove Template')
   await discard.getByRole('button', { name: 'Discard' }).click()
   await expect(editingName('Brindlecove Template')).toBeVisible()
   await expect(unsaved()).toBeHidden()
-  const templates = await state<TextTemplate[]>('templates')
-  expect(templates.find((t) => t.id === TEMPLATE)?.name).toBe('Zephyrwind Template')
+  await refuseSaves(h, false)
+  expect(await savedName()).toBe('Zephyrwind Template edited')
 })
 
 test('a schedule item hit loads its schedule on the Timer; Shift+Enter starts that item', async () => {
@@ -448,7 +457,7 @@ test('an item is one row, however many of its slides match', async () => {
   await expect(rowTitled('Zephyrwind Anthem')).toHaveCount(1)
   await expect(rowTitled('Zephyrwind rising over the hills'), 'a slide came up as a row of its own').toHaveCount(0)
   // Found by its name, it says what it is.
-  await expect(rowTitled('Zephyrwind Anthem')).toContainText('song')
+  await expect(rowTitled('Zephyrwind Anthem')).toContainText('presentation')
 })
 
 test('the preview shows the highlighted song’s words, marks the line found, and its slides open where clicked', async () => {

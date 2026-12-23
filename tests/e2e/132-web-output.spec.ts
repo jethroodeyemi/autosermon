@@ -329,17 +329,6 @@ test('the browser paints a slide in the mirrored screen’s theme, and verses in
 
 /* --------------------------------------------------------------- the timer */
 
-const tbar = (): Promise<{ shown: boolean; text: string; over: boolean; size: string }> =>
-  display.evaluate(() => {
-    const el = document.getElementById('tbar')!
-    return {
-      shown: getComputedStyle(el).opacity === '1',
-      text: el.textContent ?? '',
-      over: el.classList.contains('over'),
-      size: el.style.fontSize
-    }
-  })
-
 const timerLayer = (): Promise<{ text: string; hidden: boolean; color: string }> =>
   display.evaluate(() => {
     const el = document.querySelector('.scene .timerly') as HTMLElement | null
@@ -371,34 +360,6 @@ const timerSlide = {
   ],
   transition: { kind: 'none', duration: 0 }
 }
-
-test('the timer bar follows the clock, the font size and the Show timer setting', async () => {
-  await invoke(h.page, 'program:clear')
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: true, fontSize: 200 } } })
-  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
-  await invoke(h.page, 'timer:reset')
-  await expect.poll(tbar, { timeout: 10_000 }).toEqual({ shown: true, text: '1:30', over: false, size: '200px' })
-
-  await invoke(h.page, 'timer:start')
-  await expect.poll(async () => (await tbar()).text, { timeout: 10_000 }).not.toBe('1:30')
-  await invoke(h.page, 'timer:pause')
-  const stopped = (await tbar()).text
-  await display.waitForTimeout(1500)
-  expect((await tbar()).text, 'the bar kept counting after Pause').toBe(stopped)
-
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
-  await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(false)
-  await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
-
-  // Past zero the bar turns red.
-  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 1, allowOverrun: true })
-  await invoke(h.page, 'timer:reset')
-  await invoke(h.page, 'timer:start')
-  await expect.poll(async () => (await tbar()).over, { timeout: 15_000 }).toBe(true)
-  expect((await tbar()).text).toMatch(/^-0:0\d$/)
-  await invoke(h.page, 'timer:pause')
-  await invoke(h.page, 'timer:reset')
-})
 
 test('a timer on a slide and the Timer in a message are kept by the browser', async () => {
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90, allowOverrun: false })

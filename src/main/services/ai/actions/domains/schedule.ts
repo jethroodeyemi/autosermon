@@ -1,15 +1,17 @@
 /**
- * The Timer screen: the countdown and its switches, schedules (orders of
- * service) and their sessions with durations, start times and slide
- * triggers, and running a service through the header's Run service.
+ * The Schedule screen: schedules (orders of service), the timer each runs on
+ * and their sessions with durations, start times and slide triggers, the
+ * schedule's switches, and running a service through the header's Run
+ * service. The timers themselves are domains/timers.ts.
  */
 import { makeId } from '@shared/defaults'
+import { SESSION_TIMER_ID, scheduleTimer } from '@shared/timers'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS, segmentKind } from '@shared/types'
 import type { AutoLiveKind, Schedule, SegmentKind, Session } from '@shared/types'
 import { normalizeClock } from '../../slides'
 import { andList, clone, effect, fieldChanges, link, q, remember } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, bool, id, int, list, nullable, num, object, oneOf, opt, str } from '../schema'
+import { anyObject, bool, id, int, list, nullable, object, oneOf, opt, str } from '../schema'
 import { slideWords } from '../build'
 import { saidStart, saidTrigger } from '../said'
 import { ActionError, NeedsAnswer, type ActionEnv, type ActionSpec, type OperatorQuestion } from '../types'
@@ -18,7 +20,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 const SESSION_KEYS = ['id', 'name', 'minutes', 'seconds', 'durationMinutes', 'start', 'kind', 'minister', 'notes', 'trigger', 'playlistId', 'presentationId', 'autoLive']
 
-const timerLink = (scheduleId?: string) => link('Open Timer', { kind: 'schedule', ...(scheduleId ? { id: scheduleId } : {}) })
+const scheduleLink = (scheduleId?: string) => link('Schedule', { kind: 'schedule', ...(scheduleId ? { id: scheduleId } : {}) })
 
 /** A session from a description, laid over the one it replaces when there is one. */
 const buildSession = async (spec: unknown, env: ActionEnv, current: Session | null, path: string): Promise<Session> => {
@@ -68,14 +70,16 @@ const buildSession = async (spec: unknown, env: ActionEnv, current: Session | nu
       s.triggerSlideIndex = slide
     }
   }
-  if (spec.playlistId !== undefined) s.playlistId = spec.playlistId ? (await R.playlist(env, spec.playlistId)).id : null
-  // A session that sings from a list has no slide trigger, as in the session dialog, which hides it.
-  if (s.playlistId) {
-    if (spec.trigger && spec.playlistId) throw new ActionError(`${path} has a trigger and a playlistId; a session has one or the other.`)
-    s.triggerItemId = null
-    s.triggerSlideIndex = null
+  // One link a session, as in the session dialog: naming one lets go of the other.
+  if (spec.playlistId && spec.presentationId) throw new ActionError(`${path} has a playlistId and a presentationId; a session is linked to one or the other.`)
+  if (spec.playlistId !== undefined) {
+    s.playlistId = spec.playlistId ? (await R.playlist(env, spec.playlistId)).id : null
+    if (s.playlistId) s.presentationId = null
   }
-  if (spec.presentationId !== undefined) s.presentationId = spec.presentationId ? (await R.item(env, spec.presentationId)).id : null
+  if (spec.presentationId !== undefined) {
+    s.presentationId = spec.presentationId ? (await R.item(env, spec.presentationId)).id : null
+    if (s.presentationId) s.playlistId = null
+  }
   if (spec.autoLive !== undefined) {
     if (spec.autoLive === null) delete s.autoLive
     else {
@@ -88,7 +92,16 @@ const buildSession = async (spec: unknown, env: ActionEnv, current: Session | nu
   return s
 }
 
-/** The schedule an action names, or the one loaded in the Timer. */
+/** A schedule on the timer `ref` names, null being none; as it was when nothing is said of it. */
+const onTimer = async (env: ActionEnv, schedule: Schedule, ref: unknown): Promise<Schedule> => {
+  if (ref === undefined) return schedule
+  const { timerId: _was, ...rest } = schedule
+  const timerId = ref ? (await R.timer(env, ref)).id : null
+  // The Session timer goes without saying (Schedule.timerId).
+  return timerId === SESSION_TIMER_ID ? rest : { ...rest, timerId }
+}
+
+/** The schedule an action names, or the one loaded. */
 const scheduleOf = async (env: ActionEnv, ref: unknown): Promise<Schedule> => {
   if (ref) return R.schedule(env, ref)
   const loaded = env.ctx.services.timer?.scheduleId()
@@ -96,10 +109,10 @@ const scheduleOf = async (env: ActionEnv, ref: unknown): Promise<Schedule> => {
     const found = (await R.schedules(env)).find((s) => s.id === loaded)
     if (found) return clone(found)
   }
-  throw new ActionError('No schedule is loaded in the Timer; give scheduleId (read scope "schedules").')
+  throw new ActionError('No schedule is loaded; give scheduleId (read scope "schedules").')
 }
 
-/** Saves a schedule; the Timer takes it when it is the loaded one or `load` says so. */
+/** Saves a schedule, and loads it when it is the loaded one or `load` says so. */
 const saveSchedule = async (env: ActionEnv, next: Schedule, before: Schedule | null, load: boolean): Promise<{ saved: Schedule; loaded: boolean }> => {
   remember(env, 'schedule', next.id, before)
   const saved = await env.ctx.invoke('library:saveSchedule', { ...next, updatedAt: Date.now() })
@@ -113,6 +126,8 @@ const minutesOf = (s: Session): number => Math.round((s.duration / 60) * 10) / 1
 /** How long the whole schedule runs, so "a 70 minute schedule" can be checked against what was made. */
 const totalMinutes = (sessions: Session[]): number => Math.round((sessions.reduce((t, s) => t + s.duration, 0) / 60) * 10) / 10
 
+const timerOf = (env: ActionEnv, s: Schedule): string | null => scheduleTimer(s, env.ctx.services.library?.timers() ?? [])?.name ?? null
+
 const describeSessions = (sessions: Session[]): Array<Record<string, unknown>> =>
   sessions.map((s) => ({
     id: s.id,
@@ -120,6 +135,8 @@ const describeSessions = (sessions: Session[]): Array<Record<string, unknown>> =
     minutes: minutesOf(s),
     ...(s.start ? { start: s.start } : {}),
     kind: s.kind ?? 'other',
+    ...(s.playlistId ? { playlistId: s.playlistId } : {}),
+    ...(s.presentationId ? { presentationId: s.presentationId } : {}),
     ...(s.triggerItemId ? { trigger: { itemId: s.triggerItemId, slide: s.triggerSlideIndex ?? 0 } } : {})
   }))
 
@@ -183,8 +200,8 @@ const triggerCandidates = async (env: ActionEnv, sessionName: string): Promise<u
 
 /**
  * What the operator has not said and a schedule needs: how it starts, and
- * for each session a slide could be put up for (one that sings from a
- * playlist has the follower instead), whether one is. A session given
+ * for each session a slide could be put up for (one with a presentation or
+ * playlist linked is followed instead), whether one is. A session given
  * `trigger` — an item and slide, or null for none — has been decided; so has
  * one that already exists.
  */
@@ -204,7 +221,7 @@ const undecided = async (
     })
   }
   for (const [i, spec] of specs.entries()) {
-    if (!isRecord(spec) || existing[i] || built[i]?.playlistId) continue
+    if (!isRecord(spec) || existing[i] || built[i]?.playlistId || built[i]?.presentationId) continue
     const name = built[i]?.name ?? String(spec.name ?? '')
     // A trigger in the call is decided when the operator spoke of it; one the model filled in alone is not.
     if (Object.prototype.hasOwnProperty.call(spec, 'trigger') && (env.said === undefined || saidTrigger(env.said, name))) continue
@@ -260,8 +277,8 @@ const plannedSessions = async (env: ActionEnv, before: Schedule, specs: unknown[
   return applyStartsAt(sessions, startsAt)
 }
 
-/** Loads a schedule in the Timer — where the service to run is chosen — and returns it. */
-const serviceInTimer = async (env: ActionEnv, ref: unknown): Promise<Schedule> => {
+/** Loads a schedule — the service to run is the one loaded — and returns it. */
+const loadedService = async (env: ActionEnv, ref: unknown): Promise<Schedule> => {
   const schedule = await R.schedule(env, ref)
   if (env.ctx.services.timer?.scheduleId() !== schedule.id) await env.ctx.invoke('timer:setSchedule', schedule)
   return schedule
@@ -308,67 +325,20 @@ const sessionLosses = (env: ActionEnv, before: Session[], after: Session[]): str
 
 const SESSION_NOTES =
   'A session: {name, minutes, start? ("10:30"), kind? (praise, thanksgiving, word, prayer, reading, communion, testimony, welcome, offering, specials, closing, other — read from the name when left out), ' +
-  'minister?, notes?, trigger ({itemId, slide}: that slide goes live when the session starts; null: none — give it for every session the operator decided), playlistId? (the songs it sings from; such a session needs no trigger), presentationId? (the deck it is preached from), autoLive? (what may go live by itself here: a list of song, verse, point, application, quote, summary; [] for nothing, songs included; null follows the church’s setting)}. ' +
+  'minister?, notes?, playlistId? or presentationId? (what the session is linked to, one of them: the app follows its slides as they are sung or spoken; naming one takes the other off, null takes it off), trigger ({itemId, slide}: that slide goes live when the session starts; null: none — give it for every session the operator decided; one with a link needs none), autoLive? (what may go live by itself here: a list of song (the slides of what is linked), verse, point, application, quote, summary; [] for nothing; null for its slides and what the church’s setting allows)}. ' +
   'startsAt: "10:30" gives the first session that start and each later one the time the one before ends; "when started" leaves the schedule timed from when it is started, with no clock time on any session. ' +
   'The result gives totalMinutes: when the operator named a length ("a 70 minute schedule"), the minutes must add up to it. ' +
   'What the operator did not say is not guessed: without startsAt (or a start on a session) and a trigger (or null) on each session — or with ones the operator never spoke of — the action answers needsAnswer with the questions and the options to offer. ' +
   'To have a slide start a session instead, give that slide a timer action (set_slide_actions {kind:"timer", op:"start", sessionId}) once the schedule is loaded.'
 
-export const timerActions: ActionSpec[] = [
-  /* ---- the clock ---- */
-  {
-    name: 'set_timer',
-    domain: 'timer',
-    summary: 'Set the countdown (minutes or seconds) or a count-to time, and start it.',
-    risk: 'live',
-    runs: 'main',
-    ipc: ['timer:set', 'timer:start'],
-    args: object({
-      minutes: opt(num('Countdown length in minutes.', { minimum: 0 })),
-      seconds: opt(num('Countdown length in seconds.', { minimum: 0 })),
-      mode: opt(oneOf(['countdown', 'countto'], 'countdown, or count to a time of day.')),
-      targetTime: opt(str('For countto: "HH:MM".')),
-      start: opt(bool('Start it now (default true).')),
-      label: opt(str('Ignored; kept for older callers.'))
-    }),
-    async run(a, env) {
-      const patch: Record<string, unknown> = {}
-      if (a.mode) patch.mode = a.mode
-      else if (a.targetTime) patch.mode = 'countto'
-      else if (a.minutes !== undefined || a.seconds !== undefined) patch.mode = 'countdown'
-      if (a.minutes !== undefined) patch.duration = Math.round(Number(a.minutes) * 60)
-      else if (a.seconds !== undefined) patch.duration = Math.round(Number(a.seconds))
-      if (typeof a.targetTime === 'string') {
-        const clock = normalizeClock(a.targetTime)
-        if (!clock) throw new ActionError('targetTime must be a time like "10:30".')
-        patch.targetTime = clock
-      }
-      if (Object.keys(patch).length === 0) throw new ActionError('Give minutes, seconds, or a targetTime.')
-      const state = await env.ctx.invoke('timer:set', patch)
-      if (a.start !== false) await env.ctx.invoke('timer:start')
-      const what = state.mode === 'countto' ? `to ${state.targetTime}` : `${Math.floor(state.duration / 60)}:${String(state.duration % 60).padStart(2, '0')}`
-      return { summary: `${a.start !== false ? 'Started' : 'Set'} the timer ${state.mode === 'countto' ? 'counting' : 'at'} ${what}`, data: { mode: state.mode, duration: state.duration, targetTime: state.targetTime }, link: timerLink() }
-    }
-  },
-  ...(['start', 'pause', 'reset'] as const).map(
-    (op): ActionSpec => ({
-      name: `${op}_timer`,
-      domain: 'timer',
-      summary: op === 'start' ? 'Start (or resume) the timer.' : op === 'pause' ? 'Pause the timer.' : 'Reset the timer to its length.',
-      risk: 'live',
-      runs: 'main',
-      ipc: [`timer:${op}` as const],
-      args: object({}),
-      async run(_a, env) {
-        await env.ctx.invoke(`timer:${op}` as const)
-        return { summary: op === 'start' ? 'Started the timer' : op === 'pause' ? 'Paused the timer' : 'Reset the timer' }
-      }
-    })
-  ),
+const TIMER_ARG = opt(nullable(id('Timer the sessions run on, one for the whole schedule (null: none; default: the Session timer)')))
+
+export const scheduleActions: ActionSpec[] = [
+  /* ---- running it ---- */
   {
     name: 'timer_next',
     domain: 'timer',
-    summary: 'Move the Timer on to the next session of the schedule (its trigger slide goes up).',
+    summary: 'Go on to the next session of the schedule (its trigger slide goes up). A running service goes on with it.',
     risk: 'live',
     runs: 'main',
     ipc: ['timer:next'],
@@ -376,29 +346,29 @@ export const timerActions: ActionSpec[] = [
     async run(_a, env) {
       await env.ctx.invoke('timer:next')
       const state = await env.ctx.invoke('timer:state')
-      return { summary: state.currentSessionName ? `Moved on to ${q(state.currentSessionName)}` : 'Moved the Timer on' }
+      return { summary: state.currentSessionName ? `Moved on to ${q(state.currentSessionName)}` : 'Moved the schedule on' }
     }
   },
   {
     name: 'set_timer_options',
     domain: 'timer',
-    summary: 'The Timer’s switches: auto play into the next session, allow overrun, use durations, trigger once, what overruns do.',
+    summary: 'The schedule’s switches: auto play into the next session, use durations, trigger once, dynamic adjustment.',
     risk: 'change',
     runs: 'main',
     ipc: ['timer:set'],
+    notes: 'Whether a timer counts on below zero is its own: update_timer allowOverrun.',
     args: object({
       autoPlay: opt(bool('Roll into the next session when one ends.')),
-      allowOverrun: opt(bool('Keep counting past zero.')),
       useDurations: opt(bool('Time sessions by their durations rather than start times.')),
       triggerOnce: opt(bool('A session’s trigger slide goes up only the first time.')),
       overrunPolicy: opt(oneOf(['none', 'compress', 'shift'], 'What an overrun does to the rest: nothing, shorten later sessions, or push them later.'))
     }),
     async run(a, env) {
       const patch: Record<string, unknown> = {}
-      for (const key of ['autoPlay', 'allowOverrun', 'useDurations', 'triggerOnce', 'overrunPolicy']) if (a[key] !== undefined) patch[key] = a[key]
+      for (const key of ['autoPlay', 'useDurations', 'triggerOnce', 'overrunPolicy']) if (a[key] !== undefined) patch[key] = a[key]
       if (!Object.keys(patch).length) throw new ActionError('Give at least one switch.')
       await env.ctx.invoke('timer:set', patch)
-      return { summary: `Set the Timer’s ${Object.keys(patch).join(', ')}` }
+      return { summary: `Set the schedule’s ${Object.keys(patch).join(', ')}` }
     }
   },
   {
@@ -425,11 +395,11 @@ export const timerActions: ActionSpec[] = [
     async run(a, env) {
       const id = String(a.sessionId)
       if (env.ctx.services.timer && !env.ctx.services.timer.hasSession(id)) {
-        throw new ActionError('The schedule loaded in the Timer has no such session. Load its schedule first (load_schedule).')
+        throw new ActionError('The loaded schedule has no such session. Load its schedule first (load_schedule).')
       }
       await env.ctx.invoke('timer:startSession', id)
       const state = await env.ctx.invoke('timer:state')
-      return { summary: `Started ${q(state.currentSessionName ?? 'the session')}`, link: timerLink() }
+      return { summary: `Started ${q(state.currentSessionName ?? 'the session')}`, link: scheduleLink() }
     }
   },
 
@@ -437,7 +407,7 @@ export const timerActions: ActionSpec[] = [
   {
     name: 'create_schedule',
     domain: 'timer',
-    summary: 'Make a schedule (order of service) with its sessions, and load it in the Timer.',
+    summary: 'Make a schedule (order of service) with its sessions, and load it.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveSchedule', 'timer:setSchedule'],
@@ -447,7 +417,8 @@ export const timerActions: ActionSpec[] = [
       name: str('Schedule name.'),
       sessions: list(anyObject('A session.'), 'Sessions in order.'),
       startsAt: opt(str('"10:30": the first session starts then, the rest follow on; "when started": timed from when it is started.')),
-      load: opt(bool('Load it in the Timer (default true).'))
+      timerId: TIMER_ARG,
+      load: opt(bool('Load it (default true).'))
     }),
     async run(a, env) {
       const specs = a.sessions as unknown[]
@@ -458,11 +429,12 @@ export const timerActions: ActionSpec[] = [
       if (questions.length) throw askFirst('create_schedule', questions)
       const sessions = applyStartsAt(built, startsAt)
       const now = Date.now()
-      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: String(a.name).trim() || 'New schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
+      const made: Schedule = { id: makeId(), name: String(a.name).trim() || 'New schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }
+      const { saved, loaded } = await saveSchedule(env, await onTimer(env, made, a.timerId), null, a.load !== false)
       return {
-        summary: `Made the schedule ${q(saved.name)} with ${saved.sessions.length} session${saved.sessions.length === 1 ? '' : 's'} (${totalMinutes(saved.sessions)} min)${loaded ? ', loaded in the Timer' : ''}`,
-        data: { scheduleId: saved.id, totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
-        link: timerLink(saved.id),
+        summary: `Made the schedule ${q(saved.name)} with ${saved.sessions.length} session${saved.sessions.length === 1 ? '' : 's'} (${totalMinutes(saved.sessions)} min)${loaded ? ', and loaded it' : ''}`,
+        data: { scheduleId: saved.id, timer: timerOf(env, saved), totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
+        link: scheduleLink(saved.id),
         effects: loaded ? [effect('load_schedule', { id: saved.id })] : []
       }
     }
@@ -470,16 +442,17 @@ export const timerActions: ActionSpec[] = [
   {
     name: 'update_schedule',
     domain: 'timer',
-    summary: 'Rename a schedule, or replace its sessions (send them all, in order; an entry with an id keeps that session’s other settings).',
+    summary: 'Rename a schedule, choose the timer it runs on, or replace its sessions (send them all, in order; an entry with an id keeps that session’s other settings).',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveSchedule', 'timer:setSchedule'],
-    notes: `${SESSION_NOTES} Without scheduleId, the schedule loaded in the Timer.`,
+    notes: `${SESSION_NOTES} Without scheduleId, the loaded schedule.`,
     args: object({
       scheduleId: opt(id('Schedule')),
       name: opt(str('New name.')),
       sessions: opt(list(anyObject('A session.'), 'Every session, in order.')),
-      startsAt: opt(str('"10:30" or "when started", as for create_schedule.'))
+      startsAt: opt(str('"10:30" or "when started", as for create_schedule.')),
+      timerId: TIMER_ARG
     }),
     // Asked before anything is confirmed: the questions first, then a card naming every session that goes or changes.
     async loses(a, env) {
@@ -494,11 +467,11 @@ export const timerActions: ActionSpec[] = [
       const next = clone(before)
       if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
       if (Array.isArray(a.sessions)) next.sessions = await plannedSessions(env, before, a.sessions, a.startsAt)
-      const { saved, loaded } = await saveSchedule(env, next, before, false)
+      const { saved, loaded } = await saveSchedule(env, await onTimer(env, next, a.timerId), before, false)
       return {
         summary: `Updated the schedule ${q(saved.name)} (${saved.sessions.length} sessions, ${totalMinutes(saved.sessions)} min)`,
-        data: { scheduleId: saved.id, totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
-        link: timerLink(saved.id),
+        data: { scheduleId: saved.id, timer: timerOf(env, saved), totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
+        link: scheduleLink(saved.id),
         effects: loaded ? [effect('load_schedule', { id: saved.id })] : []
       }
     }
@@ -514,19 +487,20 @@ export const timerActions: ActionSpec[] = [
     args: object({ scheduleId: opt(id('Schedule (default: the loaded one)')), session: anyObject('The session.'), at: opt(int('0-based position; the end when left out.', { minimum: 0 })) }),
     async run(a, env) {
       const before = await scheduleOf(env, a.scheduleId)
+      const at = typeof a.at === 'number' ? Math.min(a.at, before.sessions.length) : before.sessions.length
       const session = await buildSession(a.session, env, null, 'session')
       const questions = await undecided(env, [a.session], [null], [session], false)
       if (questions.length) throw askFirst('add_session', questions)
       const sessions = before.sessions.slice()
-      sessions.splice(typeof a.at === 'number' ? Math.min(a.at, sessions.length) : sessions.length, 0, session)
+      sessions.splice(at, 0, session)
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions }, before, false)
-      return { summary: `Added ${q(session.name)} to ${q(saved.name)}`, data: { sessionId: session.id, sessions: describeSessions(saved.sessions) }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: `Added ${q(session.name)} to ${q(saved.name)}`, data: { sessionId: session.id, sessions: describeSessions(saved.sessions) }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
     name: 'update_session',
     domain: 'timer',
-    summary: 'Change one session: name, minutes, start, kind, minister, notes, trigger, playlist, presentation, auto live.',
+    summary: 'Change one session: name, minutes, start, kind, minister, notes, the presentation or playlist linked to it, trigger, auto live.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveSchedule', 'timer:setSchedule'],
@@ -537,7 +511,7 @@ export const timerActions: ActionSpec[] = [
       const current = R.pick(before.sessions, a.sessionId, 'session')
       const changed = await buildSession(a.changes, env, current, 'changes')
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions: before.sessions.map((s) => (s.id === current.id ? changed : s)) }, before, false)
-      return { summary: `Updated ${q(changed.name)} in ${q(saved.name)}`, data: { session: describeSessions([changed])[0] }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: `Updated ${q(changed.name)} in ${q(saved.name)}`, data: { session: describeSessions([changed])[0] }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -557,7 +531,7 @@ export const timerActions: ActionSpec[] = [
       const before = await scheduleOf(env, a.scheduleId)
       const current = R.pick(before.sessions, a.sessionId, 'session')
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions: before.sessions.filter((s) => s.id !== current.id) }, before, false)
-      return { summary: `Took ${q(current.name)} out of ${q(saved.name)}`, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: `Took ${q(current.name)} out of ${q(saved.name)}`, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -574,13 +548,13 @@ export const timerActions: ActionSpec[] = [
       const sessions = before.sessions.filter((s) => s.id !== current.id)
       sessions.splice(Math.min(Number(a.to), sessions.length), 0, current)
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions }, before, false)
-      return { summary: `Moved ${q(current.name)} to position ${Math.min(Number(a.to), sessions.length - 1) + 1}`, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: `Moved ${q(current.name)} to position ${Math.min(Number(a.to), sessions.length - 1) + 1}`, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
     name: 'load_schedule',
     domain: 'timer',
-    summary: 'Load a schedule in the Timer (the order of service that runs).',
+    summary: 'Load a schedule (the order of service that runs).',
     risk: 'change',
     runs: 'main',
     ipc: ['timer:setSchedule'],
@@ -589,7 +563,7 @@ export const timerActions: ActionSpec[] = [
     async run(a, env) {
       const schedule = await R.schedule(env, a.scheduleId)
       await env.ctx.invoke('timer:setSchedule', schedule)
-      return { summary: `Loaded ${q(schedule.name)} in the Timer`, data: { scheduleId: schedule.id, sessions: describeSessions(schedule.sessions) }, link: timerLink(schedule.id), effects: [effect('load_schedule', { id: schedule.id })] }
+      return { summary: `Loaded the schedule ${q(schedule.name)}`, data: { scheduleId: schedule.id, timer: timerOf(env, schedule), sessions: describeSessions(schedule.sessions) }, link: scheduleLink(schedule.id), effects: [effect('load_schedule', { id: schedule.id })] }
     }
   },
   {
@@ -618,7 +592,7 @@ export const timerActions: ActionSpec[] = [
   {
     name: 'delete_schedule',
     domain: 'timer',
-    summary: 'Delete a schedule (to Recovery). Deleting the loaded one empties the Timer.',
+    summary: 'Delete a schedule (to Recovery). Deleting the loaded one leaves an empty schedule loaded.',
     risk: 'destructive',
     runs: 'main',
     ipc: ['library:deleteSchedule', 'timer:setSchedule'],
@@ -640,23 +614,6 @@ export const timerActions: ActionSpec[] = [
     }
   },
   {
-    name: 'schedule_from_playlist',
-    domain: 'timer',
-    summary: 'Make a schedule of one session per item of a playlist.',
-    risk: 'change',
-    runs: 'main',
-    ipc: ['timer:sessionFromPlaylist', 'library:saveSchedule', 'timer:setSchedule'],
-    args: object({ playlistId: id('Playlist'), load: opt(bool('Load it in the Timer (default true).')) }),
-    async run(a, env) {
-      const pl = await R.playlist(env, a.playlistId)
-      const sessions = await env.ctx.invoke('timer:sessionFromPlaylist', pl.id)
-      if (!sessions.length) throw new ActionError(`${q(pl.name)} has nothing to schedule.`)
-      const now = Date.now()
-      const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: `${pl.name} (songs)`, sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
-      return { summary: `Made ${q(saved.name)} with ${sessions.length} sessions`, data: { scheduleId: saved.id }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
-    }
-  },
-  {
     name: 'schedule_from_peer',
     domain: 'timer',
     summary: 'Copy the schedule another AutoSermon computer on the network has loaded.',
@@ -672,7 +629,7 @@ export const timerActions: ActionSpec[] = [
       const taken = (await R.schedules(env)).some((s) => s.id === answer.schedule?.id)
       const copy = { ...answer.schedule, id: taken ? makeId() : answer.schedule.id, updatedAt: Date.now() }
       const { saved, loaded } = await saveSchedule(env, copy, null, a.load !== false)
-      return { summary: `Copied ${q(saved.name)} from the other computer`, data: { scheduleId: saved.id }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: `Copied ${q(saved.name)} from the other computer`, data: { scheduleId: saved.id }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -690,7 +647,7 @@ export const timerActions: ActionSpec[] = [
       if (!sessions.length) throw new ActionError(`No schedule could be read from ${file.name}.`)
       const now = Date.now()
       const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Service schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
-      return { summary: `Read ${sessions.length} sessions from ${file.name} into ${q(saved.name)}`, data: { scheduleId: saved.id, sessions: describeSessions(saved.sessions) }, link: timerLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: `Read ${sessions.length} sessions from ${file.name} into ${q(saved.name)}`, data: { scheduleId: saved.id, sessions: describeSessions(saved.sessions) }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
 
@@ -703,16 +660,16 @@ export const timerActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['director:use', 'transcribe:start', 'director:start', 'timer:setSchedule'],
     store: ['setAutoLive'],
-    notes: 'It runs the order of service loaded in the Timer, as the header’s Run service does; a scheduleId given is loaded there first.',
-    args: object({ scheduleId: opt(id('Order of service (default: the one in the Timer)')), playlistId: opt(id('Playlist for its items that name none (default: its own, or the one chosen); used only with setting bible.general.followOutsideSession on — otherwise name a playlist on each session with update_session')) }),
+    notes: 'It runs the schedule loaded, as the header’s Run service does; a scheduleId given is loaded first.',
+    args: object({ scheduleId: opt(id('Order of service (default: the one loaded)')), playlistId: opt(id('Playlist for its sessions with nothing linked (default: its own, or the one chosen); used only with setting bible.general.followOutsideSession on — otherwise link one to each session with update_session')) }),
     async run(a, env) {
       const chosen = await env.ctx.invoke('director:state')
-      const named = a.scheduleId ? await serviceInTimer(env, a.scheduleId) : null
-      // A playlist chosen for the service in the Timer stays chosen; one for another service does not.
+      const named = a.scheduleId ? await loadedService(env, a.scheduleId) : null
+      // A playlist chosen for the loaded service stays chosen; one for another service does not.
       const playlistId = a.playlistId ? (await R.playlist(env, a.playlistId)).id : named && named.id !== chosen.scheduleId ? null : chosen.playlistId
       const resolved = await env.ctx.invoke('director:use', null, playlistId)
-      if (!resolved.scheduleId) throw new ActionError('Load an order of service in the Timer first (load_schedule).')
-      if (resolved.segmentCount === 0) throw new ActionError(`${q(resolved.scheduleName ?? 'That schedule')} has no items.`)
+      if (!resolved.scheduleId) throw new ActionError('Load an order of service first (load_schedule).')
+      if (resolved.segmentCount === 0) throw new ActionError(`${q(resolved.scheduleName ?? 'That schedule')} has no sessions.`)
       await env.ctx.invoke('transcribe:start').catch(() => undefined)
       const state = await env.ctx.invoke('director:start')
       return {
@@ -738,20 +695,20 @@ export const timerActions: ActionSpec[] = [
   {
     name: 'choose_service',
     domain: 'timer',
-    summary: 'Choose the order of service and playlist the app will run (without starting): the schedule is loaded in the Timer, where the header looks for it.',
+    summary: 'Choose the order of service and playlist the app will run (without starting): the schedule is loaded, where the header looks for it.',
     risk: 'change',
     runs: 'main',
     ipc: ['director:use', 'timer:setSchedule'],
-    args: object({ scheduleId: opt(nullable(id('Schedule'))), playlistId: opt(nullable(id('Playlist for items that name none; used only with setting bible.general.followOutsideSession on'))) }),
+    args: object({ scheduleId: opt(nullable(id('Schedule'))), playlistId: opt(nullable(id('Playlist for sessions with nothing linked; used only with setting bible.general.followOutsideSession on'))) }),
     /*
-     * The order of service to run is the one loaded in the Timer: the header
+     * The order of service to run is the one loaded: the header
      * reads it from there and re-reads it whenever it changes, and so does
      * start_service. Told only to the director, a choice was taken back the
      * next time either looked — "choose the evening service, then start"
      * started the morning one. So it is loaded there, as the operator would.
      */
     async run(a, env) {
-      const named = a.scheduleId ? await serviceInTimer(env, a.scheduleId) : null
+      const named = a.scheduleId ? await loadedService(env, a.scheduleId) : null
       const playlistId = a.playlistId ? (await R.playlist(env, a.playlistId)).id : null
       const state = await env.ctx.invoke('director:use', null, playlistId)
       return {
@@ -764,13 +721,13 @@ export const timerActions: ActionSpec[] = [
   {
     name: 'go_to_segment',
     domain: 'timer',
-    summary: 'Move a running service to one of its items (it stays there until moved or handed back).',
+    summary: 'Move a running service to one of its sessions (it stays there until moved or handed back).',
     risk: 'live',
     runs: 'main',
     ipc: ['director:goToSegment'],
-    notes: 'The items are the sessions of the order of service it runs (read scope "director" lists them), not a playlist’s entries: give item by name ("Sermon"), or its index there.',
+    notes: 'A session of the order of service it runs (read scope "director" lists them), not a playlist’s entry: give item by name ("Sermon"), or its index there.',
     args: object({
-      item: opt(str('The item by name, as read scope "director" lists them: "Sermon".')),
+      item: opt(str('The session by name, as read scope "director" lists them: "Sermon".')),
       index: opt(int('Or its 0-based index in that list.', { minimum: 0 }))
     }),
     async run(a, env) {
@@ -779,12 +736,12 @@ export const timerActions: ActionSpec[] = [
         const current = await env.ctx.invoke('director:state')
         const running = current.scheduleId ? (await R.schedules(env)).find((s) => s.id === current.scheduleId) : null
         if (!running) throw new ActionError('No service is running; start_service first.')
-        const session = R.pick(running.sessions, a.item, 'item of the service', 'read scope "director" lists them.')
+        const session = R.pick(running.sessions, a.item, 'session of the service', 'read scope "director" lists them.')
         index = running.sessions.findIndex((s) => s.id === session.id)
       }
-      if (index < 0) throw new ActionError('Say which item: item by name ("Sermon"), or index.')
+      if (index < 0) throw new ActionError('Say which session: item by name ("Sermon"), or index.')
       const state = await env.ctx.invoke('director:goToSegment', index)
-      return { summary: `Moved the service to ${q(state.segmentName ?? `item ${index + 1}`)}`, data: { at: state.segmentName, index: state.segmentIndex } }
+      return { summary: `Moved the service to ${q(state.segmentName ?? `session ${index + 1}`)}`, data: { at: state.segmentName, index: state.segmentIndex } }
     }
   },
   {

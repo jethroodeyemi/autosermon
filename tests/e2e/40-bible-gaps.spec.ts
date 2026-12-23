@@ -26,7 +26,7 @@ import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, NO_AI_KEYS, storeState, type Harness } from './helpers'
 import type {
   BibleTranslation,
   Detection,
@@ -43,7 +43,8 @@ const SCRATCH = join(tmpdir(), 'autosermon-e2e-40-bible')
 
 test.beforeAll(async () => {
   mkdirSync(SCRATCH, { recursive: true })
-  h = await launch()
+  // No AI provider, so matching by meaning stays on this computer.
+  h = await launch({ env: NO_AI_KEYS })
   await goTo(h.page, 'bible')
 })
 
@@ -453,8 +454,7 @@ test.describe('the word index', () => {
 
 test.describe('search modes and the threshold', () => {
   test.beforeAll(async () => {
-    // Keep the meaning-matching tier local: an online re-rank is a model call.
-    await patch({ bible: { paraphrase: { enabled: true, mode: 'offline' } } })
+    await patch({ bible: { paraphrase: { enabled: true } } })
     const built = await invoke<{ ok: boolean; vectors: number }>(h.page, 'bible:buildIndex', 'KJV')
     expect(built.ok, 'the semantic index has to exist for these to mean anything').toBe(true)
     expect(built.vectors).toBeGreaterThan(30_000)

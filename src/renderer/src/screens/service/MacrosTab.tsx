@@ -187,10 +187,10 @@ export const MacrosTab: React.FC = () => {
           to: (draft) => () => addAction(macro.id, draft),
           pickMedia: () => pickMedia(macro.id),
           askStageMessage: () => setStageFor(macro.id),
+          clearsSlide: true,
           macroId: macro.id
         })
       },
-      { label: 'Add media action…', onSelect: () => pickMedia(macro.id) },
       { sep: true },
       {
         label: 'Cut',

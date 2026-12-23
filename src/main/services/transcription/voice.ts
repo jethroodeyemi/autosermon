@@ -14,11 +14,6 @@ import { slideBeside, slidePosition } from '../../../shared/stage'
 /** Longest chapter in the canon (Psalm 119) — the upper bound when probing. */
 const MAX_VERSE = 176
 
-interface ProgramExtras {
-  /** Published by the program service; not part of the frozen Services shape. */
-  blackout?: (on: boolean) => void
-}
-
 const normalise = (text: string): string =>
   normaliseNumberWords(text)
     .toLowerCase()
@@ -219,15 +214,6 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     return true
   }
 
-  const blackout = (): boolean => {
-    const program = ctx.services.program
-    if (!program) return false
-    const extras = program as unknown as ProgramExtras
-    if (typeof extras.blackout === 'function') extras.blackout(true)
-    else program.clear() // graceful fallback until the program service exposes blackout
-    return true
-  }
-
   const rules: Array<{
     label: string
     re: RegExp
@@ -276,8 +262,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
       label: 'previous slide',
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) slide$/,
       run: () => moveSlide(-1)
-    },
-    { slideControl: true, label: 'blackout', re: /^black ?out(?: the screen)?$/, run: () => blackout() }
+    }
   ]
 
   return {

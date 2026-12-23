@@ -260,11 +260,14 @@ const stockPair = (gram: string): boolean => {
   return PULPIT_KEYS.has(a) && PULPIT_KEYS.has(b)
 }
 
+/** A slide's words; none for a disabled one, so nothing sung takes the screens to it. */
 const slideText = (slide: Slide): string =>
-  slide.layers
-    .map((layer) => (layer.kind === 'text' ? layer.text : ''))
-    .filter(Boolean)
-    .join('\n')
+  slide.disabled
+    ? ''
+    : slide.layers
+        .map((layer) => (layer.kind === 'text' ? layer.text : ''))
+        .filter(Boolean)
+        .join('\n')
 
 /**
  * How much of a heard line is read at once, in lyric words.

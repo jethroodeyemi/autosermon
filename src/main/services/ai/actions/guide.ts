@@ -12,7 +12,7 @@ export const CANVAS_GUIDE =
   'For pictures, small ≈ 240 px wide, medium ≈ 400, large ≈ 640, and the height follows the picture’s own proportions.'
 
 export const STYLE_GUIDE =
-  'Text style fields (all optional; only the ones given change): fontFamily ("Geist", "Inter", "Playfair Display", "Geist Mono", any installed font), ' +
+  'Text style fields (all optional; only the ones given change): fontFamily ("Geist", "Inter", "Anton", "Playfair Display", "Geist Mono", or any installed font by its name: read scope fonts), ' +
   'fontSize (pixels on the canvas, or null to fit the box), fontWeight (400 regular, 600, 700 bold, 800), italic, underline, strikethrough, color (CSS), ' +
   'align (left|center|right|justify), verticalAlign (top|middle|bottom), lineHeight (1.2), letterSpacing (em, 0.04), textTransform (none|uppercase|lowercase|capitalize), ' +
   'list (none|bullet|number), autofit (off|both|shrink), padding (px), boxBackground (CSS colour behind the words, or null), boxOpacity (0–100), boxRadius (px, rounds the background’s corners), ' +
@@ -41,12 +41,12 @@ export const LOOK_MOVE_GUIDE =
   '{duration (ms; 0 cuts), ease: smooth|snappy|gentle|swift|bounce|linear|custom, curve? ([x1, y1, x2, y2] with custom)}; null: the usual, 670 ms swift.'
 
 export const LAYER_GUIDE =
-  'A layer: {kind, name?, rect | position+size+margin, rotation? (degrees clockwise), opacity? (0–1), visible?, locked? (stays where it is in the editor), entrance? (fade|rise|zoom|none: how it comes on as its slide appears, after the layers under it), motion? (' + MOTION_GUIDE + ' null: none), shadow? ({x, y, blur, color} drop shadow following its outline, or null), showWhen? (its Visibility: {match: all|any, conditions: [{box: a text box’s name, test: has-text|no-text}]}, shown on the screens only while they hold, e.g. a theme’s accent bar with {match: all, conditions: [{box: Text, test: has-text}]}; null: always)} plus, by kind — ' +
+  'A layer: {kind, name?, rect | position+size+margin, rotation? (degrees clockwise), opacity? (0–1), visible?, locked? (stays where it is in the editor), entrance? (fade|rise|zoom|none: how it comes on as its slide appears, after the layers under it), motion? (' + MOTION_GUIDE + ' null: none), shadow? ({x, y, blur, color} drop shadow following its outline, or null), showWhen? (its Visibility: {match: all|any, conditions: [{box: a text box’s name, test: has-text|no-text}]}, shown on the screens only while they hold, e.g. a theme’s accent bar with {match: all, conditions: [{box: Text, test: has-text}]}; null: always), slideBox? (in a theme: true makes each slide’s own pictures, videos and fixed text boxes scale to fit inside this layer, as a slide beside a camera; a theme has one)} plus, by kind — ' +
   'text: {text, style?, scroll? (true for a left-running ticker, or {direction: left|right|up|down, speed (px/s, 10–800), repeat, gap, joinLines, separator, featherStart, featherEnd, start: auto|visible}), highlights? (phrases in highlightColor), linkedKey?}; ' +
   'image / video: {assetId (from an attachment or read "media"), fit? (contain = scale to fit, cover = fill, fill = stretch, blur, custom), crop?, radius?, stroke? ({width, color} border, or null), and for video loop?, autoplay?, muted? (false plays its sound on the audience screens)}; ' +
   'shape: {shape (rectangle|rounded|circle|ellipse|triangle|star|arrow|parallelogram), fill (CSS colour or linear-gradient(…)), stroke? ({width, color} or null), radius?}; ' +
   'qr: {text (the link or words a phone reads), color, background (CSS colour, or null for none), qrMargin? (clear squares round it, 0–8)}; ' +
-  'timer: {format (ms|hms), showSessionName?, hideWhenInactive?, onEnd (zero|hide), onOverrun (color|blink), style?} — shows the app’s timer; ' +
+  'timer: {timerId? (a timer from read "timer"; left out or null: the Session timer), format (ms|hms|s, seconds alone), showSessionName? (the timer’s name above it, or the session’s that is running on it), hideWhenInactive?, onEnd (zero|hide), onOverrun (color|blink), pulse? (the digits pop each second), style?} — shows a timer; ' +
   'icon: {glyph (one character or emoji), color}; html: {html, css}; ' +
   'videoInput: {inputId (a camera or capture card from read "inputs", shown live), fit? (contain|cover|fill), radius?, stroke? ({width, color} border), crop? ({scale (1 = as fitted, 2 = zoomed in twice), x, y (offset, % of the box)}: framing the shot)}. ' +
   'A ticker is usually a shape layer as the bar with a text layer over it with scroll: true. Layers are listed back to front. ' +
@@ -69,14 +69,14 @@ export const SLIDE_GUIDE =
 
 export const SLIDE_ACTION_GUIDE =
   'Slide actions run when the slide goes live: {kind:"clear", target: all|slide|media|props|messages|videoInput|audio}; {kind:"media", assetId}; {kind:"prop", propId, show}; ' +
-  '{kind:"message", messageId, show}; {kind:"timer", op: start|pause|reset|next, sessionId? (start: that session of the loaded schedule)}; ' +
+  '{kind:"message", messageId, show}; {kind:"timer", op: start|pause|reset, timerId? (left out: the loaded schedule’s)}, {kind:"timer", op:"next"} (the next session) or {kind:"timer", op:"start", sessionId} (that session of the loaded schedule); ' +
   '{kind:"stage-layout", layoutId, outputId? (null: every stage screen)}; {kind:"stage-message", text (null takes it down)}.'
 
 export const STAGE_OBJECT_GUIDE =
   'A stage object: {kind (current-slide, next-slide, current-text, next-text, notes, clock, timer, message, item, group, text, output), rect | position+size, ' +
   'style? (text style), text? (for text), outputId? (for output: another screen; for current-slide and next-slide: the audience screen whose theme and look the picture is drawn in, left out: the first screen that is on), caption?, visible?, rotation?, opacity?, border? ({width, color}), boxShadow?, radius?, ' +
-  'showWhen? ({match: all|any, conditions: [{source: current-text|next-text|notes|message|group|timer, test: has-text|no-text|running|stopped}]}), ' +
-  'clock? ({hours: 12|24, seconds}), timer? ({format: ms|hms, showName, overrunColor}), flash? ({on, color} for the message box)}.'
+  'showWhen? ({match: all|any, conditions: [{source: current-text|next-text|notes|message|group|timer, test: has-text|no-text|running|stopped, timerId? (with timer: which; left out: the Session timer)}]}), ' +
+  'clock? ({hours: 12|24, seconds}), timer? ({timerId? (left out: the Session timer), format: ms|hms|s, showName, overrunColor}), flash? ({on, color} for the message box)}.'
 
 /** Which guides an action's arguments need, by what they take. */
 export const guidesFor = (name: string, domain: string): string[] => {

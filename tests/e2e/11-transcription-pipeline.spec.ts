@@ -12,20 +12,19 @@
  * reference case: it has no network hop at all.
  */
 import { expect, test } from '@playwright/test'
-import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { invoke, launch, NO_AI_KEYS, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import type { Detection, TranscriptionStatus } from '../../src/shared/types'
 
 let h: Harness
 let asr: FakeAsr
 
 test.beforeAll(async () => {
-  h = await launch()
+  h = await launch({ env: NO_AI_KEYS })
   // Remote mode against a local WebSocket ASR: a real driver, a real socket
   // and the real protocol, with the words under the test's control.
   asr = await startFakeAsr()
   await invoke(h.page, 'settings:patch', {
-    transcription: { mode: 'remote', remoteUrl: asr.url },
-    bible: { paraphrase: { mode: 'offline' } }
+    transcription: { mode: 'remote', remoteUrl: asr.url }
   })
 })
 
@@ -207,32 +206,27 @@ test.describe('voice commands', () => {
   })
 
   test('slide control obeys its setting in both positions', async () => {
-    const liveRef = async (): Promise<string | null> => {
-      const state = await invoke<{ blackout: boolean }>(h.page, 'program:state')
-      return String(state.blackout)
-    }
+    const onScreen = async (): Promise<boolean> =>
+      (await invoke<{ content: unknown }>(h.page, 'program:state')).content !== null
 
-    // Off: "blackout" must not reach the audience display.
+    // Off: "clear screen" must not reach the audience display.
     await invoke(h.page, 'settings:patch', {
       hotkeys: { voiceSlideControl: { key: '', enabled: false } }
     })
-    await invoke(h.page, 'program:blackout', false)
+    await invoke(h.page, 'program:show', { type: 'message', text: 'Voice clears this' })
     await h.page.waitForTimeout(300)
-    await speak('blackout')
+    await speak('clear screen')
     await h.page.waitForTimeout(500)
-    expect(await liveRef(), 'blackout must not fire while slide control is off').toBe('false')
+    expect(await onScreen(), 'the words must not act while slide control is off').toBe(true)
 
     // On: the same words now take effect.
     await invoke(h.page, 'settings:patch', {
       hotkeys: { voiceSlideControl: { key: '', enabled: true } }
     })
     await h.page.waitForTimeout(300)
-    await speak('blackout')
-    await expect
-      .poll(async () => liveRef(), { timeout: 4000 })
-      .toBe('true')
+    await speak('clear screen')
+    await expect.poll(onScreen, { timeout: 4000 }).toBe(false)
 
-    await invoke(h.page, 'program:blackout', false)
     await invoke(h.page, 'settings:patch', {
       hotkeys: { voiceSlideControl: { key: '', enabled: false } }
     })

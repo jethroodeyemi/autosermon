@@ -1,36 +1,20 @@
 /**
  * MIDI.
  *
- * Two directions, and they are separate things. Out: a test note, so an
- * operator can prove the cable and the port before a service. In: a mapping
- * from notes and controllers to the actions AutoSermon already has, so a
- * lighting desk, a foot pedal or a stage remote can advance a slide or clear
- * the output without anyone touching the keyboard.
+ * A mapping from notes and controllers to the actions AutoSermon already has,
+ * so a lighting desk, a foot pedal or a stage remote can advance a slide or
+ * clear the output without anyone touching the keyboard.
  *
- * Web MIDI lives in the renderer, so both are real here and nowhere else.
+ * Web MIDI lives in the renderer, so it is real here and nowhere else.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { MidiAction, MidiBinding } from '@shared/types'
 import { useStore } from '@/store'
-import { Button, Card, Row, Select, useToast } from '@/components/ui'
+import { Button, Card, Row, Select } from '@/components/ui'
 import { newId } from '@/lib/id'
 import { setMidiLearning } from '@/hooks/useMidi'
-import {
-  NoteRow,
-  NumberRow,
-  PageBusy,
-  PageHead,
-  SelectRow,
-  Stack,
-  useSettings
-} from '../SettingsScreen'
+import { NoteRow, PageBusy, PageHead, SelectRow, Stack, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
-
-interface MidiOutputLike {
-  id: string
-  name: string | null
-  send: (data: number[], timestamp?: number) => void
-}
 
 interface MidiInputLike {
   id: string
@@ -39,7 +23,6 @@ interface MidiInputLike {
 }
 
 interface MidiAccessLike {
-  outputs: { values: () => IterableIterator<MidiOutputLike> }
   inputs: { values: () => IterableIterator<MidiInputLike> }
   onstatechange: ((event: unknown) => void) | null
 }
@@ -64,11 +47,10 @@ const ACTIONS: Array<{ value: MidiAction; label: string }> = [
   { value: 'clearMessagesLayer', label: 'Clear messages' },
   { value: 'clearVideoInputLayer', label: 'Clear video input' },
   { value: 'clearAudioLayer', label: 'Clear audio' },
-  { value: 'blackout', label: 'Blackout on / off' },
   { value: 'timerStart', label: 'Start timer' },
   { value: 'timerPause', label: 'Pause timer' },
   { value: 'timerReset', label: 'Reset timer' },
-  { value: 'stageGoNext', label: 'Stage go next' },
+  { value: 'stageGoNext', label: 'Next session' },
   { value: 'toggleTranscription', label: 'Start / stop transcription' }
 ]
 
@@ -79,10 +61,8 @@ const describe = (b: MidiBinding): string =>
 export const MidiPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
-  const { push } = useToast()
 
   const [support, setSupport] = useState<Support>('checking')
-  const [outputs, setOutputs] = useState<Array<{ id: string; label: string }>>([])
   const [inputs, setInputs] = useState<Array<{ id: string; label: string }>>([])
   const [error, setError] = useState<string | null>(null)
   /** The binding waiting for a message, if any. */
@@ -115,7 +95,6 @@ export const MidiPage: React.FC = () => {
        * page implied a search it was not making.
        */
       setSupport('unsupported')
-      setOutputs([])
       setInputs([])
       return
     }
@@ -127,7 +106,6 @@ export const MidiPage: React.FC = () => {
       const access = await request()
       accessRef.current = access
       const read = (): void => {
-        setOutputs(Array.from(access.outputs.values()).map((o) => ({ id: o.id, label: o.name ?? o.id })))
         setInputs(Array.from(access.inputs.values()).map((i) => ({ id: i.id, label: i.name ?? i.id })))
       }
       read()
@@ -190,41 +168,7 @@ export const MidiPage: React.FC = () => {
   if (!settings) return <PageBusy />
   const midi = settings.midi
 
-  const deviceOptions = outputs.map((o) => ({ value: o.id, label: o.label }))
-  const value = deviceOptions.some((o) => o.value === midi.deviceId) ? midi.deviceId : deviceOptions[0]?.value ?? ''
-
   const write = (next: MidiBinding[]): void => void patchSettings({ midi: { bindings: next } })
-
-  const sendTest = async (): Promise<void> => {
-    const access = accessRef.current
-    /*
-     * The device the page is showing, not the one in settings.
-     *
-     * On a fresh install `midi.deviceId` is '' while the select displays the
-     * first port — so this looked it up, found nothing, fell through to the
-     * main process and told the operator to "open Settings → MIDI" while they
-     * were standing on Settings → MIDI.
-     */
-    const wanted = deviceOptions.some((o) => o.value === midi.deviceId)
-      ? midi.deviceId
-      : deviceOptions[0]?.value ?? ''
-    const output = access ? Array.from(access.outputs.values()).find((o) => o.id === wanted) : undefined
-    if (output) {
-      const status = 0x90 | Math.max(0, Math.min(15, midi.channel - 1))
-      output.send([status, midi.note, midi.velocity])
-      window.setTimeout(() => output.send([0x80 | Math.max(0, Math.min(15, midi.channel - 1)), midi.note, 0]), 400)
-      push('success', `Sent note ${midi.note} on channel ${midi.channel}.`)
-      return
-    }
-    /*
-     * There is genuinely nowhere to send it.
-     *
-     * This used to call a main-process handler that could only ever answer
-     * "no" — MIDI here is Chromium's Web MIDI, which exists in the renderer
-     * and nowhere else — so the fallback dressed a certainty up as an attempt.
-     */
-    push('error', 'No MIDI output connected; connect one, then refresh devices.')
-  }
 
   return (
     <>
@@ -339,47 +283,6 @@ export const MidiPage: React.FC = () => {
           </Row>
         </Card>
 
-        <Card title="MIDI device">
-          {deviceOptions.length === 0 ? (
-            <NoteRow>No MIDI outputs connected</NoteRow>
-          ) : (
-            <SelectRow
-              label="Output device"
-              value={value}
-              options={deviceOptions}
-              onChange={(deviceId) => void patchSettings({ midi: { deviceId } })}
-            />
-          )}
-        </Card>
-
-        {/* Outbound. These three are the note the button below sends. */}
-        <Card title="Test note">
-          <NumberRow
-            label="Channel (1–16)"
-            value={midi.channel}
-            min={1}
-            max={16}
-            onCommit={(channel) => void patchSettings({ midi: { channel } })}
-          />
-          <NumberRow
-            label="Note (0–127)"
-            desc={midi.note === 60 ? 'Middle C' : undefined}
-            value={midi.note}
-            min={0}
-            max={127}
-            onCommit={(note) => void patchSettings({ midi: { note } })}
-          />
-          <NumberRow
-            label="Velocity (0–127)"
-            value={midi.velocity}
-            min={0}
-            max={127}
-            onCommit={(velocity) => void patchSettings({ midi: { velocity } })}
-          />
-          <Row style={{ justifyContent: 'flex-end' }}>
-            <Button onClick={() => void sendTest()}>Send test note</Button>
-          </Row>
-        </Card>
       </Stack>
     </>
   )

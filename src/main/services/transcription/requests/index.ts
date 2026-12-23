@@ -16,7 +16,7 @@
  * the card the congregation is reading.
  */
 import { makeId } from '../../../../shared/defaults'
-import { playbackOrder, slidePosition } from '../../../../shared/stage'
+import { playbackOrder, slidePosition, stepSlide } from '../../../../shared/stage'
 import { formatRef } from '../../bible/parser'
 import { overlapScore } from '../detect'
 import { read, type Intent, type Reading, type World } from './grammar'
@@ -27,7 +27,7 @@ import type {
   HeardRequest,
   Id,
   ProgramContent,
-  RequestSettings,
+  RequestMode,
   Verse,
   VerseRef
 } from '../../../../shared/types'
@@ -63,6 +63,8 @@ const HISTORY = 10
 const STAND_BY_MS = 30_000
 /** A verse is held while the room is still reading it aloud. */
 const IMPLICIT_HOLD = 0.5
+/** How many times one verse may have its clear time extended. */
+const HOLD_RENEWALS = 3
 
 /**
  * What an offer would do, as the operator's strip says it with its target:
@@ -89,8 +91,6 @@ const offerAction = (intent: Intent): string => {
       return 'hold'
     case 'release':
       return 'release'
-    case 'take-down':
-      return 'clear the screen'
     case 'translation':
       return 'switch to'
     case 'stand-by':
@@ -108,7 +108,6 @@ const changesScreen = (intent: Intent): boolean =>
   intent.do === 'slide-step' ||
   intent.do === 'slide-goto' ||
   intent.do === 'restore' ||
-  intent.do === 'take-down' ||
   intent.do === 'translation'
 
 const sameContent = (a: ProgramContent | null, b: ProgramContent | null): boolean =>
@@ -141,8 +140,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
   /** An offer that was accepted, by the id of the act that carried it out. */
   let acceptedAs = new Map<Id, Id>()
 
-  const settings = (): RequestSettings => ctx.settings().voice.requests
-  const mode = (): RequestSettings['mode'] => (quietened ? 'suggest' : settings().mode)
+  const mode = (): RequestMode => (quietened ? 'suggest' : ctx.settings().voice.requests.mode)
 
   /** What the rail shows, kept so a window loaded again mid-service gets it back. */
   let heard: HeardRequest[] = []
@@ -270,8 +268,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
           .map((v) => v.text)
           .join(' '),
       singing: ctx.services.director?.state().singingNow === true,
-      now: Date.now(),
-      settings: settings()
+      now: Date.now()
     }
   }
 
@@ -356,10 +353,15 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
          */
         const order = playbackOrder(item)
         const here = slidePosition(item, ctx.services.program?.state().content)
-        const index =
-          intent.do === 'slide-goto'
-            ? intent.index
-            : Math.min(order.length - 1, Math.max(0, (here < 0 ? world.live.index : here) + intent.delta))
+        let index = intent.do === 'slide-goto' ? intent.index : here < 0 ? world.live.index : here
+        // As far as the deck goes, past disabled slides: three on from the second last is the last.
+        if (intent.do === 'slide-step') {
+          for (let left = Math.abs(intent.delta); left > 0; left -= 1) {
+            const to = stepSlide(order, index, Math.sign(intent.delta))
+            if (to < 0) break
+            index = to
+          }
+        }
         const slide = order[index]
         if (!slide) return { decision: 'declined', action: 'nothing', target: '', why: 'the deck ends there' }
         const content: ProgramContent = { type: 'slide', itemId: item.id, slideIndex: index, slide }
@@ -382,7 +384,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
           heldContent = content
           holdsUsed = 0
         }
-        if (holdsUsed >= settings().holdRenewals) {
+        if (holdsUsed >= HOLD_RENEWALS) {
           return { decision: 'declined', action: 'nothing', target: '', why: 'hold limit reached' }
         }
         holdsUsed += 1
@@ -395,19 +397,11 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
         const ms = holdMs() || 120_000
         ctx.services.program?.show(content, { holdMs: ms, rank: 'verse', settled: true })
         ours = content
-        return { decision: 'acted', action: 'held', target: `${Math.round(ms / 1000)}s more (${holdsUsed} of ${settings().holdRenewals})` }
+        return { decision: 'acted', action: 'held', target: `${Math.round(ms / 1000)}s more (${holdsUsed} of ${HOLD_RENEWALS})` }
       }
       case 'release':
-        holdsUsed = settings().holdRenewals
+        holdsUsed = HOLD_RENEWALS
         return { decision: 'acted', action: 'released', target: 'the hold' }
-      case 'take-down': {
-        if (!settings().takeDown) return { decision: 'declined', action: 'nothing', target: '', why: 'clearing on request is off' }
-        const before = ctx.services.program?.state().content ?? null
-        undoRing = [{ id: acting ?? makeId(), content: before, at: Date.now(), until: Date.now() + UNDO_MS }, ...undoRing].slice(0, HISTORY)
-        ctx.services.program?.clearSlide()
-        ours = null
-        return { decision: 'acted', action: 'cleared', target: 'the screen' }
-      }
       case 'translation': {
         const live = liveScripture()
         if (!live) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'no verse is up' }
@@ -489,7 +483,6 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
   }
 
   const implicitHold = (fresh: string): void => {
-    if (!settings().holdTimer) return
     const content = ctx.services.program?.state().content ?? null
     if (!content || content.type !== 'scripture' || !sameContent(content, ours)) return
     const text = content.verses.map((v) => v.text).join(' ')
@@ -498,7 +491,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
       heldContent = content
       holdsUsed = 0
     }
-    if (holdsUsed >= settings().holdRenewals) return
+    if (holdsUsed >= HOLD_RENEWALS) return
     holdsUsed += 1
     const ms = holdMs() || 120_000
     ctx.services.program?.show(content, { holdMs: ms, rank: 'verse', settled: true })
@@ -509,7 +502,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
       rule: 'still-reading',
       decision: 'acted',
       action: 'held',
-      target: `${Math.round(ms / 1000)}s more (${holdsUsed} of ${settings().holdRenewals})`
+      target: `${Math.round(ms / 1000)}s more (${holdsUsed} of ${HOLD_RENEWALS})`
     })
   }
 
@@ -536,7 +529,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
          * was about — "Can we have that scripture?" and, twenty-five seconds
          * later, "2 Corinthians chapter 10".
          */
-        if (Date.now() < standByUntil && settings().scripture) {
+        if (Date.now() < standByUntil) {
           const named = recentRefs[recentRefs.length - 1]
           if (named && Date.now() - named.at < 2_000) {
             standByUntil = 0

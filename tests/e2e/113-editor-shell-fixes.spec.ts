@@ -6,8 +6,9 @@
  * Props editor lands in the prop and not in the service, Save does not claim the
  * item changed elsewhere, a click does not make unsaved work, the layer menu
  * acts on what the selection promises, the title bar's open menus keep their
- * keys, Enter on a focused button presses it, the discard prompt covers every
- * way out, and the service's hotkeys stay out of a dialog the editor has open.
+ * keys, Enter on a focused button presses it, an edit made while a save is under
+ * way is saved too, and the service's hotkeys stay out of a dialog the editor has
+ * open.
  *
  * Everything this spec writes carries the prefix 113.
  */
@@ -16,6 +17,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
+import { asked, doneButton, edited, moreButton, refuseSaves, saveNow, sentToSave, slowSaves, unsaved } from './saving'
 import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, MediaAsset, Prop, ServiceItem, Slide, Theme } from '../../src/shared/types'
@@ -138,6 +140,7 @@ const savedItem = async (): Promise<ServiceItem> => {
 
 /** The item and the prop back as seeded, and no editor open. */
 async function reset(): Promise<void> {
+  await refuseSaves(h, false)
   await h.page.evaluate(() => {
     const s = (window as unknown as Win).__STORE__.getState()
     s.closeOverlayEditor()
@@ -178,7 +181,6 @@ const tool = (scope: Locator, title: string): Locator => scope.locator(`[class*=
 const layerRows = (scope: Locator): Locator => scope.locator('[data-editor-layer]')
 const layerIds = (scope: Locator): Promise<string[]> =>
   scope.locator('[data-editor-layer]').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-layer') ?? ''))
-const unsaved = (scope: Locator): Locator => scope.getByText('Unsaved changes', { exact: true })
 /** The newest toast with this text: the one a test just caused, not one left by the test before. */
 const toast = (text: string | RegExp): Locator => h.page.locator('.pretty').filter({ hasText: text }).last()
 const menuItem = (label: string | RegExp): Locator => h.page.getByRole('menuitem', { name: label }).first()
@@ -232,13 +234,13 @@ test('a picture chosen in the Props editor lands in the prop, not in the service
   await expect(modal).toHaveCount(0)
 
   await expect.poll(() => layerIds(scope), 'the prop took no picture').toHaveLength(before.length + 1)
-  await expect(unsaved(scope)).toBeVisible()
+  await expect(edited(scope)).toBeVisible()
   // The service is as it was: no slide in the item, and no Media item made.
   const itemAfter = await savedItem()
-  expect(itemAfter.slides.length, 'the picture was added to the service item').toBe(itemBefore.slides.length)
+  expect(itemAfter.slides.length, 'the picture was added to the presentation').toBe(itemBefore.slides.length)
   expect((await snapshot()).items.length, 'a Media item was made').toBe(itemsBefore)
 
-  await scope.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect
     .poll(async () => (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.id === PROP)?.slide.layers.length)
     .toBe(before.length + 1)
@@ -247,8 +249,8 @@ test('a picture chosen in the Props editor lands in the prop, not in the service
 test('Save does not warn that the item changed elsewhere', async () => {
   const scope = await openItemEditor()
   await tool(scope, 'Text box').click()
-  await expect(unsaved(scope)).toBeVisible()
-  await scope.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(edited(scope)).toBeVisible()
+  await saveNow(h.page)
   await expect(toast('Saved 2 slides')).toBeVisible()
   await expect(unsaved(scope)).toHaveCount(0)
   // Counted now, not awaited: a toast that is there goes away on its own in a few seconds.
@@ -271,45 +273,47 @@ test('a change made elsewhere is taken in when the editor is clean and warned ab
   await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
   expect(await h.page.getByText(/changed elsewhere/).count(), 'a clean editor was warned about a change it took in').toBe(0)
 
-  await tool(scope, 'Text box').click()
-  await expect(unsaved(scope)).toBeVisible()
-  await elsewhere('extra-two')
-  await expect(h.page.getByText(/changed elsewhere; saving here overwrites/).first()).toBeVisible()
-  // The draft is kept: it still has the box and the pill.
-  await expect(unsaved(scope)).toBeVisible()
+  /*
+   * An edit here and a change elsewhere in the same breath: the edit is not
+   * saved yet when the change arrives.
+   */
+  const current = await savedItem()
+  await h.page.evaluate(
+    async (item) => {
+      document.querySelector<HTMLButtonElement>('[data-screen-label="Slide editor"] [class*="toolGroup"] button[aria-label="Text box"]')!.click()
+      await (window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }).autosermon['library:saveItem'](item)
+      await (window as unknown as Win).__STORE__.getState().refreshLibrary()
+    },
+    { ...current, slides: [...current.slides, slideOf(`${P}-extra-two`, [textLayer(`${P}-extra-two-t`, 'extra-two', 'extra-two')])] }
+  )
+  await expect(h.page.getByText('This presentation changed elsewhere. Your edits here replace those changes.').first()).toBeVisible()
+  // The edits here are kept, and are what the library ends up with.
   await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
+  await expect(layerRows(scope)).toHaveCount(4)
+  await expect.poll(async () => (await savedItem()).slides.map((s) => s.layers.length)).toEqual([4, 1, 1])
 })
 
-test('edits typed while a save is under way are still unsaved afterwards', async () => {
+test('an edit made while a save is under way is saved after it, and Done waits for both', async () => {
   const scope = await openItemEditor()
+  await slowSaves(h, 700)
   await tool(scope, 'Text box').click()
-  await expect(unsaved(scope)).toBeVisible()
-  /*
-   * Save, and in the same breath a timer: the click on Save is handled and its
-   * write is sent before the click on the timer tool, so the library cannot
-   * have answered between the two.
-   */
-  await h.page.evaluate(() => {
-    const root = document.querySelector('[data-screen-label="Slide editor"]')!
-    const save = Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Save')!
-    save.click()
-    root.querySelector<HTMLButtonElement>('[class*="toolGroup"] button[aria-label="Timer"]')!.click()
-  })
-  await expect(toast('Saved 2 slides')).toBeVisible({ timeout: 10_000 })
+  await saveNow(h.page)
+  const sent = async (): Promise<number[]> => (await sentToSave(h, ITEM)).map((it) => it.slides[0].layers.length)
+  await expect.poll(sent, 'Save sent nothing').toEqual([4])
 
-  await expect(unsaved(scope), 'the timer added during the save was marked saved').toBeVisible()
-  expect((await savedItem()).slides[0].layers, 'the save wrote the layer added after it started').toHaveLength(4)
-  await expect(layerRows(scope)).toHaveCount(5)
-
-  // Closing asks, because the timer is not in the library.
-  await scope.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeVisible()
+  // The library has not answered yet: a timer, and Done.
+  await tool(scope, 'Timer').click()
+  await doneButton(scope).click()
+  await expect(editor()).toHaveCount(0)
+  await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toHaveCount(0)
+  expect((await savedItem()).slides[0].layers, 'the timer added during the save was lost').toHaveLength(5)
+  expect(await sent(), 'the timer was marked saved with the copy sent before it').toEqual([4, 5])
 })
 
 /* ------------------------------------------- dialogs own the keyboard */
 
-/** What the service answers to: the next slide (twice over) and the blackout. */
-const SERVICE_KEYS = ['ArrowRight', 'PageDown', 'Shift+B']
+/** What the service answers to: the next slide (twice over) and Import text. */
+const SERVICE_KEYS = ['ArrowRight', 'PageDown', 'Shift+I']
 
 interface DialogCase {
   name: string
@@ -319,18 +323,19 @@ interface DialogCase {
   props?: boolean
 }
 
-const saveMenu = async (scope: Locator, label: string): Promise<void> => {
-  await scope.getByRole('button', { name: 'Save options' }).click()
+const saveMenu = async (scope: Locator, label: string | RegExp): Promise<void> => {
+  await moreButton(scope).click()
   await menuItem(label).click()
 }
 
 const DIALOGS: DialogCase[] = [
   {
-    name: 'Close with unsaved changes',
+    name: 'Done over changes that cannot be saved',
     title: 'Discard unsaved changes?',
     open: async (scope) => {
+      await refuseSaves(h, true)
       await tool(scope, 'Text box').click()
-      await scope.getByRole('button', { name: 'Close', exact: true }).click()
+      await doneButton(scope).click()
     }
   },
   {
@@ -393,7 +398,7 @@ for (const c of DIALOGS) {
     for (const key of SERVICE_KEYS) await h.page.keyboard.press(key)
     await h.page.waitForTimeout(500) // an absence has to be waited for
     expect(await wall(), 'a next-slide key moved the live slide').toBe('')
-    expect((await storeState<ProgramState>(h.page, 'program')).blackout, 'Shift+B blacked the screen out').toBe(false)
+    expect(await storeState<boolean>(h.page, 'quickImportOpen'), 'Shift+I opened Import text').toBe(false)
     await expect(dialog).toBeVisible()
 
     // The same key with nothing open does move the deck, so the check above is not blind.
@@ -418,8 +423,6 @@ async function pickRows(scope: Locator, ids: string[]): Promise<void> {
   }
 }
 
-const saveButton = (scope: Locator): Locator => scope.getByRole('button', { name: 'Save', exact: true })
-
 test('Align puts a layer against the slide', async () => {
   // B is locked, so the pair aligns A alone: against the slide, not against B.
   const item = seedItem()
@@ -431,7 +434,7 @@ test('Align puts a layer against the slide', async () => {
   await pickRows(scope, [`${P}-a`, `${P}-b`])
   await expect(scope.getByText('2 layers selected')).toBeVisible()
   await scope.getByRole('button', { name: 'Align right' }).click()
-  await saveButton(scope).click()
+  await saveNow(h.page)
   await expect(toast('Saved 2 slides')).toBeVisible()
 
   const saved = (await savedItem()).slides[0].layers
@@ -466,7 +469,7 @@ test('a click on a layer, with the hand not quite still, does not make unsaved w
   await h.page.mouse.up()
 
   await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`])
-  expect(await unsaved(scope).count(), 'a click marked the slide unsaved').toBe(0)
+  expect(await edited(scope).count(), 'a click marked the slide unsaved').toBe(0)
   expect(await scope.getByRole('button', { name: 'Undo' }).isDisabled(), 'a click made an undo step').toBe(true)
 
   // A drag that goes somewhere still moves the layer.
@@ -475,8 +478,8 @@ test('a click on a layer, with the hand not quite still, does not make unsaved w
   await h.page.mouse.move(at.x + 40, at.y + 10, { steps: 6 })
   await h.page.mouse.move(at.x + 120, at.y + 10, { steps: 6 })
   await h.page.mouse.up()
-  await expect(unsaved(scope)).toBeVisible()
-  await saveButton(scope).click()
+  await expect(edited(scope)).toBeVisible()
+  await saveNow(h.page)
   await expect(toast('Saved 2 slides')).toBeVisible()
   const moved = (await savedItem()).slides[0].layers.find((l) => l.id === `${P}-a`)
   expect(moved?.rect.x, 'the drag did not move the layer to the right').toBeGreaterThan(100)
@@ -498,7 +501,7 @@ test('Ctrl-clicking a picked layer on the canvas takes it out of the selection',
   await h.page.mouse.click(a.x, a.y)
   await h.page.keyboard.up('ControlOrMeta')
   await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
-  expect(await unsaved(scope).count(), 'picking layers marked the slide unsaved').toBe(0)
+  expect(await edited(scope).count(), 'picking layers marked the slide unsaved').toBe(0)
 })
 
 /* ------------------------------------------------------ edits that do nothing */
@@ -521,7 +524,7 @@ test('Split on blank lines splits the text box that has them, whichever box come
   await menuItem('Split on blank lines').click()
 
   await expect(slideRows(scope), 'Split on blank lines did nothing').toHaveCount(4)
-  await saveButton(scope).click()
+  await saveNow(h.page)
   await expect(toast('Saved 4 slides')).toBeVisible()
   const words = (await savedItem()).slides.map((sl) => sl.layers.filter((l) => l.kind === 'text').map((l) => (l as { text: string }).text))
   expect(words.slice(1)).toEqual([
@@ -544,7 +547,7 @@ test('an arrow on a locked layer, and an Align that moves nothing, are not unsav
   await expect.poll(() => pickedRows(scope)).toEqual([`${P}-words`])
   await h.page.keyboard.press('ArrowRight')
   await h.page.waitForTimeout(500)
-  expect(await unsaved(scope).count(), 'a locked layer was nudged, or called nudged').toBe(0)
+  expect(await edited(scope).count(), 'a locked layer was nudged, or called nudged').toBe(0)
   expect(await undo.isDisabled(), 'the arrow made an undo step').toBe(true)
 
   // A and B sit at the same height, so Align top has nothing to do, and Align left has.
@@ -552,10 +555,10 @@ test('an arrow on a locked layer, and an Align that moves nothing, are not unsav
   await expect(scope.getByText('2 layers selected')).toBeVisible()
   await scope.getByRole('button', { name: 'Align top' }).click()
   await h.page.waitForTimeout(500)
-  expect(await unsaved(scope).count(), 'an Align that moved nothing made unsaved work').toBe(0)
+  expect(await edited(scope).count(), 'an Align that moved nothing made unsaved work').toBe(0)
   expect(await undo.isDisabled(), 'an Align that moved nothing made an undo step').toBe(true)
   await scope.getByRole('button', { name: 'Align left' }).click()
-  await expect(unsaved(scope), 'Align left, which moves a layer, is not an edit').toBeVisible()
+  await expect(edited(scope), 'Align left, which moves a layer, is not an edit').toBeVisible()
 })
 
 /* ---------------------------------------------------------- layer menu */
@@ -672,7 +675,7 @@ async function tabTo(button: Locator): Promise<void> {
 test('Enter on a button the keyboard has reached presses it, and after a click it still starts typing', async () => {
   const scope = await openItemEditor()
   await tool(scope, 'Text box').click()
-  await expect(unsaved(scope)).toBeVisible()
+  await expect(edited(scope)).toBeVisible()
   const editing = h.page.locator('[data-editing-text]')
 
   // The click left focus on the tool; Enter is the editor's, and opens the new box for typing.
@@ -681,23 +684,26 @@ test('Enter on a button the keyboard has reached presses it, and after a click i
   await h.page.keyboard.press('Escape')
   await expect(editing).toHaveCount(0)
 
-  // Tabbed to Save, Enter is Save's.
-  await tabTo(saveButton(scope))
+  // Tabbed to the ⋯ button, Enter is the button's.
+  await tabTo(moreButton(scope))
   await h.page.keyboard.press('Enter')
-  await expect(toast('Saved 2 slides'), 'Enter on Save did not save').toBeVisible()
-  await expect(unsaved(scope)).toHaveCount(0)
-  expect(await editing.count(), 'Enter on Save started text editing instead').toBe(0)
+  await expect(menuItem('Discard changes'), 'Enter on ⋯ did not open its menu').toBeVisible()
+  expect(await editing.count(), 'Enter on ⋯ started text editing instead').toBe(0)
+  await h.page.keyboard.press('Escape')
+  await expect(h.page.locator('[role="menu"]')).toHaveCount(0)
 })
 
 test('Shift+Enter on a button the keyboard has reached presses it and does not send the slide live', async () => {
   const scope = await openItemEditor()
   await tool(scope, 'Text box').click()
-  await expect(unsaved(scope)).toBeVisible()
+  await expect(edited(scope)).toBeVisible()
 
-  await tabTo(saveButton(scope))
+  await tabTo(moreButton(scope))
   await h.page.keyboard.press('Shift+Enter')
-  await expect(toast('Saved 2 slides'), 'Shift+Enter on Save did not save').toBeVisible()
-  expect(await wall(), 'Shift+Enter on Save sent the slide live').toBe('')
+  await expect(menuItem('Discard changes'), 'Shift+Enter on ⋯ did not open its menu').toBeVisible()
+  expect(await wall(), 'Shift+Enter on ⋯ sent the slide live').toBe('')
+  await h.page.keyboard.press('Escape')
+  await expect(h.page.locator('[role="menu"]')).toHaveCount(0)
 
   // Away from any button it is still the editor's: the slide goes live.
   await scope.locator('[class*="frameClip"]').click({ position: { x: 5, y: 5 } })
@@ -707,50 +713,24 @@ test('Shift+Enter on a button the keyboard has reached presses it and does not s
 
 /* -------------------------------------------------------------- export */
 
-/**
- * Makes the library refuse (or take again) what the editor saves. The page's
- * own bridge is frozen, so the refusal is put in front of the main process's
- * one invoke handler; it stays installed and only the flag changes.
- */
-async function refuseSaves(on: boolean): Promise<void> {
-  await h.app.evaluate(({ ipcMain }, refuse) => {
-    type Handler = (e: unknown, key: string, ...args: unknown[]) => unknown
-    const g = globalThis as unknown as { __refuse113?: boolean; __wrapped113?: boolean; __calls113?: string[] }
-    g.__refuse113 = refuse
-    g.__calls113 = []
-    if (g.__wrapped113) return
-    const map = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
-    const real = map.get('autosermon:invoke')
-    if (!real) throw new Error('the invoke handler is not where the test looks for it')
-    map.set('autosermon:invoke', (e, key, ...args) => {
-      g.__calls113?.push(key)
-      return g.__refuse113 && key === 'library:saveItem' ? Promise.reject(new Error('The disk is full.')) : real(e, key, ...args)
-    })
-    g.__wrapped113 = true
-  }, on)
-}
-
-/** The IPC keys the page has called since refuseSaves last ran. */
-const calls = (): Promise<string[]> => h.app.evaluate(() => (globalThis as unknown as { __calls113?: string[] }).__calls113 ?? [])
-
 test('Export images stops when the save before it fails, and goes on when it works', async () => {
   const scope = await openItemEditor()
-  await tool(scope, 'Text box').click()
-  await expect(unsaved(scope)).toBeVisible()
   const exportButton = scope.getByRole('button', { name: 'Export slide images' })
 
-  await refuseSaves(true)
+  await refuseSaves(h, true)
   try {
+    await tool(scope, 'Text box').click()
+    await expect(edited(scope)).toBeVisible()
     await exportButton.click()
     await expect(toast(/Could not save/)).toBeVisible()
     await h.page.waitForTimeout(500)
-    const asked = await calls()
-    expect(asked, 'the save was not attempted').toContain('library:saveItem')
-    expect(asked, 'the old copy was exported after the save failed').not.toContain('doc:exportSlideImages')
-    await expect(unsaved(scope), 'a save that failed cleared the unsaved mark').toBeVisible()
+    const calls = (await asked(h)).map((c) => c.key)
+    expect(calls, 'the save was not attempted').toContain('library:saveItem')
+    expect(calls, 'the old copy was exported after the save failed').not.toContain('doc:exportSlideImages')
+    await expect(scope.getByText('Unsaved changes', { exact: true }), 'a save that failed cleared the unsaved mark').toBeVisible()
     await expect(exportButton, 'the export button is stuck busy').toBeEnabled()
   } finally {
-    await refuseSaves(false)
+    await refuseSaves(h, false)
   }
 
   // The same click once the library takes the save: saved, then exported.
@@ -808,7 +788,7 @@ test.describe('the title bar’s menus', () => {
     await h.page.keyboard.press('ArrowDown')
     await expect(dropdown('File').locator('[class*="menuItemActive"]'), 'the arrow did not move down the menu').toHaveCount(1)
     await h.page.waitForTimeout(300)
-    expect(await unsaved(scope).count(), 'the arrow that was for the menu nudged the layer').toBe(0)
+    expect(await edited(scope).count(), 'the arrow that was for the menu nudged the layer').toBe(0)
 
     // Escape closes the menu and goes no further: the editor is still open, on the same layer.
     await h.page.keyboard.press('Escape')
@@ -819,7 +799,7 @@ test.describe('the title bar’s menus', () => {
 
     // With the menu shut the same arrow is the editor's again.
     await h.page.keyboard.press('ArrowDown')
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
   })
 
   test('Alt and H opens Help and leaves the Hand tool as it was', async () => {
@@ -903,14 +883,14 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     await main(scope, `${P}-t-box`).click()
     await h.page.keyboard.press('Delete')
     await expect(row(scope, `${P}-t-box`)).toHaveCount(0)
-    await expect(unsaved(scope)).toBeVisible()
+    await expect(edited(scope)).toBeVisible()
   })
 
   test('linking the words across slides is not offered in a theme, which has one slide and cannot keep it', async () => {
     const scope = await openThemeDoc()
     await main(scope, SAMPLE).click()
     // The Text inspector is up for the words, without the box it cannot keep.
-    await expect(scope.locator('select[title="Font family"]')).toBeVisible()
+    await expect(scope.getByRole('combobox', { name: 'Font family' })).toBeVisible()
     await expect(scope.getByLabel('Linked text (shared across slides)'), 'a theme offered a link it cannot save').toHaveCount(0)
     await expect(unsaved(scope)).toHaveCount(0)
 
@@ -922,7 +902,7 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     const itemLinked = item.getByLabel('Linked text (shared across slides)')
     await itemLinked.click({ force: true })
     await expect(itemLinked).toBeChecked()
-    await expect(unsaved(item)).toBeVisible()
+    await expect(edited(item)).toBeVisible()
   })
 
   test('the words sent to the back are still the words when it is saved', async () => {
@@ -932,7 +912,7 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     await contextMenu(row(scope, SAMPLE))
     await menuItem('Send to back').click()
     await expect.poll(() => layerIds(scope)).toEqual([SAMPLE, `${P}-t-box`, `${P}-t-text`])
-    await saveButton(scope).click()
+    await saveNow(h.page)
     await expect(unsaved(scope)).toHaveCount(0)
 
     const saved = await savedTheme()

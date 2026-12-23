@@ -71,6 +71,7 @@ const { checkArgs } = await import('../../src/main/services/ai/actions/schema')
 const { UndoLog } = await import('../../src/main/services/ai/actions/undo')
 const R = await import('../../src/main/services/ai/actions/resolve')
 const { layerSummary } = await import('../../src/main/services/ai/actions/build')
+const { readScope } = await import('../../src/main/services/ai/actions/reads')
 
 type App = Awaited<ReturnType<typeof startApp>>
 
@@ -182,6 +183,29 @@ describe('the device an input opens', () => {
     expect(inputs().video.find((v) => v.id === side.id)).toMatchObject({ resolution: '1080', deviceIndex: 1 })
     await act('update_input', { input: 'Side camera', device: 'Cam Link 4K' })
     expect(inputs().video.find((v) => v.id === side.id)?.deviceIndex).toBeUndefined()
+  })
+})
+
+describe('a video input framed', () => {
+  const side = (): App['settings']['inputs']['video'][number] => app.settings.inputs.video.find((v) => v.name === 'Pulpit camera')!
+
+  it('zooms, pans and tilts it, follows the person, and reads back as Settings → Inputs shows it', async () => {
+    await act('add_input', { kind: 'video', device: 'Cam Link 4K', name: 'Pulpit camera', zoom: 2 })
+    expect(side().framing).toEqual({ zoom: 2, x: 0.5, y: 0.5, follow: false })
+    await act('update_input', { input: 'Pulpit camera', pan: -40, tilt: 20, autoFraming: true })
+    expect(side().framing).toEqual({ zoom: 2, x: 0.3, y: 0.4, follow: true })
+    const read = (await readScope({ scope: 'inputs' }, env())) as { video: Array<{ name: string; framing?: unknown }> }
+    expect(read.video.find((v) => v.name === 'Pulpit camera')?.framing).toEqual({ zoom: 2, pan: -40, tilt: 20, autoFraming: true })
+    // Back to the whole picture with nothing followed: no framing kept at all.
+    await act('update_input', { input: 'Pulpit camera', zoom: 1, pan: 0, tilt: 0, autoFraming: false })
+    expect(side().framing).toBeUndefined()
+  })
+
+  it('refuses framing on an audio input, and numbers out of range', async () => {
+    const audio = app.settings.inputs.audio[0]
+    await expect(act('update_input', { input: audio.id, zoom: 2 })).rejects.toThrow(/belong to a video input/)
+    await expect(act('update_input', { input: 'Pulpit camera', zoom: 9 })).rejects.toThrow()
+    expect(side().framing).toBeUndefined()
   })
 })
 

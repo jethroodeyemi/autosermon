@@ -21,9 +21,11 @@ import type {
   StageObjectKind,
   StageShowWhen,
   TextStyle,
+  TimerFormat,
   Verse
 } from './types'
 import { CANVAS, makeId, stageTextStyle } from './defaults'
+import { secondsAlone } from './timers'
 
 export type SlideContent = Extract<ProgramContent, { type: 'slide' }>
 
@@ -52,7 +54,7 @@ export const STAGE_OBJECT_LABELS: Record<StageObjectKind, string> = {
   clock: 'Clock',
   timer: 'Timer',
   message: 'Stage message',
-  item: 'Item',
+  item: 'Presentation name',
   group: 'Group',
   text: 'Text',
   output: 'Output'
@@ -138,7 +140,23 @@ export const slidePosition = (
   return order[content.slideIndex]?.id === id ? content.slideIndex : order.findIndex((s) => s.id === id)
 }
 
-/** The slide `delta` places from the one that is up, in playback order; null off either end. */
+/**
+ * The place `delta` slides from `from`, passing over disabled slides, or -1
+ * off either end. From -1, one on is the first slide that is not disabled;
+ * from the length, one back is the last.
+ */
+export const stepSlide = (slides: readonly Pick<Slide, 'disabled'>[], from: number, delta: number): number => {
+  const way = delta < 0 ? -1 : 1
+  let at = from
+  for (let left = Math.abs(delta); left > 0; ) {
+    at += way
+    if (at < 0 || at >= slides.length) return -1
+    if (!slides[at]!.disabled) left -= 1
+  }
+  return at
+}
+
+/** The slide `delta` places from the one that is up, in playback order, disabled slides passed over; null off either end. */
 export const slideBeside = (
   item: Pick<ServiceItem, 'id' | 'slides' | 'arrangement'> | null | undefined,
   content: ProgramContent | null | undefined,
@@ -148,13 +166,14 @@ export const slideBeside = (
   const here = slidePosition(item, content)
   if (here < 0) return null
   const order = playbackOrder(item)
-  const target = order[here + delta]
+  const at = stepSlide(order, here, delta)
+  const target = order[at]
   if (!target) return null
   const arranged = order !== item.slides
   return {
     type: 'slide',
     itemId: item.id,
-    slideIndex: arranged ? here + delta : item.slides.indexOf(target),
+    slideIndex: arranged ? at : item.slides.indexOf(target),
     slide: target
   }
 }
@@ -315,6 +334,34 @@ export const outputObjectView = (
   return isStageOutput(output) ? { show: 'stage', output } : { show: 'audience', output }
 }
 
+/**
+ * Which pictures in a stage layout move when only `live` of them may: the
+ * audience screens in it that are on, then the picture of the current slide,
+ * then the stage screens that are on, each in the layout's own order.
+ */
+export const movingPictures = (
+  objects: readonly StageObject[],
+  outputs: readonly Output[],
+  live: number,
+  where: { host?: string | null; depth?: number } = {}
+): Set<string> => {
+  const rank = (obj: StageObject): number => {
+    if (obj.kind === 'current-slide') return 1
+    if (obj.kind !== 'output') return -1
+    const view = outputObjectView(obj.outputId, outputs, where)
+    if ((view.show !== 'audience' && view.show !== 'stage') || !view.output.enabled) return -1
+    return view.show === 'audience' ? 0 : 2
+  }
+  return new Set(
+    objects
+      .map((obj) => ({ id: obj.id, rank: rank(obj) }))
+      .filter((p) => p.rank >= 0)
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, Math.max(0, live))
+      .map((p) => p.id)
+  )
+}
+
 /** A layout with nothing on it yet. */
 export const blankStageLayout = (name = 'New layout'): StageLayout => {
   const now = Date.now()
@@ -347,7 +394,10 @@ export interface StageFacts {
   notes: string
   message: string
   group: string
+  /** The Session timer, for a condition that names none. */
   timerRunning: boolean
+  /** Whether a timer is running, by its id. */
+  timerRuns?: (id: string) => boolean
 }
 
 /**
@@ -358,7 +408,10 @@ export const stageConditionsHold = (showWhen: StageShowWhen | null | undefined, 
   const conditions = showWhen?.conditions ?? []
   if (conditions.length === 0) return true
   const holds = conditions.map((c) => {
-    if (c.source === 'timer') return c.test === 'running' ? facts.timerRunning : c.test === 'stopped' ? !facts.timerRunning : true
+    if (c.source === 'timer') {
+      const running = c.timerId ? (facts.timerRuns?.(c.timerId) ?? false) : facts.timerRunning
+      return c.test === 'running' ? running : c.test === 'stopped' ? !running : true
+    }
     const has = (facts[c.source] ?? '').trim().length > 0
     return c.test === 'has-text' ? has : c.test === 'no-text' ? !has : true
   })
@@ -389,10 +442,11 @@ export const formatStageClock = (date: Date, opts: { hours?: 12 | 24; seconds?: 
 
 /**
  * The time left for a Timer object. `ms` is the screens' own countdown (5:00,
- * and 1:05:00 past the hour); `hms` always shows the hours (0:05:00). Overrun
- * time is negative.
+ * and 1:05:00 past the hour); `hms` always shows the hours (0:05:00); `s` is
+ * the seconds alone (300). Overrun time is negative.
  */
-export const formatStageTimer = (seconds: number, format: 'ms' | 'hms' = 'ms'): string => {
+export const formatStageTimer = (seconds: number, format: TimerFormat = 'ms'): string => {
+  if (format === 's') return secondsAlone(seconds)
   const value = Number.isFinite(seconds) ? seconds : 0
   const s = Math.abs(Math.trunc(value))
   const hms = `${Math.floor(s / 3600)}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}`

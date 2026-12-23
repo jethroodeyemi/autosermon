@@ -6,7 +6,6 @@
  * canvas — which renders through the same SlideView the projector uses — shows
  * exactly what the audience will get.
  */
-import { FONTS } from '@/lib/fonts'
 import React, { useRef } from 'react'
 import type {
   Layer,
@@ -20,6 +19,9 @@ import type {
 } from '@shared/types'
 import { TEXT_LOOKS } from '@shared/text-looks'
 import { ColorField, cx, Select } from '@/components/ui'
+import { SearchSelect } from '@/components/ui/SearchSelect'
+import { useFontOptions } from '@/lib/fonts'
+import { TimerSelect } from '@/components/TimerSelect'
 import s from './editor.module.css'
 import { keyLabel } from '@/lib/chord'
 import { InspectorScroll } from './InspectorScroll'
@@ -34,10 +36,12 @@ const sig = (st: Pick<TextStyle, 'color' | 'stroke' | 'shadow' | 'textTransform'
     st.textTransform
   ].join('|')
 
-/** The fonts the text inspector offers (lib/fonts.ts). */
-export { FONTS }
-
 const BOX_BG = 'rgba(0,0,0,.55)'
+
+/** Every font a text box can be set in: AutoSermon's own and the ones installed on this computer. */
+const FontSelect: React.FC<{ value: string; onChange: (family: string) => void }> = ({ value, onChange }) => (
+  <SearchSelect aria-label="Font family" value={value} options={useFontOptions(value)} onChange={onChange} />
+)
 
 export interface InspectorTextProps {
   layer: Layer | null
@@ -118,6 +122,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
       {timer && (
         <div className={cx(s.section, s.sectionGap10)}>
           <div className={s.secLabel}>Timer</div>
+          <TimerSelect value={timer.timerId} onChange={(timerId) => onTimer({ timerId: timerId ?? undefined })} style={{ height: 32 }} />
           <Select
             title="Time format"
             value={timer.format}
@@ -125,7 +130,8 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             style={{ height: 32 }}
             options={[
               { value: 'ms', label: '0:00 (M:S)' },
-              { value: 'hms', label: '00:00:00 (H:M:S)' }
+              { value: 'hms', label: '00:00:00 (H:M:S)' },
+              { value: 's', label: '0 (seconds)' }
             ]}
           />
           <label className={s.check}>
@@ -134,7 +140,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               checked={timer.showSessionName}
               onChange={(e) => onTimer({ showSessionName: e.target.checked })}
             />
-            Show session name
+            Show name
           </label>
           <label className={s.check}>
             <input
@@ -143,6 +149,10 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               onChange={(e) => onTimer({ hideWhenInactive: e.target.checked })}
             />
             Hide when timer is inactive
+          </label>
+          <label className={s.check}>
+            <input type="checkbox" checked={timer.pulse === true} onChange={(e) => onTimer({ pulse: e.target.checked || undefined })} />
+            Pulse each second
           </label>
           <div className={s.two}>
             <label className={s.fieldLabel}>
@@ -190,13 +200,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
 
       <div className={s.section}>
         <div className={s.secLabel}>Typography</div>
-        <Select
-          title="Font family"
-          value={st.fontFamily}
-          onChange={(e) => onStyle({ fontFamily: e.target.value })}
-          style={{ height: 32 }}
-          options={FONTS}
-        />
+        <FontSelect value={st.fontFamily} onChange={(fontFamily) => onStyle({ fontFamily })} />
         {!hide?.linked && (
           <label className={s.check}>
             <input

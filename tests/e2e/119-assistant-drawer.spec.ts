@@ -84,7 +84,7 @@ test.describe('the drawer with an assistant behind it', () => {
     writeFileSync(join(files, 'notes.txt'), 'Welcome and announcements, then the offering.')
     h = await launch({ env: { ...NO_AI_KEYS, OPENAI_API_KEY: 'spec119-not-a-real-key' } })
     await invoke<Settings>(h.page, 'settings:patch', {
-      ai: { defaultProvider: 'openai', defaultModel: 'fake-assistant', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1` } } }
+      ai: { defaultProvider: 'openai', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1`, defaultModel: 'fake-assistant' } } }
     })
   })
 

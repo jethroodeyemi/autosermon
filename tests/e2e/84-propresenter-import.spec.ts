@@ -130,7 +130,7 @@ test('an import brings the songs in playing order, with their sections, and says
   await expect(h.page.getByText('1 added', { exact: true })).toBeVisible()
   await expect(h.page.getByText('2 added', { exact: true })).toBeVisible()
   await expect(h.page.getByText('1 file could not be read.')).toBeVisible()
-  await expect(h.page.getByText(/^1 item imported with no slides/)).toBeVisible()
+  await expect(h.page.getByText(/^1 presentation imported with no slides/)).toBeVisible()
   await expect(h.page.getByText('1 playlist entry points at a presentation that was not imported.')).toBeVisible()
 
   // Progress reached the page phase by phase and closed on done.
@@ -282,7 +282,7 @@ test('Stop ends an import where it stands, and a second import cannot start besi
   const stop = h.page.getByRole('button', { name: 'Stop', exact: true })
   await expect(stop).toBeVisible()
   await stop.click()
-  await expect(h.page.getByText(/^Stopped after .*Items imported so far are kept\./)).toBeVisible({
+  await expect(h.page.getByText(/^Stopped after .*Presentations imported so far are kept\./)).toBeVisible({
     timeout: 15_000
   })
 })

@@ -24,14 +24,13 @@ import {
   PageTabs,
   SelectRow,
   Stack,
-  StatusRow,
   SwitchRow,
   useSettings,
   useSettingsTab
 } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const TABS = ['Screens', 'Web display', 'Timer']
+const TABS = ['Screens', 'Web display']
 
 export const DisplayPage: React.FC = () => {
   const [tab, setTab] = useSettingsTab(TABS)
@@ -39,13 +38,7 @@ export const DisplayPage: React.FC = () => {
     <>
       <PageHead id="display" />
       <PageTabs tabs={TABS} value={tab} onChange={setTab} />
-      {tab === 'Web display' ? (
-        <WebTab />
-      ) : tab === 'Timer' ? (
-        <TimerTab />
-      ) : (
-        <ScreensTab />
-      )}
+      {tab === 'Web display' ? <WebTab /> : <ScreensTab />}
     </>
   )
 }
@@ -170,10 +163,8 @@ const WebTab: React.FC = () => {
   const patchSettings = useStore((s) => s.patchSettings)
   const server = useStore((s) => s.server)
   const refreshServer = useStore((s) => s.refreshServer)
-  const setSettingsPage = useStore((s) => s.setSettingsPage)
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
-  const [portDirty, setPortDirty] = useState(false)
 
   const outputs = useStore((s) => s.program.outputs)
   const webGate = useEntitlement('webOutput')
@@ -225,46 +216,6 @@ const WebTab: React.FC = () => {
     }
   }
 
-  /*
-   * The server row starts and stops the server, which is not a paid feature: the
-   * remote, the messages page, uploads, the API and sync run on it. It went
-   * through the Web display switch, so Free was told to upgrade to start a
-   * server, and Standard had the display switched on as a side effect. Stopping
-   * it does leave the display off, since there is then nothing to show.
-   */
-  const setServer = async (run: boolean): Promise<void> => {
-    setBusy(true)
-    try {
-      if (!run && web.enabled) await patchSettings({ display: { web: { enabled: false } } })
-      const now = run ? await window.autosermon['server:start']() : await window.autosermon['server:stop']()
-      await refreshServer()
-      if (run && !now.running) {
-        push('error', 'The local server could not start; check the port in Settings → Network.')
-        return
-      }
-      push(run ? 'success' : 'info', run ? 'Local server started.' : 'Local server stopped.')
-    } catch (err) {
-      push('error', `Could not ${run ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const restart = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      await window.autosermon['server:stop']()
-      await window.autosermon['server:start']()
-      await refreshServer()
-      setPortDirty(false)
-      push('success', 'Local server restarted.')
-    } catch (err) {
-      push('error', `Restart failed. ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const copy = async (): Promise<void> => {
     if (!url) return
     await window.autosermon['system:clipboardWrite'](url)
@@ -283,17 +234,7 @@ const WebTab: React.FC = () => {
           onChange={(next) => void toggle(next)}
           title={webGate.allowed ? undefined : webGate.message}
         />
-        <StatusRow
-          label="Local server"
-          desc={server.running ? `Port ${server.port}` : undefined}
-          status={server.running ? 'Running' : 'Stopped'}
-          tone={server.running ? 'ok' : 'idle'}
-          busy={busy}
-          button={server.running ? 'Stop' : 'Start'}
-          onClick={() => void setServer(!server.running)}
-          title={server.running ? 'Stop the local server' : 'Start the local server'}
-        />
-        {url ? (
+        {web.enabled && url ? (
           <InfoRow
             label="URL"
             value={url}
@@ -312,9 +253,19 @@ const WebTab: React.FC = () => {
               </>
             }
           />
-        ) : (
-          <NoteRow>Start the server to get a URL</NoteRow>
-        )}
+        ) : web.enabled ? (
+          // On, with the server stopped from Settings → Network.
+          <NoteRow
+            tone="warn"
+            right={
+              <Button size="sm" disabled={busy} onClick={() => void toggle(true)}>
+                Start server
+              </Button>
+            }
+          >
+            The local server is stopped
+          </NoteRow>
+        ) : null}
         <SelectRow
           label="Mirrors"
           desc="Screen whose theme it follows"
@@ -325,65 +276,6 @@ const WebTab: React.FC = () => {
             ...outputs.filter((o) => o.role !== 'stage' || o.id === web.outputId).map((o) => ({ value: o.id, label: o.name }))
           ]}
           onChange={(outputId) => void patchSettings({ display: { web: { outputId: outputId || null } } })}
-        />
-        <NumberRow
-          label="Port"
-          desc="Shared with the local server and HTTP API"
-          value={settings.network.port}
-          min={1024}
-          max={65535}
-          onCommit={(port) => {
-            void patchSettings({ network: { port } })
-            if (server.running) setPortDirty(true)
-          }}
-          right={
-            <Button size="sm" onClick={() => setSettingsPage('network')}>
-              Network settings
-            </Button>
-          }
-        />
-        {portDirty ? (
-          <NoteRow
-            tone="warn"
-            right={
-              <Button size="sm" disabled={busy} onClick={() => void restart()}>
-                Restart server
-              </Button>
-            }
-          >
-            Still on port {server.port} until the server restarts
-          </NoteRow>
-        ) : null}
-      </Card>
-    </Stack>
-  )
-}
-
-/* ----------------------------------------------------------- timer tab */
-
-const TimerTab: React.FC = () => {
-  const settings = useSettings()
-  const patchSettings = useStore((s) => s.patchSettings)
-  if (!settings) return <PageBusy />
-  const timer = settings.display.timer
-
-  return (
-    <Stack>
-      <Card title="Timer">
-        <SwitchRow
-          label="Show timer"
-          desc="Sets every screen at once; a screen's own switch can then differ"
-          checked={timer.show}
-          onChange={(show) => void patchSettings({ display: { timer: { show } } })}
-        />
-        <NumberRow
-          label="Font size"
-          desc="Digit height at 1920×1080"
-          value={timer.fontSize}
-          min={24}
-          max={600}
-          onCommit={(fontSize) => void patchSettings({ display: { timer: { fontSize } } })}
-          right={<span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>px</span>}
         />
       </Card>
     </Stack>

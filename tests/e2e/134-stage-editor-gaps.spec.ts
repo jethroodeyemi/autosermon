@@ -12,6 +12,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
+import { unsaved } from './saving'
 import { TEXT_LOOKS } from '../../src/shared/text-looks'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { Output, ProgramState, Slide, StageLayout, TextStyle } from '../../src/shared/types'
@@ -147,7 +148,7 @@ async function reset(): Promise<void> {
 
 const save = async (): Promise<void> => {
   await h.page.keyboard.press('ControlOrMeta+s')
-  await expect(editor().getByText('Unsaved', { exact: true })).toHaveCount(0)
+  await expect(unsaved(editor())).toHaveCount(0)
 }
 
 async function setHex(field: Locator, hex: string): Promise<void> {
@@ -211,7 +212,7 @@ test('the canvas menu: Paste waits for a copy, Select all picks every object, an
     [['Clock'], 'clock'],
     [['Timer'], 'timer'],
     [['Stage message'], 'message'],
-    [['Item'], 'item'],
+    [['Presentation name'], 'item'],
     [['Group'], 'group'],
     [['Text'], 'text'],
     [['Output'], 'output']

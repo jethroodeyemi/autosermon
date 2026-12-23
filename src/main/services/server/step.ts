@@ -5,7 +5,7 @@
  * be done from here:
  *
  *  - a slide steps through its item in playback order, the song's
- *    arrangement included;
+ *    arrangement included, past slides that are disabled;
  *  - at either end of the item it rolls into the next item of the playlist
  *    open on the desk, or onto the last slide of the one before. Only the
  *    operator window knows which playlist is open, so it makes that step;
@@ -16,7 +16,7 @@
  * caller is told why, rather than having Next move something else.
  */
 import type { Id, ProgramContent, ProgramState, ServiceItem, Verse } from '../../../shared/types'
-import { playbackOrder, slidePosition } from '../../../shared/stage'
+import { playbackOrder, slidePosition, stepSlide } from '../../../shared/stage'
 
 export interface StepResult {
   ok: boolean
@@ -98,8 +98,8 @@ export const stepProgram = async (delta: 1 | -1, deps: StepDeps): Promise<StepRe
   const slides = playbackOrder(item)
   const here = slidePosition(item, content)
   if (here < 0) return { ok: false, error: 'That slide is no longer in the presentation.' }
-  const index = here + delta
-  if (index >= 0 && index < slides.length) {
+  const index = stepSlide(slides, here, delta)
+  if (index >= 0) {
     // Next and Previous from the API and the phone remote send the slide live, actions and all.
     program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index]! }, { actions: true })
     return { ok: true, itemId: content.itemId, slideIndex: index }

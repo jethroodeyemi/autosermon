@@ -1,15 +1,16 @@
 /**
- * The Timer's switches reach the real timer, and a deleted playlist or
- * schedule can be brought back.
+ * The schedule's switches reach the running schedule, a timer's Allows overrun
+ * reaches every screen, and a deleted playlist or schedule can be brought back.
  *
- * The footer switches on the Timer screen (Auto play, Allow overrun, Use
- * durations, Trigger once, Dynamic adjustment) used to be kept by that screen
- * alone. The clock every screen shows never heard of them: auto play worked
- * only while the Timer screen was open, Allow overrun off stopped only that
- * screen's own copy of the clock while the stage kept counting below zero, Use
- * durations off did nothing, and Shift+N never adjusted anything. Each test
- * here flips the switch on the screen, the way an operator does, and then
- * checks the timer itself, mostly from another screen.
+ * The footer switches on the Schedule screen (Auto play, Use durations,
+ * Trigger once, Dynamic adjustment), and Allows overrun, which each timer has
+ * of its own since 21 Dec, used to be kept by the old Timer screen alone. The
+ * clock every screen shows never heard of them: auto play worked only while
+ * that screen was open, Allow overrun off stopped only its own copy of the
+ * clock while the stage kept counting below zero, Use durations off did
+ * nothing, and Shift+N never adjusted anything. Each test here flips the
+ * switch where the operator does, and then checks the timer itself, mostly
+ * from another screen.
  *
  * Deleted playlists and schedules skipped Recovery and were gone for good; the
  * last tests delete one of each and restore it from Settings → Recovery.
@@ -53,7 +54,7 @@ async function savedTimer(): Promise<Record<string, unknown>> {
   return JSON.parse(readFileSync(join(root, 'timer.json'), 'utf8')) as Record<string, unknown>
 }
 
-/** Sets a footer switch on the Timer screen by clicking it. */
+/** Sets a footer switch on the Schedule screen by clicking it. */
 async function flip(label: string, on: boolean): Promise<void> {
   await goTo(h.page, 'timer')
   const toggle = h.page.getByRole('switch', { name: label })
@@ -104,15 +105,27 @@ const recoveryRow = (name: string) => h.page.locator('[class*="listRow"]').filte
 
 /* ================================================================ switches */
 
-test.describe('the Timer switches drive the timer every screen shows', () => {
-  test('Allow overrun off stops the screens at zero, with the Timer screen closed', async () => {
-    await setTimer({ autoPlay: false })
-    await flip('Allow overrun', false)
-    expect((await timerState()).allowOverrun).toBe(false)
-    expect((await savedTimer()).allowOverrun, 'the switch is saved with the timer').toBe(false)
+/** Sets the Session timer's Allows overrun on its card in the Timer tab. */
+async function overrun(on: boolean): Promise<void> {
+  await goTo(h.page, 'service')
+  await h.page.getByRole('tablist', { name: 'Rail' }).getByRole('tab', { name: 'Timer' }).click()
+  const card = h.page.locator('[data-app-timer="session-timer"]')
+  const show = card.getByRole('button', { name: 'Show the settings of Session timer' })
+  if (await show.count()) await show.click()
+  await card.getByLabel('Allows overrun').setChecked(on)
+  await expect.poll(async () => (await timerState()).allowOverrun).toBe(on)
+}
 
-    // A service is run from the Service screen, not this one.
-    await goTo(h.page, 'service')
+test.describe('the switches drive the timer every screen shows', () => {
+  test('Allows overrun off stops the screens at zero', async () => {
+    await setTimer({ autoPlay: false })
+    await overrun(false)
+    const kept = (): boolean | undefined =>
+      (JSON.parse(readFileSync(join(root, 'library', 'timers.json'), 'utf8')) as { records: Array<{ id: string; allowOverrun: boolean }> }).records.find(
+        (t) => t.id === 'session-timer'
+      )?.allowOverrun
+    await expect.poll(kept, { message: 'the switch is not saved with the timer' }).toBe(false)
+
     await setTimer({ mode: 'countdown', duration: 2 })
     await invoke(h.page, 'timer:reset')
     await invoke(h.page, 'timer:start')
@@ -132,11 +145,10 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
     expect(ended.running).toBe(false)
     expect(ended.remaining).toBe(0)
 
-    await flip('Allow overrun', true)
-    expect((await timerState()).allowOverrun).toBe(true)
+    await overrun(true)
   })
 
-  test('auto play set on the Timer screen runs with the Timer screen closed', async () => {
+  test('auto play set on the Schedule screen runs with that screen closed', async () => {
     await flip('Auto play', true)
     expect((await savedTimer()).autoPlay).toBe(true)
     await goTo(h.page, 'service')
@@ -148,7 +160,7 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
     await invoke(h.page, 'timer:setSchedule', sch)
     await invoke(h.page, 'timer:startSession', sch.sessions[0].id)
 
-    // Nobody presses anything and the Timer screen is not open.
+    // Nobody presses anything and the Schedule screen is not open.
     await expect
       .poll(async () => (await timerState()).currentSessionId, { timeout: 15_000 })
       .toBe(sch.sessions[1].id)
@@ -180,10 +192,10 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
     await invoke(h.page, 'timer:pause')
   })
 
-  test('Dynamic adjustment chosen on the Timer screen applies to Shift+N', async () => {
+  test('Dynamic adjustment chosen on the Schedule screen applies to Shift+N', async () => {
     await setTimer({ autoPlay: false, allowOverrun: true, useDurations: true, overrunPolicy: 'none' })
     const sch = schedule89('s89 Adjust', [
-      { name: 's89 Overrunning', duration: 60 },
+      { name: 's89 Overrunning', duration: 1 },
       { name: 's89 Later A', duration: 31 },
       { name: 's89 Later B', duration: 31 }
     ])
@@ -197,8 +209,6 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
     // Overrun the first session, then move on from another screen with the
     // hotkey, which never adjusted anything before.
     await invoke(h.page, 'timer:startSession', sch.sessions[0].id)
-    // A session counts to its end; a countdown of nothing overruns at once.
-    await setTimer({ mode: 'countdown', duration: 0 })
     await expect
       .poll(async () => (await timerState()).remaining, { timeout: 25_000, intervals: [250] })
       .toBeLessThanOrEqual(-3)
@@ -213,7 +223,7 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
     await setTimer({ overrunPolicy: 'none' })
   })
 
-  test('switches a window kept before the move are handed to the timer once', async () => {
+  test('switches a window kept before the move are handed over once', async () => {
     await setTimer({ autoPlay: false, allowOverrun: true, useDurations: true, triggerOnce: true, overrunPolicy: 'none' })
     await h.page.evaluate(() =>
       window.localStorage.setItem(
@@ -242,11 +252,11 @@ test.describe('the Timer switches drive the timer every screen shows', () => {
 /* ================================================================ files */
 
 test.describe('schedule files', () => {
-  test('Export schedule… writes a schedule file that imports back', async () => {
+  test('Export… writes a schedule file that imports back', async () => {
     const out = join(tmpdir(), 'autosermon-e2e-out', 'schedule.assched')
     const before = existsSync(out) ? statSync(out).mtimeMs : 0
 
-    // Loaded the way the Timer screen loads one.
+    // Loaded the way the Schedule screen loads one.
     const sch = schedule89('s89 Export', [
       { name: 's89 Welcome', start: '09:30', duration: 300 },
       { name: 's89 Sermon', start: '09:35', duration: 1800 }
@@ -260,8 +270,8 @@ test.describe('schedule files', () => {
     }, sch)
 
     await goTo(h.page, 'timer')
-    await h.page.getByRole('button', { name: /Load schedule/ }).first().click()
-    await h.page.getByRole('menuitem', { name: 'Export schedule…' }).click()
+    await h.page.getByRole('button', { name: /^Schedules/ }).click()
+    await h.page.getByRole('menuitem', { name: 'Export…' }).click()
     await expect.poll(() => existsSync(out) && statSync(out).mtimeMs > before).toBe(true)
 
     const copy = join(FIX, '89-export.assched')
@@ -278,7 +288,7 @@ test.describe('schedule files', () => {
 test.describe('naming a schedule', () => {
   test('a new schedule is asked its name and made beside the loaded one, which is kept', async () => {
     /*
-     * "Start new schedule" emptied the loaded schedule and renamed it "New
+     * A new schedule emptied the loaded schedule and renamed it "New
      * schedule" — the same one, so the order of service it held was gone —
      * and there was no way to give the new one a name.
      */
@@ -302,9 +312,8 @@ test.describe('naming a schedule', () => {
     await goTo(h.page, 'timer')
     await expect(h.page.getByRole('button', { name: 's91 Sunday', exact: true })).toBeVisible()
 
-    await h.page.getByRole('button', { name: /Load schedule/ }).first().click()
-    await h.page.getByRole('menuitem', { name: 'Load schedule' }).hover()
-    await h.page.getByRole('menuitem', { name: 'Start new schedule…' }).click()
+    await h.page.getByRole('button', { name: /^Schedules/ }).click()
+    await h.page.getByRole('menuitem', { name: 'New schedule…' }).click()
     await h.page.getByLabel('Schedule name').fill('s91 Evening')
     await h.page.getByRole('dialog', { name: 'New schedule' }).getByRole('button', { name: 'Create', exact: true }).click()
 
@@ -351,7 +360,7 @@ test.describe('deleted playlists and schedules go to Recovery', () => {
     await openRecovery()
     const row = recoveryRow('s89 Evening Service')
     await expect(row).toBeVisible()
-    await expect(row).toContainText('2 items')
+    await expect(row).toContainText('2 presentations')
     await row.getByRole('button', { name: 'Restore' }).click()
 
     await expect
@@ -361,7 +370,7 @@ test.describe('deleted playlists and schedules go to Recovery', () => {
     await expect(recoveryRow('s89 Evening Service')).toHaveCount(0)
   })
 
-  test('a schedule deleted on the Timer screen is restored from Settings → Recovery', async () => {
+  test('a schedule deleted on the Schedule screen is restored from Settings → Recovery', async () => {
     const sch = schedule89('s89 Midweek', [
       { name: 's89 Prayer', start: '19:00', duration: 900 },
       { name: 's89 Study', start: '19:15', duration: 2700 }
@@ -369,7 +378,8 @@ test.describe('deleted playlists and schedules go to Recovery', () => {
     await invoke(h.page, 'library:saveSchedule', sch)
 
     await goTo(h.page, 'timer')
-    await h.page.getByRole('button', { name: 'Schedules', exact: true }).first().click()
+    await h.page.getByRole('button', { name: /^Schedules/ }).click()
+    await h.page.getByRole('menuitem', { name: 'Manage schedules…' }).click()
     await expect(h.page.getByRole('dialog', { name: 'Schedules' })).toBeVisible()
     await h.page.getByRole('button', { name: 'Delete s89 Midweek' }).click()
     await h.page.getByRole('button', { name: 'Delete', exact: true }).click()

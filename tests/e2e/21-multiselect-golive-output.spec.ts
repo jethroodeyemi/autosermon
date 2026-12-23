@@ -32,7 +32,7 @@ test.afterAll(async () => {
 const slideCards = () => h.page.locator('[data-slide-index]')
 const slideCard = (index: number) => h.page.locator(`[data-slide-index="${index}"]`)
 
-/** The service item the grid is currently showing. */
+/** The presentation the grid is currently showing. */
 async function activeItem(): Promise<ServiceItem> {
   const id = await storeState<string>(h.page, 'activeItemId')
   const items = await storeState<ServiceItem[]>(h.page, 'items')

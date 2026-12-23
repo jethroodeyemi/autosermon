@@ -1,8 +1,6 @@
 /**
- * Two rules behind the Transcription settings.
- *
- * The longest paragraph follows the Silence timeout, and transcript history
- * is dropped when its settings change and on a timer, not only at launch.
+ * Keep transcripts, under Settings → Transcription: transcript history is
+ * dropped when the setting changes and on a timer, not only at launch.
  */
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,22 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServiceContext } from '../../src/main/context'
 import { defaultSettings } from '../../src/shared/defaults'
 import type { Settings } from '../../src/shared/types'
-import { MAX_PARAGRAPH_SECONDS, longestParagraph } from '../../src/main/services/transcription/paragraphs'
 
 vi.mock('electron', () => ({ dialog: {}, safeStorage: {}, app: { getPath: () => '' } }))
 const { createSessionStore } = await import('../../src/main/services/transcription/sessions')
-
-describe('longest paragraph', () => {
-  it('is 25 seconds when the silence timeout is shorter', () => {
-    expect(longestParagraph(8)).toBe(MAX_PARAGRAPH_SECONDS)
-    expect(longestParagraph(25)).toBe(25)
-  })
-
-  it('follows the silence timeout when that is longer', () => {
-    expect(longestParagraph(60)).toBe(60)
-    expect(longestParagraph(120)).toBe(120)
-  })
-})
 
 describe('transcript history retention', () => {
   const roots: string[] = []
@@ -117,7 +102,7 @@ describe('transcript history retention', () => {
     // Past the 90 day default: init already dropped it, so put one back and change something else.
     expect(existsSync(join(r.dir, 'a.json'))).toBe(false)
     session(r.dir, 'b', 100)
-    r.set({ silenceTimeout: 30 })
+    r.set({ noiseReduction: true })
     await settle()
     expect(existsSync(join(r.dir, 'b.json'))).toBe(true)
     store.dispose()

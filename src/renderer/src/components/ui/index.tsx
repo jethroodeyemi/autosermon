@@ -401,11 +401,36 @@ export interface MenuItemSpec {
   items?: MenuItemSpec[]
   /** As tall as its label: an entry with a picture in it (a theme's boxes). */
   tall?: boolean
+  /** A switch at the entry's end, turned with the menu still open; `change` answers how it is afterwards. */
+  toggle?: { label: string; on: boolean; change: (next: boolean) => Promise<boolean> }
 }
 
 export interface MenuPosition {
   x: number
   y: number
+}
+
+/** An entry's switch. It moves at once, and goes back if the change did not take. */
+const MenuSwitch: React.FC<{ spec: NonNullable<MenuItemSpec['toggle']> }> = ({ spec }) => {
+  const [on, setOn] = useState(spec.on)
+  const busy = useRef(false)
+  return (
+    <Toggle
+      checked={on}
+      aria-label={spec.label}
+      onChange={(next) => {
+        if (busy.current) return
+        busy.current = true
+        setOn(next)
+        void spec
+          .change(next)
+          .then(setOn, () => setOn(!next))
+          .finally(() => {
+            busy.current = false
+          })
+      }}
+    />
+  )
 }
 
 /**
@@ -469,6 +494,7 @@ export const Menu: React.FC<{
                 rows.current[i] = el
               }}
               style={{ position: 'relative' }}
+              className={it.toggle && s.menuRowSwitch}
               onMouseEnter={() => setOpenSub(it.items ? i : null)}
             >
               <button
@@ -500,6 +526,7 @@ export const Menu: React.FC<{
                 {it.checked && <span className={s.menuRight}>✓</span>}
                 <span className={s.menuRight}>{it.items ? '›' : it.right ?? ''}</span>
               </button>
+              {it.toggle && <MenuSwitch spec={it.toggle} />}
               {it.items && openSub === i && (
                 <SubMenu anchor={rows.current[i]} label={it.label} items={it.items} onClose={onClose} />
               )}
@@ -927,10 +954,13 @@ export const PromptDialog: React.FC<{
   confirmLabel?: string
   /** Empty is an answer too: a slide's name cleared goes back to its group or its number. */
   allowEmpty?: boolean
+  /** Whether what is typed can be confirmed, when it has to be more than some words: a number of seconds. */
+  accepts?: (value: string) => boolean
   onSubmit: (value: string) => void
   onClose: () => void
-}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = 'Save', allowEmpty, onSubmit, onClose }) => {
+}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = 'Save', allowEmpty, accepts, onSubmit, onClose }) => {
   const [value, setValue] = useState(defaultValue)
+  const ready = (allowEmpty || value.trim() !== '') && (accepts?.(value.trim()) ?? true)
   useEffect(() => {
     if (open) setValue(defaultValue)
   }, [open, defaultValue])
@@ -946,7 +976,7 @@ export const PromptDialog: React.FC<{
           <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={!allowEmpty && !value.trim()}
+            disabled={!ready}
             onClick={() => {
               onSubmit(value.trim())
               onClose()
@@ -966,7 +996,7 @@ export const PromptDialog: React.FC<{
           placeholder={placeholder}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (allowEmpty || value.trim())) {
+            if (e.key === 'Enter' && ready) {
               onSubmit(value.trim())
               onClose()
             }
@@ -1090,6 +1120,22 @@ export const CameraIcon: React.FC<{ size?: number; color?: string }> = ({ size =
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <rect x="2" y="6" width="14" height="12" rx="2" />
     <path d="M16 10l6-3v10l-6-3z" />
+  </svg>
+)
+
+/** A slashed circle: a slide that is disabled. */
+export const DisabledIcon: React.FC<{ size?: number; color?: string }> = ({ size = 11, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" aria-hidden>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M6 6l12 12" />
+  </svg>
+)
+
+/** A clock: the Go to next timer. */
+export const ClockIcon: React.FC<{ size?: number; color?: string }> = ({ size = 12, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3.5 2" />
   </svg>
 )
 

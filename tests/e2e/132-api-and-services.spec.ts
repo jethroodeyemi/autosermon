@@ -565,13 +565,13 @@ test('the transcript reads back as the sermon was heard, a number of lines at a 
 
   const asr: FakeAsr = await startFakeAsr()
   try {
-    // A pause of a second ends a paragraph, so each line below is a line of its own.
-    await invoke(h.page, 'settings:patch', { transcription: { mode: 'remote', remoteUrl: asr.url, silenceTimeout: 1 } })
+    await invoke(h.page, 'settings:patch', { transcription: { mode: 'remote', remoteUrl: asr.url } })
     await invoke(h.page, 'transcribe:start', 'remote')
     await asr.connected()
     for (const text of [`${P} one`, `${P} two`, `${P} three`]) {
       await invoke(h.page, 'transcribe:pushText', text, true)
-      await h.page.waitForTimeout(1400)
+      // More than eight seconds of quiet ends a paragraph, so each line is a line of its own.
+      await h.page.waitForTimeout(8600)
     }
 
     const all = await api('GET', '/transcript')

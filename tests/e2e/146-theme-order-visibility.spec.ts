@@ -13,6 +13,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { invoke, launch, type Harness } from './helpers'
+import { doneButton, saveNow } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, Output, Slide, Theme } from '../../src/shared/types'
@@ -81,9 +82,7 @@ const show = async (i: number): Promise<void> => {
 }
 const closeEditor = async (): Promise<void> => {
   if ((await editor().count()) === 0) return
-  const unsaved = (await editor().getByText('Unsaved changes', { exact: true }).count()) > 0
-  await editor().getByRole('button', { name: 'Close', exact: true }).click()
-  if (unsaved) await h.page.getByRole('dialog').getByRole('button', { name: 'Discard and close', exact: true }).click()
+  await doneButton(editor()).click()
   await expect(editor()).toHaveCount(0)
 }
 
@@ -123,7 +122,7 @@ test('a layer brought in front of the words stays there, saved and reopened', as
   await editor().locator('[data-editor-layer]').filter({ hasText: `${P} accent` }).click({ button: 'right' })
   await h.page.getByRole('menuitem', { name: /^Bring to front/ }).click()
   expect(await rows()).toEqual([`${P} banner`, 'Text', `${P} accent`])
-  await editor().getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect.poll(async () => (await savedTheme()).stack).toEqual([`layer:${P}-banner`, 'text:main', `layer:${P}-accent`])
   await closeEditor()
 
@@ -133,7 +132,7 @@ test('a layer brought in front of the words stays there, saved and reopened', as
   // Back under the words, which is how a theme is without a stack.
   await editor().locator('[data-editor-layer]').filter({ hasText: `${P} accent` }).click({ button: 'right' })
   await h.page.getByRole('menuitem', { name: /^Send to back/ }).click()
-  await editor().getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect.poll(async () => (await savedTheme()).stack).toBeUndefined()
   await closeEditor()
 })
@@ -148,7 +147,7 @@ test('an accent bar shown only while Text has words: there beside words, gone on
   await expect(visibility.getByRole('combobox', { name: 'Condition' })).toHaveValue('has-text')
   // The editor still draws it, to be edited.
   await expect(editor().locator(`[class*="frameClip"] [data-slide-layer="${P}-accent"]`)).toHaveCount(1)
-  await editor().getByRole('button', { name: 'Save', exact: true }).click()
+  await saveNow(h.page)
   await expect
     .poll(async () => (await savedTheme()).layers.find((l) => l.id === `${P}-accent`)?.showWhen)
     .toEqual({ match: 'all', conditions: [{ box: 'Text', test: 'has-text' }] })

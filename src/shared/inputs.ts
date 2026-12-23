@@ -8,6 +8,7 @@
  * keeps which of them it is.
  */
 import type { AudioInput, VideoInput, VideoInputResolution } from './types'
+import { coerceFraming } from './framing'
 
 export const VIDEO_INPUT_RESOLUTIONS: VideoInputResolution[] = ['auto', '720', '1080', '2160']
 
@@ -30,6 +31,12 @@ const text = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v.t
 const deviceIndex = (v: unknown): { deviceIndex?: number } =>
   typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 100 ? { deviceIndex: v } : {}
 
+/** Kept only when it changes the picture, so inputs saved before framing read the same. */
+const framed = (v: unknown): { framing?: VideoInput['framing'] } => {
+  const framing = coerceFraming(v)
+  return framing ? { framing } : {}
+}
+
 const coerceVideoInput = (v: unknown, i: number): VideoInput | null => {
   if (!isRecord(v)) return null
   const id = text(v.id)
@@ -43,7 +50,8 @@ const coerceVideoInput = (v: unknown, i: number): VideoInput | null => {
     resolution,
     frameRate: v.frameRate === 60 ? 60 : 30,
     audioInputId: typeof v.audioInputId === 'string' && v.audioInputId ? v.audioInputId : null,
-    mirror: v.mirror === true
+    mirror: v.mirror === true,
+    ...framed(v.framing)
   }
 }
 

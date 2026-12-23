@@ -94,6 +94,8 @@ const lastResults = (): Record<string, Record<string, unknown>> => {
 }
 
 const items = async (): Promise<ServiceItem[]> => ((await app.call<{ items: ServiceItem[] }>('library:parts', ['items'], null)).items ?? [])
+/** What kind of thing is on the screens. */
+const onScreens = async (): Promise<string | null> => (await app.call<{ content: { type: string } | null }>('program:state')).content?.type ?? null
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'autosermon-assistant-loop-'))
@@ -147,27 +149,27 @@ describe('the confirmation gate', () => {
   })
 
   it('asks before changing the screens unless the operator asked for it', async () => {
-    script.push(say('', act('blackout', { on: true })))
-    const held = await assistant.ask('It is a bit bright in here', {}, 'live')
-    expect(held.confirm?.items[0]).toMatchObject({ action: 'blackout', risk: 'live' })
-    expect((await app.call<{ blackout: boolean }>('program:state')).blackout).toBe(false)
-    script.push(say('Left them on.'))
+    await app.call('program:clear')
+    script.push(say('', act('show_slide', { itemId: 'Amazing Grace', slide: 0 })))
+    const held = await assistant.ask('I love that hymn', {}, 'live')
+    expect(held.confirm?.items[0]).toMatchObject({ action: 'show_slide', risk: 'live' })
+    expect(await onScreens()).toBeNull()
+    script.push(say('Left them as they are.'))
     await assistant.confirm('live', held.confirm!.id, false)
+    expect(await onScreens()).toBeNull()
 
-    script.push(say('', act('blackout', { on: true }, true)), say('Blacked out.'))
-    const asked = await assistant.ask('Black out the screens', {}, 'live')
+    script.push(say('', act('show_slide', { itemId: 'Amazing Grace', slide: 0 }, true)), say('It is up.'))
+    const asked = await assistant.ask('Now the hymn', {}, 'live')
     expect(asked.confirm).toBeUndefined()
-    expect((await app.call<{ blackout: boolean }>('program:state')).blackout).toBe(true)
-    script.push(say('', act('blackout', { on: false }, true)), say('Back.'))
-    await assistant.ask('Bring them back', {}, 'live')
+    expect(await onScreens()).toBe('slide')
   })
 
   it('takes the operator’s plain words as asking, when the model forgets explicit', async () => {
-    script.push(say('', act('blackout', { on: true })), say('Blacked out.'))
-    const asked = await assistant.ask('Black out the screens', {}, 'words')
+    expect(await onScreens()).toBe('slide')
+    script.push(say('', act('clear', {})), say('Cleared.'))
+    const asked = await assistant.ask('Clear the screens', {}, 'words')
     expect(asked.confirm).toBeUndefined()
-    expect((await app.call<{ blackout: boolean }>('program:state')).blackout).toBe(true)
-    await app.call('program:blackout', false)
+    expect(await onScreens()).toBeNull()
     expect(askedForScreens('Show John 3:16')).toBe(true)
     expect(askedForScreens('Put the logo up')).toBe(true)
     expect(askedForScreens('Start a 10 minute countdown')).toBe(true)
@@ -207,12 +209,12 @@ describe('the confirmation gate', () => {
     }
   })
 
-  it('changes a screen’s look without a card, but asks before cutting it to black unasked', async () => {
+  it('changes a screen’s look without a card, but asks before switching it off unasked', async () => {
     const screen = (await app.call<Array<{ id: string }>>('program:outputs'))[0]
     script.push(say('', act('update_output', { outputId: screen.id, background: '#00b140' })), say('Made it green.'))
     const look = await assistant.ask('Make the main screen green', {}, 'look')
     expect(look.confirm).toBeUndefined()
-    script.push(say('', act('update_output', { outputId: screen.id, blackout: true })))
+    script.push(say('', act('update_output', { outputId: screen.id, enabled: false })))
     const cut = await assistant.ask('Tidy up the main screen', {}, 'look')
     expect(cut.confirm?.items[0]).toMatchObject({ action: 'update_output' })
     script.push(say('Left it.'))
@@ -327,21 +329,22 @@ describe('the window’s calls', () => {
   })
 
   it('a Stop pressed while one of a round’s actions runs keeps the rest of the round from running', async () => {
-    script.push(say('', act('create_item', { name: 'Stop first' }), act('create_item', { name: 'Stop second' }), act('blackout', { on: true }, true)))
+    await app.call('program:clear')
+    script.push(say('', act('create_item', { name: 'Stop first' }), act('create_item', { name: 'Stop second' }), act('show_slide', { itemId: 'Amazing Grace', slide: 0 }, true)))
     const emit = app.ctx.emit
     // The operator presses Stop the moment the first action reports it is done.
     app.ctx.emit = (event) => {
       emit(event)
       if (event.type === 'assistant:stream' && event.id === 'stop-round' && event.step) assistant.stop('stop-round')
     }
-    const reply = await assistant.ask('Make two items and black out the screens', {}, 'stop-round').finally(() => {
+    const reply = await assistant.ask('Make two items and put Amazing Grace up', {}, 'stop-round').finally(() => {
       app.ctx.emit = emit
     })
     expect(reply.text).toBe('Stopped.')
     const names = (await items()).map((i) => i.name)
     expect(names).toContain('Stop first')
     expect(names, 'the second action came after the Stop').not.toContain('Stop second')
-    expect((await app.call<{ blackout: boolean }>('program:state')).blackout, 'nor did the screens go black').toBe(false)
+    expect(await onScreens(), 'nor did the slide go up').toBeNull()
 
     // Every call of the stopped round is answered, so the next request is one a provider accepts.
     script.push(say('Hello.'))
@@ -544,7 +547,7 @@ describe('what the model is sent', () => {
     const system = req.messages[0].content
     expect(system).toContain('create_prop(name, layers, background?, from?)')
     expect(system).toContain('delete_item(itemId)!')
-    expect(system).toContain('blackout(on)~')
+    expect(system).toContain('clear(layer?)~')
     expect(system).toContain('Announcement ticker')
     expect(system.length).toBeLessThan(40_000)
     // The instructions are marked as the part every round repeats; the app's facts come after them.

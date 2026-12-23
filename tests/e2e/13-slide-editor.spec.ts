@@ -11,6 +11,7 @@
  */
 import { expect, test } from '@playwright/test'
 import { invoke, launch, storeState, type Harness } from './helpers'
+import { doneButton, saveNow } from './saving'
 import type { ServiceItem, Slide } from '../../src/shared/types'
 
 let h: Harness
@@ -37,11 +38,8 @@ async function openEditor(): Promise<string> {
 }
 
 /**
- * Force-closes the editor and dismisses anything it left open.
- *
- * Each test starts from a clean editor: leaving one dirty makes the next
- * openEditor hit the discard prompt, which would turn a single failure into a
- * cascade and hide whatever broke.
+ * Force-closes the editor and dismisses anything it left open, so one test's
+ * failure does not become the next one's.
  */
 async function closeEditor(): Promise<void> {
   await h.page.keyboard.press('Escape').catch(() => undefined)
@@ -223,19 +221,13 @@ test.describe('inspector', () => {
 })
 
 test.describe('saving', () => {
-  test('edits reach the library only after Save', async () => {
+  test('Save writes the edits to the library', async () => {
     const itemId = await openEditor()
     const layersBefore = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === itemId)!
       .slides[0].layers.length
 
     await tool('Text box').click()
-    await h.page.waitForTimeout(200)
-
-    // Still unsaved: the library must not have changed yet.
-    const midway = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === itemId)!
-    expect(midway.slides[0].layers.length).toBe(layersBefore)
-
-    await h.page.locator('button[title^="Save ("]').click()
+    await saveNow(h.page)
     await expect
       .poll(
         async () =>
@@ -271,21 +263,21 @@ test.describe('slides panel', () => {
 })
 
 test.describe('closing', () => {
-  test('closing with unsaved edits asks before discarding', async () => {
-    await openEditor()
+  test('closing straight after an edit saves it, and asks nothing', async () => {
+    const id = await openEditor()
+    const layers = async (): Promise<number> =>
+      (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === id)!.slides.reduce((n, slide) => n + slide.layers.length, 0)
+    const before = await layers()
     await tool('Text box').click()
-    await h.page.waitForTimeout(200)
-
-    await h.page.locator('[data-screen-label="Slide editor"]').getByRole('button', { name: 'Close', exact: true }).click()
-    // A confirmation must appear rather than silently throwing work away.
-    await expect(h.page.getByText(/Discard/i).first()).toBeVisible({ timeout: 4000 })
-    await h.page.keyboard.press('Escape')
-    await closeEditor()
+    await doneButton(h.page.locator('[data-screen-label="Slide editor"]')).click()
+    await expect.poll(() => storeState<boolean>(h.page, 'editorOpen'), { timeout: 5000 }).toBe(false)
+    await expect(h.page.getByText(/Discard/i)).toHaveCount(0)
+    expect(await layers(), 'the text box was lost').toBe(before + 1)
   })
 
   test('a clean editor closes straight away', async () => {
     await openEditor()
-    await h.page.locator('[data-screen-label="Slide editor"]').getByRole('button', { name: 'Close', exact: true }).click()
+    await doneButton(h.page.locator('[data-screen-label="Slide editor"]')).click()
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen'), { timeout: 5000 }).toBe(false)
   })
 })

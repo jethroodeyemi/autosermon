@@ -7,7 +7,9 @@
  * them is in view. An edit, an undo and a redo reach only that one; Save
  * writes every draft with unsaved changes, and Discard drops them all.
  *
- * An item has one document, so it is the same thing with one key.
+ * An item has one document, so it is the same thing with one key. It is saved
+ * by itself as it is edited (useAutosave.ts), so what Discard goes back to is
+ * kept apart from what was last saved.
  *
  * Dirtiness is reference equality against what was last saved: undoing all
  * the way back to the saved state clears it, because the objects on the stack
@@ -15,7 +17,7 @@
  *
  * Pure, so the rules are tested without React (tests/unit/editor-drafts.test.ts).
  */
-import type { Id, Slide } from '@shared/types'
+import type { Id, ServiceItem, Slide } from '@shared/types'
 
 /** Everything the editor may change before Save. */
 export interface EditorDoc {
@@ -40,6 +42,8 @@ export interface History {
   future: EditorDoc[]
   /** The document as it was last saved, or as it was opened. */
   saved: EditorDoc
+  /** What Discard changes goes back to: the document as it was opened, or as the operator last pressed Save on it. */
+  base: EditorDoc
 }
 
 /** Every document opened since the editor opened, and which one is in view. */
@@ -48,9 +52,28 @@ export interface Drafts {
   entries: Record<string, History>
 }
 
-export const freshHistory = (doc: EditorDoc): History => ({ past: [], present: doc, future: [], saved: doc })
+export const freshHistory = (doc: EditorDoc): History => ({ past: [], present: doc, future: [], saved: doc, base: doc })
 
 export const isDirty = (h: History): boolean => h.present !== h.saved
+
+/** Whether there is anything for Discard changes to take back, saved by itself since or not. */
+export const isChanged = (h: History): boolean => h.present !== h.base
+
+/**
+ * Whether two documents hold the same. Field by field: the library writes a
+ * slide's fields in an order of its own, so a document read back from disk
+ * differs as text from the very one that was saved. A field left undefined is
+ * one the file does not have.
+ */
+export const sameDoc = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const x = a as Record<string, unknown>
+  const y = b as Record<string, unknown>
+  const has = (o: Record<string, unknown>): string[] => Object.keys(o).filter((k) => o[k] !== undefined)
+  const keys = has(x)
+  return keys.length === has(y).length && keys.every((k) => sameDoc(x[k], y[k]))
+}
 
 /** A change. `merge` folds it into the step before, so one undo rewinds the burst. */
 export const committed = (h: History, value: EditorDoc, merge: boolean): History =>
@@ -60,7 +83,8 @@ export const committed = (h: History, value: EditorDoc, merge: boolean): History
         past: merge ? h.past : [...h.past, h.present].slice(-HISTORY_LIMIT),
         present: value,
         future: [],
-        saved: h.saved
+        saved: h.saved,
+        base: h.base
       }
 
 export const undone = (h: History): History => {
@@ -70,7 +94,8 @@ export const undone = (h: History): History => {
     past: h.past.slice(0, -1),
     present: prev,
     future: [h.present, ...h.future].slice(0, HISTORY_LIMIT),
-    saved: h.saved
+    saved: h.saved,
+    base: h.base
   }
 }
 
@@ -81,7 +106,8 @@ export const redone = (h: History): History => {
     past: [...h.past, h.present].slice(-HISTORY_LIMIT),
     present: next,
     future: h.future.slice(1),
-    saved: h.saved
+    saved: h.saved,
+    base: h.base
   }
 }
 
@@ -112,20 +138,49 @@ export const dirtyKeys = (d: Drafts): string[] => Object.keys(d.entries).filter(
 /** A document's latest draft, or null when it has not been opened. */
 export const draftOf = (d: Drafts, key: string): EditorDoc | null => d.entries[key]?.present ?? null
 
+/** The documents with unsaved changes as they stand, by key: what a save writes. */
+export const unsavedDocs = (d: Drafts): Record<string, EditorDoc> =>
+  Object.fromEntries(dirtyKeys(d).map((key) => [key, d.entries[key]!.present]))
+
 /**
  * Records what was written, by key. Each saved document is the very object
  * that went to the library, so an edit made while the save was under way
- * still counts as unsaved.
+ * still counts as unsaved. Written `byItself`, it leaves what Discard changes
+ * goes back to where the operator put it.
  */
-export const markedSaved = (d: Drafts, docs: Record<string, EditorDoc>): Drafts => {
+export const markedSaved = (d: Drafts, docs: Record<string, EditorDoc>, byItself = false): Drafts => {
   let entries = d.entries
   for (const [key, doc] of Object.entries(docs)) {
     const h = entries[key]
-    if (!h || h.saved === doc) continue
-    entries = { ...entries, [key]: { ...h, saved: doc } }
+    if (!h) continue
+    const base = byItself ? h.base : doc
+    if (h.saved === doc && h.base === base) continue
+    entries = { ...entries, [key]: { ...h, saved: doc, base } }
   }
   return entries === d.entries ? d : { key: d.key, entries }
 }
+
+/**
+ * The document in view back as it was opened or last saved by the operator,
+ * as one more step: Undo brings the changes back.
+ */
+export const reverted = (d: Drafts): Drafts => withCurrent(d, (h) => committed(h, h.base, false))
+
+/**
+ * What to write of an item's document: only what changed here since it was
+ * last saved. A song renamed or given an order elsewhere meanwhile keeps that.
+ */
+export const itemChanges = (
+  was: EditorDoc,
+  now: EditorDoc
+): Partial<Pick<ServiceItem, 'slides' | 'name' | 'artist' | 'copyright' | 'ccli'>> => ({
+  ...(now.slides !== was.slides ? { slides: now.slides } : {}),
+  // A name cleared out is no name to save.
+  ...(now.name !== was.name && now.name.trim() ? { name: now.name.trim() } : {}),
+  ...(now.artist !== was.artist ? { artist: now.artist } : {}),
+  ...(now.copyright !== was.copyright ? { copyright: now.copyright } : {}),
+  ...(now.ccli !== was.ccli ? { ccli: now.ccli } : {})
+})
 
 /** Drops every draft, and starts the document in view again from `doc`. */
 export const discarded = (d: Drafts, doc: EditorDoc): Drafts => openDrafts(d.key, doc)
@@ -160,6 +215,7 @@ export const renamed = (d: Drafts, key: string, name: string): Drafts => {
   }
   const present = map(h.present)
   const saved = map(h.saved)
+  const base = map(h.base)
   // A draft whose only change was its name has none left: the library has that name now.
   const same =
     present.slides === saved.slides &&
@@ -171,7 +227,7 @@ export const renamed = (d: Drafts, key: string, name: string): Drafts => {
     key: d.key,
     entries: {
       ...d.entries,
-      [key]: { past: h.past.map(map), present, future: h.future.map(map), saved: same ? present : saved }
+      [key]: { past: h.past.map(map), present, future: h.future.map(map), saved: same ? present : saved, base: same ? present : base }
     }
   }
 }
