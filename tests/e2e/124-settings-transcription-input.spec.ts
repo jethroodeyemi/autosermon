@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, existsSync, readdirSync, utimesSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
-import { button, dialog, flip, mediaAccess, openPage, selectRow, setting, toast } from './settings-kit'
+import { NO_ACCESS_ON_LINUX, button, dialog, flip, mediaAccess, openPage, selectRow, setting, toast } from './settings-kit'
 
 let h: Harness
 
@@ -201,6 +201,7 @@ test.describe('Microphone', () => {
   })
 
   test('Microphone access is asked for only while the system has not given it', async () => {
+    test.skip(process.platform === 'linux', NO_ACCESS_ON_LINUX)
     await mediaAccess(h, 'granted')
     await openPage(h, 'transcription')
     await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)

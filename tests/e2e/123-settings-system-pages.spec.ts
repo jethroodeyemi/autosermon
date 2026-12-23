@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, normalize } from 'node:path'
 import { launch, invoke, storeState, type Harness } from './helpers'
 import {
+  NO_ACCESS_ON_LINUX,
   advanceClock,
   button,
   clearClipboard,
@@ -224,6 +225,7 @@ test.describe('Microphone and camera access', () => {
   ] as const) {
     test(`${what} access → Allow asks main for ${what.toLowerCase()} access${process.platform === 'win32' ? ' and opens the Windows privacy settings' : ''}`, async () => {
       test.skip(process.platform === 'darwin', 'macOS shows its own prompt, which a spec cannot answer')
+      test.skip(process.platform === 'linux', NO_ACCESS_ON_LINUX)
       await mediaAccess(h, 'denied')
       await recordShell(h)
       await openPage(h, 'version')

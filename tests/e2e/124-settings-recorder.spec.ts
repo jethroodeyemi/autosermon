@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
-import { button, enter, failIpc, flip, mediaAccess, openPage, recordShell, rowOf, selectRow, setting, shellCalls, spyIpc, textRow, toast } from './settings-kit'
+import { NO_ACCESS_ON_LINUX, button, enter, failIpc, flip, mediaAccess, openPage, recordShell, rowOf, selectRow, setting, shellCalls, spyIpc, textRow, toast } from './settings-kit'
 import type { RecorderStatus } from '../../src/shared/types'
 
 let h: Harness
@@ -143,6 +143,7 @@ test.describe('Devices', () => {
   })
 
   test('Camera access and Microphone access are asked for only while the system has not given them', async () => {
+    test.skip(process.platform === 'linux', NO_ACCESS_ON_LINUX)
     await mediaAccess(h, 'granted')
     await reopenRecorder()
     await expect(selectRow(h.page, 'Camera')).toBeVisible()

@@ -3,7 +3,7 @@
  * collected" before it came back. Electron's inspector does that now and then
  * (electron-playwright-helpers retries for the same reason): 0 in 1.0.10's
  * Linux full run, 2 a run in 1.0.11, each on a plain read such as the open
- * windows, and each passing on its own. Only that error is asked again, once,
+ * windows, and each passing on its own. Only that error is asked again,
  * and it says so.
  *
  * The function has run by then, so it is not run again: the main process keeps
@@ -33,6 +33,9 @@ const askOnce = (electron: unknown, [id, source, arg]: [number, string, unknown]
   return answer
 }
 
+/** How often one question is asked. Twice was not always enough (Linux, 22 Dec), and asking does nothing more. */
+const ASKS = 5
+
 /** Counted over every app this run opens, so no question has another's number. */
 let asked = 0
 
@@ -41,12 +44,13 @@ export function answerCollectedEvaluate(app: { evaluate: unknown }): void {
   const answered: Evaluate = async (fn, arg) => {
     if (typeof fn !== 'function') return evaluate(fn, arg)
     const question = [++asked, String(fn), arg]
-    try {
-      return await evaluate(askOnce, question)
-    } catch (err) {
-      if (!COLLECTED.test(String(err))) throw err
-      console.warn(`[e2e] app.evaluate was collected before it answered; asked once more: ${String(fn).slice(0, 80)}`)
-      return evaluate(askOnce, question)
+    for (let ask = 1; ; ask++) {
+      try {
+        return await evaluate(askOnce, question)
+      } catch (err) {
+        if (ask >= ASKS || !COLLECTED.test(String(err))) throw err
+        console.warn(`[e2e] app.evaluate was collected before it answered; asked again: ${String(fn).slice(0, 80)}`)
+      }
     }
   }
   ;(app as { evaluate: Evaluate }).evaluate = answered

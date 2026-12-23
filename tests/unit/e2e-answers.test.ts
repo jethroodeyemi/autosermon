@@ -27,7 +27,7 @@ describe('an evaluate whose answer was lost', () => {
   it('is asked again, and what it does is done once', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     pressed.__PRESSED__ = 0
-    const app = appLosing(1)
+    const app = appLosing(1, 2)
     answerCollectedEvaluate(app)
     const answer = await app.evaluate((_electron: unknown, by: number) => {
       const g = globalThis as unknown as { __PRESSED__: number }
@@ -36,8 +36,8 @@ describe('an evaluate whose answer was lost', () => {
     }, 1)
     expect(answer).toBe(1)
     expect(pressed.__PRESSED__).toBe(1)
-    expect(app.asked()).toBe(2)
-    expect(warn).toHaveBeenCalledOnce()
+    expect(app.asked()).toBe(3)
+    expect(warn).toHaveBeenCalledTimes(2)
     warn.mockRestore()
   })
 

@@ -182,9 +182,10 @@ test.describe('text layer options', () => {
     }
   })
 
-  test('the font list offers every shipped family', async () => {
+  test('the font list offers the shipped families, and the computer’s own', async () => {
     const panel = h.page.locator('[class*="rightPane"]')
-    for (const family of ['Geist Mono', 'Inter', 'Anton', 'Georgia', 'Courier New']) await pickFont(panel, family)
+    const installed = process.platform === 'linux' ? ['Liberation Sans'] : ['Georgia', 'Courier New']
+    for (const family of ['Geist Mono', 'Inter', 'Anton', ...installed]) await pickFont(panel, family)
   })
 
   test('the text-look presets are all offered and applying one keeps the layer', async () => {

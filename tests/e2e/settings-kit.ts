@@ -252,6 +252,9 @@ export const mediaAccess = (h: Harness, answer: 'granted' | 'denied'): Promise<v
     ;(systemPreferences as unknown as { getMediaAccessStatus: () => string }).getMediaAccessStatus = () => status
   }, answer)
 
+/** Why a spec about being asked for access does not run on Linux (main services/system.ts). */
+export const NO_ACCESS_ON_LINUX = 'Linux gives no program its own say over the microphone or camera, so nothing is asked for'
+
 /** The dialog on screen (a confirm, a prompt). */
 export const dialog = (page: Page): Locator => page.getByRole('dialog')
 
