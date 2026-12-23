@@ -156,6 +156,50 @@ for (const [width, height] of SIZES) {
   })
 }
 
+/**
+ * The header is measured on its own: the shell hides what sticks out of it, so
+ * the check above passes over it. On a Mac the row starts after the window's
+ * buttons; the other platforms are drawn that way too, for the same answer.
+ */
+test('the header keeps the account menu in the window at every size, with an update waiting', async () => {
+  const asMac = (on: boolean): Promise<void> =>
+    h.page.evaluate((mac) => {
+      const root = document.documentElement
+      const header = document.querySelector('header')!
+      root.dataset.wasLights ??= root.dataset.macLights ?? 'off'
+      root.dataset.macLights = mac ? 'on' : root.dataset.wasLights
+      header.style.paddingLeft = mac ? 'max(16px, calc(8px + var(--mac-lights)))' : '16px'
+    }, on)
+  const update = (on: boolean): Promise<void> =>
+    h.page.evaluate((waiting) => {
+      const store = (window as unknown as { __STORE__: { setState: (s: unknown) => void } }).__STORE__
+      store.setState({ update: waiting ? { state: 'ready', version: '99.0.0' } : { state: 'idle' } })
+    }, on)
+  try {
+    for (const waiting of [false, true]) {
+      await update(waiting)
+      if (waiting) await expect(h.page.locator('header').getByRole('button', { name: 'Restart to update' })).toBeVisible()
+      for (const mac of [false, true]) {
+        await asMac(mac)
+        for (const [width, height] of SIZES) {
+          await resize(width, height)
+          const at = await h.page.evaluate(() => {
+            const box = (sel: string): DOMRect => document.querySelector(`header ${sel}`)!.getBoundingClientRect()
+            return { inner: innerWidth, end: box('[data-tour="account"]').right, search: box('[data-tour="search"]').width }
+          })
+          const where = `${width}px${mac ? ' on a Mac' : ''}${waiting ? ' with an update waiting' : ''}`
+          expect(at.inner, 'the window did not take the size asked for').toBeLessThanOrEqual(width + 2)
+          expect(at.end, `the account menu ends outside the window at ${where}`).toBeLessThanOrEqual(at.inner)
+          expect(at.search, `the search box is gone at ${where}`).toBeGreaterThanOrEqual(36)
+        }
+      }
+    }
+  } finally {
+    await update(false)
+    await asMac(false)
+  }
+})
+
 test('the settings pages fit at the smallest supported window', async () => {
   await resize(1180, 700)
   const pages = await h.page.evaluate(() => {

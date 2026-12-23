@@ -1,0 +1,49 @@
+/*
+ * The header in a narrow window. What it holds is wider than the smallest
+ * windows: more so on a Mac, whose window buttons sit in it, and while an
+ * update waits. The search box gives up its room first, down to its icon;
+ * narrower still, the name beside the logo goes and the row closes up. So the
+ * account menu, last in the row, is always inside the window.
+ */
+.header {
+  --head-gap: 8px;
+  --head-tab: 12px;
+  --head-end: 16px;
+}
+
+.search {
+  flex: 0 1 260px;
+  min-width: 36px;
+  container-type: inline-size;
+}
+.search svg {
+  flex: none;
+}
+@container (max-width: 84px) {
+  .searchText,
+  .searchKey {
+    display: none;
+  }
+}
+
+@media (max-width: 1260px) {
+  .header {
+    --head-gap: 6px;
+    --head-tab: 7px;
+    --head-end: 10px;
+  }
+  .name {
+    display: none;
+  }
+}
+/* On a Mac the row starts after the window's buttons (global.css --mac-lights). */
+@media (max-width: 1324px) {
+  :global(:root[data-mac-lights='on']) .header {
+    --head-gap: 6px;
+    --head-tab: 7px;
+    --head-end: 10px;
+  }
+  :global(:root[data-mac-lights='on']) .name {
+    display: none;
+  }
+}

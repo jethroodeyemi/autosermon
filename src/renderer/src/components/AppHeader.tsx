@@ -12,6 +12,7 @@ import { Button, Kbd, SearchIcon, useMenu, useToast } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
 import { isMac } from '@/lib/chord'
 import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
+import styles from './appheader.module.css'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'verses', label: 'Bible', tip: 'Scripture search and detected verses' },
@@ -135,7 +136,7 @@ export const AppHeader: React.FC = () => {
        * drag area here would also sit under every editor that opens over it,
        * turning a click on its Back button into a window drag (TitleBar.tsx).
        */
-      className={isMac ? 'drag-region' : undefined}
+      className={isMac ? `drag-region ${styles.header}` : styles.header}
       style={{
         height: 40,
         flex: 'none',
@@ -143,8 +144,8 @@ export const AppHeader: React.FC = () => {
         alignItems: 'center',
         // A Mac's close, minimise and zoom buttons sit inside the header, at its left (windows.ts).
         // Clear of a Mac's window buttons in a window; not in full screen, where macOS hides them.
-        padding: isMac ? '0 16px 0 max(16px, calc(8px + var(--mac-lights)))' : '0 16px',
-        gap: 8,
+        padding: isMac ? '0 var(--head-end) 0 max(16px, calc(8px + var(--mac-lights)))' : '0 var(--head-end) 0 16px',
+        gap: 'var(--head-gap)',
         borderBottom: '1px solid var(--border)',
         background: 'var(--bg)'
       }}
@@ -162,7 +163,9 @@ export const AppHeader: React.FC = () => {
         }}
       >
         <LogoMark size={18} style={{ color: 'var(--fg)' }} />
-        <span style={{ fontWeight: 600, fontSize: 13, letterSpacing: '-.01em' }}>AutoSermon</span>
+        <span className={styles.name} style={{ fontWeight: 600, fontSize: 13, letterSpacing: '-.01em' }}>
+          AutoSermon
+        </span>
       </div>
 
       <nav className="no-drag" data-tour="nav" style={{ display: 'flex', alignItems: 'center', gap: 2, height: 40 }}>
@@ -177,7 +180,7 @@ export const AppHeader: React.FC = () => {
               style={{
                 position: 'relative',
                 height: 40,
-                padding: '0 12px',
+                padding: '0 var(--head-tab)',
                 border: 0,
                 background: 'transparent',
                 color: active ? 'var(--fg)' : 'var(--nav-fg)',
@@ -193,8 +196,8 @@ export const AppHeader: React.FC = () => {
                 <span
                   style={{
                     position: 'absolute',
-                    left: 12,
-                    right: 12,
+                    left: 'var(--head-tab)',
+                    right: 'var(--head-tab)',
                     bottom: -1,
                     height: 2,
                     background: 'var(--fg)',
@@ -221,13 +224,12 @@ export const AppHeader: React.FC = () => {
 
       <button
         type="button"
-        className="no-drag"
+        className={`no-drag ${styles.search}`}
         data-tour="search"
         title={withKey('Search library', searchKey)}
         onClick={() => setOverlay({ searchOpen: true })}
         style={{
           height: 32,
-          width: 260,
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -241,10 +243,10 @@ export const AppHeader: React.FC = () => {
         }}
       >
         <SearchIcon />
-        <span className="truncate" style={{ flex: 1, textAlign: 'left' }}>
+        <span className={`truncate ${styles.searchText}`} style={{ flex: 1, textAlign: 'left' }}>
           Search songs, verses, slides…
         </span>
-        {searchKey && <Kbd>{searchKey}</Kbd>}
+        {searchKey && <Kbd className={styles.searchKey}>{searchKey}</Kbd>}
       </button>
 
       {/*

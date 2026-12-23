@@ -401,6 +401,7 @@ export const RELEASES: Release[] = [
       { kind: 'FIX', text: 'On the web display, a background video no longer jumps ahead when the slide changes while a timer is running.' },
       { kind: 'FIX', text: 'On the web display, a timer in a prop or a message theme counts instead of showing --:--, and a timer set to scale to fit stays inside its box.' },
       { kind: 'FIX', text: 'A long macro name no longer runs over the one beside it, and the tabs on the right fill their row.' },
+      { kind: 'FIX', text: 'In a narrow window the search box gets shorter, so the account menu at the end of the header is no longer cut off.' },
       { kind: 'FIX', text: 'A Settings page opens at its top, not where the last page was scrolled to.' }
     ]
   },
