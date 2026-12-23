@@ -27,7 +27,7 @@ export const BIBLE: DocGroup = {
           h: 'The Detected panel',
           p: 'The Detected panel on the left of the Bible screen lists each find, newest first, with its confidence, the time, the verse and its version, and the words heard. The filters above it show All, Verses, Notes (AI notes) or ★ (starred).',
           list: [
-            'Edge colours: green for a reference that was said, orange for a passage quoted without one, amber for a verse you starred from a search.',
+            'Edge colors: green for a reference that was said, orange for a passage quoted without one, amber for a verse you starred from a search.',
             'Click a card to send it live. Shift-click selects it without sending; Shift+Enter then sends it.',
             'Each card has Go live, Add as slide and Open, which opens its chapter in the Bible tab. ☆ stars it.',
             'Right-click a card for Copy text, Show what was heard, Copy what was heard, Star, Compare translations and Mark as read.',
@@ -43,11 +43,11 @@ export const BIBLE: DocGroup = {
             'The same reference is not sent again by itself within two minutes, unless it is named again after another went up.',
             'A chapter heard without its verse (Held back) is never sent by itself.',
             'A passage quoted in passing, with none of its chapter named in the last two minutes, as in a prayer or the notices, waits in the panel marked Held back.',
-            'An item in the order of service can set what Auto live sends while it runs, such as only its songs, or nothing at all.',
+            'A session in the order of service can set what Auto live sends while it runs, such as only its slides, or nothing at all.',
             'Verses must be on under Auto live sends, in Settings → Bible & AI → General.',
             'A passage such as “Romans 8 verses 28 to 39” goes up as its first verse. As the reader reads, the next verse goes up, including past the end of the passage if they read on. See Scripture on screen.'
           ],
-          note: 'Auto live starts off each time the app opens. Starting Auto turns it on; turned off while Auto runs, nothing goes up by itself, songs included.'
+          note: 'Auto live starts off each time the app opens. Starting Auto turns it on; turned off while Auto runs, nothing goes up by itself, slides included.'
         },
         {
           h: 'Paraphrases',
@@ -68,9 +68,6 @@ export const BIBLE: DocGroup = {
           list: [
             'Enable: the same as the Paraphrase switch in the Detected panel.',
             'Match threshold: the lowest score for a quoted passage to reach the panel, 75 by default. The same number as the percentage beside Paraphrase.',
-            'Strict matching: requires closer wording before a verse is suggested. On by default.',
-            'Phrase length (min / max): how many words are checked together. 6, with no maximum (0), by default.',
-            'Context lines: how many earlier transcript lines are checked with each new one, so a quote broken by a pause still matches. 3 by default.',
             'Switch to a version the preacher names, under Versions: on by default (see above).',
             'Show a passage one verse at a time, under Reading: on by default (see Scripture on screen).'
           ]
@@ -79,15 +76,8 @@ export const BIBLE: DocGroup = {
           h: 'General settings',
           p: 'Settings → Bible & AI → General:',
           list: [
-            'Auto live sends: what Auto live may put on screen. Songs and Verses are on by default; Points, Applications, Quotes and Summaries are off until you turn them on. Turn off Songs to put song slides up by hand.',
-            'Follow songs outside the session: while Auto runs, a session with no playlist of its own uses the songs of the rest of the service. Off by default: a session follows only the playlist and presentation it names in Timer, and one that names neither puts no song up. Verses and notes go up either way.',
-            'Follow new detections: scrolls the Detected panel to each new find. Off by default.',
-            'Add detections to the search history when found, or when sent live.',
-            'Follow live verse in Bible tab: the chapter browser moves to whatever verse is live.',
-            'Open Bible tab on go live: sending a detection by hand opens its chapter in the chapter browser.',
-            'Go live on Enter key: Enter sends the selected verse in the chapter browser. With it off, use Shift+Enter.',
-            'Hover preview on verse buttons: shows the verse text in a tooltip when you hover over a verse.',
-            'Direct reference color and Paraphrase reference color: the edge colours in the Detected panel.',
+            'Auto live sends: the verses and notes Auto live may put on screen. Verses is on by default; Points, Applications, Quotes and Summaries are off until you turn them on. Slides linked to a session go up without a choice here; to put them up yourself, turn Slides off in that session’s Auto live.',
+            'Follow songs outside the session: while Auto runs, a session with nothing linked uses the songs of the rest of the service. Off by default: a session follows only the presentation or playlist linked to it, and one with nothing linked puts no slide up. Verses and notes go up either way.',
             'Verse numbers: Superscript, Inline or Hidden, before each verse on the screens, a single verse too. Superscript by default.',
             'Show translation: the translation after the reference on the screens, such as John 3:16 (KJV). On by default. A licensed translation always shows its name.'
           ]
@@ -105,7 +95,7 @@ export const BIBLE: DocGroup = {
           p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media dock below them, and the Program preview with the Audio, Messages, Props, Stage, Timer and Macros tabs on the right.',
           list: [
             'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list.',
-            'Settings → Features → Bible hides the whole screen if your church does not use it.'
+            'Settings → General → Bible hides the whole screen if your church does not use it.'
           ]
         },
         {
@@ -113,10 +103,9 @@ export const BIBLE: DocGroup = {
           p: 'Type a reference or a phrase in the box at the bottom of the Search tab and press Enter or Search. Matching verses appear as cards, best first, with the matched words highlighted.',
           list: [
             'Offline matches references and words in the current translation, on this computer.',
-            'Online also matches by meaning. With AI ranking on, your AI provider ranks the matches. It works on any plan; on AutoSermon Cloud it uses AI credits.',
+            'Online also matches by meaning: your AI provider ranks the matches. It works on any plan; on AutoSermon Cloud it uses AI credits.',
             'Threshold hides results below that score, 80 by default, in both modes. With no matches, lower it or press Try online.',
-            'An Offline results chip means the AI provider did not answer, so the results are not ranked. Needs an AI provider means none is set up; click it to open Settings → AI providers.',
-            'Settings → Bible & AI → Search holds the same Mode and Threshold (as Match threshold), with AI ranking and AI ranking model.'
+            'An Offline results chip means the AI provider did not answer, so the results are not ranked. Needs an AI provider means none is set up; click it to open Settings → AI providers.'
           ],
           code: '@NKJV              switch to NKJV\nJohn 3:16 NLT      search in NLT\nPro 4:20 NLT/MSG   compare NLT and MSG'
         },
@@ -132,8 +121,8 @@ export const BIBLE: DocGroup = {
             'Loading a verse, such as Revelation 22:11, puts it at the top of the list.',
             'Up and Down move between verses; Home and End jump to the first and last. While a verse is on the screens, the verse they reach goes live too, without Enter.',
             'With a verse on the screens, Space, → and PageDown send the next verse live, into the next chapter at the end; Backspace, ← and PageUp send the one before. With none up, they move through the chapter.',
-            'Enter sends the selected verse live when Go live on Enter key is on. Shift+Enter always does.',
-            'With Follow live verse in Bible tab on, the browser moves to whatever verse is live.'
+            'Enter sends the selected verse live.',
+            'The browser moves to whatever verse is live, and to the chapter of a detected verse you send.'
           ]
         },
         {
@@ -142,7 +131,7 @@ export const BIBLE: DocGroup = {
           list: [
             'Go live (Shift+Enter)',
             'Open in Bible tab, on search results',
-            'Add as slide, which asks for the library folder, item and playlist',
+            'Add as slide, which asks for the library folder, presentation and playlist',
             'Copy text',
             'Star, which also lists the verse under ★ in the Detected panel',
             'Compare translations'
@@ -183,7 +172,7 @@ export const BIBLE: DocGroup = {
             'On the Official tab, filter by language or search by name.',
             'Press Install. Once installed, the translation works offline.'
           ],
-          note: 'To install from another source, paste its catalog URL on the Third party tab and press Add source. Check each source’s licence before use.'
+          note: 'To install from another source, paste its catalog URL on the Third party tab and press Add source. Check each source’s license before use.'
         },
         {
           h: 'Buying a translation',
@@ -255,7 +244,7 @@ export const BIBLE: DocGroup = {
           list: [
             'Bible screen: in the Detected panel, with the verses. The Notes filter shows notes only.',
             'Presentation screen: the AI notes tab on the left.',
-            'Transcript: Highlight AI notes, on the ··· menu of the Live transcription panel, colours the words behind each note.',
+            'Transcript: Highlight AI notes, on the ··· menu of the Live transcription panel, colors the words behind each note.',
             'Transcript history: each session keeps its notes.'
           ]
         },
@@ -263,7 +252,7 @@ export const BIBLE: DocGroup = {
           h: 'Sending a note',
           list: [
             'Click a note in the Detected panel, or press its Go live. On the AI notes tab, press Send to output.',
-            'Add as slide adds the note to an item, and asks which.',
+            'Add as slide adds the note to a presentation, and asks which.',
             'Right-click a note for Copy text and Star.',
             'Held back marks a note Auto live will not send, such as an unfinished sentence. You can still send it yourself.'
           ],
@@ -275,7 +264,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Note guidance',
-          p: 'Settings → Bible & AI → AI notes → Note guidance → Edit sets what the notes should capture, in your own words. It reads Recommended until you change it, and Custom after. Notes provider shows the AI provider that writes them; Change opens Settings → AI providers.'
+          p: 'Settings → Bible & AI → AI notes → Note guidance → Edit sets what the notes should capture, in your own words. It reads Recommended until you change it, and Custom after. The Default provider in Settings → AI providers writes them.'
         }
       ]
     },
@@ -299,7 +288,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Moving through a passage',
-          p: 'In the chapter browser, press Down to select the next verse and Enter to send it; once a verse is up, Down and Up send the verse they reach without Enter. With Follow live verse in Bible tab on, the browser is already on the live verse.',
+          p: 'In the chapter browser, press Down to select the next verse and Enter to send it; once a verse is up, Down and Up send the verse they reach without Enter. The browser is already on the live verse.',
           list: [
             'With Auto live on, the app follows the reader: the next verse goes up as they finish one verse or start the next, and a verse they skip to goes up when they read it. A passage that runs into the next chapter is followed into it. Nothing moves while the room sings.',
             'While a verse is up with Auto live on, “next verse”, “go on to verse 9”, “skip to verse 12”, “back to verse 3” or “go back one verse” from the pulpit is done at once.',
@@ -315,12 +304,12 @@ export const BIBLE: DocGroup = {
             'A verse you send stays until you clear it or show something else.',
             'A verse the app puts up by itself, through Auto live, a voice command or a request, comes down after Clear after, in Settings → Outputs → Screens: 120 seconds by default, 0 to never clear.',
             'While that verse is up, only another verse, something you choose, or its clear time replaces it. Song slides and AI notes wait.',
-            'With Keep a verse up when asked on, “leave it up” restarts its clear time, up to Holds per verse (3 by default). Both are in Settings → Transcription → Advanced.'
+            '“Leave it up”, asked of the desk, restarts its clear time, up to three times (see Requests from the room).'
           ]
         },
         {
           h: 'Taking a verse down',
-          p: 'Clear slide (F2), beside Clear all above the Program preview, takes the verse down and leaves the background. Clear all (F1) takes everything down. See Screens for the other clears and blackout.'
+          p: 'Clear slide (F2), beside Clear all above the Program preview, takes the verse down and leaves the background. Clear all (F1) takes everything down. See Screens for the other clears.'
         },
         {
           h: 'How scripture looks',

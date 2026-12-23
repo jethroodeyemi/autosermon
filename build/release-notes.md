@@ -1,3 +1,12 @@
-## Backups without media files
-- File → Back Up… asks whether to include the media files. With Include media files off, the backup is a few megabytes: everything but your pictures, videos and audio, to move your changes to a computer that already has the same media.
-- Restoring a backup names any media file it uses that this computer does not have. Add the same file to Media and it is back wherever it was used.
+## Timers of your own, slides that run by themselves, and a simpler app
+- The Timer tab holds as many timers as you need, and slides, props, messages and stage layouts can each show any of them.
+- A timer can show a slide, put up a stage message or run any action at a time on its clock.
+- Go to next moves a presentation on by itself, with a loop. Disable makes Next pass over a slide.
+- Import PowerPoint asks how the slides come in: Images, Editable slides or Text only.
+- Font family lists every font on the computer.
+- The outputs menu under the Program preview turns each screen on and off.
+- Video inputs have Zoom, Pan, Tilt and Auto framing.
+- The Timer page is now Schedule, and a schedule runs on one timer.
+- A session is linked to one presentation or playlist, and Auto follows it.
+- Every editor has one button, Done, and saves as you work.
+- The menus and Settings are shorter.

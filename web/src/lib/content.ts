@@ -31,7 +31,7 @@ export const STEPS: Step[] = [
   {
     n: '02',
     title: 'Load the order of service',
-    body: 'Build it in the Timer tab, or import a run sheet and song sheets from PDF, Word, text or CSV. Press Auto and AutoSermon moves through each item on its printed time, holds a song while the room is still singing, and follows it line by line.'
+    body: 'Build it on the Schedule screen, or import a run sheet and song sheets from PDF, Word, text or CSV. Press Auto and AutoSermon moves through each session on its printed time, holds a song while the room is still singing, and follows it line by line.'
   },
   {
     n: '03',
@@ -101,7 +101,7 @@ export const FEATURES: Feature[] = [
   {
     tag: 'CONTROL',
     title: 'Hotkeys, MIDI and a phone',
-    body: 'Every action has a hotkey you can change. A MIDI controller can drive slides, blackout, the timer and transcription. A phone on the network works as a remote, and other apps can use the HTTP API.'
+    body: 'Every action has a hotkey you can change. A MIDI controller can drive slides, clears, the timer and transcription. A phone on the network works as a remote, and other apps can use the HTTP API.'
   },
   {
     tag: 'AI',
@@ -139,16 +139,16 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'SERVICE',
     title: 'The order of service, run for you',
-    body: 'A list of timed items: songs, prayer, sermon, offering, communion and more. Press Auto and AutoSermon moves through it on the printed times and on what it hears.',
+    body: 'A schedule of timed sessions: songs, prayer, sermon, offering, communion and more. Press Auto and AutoSermon moves through it on the printed times and on what it hears.',
     points: [
-      'A singing item is held while the room keeps singing',
-      'Songs followed line by line from the playlist each item names',
+      'Singing is held while the room keeps singing',
+      'Songs followed line by line, from the presentation or playlist linked to each session',
       'Sermon slides turn as they are preached',
-      'A countdown, for a length of time or to a set time, on the screens you choose',
+      'As many timers as you need: countdowns, countdowns to a time, and elapsed time. A schedule runs on the one you choose',
       'Import a run sheet and song sheets from PDF, Word, text or CSV',
       'Read an order of service from a photo, with AI'
     ],
-    shot: 'Timer tab with the order of service',
+    shot: 'Schedule screen with the order of service',
     image: '/shots/timer.png'
   },
   {
@@ -161,7 +161,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Slide actions: clear a layer, start a timer, show a prop or message, or switch a look or stage layout as the slide goes live',
       'Canvas at 1920×1080, 4K or portrait',
       'ProPresenter presentations as they were designed, with their pictures, text and shapes as layers',
-      'PowerPoint files as editable slides, or as pictures when PowerPoint is installed on Windows or a Mac',
+      'PowerPoint files as pictures of the slides, as editable slides, or as text alone',
       'Paste lyrics or notes and they are split into slides',
       'Export slides as PNG images, in 4K on Pro'
     ],
@@ -189,7 +189,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
     points: [
       'Stage screens: current and next slide, notes, clock, timer and a stage message',
       'Props and messages over the slides: lower thirds, scrolling tickers, and notices with blanks to fill in, like a child’s name',
-      'Timer and blackout per screen, and one Output switch for all of them',
+      'Each screen on or off by itself, and one switch for all the audience screens',
       'Web output: the audience screen in any browser on your network, and in OBS or vMix as a browser source (Standard)',
       'ProPresenter output: what is on screen, in text files ProPresenter can show (Standard)',
       'A phone remote, a media upload page, an HTTP API and network sync between computers'
@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.15'
+export const APP_VERSION = '1.0.16'
 
 export interface Download {
   os: string
@@ -363,6 +363,47 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.16',
+    date: 'December 23, 2026',
+    title: 'Timers of your own, slides that run by themselves, and a simpler app',
+    items: [
+      { kind: 'NEW', text: 'The Timer tab holds as many timers as you need. + New timer makes a Countdown, a Countdown to time or an Elapsed time, each with its own Start, Pause and Reset. Slides, props, messages and stage layouts can each show any of them.' },
+      { kind: 'NEW', text: '+ Add action, in a timer’s settings, does something at a time on its clock: Show slide, a stage message, or anything a slide’s action can do. A countdown to midnight can change the slides for its last minute by itself.' },
+      { kind: 'NEW', text: 'Go to next, above the slides, moves a presentation on after the seconds you choose. Loop to first slide starts it over at the end. A slide can have its own time, on its right-click menu.' },
+      { kind: 'NEW', text: 'Import PowerPoint… asks how the slides come in: Images, exactly as PowerPoint shows them; Editable slides, in the deck’s own design, with text, pictures and shapes you can change; or Text only, in your default theme.' },
+      { kind: 'NEW', text: 'Font family lists every font on the computer, with a search. A font with a number in its name, such as Bauhaus 93, now shows as itself.' },
+      { kind: 'NEW', text: 'The outputs menu, under the Program preview, has a switch for each screen and for the web display.' },
+      { kind: 'NEW', text: 'Disable, on a slide’s right-click menu. The slide still goes live on a click, but Next and the stage’s next slide pass over it.' },
+      { kind: 'NEW', text: 'Settings → Inputs has Zoom, Pan and Tilt for each video input, and Auto framing, which keeps the person in the middle of the shot as they move.' },
+      { kind: 'NEW', text: 'Slides fit inside, in the theme editor, keeps a full-screen picture or video inside a box of the theme, such as the space beside the camera.' },
+      { kind: 'NEW', text: 'A timer on a slide can show its seconds alone, and Pulse each second.' },
+      { kind: 'CHANGE', text: 'Quick import is now Import text…, for songs and any other presentation, in place of New song. Lines per slide splits words that have no blank lines in them.' },
+      { kind: 'CHANGE', text: 'The Timer page is now Schedule: your schedules and their sessions. A schedule runs on one timer, chosen at the top of the page. The Session timer is in the Timer tab, and you can rename or delete it like any other.' },
+      { kind: 'CHANGE', text: 'A session is linked to one thing, a presentation or a playlist. Auto follows it and puts its slides up, as it is sung or spoken. Its Trigger stays a choice of its own.' },
+      { kind: 'CHANGE', text: 'Everything in the library is a presentation, with no Song or Presentation type to choose. Auto tells lyrics from their words. Section keys, such as C for the Chorus, work in any presentation that has the section.' },
+      { kind: 'CHANGE', text: 'Every editor has one button, Done, and saves as you work. Themes, props, messages and stage layouts reach the screens on Done or Ctrl+S. Discard changes is on the ⋯ menu.' },
+      { kind: 'CHANGE', text: 'Songs is gone from Auto live sends, in Settings: the presentation or playlist linked to a session goes live without it. To put one session’s slides up yourself, turn Slides off in that session’s Auto live.' },
+      { kind: 'CHANGE', text: 'Next session moves Auto along with the timer, and a session you start by hand opens on its trigger, or on the first slide of what it is linked to.' },
+      { kind: 'CHANGE', text: 'Settings is shorter. Options that few people changed are gone and work as they did by default. Features and Version are one page, General, and microphone and camera access is asked for on the pages that use them.' },
+      { kind: 'CHANGE', text: 'The menus are shorter: + Add content no longer has a Bible verse, a slide’s menu no longer has Go live or Reflow, Edit service item is now Edit slide, Edit scripture theme is gone from the Program preview (a scripture theme opens in the theme editor, like any other), and a schedule is no longer built from a playlist. ▶ Present is gone from the Presentation toolbar: click a slide to send it live.' },
+      { kind: 'CHANGE', text: 'The monitor each screen is on is chosen in Settings → Outputs → Screens. Choose Display, on the Output menu, and Open on Display, on the Program preview’s menu, are gone: they moved the first screen and no other.' },
+      { kind: 'CHANGE', text: 'Blackout is gone from the Output menu, the hotkeys, MIDI and voice. Clear all (F1) makes the screens black.' },
+      { kind: 'CHANGE', text: 'Stop server, in Settings → Network, turns the web display off too.' },
+      { kind: 'CHANGE', text: 'The timer in the corner of a screen, in Settings → Outputs, is gone. Add a timer to a prop, a theme or a message instead.' },
+      { kind: 'CHANGE', text: 'Highlighted words on a slide are amber unless you choose another color. Words you have highlighted already keep theirs.' },
+      { kind: 'CHANGE', text: 'The stage message that showed by itself near the end of a session is now an action of the Session timer. One you had turned on is carried over.' },
+      { kind: 'FIX', text: 'Going from one video to the next no longer stops the screens for a second or more.' },
+      { kind: 'FIX', text: 'A song still being sung stays up when the next session begins.' },
+      { kind: 'FIX', text: 'A session made with Duplicate takes its type from its new name. Until now it kept the type of the original, so a sermon copied from the singing had its verses held back.' },
+      { kind: 'FIX', text: 'Auto follows a song you put up yourself from its first words.' },
+      { kind: 'FIX', text: 'A long countdown on a slide stays inside its box.' },
+      { kind: 'FIX', text: 'On the web display, a background video no longer jumps ahead when the slide changes while a timer is running.' },
+      { kind: 'FIX', text: 'On the web display, a timer in a prop or a message theme counts instead of showing --:--, and a timer set to scale to fit stays inside its box.' },
+      { kind: 'FIX', text: 'A long macro name no longer runs over the one beside it, and the tabs on the right fill their row.' },
+      { kind: 'FIX', text: 'A Settings page opens at its top, not where the last page was scrolled to.' }
+    ]
+  },
   {
     v: '1.0.15',
     date: 'December 20, 2026',

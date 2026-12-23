@@ -34,13 +34,13 @@ export const TRANSCRIPTION: DocGroup = {
           note: 'Any server that streams plain text, or JSON with a text field, over a WebSocket also works: enter its full URL, path included.'
         },
         {
-          h: 'Recognition language',
+          h: 'Language',
           p: 'Set the language of the sermon on the same page: English (US), English (UK), Spanish, French, German, Portuguese, Italian, Dutch, Indonesian, Korean or Chinese.',
           note: 'The NVIDIA models hear English only. For any other language, Local uses Small or Base. If neither is installed, the page names the one to install.'
         },
         {
           h: 'Microphone',
-          p: 'The Microphone tab on Settings → Transcription sets the input, Noise reduction (off by default) and Sample rate (48 kHz by default), and shows the Input level when you press Test. See Audio setup.'
+          p: 'Settings → Transcription also has the microphone, Noise reduction (off by default) and the Input level, shown when you press Test. See Audio setup.'
         },
         {
           h: 'If a mode cannot start',
@@ -125,7 +125,7 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Reading the transcript',
-          p: 'Each line is a paragraph, with the time it began. A paragraph ends at a pause longer than the Silence timeout (8 seconds by default, on the Advanced tab) or after about 25 seconds of unbroken speech. A faded line may still change.'
+          p: 'Each line is a paragraph, with the time it began. A paragraph ends at a pause of 8 seconds, or after about 25 seconds of unbroken speech. A faded line may still change.'
         },
         {
           h: 'Working with lines',
@@ -141,10 +141,10 @@ export const TRANSCRIPTION: DocGroup = {
           h: 'The options menu',
           p: 'The ··· button beside Start:',
           list: [
-            'Noise reduction: the same switch as on the Microphone tab.',
+            'Noise reduction: the same switch as in Settings → Transcription.',
             'Transcript, under Display options: shows or hides the lines. Transcription carries on while they are hidden.',
-            'Highlight detected verses: colours the words that produced a detected verse. On by default.',
-            'Highlight AI notes: colours the words behind AI notes. Off by default.',
+            'Highlight detected verses: colors the words that produced a detected verse. On by default.',
+            'Highlight AI notes: colors the words behind AI notes. Off by default.',
             '+ New session, Transcript history, Transcription settings and Bible & AI settings.'
           ]
         },
@@ -156,7 +156,7 @@ export const TRANSCRIPTION: DocGroup = {
           h: 'Transcript history',
           p: 'Every saved session, including the one in progress.',
           steps: [
-            'Choose Transcript history on the ··· menu, or press Open beside Transcript history on the Advanced tab of Settings → Transcription.',
+            'Choose Transcript history on the ··· menu.',
             'Pick a session to see its lines, the scripture detected and its AI notes.',
             'Press Export ▾ to save it, Recap slides to turn it into a presentation, or Delete to remove it.'
           ],
@@ -174,8 +174,8 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Keeping history',
-          p: 'Keep transcript history, on the Advanced tab of Settings → Transcription, is on by default. Retention sets how many days sessions are kept: 90 by default.',
-          note: 'Turning Keep transcript history off stops saving sessions, and deletes the saved ones the next time the app starts.'
+          p: 'Keep transcripts, in Settings → Transcription, sets how long sessions are saved: 90 days by default.',
+          note: 'A shorter time deletes the sessions older than that, and Never deletes them all. It asks first.'
         }
       ]
     },
@@ -187,11 +187,11 @@ export const TRANSCRIPTION: DocGroup = {
       sections: [
         {
           h: 'How it works',
-          p: 'While transcription runs, AutoSermon listens for someone asking the desk for something: a passage, the next verse, a slide, a version. Each request adds a line to the rail: above the transcript on the Bible screen, and under the library on the Presentation screen. Set it up under Settings → Transcription → Advanced → Requests from the room.'
+          p: 'While transcription runs, AutoSermon listens for someone asking the desk for something: a passage, the next verse, a slide, a version. Each request adds a line to the rail: above the transcript on the Bible screen, and under the library on the Presentation screen. Set it in Settings → Transcription → Requests from the room.'
         },
         {
           h: 'Ignore, Suggest or Act',
-          p: 'Mode, at the top of the card:',
+          p: 'Requests from the room is one of:',
           list: [
             'Ignore: never listens for requests.',
             'Suggest: the default. Anything that would change the screens is offered on the rail; press Show to carry it out.',
@@ -210,7 +210,7 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Scripture',
-          p: 'On by default: passages, and moving within the passage on screen.',
+          p: 'Passages, and moving within the passage on screen.',
           list: [
             '“Media, can you give us Zechariah 4:7”, “Psalm 126 verse 2 please”',
             '“The next verse, please”, “the previous verse”',
@@ -219,16 +219,14 @@ export const TRANSCRIPTION: DocGroup = {
             '“Jeremiah 23:29, not 6”: a correction to a verse the app put up',
             '“Can we have that scripture?”: waits for the reference said shortly after'
           ],
-          note: 'Follow spoken verse numbers is off by default. On, “Verse 7” said alone moves within the passage on screen.'
+          note: '“Verse 7” said alone is not taken as a request: it is usually the reader.'
         },
         {
           h: 'Slides, versions and holds',
           list: [
-            'Slides (on): “next slide please”, “previous slide”, “first slide”. Moves only within the deck that is live.',
-            'Translations (on): “switch to the King James”, “can we have it in the Amplified?”. Named with a passage, the version is for that reading; named alone, it changes the verse on screen and becomes the working translation.',
-            'Keep a verse up when asked (on): “leave it up”, “don’t take it off”. “You can take it off now” lets it go. A verse the app put up is also kept up while the room is still reading it aloud.',
-            'Holds per verse: 3 by default. Each hold restarts the Clear after time from Settings → Outputs, or two minutes when that is off.',
-            'Clear the screen when asked (off): “clear the screen”, “take the verse down”.'
+            'Slides: “next slide please”, “previous slide”, “first slide”. Moves only within the deck that is live.',
+            'Translations: “switch to the King James”, “can we have it in the Amplified?”. Named with a passage, the version is for that reading; named alone, it changes the verse on screen and becomes the working translation.',
+            'Holds: “leave it up”, “don’t take it off”. “You can take it off now” lets it go. A verse the app put up is also kept up while the room is still reading it aloud. A hold restarts the Clear after time from Settings → Outputs, or two minutes when that is off, up to three times for a verse.'
           ]
         },
         {
@@ -246,7 +244,7 @@ export const TRANSCRIPTION: DocGroup = {
             '“next verse”, “previous verse”, “go to verse 5”',
             '“next chapter”, “previous chapter”',
             '“next slide”, “previous slide”',
-            '“clear screen”, “blackout”'
+            '“clear screen”'
           ]
         }
       ]

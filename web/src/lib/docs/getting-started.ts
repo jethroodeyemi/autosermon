@@ -60,8 +60,8 @@ export const GETTING_STARTED: DocGroup = {
             'Choose Update and restart, or Later. AutoSermon closes and reopens on the new version.'
           ],
           list: [
-            'To check now: Help → Check for Updates… (on a Mac, AutoSermon → Check for Updates…), or Settings → Version → Check now.',
-            'In Settings → Version, Update status offers Download, then Install and restart. Release notes shows what changed.',
+            'To check now: Help → Check for Updates… (on a Mac, AutoSermon → Check for Updates…), or Settings → General → Check for updates.',
+            'In Settings → General, Update status offers Download, then Install and restart. Release notes shows what changed.',
             'If the button reads Download on a Mac, it opens the new version in your browser. Quit AutoSermon, open the download and drag AutoSermon into Applications.',
             'A Microsoft Store copy is updated by the Store.'
           ],
@@ -115,14 +115,14 @@ export const GETTING_STARTED: DocGroup = {
         {
           h: 'Permissions',
           p: 'Allow asks the system for access: the microphone for transcription and verse detection, the camera for video recording. Network cannot be requested; Check reads its state again.',
-          note: 'Denied by mistake? Allow AutoSermon in the system’s privacy settings, then check Settings → Permissions.'
+          note: 'Denied by mistake? Allow AutoSermon in the system’s privacy settings.'
         },
         {
           h: 'Theme and finishing',
-          p: 'Default theme sets the look new service items start with; change it later in Settings → Themes. Ready lists your choices. Open AutoSermon closes setup and starts a short tour of the main screen.',
+          p: 'Default theme sets the look new presentations start with; change it later in Settings → Themes. Ready lists your choices. Open AutoSermon closes setup and starts a short tour of the main screen.',
           list: [
             'Skip setup, or Esc, closes setup without the tour.',
-            'Run setup again and Interactive tour are in the account menu (the round button at the right of the header). Settings → Version has them too, as Setup → Open and Tour → Start.'
+            'Run setup again and Interactive tour are in the account menu (the round button at the right of the header). Settings → General has them too, as Setup → Open and Tour → Start.'
           ]
         }
       ]
@@ -146,7 +146,7 @@ export const GETTING_STARTED: DocGroup = {
           p: 'The first time, the Live transcription panel shows Setting up transcription and a percentage until the speech model is ready. If you press Start before then, transcription starts when it is ready.',
           steps: [
             'Open Settings from the account menu at the right of the header, or press Ctrl+, (⌘, on a Mac).',
-            'Open Transcription, then the Microphone tab. Choose your input, press Test and speak. The Input level bar should move.',
+            'Open Transcription. Choose your input under Microphone, press Test and speak. The Input level bar should move.',
             'Press Stop test.'
           ],
           note: 'If setup fails, press Retry in the Live transcription panel, or Transcription settings to choose another model.'
@@ -164,13 +164,13 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: '4. Follow a song',
-          p: 'Auto in the header runs the order of service loaded in Timer, and follows its songs. A new install has an order of service, Sunday morning, and a playlist, Sample Service, with Amazing Grace and a Sample Sermon. Sunday morning’s Worship & Praise item sings from Sample Service.',
+          p: 'Auto in the header runs the schedule that is loaded, and follows its songs. A new install has a schedule, Sunday morning, and a playlist, Sample Service, with Amazing Grace and a Sample Sermon. Sunday morning’s Worship & Praise session sings from Sample Service.',
           steps: [
             'Click Auto in the header and choose Start — Sunday morning. This starts transcription and turns on Auto live.',
-            'Click Auto again. It now shows the item the service is on; choose Worship & Praise.',
+            'Click Auto again. It now shows the session the service is on; choose Worship & Praise.',
             'Sing or play the first line of Amazing Grace. Its slide goes up, and the slides move on as the lines are sung.'
           ],
-          note: 'Only songs in the item’s playlist are followed. To follow your own, add them to a playlist on the Presentation screen with + Add content → New song or Song files…, then choose that playlist under Songs when you edit the Timer item.'
+          note: 'Only what is linked to the session is followed. To follow your own songs, add them to a playlist on the Presentation screen with + Add content → Import text… or Import files…, then choose that playlist under Presentation or playlist when you edit the session on the Schedule screen.'
         },
         {
           h: '5. Stop',
@@ -191,7 +191,7 @@ export const GETTING_STARTED: DocGroup = {
         {
           h: 'Choose the input',
           steps: [
-            'Open Settings → Transcription → Microphone.',
+            'Open Settings → Transcription.',
             'Pick the input under Microphone. Default system microphone uses the computer’s default.',
             'If the list shows no names, press Test once and allow access.'
           ]
@@ -208,7 +208,7 @@ export const GETTING_STARTED: DocGroup = {
           h: 'Set the level',
           p: 'Set the level at the desk or the audio interface. AutoSermon has no gain control.',
           steps: [
-            'On the Microphone tab, press Test.',
+            'In Settings → Transcription, press Test.',
             'Have someone speak at preaching volume. The Input level bar should move with each phrase and fall back between them.',
             'If it barely moves, raise the send or the interface gain. If it stays near full, lower it: distorted audio loses words.',
             'Press Stop test.'
@@ -218,23 +218,22 @@ export const GETTING_STARTED: DocGroup = {
           h: 'Noise reduction and choirs',
           p: 'Noise reduction filters steady background noise but can cut held notes. It is off by default. Leave it off when there is singing, and always for choirs.',
           list: [
-            'Settings → Transcription → Microphone → Noise reduction.',
+            'Settings → Transcription → Noise reduction.',
             'Or ··· in the Live transcription panel → Noise reduction.'
           ]
         },
         {
           h: 'What else affects accuracy',
           list: [
-            'Recognition language, on the Transcription tab of Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, hears English only. For another language, install Small or Base; the page says which.',
+            'Language, in Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, hears English only. For another language, install Small or Base; the page says which.',
             'Speed. Check speed says whether Small or Base keeps up on this computer. A model that falls behind loses words.',
-            'Other programs. Streaming or video software running at the same time can slow transcription.',
-            'Sample rate. Match your audio interface; the default, 48 kHz, suits most USB interfaces.'
+            'Other programs. Streaming or video software running at the same time can slow transcription.'
           ]
         },
         {
           h: 'If nothing is heard',
           list: [
-            'A red banner in the Live transcription panel means microphone access was refused. Press Request access, or allow AutoSermon in the system’s privacy settings, then press Permissions.',
+            'A red banner in the Live transcription panel means microphone access was refused. Press Request access, or allow AutoSermon in the system’s privacy settings.',
             'On Windows, check that Settings → Privacy & security → Microphone lets desktop apps use the microphone.',
             'If the microphone is unplugged or in use, the banner offers Choose microphone.',
             'If the level bar moves in Test but no transcript appears, check Settings → Transcription for a model that is installed and selected.'
@@ -264,7 +263,7 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Plans and devices',
-          p: 'Each plan covers a number of computers signed in at once. Signing in again on the same computer reuses its seat. Settings → Account lists the plans, with yours marked current.',
+          p: 'Each plan covers a number of computers signed in at once. Signing in again on the same computer reuses its seat. Settings → Account shows yours.',
           list: [
             'How many computers each plan covers, and its price, is on autosermon.app/pricing.',
             'More computers than a plan covers, or several sites: Scale, by arrangement. Write to hello@autosermon.app.'
@@ -296,7 +295,7 @@ export const GETTING_STARTED: DocGroup = {
           list: [
             'Standard and above: Web output and ProPresenter output.',
             'Pro: Service summary export (Transcript history → Export) and 4K slide image export.',
-            'AI features work on every plan, with AutoSermon Cloud’s AI credits or your own AI provider: AI notes, the AI slide builder, Online Bible search, the assistant and Timer → Load schedule → From image (AI).'
+            'AI features work on every plan, with AutoSermon Cloud’s AI credits or your own AI provider: AI notes, the AI slide builder, Online Bible search, the assistant and Schedule → Schedules ▾ → From image (AI)….'
           ]
         },
         {

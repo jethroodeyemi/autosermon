@@ -29,6 +29,6 @@
 }
 .new { background: rgba(70, 167, 88, 0.14); color: var(--success); }
 .fix { background: rgba(240, 162, 75, 0.14); color: var(--warning); }
-.change { background: rgba(139, 156, 245, 0.14); color: var(--info); }
+.change { background: color-mix(in srgb, var(--info) 14%, transparent); color: var(--info); }
 
 @media (max-width: 700px) { .release { grid-template-columns: 1fr; gap: 12px; } .h1 { font-size: 32px; } }

@@ -6,114 +6,131 @@ export const RUNNING: DocGroup = {
     /* ------------------------------------------------------------ order of service */
     {
       id: 'order-of-service',
-      title: 'Order of service and timer',
-      crumb: 'Running a service / Order of service and timer',
-      lede: 'Build the running order on the Timer screen, time each part of the service, and let AutoSermon follow it.',
+      title: 'Schedule and timers',
+      crumb: 'Running a service / Schedule and timers',
+      lede: 'Build the order of service on the Schedule screen, choose the timer it runs on, and let AutoSermon follow it.',
       sections: [
         {
           h: 'Schedules',
-          p: 'The Timer screen holds one schedule at a time: the running order for a service. Its name is beside the Timer title; click it to rename the schedule.',
+          p: 'A schedule is the order of a service, made of sessions: Welcome, Worship, Sermon. Open Schedule in the header to make one. The screen holds one schedule at a time. Its name is beside the Schedule title; click it to rename it.',
           list: [
-            'Load schedule ▾ → Load schedule lists your saved schedules. Pick one to load it, or choose Start new schedule… and name it.',
-            'Save template saves a copy under a new name; the current schedule stays loaded. Save as template, on the Load schedule ▾ menu, does the same.',
-            'Schedules lists every saved schedule, with Load and × (delete). Save current as template is at the bottom.',
-            'Load schedule ▾ → Export schedule… saves the loaded schedule as a schedule file (.assched), for From file… on another computer.'
+            'Schedules ▾ lists your saved schedules: pick one to load it. New schedule… starts an empty one.',
+            'Timer ▾ is the timer its sessions run on, or None (see Timers).',
+            'Schedules ▾ → Save as template… saves a copy under a new name; the current schedule stays loaded.',
+            'Schedules ▾ → Export… saves the loaded schedule as a schedule file (.assched), for From file… on another computer.',
+            'Schedules ▾ → Manage schedules… lists every saved schedule, with Load and × (delete).'
           ],
-          note: 'A deleted schedule goes to Settings → Recovery, where Restore brings it back. Deleting the loaded schedule clears the Timer too.'
+          note: 'A deleted schedule goes to Settings → Recovery, where Restore brings it back. Deleting the loaded schedule leaves none loaded.'
         },
         {
           h: 'Getting a schedule in',
-          p: 'The first four are under Load schedule ▾ → Load schedule.',
+          p: 'The first three are on the Schedules ▾ menu.',
           list: [
             'From file… loads a schedule file (.assched), or the schedule in a service file (.assvc).',
-            'From image (AI) reads a photo or screenshot of a printed run sheet into the loaded schedule, in place of its items, and names it Imported schedule. Start a new schedule first to keep the one loaded. It needs an AI provider.',
+            'From image (AI) reads a photo or screenshot of a printed run sheet and shows the sessions it found. Name the schedule and add it, and it is loaded beside the ones you have. It needs an AI provider.',
             'From network… loads the schedule another AutoSermon computer on your network has, as a new schedule.',
-            'Build one from a playlist makes a schedule with one timed item per playlist item, named after the playlist with “(songs)” added. Each song’s item names the playlist under Songs. Load into timer schedule, on a playlist’s right-click menu, does the same.',
-            'File → Import… with a run sheet (Word, PDF or text) makes a schedule for each service on the sheet. Import the song sheets in the same pick and each service gets its own playlist, named under Songs on the items that sing from it.'
+            'File → Import… with a run sheet (Word, PDF or text) makes a schedule for each service on the sheet. Import the song sheets in the same pick and each service gets its own playlist, linked to the sessions that sing from it.'
           ],
           note: 'From network… needs the other computer’s local server running, with this computer’s IP address under Settings → Network → Network sync → Peers there. If it is missing, the message names the address to add.'
         },
         {
-          h: 'Adding items',
+          h: 'Adding sessions',
           steps: [
             'Press + Add session.',
-            'Name the item under Session, for example Praise & Worship.',
-            'Check the Type. It is guessed from the name; change it if the guess is wrong.',
-            'Set a Start time if the item has one. Left empty, the item follows the one before.',
-            'Set the Duration in minutes and, optionally, the Minister and Notes.',
-            'For a singing item, pick its playlist under Songs. For a sermon with slides, pick it under Presentation, where items are listed by folder. Type in either list to find one.',
+            'Name it under Session, for example Praise & Worship.',
+            'Check the Type. Automatic works it out from the name and what is linked; choose one if it is wrong.',
+            'Set a Start time if it has one. Left empty, the session follows the one before.',
+            'Set the Duration in minutes.',
+            'If you want, add the Minister and Notes.',
+            'Under Presentation or playlist, choose what the session uses: a playlist, or one presentation such as a song or the sermon slides. Type in the list to find one.',
             'Press Add session, or Ctrl+Enter (⌘Enter on a Mac).'
           ],
           list: [
-            'While Auto runs, a session follows only what it names under Songs and Presentation; one with no playlist puts no song up. To have it use the songs of the rest of the service, turn on Follow songs outside the session in Settings → Bible & AI → General.',
-            'Auto live, in the same dialog, sets what may go on screen by itself during this item: Use the setting (Settings → Bible & AI), Nothing, or your pick of Songs, Verses, Points, Applications, Quotes and Summaries. Nothing includes songs: the song slides are yours to put up. A row with its own choice shows a tag: Nothing auto, or Auto and the number chosen.',
+            'While Auto runs, a session follows what is linked to it, songs as they are sung and everything else as it is spoken; with nothing linked it puts no slide up. To have it use the songs of the rest of the service, turn on Follow songs outside the session in Settings → Bible & AI → General.',
+            'Auto live, in the same dialog, sets what may go on screen by itself during this session: Use the setting (the linked slides, with what Settings → Bible & AI allows), Nothing, or your pick of Slides, Verses, Points, Applications, Quotes and Summaries. Slides are those of the linked presentation or playlist; without them, you put the slides up yourself. A row with its own choice shows a tag: Nothing auto, or Auto and the number chosen.',
             'Each row has Start, Edit and ×. Right-click a row for Start, Edit, Duplicate, Move up, Move down and Delete.',
             'Drag rows to reorder them, or select one and press Alt+↑ or Alt+↓ (⌥↑ or ⌥↓ on Mac). Enter starts the selected row.',
             'Click the minister cell to type a name in place.',
-            'Trigger sends a chosen slide live when the item starts: pick the Service item and the Slide, each with a search box. It is offered only for items with no Songs playlist; an item imported or built from a playlist keeps the trigger it came with until you choose another playlist. Once fired, the ◈ trigger tag dims; Reset triggers arms them all again.'
+            'Trigger sends a slide live when the session starts: choose its Presentation, then the Slide. What is linked to the session is at the top of the list. Once fired, the ◈ trigger tag dims; Reset triggers arms them all again.'
           ]
         },
         {
           h: 'Session types',
-          p: 'The Type sets what the app does in that part of the service. Each row shows its type as a tag. From the name reads the type from the session name.',
+          p: 'The Type sets what the app does in that part of the service. Each row shows its type as a tag. Automatic, the first choice, works it out from the session’s name and what is linked to it.',
           list: [
-            'Songs: while Auto runs, follows the songs on its playlist and puts them up, unless its Auto live leaves out Songs. Verses and notes stay off the screens unless the item has its own Auto live choice.',
+            'Songs: while Auto runs, finds the song being sung among those linked and puts its slides up. Verses and notes stay off the screens unless the session has its own Auto live choice.',
             'Sermon, Prayer, Scripture reading and Communion: verses go up, and so do AI notes (points, applications, quotes and summaries), as Auto live allows.',
             'Announcements, Offering, Closing and Other: verses only.'
           ]
         },
         {
-          h: 'The countdown',
-          p: 'Choose Countdown and set Hours, Minutes and Seconds, or choose Countdown to time and set a Target time. In the Hours, Minutes and Seconds fields, ↑ and ↓ change the value by 1, or by 10 with Shift held.',
+          h: 'Running the sessions',
+          p: 'Start on a row runs that session on the schedule’s timer, and the row shows the time left. Shift+N (Next session) starts the next one.',
           list: [
-            'Start and Pause run the clock (Shift+S). Reset returns it to the time you set.',
-            'A new type, time or target time takes effect when you press Reset.',
-            'Start on a row runs that item. Shift+N (Stage go next) starts the next item.',
-            'An item counts down to the end the order of service gives it, however late it began: its Start time plus its Duration, or with Use durations off the next item’s Start time. Dynamic adjustment, below, moves those ends. An item with no Start time runs its Duration from when it began; when Auto moves to it, that is when the room began it, not when Auto was sure.',
-            'Auto play starts the next item when the current one runs out.',
-            'Allow overrun keeps the clock counting below zero, in red, when an item runs over. Off, the clock stops at 0:00.',
-            'Use durations sets the clock to each item’s Duration. Off, an item runs until the next item’s Start time; an item without a start time, or the last one, still uses its duration.',
-            'Trigger once fires each slide trigger only the first time its item starts.',
-            'Dynamic adjustment: No adjustment, Compress remaining (shortens the items still to come so the service ends on time) or Shift all (moves every later start time).',
-            'Compact shows only the clock, the item and what is next. Exit compact, or Esc, leaves it.',
-            'Remote link copies the remote control address for a phone (see Web display and phone pages).'
+            'A session counts down to the end the schedule gives it, however late it began: its Start time plus its Duration, or with Use durations off the next session’s Start time. Dynamic adjustment, below, moves those ends. A session with no Start time runs its Duration from when it began; when Auto moves to it, that is when the room began it, not when Auto was sure.',
+            'On a timer of the type Elapsed time, a session counts up from when it began.',
+            'Auto play starts the next session when the current one runs out.',
+            'Use durations gives each session its Duration. Off, a session runs until the next one’s Start time; one without a start time, or the last one, still uses its duration.',
+            'Trigger once fires each slide trigger only the first time its session starts.',
+            'Dynamic adjustment: No adjustment, Compress remaining (shortens the sessions still to come so the service ends on time) or Shift all (moves every later start time).'
           ]
         },
         {
-          h: 'The Timer tab',
-          p: 'The Timer tab, beside Audio, Messages, Props, Stage and Macros on the right of the Presentation and Bible screens, runs the same timer without leaving the slides. Set its Type, Time and Allows overrun, then Start, Pause or Reset it; a new Type or Time takes effect when you press Reset. Below, each session of the loaded schedule has its own start button, and Next starts the one after the current session.'
+          h: 'Timers',
+          p: 'Timers are in the Timer tab, on the right of the Presentation and Bible screens. A new library has one, Session timer. Rename, change or delete it like any other, and press + New timer for more, such as a countdown to midnight that runs beside the service.',
+          list: [
+            'Press Start, Pause or Reset on a timer’s card. The arrow shows its settings: Name, Type and Time.',
+            'Type is Countdown (a length), Countdown to time (a time of day) or Elapsed time (counts up).',
+            'A new type or time on a timer that is running takes effect when you press Reset.',
+            'Allows overrun keeps the timer counting below zero, in red. Off, it stops at 0:00.',
+            'While a session runs on a timer, its card shows the session’s name. Reset gives the timer back its own time.',
+            'Slides, props, messages and stage layouts can each show any timer. Slide actions and macros can start, pause and reset one.',
+            'A timer that is running goes on when you close AutoSermon and open it again.',
+            'Right-click a timer to duplicate or delete it. What showed a deleted timer shows nothing in its place, and a schedule that ran on it has no timer.'
+          ]
+        },
+        {
+          h: 'Timer actions',
+          p: 'A timer can do something by itself at a time on its clock. In its settings, press + Add action, choose what it does, and type the time: 1:00 left, for example, or 5:00 elapsed on an Elapsed time timer.',
+          list: [
+            'Show slide puts up a slide, such as a full-screen countdown at 1:00 and a video at 0:00.',
+            'The rest are the actions a slide or a macro can have: Clear, Look, Stage, Props, Message, Media, Audio, Macro and more (see Slide actions).',
+            'Stage message… tells the platform the time is up: type Time up and set it to 0:00. It comes down when the timer is reset or the next session starts, unless another message has been put up since.',
+            'Click an action to change it, or × to remove it.'
+          ]
         },
         {
           h: 'Timer on screens',
-          p: 'Show timer, in Settings → Outputs → Timer, puts the countdown in the corner of every audience screen, and Timer on this screen, in Settings → Outputs → Screens, sets it for one screen (see Timer on a screen, in Scripture and AI notes). For a countdown on a slide, choose Add timer in the slide editor; it has its own format, Show session name, Hide when timer is inactive, When timer ends and On overrun options.'
+          p: 'A timer shows wherever you add one: on a slide, on a theme for every slide that uses it, on a prop to keep it up over everything, in a message, or in a stage layout. In the editor, choose Timer among the tools at the top; in the Text tab, choose its Timer and Format, Show name, Hide when timer is inactive, When timer ends, On overrun and Pulse each second.'
         },
         {
           h: 'Following the order of service',
           p: 'Auto in the header runs the loaded schedule: it follows the songs, puts up scripture and moves presentations on from what it hears.',
           steps: [
-            'Load the schedule on the Timer screen. Give the items start times: with them, the printed times move the service on. Without them, the app moves on from what it hears.',
+            'Load the schedule on the Schedule screen. Give the sessions start times: with them, the printed times move the service on. Without them, the app moves on from what it hears.',
             'Click Auto in the header and choose Start — followed by the schedule’s name.',
-            'AutoSermon starts transcription, turns Auto live on and places the service at the item due now. The Auto button then shows the current item.'
+            'AutoSermon starts transcription, turns Auto live on and places the service at the session due now. The Auto button then shows the current session.'
           ],
           list: [
-            'A Songs item stays open while the room is still singing, up to 20 minutes past its time. Everything after it then runs that much later.',
+            'A Songs session stays open while the room is still singing, up to 20 minutes past its time. Everything after it then runs that much later.',
             'A sermon with a presentation stays open while its slides are still moving.',
             'While a presentation is followed, the Auto menu shows its name and the slide it is on.',
-            'While Auto runs, transcription stays on and slide triggers do not fire.',
+            'While Auto runs, transcription stays on.',
+            'A session you start yourself opens on its trigger or, with none, on the first slide of the presentation linked to it. One that Auto moves to waits for what is sung or said.',
             'Auto live can be turned off while Auto runs: in the Detected panel, in the Auto menu, or with A. Nothing then goes up or comes down by itself, and the Auto button turns amber.',
             'Stop running the service, in the Auto menu, hands everything back.'
           ],
-          note: 'If starting shows “No songs to follow”, no session names a playlist with song items in it. Name a playlist under Songs on the singing items.'
+          note: 'If starting shows “Nothing to follow”, no session has a presentation or playlist linked. Choose one under Presentation or playlist when you edit a session.'
         },
         {
           h: 'Taking over',
-          p: 'If the app is on the wrong item, move it yourself. It stays where you put it for that item’s duration, and the rest of the schedule runs later by the same amount.',
+          p: 'If the app is on the wrong session, move it yourself. It stays where you put it for that session’s duration, and the rest of the schedule runs later by the same amount.',
           steps: [
-            'Open the Auto menu and click the item the service is really on, or press Start on its row in Timer.',
-            'The menu shows Held on and the item’s name.',
+            'Open the Auto menu and click the session the service is really on, or press Start on its row in Schedule.',
+            'The menu shows Held on and the session’s name.',
             'To go back to the printed times, choose Resume order of service.'
           ],
-          note: 'If you load a different schedule in Timer while Auto is running, the Auto menu offers Switch to that schedule. The running service does not change until you choose it.'
+          note: 'If you load a different schedule while Auto is running, the Auto menu offers Switch to that schedule. The running service does not change until you choose it.'
         }
       ]
     },
@@ -151,15 +168,12 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'Where files go',
-          p: 'Recordings go to the recordings folder in AutoSermon’s data folder, in a video and an audio folder. Choose another place with Settings → Recorder → Output folder.',
-          list: [
-            'Right-click the Recorder screen and choose Open recordings folder to see them.',
-            'Settings → Recorder → Recordings folder shows the free space, with Open folder beside it.'
-          ]
+          p: 'Recordings go to the recordings folder in AutoSermon’s data folder, in a video and an audio folder. Choose another place with Settings → Recorder → Output folder, which also shows the free space.',
+          list: ['To see them, right-click the Recorder screen and choose Open recordings folder, or press Open folder in Settings → Recorder.']
         },
         {
           h: 'File names',
-          p: 'Each file is named after the item shown as Current on the Timer when the take started, then the date and time. With no item, it uses the transcript’s title, or else Service. Settings → Recorder → File name chooses Session and time or Time only.',
+          p: 'Each file is named after the session that was running when the take started, then the date and time. With no session, it uses the transcript’s title, or else Service.',
           code: 'Sermon-2026-09-27_10-30-00.mp4'
         },
         {
@@ -215,14 +229,14 @@ export const RUNNING: DocGroup = {
             'Use the second microphone for transcription.',
             'Back up everything.'
           ],
-          note: 'When it needs something you have not said, such as a file, which item, a size or a start time, it asks, and lists the choices.'
+          note: 'When it needs something you have not said, such as a file, which presentation, a size or a start time, it asks, and lists the choices.'
         },
         {
           h: 'Files',
           p: 'Press the paperclip, or drop files on the drawer, up to 12 at a time.',
           list: [
             'Pictures, videos and audio go into the media library at once, ready to place.',
-            'Presentations and documents wait until you ask for them to be imported. It asks which folder they go in, or which item they join.'
+            'Presentations and documents wait until you ask for them to be imported. It asks which folder they go in, or which presentation they join.'
           ]
         },
         {
@@ -277,14 +291,13 @@ export const RUNNING: DocGroup = {
             'Clear audio: F5.',
             'Clear messages: F6.',
             'Clear video input: Shift+V.',
-            'Blackout: Shift+B.',
             'Start / stop transcription: Shift+T.',
             'Auto live on / off: A.',
             'Start / stop recording: Shift+R.',
-            'Start / pause stage timer: Shift+S.',
-            'Stage go next: Shift+N. Starts the next schedule item.',
-            'Quick timer: Shift+Space. Asks how many minutes, then starts a countdown without leaving the screen you are on.',
-            'Quick import: Shift+I.',
+            'Start / pause timer: Shift+S. The timer the current session is on, or the first one in the Timer tab.',
+            'Next session: Shift+N. Starts the next session of the schedule.',
+            'Quick timer: Shift+Space. Asks how many minutes, and which timer if there are several, then starts a countdown without leaving the screen you are on.',
+            'Import text: Shift+I.',
             'Slide search: Ctrl+K (⌘K on Mac).',
             'Open AI assistant: Shift+A.',
             'Settings: Ctrl+, (⌘, on Mac).'
@@ -296,8 +309,8 @@ export const RUNNING: DocGroup = {
           list: [
             'Esc closes the dialog or panel on top, or leaves the field you are typing in.',
             'Shift+Enter sends the selected verse, search result or Detected card live on the Bible screen.',
-            'Enter sends the selected verse in the chapter browser live, when Go live on Enter key is on.',
-            'Enter on a Timer row starts that item. Alt+↑ and Alt+↓ (⌥↑ and ⌥↓ on Mac) move it.',
+            'Enter sends the selected verse in the chapter browser live.',
+            'Enter on a row of the Schedule screen starts that session. Alt+↑ and Alt+↓ (⌥↑ and ⌥↓ on Mac) move it.',
             'Ctrl+Enter (⌘Enter on Mac) saves the session dialog.',
             '→, ←, PageDown and PageUp always step through the slides, or the verses on the Bible screen, even with Next slide or Previous slide turned off.',
             'In a field you are typing in, the keys type: shortcuts with Ctrl (⌘ on Mac) and the function keys still work there. Press Esc to leave the field and use the others.'
@@ -319,16 +332,16 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'Song-section keys',
-          p: 'On the Presentation screen, one key sends the first slide of a song section live, such as C for Chorus. The keys are set in Settings → Songs & lyrics (see Songs and following).',
+          p: 'On the Presentation screen, one key sends the first slide of a section live, such as C for Chorus. The keys are set in Settings → Songs & lyrics (see Songs and following).',
           note: 'A section key that a shortcut also uses, such as A for Auto live, runs the shortcut instead.'
         },
         {
           h: 'The menu bar',
           list: [
-            'File: New Playlist (Ctrl+Shift+N), New Item (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (⌥⌘B on a Mac), Restore from Backup…, Settings… (Ctrl+,), Exit.',
+            'File: New Playlist (Ctrl+Shift+N), New Presentation (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (⌥⌘B on a Mac), Restore from Backup…, Settings… (Ctrl+,), Exit.',
             'Edit: Undo, Redo, Cut, Copy, Paste, Delete, Select All, Find Slide… (Ctrl+K).',
             'View: Actual Size, Zoom In, Zoom Out, Toggle Full Screen.',
-            'Output: Audience On (Ctrl+Enter), Audience Off, Stage On, Stage Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display (Pick Automatically or a monitor), Looks (each saved look, then Edit Looks…).',
+            'Output: Audience On (Ctrl+Enter), Audience Off, Stage On, Stage Off, Clear Output (Ctrl+Shift+X), Looks (each saved look, then Edit Looks…), Output Settings….',
             'Help: Keyboard Shortcuts (Ctrl+/), Documentation, Report an Issue, Check for Updates…, Open Log Folder, About AutoSermon.'
           ],
           note: 'On a Mac, use ⌘ for Ctrl and ⌥ for Alt. About AutoSermon, Check for Updates… and Settings… are in the AutoSermon menu there, and there is a Window menu.'
@@ -344,14 +357,10 @@ export const RUNNING: DocGroup = {
             'Choose the action from the list beside it.'
           ],
           list: [
-            'Actions: Next slide, Previous slide, Clear output, Clear slide layer, Clear media layer, Clear props, Clear messages, Clear video input, Clear audio, Blackout on / off, Start timer, Pause timer, Reset timer, Stage go next, Start / stop transcription.',
+            'Actions: Next slide, Previous slide, Clear output, Clear slide layer, Clear media layer, Clear props, Clear messages, Clear video input, Clear audio, Start timer, Pause timer, Reset timer, Next session, Start / stop transcription.',
             'Press a mapping’s button to teach it a different control. Remove deletes it.'
-          ]
-        },
-        {
-          h: 'Testing MIDI out',
-          p: 'To check a cable and port, pick the Output device under MIDI device, set the Channel, Note and Velocity under Test note, and press Send test note. With nothing connected, the card says No MIDI outputs connected.',
-          note: 'If the page says MIDI is not available on this computer, or MIDI access was refused, mappings will not work either. Reconnect the device, then press Retry or Refresh devices.'
+          ],
+          note: 'If the page says MIDI is not available on this computer, or MIDI access was refused, mappings will not work. Reconnect the device, then press Retry or Refresh devices.'
         }
       ]
     },
@@ -361,7 +370,7 @@ export const RUNNING: DocGroup = {
       id: 'backups-updates',
       title: 'Backups and exports',
       crumb: 'Running a service / Backups and exports',
-      lede: 'Keep a copy of your library, restore it, and move services and items to another computer.',
+      lede: 'Keep a copy of your library, restore it, and move services and presentations to another computer.',
       sections: [
         {
           h: 'Backing up',
@@ -371,11 +380,11 @@ export const RUNNING: DocGroup = {
             'Click Back Up…, then choose where to save it. The file is named with the date, such as AutoSermon-backup-2026-09-27.asbak.'
           ],
           list: [
-            'Included: every item, playlist and folder, themes and their categories, props, messages and message themes, stage layouts, text import templates, schedules, media and its folders, and your settings, looks included.',
+            'Included: every presentation, playlist and folder, themes and their categories, props, messages and message themes, stage layouts, text import templates, schedules, media and its folders, and your settings, looks included.',
             'Not included: Bible translations, speech models, transcripts, recordings, your sign-in, API keys and the stream key.',
             'Without media files, a backup is a few megabytes and its name ends in -no-media. Use it to move your changes to a computer that already has the same media, such as from a laptop to the church computer.'
           ],
-          note: 'Keep a backup somewhere other than this computer, such as a USB drive or a cloud folder. A Microsoft Store copy keeps its data in the Store’s own folder for the app, and uninstalling deletes it, so back up first. Settings → Version → App data folder → Open folder shows where the library is.'
+          note: 'Keep a backup somewhere other than this computer, such as a USB drive or a cloud folder. A Microsoft Store copy keeps its data in the Store’s own folder for the app, and uninstalling deletes it, so back up first. Settings → General → App data folder → Open folder shows where the library is.'
         },
         {
           h: 'Restoring a backup',
@@ -384,13 +393,13 @@ export const RUNNING: DocGroup = {
             'Pick the .asbak file.'
           ],
           p: 'The backup replaces the whole library and your settings, and empties Recovery. It does not ask first. The library it replaces is saved, without its media, as a pre-restore backup in the library folder. If the backup uses media files this computer does not have, AutoSermon names them: add the same files to Media and they are back wherever they were used.',
-          note: 'To add a backup’s contents alongside your library instead, open it with File → Import…. For a service, item or theme file, use File → Import… too.'
+          note: 'To add a backup’s contents alongside your library instead, open it with File → Import…. For a service, presentation or theme file, use File → Import… too.'
         },
         {
-          h: 'Exporting a service or item',
-          p: 'File → Export… (Ctrl+Shift+E, or ⌘⇧E on Mac) saves the open playlist as a service file (.assvc), with its items, themes, media and the schedule that uses them. With no playlist open, it saves the open item (.asitem).',
+          h: 'Exporting a service or presentation',
+          p: 'File → Export… (Ctrl+Shift+E, or ⌘⇧E on Mac) saves the open playlist as a service file (.assvc), with its presentations, themes, media and the schedule that uses them. With no playlist open, it saves the open presentation (.asitem).',
           list: [
-            'Right-click a playlist and choose Export playlist, or an item and choose Export…, to export that one.',
+            'Right-click a playlist and choose Export playlist, or a presentation and choose Export…, to export that one.',
             'Themes export from Settings → Themes (right-click, Export), and text import templates from Settings → Text import templates.',
             'On the other computer, File → Import… (Ctrl+O, or ⌘O on Mac) adds them as new copies. Nothing already there is replaced.'
           ]
@@ -415,12 +424,12 @@ export const RUNNING: DocGroup = {
         {
           h: 'No audio, or the wrong microphone',
           steps: [
-            'Open Settings → Transcription → Microphone.',
+            'Open Settings → Transcription.',
             'Choose the microphone or mixer input under Microphone. If the names are missing, press Test once.',
             'Press Test and speak. The Input level bar should move.',
             'Leave Noise reduction off for a choir: it can cut held notes.'
           ],
-          note: 'If the transcript shows “Microphone access was denied”, press Request access in the message, or see Settings → Permissions. The recorder has its own microphone choices in Settings → Recorder.'
+          note: 'If the transcript shows “Microphone access was denied”, press Request access in the message, or Allow in Settings → Transcription. The recorder has its own microphone choices in Settings → Recorder.'
         },
         {
           h: 'The speech engine will not install or start',
@@ -451,20 +460,20 @@ export const RUNNING: DocGroup = {
             'Check the Detected panel on the Bible screen. A verse found there but not shown was held back, not missed.',
             'Auto live must be on, in the Detected panel. A paraphrase goes up by itself only at or above the percentage beside it (85 by default). An amber Auto button means it is off.',
             'A card marked Held back is a chapter heard without its verse; send it yourself.',
-            'During a Songs item, verses stay off the screens unless the item has its own Auto live choice.',
-            'The item’s Auto live, in the Timer, may be set to Nothing or leave out Verses.',
+            'During a Songs session, verses stay off the screens unless the session has its own Auto live choice.',
+            'The session’s Auto live, in Schedule, may be set to Nothing or leave out Verses.',
             'Settings → Bible & AI → General → Auto live sends must include Verses.',
             'A verse the followed presentation quotes goes up as that slide instead.'
           ]
         },
         {
-          h: 'Songs are not followed',
+          h: 'Songs or slides are not followed',
           list: [
-            'Songs are only followed while Auto is running. Check the header.',
+            'They are only followed while Auto is running. Check the header.',
             'An amber Auto button means Auto live is off. Turn it on in the Auto menu.',
-            'The item’s type must be Songs. Check the tag on its Timer row and change the Type if it is wrong.',
-            'The song must be in the playlist named under the item’s Songs. With none named, nothing is followed there unless Follow songs outside the session is on, in Settings → Bible & AI → General. Then it must be in the first playlist, in library order, that another item of the service names under Songs, or, if no item names one, the playlist holding an item a Trigger puts up. To be sure, name the playlist on this item.',
-            'The song must be a song item with its lyrics on slides.',
+            'The song or slides must be linked to the session, by themselves or in a playlist: choose them under Presentation or playlist when you edit it. With nothing linked, nothing is followed there unless Follow songs outside the session is on, in Settings → Bible & AI → General.',
+            'For singing, the session’s type must be Songs. Check the tag on its row in Schedule and change the Type if it is wrong.',
+            'The lyrics must be on the slides. A short song followed as speech is told by the Songs folder, by section names or by its CCLI number.',
             'If the Auto menu shows Held on, choose Resume order of service to go back to the printed times.'
           ]
         },
@@ -476,7 +485,6 @@ export const RUNNING: DocGroup = {
             'Make sure the screen is Enabled.'
           ],
           list: [
-            'Output → Choose Display moves the first output to another monitor.',
             'In Windows display settings, set the displays to Extend. Duplicated displays count as one screen.',
             '“All outputs are switched off” means no screen is enabled. Turn one on in Settings → Outputs.',
             'An output whose monitor is unplugged shows Disconnected under Display and opens nowhere else. Plug the monitor back in, or choose another Display.'
@@ -498,29 +506,29 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'A schedule will not load from another computer',
-          p: 'From network…, under Load schedule ▾ → Load schedule on the Timer screen, reads the schedule another AutoSermon computer has loaded.',
+          p: 'From network…, on the Schedules ▾ menu of the Schedule screen, reads the schedule another AutoSermon computer has loaded.',
           list: [
             '“No other AutoSermon computers found on this network”: press Start server on the other computer in Settings → Network, and connect both computers to the same network.',
             '“… does not share its schedule with this computer”: on that computer, add the address the message names under Settings → Network → Network sync → Peers.',
             '“… did not answer”: check that the other computer is on and its local server is running.',
-            'Without a network, use Load schedule ▾ → Export schedule… on one computer and From file… on the other.'
+            'Without a network, use Schedules ▾ → Export… on one computer and From file… on the other.'
           ]
         },
         {
           h: 'Camera or microphone blocked on a Mac',
           steps: [
-            'Open Settings → Permissions and press Request beside Microphone or Camera.',
-            'If it says Denied, open System Settings → Privacy & Security → Microphone (or Camera) and turn on AutoSermon.',
-            'Quit and reopen AutoSermon, then press Re-check.'
+            'Open the page of the device: Settings → Transcription for the microphone, Settings → Inputs or Recorder for a camera. While the system blocks it, Microphone access or Camera access is at the top.',
+            'Press Allow and answer the system’s question.',
+            'If nothing is asked, open System Settings → Privacy & Security → Microphone (or Camera), turn on AutoSermon, then quit and reopen it.'
           ],
-          note: 'On Windows, Request opens Windows privacy settings. Turn on access for the microphone or camera, and let desktop apps use it.'
+          note: 'On Windows, Allow opens Windows privacy settings. Turn on access for the microphone or camera, and let desktop apps use it.'
         },
         {
           h: 'A recording is empty',
           p: '“The video recording is empty. Check the selected device.” means no picture or sound reached the file, and no file was kept.',
           list: [
             'Close other programs that may hold the camera, such as video calls.',
-            'Check permission in Settings → Permissions.',
+            'If Settings → Recorder shows Camera access or Microphone access, press Allow.',
             'Reconnect the device, right-click the Recorder screen and choose Refresh devices.',
             'Pick the camera and microphone by name instead of the default.',
             'Make a short test take before the service.'
@@ -529,7 +537,7 @@ export const RUNNING: DocGroup = {
         {
           h: 'Update problems',
           list: [
-            '“Could not check for updates” or “Could not download the update”: check the internet connection, then press Try again in What’s new or Check now in Settings → Version.',
+            '“Could not check for updates” or “Could not download the update”: check the internet connection, then press Try again in What’s new or Check for updates in Settings → General.',
             '“Updates are not available for this installation”: download and install the current version from autosermon.app.'
           ]
         },

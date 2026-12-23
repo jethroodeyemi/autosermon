@@ -16,17 +16,15 @@ export const OUTPUTS: DocGroup = {
             'Enabled: whether this screen shows the program when you go live.',
             'Display: the monitor it fills. Pick automatically takes a free monitor, and No free display shows when there is none. Movable window turns the output into a placeholder.',
             'Type: Audience shows the program to the congregation. Stage shows a stage layout to the people on the platform, chosen under Stage layout (see Stage screens).',
-            'Background: the colour behind everything on an audience screen, black until you choose one. Clear puts it back to black. The colour stays during a blackout, so a green screen for keying stays green.',
-            'Timer on this screen: shows the countdown in the corner of an audience screen.',
-            'Blackout this screen: blacks out this screen alone.'
+            'Background: the color behind everything on an audience screen, black until you choose one. Clear puts it back to black. A video switcher can key out a green one.'
           ],
           note: 'With two or more monitors connected, the output on the screen AutoSermon runs on starts switched off each time the app opens. Switch it on under Enabled to show the program there too.'
         },
         {
           h: 'Telling the monitors apart',
-          p: 'The map at the top of the Display card shows the monitors as the computer arranges them, each in its own colour with its number, name and size. A monitor showing the program is tagged LIVE.',
+          p: 'The map at the top of the Display card shows the monitors as the computer arranges them, each in its own color with its number, name and size. A monitor showing the program is tagged LIVE.',
           list: [
-            'Identify, at the top of the Display card, shows each monitor its number, colour and the name of its screen for five seconds, the way ProPresenter does, so you can see which cable goes where.',
+            'Identify, at the top of the Display card, shows each monitor its number, color and the name of its screen for five seconds, the way ProPresenter does, so you can see which cable goes where.',
             'A monitor no screen is set to says Not used.'
           ]
         },
@@ -34,9 +32,8 @@ export const OUTPUTS: DocGroup = {
           h: 'Right-click a screen',
           p: 'Right-click an output, or its tile at the top of the Display card, for:',
           list: [
-            'Edit “<screen>” scripture theme…, which opens the theme that screen sets verses in, or Edit “<screen>” stage layout… on a stage screen.',
+            'Edit “<screen>” stage layout…, on a stage screen.',
             'Turn off or Turn on.',
-            'Black out or End blackout.',
             'Remove placeholder, on a placeholder, or Remove screen, on a screen whose monitor is unplugged.'
           ]
         },
@@ -65,15 +62,15 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'The Program preview',
-          p: 'The Program preview, on the Presentation and Bible screens, shows what is on the screens. The line under it says where the program is live, such as Live on Main screen, Livestream.',
+          p: 'The Program preview, on the Presentation and Bible screens, shows what is on the screens.',
           list: [
-            'The button at the bottom right chooses what the preview shows: All outputs tiles every screen, or pick one. Web display turns the web display on or off, and Output settings… opens Settings → Outputs.',
+            'The button at the bottom right chooses what the preview shows: All outputs tiles every screen, or pick one. The switch beside a screen, or beside Web display, turns it on or off. Output settings… opens Settings → Outputs.',
             'The button beside it switches looks (see Looks).',
-            'Right-click the preview to clear a layer, Edit scripture theme (the theme the screen shown sets verses in), Open on Display <n> (puts the first output on that monitor and turns Audience on), or open Output settings….'
+            'Right-click the preview to clear a layer or open Output settings….'
           ]
         },
         {
-          h: 'Clearing and blackout',
+          h: 'Clearing the screens',
           p: 'The program has six layers, bottom to top: video input, media, the slide or verse, props, messages and audio. Clear all, above the Program preview, takes them all down; the icons beside it clear one layer each and are lit while their layer has something on it. Right-click the preview for the same choices.',
           list: [
             'Clear all (F1): every layer. Output → Clear Output (Ctrl+Shift+X) does the same.',
@@ -81,8 +78,7 @@ export const OUTPUTS: DocGroup = {
             'Clear media (F3): the background. The slide stays.',
             'Clear props (F4), Clear audio (F5): the track from the Audio tab, and Clear messages (F6).',
             'Clear video input (Shift+V): the camera beneath the media (see Video inputs).',
-            'Blackout (Shift+B, or Output → Blackout) hides everything on every audience screen, props and messages included, without clearing it. The header shows Blacked out; click it to bring the screens back.',
-            'A screen blacked out on its own shows in the header too, such as Livestream blacked out. Clicking it ends every blackout.',
+            'For a black screen, use Clear all. Turning Audience off closes the screens instead, and a projector then shows the computer’s desktop.',
             'Clear after, on the Automatic slides card in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds: 120 by default, 0 to turn it off. What you put up yourself stays.',
             'Playback size, on the Video card in Settings → Outputs → Screens, is the largest video the screens play: a larger one plays from a lighter copy (see Media).'
           ]
@@ -93,7 +89,7 @@ export const OUTPUTS: DocGroup = {
           list: [
             'Default themes, in Settings → Outputs → Screens, sets the Scripture and AI notes themes for every screen set to Default. Each menu lists your categories, then the themes in each.',
             'To give one screen its own themes, and choose the text boxes the verse, reference and note go in, use the Looks card (see Scripture and AI notes).',
-            'To edit the theme a screen sets verses in, right-click the screen and choose Edit “<screen>” scripture theme….',
+            'To edit one of these themes, choose it under Themes ▾ → Theme in the header, or in Settings → Themes.',
             'To check every screen at once, choose All outputs in the menu under the Program preview.'
           ]
         },
@@ -125,6 +121,18 @@ export const OUTPUTS: DocGroup = {
             'Turn on Mirror for a camera facing the speaker, to flip it left to right.'
           ],
           note: 'A device that is unplugged keeps its place and says not plugged in. Plug it back in and it is used again.'
+        },
+        {
+          h: 'Framing and Auto framing',
+          p: 'Each video input has its own framing, below its settings, and every screen, the stream and the previews show the shot it makes. Use it for a camera set too wide, so the speaker fills the picture rather than standing small in it.',
+          list: [
+            'Zoom zooms into the picture, up to 4×. Pan and Tilt choose which part of it shows. Reset shows the whole picture again.',
+            'Auto framing keeps the person in the middle of the shot as they move, as a camera operator pans: it follows the first person it finds, the largest nearer the middle, and keeps to them when others are in the picture.',
+            'Zoom in to give Auto framing room to move. In a narrow box, such as a camera beside a slide, it can move the shot even at 1×.',
+            'If the person is lost for a moment, the shot waits. After a few seconds it goes back to the Pan and Tilt set, until someone is found again.',
+            'Auto framing runs only while the input is on show somewhere, and the line beside the switch says what it is doing: Following, or Looking for a person.'
+          ],
+          note: 'Auto framing downloads its person detector the first time it is turned on. A video input layer’s own Framing, in the slide editor, frames this shot again inside its box.'
         },
         {
           h: 'Audio inputs',
@@ -165,7 +173,7 @@ export const OUTPUTS: DocGroup = {
             'Theme: As designed, or a theme that restyles every slide on that screen.',
             'Scripture: Default, or the theme verses are set in on that screen. Verse and Reference, under it, choose the theme’s text boxes they go in (see Scripture and AI notes).',
             'AI notes: Default, or the theme AI notes are set in, with Note and Label under it.',
-            'Stage screens show their stage layout and are not part of a look. Neither is a screen’s Background colour.'
+            'Stage screens show their stage layout and are not part of a look. Neither is a screen’s Background color.'
           ],
           note: 'The first look is called Default and holds the screens as they were. The web display shows the layers of the screen it mirrors.'
         },
@@ -207,7 +215,7 @@ export const OUTPUTS: DocGroup = {
             'Built in, in the Scripture category: Full screen, Lower third, Upper half, Left aligned and Minimal. In AI notes: Lower third, Full screen, Upper half and Quote. Screens start on Full screen for scripture and Lower third for AI notes.',
             'None of them has a background, so the media layer, or the screen’s own color, shows behind the words.',
             'Any theme can set verses or notes, not only these.',
-            'To edit one, choose it under Themes ▾ → Theme in the header, or in Settings → Themes. Edit “<screen>” scripture theme…, on a screen’s right-click menu in Settings → Outputs → Screens, opens the one that screen uses.'
+            'To edit one, choose it under Themes ▾ → Theme in the header, or in Settings → Themes.'
           ]
         },
         {
@@ -248,16 +256,6 @@ export const OUTPUTS: DocGroup = {
             'A hidden region is a text box at 0% opacity.',
             'Show AI note type is a box named Title above the note.'
           ]
-        },
-        {
-          h: 'Timer on a screen',
-          p: 'The countdown from the Timer screen can sit in the bottom-right corner of any audience screen, with the current schedule item’s name above it. It turns red when the time runs over.',
-          list: [
-            'Show timer, in Settings → Outputs → Timer, turns the timer on or off for every screen at once.',
-            'Timer on this screen, on each audience screen in Settings → Outputs → Screens, then sets it for that screen alone.',
-            'Font size, in Settings → Outputs → Timer, sets the countdown’s size on every screen and the web display, in pixels on a 1920×1080 screen: 150 by default.',
-            'A stage screen shows the timer through a Timer object in its stage layout.'
-          ]
         }
       ]
     },
@@ -272,7 +270,7 @@ export const OUTPUTS: DocGroup = {
           p: 'A prop is a design that sits above the slides: a lower third, an announcements bar, your church’s name in a corner. Props are in the Props tab under the Program preview, on the Presentation and Bible screens.',
           list: [
             'Click a prop to put it up, and again to take it down. Several can be up at once; the last one put up is on top.',
-            'A red outline means it is on the screens. A dashed outline means it is up but the output is off or blacked out.',
+            'A red outline means it is on the screens. A dashed outline means it is up but the output is off.',
             'Right-click a prop to show or hide, edit, duplicate, rename or delete it. + makes a new prop and opens the Props editor.',
             'Filter finds a prop by name. The buttons beside it switch between a grid and a list, and Clear takes every prop down.',
             'Transition, under the props, sets how long props and messages take to fade in and out: 0.6 seconds by default.',
@@ -307,8 +305,8 @@ export const OUTPUTS: DocGroup = {
           list: [
             'Click a message to show it, and again to take it down. Several can be up at once, above the props.',
             'The pencil opens the message below the list: name, text, theme, a field for each fill-in, and Dismiss. Hide takes it down.',
-            'Add token puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
-            'A message with {Timer} shows the timer under its text, with Reset and Start, and its type and time under the arrow. Set it there, for example Countdown to time 10:00 for “The service begins in {Timer}”.',
+            'Add token puts a fill-in in the text: any of your timers, Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
+            '{Timer} is the Session timer. A message with it shows the timer under its text, with Reset and Start, and its type and time under the arrow. Set it there, for example Countdown to time 10:00 for “The service begins in {Timer}”. {Timer: Name} shows the timer of that name.',
             'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
             'Update shows new values on a message that is already up.',
             'Right-click a message to show or hide, edit, edit its theme, duplicate, rename or delete it. + makes a new one, Filter finds one by name or text, and Clear takes every message down.',
@@ -333,21 +331,20 @@ export const OUTPUTS: DocGroup = {
             'Under the screen that faces the platform, set Type to Stage.',
             'Choose its Stage layout.',
             'Click Stage in the header to turn the stage screens on.'
-          ],
-          note: 'Blackout leaves stage screens showing. Blackout this screen, on the stage screen itself, still blacks it out.'
+          ]
         },
         {
           h: 'Stage layouts',
           p: 'A stage layout arranges what a stage screen shows. New libraries start with Current & next, Pictures, Words only and Countdown.',
           list: [
             'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage, where + New layout makes one. Any layout can be renamed or deleted, the ones that come with AutoSermon too, except the last one.',
-            'Add objects from the toolbar: Current slide (text, picture or notes), Next slide (text or picture), Clock, Timer, Stage message, Item, Group, Text and Output. With a verse up, next is the verse after it. An Output object shows another screen, live, as it shows.',
+            'Add objects from the toolbar: Current slide (text, picture or notes), Next slide (text or picture), Clock, Timer, Stage message, Presentation name, Group, Text and Output. With a verse up, next is the verse after it. An Output object shows another screen, live, as it shows.',
             'Current slide and Next slide pictures use an audience screen’s theme and look: the first screen that is on, or the one chosen under Screen.',
-            'Drag an object to move it and its handles to resize it. It snaps to the edges and centre of the stage and of the other objects; hold Alt (⌥ on Mac) to move it freely. Shift-click or Ctrl-click selects several, and so does dragging a box across them from an empty part of the stage. Drag a row in Objects to put it in front of or behind another; the eye hides it.',
-            'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and the object’s own options: the Clock and Timer formats, the Timer’s Overrun colour and Show session name, the screen an Output object shows, and the Screen of a slide picture.',
-            'Visibility, on the Shape tab, shows an object only when its conditions are met, such as the stage message having text or the timer running.',
-            'The Text tab sets the font, size, colour, alignment, outline and shadow.',
-            'The slide editor’s keys work here: Delete, Ctrl+C, X, V and D, Ctrl+Z and Ctrl+Y, Ctrl+A, the arrows to nudge, Ctrl+S to save. Save layout keeps the changes.',
+            'Drag an object to move it and its handles to resize it. It snaps to the edges and center of the stage and of the other objects; hold Alt (⌥ on Mac) to move it freely. Shift-click or Ctrl-click selects several, and so does dragging a box across them from an empty part of the stage. Drag a row in Objects to put it in front of or behind another; the eye hides it.',
+            'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and the object’s own options: the Clock and Timer formats, which timer a Timer shows, its Overrun color and Show name, the screen an Output object shows, and the Screen of a slide picture.',
+            'Visibility, on the Shape tab, shows an object only when its conditions are met, such as the stage message having text or a timer running.',
+            'The Text tab sets the font, size, color, alignment, outline and shadow.',
+            'The slide editor’s keys work here: Delete, Ctrl+C, X, V and D, Ctrl+Z and Ctrl+Y, Ctrl+A, the arrows to nudge, Ctrl+S to save. Done saves and closes; the ⋯ menu has Save and Discard changes.',
             'To switch a stage screen’s layout during a service, click the arrows beside it in the Stage tab and pick a layout. Edit layout… is at the end of that list.'
           ]
         },
@@ -360,10 +357,9 @@ export const OUTPUTS: DocGroup = {
           ],
           list: [
             'The words stay in the box after a restart, ready to show again.',
-            'Show automatically, under the box, puts Words shown automatically (Time up, unless you change it) on the stage screens a set number of minutes before the timer ends, whether you run the timer or Auto runs the service. Hide when the timer is reset takes it down at Reset or when the next session starts.',
-            'An automatic message never replaces one you typed and showed.'
+            'To show one by itself, such as Time up when a timer ends, add it to the timer: in the Timer tab, open the timer, press + Add action and choose Stage message… (see Timer actions, in Schedule and timers). It comes down when the timer is reset or the next session starts.'
           ],
-          note: 'The message shows only on stage screens whose layout has a Stage message object. Its box flashes a few times when the message goes up or changes; turn this off, or change the colour, with Flash when shown in the stage layout editor.'
+          note: 'The message shows only on stage screens whose layout has a Stage message object. Its box flashes a few times when the message goes up or changes; turn this off, or change the color, with Flash when shown in the stage layout editor.'
         },
         {
           h: 'A multiview of your own',
@@ -386,8 +382,8 @@ export const OUTPUTS: DocGroup = {
           h: 'The local server',
           p: 'The local server runs the web display, the remote, the messages page and the upload page. Its home page links to each and lists this computer’s addresses.',
           list: [
-            'Start server and Stop server are in Settings → Network → Local server. Start with AutoSermon keeps it running.',
-            'Local IP address, on the same card, is the address other devices use to reach this computer. Copy copies it.',
+            'Start server and Stop server are in Settings → Network → Local server. Start with AutoSermon keeps it running. Stop server switches the web display off too.',
+            'Server status shows the address other devices use to reach this computer. Each page’s own address is on its card, with Copy beside it.',
             'Server port is 9876 unless you change it (1024–65535). After changing it while the server runs, press Restart server.'
           ],
           note: 'The other device must be on the same network. If it cannot connect, check that the computer’s firewall allows AutoSermon on that network.',
@@ -401,16 +397,15 @@ export const OUTPUTS: DocGroup = {
             'Copy the URL, or click Open to try it on this computer.',
             'Open the address on the other device and make the browser full screen.'
           ],
-          note: 'Turning Web display off stops the local server, which also stops the remote, the upload page, the HTTP API and sync. The Local server row and Port on the same card are the ones in Settings → Network.',
+          note: 'Turning Web display off stops the local server, which also stops the remote, the upload page, the HTTP API and sync.',
           code: 'http://192.168.1.24:9876/display'
         },
         {
           h: 'What it shows',
-          p: 'The web display follows the program: slides, verses, AI notes, the media layer, props and messages. It stays black while Audience is off or the screens are blacked out, with a note in the corner saying why.',
+          p: 'The web display follows the program: slides, verses, AI notes, the media layer, props and messages. It stays black while Audience is off, with a note in the corner saying why.',
           list: [
             'Mirrors picks the screen whose layers and themes it follows: the theme slides take, and the themes verses and AI notes are set in, in the text boxes its look chooses. First active screen by default.',
-            'Verse numbers and the translation follow Settings → Bible & AI → General. A reading stays in its first theme here: Then move to applies on the screens only.',
-            'The timer appears along the bottom when Show timer is on in Settings → Outputs → Timer, at the Font size set there.'
+            'Verse numbers and the translation follow Settings → Bible & AI → General. A reading stays in its first theme here: Then move to applies on the screens only.'
           ]
         },
         {
@@ -422,13 +417,13 @@ export const OUTPUTS: DocGroup = {
           p: 'A control page for a phone, showing what is on screen and the timer. It needs a PIN.',
           steps: [
             'In Settings → Network → Remote control, set a PIN of 4 to 8 digits. Until one is set, the remote stays locked.',
-            'Copy the Remote page address from the same card. On the Timer screen, Remote access link also starts the server and copies it.',
+            'Press Start server if it is not running, and copy the Remote page address from the same card.',
             'On the phone, open the address and enter the PIN.'
           ],
           list: [
             'Previous and Next step through the slides of the presentation on screen.',
-            'Clear output and Blackout.',
-            'Start, Pause and Reset for the timer.'
+            'Clear output.',
+            'Start, Pause and Reset for the timer the current session is on, or the first one in the Timer tab.'
           ],
           note: 'The phone asks for the PIN again after the PIN changes or the server restarts. After too many tries, the page asks you to wait a minute.',
           code: 'http://192.168.1.24:9876/remote'
@@ -486,11 +481,11 @@ export const OUTPUTS: DocGroup = {
             'autosermon-translation.txt: the translation, for scripture only.',
             'autosermon-status.txt: live or clear.'
           ],
-          note: 'The files are emptied whenever nothing is showing: after a clear, while off air and during a blackout.'
+          note: 'The files are emptied whenever nothing is showing: after a clear, and while off air.'
         },
         {
           h: 'Sync between computers',
-          p: 'AutoSermon computers on the same network can share what is on screen: the slide or verse, the media layer, props, messages, the stage message, blackout and the timer. Each computer still goes live on its own; libraries and settings are not shared.',
+          p: 'AutoSermon computers on the same network can share what is on screen: the slide or verse, the media layer, props, messages, the stage message and the timers. Each computer still goes live on its own; libraries and settings are not shared.',
           steps: [
             'On every computer, press Start server in Settings → Network.',
             'On the computer that leads, set Sync mode to Master.',
@@ -500,7 +495,7 @@ export const OUTPUTS: DocGroup = {
           list: [
             'Peer is two-way: set both computers to Peer and add each one’s address to the other.',
             'Each peer shows its state, such as connected or not reachable. Remove takes it off the list.',
-            'A computer in the Peers list can load this computer’s schedule with Load schedule → From network, whatever the sync mode.'
+            'A computer in the Peers list can load this computer’s schedule with Schedules ▾ → From network…, whatever the sync mode.'
           ]
         },
         {
@@ -530,11 +525,12 @@ export const OUTPUTS: DocGroup = {
             'GET /messages: every message, with its id, name, text, the fill-ins it needs (fields) and whether it is up.',
             'POST /messages/show with {"id": "…", "values": {"Child": "Sam"}} shows a message. Give one value per fill-in; with no values, the ones typed last are used. A fill-in left empty is refused.',
             'POST /messages/hide with {"id": "…"} takes a message down. POST /output/clear-messages takes every message down and leaves the props.',
-            'POST /output/blackout with {"on": true} or {"on": false}. With no body, it toggles blackout.',
+            'POST /output/blackout with {"on": true} makes every audience screen black and keeps what is up; {"on": false} brings it back. With no body, it toggles. The header shows Blacked out meanwhile; click it to bring the screens back.',
             'GET /macros: every macro, with its id, name, color, number of actions and collections.',
             'POST /macros/trigger with {"id": "…"} or {"name": "…"} runs a macro, as a click on it does.',
-            'GET /timer returns the timer. POST /timer/start, /timer/pause and /timer/reset control it; start and reset take an optional {"seconds": 300}. POST /timer/session with {"sessionId": "…"} starts a schedule item.',
-            'GET /schedule: the schedule loaded on the Timer screen.',
+            'GET /timer returns the timer the current session is on, or the first one. POST /timer/start, /timer/pause and /timer/reset control it; start and reset take an optional {"seconds": 300}. POST /timer/session with {"sessionId": "…"} starts a session of the schedule.',
+            'GET /timers: every timer, each with its id, name, mode, whether it is running, its seconds and the session running on it. POST /timers/start, /timers/pause and /timers/reset with {"id": "…"} or {"name": "…"} control one.',
+            'GET /schedule: the schedule that is loaded.',
             'GET /bible/verses?ref=John%203:16 reads verses, and GET /bible/search?q=… searches the Bible. Both take an optional translation; search also takes a limit (25 by default, up to 100).',
             'GET /transcript?limit=100: the latest transcript lines, up to 500.'
           ],
@@ -552,7 +548,7 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'Live updates',
-          p: 'To follow changes as they happen, open a WebSocket to /ws on the same port and subscribe to program, timer or transcript. The feed needs no token and is read-only. Each message names its channel in ch and carries the update in data. Send {"unsub": […]} to stop a channel.',
+          p: 'To follow changes as they happen, open a WebSocket to /ws on the same port and subscribe to program, timer, timers or transcript. The feed needs no token and is read-only. Each message names its channel in ch and carries the update in data. Send {"unsub": […]} to stop a channel.',
           code: 'ws://192.168.1.24:9876/ws\n{"sub": ["program", "timer", "transcript"]}'
         }
       ]

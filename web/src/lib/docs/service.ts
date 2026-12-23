@@ -12,64 +12,61 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open item’s slides (or, with a playlist open, all its items one after another) with the media dock under them in the middle, and the Program preview with the Audio, Messages, Props, Stage, Timer and Macros tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open presentation’s slides (or, with a playlist open, all its presentations one after another) with the media dock under them in the middle, and the Program preview with the Audio, Messages, Props, Stage, Timer and Macros tabs on the right. The Library tab lists folders and playlists at the top and what is in the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
-          h: 'Items and folders',
-          p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric. Each item is listed once; one found by its words shows the line and opens on that slide. The highlighted result shows beside the list, as Words or Slides; click a slide there to open the item at it. Enter opens the result in the Library tab, scrolled into view, and Shift+Enter sends it live. Ctrl+Enter (⌘Enter on Mac), or Add to playlist beside the list, adds it to the open playlist.',
+          h: 'Presentations and folders',
+          p: 'Everything you show is a presentation: a song’s words, sermon slides, announcements, readings or pictures. Each one lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric. Each presentation is listed once; one found by its words shows the line and opens on that slide. The highlighted result shows beside the list, as Words or Slides; click a slide there to open the presentation at it. Enter opens the result in the Library tab, scrolled into view, and Shift+Enter sends it live. Ctrl+Enter (⌘Enter on Mac), or Add to playlist beside the list, adds it to the open playlist.',
           list: [
             'New folder: on the Library tab, click the + beside Folders.',
             'Folders are listed A–Z, and so are the folders inside each one.',
-            'Click a folder or playlist to list its items below; click it again to close the list.',
+            'Click a folder or playlist to list what is in it below; click it again to close the list.',
             'Right-click a folder to Open, Rename or Delete it, or choose New folder inside.'
           ],
-          note: 'Deleting a folder deletes the folders and items in it too, after asking. They wait in Settings → Recovery, where Restore puts the folder back with everything that was in it, in the playlists it was in.'
+          note: 'Deleting a folder deletes the folders and presentations in it too, after asking. They wait in Settings → Recovery, where Restore puts the folder back with everything that was in it, in the playlists it was in.'
         },
         {
           h: 'Adding content',
-          p: 'Use + Add content above the slides, the + beside the item list, or right-click empty space on the Library tab. New items and imports ask which library folder they go in and, optionally, which playlist. The folder and playlist you chose last are chosen for you next time, with songs’ folder kept apart; opening another playlist offers that one instead.',
+          p: 'Use + Add content above the slides, the + beside the list on the Library tab, or right-click empty space there. New presentations and imports ask which library folder they go in and, optionally, which playlist. The folder and playlist you chose last are chosen for you next time, with songs’ folder kept apart; opening another playlist offers that one instead.',
           list: [
-            'New song: paste the lyrics. Section names such as [Chorus] or Verse 2: on their own line become the slides’ sections.',
-            'New presentation: an empty presentation. File → New Item (Ctrl+N, ⌘N on Mac) does the same.',
-            'Quick import (Shift+I): turn pasted or dropped text into slides, in the open item or a new presentation or song.',
+            'New presentation: an empty presentation. File → New Presentation (Ctrl+N, ⌘N on Mac) does the same.',
+            'Import text… (Shift+I): paste or drop lyrics, readings or notes, as a new presentation or as slides in the open one.',
+            'Import files…: PowerPoint, text, OpenLP, OpenSong and ProPresenter files, and song sheets in PDF or Word.',
+            'Import PowerPoint…: a .pptx, .ppsx, .ppt or .pps deck, as pictures, as slides you can edit, or as its text alone.',
             'Import a service…: a run sheet and song sheets, read together into playlists and an order of service.',
-            'PowerPoint…: a .pptx, .ppsx, .ppt or .pps deck.',
-            'Song files…: text, OpenLP, OpenSong and ProPresenter song files, and song sheets in PDF or Word.',
-            'Media: pictures and video as slides, from the media window.',
-            'Bible verse: opens the Bible screen.'
+            'Media…: pictures and video as slides, from the media window.'
           ],
-          note: 'The web display is switched on from the program panel (Output to preview ▾ → Web display) or Settings → Outputs → Web display. Other computers running AutoSermon are listed under Settings → Network → Available computers.'
+          note: 'The web display is switched on in the menu under the Program preview, or in Settings → Outputs → Web display. Other computers running AutoSermon are listed under Settings → Network → Available computers.'
         },
         {
-          h: 'Item options',
-          p: 'The ··· button above the slides, and the right-click menu of an item on the Library tab:',
+          h: 'Presentation options',
+          p: 'The ··· button above the slides, and the right-click menu of a presentation on the Library tab:',
           list: [
-            'Copy slides, to paste into another item.',
+            'Copy slides, to paste into another presentation.',
             'Download slide images: saves every slide as a PNG.',
-            'Export…: saves the item as a .asitem file.',
-            'Edit service item opens the slide editor; Reflow opens the reflow editor; Edit name renames the item.',
-            'Type: Song or Presentation. Only songs are followed while Auto runs the service.',
-            'Theme: restyles every slide in the item (see Themes and templates).',
+            'Export…: saves the presentation as a .asitem file.',
+            'Edit name: renames the presentation.',
+            'Edit slide, Reflow and Theme: the slide editor, the reflow editor, and a theme for every slide (see Themes and templates). Above the slides these are buttons of their own.',
             'Delete from library.'
           ]
         },
         {
           h: 'Playlists',
-          p: 'A playlist is one service’s running order. It points at library items, so editing a song in a playlist edits it in the library. Headings from the order of service loaded in Timer also show in the list; they cannot be moved or removed here.',
+          p: 'A playlist is one service’s running order. It points at presentations in the library, so editing a song in a playlist edits it in the library. Headings from the schedule that is loaded also show in the list; they cannot be moved or removed here.',
           steps: [
             'On the Library tab, click the + beside Playlists, choose New playlist and name it. File → New Playlist (Ctrl+Shift+N, ⇧⌘N on Mac) does the same.',
-            'Click a playlist to list its items below, in running order.',
-            'Add items with the + beside the item count, by dragging an item from a folder onto a playlist, or with Add to playlist on a library item’s right-click menu.',
+            'Click a playlist to list what is in it below, in running order.',
+            'Add presentations with the + beside the count, by dragging one from a folder onto a playlist, or with Add to playlist on its right-click menu.',
             'Drag rows to reorder them.',
             'Shift-click a row to pick a range and Ctrl-click (⌘-click on Mac) to add or take out one; Ctrl+A (⌘A) picks every row. Right-click or drag the picked rows to add them to a playlist, move them to a folder, take them out of the playlist, reorder, theme, export or delete them together. Delete (⌫ on Mac) takes them out of a playlist, or deletes them from a folder after asking; with no rows picked, Delete (⌘⌫ on Mac) does it to the selected row. The same works in a library folder’s list.',
             'To divide the list, choose Section heading… from the + menu and drag the heading into place. Right-click a heading to rename or remove it.'
           ],
-          note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Load into timer schedule, Move to a playlist folder or Delete it. Deleting a playlist leaves its items in the library.'
+          note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Move to a playlist folder or Delete it. Deleting a playlist leaves its presentations in the library.'
         },
         {
           h: 'Scrolling through a playlist',
-          p: 'With a playlist open, the slides show every item of it one after another, as in ProPresenter: each under its own bar, with its name, + for a new slide and the item’s menu (also on right-click), and headings as dividers. Scroll to read ahead; the playlist highlights the item you are in. Click a row to jump to its item, and click a slide in any item to send it live. Next and Previous carry on from the slide on the screens, into the next item. An item opened from a library folder shows on its own.',
-          note: 'Scrolling only moves the highlight in the playlist: the toolbar, Next with nothing up and the section keys stay with the item you last clicked or sent live.'
+          p: 'With a playlist open, the slides show every presentation of it one after another, as in ProPresenter: each under its own bar, with its name, + for a new slide and the presentation’s menu (also on right-click), and headings as dividers. Scroll to read ahead; the playlist highlights the presentation you are in. Click a row to jump to its presentation, and click a slide in any presentation to send it live. Next and Previous carry on from the slide on the screens, into the next presentation. A presentation opened from a library folder shows on its own.',
+          note: 'Scrolling only moves the highlight in the playlist: the toolbar, Next with nothing up and the section keys stay with the presentation you last clicked or sent live.'
         },
         {
           h: 'Playlist folders',
@@ -79,25 +76,42 @@ export const SERVICE: DocGroup = {
             'Click a folder to open or close it.',
             'Drag a playlist or a folder onto a folder to put it inside, or between two rows to move it there. Move to, on the right-click menu, does the same.',
             'Right-click a folder for New playlist and New playlist folder inside it, Rename, Move to and Delete.',
-            'Deleting a folder deletes the playlists in it, after asking. They wait in Settings → Recovery; the items in them stay in the library.'
+            'Deleting a folder deletes the playlists in it, after asking. They wait in Settings → Recovery; the presentations in them stay in the library.'
           ]
         },
         {
           h: 'Slides and going live',
-          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide’s name, or its group, is under its thumbnail. Right-click a slide for Edit slide, or press E. ▶ Present sends the first slide and turns Audience on. If the audience screens are off or blacked out, the slide is marked as held; hover it to see why.',
+          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide’s name, or its group, is under its thumbnail. Right-click a slide for Edit slide, or press E. If the audience screens are off, the slide is marked as held; hover it to see why.',
           list: [
-            'Space, → or Page Down: next slide, continuing into the next item in the playlist at the end.',
+            'Space, → or Page Down: next slide, continuing into the next presentation in the playlist at the end.',
             'Backspace (⌫ on Mac), ← or Page Up: previous slide.',
             'Shift+Enter: send the selected slide live.',
-            'Enter: Quick edit the selected slide’s text. E or Ctrl+E (⌘E on Mac): open it in the slide editor. In a song, E jumps to the Ending instead (see Section hotkeys).',
-            'Ctrl+R (⌘R on Mac): open the item in the reflow editor at the selected slide.',
+            'Enter: Quick edit the selected slide’s text. E or Ctrl+E (⌘E on Mac): open it in the slide editor. In a presentation with an Ending, E jumps to it instead (see Section hotkeys).',
+            'Ctrl+R (⌘R on Mac): open the presentation in the reflow editor at the selected slide.',
             'Filter slides narrows the deck by text or section; Grid, List and Size change the view. In Grid, the slides are drawn at the size chosen, from the left of each row; at the slider’s right end one slide fills the width.',
-            'Add to quick outputs, on a slide’s right-click menu, copies the slide into an item named Quick outputs, for slides you show often.'
+            'Disable, on a slide’s right-click menu, takes the slide out of the running order without deleting it. Next, Previous and Auto pass over it, and the stage screens do not show it as the next slide. A click still sends it live. Enable, on the same menu, puts it back.'
+          ]
+        },
+        {
+          h: 'Slides that move on by themselves',
+          p: 'Go to next makes a presentation move on by itself, such as announcements before the service. Click its first slide and the rest follow.',
+          steps: [
+            'Open the presentation on the Presentation screen.',
+            'Click Go to next ▾ above the slides and choose how many seconds each slide stays up, or Custom… to type them.',
+            'Click the slide to start from.'
+          ],
+          list: [
+            'Loop to first slide, on the same menu, starts again after the last slide. It is on when you choose a time; turn it off to stop on the last slide.',
+            'To give one slide a time of its own, or None so that it waits for a click, right-click it and choose Go to next timer. Several slides can be selected first. The time shows under each slide.',
+            'While it runs, the live slide counts down to the next. Click another slide, or use Next or Previous, and it goes on from there. Clear stops it.',
+            'A slide with a video that plays once moves on after the video ends.',
+            'Disabled slides are passed over.',
+            'To turn it off, choose None on the Go to next menu.'
           ]
         },
         {
           h: 'Selecting several slides',
-          p: 'Shift-click selects a range and Ctrl-click (⌘-click on Mac) adds or removes one slide; neither sends anything live. Right-click the selection to copy, group, theme, duplicate, split or delete it, or to add an action. Split makes one slide per paragraph, or per line if there are no blank lines.',
+          p: 'Shift-click selects a range and Ctrl-click (⌘-click on Mac) adds or removes one slide; neither sends anything live. Right-click the selection to copy, disable, group, theme, duplicate, split or delete it, or to add an action. Split makes one slide per paragraph, or per line if there are no blank lines.',
           list: [
             'Ctrl+A (⌘A on Mac): select every slide.',
             'Ctrl+C and Ctrl+V (⌘C and ⌘V on Mac): copy and paste slides.',
@@ -110,9 +124,10 @@ export const SERVICE: DocGroup = {
           p: 'An action does something else as its slide goes live. Right-click a slide, or a selection, and choose Add action. Slides with actions show small icons in the corner of the thumbnail; hover them to see what they do.',
           list: [
             'Clear: All, Media, Props, Messages, Video input or Audio.',
-            'Media…, or Media action… on the same menu: put a picture or video from the media library on the media layer.',
+            'Media…: put a picture or video from the media library on the media layer.',
             'Props and Message: show or hide one. A message shows with the words last typed into it.',
-            'Timer: Start, Pause, Reset or Next session, or start a session from the loaded schedule.',
+            'Timer: Start, Pause or Reset a timer.',
+            'Schedule: Next session, or start a session of the loaded schedule.',
             'Look: switch every audience screen to a saved look (see Looks).',
             'Stage, Stage message… and Hide stage message: change what the stage screens show.',
             'Audio: play a track from the Audio tab.',
@@ -131,7 +146,7 @@ export const SERVICE: DocGroup = {
             'Edit… opens the macro: its name, color, icon, Trigger on startup, and its actions. Add action offers the same actions as a slide; the arrows change their order.',
             'Right-click a macro to add an action, change its color or icon, rename, duplicate, cut, copy, paste or delete it.',
             'Trigger on startup runs the macro each time AutoSermon opens.',
-            'Collections sort macros, as playlists sort items. Add to puts a macro in another collection too; Move to moves it. The ··· beside the collection makes, renames or deletes one.',
+            'Collections sort macros, as playlists sort presentations. Add to puts a macro in another collection too; Move to moves it. The ··· beside the collection makes, renames or deletes one.',
             'Drag a macro to change its place. Grid and List switch the view, and Tile size sets how big the tiles are.',
             'A slide can run a macro as it goes live: Add action → Macro (see Slide actions).'
           ],
@@ -140,9 +155,9 @@ export const SERVICE: DocGroup = {
         {
           h: 'Removing and restoring',
           list: [
-            'Remove from playlist, on the right-click menu of an item under a playlist, takes the item out of this service only.',
-            'Delete from library, on the right-click menu of an item under a folder, or under ··· above the slides, deletes the item and takes it out of every playlist.',
-            'Deleted items, folders, playlists and schedules wait in Settings → Recovery for 60 days, or as long as Keep deleted items for says. Restore puts one back; a restored item returns to its playlists, and a restored folder brings back the folders and items it held. Delete permanently removes one for good, and Empty recovery removes them all.'
+            'Remove from playlist, on the right-click menu of a presentation under a playlist, takes the presentation out of this service only.',
+            'Delete from library, on the right-click menu of a presentation under a folder, or under ··· above the slides, deletes the presentation and takes it out of every playlist.',
+            'Deleted items, folders, playlists and schedules wait in Settings → Recovery for 60 days, or as long as Keep deleted items for says. Restore puts one back; a restored presentation returns to its playlists, and a restored folder brings back the folders and presentations it held. Delete permanently removes one for good, and Empty recovery removes them all.'
           ],
           note: 'Deleted slides cannot be restored.'
         }
@@ -158,11 +173,11 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'Opening the editor',
-          p: 'The editor works on a copy of the item. Nothing changes in the library, or on the screens, until you save.',
+          p: 'Changes to a presentation are saved as you make them. A slide that is up stays as it is on the screens until you send it live again.',
           list: [
             'Click Edit slide above the deck, or Edit on a slide.',
             'Select a slide and press E or Ctrl+E (⌘E on Mac).',
-            'Choose ··· → Edit service item.',
+            'Right-click the presentation on the Library tab and choose Edit slide.',
             'Click Open full editor in Quick edit.'
           ]
         },
@@ -174,7 +189,8 @@ export const SERVICE: DocGroup = {
           h: 'Adding to a slide',
           list: [
             'Text box (T): double-click a text box to type in it, or select it and press Enter.',
-            'Timer: the running timer as 0:00 (M:S) or 00:00:00 (H:M:S), with what to do when it ends.',
+            'Fonts: the font list, at the top of the Text tab, has the fonts that come with AutoSermon and every font installed on this computer, with a search box. A computer without the font shows the words in Geist.',
+            'Timer: any of your timers (see Schedule and timers), as 0:00 (M:S), 00:00:00 (H:M:S) or the seconds alone, with what to do when it ends.',
             'Media: a picture or video layer, from the media window. Choose media… in the Layer tab replaces the selected layer’s picture or video; in the Slide tab it sets the background.',
             'Insert icon and Insert shape: pick from the built-in sets, a Parallelogram among the shapes. Shapes have Fill & stroke, a Color or a Gradient fill, and Corner radius in the Layer tab.',
             'HTML layer: your own HTML and CSS, in the HTML tab.',
@@ -186,10 +202,10 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Layers',
-          p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one, or the padlock to lock it in place: a locked layer cannot be moved, resized, turned or deleted until you unlock it. Right-click a layer to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back, Hide, Lock or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked. Text box background, also in the Text tab, puts a fill behind the words, with its Box colour, Box opacity and Corner radius.',
+          p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one, or the padlock to lock it in place: a locked layer cannot be moved, resized, turned or deleted until you unlock it. Right-click a layer to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back, Hide, Lock or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked. Text box background, also in the Text tab, puts a fill behind the words, with its Box color, Box opacity and Corner radius.',
           list: [
             'Arrow keys nudge the selected layers; hold Shift to move ten times as far.',
-            'A layer being moved or resized snaps to the slide’s edges and centre, and to the edges and centres of other layers, with a guide line where they meet. Hold Alt (⌥ on Mac) while dragging to move freely, or turn off Snap to slide and objects in the Canvas tab. A layer cannot be dragged completely off the slide.',
+            'A layer being moved or resized snaps to the slide’s edges and center, and to the edges and centers of other layers, with a guide line where they meet. Hold Alt (⌥ on Mac) while dragging to move freely, or turn off Snap to slide and objects in the Canvas tab. A layer cannot be dragged completely off the slide.',
             'Drag a box from beside the slide, or from a part of it with no layer, to select every layer it touches; hold Shift or Ctrl (⌘) to add them to the selection.',
             'Ctrl+A (⌘A on Mac) selects every layer on the slide.',
             'Ctrl+D (⌘D on Mac) duplicates the selection; Delete or Backspace removes it.',
@@ -203,11 +219,11 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'The slide list',
-          p: 'Right-click a slide in the list for Go live, Copy slide, Duplicate, Rename…, Group, Transition, Move up, Move down, Split on blank lines and Delete slide. Double-click a slide’s name to rename it; a slide with no name of its own is called by its group, or its number. The + above the list adds a slide.'
+          p: 'Right-click a slide in the list for Go live, Copy slide, Duplicate, Rename…, Disable, Group, Transition, Move up, Move down, Split on blank lines and Delete slide. Double-click a slide’s name to rename it; a slide with no name of its own is called by its group, or its number. The + above the list adds a slide.'
         },
         {
           h: 'Slide settings and notes',
-          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient or Media, with Dim. Media is a picture or a video. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations, at the top of the editor, sets the slide transition and its duration, and how each layer comes and goes (see Animations).',
+          p: 'The Slide tab holds the presentation’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient or Media, with Dim. Media is a picture or a video. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight color and lists the slide’s Actions. Animations, at the top of the editor, sets the slide transition and its duration, and how each layer comes and goes (see Animations).',
           note: 'To follow a presentation named in the order of service, Auto matches what is said against each slide’s notes, under the canvas. Write the point each slide makes, or the verse it leads to.'
         },
         {
@@ -231,26 +247,28 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Reflow editor',
-          p: 'To rework an item’s words across its slides, as in ProPresenter’s Reflow, click Reflow above the deck, choose Reflow on a slide’s or an item’s right-click menu, or press Ctrl+R (⌘R on Mac). Every slide’s words are listed on the left, each under its number and group, and the slides they make are on the right. Nothing changes in the library until you click Save or Done.',
+          p: 'To rework a presentation’s words across its slides, as in ProPresenter’s Reflow, click Reflow above the deck, choose Reflow on its right-click menu, or press Ctrl+R (⌘R on Mac). Every slide’s words are listed on the left, each under its number and group, and the slides they make are on the right. Changes are saved as you make them.',
           list: [
-            'Type in a slide’s words to change them; Enter adds a line. A slide with no text box takes one styled like the item’s other slides.',
+            'Type in a slide’s words to change them; Enter adds a line. A slide with no text box takes one styled like the other slides.',
             'Insert slide break, or Alt+Enter (⌥↵ on Mac), splits the slide at the cursor. The new slide has the same background, layers and style, and plays right after the first in a song’s arrangement.',
             'Backspace at the very start of a slide’s words joins it to the slide before. A slide a song’s arrangement also plays somewhere else stays a slide of its own.',
             '↑ on a slide’s first line and ↓ on its last move to the slide before and after.',
-            'Click a slide’s bar to set its group: the item’s groups, those in Settings → Songs, or New group….',
+            'Click a slide’s bar to set its group: the ones the presentation has, those in Settings → Songs, or New group….',
             'Click a thumbnail to go to its words. Text size and Size, at the bottom, set how big the words and thumbnails are.',
-            'Undo and redo: Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on Mac). × or Esc closes the editor, asking first if there are unsaved changes.'
+            'Undo and redo: Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on Mac). Done or Esc closes the editor.'
           ]
         },
         {
           h: 'Saving, closing and exporting',
           list: [
-            'Save (Ctrl+S, ⌘S on Mac) saves and keeps the editor open.',
-            'Save ▾ has Save and close, Save as theme… and Discard changes.',
-            '← Back or Esc closes the editor, asking first if there are unsaved changes.',
-            'Unsaved changes are kept as you work. If AutoSermon closes before you save them, in a crash or a power cut, the next start lists them in Recovered changes: Open restores them in the editor, Discard drops them, and Later keeps them for the editor to offer when you open that item again.',
+            'A presentation is saved as you work. Ctrl+S (⌘S on Mac) saves it at once.',
+            'Done, or Esc, saves and closes the editor. Closing AutoSermon saves too.',
+            'A theme, prop or message theme is saved when you press Done, or Save on the ⋯ menu (Ctrl+S, ⌘S on Mac), so the screens do not change while you work on it.',
+            'The ⋯ menu also has Save as theme… and Discard changes, which puts back what was there when you opened the editor.',
+            'If the changes could not be saved, the editor stays open and asks before it closes.',
+            'If AutoSermon closes in a crash or a power cut before the last changes were saved, the next start lists them in Recovered changes: Open restores them in the editor, Discard drops them, and Later keeps them for the editor to offer when you open it again.',
             'Undo and redo: Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on Mac).',
-            'The ↓ button above the slide list saves, then exports the slides as PNG images into a folder named after the item, in the folder you choose. Images are 1920×1080, or 3840×2160 on Pro.',
+            'The ↓ button above the slide list saves, then exports the slides as PNG images into a folder named after the presentation, in the folder you choose. Images are 1920×1080, or 3840×2160 on Pro.',
             '··· → Download slide images, on the Presentation screen, exports without opening the editor.'
           ]
         }
@@ -262,23 +280,24 @@ export const SERVICE: DocGroup = {
       id: 'themes-templates',
       title: 'Themes and templates',
       crumb: 'Slides and songs / Themes and templates',
-      lede: 'Give items a consistent look, and choose how pasted text becomes slides.',
+      lede: 'Give presentations a consistent look, and choose how pasted text becomes slides.',
       sections: [
         {
           h: 'Two different things',
           list: [
-            'A theme is a slide look: a background, a text style and any extra layers such as a logo. You apply it to an item.',
+            'A theme is a slide look: a background, a text style and any extra layers such as a logo. You apply it to a presentation.',
             'A theme’s extra layers lie under the slide’s own words and pictures, so a banner sits behind the Title and a slide’s full-screen picture covers an accent bar. To keep one on top, such as a logo, select it in the theme editor and choose Bring to front.',
+            'To show each slide small inside a box, such as beside a camera, select the box layer in the theme editor and tick Slides fit inside in the Layer tab. A slide’s own pictures and videos, its background picture or video, and text boxes the theme does not place are drawn scaled to fit in it. A theme has one such box.',
             'Verses and AI notes are set in themes too. Each screen’s look chooses the theme and the text boxes they go in (see Scripture and AI notes).',
-            'A text import template decides how Quick import splits text into slides.'
+            'A text import template decides how Import text splits text into slides.'
           ]
         },
         {
-          h: 'Applying a theme to an item',
+          h: 'Applying a theme to a presentation',
           steps: [
-            'Open the item on the Presentation screen.',
-            'Click Theme ▾ above the slides, or ··· → Theme. It lists your categories, then the themes in each with Show in menus ticked in Settings → Themes; the one new items start with is tagged Default. Manage themes… opens Settings → Themes.',
-            'Choose a theme. Every slide in the item takes its background and layers, such as a logo, and each text box takes the theme’s text box of the same name (see Text boxes by name).',
+            'Open the presentation on the Presentation screen.',
+            'Click Theme ▾ above the slides. It lists your categories, then the themes in each with Show in menus ticked in Settings → Themes; the one new presentations start with is tagged Default. Manage themes… opens Settings → Themes.',
+            'Choose a theme. Every slide in the presentation takes its background and layers, such as a logo, and each text box takes the theme’s text box of the same name (see Text boxes by name).',
             'To restyle only some slides, select them, right-click one and choose Theme.'
           ],
           note: 'A theme changes the slides themselves, so choosing another later replaces it, layers included. A screen whose look sets a Theme (Settings → Outputs → Screens → Looks) shows slides in that theme instead, on that screen only.'
@@ -294,11 +313,11 @@ export const SERVICE: DocGroup = {
             'Move to, on a theme’s right-click menu, files it in another category.',
             'Every theme menu lists your categories first, then the themes in each.',
             '+ New theme opens a new theme in the slide editor, filed in the category shown, or in My themes when All is shown.',
-            'Save as theme…, in the slide editor’s Save ▾ menu, makes a theme from the slide you are on.',
+            'Save as theme…, on the slide editor’s ⋯ menu, makes a theme from the slide you are on.',
             'Import brings in .astheme files; Export writes one.',
             'Show in menus offers a theme in the Theme menus on the Presentation screen.',
-            'Default theme for new items, at the top, sets the theme new items start with: items you make, and imported lyrics, song files, text and Import a service songs. PowerPoint and ProPresenter imports keep their own design.',
-            'New slides in an item take its theme: New slide, the editor’s Add slide, text pasted as a slide, Add as slide and Quick import. Duplicated and pasted slides keep their look.'
+            'Default theme for new presentations, at the top, sets the theme they start with: those you make, and imported lyrics, song files, text, a PowerPoint’s text and Import a service songs. Other PowerPoint imports, and ProPresenter’s, keep their own design.',
+            'New slides in a presentation take its theme: New slide, the editor’s Add slide, text pasted as a slide, Add as slide and Import text. Duplicated and pasted slides keep their look.'
           ]
         },
         {
@@ -323,7 +342,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Text import templates',
-          p: 'Settings → Text import templates holds the templates Quick import offers, starting with Announcement, Sermon Notes (AI), Prayer Points, Reading Slides and Lyrics Import. Edit changes one, + Add template makes your own, and right-click a template to Duplicate, Export or Delete it.',
+          p: 'Settings → Text import templates holds the templates Import text offers, starting with Announcement, Sermon Notes (AI), Prayer Points, Reading Slides and Lyrics Import. Edit changes one, saved as you make the changes; + Add template makes your own, and right-click a template to Duplicate, Export or Delete it.',
           list: [
             'Processing type Simple: split By line break, By blank line (paragraph), By sentence, or Every N lines.',
             'Regex: a new slide starts at each match of a pattern.',
@@ -343,42 +362,41 @@ export const SERVICE: DocGroup = {
       id: 'songs',
       title: 'Songs and following',
       crumb: 'Slides and songs / Songs and following',
-      lede: 'Keep songs as items with sections, jump between sections with one key, and let the app follow the singing.',
+      lede: 'Keep songs with their sections, jump between sections with one key, and let the app follow the singing.',
       sections: [
         {
-          h: 'Song items',
-          p: 'A song is an item whose type is Song. Its slides are usually grouped into sections such as Verse 1, Chorus or Bridge, each with a coloured label; to set one, right-click a slide and choose Group. The title, artist, copyright and CCLI number are in the slide editor’s Slide tab. To switch an item between song and presentation, choose ··· → Type above the slides, or Type on its right-click menu on the Library tab.'
+          h: 'Songs in the library',
+          p: 'A song is a presentation like any other. Its slides are usually grouped into sections such as Verse 1, Chorus or Bridge, each with a colored label; to set one, right-click a slide and choose Group. The title, artist, copyright and CCLI number are in the slide editor’s Slide tab. There is no type to choose: AutoSermon tells lyrics from their words. If a short song is not followed line by line, keep it in the Songs folder, name its sections or give it its CCLI number.'
         },
         {
           h: 'Getting songs in',
-          p: 'Only song items are followed. Make one in the app or import it.',
+          p: 'Make one in the app or import it.',
           list: [
-            '+ Add content → New song: paste the lyrics, with each section name on its own line as below.',
-            'Quick import: choose Song under Type when it makes a new item.',
+            '+ Add content → Import text… (Shift+I): paste the lyrics, with each section name on its own line as below.',
             'ProPresenter: the Songs library of a workspace, from Settings → Integrations → ProPresenter import.',
-            '+ Add content → Song files…: .txt or .md files with labelled sections, OpenLP and OpenSong .xml files, and ProPresenter .pro, .pro6 and .pro5 files.',
-            'Song sheets in PDF or Word, alone through Song files… or with a run sheet through Import a service….'
+            '+ Add content → Import files…: .txt or .md files with labeled sections, OpenLP and OpenSong .xml files, and ProPresenter .pro, .pro6 and .pro5 files.',
+            'Song sheets in PDF or Word, alone through Import files… or with a run sheet through Import a service….'
           ],
           code: 'Verse 1:\nAmazing grace, how sweet the sound\nThat saved a wretch like me\n\nChorus:\nMy chains are gone\nI have been set free\n\n[Bridge]\nThe earth shall soon dissolve like snow'
         },
         {
           h: 'Section hotkeys',
-          p: 'On the Presentation screen, press a section’s key to send the first slide of that section in the open item live: V for Verse, 1 to 4 for Verse 1 to 4, C for Chorus, B for Bridge, P for Pre-Chorus, T for Tag, I for Intro, E for Ending and O for Outro. Change them in Settings → Songs & lyrics.',
+          p: 'On the Presentation screen, press a section’s key to send the first slide of that section in the open presentation live: V for Verse, 1 to 4 for Verse 1 to 4, C for Chorus, B for Bridge, P for Pre-Chorus, T for Tag, I for Intro, E for Ending and O for Outro. Change them in Settings → Songs & lyrics.',
           list: [
             'Section hotkeys turns them all on or off.',
-            'Only when a song is open keeps letter keys free in items that have no sections.',
             'Under Groups, click Set beside a section and press the new key; Backspace or Delete sets it to Off, and Esc cancels.',
-            'The checkbox at the end of a row turns that key on or off, and the colour sets the section’s label colour.',
-            'Reset groups restores the default keys and colours.'
+            'The checkbox at the end of a row turns that key on or off, and the color sets the section’s label color.',
+            'Reset groups restores the default keys and colors.'
           ],
           note: 'Section keys come before the Presentation screen’s own letter keys, so while E is the Ending key, use Ctrl+E (⌘E on Mac) to open the slide editor.'
         },
         {
           h: 'Following the singing',
-          p: 'While Auto in the header runs the service, with an order of service loaded in Timer, the app puts up the slide being sung and keeps its place through verses and repeated choruses. It follows only song items in the playlist the current item names under Songs; an item with none uses the playlist another item of the service names.',
+          p: 'While Auto in the header runs the service, with a schedule loaded, the app puts up the slide being sung and keeps its place through verses and repeated choruses. It follows the presentation or playlist linked to the session, and nothing outside it. The rest of a playlist, such as a sermon or the announcements, is followed as it is spoken.',
           list: [
-            'It looks for songs during items whose type is Songs, and when it hears singing elsewhere.',
-            'Each singing item names its playlist in its Songs field; only songs in that playlist are followed there.',
+            'It looks for songs during sessions of the type Songs, and when it hears singing in any other.',
+            'Link one in the session’s Presentation or playlist, on the Schedule screen.',
+            'A song you put up yourself is followed from its first words.',
             'With an AI provider set up, it asks the AI when it cannot tell which song is being sung.',
             'A song slide comes down about 45 seconds after the singing stops.',
             'While a verse is on the screens, song slides wait.'
@@ -387,10 +405,9 @@ export const SERVICE: DocGroup = {
         {
           h: 'Before the service',
           steps: [
-            'Put every song for the day in a playlist, and choose that playlist under Songs on each singing item.',
-            'Check that each one is a song (see Getting songs in).',
+            'Put every song for the day in a playlist, and choose it under Presentation or playlist on each singing session.',
             'Make the lyrics match what your choir sings, including the language and the repeats.',
-            'In the order of service, set the Type of each singing item to Songs.'
+            'On the Schedule screen, check that each singing session has the type Songs.'
           ]
         },
         {
@@ -466,7 +483,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Media as slides',
-          p: 'Drag a tile onto the slides, or right-click it and choose Add as slide, to add it to the open item as a full-screen slide. + Add content → Media, or Insert media on the slide grid’s right-click menu, opens the media window instead:',
+          p: 'Drag a tile onto the slides, or right-click it and choose Add as slide, to add it to the open presentation as a full-screen slide. + Add content → Media, or Insert media on the slide grid’s right-click menu, opens the media window instead:',
           list: [
             'Upload: files from this computer.',
             'Media library: files already in AutoSermon.',
@@ -479,7 +496,7 @@ export const SERVICE: DocGroup = {
           steps: [
             'Click Stock in the dock’s sidebar.',
             'Choose Stills or Motion, then search or click one of the suggested words.',
-            'Hover a result to see its author and licence, and click it to download it into All media.'
+            'Hover a result to see its author and license, and click it to download it into All media.'
           ],
           note: 'Stock needs an internet connection.'
         },
@@ -545,10 +562,10 @@ export const SERVICE: DocGroup = {
           h: 'ProPresenter library',
           p: 'Settings → Integrations → ProPresenter import reads a ProPresenter workspace: the folder holding Libraries, Media and Playlists. It opens Documents/ProPresenter when that folder exists; otherwise click Browse. Rescan reads the folder again. ProPresenter does not need to be installed.',
           steps: [
-            'Under Libraries, choose the libraries to import. A library called Songs imports as songs; the others import as presentations. All and None select every one or none.',
+            'Under Libraries, choose the libraries to import. A library called Songs brings in the words, which take your default theme; the others keep the design they have in ProPresenter. All and None select every one or none.',
             'Under Media, choose any media folders to copy into the media dock. They start off, and each shows its size.',
             'Under Playlists, All rebuilds every playlist in AutoSermon; None leaves them out.',
-            'Click Import. Stop ends it early, and items imported so far are kept.'
+            'Click Import. Stop ends it early, and what was imported so far is kept.'
           ]
         },
         {
@@ -556,35 +573,43 @@ export const SERVICE: DocGroup = {
           list: [
             'Each library becomes a library folder of the same name.',
             'Songs come in as words, with their ProPresenter sections.',
-            'Presentations come in as they were designed: every picture, video, text box and shape is a layer in its own place, and text keeps its font, size, colour, alignment, spacing, outline and shadow. Edit them in the slide editor like any slide.',
+            'The other libraries come in as they were designed: every picture, video, text box and shape is a layer in its own place, and text keeps its font, size, color, alignment, spacing, outline and shadow. Edit them in the slide editor like any slide.',
             'A cue’s media action, such as a background behind announcement slides, becomes that slide’s Media action.',
             'Media folders you choose are copied into the media dock, each on a shelf named after the folder.',
-            'Playlists are rebuilt from the imported items, so import their libraries too.'
+            'Playlists are rebuilt from the imported presentations, so import their libraries too.'
           ],
-          note: 'Importing again updates only what changed in ProPresenter. An item you edited in AutoSermon is replaced if its ProPresenter file has changed since.'
+          note: 'Importing again updates only what changed in ProPresenter. One you edited in AutoSermon is replaced if its ProPresenter file has changed since.'
         },
         {
           h: 'After a ProPresenter import',
-          p: 'The Import card shows how long it took and what changed: Items, Folders, Slides, Media and Playlists, as added, updated or unchanged. Anything to check is listed under them, such as pictures that could not be found in the Media folder, or playlist entries that point at a library you did not import.'
+          p: 'The Import card shows how long it took and what changed: Presentations, Folders, Slides, Media and Playlists, as added, updated or unchanged. Anything to check is listed under them, such as pictures that could not be found in the Media folder, or playlist entries that point at a library you did not import.'
         },
         {
           h: 'PowerPoint',
-          p: '+ Add content → PowerPoint… imports .pptx, .ppsx, .ppt and .pps files into the folder you choose. Hidden slides are left out. Each slide’s words and speaker notes go into its notes, which Auto uses to follow the deck as it is preached.',
+          p: '+ Add content → Import PowerPoint… takes .pptx, .ppsx, .ppt and .pps files. Pick the files, then choose how the slides come in, the folder, and a playlist if you want one:',
           list: [
-            'With PowerPoint installed, on Windows or a Mac, each slide is a picture of the slide exactly as it looks in PowerPoint.',
-            'On a Mac, the first import asks to let AutoSermon control PowerPoint: choose Allow. If it was refused, turn on Microsoft PowerPoint under AutoSermon in System Settings → Privacy & Security → Automation.',
-            'Without PowerPoint, and on Linux, slides are built with editable text boxes and pictures. Fonts, effects and SmartArt can differ, so check the deck before the service.',
-            'Old .ppt and .pps files need PowerPoint on Windows. Anywhere else, save them as .pptx first.'
+            'Images: each slide is a picture, exactly as PowerPoint shows it. This needs PowerPoint on the computer, on Windows or a Mac.',
+            'Editable slides: text, pictures, shapes, tables, backgrounds and videos are layers you can change in the slide editor. Charts and animations are left out, 3D and glow effects are not drawn, and a font this computer does not have is replaced, so check the deck before the service. The slides keep the deck’s design on every screen, whatever theme the screen has, until you give the presentation a theme.',
+            'Text only: the words of each slide, in one text box in your default theme. A slide with no words is left out.'
+          ],
+          note: 'On a Mac, the first import as images asks to let AutoSermon control PowerPoint: choose Allow. If it was refused, turn on Microsoft PowerPoint under AutoSermon in System Settings → Privacy & Security → Automation.'
+        },
+        {
+          h: 'Notes, hidden slides and old PowerPoint files',
+          list: [
+            'Each slide’s words and speaker notes go into its notes, which Auto uses to follow the deck as it is preached.',
+            'Hidden slides are left out.',
+            '.ppt and .pps files need PowerPoint on Windows. Anywhere else, save them as .pptx first.'
           ]
         },
         {
           h: 'Text and lyrics',
-          p: 'Quick import (Shift+I, or + Add content → Quick import) turns pasted text, or a dropped .txt or .md file, into slides. Choose a Template, pick the open item or New service item… under Import into, check the Preview, and click Import. The next time it opens on the template, Import into, Type, folder and playlist you chose.',
+          p: '+ Add content → Import text… (Shift+I) turns pasted text, or a dropped .txt or .md file, into slides. Choose a new presentation or the open one under Import into, check the Preview, and click Import. The next time it opens on the choices you made.',
           list: [
-            'With No template, each blank line starts a new slide.',
+            'With No template, Lines per slide sets how many lines go on each slide. A blank line, or a section name such as [Chorus] on its own line, also starts a new slide. With No limit, a slide runs to the next blank line.',
+            'Lyrics start at 2 lines per slide, and other text at No limit.',
             'Other templates, set up in Settings → Text import templates, split text other ways. An AI template needs an AI provider, and Preview with AI to show its slides.',
-            'Section names such as [Chorus] or Verse 2: on their own line become the slides’ sections.',
-            'A new item is a presentation unless you choose Song under Type. + Add content → New song opens the same window ready for lyrics.'
+            'Section names such as [Chorus] or Verse 2: on their own line become the slides’ sections.'
           ]
         },
         {
@@ -607,8 +632,8 @@ export const SERVICE: DocGroup = {
           h: 'AutoSermon files',
           p: 'File → Import… (Ctrl+O, ⌘O on Mac) opens any AutoSermon file. Every import is a new copy, so importing the same file twice gives you two.',
           list: [
-            '.assvc: a whole service, with its playlist, items, themes, media and order of service. File → Export… (Ctrl+Shift+E, ⇧⌘E on Mac) saves the open playlist as one.',
-            '.asitem: one song or presentation, from Export… under ··· above the slides or on the item’s right-click menu.',
+            '.assvc: a whole service, with its playlist, presentations, themes, media and order of service. File → Export… (Ctrl+Shift+E, ⇧⌘E on Mac) saves the open playlist as one.',
+            '.asitem: one presentation, from Export… under ··· above the slides or on its right-click menu.',
             '.astheme and .astpl: a theme or a text import template, exported from Settings → Themes and Settings → Text import templates.',
             '.assched: an order of service. .aslayout: a scripture or AI notes theme from an earlier version, which comes in as a theme.',
             '.asbak: the whole library, from File → Back Up… (⌥⌘B on a Mac).',
