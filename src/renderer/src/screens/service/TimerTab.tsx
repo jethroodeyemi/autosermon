@@ -14,6 +14,7 @@ import { freeTimerName, newAppTimer } from '@shared/timers'
 import { useStore } from '@/store'
 import { ConfirmDialog, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { TimerCard } from './TimerCard'
+import { isIdList, usePref } from './railPrefs'
 import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -24,16 +25,12 @@ export const TimerTab: React.FC = () => {
   const deleteTimer = useStore((st) => st.deleteTimer)
   const { push } = useToast()
   const { menu, openAt } = useMenu()
-  const [open, setOpen] = useState<ReadonlySet<Id>>(new Set())
+  /** The timers whose settings show: still open when the tab is come back to. */
+  const [open, setOpen] = usePref<Id[]>('autosermon.timers.open', [], isIdList)
   const [deleting, setDeleting] = useState<AppTimer | null>(null)
 
   const show = (id: Id, on: boolean): void =>
-    setOpen((was) => {
-      const next = new Set(was)
-      if (on) next.add(id)
-      else next.delete(id)
-      return next
-    })
+    setOpen((was) => [...was.filter((other) => other !== id), ...(on ? [id] : [])])
 
   const create = (timer: AppTimer): void => {
     void saveTimer(timer)
@@ -72,7 +69,7 @@ export const TimerTab: React.FC = () => {
           <TimerCard
             key={timer.id}
             timer={timer}
-            open={open.has(timer.id)}
+            open={open.includes(timer.id)}
             onOpen={(on) => show(timer.id, on)}
             onMenu={(e) => {
               e.preventDefault()
@@ -90,7 +87,11 @@ export const TimerTab: React.FC = () => {
         confirmLabel="Delete"
         danger
         onConfirm={() => {
-          if (deleting) void deleteTimer(deleting.id).catch((err: unknown) => push('error', `Could not delete “${deleting.name}”. ${errorText(err)}`))
+          if (!deleting) return
+          const gone = deleting
+          void deleteTimer(gone.id)
+            .then(() => show(gone.id, false))
+            .catch((err: unknown) => push('error', `Could not delete “${gone.name}”. ${errorText(err)}`))
         }}
         onClose={() => setDeleting(null)}
       />

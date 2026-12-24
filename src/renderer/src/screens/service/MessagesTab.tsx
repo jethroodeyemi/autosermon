@@ -30,6 +30,7 @@ import { blankMessage, copyMessage } from '@/lib/overlays'
 import { useAssetResolver } from './SlideCard'
 import { TransitionSlider } from './TransitionSlider'
 import { TimerCard } from './TimerCard'
+import { isIdOrNone, usePref } from './railPrefs'
 import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -77,7 +78,14 @@ export const MessagesTab: React.FC = () => {
   const { push } = useToast()
   const { menu, openAt } = useMenu()
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** The message open below the list: still open when the tab is come back to. */
+  const [selectedId, keepSelected] = usePref<Id | null>('autosermon.messages.open', null, isIdOrNone)
+  /** Whether it was opened since the tab was, and is to be brought into view. */
+  const openedHere = useRef(false)
+  const setSelectedId = (id: Id | null): void => {
+    openedHere.current = true
+    keepSelected(id)
+  }
   const [renaming, setRenaming] = useState<Message | null>(null)
   const [deleting, setDeleting] = useState<Message | null>(null)
   const [filter, setFilter] = useState('')
@@ -247,6 +255,7 @@ export const MessagesTab: React.FC = () => {
             up={up.has(selected.id)}
             ask={ask && ask.id === selected.id ? ask : null}
             open={open}
+            reveal={openedHere.current}
           />
         )}
       </div>
@@ -293,6 +302,13 @@ export const MessagesTab: React.FC = () => {
   )
 }
 
+/**
+ * What was last typed in each message's fill-ins, and the values the message
+ * held then. Main keeps them once the message is shown; until then they are
+ * here, for when the tab is come back to.
+ */
+const typed = new Map<Id, { over: string; values: Record<string, string> }>()
+
 /** One message, open for editing and for showing with its fill-ins. */
 const MessageDetail: React.FC<{
   message: Message
@@ -300,7 +316,9 @@ const MessageDetail: React.FC<{
   ask: Ask | null
   /** Where the list finds this message as typed, for a click on its row. */
   open: React.MutableRefObject<OpenMessage | null>
-}> = ({ message, up, ask, open }) => {
+  /** Opened just now, rather than still open from before the tab was. */
+  reveal: boolean
+}> = ({ message, up, ask, open, reveal }) => {
   const saveMessage = useStore((st) => st.saveMessage)
   const messageThemes = useStore((st) => st.messageThemes)
   const timers = useStore((st) => st.timers)
@@ -313,13 +331,17 @@ const MessageDetail: React.FC<{
 
   // Opened below the list, which in a short pane is out of sight: brought into view.
   useEffect(() => {
-    boxRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [])
+    if (reveal) boxRef.current?.scrollIntoView({ block: 'nearest' })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [name, setName] = useState(message.name)
   const [text, setText] = useState(message.text)
   const [seconds, setSeconds] = useState(String(message.dismiss === 'manual' ? 30 : message.dismiss))
-  const [values, setValues] = useState<Record<string, string>>(() => ({ ...message.values }))
+  const storedValues = JSON.stringify(message.values)
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const kept = typed.get(message.id)
+    return kept?.over === storedValues ? kept.values : { ...message.values }
+  })
   const [askingField, setAskingField] = useState(false)
 
   /*
@@ -329,10 +351,13 @@ const MessageDetail: React.FC<{
    */
   useEffect(() => setName(message.name), [message.name])
   useEffect(() => setText(message.text), [message.text])
-  const storedValues = JSON.stringify(message.values)
   /** What Show last sent: main keeps it on the message and the save comes back, which must not undo what was typed since. */
   const sent = useRef<Record<string, string> | null>(null)
+  const taken = useRef(storedValues)
   useEffect(() => {
+    // As it was when the message was opened: nothing new to take, and what was typed stays.
+    if (taken.current === storedValues) return
+    taken.current = storedValues
     const kept = Object.entries(message.values)
     if (sent.current && kept.length > 0 && kept.every(([k, v]) => sent.current?.[k] === v)) return
     setValues({ ...message.values })
@@ -349,7 +374,7 @@ const MessageDetail: React.FC<{
     )
     return [...new Set(shown)].filter((t): t is AppTimer => t !== undefined)
   }, [text, timers])
-  const [openTimer, setOpenTimer] = useState<Id | null>(null)
+  const [openTimer, setOpenTimer] = usePref<Id | null>('autosermon.messages.timer', null, isIdOrNone)
   const theme = messageThemes.find((t) => t.id === message.themeId) ?? messageThemes[0] ?? null
 
   /*
@@ -504,7 +529,11 @@ const MessageDetail: React.FC<{
             aria-label={field}
             data-fill-in={field}
             maxLength={FIELD_VALUE_MAX}
-            onChange={(e) => setValues((v) => ({ ...v, [field]: e.target.value }))}
+            onChange={(e) => {
+              const next = { ...values, [field]: e.target.value }
+              setValues(next)
+              typed.set(message.id, { over: storedValues, values: next })
+            }}
           />
         </label>
       ))}

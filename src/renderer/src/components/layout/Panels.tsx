@@ -41,11 +41,21 @@ interface PanelGroupProps {
   style?: React.CSSProperties
   /** Called with the pixel sizes of the non-flex panels whenever they settle. */
   onSizes?: (sizes: Record<string, number>) => void
-  /** Initial sizes restored from settings. */
+  /** The sizes settings hold, by panel: the ones it opens at, and follows when they change there. */
   initialSizes?: Record<string, number>
 }
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+/** The sizes settings hold for these panels, within each one's bounds. */
+const savedSizes = (panels: PanelSpec[], saved: Record<string, number> | undefined): Record<string, number> => {
+  const out: Record<string, number> = {}
+  for (const p of panels) {
+    const size = p.flex ? undefined : saved?.[p.id]
+    if (typeof size === 'number') out[p.id] = clamp(size, p.minSize ?? 120, p.maxSize ?? 900)
+  }
+  return out
+}
 
 /**
  * `children` must contain exactly one node per non-hidden panel, in the same
@@ -66,11 +76,8 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
 
   const [sizes, setSizes] = useState<Record<string, number>>(() => {
     const out: Record<string, number> = {}
-    for (const p of panels) {
-      if (p.flex) continue
-      out[p.id] = initialSizes?.[p.id] ?? p.defaultSize ?? 260
-    }
-    return out
+    for (const p of panels) if (!p.flex) out[p.id] = p.defaultSize ?? 260
+    return { ...out, ...savedSizes(panels, initialSizes) }
   })
   /*
    * The sizes as last set, drawn yet or not, which is what the handlers work
@@ -86,22 +93,19 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     setSizes(next)
   }
 
-  // Adopt persisted sizes once they arrive (settings load asynchronously).
-  const adopted = useRef(false)
-  useEffect(() => {
-    if (adopted.current || !initialSizes) return
-    const keys = Object.keys(initialSizes)
-    if (keys.length === 0) return
-    adopted.current = true
-    const next = { ...latest.current }
-    for (const p of panels) {
-      if (p.flex) continue
-      const v = initialSizes[p.id]
-      if (typeof v === 'number') next[p.id] = clamp(v, p.minSize ?? 120, p.maxSize ?? 900)
-    }
-    resize(next)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialSizes])
+  /*
+   * The sizes in settings are followed: taken when they load, and again when
+   * one of them changes there. The Presentation screen stays built behind the
+   * others and used to take them once, so a column or the media dock resized
+   * on the Bible screen was still its old size here. Taken as the group is
+   * drawn rather than after, so nothing moves once it is on screen.
+   */
+  const savedKey = panels.map((p) => (p.flex ? '' : (initialSizes?.[p.id] ?? ''))).join()
+  const [taken, setTaken] = useState(savedKey)
+  if (savedKey !== taken) {
+    setTaken(savedKey)
+    resize({ ...latest.current, ...savedSizes(panels, initialSizes) })
+  }
 
   const containerRef = useRef<HTMLDivElement>(null)
   const flexPanel = visible.find((p) => p.flex)

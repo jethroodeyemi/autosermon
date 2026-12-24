@@ -620,10 +620,10 @@ test('a box drawn to the edge scrolls the shelf and keeps selecting what comes i
 
 test('deck hotkeys do not fire from inside the dock', async () => {
   /*
-   * The dock lives inside the section that owns the deck's key handler, so
-   * its tiles are focusable children of it. Delete on a media tile used to
-   * open "delete these slides" for the deck above — destructive, and aimed
-   * at something the operator was not even looking at.
+   * The dock is shown inside the section that owns the deck's key handler,
+   * and was once drawn as part of it. Delete on a media tile used to open
+   * "delete these slides" for the deck above — destructive, and aimed at
+   * something the operator was not even looking at.
    */
   const items = await storeState<ServiceItem[]>(h.page, 'items')
   const target = items.find((i) => i.slides.length > 0)!

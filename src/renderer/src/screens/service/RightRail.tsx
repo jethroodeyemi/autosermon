@@ -3,16 +3,17 @@
  *
  * The program preview above, the Props, Messages and Stage pane below, split
  * by a handle the operator drags; the live transcript is in the Bible screen's
- * left column (TranscriptColumn.tsx). It is the same column on both screens, so it is one
- * component, and its sizes are one set: its width and its split are shared,
- * and dragging either on one screen moves it on the other. So are the left
- * column's width and the media dock's height: with sizes of their own, the
- * seams jumped every time the operator switched between the two screens.
+ * left column (TranscriptColumn.tsx). It is one column, moved between the two
+ * screens (sharedPanel.tsx), and its sizes are one set: its width and its
+ * split are shared, and dragging either on one screen moves it on the other.
+ * So are the left column's width and the media dock's height: with sizes of
+ * their own, the seams jumped every time the operator switched between the
+ * two screens.
  */
-import React, { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { createPortal } from 'react-dom'
+import React, { useCallback } from 'react'
 import { useStore } from '@/store'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import { sharedPanel } from '@/components/layout/sharedPanel'
 import { ProgramPanel } from './ProgramPanel'
 import { MediaTransport } from './MediaTransport'
 import { RailPane } from './RailPane'
@@ -134,66 +135,10 @@ const RightRailView: React.FC = () => {
   )
 }
 
-/* ------------------------------------------ one column for both screens */
+const shared = sharedPanel('data-rail-host', RightRailView)
 
-/*
- * The column is built once and moved between the two screens, not built
- * again with each. Built again, its program preview started a new decoder
- * for the video on the screens every time the operator switched, and with a
- * 1080p clip on the media layer the audience screen's own copy stalled while
- * the graphics card caught up; its tiles and preview were drawn from nothing
- * each time too. The element lives here: a screen puts it in its own column
- * (RightRail), and the app renders the column into it while one does
- * (RightRailHost).
- */
-let hostElement: HTMLDivElement | null = null
-const host = (): HTMLDivElement => {
-  if (!hostElement) {
-    hostElement = document.createElement('div')
-    hostElement.setAttribute('data-rail-host', '')
-    hostElement.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;width:100%'
-  }
-  return hostElement
-}
+/** The right column of a screen. */
+export const RightRail = shared.Slot
 
-/** How many screens are showing the column: one, or none between screens that have it. */
-let slots = 0
-const slotListeners = new Set<() => void>()
-const countSlots = (by: number): void => {
-  slots += by
-  slotListeners.forEach((listen) => listen())
-}
-const subscribeSlots = (listen: () => void): (() => void) => {
-  slotListeners.add(listen)
-  return () => slotListeners.delete(listen)
-}
-
-/**
- * Where a screen shows the column. The one element is moved in as the screen
- * opens: the old screen gives it up and the new one takes it in the same
- * task, so a video playing in it carries on rather than pausing.
- */
-const RailSlot: React.FC<{ className?: string }> = ({ className }) => {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const slot = ref.current
-    if (!slot) return
-    const el = host()
-    slot.appendChild(el)
-    countSlots(1)
-    return () => {
-      if (el.parentElement === slot) slot.removeChild(el)
-      countSlots(-1)
-    }
-  }, [])
-  return <div ref={ref} className={className} />
-}
-
-/** The right column of a screen. Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
-export const RightRail = React.memo(RailSlot)
-
-/** The column itself, rendered once into the shared element while a screen shows it; gone, with its videos, while none does. */
-export const RightRailHost: React.FC = () => {
-  const shown = useSyncExternalStore(subscribeSlots, () => slots > 0)
-  return shown ? createPortal(<RightRailView />, host()) : null
-}
+/** The column itself, rendered once while a screen shows it; gone, with its videos, while none does. */
+export const RightRailHost = shared.Host

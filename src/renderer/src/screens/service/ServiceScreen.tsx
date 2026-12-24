@@ -8,7 +8,7 @@
  * the panes themselves live in their own components.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
+import type { ServiceItem, Slide, Theme } from '@shared/types'
 import { POWERPOINT_FILTERS, type FileFilter } from '@shared/import-files'
 import { DECK_SIZES, PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
@@ -36,9 +36,9 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { DestinationDialog, type Destination } from '@/overlays/DestinationDialog'
-import { slideForAsset } from '@/components/media/shared'
 import { IMPORTED, pickAndImport } from '@/lib/importFiles'
 import { MediaDock } from './MediaDock'
+import { useAddMediaSlides } from './addMediaSlides'
 import { HeardRail } from './HeardRail'
 import { LibrarySidebar } from './LibrarySidebar'
 import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from './RightRail'
@@ -252,6 +252,7 @@ export const ServiceScreen: React.FC = () => {
   const deleteItem = useStore((st) => st.deleteItem)
   const deleteItems = useStore((st) => st.deleteItems)
   const addSlides = useStore((st) => st.addSlides)
+  const addMediaSlides = useAddMediaSlides()
   const addNewSlides = useStore((st) => st.addNewSlides)
   const updateSlide = useStore((st) => st.updateSlide)
   const updateSlides = useStore((st) => st.updateSlides)
@@ -746,28 +747,6 @@ export const ServiceScreen: React.FC = () => {
     [push]
   )
 
-  /**
-   * A media file becomes a slide on the open item.
-   *
-   * Double-clicking a tile in the dock, or its "Add as slide" entry, both land
-   * here. With nothing open there is nothing to add to, so it says so rather
-   * than inventing an item behind the operator's back — see DestinationDialog
-   * for why that guess is the wrong one.
-   */
-  /** A slide per asset, in the order given: a dock tile, or the dock's selection. */
-  const addMediaSlides = useCallback(
-    (assets: MediaAsset[], target: ServiceItem | null = item) => {
-      if (assets.length === 0) return
-      if (!target) {
-        push('warn', 'Open a presentation first.')
-        return
-      }
-      void addSlides(target.id, assets.map(slideForAsset))
-      push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
-    },
-    [addSlides, item, push]
-  )
-
   /** `toolbar` is the menu above the slides, beside its own Theme, Edit slide and Reflow buttons. */
   const itemMenuFor = useCallback(
     (target: ServiceItem, opts?: { canDelete?: boolean; toolbar?: boolean }): MenuItemSpec[] => [
@@ -1098,13 +1077,6 @@ export const ServiceScreen: React.FC = () => {
     (e: React.KeyboardEvent) => {
       const el = e.target as HTMLElement
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) return
-      /*
-       * The media dock lives inside this section, so its tiles are focusable
-       * children of the deck's key handler. Without this, Delete on a media
-       * tile opened the "delete these slides" dialog for the deck above it,
-       * and Space sent the next slide live from a panel that has no slides.
-       */
-      if (el.closest('[data-media-dock]')) return
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
       /*
@@ -1265,7 +1237,7 @@ export const ServiceScreen: React.FC = () => {
   const dropMediaOn = (assetIds: string[], target: ServiceItem | null): void => {
     // Read when dropped: the screen does not re-render for every media change.
     const byId = new Map(useStore.getState().media.map((a) => [a.id, a]))
-    addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []), target)
+    addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []), target?.id)
   }
   const dropMedia = useStableCallback((assetIds: string[]) => dropMediaOn(assetIds, item))
 
@@ -1355,7 +1327,6 @@ export const ServiceScreen: React.FC = () => {
     ]
   )
   const selectAt = useStableCallback(onSelect)
-  const addMedia = useStableCallback(addMediaSlides)
   const menuForItem = useStableCallback(itemMenuFor)
   const menuForItems = useStableCallback(itemsMenuFor)
   const askDeleteItems = useStableCallback((targets: ServiceItem[]) => {
@@ -1560,7 +1531,7 @@ export const ServiceScreen: React.FC = () => {
           </div>
         )}
 
-        <MediaDock onAddSlides={addMedia} />
+        <MediaDock />
       </PanelGroup>
     </section>
   )

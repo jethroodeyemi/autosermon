@@ -242,8 +242,8 @@ describe('a change names what it changed', () => {
   it('a restore says once that the whole library changed', async () => {
     answers.file = join(fresh(), 'Backup.asbak')
     await call('doc:backup')
-    await call('library:saveItem', song('d'))
-    await settle()
+    // Announced, so no write of the launch is left to land among the restore's.
+    await Promise.all([nextChange(), call('library:saveItem', song('d'))])
     events = []
 
     const res = await call<{ ok: boolean }>('doc:restore', answers.file)

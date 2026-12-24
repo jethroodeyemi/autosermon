@@ -4,11 +4,10 @@
  * right.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { BibleTranslation, MediaAsset } from '@shared/types'
+import type { BibleTranslation } from '@shared/types'
 import { PanelGroup, type PanelSpec } from '@/components/layout/Panels'
-import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from '@/screens/service/MediaDock'
-import { Button, Tabs, cx, useToast } from '@/components/ui'
+import { Button, Tabs, cx } from '@/components/ui'
 import { useStore, type VerseTab } from '@/store'
 import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from '@/screens/service/RightRail'
 import { ChapterTab } from './ChapterTab'
@@ -67,32 +66,6 @@ export const BibleScreen: React.FC = () => {
 
   const { initialSizes, onSizes } = useRailPanelSizes('bible', PANEL_IDS, 'detected')
   const centrePanels = useDockSizes('bibleCentre', CENTRE_PANEL_IDS)
-
-  /**
-   * A media file becomes a slide on whichever item is open.
-   *
-   * Same rule as the Service tab: nothing is invented behind the operator's
-   * back, so with no item open it says so rather than guessing.
-   *
-   * The songs are read at the drop, not subscribed to: this screen would
-   * otherwise draw again whenever the library changed, for a drop it rarely gets.
-   */
-  const addSlides = useStore((st) => st.addSlides)
-  const { push } = useToast()
-  const addMediaSlides = useCallback(
-    (assets: MediaAsset[]) => {
-      if (assets.length === 0) return
-      const { items, activeItemId, ready } = useStore.getState()
-      const item = items.find((i) => i.id === activeItemId)
-      if (!item) {
-        push('warn', ready ? 'Open a presentation in the Presentation tab first.' : 'The library is still loading. Try again in a moment.')
-        return
-      }
-      void addSlides(item.id, assets.map(slideForAsset))
-      push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
-    },
-    [addSlides, push]
-  )
 
   /**
    * Installed translations are a screen-local read, so they come from IPC.
@@ -158,9 +131,9 @@ export const BibleScreen: React.FC = () => {
       </TranscriptColumn>
 
       {/*
-        The same media dock as the Service tab, under the centre pane.
-        Verses are picked here and a background is chosen for them here too,
-        so the library has to be reachable without leaving the screen.
+        The media dock, the one the Presentation screen has, under the centre
+        pane. Verses are picked here and a background is chosen for them here
+        too, so the library has to be reachable without leaving the screen.
       */}
       <PanelGroup
         id="bibleCentre"
@@ -235,7 +208,7 @@ export const BibleScreen: React.FC = () => {
         )}
       </section>
 
-        <MediaDock onAddSlides={addMediaSlides} />
+        <MediaDock />
       </PanelGroup>
 
       <RightRail className={s.rail} />

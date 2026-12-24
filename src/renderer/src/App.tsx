@@ -9,6 +9,7 @@ import { isMac } from '@/lib/chord'
 import { syncMacLights } from '@/lib/macLights'
 import { ServiceScreen } from '@/screens/service/ServiceScreen'
 import { RightRailHost } from '@/screens/service/RightRail'
+import { MediaDockHost } from '@/screens/service/MediaDock'
 import { BibleScreen } from '@/screens/bible/BibleScreen'
 import { lazyWithPreload, preloadLazy } from '@/lib/lazy'
 import { AssistantDrawer } from '@/overlays/AssistantDrawer'
@@ -319,8 +320,9 @@ const AppInner: React.FC = () => {
       {!isMac && <TitleBar />}
       <AppHeader />
       <Screens />
-      {/* The right column of the Presentation and Bible screens, kept across a switch between them (RightRail). */}
+      {/* The right column and the media dock of the Presentation and Bible screens: one of each, for both (sharedPanel). */}
       <RightRailHost />
+      <MediaDockHost />
 
       <AssistantDrawer />
       {/* Under the slide editor: the assistant can open that one over it. */}

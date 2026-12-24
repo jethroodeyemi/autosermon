@@ -1,5 +1,6 @@
 /**
- * The media library, docked along the bottom of the Service stage.
+ * The media library, docked along the bottom of the Presentation and Bible
+ * screens: one dock, moved between the two (sharedPanel.tsx).
  *
  * Media used to live behind a modal, which is the wrong shape for it: putting
  * a background on a slide is something an operator does while looking at the
@@ -34,6 +35,7 @@ import type { Folder, Id, MediaAsset, MediaCrop, MediaFit } from '@shared/types'
 import { browsableMedia } from '@shared/media'
 import { MEDIA_FITS, MEDIA_FIT_LABELS, assetFit, cropOf } from '@shared/media-fit'
 import { useStore } from '@/store'
+import { sharedPanel } from '@/components/layout/sharedPanel'
 import { newId } from '@/lib/id'
 import { isMac, keyLabel } from '@/lib/chord'
 import {
@@ -57,8 +59,7 @@ import {
   MEDIA_DRAG,
   VIDEO_EXT,
   backgroundForAsset,
-  mediaDragIds,
-  slideForAsset
+  mediaDragIds
 } from '@/components/media/shared'
 import {
   ALL_MEDIA,
@@ -109,13 +110,9 @@ import {
 } from './MediaBinTile'
 import { StockShelf } from './StockShelf'
 import { InputsShelf } from './InputsShelf'
+import { useAddMediaSlides } from './addMediaSlides'
 import { isTypingTarget } from '@/lib/typing'
 import s from './mediaBin.module.css'
-
-export interface MediaDockProps {
-  /** Adds a slide per asset to the open item, at the end, in the order given. */
-  onAddSlides: (assets: MediaAsset[]) => void
-}
 
 interface PromptState {
   kind: 'newFolder' | 'renameFolder'
@@ -158,7 +155,7 @@ const sameSet = (a: ReadonlySet<Id>, b: ReadonlySet<Id>): boolean =>
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
-const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
+const MediaDockView: React.FC = () => {
   const allMedia = useStore((st) => st.media)
   const folders = useStore((st) => st.mediaFolders)
   /*
@@ -177,6 +174,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const setOverlay = useStore((st) => st.setOverlay)
   const { menu, openAt } = useMenu()
   const { push } = useToast()
+  const addAsSlides = useAddMediaSlides()
   const clearMediaLayer = useCallback(
     () =>
       void clearMediaLayerRaw().catch((err: unknown) =>
@@ -190,8 +188,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   /*
    * Tile size, grid or list, and the sidebar: kept per booth in
    * settings.panels. Changed here at once and saved a moment later, so a
-   * slider drag is one write; followed when the other bin (the Bible screen
-   * has one) changes them.
+   * slider drag is one write; followed when they change there.
    */
   const saved = useMemo(() => readBinPrefs(panels), [panels])
   const savedKey = binPrefsToPanel(saved).join(',')
@@ -1092,7 +1089,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     layerAssetId === a.id
       ? { label: 'Clear media layer', onSelect: () => void clearMediaLayer() }
       : { label: 'Send to media layer', onSelect: () => sendToOutput(a) },
-    { label: 'Add as slide', onSelect: () => onAddSlides([a]) },
+    { label: 'Add as slide', onSelect: () => addAsSlides([a]) },
     { label: 'Fit', items: fitItems([a]) },
     { label: 'Move to', items: shelfItems([a]) },
     {
@@ -1120,7 +1117,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
    * those stay on a single tile's menu.
    */
   const selectionMenu = (list: MediaAsset[]): MenuItemSpec[] => [
-    { label: `Add ${list.length} as slides`, onSelect: () => onAddSlides(list) },
+    { label: `Add ${list.length} as slides`, onSelect: () => addAsSlides(list) },
     { label: 'Fit', items: fitItems(list) },
     { label: `Move ${list.length} files to`, items: shelfItems(list) },
     { sep: true },
@@ -1616,8 +1613,11 @@ const dragBadge = (e: React.DragEvent, count: number): void => {
   window.setTimeout(() => badge.remove(), 0)
 }
 
-/** What a dropped asset becomes on the deck. Exported so the screen can use it. */
-export { slideForAsset }
+/** Kept while neither screen shows it, as Presentation is: its pictures are not loaded again at every visit. */
+const shared = sharedPanel('data-dock-host', MediaDockView, { keep: true })
 
-/** Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
-export const MediaDock = React.memo(MediaDockView)
+/** The media dock of a screen. */
+export const MediaDock = shared.Slot
+
+/** The dock itself, rendered once for both. */
+export const MediaDockHost = shared.Host

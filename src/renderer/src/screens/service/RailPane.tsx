@@ -6,7 +6,7 @@
  * Timer, Audio and Macros, built so another tab is one more entry in TABS. Which one is open is
  * the store's (railTab), so the assistant can open one too.
  */
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { cx } from '@/components/ui'
 import s from './service.module.css'
 import r from './rail.module.css'
@@ -32,11 +32,28 @@ const TABS: Array<{ id: RailTab; label: string }> = [
   { id: 'macros', label: 'Macros' }
 ]
 
+/** How far each tab's list was scrolled when it was last open. */
+const scrolledTo: Partial<Record<RailTab, number>> = {}
+
 export const RailPane: React.FC = () => {
   const tab = useStore((st) => st.railTab)
   const setTab = useStore((st) => st.setRailTab)
+  const pane = useRef<HTMLElement>(null)
+  // A tab is built as it is opened: its list opens where it was left, not at the top.
+  useLayoutEffect(() => {
+    const list = pane.current?.querySelector(`.${r.body}`)
+    if (list) list.scrollTop = scrolledTo[tab] ?? 0
+  }, [tab])
   return (
-    <section className={r.pane} data-rail-pane={tab}>
+    <section
+      ref={pane}
+      className={r.pane}
+      data-rail-pane={tab}
+      onScrollCapture={(e) => {
+        const list = e.target as HTMLElement
+        if (list.classList.contains(r.body)) scrolledTo[tab] = list.scrollTop
+      }}
+    >
       <div className={r.tabsRow}>
         <div className={cx(s.sideTabs, r.railTabs)} role="tablist" aria-label="Rail">
           {TABS.map((t) => (
