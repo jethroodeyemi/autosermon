@@ -75,6 +75,8 @@ test('a timer left open is open when its tab is come back to, with the list wher
   await page.reload()
   await page.waitForSelector('header', { timeout: 20_000 })
   await libraryReady(page)
+  // The page open at the last close is saved a moment after it opens: too soon after that, the app opens on Bible.
+  await goTo(page, 'service')
   await expect(open).toHaveAttribute('aria-label', `Hide the settings of ${P} timer 6`)
   await open.click()
   await tab('Stage').click()

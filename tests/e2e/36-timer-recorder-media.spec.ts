@@ -959,17 +959,21 @@ test.describe('recorder', () => {
     // Started and stopped the way an operator does it, with Shift+R.
     await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await h.page.keyboard.press('Shift+R')
-    await expect.poll(async () => (await recStatus()).video.state).not.toBe('idle')
-    const file = (await recStatus()).video.file!
 
     if (cameras === 0) {
       /*
        * No camera at all (a CI machine, WSL). The take used to run its clock
        * on nothing until someone stopped it; it closes now, and says why.
+       * What it says is waited for: the take itself can open and close
+       * between two looks at its state.
        */
+      await expect(toast(/Nothing is being recorded: the camera could not be opened/)).toBeVisible()
       await expect.poll(async () => (await recStatus()).video.state, { timeout: 10_000 }).toBe('idle')
       return
     }
+
+    await expect.poll(async () => (await recStatus()).video.state).not.toBe('idle')
+    const file = (await recStatus()).video.file!
 
     /*
      * Stopped after two and a half seconds, which is less than some H.264
