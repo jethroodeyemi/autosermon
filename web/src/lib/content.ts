@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.16'
+export const APP_VERSION = '1.0.17'
 
 export interface Download {
   os: string
@@ -363,6 +363,18 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.17',
+    date: 'December 24, 2026',
+    title: 'Panels stay the way you left them',
+    items: [
+      { kind: 'FIX', text: 'A timer you open in the Timer tab stays open when you go to another tab or page, and after a restart.' },
+      { kind: 'FIX', text: 'A message you open in the Messages tab stays open too, with what you typed in it.' },
+      { kind: 'FIX', text: 'Each tab on the right opens where you last scrolled it.' },
+      { kind: 'FIX', text: 'A column or the media dock, resized on the Presentation or Bible page, has the same size on the other.' },
+      { kind: 'CHANGE', text: 'The Presentation and Bible pages show the same media dock, with the same shelf, filter and scroll position.' }
+    ]
+  },
   {
     v: '1.0.16',
     date: 'December 23, 2026',

@@ -1,12 +1,4 @@
-## Timers of your own, slides that run by themselves, and a simpler app
-- The Timer tab holds as many timers as you need, and slides, props, messages and stage layouts can each show any of them.
-- A timer can show a slide, put up a stage message or run any action at a time on its clock.
-- Go to next moves a presentation on by itself, with a loop. Disable makes Next pass over a slide.
-- Import PowerPoint asks how the slides come in: Images, Editable slides or Text only.
-- Font family lists every font on the computer.
-- The outputs menu under the Program preview turns each screen on and off.
-- Video inputs have Zoom, Pan, Tilt and Auto framing.
-- The Timer page is now Schedule, and a schedule runs on one timer.
-- A session is linked to one presentation or playlist, and Auto follows it.
-- Every editor has one button, Done, and saves as you work.
-- The menus and Settings are shorter.
+## Panels stay the way you left them
+- A timer or message you open on the right stays open when you go to another tab or page, and after a restart.
+- Columns and the media dock have the same size on the Presentation and Bible pages.
+- Both pages show the same media dock, with the same shelf, filter and scroll position.

@@ -12,7 +12,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open presentation’s slides (or, with a playlist open, all its presentations one after another) with the media dock under them in the middle, and the Program preview with the Audio, Messages, Props, Stage, Timer and Macros tabs on the right. The Library tab lists folders and playlists at the top and what is in the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them (the Bible screen has the same sizes): the Library and AI notes tabs on the left, the open presentation’s slides (or, with a playlist open, all its presentations one after another) with the media dock under them in the middle, and the Program preview with the Audio, Messages, Props, Stage, Timer and Macros tabs on the right. The Library tab lists folders and playlists at the top and what is in the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Presentations and folders',
@@ -430,7 +430,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The media dock',
-          p: 'The dock is under the slides on the Presentation and Bible screens; drag the divider up for more room. Its sidebar lists All media, your shelves, Stock and Video inputs; the sidebar button hides it, and the arrows go back and forward between places.',
+          p: 'The dock is at the bottom of the Presentation and Bible screens, the same one on both; drag the divider up for more room. Its sidebar lists All media, your shelves, Stock and Video inputs; the sidebar button hides it, and the arrows go back and forward between places.',
           list: [
             'Add media, at the bottom, or files dragged from your desktop onto the dock, add pictures and video to the open shelf, after the files already on it.',
             'The + beside the shelves makes a new one. Right-click a shelf to Rename or Delete it; its files stay in All media.',
