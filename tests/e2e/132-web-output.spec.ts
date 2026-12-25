@@ -100,8 +100,32 @@ const mediaLayer = (): Promise<MediaLayer> =>
     }
   })
 
+/**
+ * This computer's own screens show the clip as well. Blurring it on two of them
+ * at full size and in a browser takes a computer with four cores and no graphics
+ * card all it has, and the browser did not answer for 20 seconds. They are made
+ * small once they are up: a screen takes its monitor when it is shown.
+ */
+const smallScreens = (): Promise<void> =>
+  expect
+    .poll(
+      () =>
+        h.app.evaluate(async ({ BrowserWindow }) => {
+          const screens = BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes('projection.html'))
+          if (!screens.length || !screens.every((w) => w.isVisible())) return 0
+          for (const w of screens) {
+            if (w.isFullScreen()) w.setFullScreen(false)
+            w.setContentSize(480, 270)
+          }
+          return Math.max(...(await Promise.all(screens.map((w) => w.webContents.executeJavaScript('innerWidth') as Promise<number>))))
+        }),
+      { message: 'the screens stayed large', timeout: 15_000 }
+    )
+    .toBe(480)
+
 test('a media video keeps playing when its dim or fit is changed', async () => {
   test.setTimeout(120_000)
+  await smallScreens()
   const file = join(SCRATCH, 'loop.webm')
   writeFileSync(file, await recordClip())
   const [clip] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
