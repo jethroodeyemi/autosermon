@@ -37,11 +37,16 @@ const STREAM_KEY_FRAME_MS = 2000
 const TAKE_KEY_FRAME_MS = 1000
 /** How long an encoder has to hand over the last of what it makes. */
 const LAST_PIECE_MS = 10_000
+/** How many times a page is asked to be cut, how soon again, and how long its first cut frame is waited for. */
+const CUT_TRIES = 20
+const CUT_AGAIN_MS = 50
+const CUT_WAIT_MS = 1000
 const STREAM_AUDIO = 128_000
 const TAKE_AUDIO = 192_000
 
-/** A page capturing itself can have the picture cut to one of its elements (Region Capture), which TypeScript's own types do not have yet. */
+/** A page capturing itself can have the picture cut to one of its elements (Region Capture), and look at each frame of it: TypeScript's own types have neither yet. */
 declare const CropTarget: { fromElement: (element: Element) => Promise<object> } | undefined
+declare const MediaStreamTrackProcessor: (new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> }) | undefined
 type OwnPageTrack = MediaStreamTrack & { cropTo?: (target: object | null) => Promise<void> }
 
 export interface CaptureHost {
@@ -253,21 +258,55 @@ export class Capture {
         navigator.mediaDevices.getDisplayMedia({
           video: { width: { ideal: size.width, max: size.width }, height: { ideal: size.height, max: size.height }, frameRate: { ideal: size.fps, max: size.fps } },
           audio: false
-        })
+        }),
+        size
       )
     }
     return this.picture
   }
 
-  /** The page's picture cut to the stream's: pixel for pixel, at every scale a screen can have. */
-  private async cut(page: Promise<MediaStream>): Promise<MediaStream> {
+  /**
+   * The page's picture cut to the stream's: pixel for pixel, at every scale a screen can have.
+   *
+   * A capture that has only just begun can refuse ("Invalid target"): one in
+   * fifteen on a slow computer, and a 720p stream went out as 1268 × 720 with
+   * a black edge. So it is asked again. The first frame is of the whole page
+   * then, and can still be on its way once it is cut, so a cut one is waited
+   * for: what is made of the picture has the size of the first it is given.
+   */
+  private async cut(page: Promise<MediaStream>, size: PictureSize): Promise<MediaStream> {
     const stream = await page
     const element = this.host.element()
     const track: OwnPageTrack | undefined = stream.getVideoTracks()[0]
+    if (!element || !track?.cropTo || typeof CropTarget === 'undefined') return stream
+    // Looked at from before it is cut: a page that stands still has one frame of it and no more.
+    const frames = typeof MediaStreamTrackProcessor === 'undefined' ? null : new MediaStreamTrackProcessor({ track }).readable.getReader()
+    let late: ReturnType<typeof setTimeout> | undefined
     try {
-      if (element && track?.cropTo && typeof CropTarget !== 'undefined') await track.cropTo(await CropTarget.fromElement(element))
-    } catch {
+      const target = await CropTarget.fromElement(element)
+      for (let tries = 1; ; tries += 1) {
+        try {
+          await track.cropTo(target)
+          break
+        } catch (err) {
+          if (tries === CUT_TRIES) throw err
+          await new Promise((resolve) => setTimeout(resolve, CUT_AGAIN_MS))
+        }
+      }
+      late = setTimeout(() => void frames?.cancel().catch(() => undefined), CUT_WAIT_MS)
+      while (frames) {
+        const { value: frame, done } = await frames.read()
+        if (done) break
+        const { displayWidth, displayHeight } = frame
+        frame.close()
+        if (Math.abs(displayWidth - size.width) <= 2 && Math.abs(displayHeight - size.height) <= 2) break
+      }
+    } catch (err) {
       // Uncut, the picture has a thin black edge, which is better than no picture.
+      console.warn('live: the picture could not be cut out of the page', err)
+    } finally {
+      clearTimeout(late)
+      void frames?.cancel().catch(() => undefined)
     }
     return stream
   }
