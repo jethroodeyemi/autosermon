@@ -11,6 +11,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { SaveDialogResult } from '../../../shared/ipc'
 import type { ServiceContext } from '../../context'
+import { renameWhenFree } from '../../rename'
 import type { Id, TranscriptExportFormat, TranscriptSession } from '../../../shared/types'
 import os from 'node:os'
 
@@ -229,7 +230,7 @@ export const createSessionStore = (
     const tmp = `${target}.tmp`
     await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(tmp, json, 'utf8')
-    await fs.rename(tmp, target)
+    await renameWhenFree(tmp, target)
     // Deleted while this write was under way: the delete stands.
     if (removed.has(id)) {
       await fs.rm(target, { force: true })

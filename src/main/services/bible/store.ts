@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { app, dialog, shell } from 'electron'
+import { renameWhenFree } from '../../rename'
 import { BOOKS, bookByIndex, findBook, verseCount } from './books'
 import { sniffFormat } from './import'
 import {
@@ -720,7 +721,7 @@ export class BibleStore {
     const tmp = `${file}.tmp`
     const json = JSON.stringify(doc)
     await writeFile(tmp, json, 'utf8')
-    await rename(tmp, file)
+    await renameWhenFree(tmp, file)
     this.bump(id)
 
     let size = Buffer.byteLength(json)
@@ -759,7 +760,7 @@ export class BibleStore {
     const tmp = `${file}.tmp`
     const sealed = seal(JSON.stringify(doc))
     await writeFile(tmp, sealed)
-    await rename(tmp, file)
+    await renameWhenFree(tmp, file)
     await rm(this.filePath(id), { force: true }).catch(() => undefined)
     this.bump(id)
 

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { INSTALL_MS, renameWhenFree } from '../../rename'
 import { parseJsonLoose } from '../ai/providers'
 import type { SourceSignal } from '../../../shared/autoswitch'
 
@@ -102,7 +103,7 @@ export const visionModel = (modelsDir: string, fetchImpl: typeof fetch = fetch):
     if (sha256(bytes) !== MODEL.sha256) throw new Error('Could not set up offline vision. Try again.')
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(`${file}.part`, bytes)
-    await fs.rename(`${file}.part`, file)
+    await renameWhenFree(`${file}.part`, file, INSTALL_MS)
     return bytes
   })().finally(() => {
     modelLoading = null

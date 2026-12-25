@@ -11,6 +11,7 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { INSTALL_MS, renameWhenFree } from '../../rename'
 import { examineWindow, looksInvented } from './voice-gate'
 import { soundReport, type SoundReport } from './sound-shape'
 import { AUDIO_CONTEXT_FRAMES, AUDIO_CONTEXT_SECONDS, LocalServer, serverBesideCli, type Hypothesis } from './local-server'
@@ -1737,7 +1738,7 @@ const downloadToFile = async (
         error: 'The download was incomplete. Check the internet connection and try again.'
       }
     }
-    await fs.rename(part, dest)
+    await renameWhenFree(part, dest, INSTALL_MS)
     return { ok: true }
   } catch (err) {
     await fs.rm(part, { force: true }).catch(() => undefined)
@@ -2086,8 +2087,8 @@ export const installLocalEngine = async (
       }
     }
 
-    await fs.rm(dir, { recursive: true, force: true })
-    await fs.rename(staging, dir)
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    await renameWhenFree(staging, dir, INSTALL_MS)
     if (!progress.quiet) ctx.toast('success', 'Speech engine installed.')
     return { ok: true }
   } catch (err) {
@@ -2112,7 +2113,7 @@ const liftBinary = async (dir: string): Promise<string | null> => {
 
   for (const entry of await fs.readdir(home, { withFileTypes: true }).catch(() => [])) {
     if (entry.isDirectory()) continue
-    await fs.rename(path.join(home, entry.name), path.join(dir, entry.name)).catch(() => undefined)
+    await renameWhenFree(path.join(home, entry.name), path.join(dir, entry.name), INSTALL_MS).catch(() => undefined)
   }
   const lifted = path.join(dir, path.basename(found))
   return (await fileSize(lifted)) > 0 ? lifted : null

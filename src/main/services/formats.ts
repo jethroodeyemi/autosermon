@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { open, readFile, rename, stat, unlink, writeFile, type FileHandle } from 'node:fs/promises'
+import { open, readFile, stat, unlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -33,6 +33,7 @@ import { mainName, normalName } from '@shared/text-slots'
 import { itemSize, keptSize, readSize, sizeOf, slidesInSize } from '@shared/sizes'
 import { cleanCategoryName, isFixedCategory } from '@shared/theme-categories'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS, segmentKind, segmentSings } from '@shared/types'
+import { renameWhenFree } from '../rename'
 import { PROPRESENTER_ORIGIN } from './media-use'
 import type {
   AutoLiveKind,
@@ -1885,35 +1886,11 @@ export interface WriteDocumentResult {
   missing: string[]
 }
 
-/** How often, and how long apart, a rename over a file Windows has open is tried again. */
-const RENAME_TRIES = 5
-const RENAME_BACKOFF_MS = 60
-
-/**
- * Rename, trying again while Windows refuses.
- *
- * An antivirus scanner or the search indexer can briefly hold a file that
- * was just written, and a rename over it fails with EPERM or EBUSY until it
- * lets go; failing the save there would report a full disk that is not full.
- */
-const renameOver = async (from: string, to: string): Promise<void> => {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(from, to)
-      return
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
-      if (attempt >= RENAME_TRIES || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err
-      await new Promise((resolve) => setTimeout(resolve, RENAME_BACKOFF_MS * attempt))
-    }
-  }
-}
-
 /** Write JSON through a temp file so a crash mid-write cannot corrupt it. */
 export const writeJsonAtomic = async (file: string, value: unknown): Promise<void> => {
   const tmp = `${file}.tmp`
   await writeFile(tmp, JSON.stringify(value), 'utf8')
-  await renameOver(tmp, file)
+  await renameWhenFree(tmp, file)
 }
 
 /** About how much JSON is built between writes, so a big collection never holds the main thread for long. */
@@ -1956,7 +1933,7 @@ export const writeRecordsAtomic = async (file: string, head: Record<string, unkn
   } finally {
     await handle.close()
   }
-  await renameOver(tmp, file)
+  await renameWhenFree(tmp, file)
 }
 
 /* ------------------------------------------------------------ journals */
@@ -2177,7 +2154,7 @@ export const writeDocument = async (
     throw err
   }
   await handle.close()
-  await renameOver(tmp, file)
+  await renameWhenFree(tmp, file)
   return { path: file, assets: manifest.assets.length, bytes, missing }
 }
 

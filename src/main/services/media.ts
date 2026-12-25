@@ -29,6 +29,7 @@ import { browsableMedia } from '@shared/media'
 import { coerceCrop, isMediaFit } from '@shared/media-fit'
 import { log } from '../log'
 import { explorerPath } from '../paths'
+import { renameWhenFree } from '../rename'
 import { freePath, moveToTrash, trashableName } from './trash'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
 import {
@@ -1572,7 +1573,7 @@ class MediaStoreImpl implements MediaStore {
       await writeFile(part, bytes)
       // Deleted while it was made: the copy is not its any more.
       if (!this.assets.has(id)) return
-      await rename(part, join(dir, name))
+      await renameWhenFree(part, join(dir, name))
       if (hold) this.displayHeld.set(name, id)
       this.displayOnDisk.add(name)
     } finally {
@@ -2146,7 +2147,7 @@ class MediaStoreImpl implements MediaStore {
         const copied = staged
         const { asset, added } = await this.addOnce(id, async () => {
           const dest = join(this.dir, fileName)
-          if (copied) await rename(copied, dest)
+          if (copied) await renameWhenFree(copied, dest)
           else if (!(options.move && (await rename(src, dest).then(() => true, () => false)))) {
             await this.writeIn(fileName, (tmp) => copyFile(src, tmp))
           }
@@ -2241,7 +2242,7 @@ class MediaStoreImpl implements MediaStore {
       const copied = staged
       const { asset } = await this.addOnce(id, async () => {
         const dest = join(this.dir, fileName)
-        if (copied) await rename(copied, dest)
+        if (copied) await renameWhenFree(copied, dest)
         else if (!(options.move && (await rename(path, dest).then(() => true, () => false)))) {
           await this.writeIn(fileName, (tmp) => copyFile(path, tmp))
         }
@@ -2304,7 +2305,7 @@ class MediaStoreImpl implements MediaStore {
     const tmp = this.stage()
     try {
       await write(tmp)
-      await rename(tmp, join(this.dir, fileName))
+      await renameWhenFree(tmp, join(this.dir, fileName))
     } finally {
       await this.unstage(tmp)
     }

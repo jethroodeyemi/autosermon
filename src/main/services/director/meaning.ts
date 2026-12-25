@@ -20,6 +20,7 @@ import path from 'node:path'
 import { once } from 'node:events'
 import type { ServiceContext } from '../../context'
 import { log } from '../../log'
+import { INSTALL_MS, renameWhenFree } from '../../rename'
 import type { DeckMeaning } from './deck'
 import type { MeaningWorkerConfig } from './meaning-worker'
 
@@ -72,7 +73,7 @@ const fetchFile = async (url: string, dest: string): Promise<void> => {
     }
     out.end()
     await once(out, 'finish')
-    await fs.rename(part, dest)
+    await renameWhenFree(part, dest, INSTALL_MS)
   } catch (err) {
     out.destroy()
     await fs.rm(part, { force: true }).catch(() => undefined)

@@ -15,11 +15,12 @@
  *  - Nothing here returns a filesystem path, a settings blob or a secret.
  */
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID, timingSafeEqual, type Hash } from 'node:crypto'
 import express, { type Express, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
 import type { ServiceContext } from '../../context'
+import { renameWhenFree } from '../../rename'
 import type { LibrarySnapshot } from '../../../shared/ipc'
 import type {
   AppTimerState,
@@ -1666,7 +1667,7 @@ let moving: Promise<unknown> = Promise.resolve()
 export const moveUnique = (dir: string, from: string, filename: string): Promise<string> => {
   const run = moving.then(async () => {
     const target = await uniquePath(dir, filename)
-    await rename(from, target)
+    await renameWhenFree(from, target)
     staged.add(target)
     return target
   })

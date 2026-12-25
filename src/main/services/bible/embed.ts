@@ -13,8 +13,9 @@
  * only the dimensions the query set. Nothing in the query path allocates per
  * verse.
  */
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { log } from '../../log'
+import { renameWhenFree } from '../../rename'
 import { stemTokens } from './search'
 import type { ServiceContext } from '../../context'
 import type { BibleStore, LoadedBible } from './store'
@@ -368,9 +369,9 @@ export async function buildIndex(
     const tmpHeader = `${files.header}.tmp`
     try {
       await writeFile(tmpVectors, Buffer.from(vectors.buffer, 0, vectors.byteLength))
-      await rename(tmpVectors, files.vectors)
+      await renameWhenFree(tmpVectors, files.vectors)
       await writeFile(tmpHeader, JSON.stringify(header), 'utf8')
-      await rename(tmpHeader, files.header)
+      await renameWhenFree(tmpHeader, files.header)
     } catch (err) {
       await rm(tmpVectors, { force: true }).catch(() => undefined)
       await rm(tmpHeader, { force: true }).catch(() => undefined)

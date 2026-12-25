@@ -29,11 +29,12 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, rename, rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { availableParallelism, constants as osConstants, setPriority } from 'node:os'
 import { join } from 'node:path'
 import type { MediaAsset } from '../../shared/types'
 import { log } from '../log'
+import { renameWhenFree } from '../rename'
 import { findEncoder, installEncoder, progressReader } from './stream/encoder'
 
 /** What Settings asks the screens to play: a copy at most this tall, or the original. */
@@ -345,7 +346,7 @@ export class PlaybackCopies {
       }
       return
     }
-    await rename(partial, join(dir, name))
+    await renameWhenFree(partial, join(dir, name))
     // Gone or changed while it was made: the copy is not its any more.
     if (!this.host.assets().some((a) => a.id === id)) {
       await rm(join(dir, name), { force: true })

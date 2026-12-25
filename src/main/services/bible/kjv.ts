@@ -11,10 +11,11 @@
  * incomplete, so it carries `partial: true` and the caller warns the operator.
  * Nothing here ever invents wording: every verse is transcribed KJV text.
  */
-import { rename, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOOKS, findBook, verseCount } from './books'
 import type { AppPaths } from '../../context'
+import { renameWhenFree } from '../../rename'
 import type { BibleBook, BibleDocument, BibleTranslation } from '@shared/types'
 
 export const KJV_ID = 'KJV'
@@ -322,7 +323,7 @@ const downloadWhole = async (): Promise<VerseRow[]> => {
 const writeDocumentAtomic = async (file: string, doc: BibleDocument): Promise<void> => {
   const tmp = `${file}.tmp`
   await writeFile(tmp, JSON.stringify(doc), 'utf8')
-  await rename(tmp, file)
+  await renameWhenFree(tmp, file)
 }
 
 /**

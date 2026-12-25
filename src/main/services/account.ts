@@ -13,7 +13,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { app, shell, safeStorage } from 'electron'
-import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
+import { readFile, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   cloudAiGate,
@@ -30,6 +30,7 @@ import {
 } from '../../shared/entitlements'
 import { parsePlan, parsePlanCatalog, storedCatalog, wirePlan, type StoredCatalog, type WirePlan } from '../../shared/plan-catalog'
 import type { ServiceContext, ServiceModule } from '../context'
+import { renameWhenFree } from '../rename'
 import { ClerkError, ClerkSession, type SignInStep } from './clerk'
 import type { FormStep } from '../../shared/ipc'
 import { keychainAvailable } from '../keychain'
@@ -151,7 +152,7 @@ const writeState = async (): Promise<void> => {
   const tmp = `${stateFile()}.tmp`
   try {
     await writeFile(tmp, JSON.stringify(body, null, 2), 'utf8')
-    await rename(tmp, stateFile())
+    await renameWhenFree(tmp, stateFile())
   } catch (err) {
     log.warn('account: could not persist state', err)
   }

@@ -20,6 +20,7 @@ import { createGunzip } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { spawn } from 'node:child_process'
+import { INSTALL_MS, renameWhenFree } from '../../rename'
 
 const RELEASE = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1'
 
@@ -173,7 +174,7 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
         throw new Error('Could not set up streaming. Try again.')
       }
       await fs.chmod(unpacked, 0o755)
-      await fs.rename(unpacked, dest)
+      await renameWhenFree(unpacked, dest, INSTALL_MS)
       if (!(await encoderRuns(dest))) {
         await fs.rm(dest, { force: true })
         throw new Error('Streaming from this computer is not supported on this system.')

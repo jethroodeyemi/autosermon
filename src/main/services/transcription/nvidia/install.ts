@@ -22,6 +22,7 @@ import os from 'node:os'
 import { gunzipSync } from 'fflate'
 import type { ServiceContext } from '../../../context'
 import { log } from '../../../log'
+import { INSTALL_MS, renameWhenFree } from '../../../rename'
 
 /** Pinned: a binary distribution, and 1.13.8 is what was measured. */
 const ENGINE_VERSION = '1.13.8'
@@ -387,7 +388,7 @@ const fetchTo = async (
     }
     out.end()
     await once(out, 'finish')
-    await fs.rename(part, dest)
+    await renameWhenFree(part, dest, INSTALL_MS)
   } catch (err) {
     out.destroy()
     await fs.rm(part, { force: true }).catch(() => undefined)

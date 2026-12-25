@@ -9,7 +9,7 @@
  * crosses IPC.
  */
 import { dialog, safeStorage } from 'electron'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
@@ -24,6 +24,7 @@ import type { AiProviderId, Settings } from '../../shared/types'
 import type { AppPaths, ServiceContext, ServiceModule } from '../context'
 import { keychainAvailable } from '../keychain'
 import { log } from '../log'
+import { renameWhenFree } from '../rename'
 
 /** Cross-service surface published as `ctx.services.secrets`. */
 export interface SecretsApi {
@@ -128,7 +129,7 @@ async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
   const text = jsonText(data)
   try {
     await writeFile(tmp, text, 'utf8')
-    await rename(tmp, file)
+    await renameWhenFree(tmp, file)
   } catch (err) {
     await unlink(tmp).catch(() => undefined)
     throw err
