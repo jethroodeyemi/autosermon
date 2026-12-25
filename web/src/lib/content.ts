@@ -159,7 +159,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Layers panel, text styles and an HTML inspector',
       'Slide transitions and layer entrances',
       'Slide actions: clear a layer, start a timer, show a prop or message, or switch a look or stage layout as the slide goes live',
-      'Canvas at 1920×1080, 4K or portrait',
+      'Slides in any size: 1920×1080, 4K, portrait or your own',
       'ProPresenter presentations as they were designed, with their pictures, text and shapes as layers',
       'PowerPoint files as pictures of the slides, as editable slides, or as text alone',
       'Paste lyrics or notes and they are split into slides',
@@ -209,7 +209,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'The same page with a Blackmagic ATEM: its multiview, keys, macros, audio, recording and streaming'
     ],
     shot: 'Live page with preview, program, sources and the switcher panel',
-    image: '/shots/stream.png'
+    image: '/shots/live.png'
   },
   {
     tag: 'AI',
@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.17'
+export const APP_VERSION = '1.0.18'
 
 export interface Download {
   os: string
@@ -363,6 +363,33 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.18',
+    date: 'December 25, 2026',
+    title: 'One page to record and stream, and slides in any size',
+    items: [
+      { kind: 'NEW', text: 'Live, one page in place of Recorder and Stream, works like an ATEM switcher: a multiview, Program and Preview, and a panel of keys. Record and stream from it, with this computer or an ATEM.' },
+      { kind: 'NEW', text: 'On the Live page: Mix, Dip, Wipe, DVE and Sting transitions, a fader bar, Fade to black, picture in picture, two keys and two downstream keys, a super source, two media players and two colors.' },
+      { kind: 'NEW', text: 'A sound mixer on the Live page: On, AFV or Off for each input, with a level and a delay, and headphones. The Camera palette sets a camera’s gain, black level, zoom, focus and shutter.' },
+      { kind: 'NEW', text: 'A screen of Type Live, in Settings → Outputs, shows Program, Preview, the multiview, a clean feed or any source.' },
+      { kind: 'NEW', text: 'Switcher actions, for slides, macros and timers, do what the keys on the Live page do.' },
+      { kind: 'NEW', text: 'Size, on a presentation’s right-click menu and in the editors’ Canvas tab, sets the size of slides, themes, props, message themes and stage layouts: an LED wall, an upright screen, a banner or any other.' },
+      { kind: 'NEW', text: 'Output target and Alignment, in Settings → Outputs, give each output a part of a monitor, so one cable can feed two, three or four screens.' },
+      { kind: 'NEW', text: 'Transition, under the props and under the messages, sets how they come up and go: None, Fade, Slide, Wipe, Zoom or Blur. It has a preview.' },
+      { kind: 'NEW', text: 'Duplicate, on the right-click menu of a presentation or a folder.' },
+      { kind: 'NEW', text: 'Find unused media, in Settings → General → Storage, lists the files that are not in the dock and not used anywhere.' },
+      { kind: 'NEW', text: 'The assistant can work the Live page, change sizes and transitions, duplicate presentations and folders, and clean up media.' },
+      { kind: 'CHANGE', text: 'Every text box of a theme can be renamed, hidden, locked and deleted. The slides that use the theme follow it.' },
+      { kind: 'CHANGE', text: 'Deleting media asks what to delete: Delete cue removes it from the dock, and Move to Recycle Bin removes the file everywhere.' },
+      { kind: 'CHANGE', text: 'A click on a message opens it. Show puts it up, and Hide takes it down.' },
+      { kind: 'CHANGE', text: 'The settings of Recorder and Stream are in Settings → Live, as you had them.' },
+      { kind: 'CHANGE', text: 'The Layers section of the editors is taller. Drag its divider to change the height.' },
+      { kind: 'CHANGE', text: 'Dialogs, settings and messages have less text.' },
+      { kind: 'FIX', text: 'Animated HTML layers no longer play in thumbnails, where they slowed the computer down.' },
+      { kind: 'FIX', text: 'AutoSermon could be signed out after a restart.' },
+      { kind: 'FIX', text: 'A stock media search could fail while Wikimedia was busy.' }
+    ]
+  },
   {
     v: '1.0.17',
     date: 'December 24, 2026',

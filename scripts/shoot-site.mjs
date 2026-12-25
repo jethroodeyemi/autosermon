@@ -8,6 +8,8 @@
  * neither a stock image nor a placeholder.
  *
  *   npm run build && node scripts/shoot-site.mjs
+ *
+ * AUTOSERMON_E2E_OUT names another build folder than out/, as in the e2e suite.
  */
 import { _electron as electron } from 'playwright'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,7 +31,7 @@ const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 
 const app = await electron.launch({
-  args: [join(ROOT, 'out/main/index.js'), '--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`],
+  args: [join(ROOT, process.env.AUTOSERMON_E2E_OUT ?? 'out', 'main/index.js'), '--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`],
   env: {
     ...env,
     NODE_ENV: 'test',
@@ -51,6 +53,11 @@ const shot = async (name, clip) => {
   await page.waitForTimeout(500)
   await page.screenshot({ path: join(OUT, `${name}.png`), ...(clip && !FULL ? { clip } : {}) })
   console.log('shot', name)
+}
+
+/* A second screen is called by its monitor's name until it is given one: here, what a church would call it. */
+for (const [i, o] of (await page.evaluate(() => window.autosermon['program:outputs']())).entries()) {
+  if (i === 1) await page.evaluate(([id, name]) => window.autosermon['program:updateOutput'](id, { name }), [o.id, 'Overflow room'])
 }
 
 /* ------------------------------------------------- 1. detection at work */
@@ -207,22 +214,23 @@ await page.waitForTimeout(600)
  */
 await shot('ai-providers', { x: 0, y: 0, width: 1600, height: 600 })
 
-/* ------------------------------------------------------------ 5. stream */
+/* -------------------------------------------------------------- 5. live */
 
 /*
- * The Stream page needs cameras pointed at a service, and this computer has
+ * The Live page needs cameras pointed at a service, and this computer has
  * none. Three photographs stand in, free to use under the Unsplash License:
  * each is offered to the page as a camera of that name and drawn into a
- * canvas with a slow drift, so it moves like a camera's picture. Everything
- * else is the app as it runs: the people counts are its own detector looking
- * at the photographs, and the verse over the pulpit camera is the Livestream
- * screen.
+ * canvas with a slow drift, so it moves like a camera's picture. The sound is
+ * noise that comes and goes as speech does. Everything else is the app as it
+ * runs, with the verse on a downstream key over the pulpit camera, from the
+ * Livestream screen.
  */
 const CAMERAS = [
   { id: 'pulpit', name: 'Pulpit', device: 'Pulpit camera', photo: 'mgPIJGLM0SU' },
   { id: 'band', name: 'Band', device: 'Stage camera', photo: 'SqDy0ABGHvw' },
   { id: 'room', name: 'Room', device: 'Wide camera', photo: 'AcknvJN-0d4' }
 ]
+const MICROPHONES = ['Sound desk', 'Room microphone']
 const photoDir = resolve(ROOT, '.cache/site-shots')
 mkdirSync(photoDir, { recursive: true })
 const feeds = []
@@ -236,16 +244,34 @@ for (const cam of CAMERAS) {
   feeds.push({ device: cam.device, src: `data:image/jpeg;base64,${readFileSync(file).toString('base64')}` })
 }
 
-/* Runs in each window that opens cameras: the page, and the stream window that watches them. */
-const cameraShim = (cams) => {
+/* Runs in each window that opens cameras: the page, and the window the program is made in. */
+const deviceShim = (cams, mics) => {
   const md = navigator.mediaDevices
   if (md.__siteShots) return
   md.__siteShots = true
   const list = cams.map((c, i) => ({ deviceId: `site-${i}`, groupId: `site-${i}`, kind: 'videoinput', label: c.device }))
+  const heard = mics.map((label, i) => ({ deviceId: `site-mic-${i}`, groupId: `site-mic-${i}`, kind: 'audioinput', label }))
   const enumerate = md.enumerateDevices.bind(md)
   const open = md.getUserMedia.bind(md)
-  md.enumerateDevices = async () => [...(await enumerate().catch(() => [])), ...list]
+  // This computer's own camera and microphone stay out of the picture.
+  md.enumerateDevices = async () => [...(await enumerate().catch(() => [])).filter((d) => d.kind === 'audiooutput'), ...list, ...heard]
+  const listen = (i) => {
+    const context = new AudioContext()
+    const noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate)
+    noise.getChannelData(0).forEach((_, n, a) => (a[n] = Math.random() * 2 - 1))
+    const source = new AudioBufferSourceNode(context, { buffer: noise, loop: true })
+    const level = new GainNode(context, { gain: 0.2 })
+    const out = context.createMediaStreamDestination()
+    source.connect(new BiquadFilterNode(context, { type: 'bandpass', frequency: 500, Q: 0.6 })).connect(level).connect(out)
+    source.start()
+    setInterval(() => level.gain.setTargetAtTime((i === 0 ? 0.5 : 0.2) * (0.35 + 0.65 * Math.random()), context.currentTime, 0.05), 140)
+    void context.resume()
+    return out.stream
+  }
   md.getUserMedia = async (c) => {
+    const sound = c && typeof c.audio === 'object' ? c.audio.deviceId : undefined
+    const m = heard.findIndex((d) => d.deviceId === (typeof sound === 'object' ? sound?.exact : sound))
+    if (m >= 0) return listen(m)
     const want = c && typeof c.video === 'object' ? c.video.deviceId : undefined
     const i = list.findIndex((d) => d.deviceId === (typeof want === 'object' ? want?.exact : want))
     if (i < 0) return open(c)
@@ -269,22 +295,19 @@ const cameraShim = (cams) => {
     return canvas.captureStream(30)
   }
 }
-const shimJs = `(${cameraShim})(${JSON.stringify(feeds)})`
+const shimJs = `(${deviceShim})(${JSON.stringify(feeds)}, ${JSON.stringify(MICROPHONES)})`
 const call = (key, ...args) => page.evaluate(([k, a]) => window.autosermon[k](...a), [key, args])
 
+// Room for a morning's recording, whatever the disk these are taken on has left.
+await app.evaluate(() => {
+  process.getBuiltinModule('node:fs/promises').statfs = async () => ({ bavail: 52e6, blocks: 125e6, bsize: 4096 })
+})
 const outputs = await call('program:setupScreens')
 const livestream = outputs.find((o) => o.name === 'Livestream')
-await call('settings:patch', {
-  stream: {
-    switcher: 'app',
-    overlayOutputId: livestream?.id ?? null,
-    cameras: [],
-    auto: { mode: 'assist', vision: 'offline', lead: 'cam:pulpit', media: 'slides', manualHoldSeconds: 0 }
-  }
-})
+await call('settings:patch', { stream: { switcher: 'app', inputsAdded: true, auto: { mode: 'off' } } })
 await page.evaluate(shimJs)
-await store(() => window.__STORE__.getState().setScreen('stream'))
-// The stream window opens with the page; it gets the cameras before it is told about them.
+await store(() => window.__STORE__.getState().setScreen('live'))
+// The window the program is made in opens with the page; it gets the cameras before it is told about them.
 const shimmed = await app.evaluate(async ({ BrowserWindow }, js) => {
   for (let i = 0; i < 150; i++) {
     const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('stream.html'))
@@ -297,23 +320,25 @@ const shimmed = await app.evaluate(async ({ BrowserWindow }, js) => {
   return false
 }, shimJs)
 if (!shimmed) throw new Error('the stream window did not open')
-await call('settings:patch', { stream: { cameras: CAMERAS.map(({ id, name, device }) => ({ id, name, device })) } })
+await call('settings:patch', {
+  inputs: {
+    audio: MICROPHONES.map((name, i) => ({ id: `mic${i}`, name, device: name })),
+    video: CAMERAS.map(({ id, name, device }) => ({ id, name, device, resolution: 'auto', frameRate: 30, audioInputId: id === 'room' ? 'mic1' : null, mirror: false }))
+  }
+})
 
 const [romans] = await call('bible:parseRef', 'Romans 8:28')
 const verses = await call('bible:verses', 'KJV', romans)
 await call('program:show', { type: 'scripture', verses, ref: 'Romans 8:28', translation: 'KJV' })
-await call('stream:program', 'cam:pulpit')
-await call('stream:preview', 'cam:band')
-await call('stream:setOverlay', true)
-// The detector's model is fetched on first use, then it counts the people in each picture.
-for (let i = 0; ; i++) {
-  const { signals } = (await call('stream:state')).auto
-  if (CAMERAS.every((c) => signals[`cam:${c.id}`]?.people != null)) break
-  if (i === 90) throw new Error(`no people counts: ${JSON.stringify(signals)}`)
-  await page.waitForTimeout(1000)
-}
-await page.waitForTimeout(2500)
-await shot('stream')
+const press = (command) => call('stream:command', command)
+await press({ kind: 'program', source: 'cam:pulpit' })
+await press({ kind: 'preview', source: 'cam:band' })
+await press({ kind: 'dsk', dsk: 0, set: { fill: `screen:${livestream.id}` } })
+await press({ kind: 'dskOnAir', dsk: 0, on: true })
+await press({ kind: 'superBox', box: 0, set: { source: 'slides' } })
+await press({ kind: 'superBox', box: 1, set: { source: 'cam:pulpit' } })
+await page.waitForTimeout(4000)
+await shot('live')
 
 await app.close()
 rmSync(userData, { recursive: true, force: true })
