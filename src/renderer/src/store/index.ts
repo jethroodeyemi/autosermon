@@ -5,6 +5,7 @@
  * selectors; all mutation goes through the actions here so IPC round-trips and
  * optimistic UI stay in one place.
  */
+import { tr } from '@shared/i18n'
 import { create, type StoreApi } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
@@ -463,9 +464,13 @@ const heardLastChapter = (ref: string, before: string | undefined): void => {
  * "Ezra 3:5". The chapter and verse stay as typed.
  */
 export const withBookName = (typed: string, book: string): string => {
-  const m = /^\s*((?:[1-3]\s*)?[A-Za-z][A-Za-z\s.']*?)\s*(\d[\s\S]*)?$/.exec(typed)
+  const m = /^\s*((?:[1-3]\.?\s*)?\p{L}[\p{L}\p{M}\s.'’-]*?)\s*(\d[\s\S]*)?$/u.exec(typed.normalize('NFKC'))
   if (!m) return typed.trim()
-  return m[2] ? `${book} ${m[2].trim()}` : book
+  if (!m[2]) return book
+  if (/^[\d\s:.–-]+$|:.*,/.test(m[2])) return `${book} ${m[2].trim()}`
+  // Written another way in another language: "3장 16절", "3,16-18".
+  const [chapter, verse, end] = m[2].match(/\d+/g) ?? []
+  return `${book} ${chapter}${verse ? `:${verse}` : ''}${end ? `-${end}` : ''}`
 }
 
 /** The pages the desk opens on again. Settings is not one: it is visited, not worked in. */
@@ -2501,7 +2506,7 @@ export const useStore = create<Store>()(
       const made: ServiceItem = {
         id: newId(),
         kind: 'presentation',
-        name: 'Untitled presentation',
+        name: tr('Untitled presentation'),
         color: '#8b9cf5',
         slides: [],
         tags: [],
@@ -3302,7 +3307,7 @@ export const useStore = create<Store>()(
         set((s2) => ({
           assistantMessages: s2.assistantMessages.map((m) =>
             m.id === pendingId
-              ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() }
+              ? { ...m, pending: false, text: tr('Could not reach the assistant. {reason}', { reason: err instanceof Error ? err.message : '' }).trim() }
               : m
           ),
           assistantBusy: false,
@@ -3332,7 +3337,7 @@ export const useStore = create<Store>()(
       } catch (err) {
         set((s2) => ({
           assistantMessages: s2.assistantMessages.map((m) =>
-            m.id === pendingId ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() } : m
+            m.id === pendingId ? { ...m, pending: false, text: tr('Could not reach the assistant. {reason}', { reason: err instanceof Error ? err.message : '' }).trim() } : m
           ),
           assistantBusy: false,
           assistantProgress: null
@@ -3343,7 +3348,7 @@ export const useStore = create<Store>()(
     stopAssistant() {
       if (!get().assistantBusy) return
       assistantStopped = true
-      set({ assistantProgress: 'Stopping…' })
+      set({ assistantProgress: tr('Stopping…') })
       void api()['ai:assistantStop'](get().assistantConversationId).catch(() => undefined)
     },
 
@@ -3513,7 +3518,7 @@ async function followAssistant(conversationId: string, messageId: Id, first: Ass
     res = await window.autosermon['ai:assistantResult'](conversationId, results)
   }
   // A reply that is only a confirmation card needs no words: the card asks.
-  patch((m) => ({ ...m, pending: false, text: m.text || (m.confirm ? '' : assistantStopped ? 'Stopped.' : 'Done.') }))
+  patch((m) => ({ ...m, pending: false, text: m.text || (m.confirm ? '' : assistantStopped ? tr('Stopped.') : tr('Done.')) }))
   useStore.setState({ assistantBusy: false, assistantProgress: null })
 }
 

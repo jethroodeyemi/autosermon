@@ -4,6 +4,7 @@
  * One list for the picker, the dialog that asks what the pick leaves open, and
  * the importer that reads the files.
  */
+import { tr } from './i18n'
 import type { AutoSermonDocKind } from './types'
 
 /** The app's own documents, which say what they are and where they go. */
@@ -39,14 +40,14 @@ export const POWERPOINT_FILTERS: FileFilter[] = [{ name: 'PowerPoint', extension
 
 /** The picker's list for everything Import reads. */
 export const IMPORT_FILTERS: FileFilter[] = [
-  { name: 'All supported files', extensions: [...Object.values(DOC_EXTENSIONS), ...FOREIGN_EXTENSIONS] },
+  { name: tr('All supported files'), extensions: [...Object.values(DOC_EXTENSIONS), ...FOREIGN_EXTENSIONS] },
   { name: 'AutoSermon', extensions: Object.values(DOC_EXTENSIONS) },
-  { name: 'Text and lyrics', extensions: ['txt', 'md', 'xml'] },
+  { name: tr('Text and lyrics'), extensions: ['txt', 'md', 'xml'] },
   { name: 'ProPresenter', extensions: ['pro', 'pro6', 'pro5'] },
-  { name: 'Word and PDF', extensions: ['docx', 'pdf'] },
+  { name: tr('Word and PDF'), extensions: ['docx', 'pdf'] },
   { name: 'PowerPoint', extensions: PRESENTATION_EXTENSIONS },
-  { name: 'Data', extensions: DATA_EXTENSIONS },
-  { name: 'All files', extensions: ['*'] }
+  { name: tr('Data'), extensions: DATA_EXTENSIONS },
+  { name: tr('All files'), extensions: ['*'] }
 ]
 
 export const extensionOf = (path: string): string => /\.([^./\\]+)$/.exec(path)?.[1]?.toLowerCase() ?? ''

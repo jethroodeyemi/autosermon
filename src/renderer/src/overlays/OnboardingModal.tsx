@@ -27,6 +27,8 @@
  * `ui.tourDone`: dismissing setup used to mark the walkthrough as seen, so
  * closing this window with Escape silently burned the tour forever.
  */
+import { tr, trn } from '@shared/i18n'
+import { SERVICE_LANGUAGES, serviceLanguageName } from '@shared/languages'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo } from '@shared/types'
@@ -43,6 +45,7 @@ import {
   planOf,
   sellablePlans
 } from '@shared/entitlements'
+import { APP_STORE } from '@/lib/appStore'
 import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { Spinner, cx, useEscapeLayer } from '@/components/ui'
@@ -53,32 +56,17 @@ import { SignInForm } from './SignInForm'
 import s from './onboarding.module.css'
 import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 
-const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Output', 'Permissions', 'Theme', 'Ready'] as const
+const STEP_NAMES = [tr('Welcome'), tr('Account'), tr('Plan'), tr('Bible'), tr('Output'), tr('Permissions'), tr('Theme'), tr('Ready')] as const
 const STEP = { welcome: 0, account: 1, plan: 2, bible: 3, display: 4, permissions: 5, theme: 6, ready: 7 } as const
 
 /** A licensed translation the store sells this account, at a price: the translations window's Buy. */
 const buyable = (t: BibleTranslation): boolean =>
-  !!t.licensed && t.store?.state === 'buy' && t.store.price !== undefined
-
-/** Matches the Recognition language list on the Transcription settings page. */
-const LANGUAGES: Array<[string, string]> = [
-  ['en', 'English (US)'],
-  ['en-GB', 'English (UK)'],
-  ['es', 'Spanish'],
-  ['fr', 'French'],
-  ['de', 'German'],
-  ['pt', 'Portuguese'],
-  ['it', 'Italian'],
-  ['nl', 'Dutch'],
-  ['id', 'Indonesian'],
-  ['ko', 'Korean'],
-  ['zh', 'Chinese']
-]
+  !APP_STORE && !!t.licensed && t.store?.state === 'buy' && t.store.price !== undefined
 
 const FEATURES: Array<[string, string, string]> = [
-  ['T', 'Live transcription', 'Captions your sermon as it is preached'],
-  ['§', 'Scripture detection', 'Puts quoted verses on screen automatically'],
-  ['▣', 'Slides & media', 'Lyrics, announcements, timers, images and video']
+  ['T', tr('Live transcription'), tr('Captions your sermon as it is preached')],
+  ['§', tr('Scripture detection'), tr('Puts quoted verses on screen automatically')],
+  ['▣', tr('Slides & media'), tr('Lyrics, announcements, timers, images and video')]
 ]
 
 /* --------------------------------------------------------- illustration */
@@ -100,20 +88,16 @@ const Illustration: React.FC = () => (
         <div className={s.versePrev}>
           <div>
             <div className={s.verseText}>
-              For God so loved the world,
-              <br />
-              that he gave his only begotten Son.
+              {tr('For God so loved the world,\nthat he gave his only begotten Son.')}
             </div>
-            <div className={s.verseRef}>JOHN 3:16 · KJV</div>
+            <div className={s.verseRef}>{tr('John 3:16 (KJV)').toLocaleUpperCase()}</div>
           </div>
         </div>
         <div className={s.verseRise}>
           <div className={s.verseText}>
-            The Lord is my shepherd;
-            <br />
-            I shall not want.
+            {tr('The Lord is my shepherd;\nI shall not want.')}
           </div>
-          <div className={s.verseRef}>PSALM 23:1 · KJV</div>
+          <div className={s.verseRef}>{tr('Psalm 23:1 (KJV)').toLocaleUpperCase()}</div>
         </div>
       </div>
 
@@ -123,21 +107,21 @@ const Illustration: React.FC = () => (
         <div className={s.spineBlock} />
         <div className={s.pages}>
           <div className={s.pageLeft}>
-            <div className={s.pageHead}>PSALM 23</div>
+            <div className={s.pageHead}>{tr('Psalm 23').toLocaleUpperCase()}</div>
             {[88, 95, 80, 92, 70, 90].map((w, i) => (
               <i key={i} className={s.rule} style={{ width: `${w}%` }} />
             ))}
           </div>
           <div className={s.pageRight}>
             <div className={s.pageVerse}>
-              <sup>1</sup> The Lord is my shepherd; I shall not want.
+              <sup>1</sup> {tr('The Lord is my shepherd;\nI shall not want.').replace('\n', ' ')}
             </div>
             {[90, 96, 84, 60].map((w, i) => (
               <i key={i} className={s.rule} style={{ width: `${w}%` }} />
             ))}
           </div>
           <div className={s.pageTurn}>
-            <div className={s.pageHead}>PSALM 22</div>
+            <div className={s.pageHead}>{tr('Psalm 22').toLocaleUpperCase()}</div>
             {[92, 86, 94, 78, 88].map((w, i) => (
               <i key={i} className={s.rule} style={{ width: `${w}%` }} />
             ))}
@@ -153,7 +137,7 @@ const Illustration: React.FC = () => (
           <i />
           <i />
         </span>
-        Listening…
+        {tr('Listening…')}
       </div>
     </div>
 
@@ -212,7 +196,7 @@ const PlanStep: React.FC = () => {
         const { url } = await window.autosermon['account:billingPortal']()
         await window.autosermon['app:openExternal'](url)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not open the billing portal.')
+        setError(err instanceof Error ? err.message : tr('Could not open the billing portal.'))
       } finally {
         setBusy(null)
       }
@@ -224,7 +208,7 @@ const PlanStep: React.FC = () => {
       const { url } = await window.autosermon['account:checkout'](plan)
       await window.autosermon['app:openExternal'](url)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start checkout.')
+      setError(err instanceof Error ? err.message : tr('Could not start checkout.'))
     } finally {
       setBusy(null)
     }
@@ -234,7 +218,7 @@ const PlanStep: React.FC = () => {
     <>
       {lapsed && (
         <p className={s.warn} role="status">
-          Your {billed.name} subscription is inactive; {inForce.name} limits apply until you renew.
+          {tr('Your {plan} subscription is inactive; {current} limits apply until you renew.', { plan: billed.name, current: inForce.name })}
         </p>
       )}
 
@@ -252,17 +236,17 @@ const PlanStep: React.FC = () => {
                 p.id === inForce.id
                   ? undefined
                   : p.cents.monthly > 0
-                    ? 'Subscribe in your browser'
-                    : 'Change plan in your browser'
+                    ? tr('Subscribe in your browser')
+                    : tr('Change plan in your browser')
               }
             >
               <div className={s.planTop}>
                 <span className={s.planName}>{p.name}</span>
-                {p.id === inForce.id && <span className={s.badge}>current</span>}
+                {p.id === inForce.id && <span className={s.badge}>{tr('current')}</span>}
                 {/* `$0` rather than "Free", which would just repeat the name. */}
                 <span className={s.planPrice}>
                   {formatPlanPrice(p.cents.monthly, p.cents.currency)}
-                  {p.cents.monthly > 0 && <span className={s.planPer}> / mo</span>}
+                  {p.cents.monthly > 0 && <span className={s.planPer}> {tr('/ mo')}</span>}
                 </span>
               </div>
               <div className={s.planBlurb}>{p.blurb}</div>
@@ -279,7 +263,7 @@ const PlanStep: React.FC = () => {
 
       {quoted && (
         <p className={s.hint}>
-          Need more than {mostDevices} {mostDevices === 1 ? 'device' : 'devices'}?{' '}
+          {trn(mostDevices, 'Need more than {n} device?', 'Need more than {n} devices?')}{' '}
           <button
             type="button"
             className={s.linkBtn}
@@ -289,7 +273,7 @@ const PlanStep: React.FC = () => {
               )
             }
           >
-            Contact us about {quoted.name}
+            {tr('Contact us about {plan}', { plan: quoted.name })}
           </button>
         </p>
       )}
@@ -301,7 +285,7 @@ const PlanStep: React.FC = () => {
         onClick={() => void window.autosermon['account:openWorkspace']('billing')}
       >
         {busy ? <Spinner /> : null}
-        View plan details
+        {tr('View plan details')}
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
           <path d="M14 4h6v6M20 4l-9 9" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" strokeLinecap="round" />
@@ -376,7 +360,7 @@ export const OnboardingModal: React.FC = () => {
    * renumbering the ones already passed.
    */
   const visible = useMemo(
-    () => STEP_NAMES.map((_, i) => i).filter((i) => i !== STEP.plan || account.signedIn),
+    () => STEP_NAMES.map((_, i) => i).filter((i) => i !== STEP.plan || (account.signedIn && !APP_STORE)),
     [account.signedIn]
   )
   const at = Math.max(0, visible.indexOf(step))
@@ -441,7 +425,7 @@ export const OnboardingModal: React.FC = () => {
         await loadTranslations()
         await setTranslation(id)
       } catch (err) {
-        setInstallError(err instanceof Error ? err.message : `Could not install ${id}.`)
+        setInstallError(err instanceof Error ? err.message : tr('Could not install {translation}.', { translation: id }))
       } finally {
         setInstalling(null)
       }
@@ -520,7 +504,7 @@ export const OnboardingModal: React.FC = () => {
         }
         await setDisplay(id)
       } catch (err) {
-        setDisplayError(err instanceof Error ? err.message : 'Could not use that screen.')
+        setDisplayError(err instanceof Error ? err.message : tr('Could not use that screen.'))
       }
     },
     [setDisplay]
@@ -533,7 +517,7 @@ export const OnboardingModal: React.FC = () => {
       const first = await firstOutput()
       if (first) await window.autosermon['program:updateOutput'](first.id, { windowed: true, enabled: true })
     } catch (err) {
-      setDisplayError(err instanceof Error ? err.message : 'Could not set up the output window.')
+      setDisplayError(err instanceof Error ? err.message : tr('Could not set up the output window.'))
     }
   }, [])
 
@@ -546,11 +530,11 @@ export const OnboardingModal: React.FC = () => {
       await patchSettings({ display: { web: { enabled: true } } })
       const now = await window.autosermon['server:start']()
       await refreshServer()
-      if (!now.running) throw new Error('The local server could not start; check the port in Settings → Network.')
+      if (!now.running) throw new Error(tr('The local server could not start; check the port in Settings → Network.'))
     } catch (err) {
       setWebChosen(false)
       await patchSettings({ display: { web: { enabled: false } } }).catch(() => undefined)
-      setDisplayError(err instanceof Error ? err.message : 'Could not start the web display.')
+      setDisplayError(err instanceof Error ? err.message : tr('Could not start the web display.'))
     }
   }, [patchSettings, refreshServer, webGate.allowed])
 
@@ -637,25 +621,25 @@ export const OnboardingModal: React.FC = () => {
 
   const displayName =
     webChosen
-      ? 'Web display'
+      ? tr('Web display')
       : firstWindowed
-        ? 'Movable window'
-        : (displays.find((d) => d.id === currentDisplayId)?.label ?? 'Window on this screen')
+        ? tr('Movable window')
+        : (displays.find((d) => d.id === currentDisplayId)?.label ?? tr('Window on this screen'))
 
   const granted = perms ? [perms.microphone, perms.camera, perms.network].filter((v) => v === 'granted').length : 0
 
   const summary: Array<[string, string]> = [
-    ['Account', account.signedIn ? (account.email ?? 'Signed in') : 'Not signed in'],
+    [tr('Account'), account.signedIn ? (account.email ?? tr('Signed in')) : tr('Not signed in')],
     // Only claimed when there is an account, because signed out the plan is
     // not "Free" — there is no subscription at all to report.
     ...(account.signedIn
-      ? [['Plan', account.active ? plan.name : `${planOf(account.plan, account).name} · inactive`] as [string, string]]
+      ? [[tr('Plan'), account.active ? plan.name : tr('{plan} · inactive', { plan: planOf(account.plan, account).name })] as [string, string]]
       : []),
-    ['Translation', translation],
-    ['Sermon language', LANGUAGES.find(([v]) => v === language)?.[1] ?? language],
-    ['Output', displayName],
-    ['Permissions', `${granted} of 3 granted`],
-    ['Theme', pickable.find((t) => t.id === themeId)?.name ?? 'None']
+    [tr('Translation'), translation],
+    [tr('Sermon language'), serviceLanguageName(language)],
+    [tr('Output'), displayName],
+    [tr('Permissions'), trn(granted, '{n} of 3 granted', '{n} of 3 granted')],
+    [tr('Theme'), pickable.find((t) => t.id === themeId)?.name ?? tr('None')]
   ]
 
   return createPortal(
@@ -664,7 +648,7 @@ export const OnboardingModal: React.FC = () => {
       className={s.root}
       role="dialog"
       aria-modal="true"
-      aria-label="Set up AutoSermon"
+      aria-label={tr('Set up AutoSermon')}
       tabIndex={-1}
       style={{ outline: 'none' }}
     >
@@ -675,10 +659,10 @@ export const OnboardingModal: React.FC = () => {
           <div className={s.dots}>
             {visible.map((id, i) => (
               <button
-                key={STEP_NAMES[id]}
+                key={id}
                 type="button"
                 title={STEP_NAMES[id]}
-                aria-label={`Step ${i + 1}: ${STEP_NAMES[id]}`}
+                aria-label={tr('Step {number}: {name}', { number: i + 1, name: STEP_NAMES[id] })}
                 aria-current={id === step}
                 className={cx(s.dot, id === step && s.dotOn, i < at && s.dotDone)}
                 onClick={() => setStep(id)}
@@ -686,19 +670,19 @@ export const OnboardingModal: React.FC = () => {
             ))}
           </div>
           <button type="button" className={s.skip} onClick={() => void finish(false)}>
-            Skip setup
+            {tr('Skip setup')}
           </button>
         </div>
 
         <div className={s.body}>
           <div key={step} className={s.stepIn}>
             <div className={s.counter}>
-              Step {at + 1} of {visible.length} · {STEP_NAMES[step]}
+              {tr('Step {number} of {total}', { number: at + 1, total: visible.length })} · {STEP_NAMES[step]}
             </div>
 
             {step === STEP.welcome && (
               <>
-                <h1 className={s.h1}>Welcome to AutoSermon</h1>
+                <h1 className={s.h1}>{tr('Welcome to AutoSermon')}</h1>
                 <div className={s.features}>
                   {FEATURES.map(([glyph, title, desc]) => (
                     <div key={title} className={s.feature}>
@@ -715,30 +699,30 @@ export const OnboardingModal: React.FC = () => {
 
             {step === STEP.account && (
               <>
-                <h1 className={s.h1}>{account.signedIn ? 'You are signed in' : 'Sign in'}</h1>
-                <p className={s.lede}>Optional. Needed for a paid plan</p>
+                <h1 className={s.h1}>{account.signedIn ? tr('You are signed in') : tr('Sign in')}</h1>
+                <p className={s.lede}>{tr('Optional. Needed for a paid plan')}</p>
                 <SignInForm />
               </>
             )}
 
             {step === STEP.plan && (
               <>
-                <h1 className={s.h1}>Your plan</h1>
+                <h1 className={s.h1}>{tr('Your plan')}</h1>
                 <PlanStep />
               </>
             )}
 
             {step === STEP.bible && (
               <>
-                <h1 className={s.h1}>Your Bible</h1>
-                <p className={s.lede}>Detected verses appear in this translation</p>
+                <h1 className={s.h1}>{tr('Your Bible')}</h1>
+                <p className={s.lede}>{tr('Detected verses appear in this translation')}</p>
                 {installError && (
                   <p className={s.error} role="alert">
                     {installError}
                   </p>
                 )}
                 {translations.length === 0 ? (
-                  <p className={s.hint}>No translations available</p>
+                  <p className={s.hint}>{tr('No translations available')}</p>
                 ) : (
                   <div className={s.trGrid}>
                     {translations.map((t) => {
@@ -749,7 +733,7 @@ export const OnboardingModal: React.FC = () => {
                         <button
                           key={t.id}
                           type="button"
-                          title={t.installed ? t.name : toBuy ? `Buy ${t.name}` : `Download ${t.name}`}
+                          title={t.installed ? t.name : toBuy ? tr('Buy {name}', { name: t.name }) : tr('Download {name}', { name: t.name })}
                           aria-pressed={translation === t.id}
                           disabled={installing !== null}
                           className={cx(s.tr, translation === t.id && s.trOn)}
@@ -768,7 +752,7 @@ export const OnboardingModal: React.FC = () => {
                           ) : t.installed ? (
                             <span className={s.radio} />
                           ) : toBuy ? (
-                            <span className={s.trBuy}>Buy</span>
+                            <span className={s.trBuy}>{tr('Buy')}</span>
                           ) : (
                             /* Marks the ones that still need fetching, so the
                                wait is expected rather than a stall. */
@@ -782,13 +766,13 @@ export const OnboardingModal: React.FC = () => {
                   </div>
                 )}
                 <label className={s.field}>
-                  Sermon language
+                  {tr('Sermon language')}
                   <select
                     className={s.select}
                     value={language}
                     onChange={(e) => void patchSettings({ transcription: { language: e.target.value } })}
                   >
-                    {LANGUAGES.map(([value, label]) => (
+                    {SERVICE_LANGUAGES.map(({ value, label }) => (
                       <option key={value} value={value}>
                         {label}
                       </option>
@@ -800,8 +784,8 @@ export const OnboardingModal: React.FC = () => {
 
             {step === STEP.display && (
               <>
-                <h1 className={s.h1}>Output</h1>
-                <p className={s.lede}>Choose the screen the congregation sees</p>
+                <h1 className={s.h1}>{tr('Output')}</h1>
+                <p className={s.lede}>{tr('Choose the screen the congregation sees')}</p>
                 {displayError && (
                   <p className={s.error} role="alert">
                     {displayError}
@@ -826,7 +810,7 @@ export const OnboardingModal: React.FC = () => {
                           {d.scaleFactor !== 1 ? ` · ${d.scaleFactor}x` : ''}
                         </span>
                       </span>
-                      {d.id === operatorScreenId && <span className={s.badge}>This screen</span>}
+                      {d.id === operatorScreenId && <span className={s.badge}>{tr('This screen')}</span>}
                     </button>
                   ))}
 
@@ -842,13 +826,13 @@ export const OnboardingModal: React.FC = () => {
                       <span />
                     </span>
                     <span className={s.rowMain}>
-                      <span className={s.rowName}>Web display</span>
+                      <span className={s.rowName}>{tr('Web display')}</span>
                       <span className={cx(s.rowMeta, s.prose)}>
-                        {webGate.allowed ? 'Opens in a browser on your network' : webGate.message}
+                        {webGate.allowed ? tr('Opens in a browser on your network') : webGate.message}
                       </span>
                     </span>
                     {/* Only when locked: the plan it needs. Open, the line above says it all. */}
-                    {!webGate.allowed && <span className={s.badge}>{webGate.needs?.name ?? 'Locked'}</span>}
+                    {!webGate.allowed && <span className={s.badge}>{webGate.needs?.name ?? tr('Locked')}</span>}
                   </button>
 
                   <button
@@ -861,8 +845,8 @@ export const OnboardingModal: React.FC = () => {
                       <span />
                     </span>
                     <span className={s.rowMain}>
-                      <span className={s.rowName}>Not now</span>
-                      <span className={cx(s.rowMeta, s.prose)}>Output opens in a movable window</span>
+                      <span className={s.rowName}>{tr('Not now')}</span>
+                      <span className={cx(s.rowMeta, s.prose)}>{tr('Output opens in a movable window')}</span>
                     </span>
                   </button>
                 </div>
@@ -871,12 +855,12 @@ export const OnboardingModal: React.FC = () => {
 
             {step === STEP.permissions && (
               <>
-                <h1 className={s.h1}>Permissions</h1>
+                <h1 className={s.h1}>{tr('Permissions')}</h1>
                 <div className={s.list}>
                   {[
-                    ['microphone', 'M', 'Microphone', 'Live transcription and verse detection'] as const,
-                    ['camera', 'C', 'Camera', 'Recording and streaming'] as const,
-                    ['network', 'N', 'Network', 'Web display, AI providers and updates'] as const
+                    ['microphone', 'M', tr('Microphone'), tr('Live transcription and verse detection')] as const,
+                    ['camera', 'C', tr('Camera'), tr('Recording and streaming')] as const,
+                    ['network', 'N', tr('Network'), tr('Web display, AI providers and updates')] as const
                   ].map(([key, glyph, name, desc]) => {
                     const state = perms?.[key] ?? 'unknown'
                     const ok = state === 'granted'
@@ -889,17 +873,17 @@ export const OnboardingModal: React.FC = () => {
                           <div className={s.rowMeta}>{desc}</div>
                         </div>
                         {ok ? (
-                          <span className={cx(s.permBtn, s.permOk)}>Granted</span>
+                          <span className={cx(s.permBtn, s.permOk)}>{tr('Granted')}</span>
                         ) : askable ? (
                           <button
                             type="button"
                             className={cx(s.permBtn, s.permAsk)}
                             disabled={asking === key || state === 'restricted'}
                             onClick={() => void request(key)}
-                            title={state === 'restricted' ? 'Blocked by system policy' : undefined}
+                            title={state === 'restricted' ? tr('Blocked by system policy') : undefined}
                           >
                             {asking === key ? <Spinner /> : null}
-                            {state === 'restricted' ? 'Blocked' : 'Allow'}
+                            {state === 'restricted' ? tr('Blocked') : tr('Allow')}
                           </button>
                         ) : (
                           <button
@@ -907,21 +891,21 @@ export const OnboardingModal: React.FC = () => {
                             className={cx(s.permBtn, s.permAsk)}
                             onClick={() => void readPerms()}
                           >
-                            Check
+                            {tr('Check')}
                           </button>
                         )}
                       </div>
                     )
                   })}
                 </div>
-                <p className={s.hint}>Allow it in system privacy settings</p>
+                <p className={s.hint}>{tr('Allow it in system privacy settings')}</p>
               </>
             )}
 
             {step === STEP.theme && (
               <>
-                <h1 className={s.h1}>Default theme</h1>
-                <p className={s.lede}>New presentations start with this theme</p>
+                <h1 className={s.h1}>{tr('Default theme')}</h1>
+                <p className={s.lede}>{tr('New presentations start with this theme')}</p>
                 <div className={s.themeGrid}>
                   {pickable.map((t) => (
                     <button
@@ -951,7 +935,7 @@ export const OnboardingModal: React.FC = () => {
                     <path d="m5 12 5 5L20 7" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </span>
-                <h1 className={s.h1}>You’re ready</h1>
+                <h1 className={s.h1}>{tr('You’re ready')}</h1>
                 <div className={s.summary}>
                   {summary.map(([k, v]) => (
                     <div key={k} className={s.summaryRow}>
@@ -966,13 +950,13 @@ export const OnboardingModal: React.FC = () => {
                     {searchKey && (
                       <>
                         <kbd className={s.kbd}>{searchKey}</kbd>
-                        <span className={s.hint}>search anything</span>
+                        <span className={s.hint}>{tr('search anything')}</span>
                       </>
                     )}
                     {assistantKey && (
                       <>
                         <kbd className={s.kbd}>{assistantKey}</kbd>
-                        <span className={s.hint}>ask the assistant</span>
+                        <span className={s.hint}>{tr('ask the assistant')}</span>
                       </>
                     )}
                   </div>
@@ -989,7 +973,7 @@ export const OnboardingModal: React.FC = () => {
             style={{ visibility: at > 0 ? 'visible' : 'hidden' }}
             onClick={() => setStep(visible[Math.max(0, at - 1)])}
           >
-            Back
+            {tr('Back')}
           </button>
           <div className={s.footRight}>
             {/*
@@ -1000,18 +984,18 @@ export const OnboardingModal: React.FC = () => {
             */}
             {step === STEP.account && !account.signedIn ? (
               <button type="button" className={s.ghost} onClick={next}>
-                Continue without account
+                {tr('Continue without account')}
               </button>
             ) : (
               <button type="button" className={s.cta} disabled={saving} onClick={next}>
                 {saving ? <Spinner /> : null}
                 {step === STEP.welcome
-                  ? 'Get started'
+                  ? tr('Get started')
                   : at === visible.length - 1
-                    ? 'Open AutoSermon'
+                    ? tr('Open AutoSermon')
                     : step === STEP.plan && plan.id === 'free'
-                      ? `Continue on ${plan.name}`
-                      : 'Continue'}
+                      ? tr('Continue on {plan}', { plan: plan.name })
+                      : tr('Continue')}
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                   <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>

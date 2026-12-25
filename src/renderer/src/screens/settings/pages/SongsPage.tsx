@@ -4,6 +4,7 @@
  * The group table is the real `settings.songs.groups` array: colour, hex, the
  * hotkey that jumps to that section, and whether the key is armed.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useState } from 'react'
 import type { Settings } from '@shared/types'
 import { SONG_GROUPS } from '@shared/defaults'
@@ -49,9 +50,9 @@ const HexField: React.FC<{ group: Group; onCommit: (hex: string) => void }> = ({
     <Input
       mono
       value={draft ?? group.color}
-      aria-label={`${group.name} hex color`}
+      aria-label={tr('{name} hex color', { name: group.name })}
       aria-invalid={draft !== null && normaliseHex(draft) === null}
-      title={`${group.name} hex color`}
+      title={tr('{name} hex color', { name: group.name })}
       style={{ height: 28 }}
       onChange={(e) => {
         setDraft(e.target.value)
@@ -80,8 +81,8 @@ const GroupColor: React.FC<{ group: Group; onSave: (color: string) => Promise<un
         type="color"
         className={c.colorDot}
         value={held.shown}
-        title={`Pick a color for ${group.name}`}
-        aria-label={`${group.name} color`}
+        title={tr('Pick a color for {name}', { name: group.name })}
+        aria-label={tr('{name} color', { name: group.name })}
         onChange={(e) => held.change(e.target.value)}
         onBlur={held.flush}
       />
@@ -123,17 +124,17 @@ export const SongsPage: React.FC = () => {
       setArming(null)
       if (e.key === 'Escape') return
       if (e.ctrlKey || e.metaKey || e.altKey) {
-        push('error', `Use a key without ${isMac ? '⌘ or ⌥' : 'Ctrl or Alt'}.`)
+        push('error', isMac ? tr('Use a key without ⌘ or ⌥.') : tr('Use a key without Ctrl or Alt.'))
         return
       }
       const key = keyFromEvent(e)
       if (key === null) {
-        push('error', 'Use one letter, digit or symbol.')
+        push('error', tr('Use one letter, digit or symbol.'))
         return
       }
       const clash = key === OFF ? null : sectionKeyClash(arming, key, settings)
       if (clash) {
-        push('error', `${keyName(key)} is already used by ${clashName(clash, labelOf)}.`)
+        push('error', tr('{key} is already used by {name}.', { key: keyName(key), name: clashName(clash, labelOf) }))
         return
       }
       write(groups.map((g, i) => (i === arming ? { ...g, key, enabled: key !== OFF ? g.enabled : false } : g)))
@@ -151,21 +152,21 @@ export const SongsPage: React.FC = () => {
         id="songs"
         actions={
           <Button onClick={() => setResetOpen(true)}>
-            Reset groups
+            {tr('Reset groups')}
           </Button>
         }
       />
       <Stack>
-        <Card title="Hotkeys">
+        <Card title={tr('Hotkeys')}>
           <SwitchRow
-            label="Section hotkeys"
-            desc="Press a section's key to jump to it"
+            label={tr('Section hotkeys')}
+            desc={tr("Press a section's key to jump to it")}
             checked={songs.hotkeysEnabled}
             onChange={(hotkeysEnabled) => void patchSettings({ songs: { hotkeysEnabled } })}
           />
         </Card>
 
-        <Card title="Groups">
+        <Card title={tr('Groups')}>
           {groups.map((g, i) => (
             <div key={g.name} className={c.songRow}>
               <span className={c.songName}>{g.name}</span>
@@ -176,27 +177,27 @@ export const SongsPage: React.FC = () => {
               <span
                 className={`${c.keyCap} ${arming === i ? c.keyCapArmed : ''} ${g.key === OFF ? c.keyCapOff : ''}`}
               >
-                {arming === i ? 'Press…' : g.key || OFF}
+                {arming === i ? tr('Press…') : !g.key || g.key === OFF ? tr('Off') : g.key}
               </span>
               <Button
                 size="sm"
                 variant={arming === i ? 'primary' : 'subtle'}
-                title={arming === i ? 'Press Esc to cancel' : `Record a shortcut for ${g.name}`}
+                title={arming === i ? tr('Press Esc to cancel') : tr('Record a shortcut for {name}', { name: g.name })}
                 onClick={() => setArming(arming === i ? null : i)}
               >
-                {arming === i ? 'Cancel' : 'Set'}
+                {arming === i ? tr('Cancel') : tr('Set')}
               </Button>
               <input
                 type="checkbox"
                 checked={g.enabled}
                 disabled={g.key === OFF}
-                title={g.key === OFF ? 'Assign a key first' : `Enable the ${g.name} shortcut`}
-                aria-label={`Enable the ${g.name} shortcut`}
+                title={g.key === OFF ? tr('Assign a key first') : tr('Enable the {name} shortcut', { name: g.name })}
+                aria-label={tr('Enable the {name} shortcut', { name: g.name })}
                 onChange={(e) => {
                   // Turning one on gives its key back, so it is checked as a new key is.
                   const clash = e.target.checked ? sectionKeyClash(i, g.key, settings) : null
                   if (clash) {
-                    push('error', `${keyName(g.key)} is already used by ${clashName(clash, labelOf)}.`)
+                    push('error', tr('{key} is already used by {name}.', { key: keyName(g.key), name: clashName(clash, labelOf) }))
                     return
                   }
                   write(groups.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))
@@ -209,8 +210,8 @@ export const SongsPage: React.FC = () => {
 
       <ConfirmDialog
         open={resetOpen}
-        title="Reset song groups?"
-        confirmLabel="Reset"
+        title={tr('Reset song groups?')}
+        confirmLabel={tr('Reset')}
         onConfirm={() =>
           write(SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== OFF })))
         }

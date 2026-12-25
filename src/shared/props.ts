@@ -7,6 +7,7 @@
  * port of `scrollPlan`/`scrollOffset`; the unit tests pin both to the same
  * numbers.
  */
+import { tr, trx } from './i18n'
 import type {
   Id,
   Layer,
@@ -318,7 +319,7 @@ export const coerceProgramProp = (v: unknown): ProgramProp | null => {
   if (typeof v.id !== 'string' || !v.id || !paintableSlide(v.slide)) return null
   return {
     id: v.id,
-    name: typeof v.name === 'string' ? v.name : 'Prop',
+    name: typeof v.name === 'string' ? v.name : tr('Prop'),
     slide: v.slide,
     at: finite(v.at, Date.now())
   }
@@ -407,23 +408,23 @@ export const sampleProps = (now = Date.now()): Prop[] => {
   return [
     {
       id: 'prop-announcements',
-      name: 'Announcement ticker',
+      name: tr('Announcement ticker'),
       ...stamp,
       slide: propSlide('prop-announcements', [
-        box('prop-announcements-bar', 'Bar', { x: 0, y: 0, w: W, h: bar }, '#000000'),
-        box('prop-announcements-label-box', 'Label box', { x: 0, y: 0, w: label, h: bar }, '#d62828'),
+        box('prop-announcements-bar', tr('Bar'), { x: 0, y: 0, w: W, h: bar }, '#000000'),
+        box('prop-announcements-label-box', tr('Label box'), { x: 0, y: 0, w: label, h: bar }, '#d62828'),
         text(
           'prop-announcements-label',
-          'Label',
+          tr('Label'),
           { x: 0, y: 0, w: label, h: bar },
-          'Announcements',
+          tr('Announcements'),
           { fontSize: 38, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 0.04 }
         ),
         text(
           'prop-announcements-text',
-          'Scrolling text',
+          tr('Scrolling text'),
           { x: label, y: 0, w: W - label, h: bar },
-          'Welcome to Your church\nMidweek service Wednesday at 7pm\nYouth night Friday at 6pm',
+          tr('Welcome to Your church\nMidweek service Wednesday at 7pm\nYouth night Friday at 6pm'),
           { fontSize: 46, fontWeight: 700, textTransform: 'uppercase', align: 'left', padding: 12 },
           { ...DEFAULT_SCROLL, speed: 140, featherStart: 4, featherEnd: 6, gap: 200 }
         )
@@ -431,38 +432,38 @@ export const sampleProps = (now = Date.now()): Prop[] => {
     },
     {
       id: 'prop-lower-third',
-      name: 'Lower third',
+      name: tr('Lower third'),
       ...stamp,
       slide: propSlide('prop-lower-third', [
-        box('prop-lower-third-bar', 'Bar', { x: 120, y: 790, w: 1080, h: 180 }, 'rgba(8,12,20,.84)', 18),
-        box('prop-lower-third-accent', 'Accent', { x: 120, y: 790, w: 12, h: 180 }, '#e5484d'),
+        box('prop-lower-third-bar', tr('Bar'), { x: 120, y: 790, w: 1080, h: 180 }, 'rgba(8,12,20,.84)', 18),
+        box('prop-lower-third-accent', tr('Accent'), { x: 120, y: 790, w: 12, h: 180 }, '#e5484d'),
         text(
           'prop-lower-third-name',
-          'Name',
+          tr('Name'),
           { x: 172, y: 806, w: 1000, h: 92 },
-          'Speaker name',
+          tr('Speaker name'),
           { fontSize: 62, fontWeight: 700, align: 'left', verticalAlign: 'bottom', autofit: 'shrink' }
         ),
         text(
           'prop-lower-third-title',
           'Title',
           { x: 172, y: 900, w: 1000, h: 56 },
-          'Title or role',
+          tr('Title or role'),
           { fontSize: 36, fontWeight: 500, color: 'rgba(255,255,255,.78)', align: 'left', verticalAlign: 'top', autofit: 'shrink' }
         )
       ])
     },
     {
       id: 'prop-corner-text',
-      name: 'Corner tag',
+      name: tr('Corner tag'),
       ...stamp,
       slide: propSlide('prop-corner-text', [
-        box('prop-corner-text-box', 'Box', { x: W - 420, y: 56, w: 360, h: 84 }, 'rgba(0,0,0,.45)', 16),
+        box('prop-corner-text-box', tr('Box'), { x: W - 420, y: 56, w: 360, h: 84 }, 'rgba(0,0,0,.45)', 16),
         text(
           'prop-corner-text-name',
-          'Name',
+          tr('Name'),
           { x: W - 420, y: 56, w: 360, h: 84 },
-          'Your church',
+          tr('Your church'),
           { fontSize: 36, fontWeight: 600, autofit: 'shrink', padding: 10 }
         )
       ])
@@ -470,11 +471,11 @@ export const sampleProps = (now = Date.now()): Prop[] => {
     // The app's timer in a box at the bottom right, under a small label.
     {
       id: 'prop-countdown',
-      name: 'Countdown',
+      name: tr('Countdown'),
       ...stamp,
       slide: propSlide('prop-countdown', [
-        box('prop-countdown-box', 'Box', { x: W - 520, y: H - 220, w: 440, h: 160 }, 'rgba(8,12,20,.84)', 20),
-        text('prop-countdown-label', 'Label', { x: W - 490, y: H - 206, w: 380, h: 40 }, 'Starting in', {
+        box('prop-countdown-box', tr('Box'), { x: W - 520, y: H - 220, w: 440, h: 160 }, 'rgba(8,12,20,.84)', 20),
+        text('prop-countdown-label', tr('Label'), { x: W - 490, y: H - 206, w: 380, h: 40 }, tr('Starting in'), {
           fontFamily: 'Inter',
           fontSize: 26,
           fontWeight: 600,
@@ -482,17 +483,17 @@ export const sampleProps = (now = Date.now()): Prop[] => {
           textTransform: 'uppercase',
           letterSpacing: 0.14
         }),
-        timer('prop-countdown-timer', 'Timer', { x: W - 490, y: H - 166, w: 380, h: 96 }, { fontSize: 84, fontWeight: 600 })
+        timer('prop-countdown-timer', tr('Timer'), { x: W - 490, y: H - 166, w: 380, h: 96 }, { fontSize: 84, fontWeight: 600 })
       ])
     },
     // Where to find the church online, in a pill at the bottom centre.
     {
       id: 'prop-website',
-      name: 'Website',
+      name: tr('Website'),
       ...stamp,
       slide: propSlide('prop-website', [
-        box('prop-website-pill', 'Pill', { x: 610, y: H - 108, w: 700, h: 68 }, 'rgba(0,0,0,.55)', 34),
-        text('prop-website-text', 'Address', { x: 610, y: H - 108, w: 700, h: 68 }, 'yourchurch.org  ·  @yourchurch', {
+        box('prop-website-pill', tr('Pill'), { x: 610, y: H - 108, w: 700, h: 68 }, 'rgba(0,0,0,.55)', 34),
+        text('prop-website-text', tr('Address'), { x: 610, y: H - 108, w: 700, h: 68 }, tr('yourchurch.org  ·  @yourchurch'), {
           fontFamily: 'Inter',
           fontSize: 32,
           fontWeight: 600,
@@ -505,11 +506,11 @@ export const sampleProps = (now = Date.now()): Prop[] => {
     // A title over everything: a soft scrim, the title in Playfair Display, a gold rule and a line under it.
     {
       id: 'prop-title-card',
-      name: 'Title card',
+      name: tr('Title card'),
       ...stamp,
       slide: propSlide('prop-title-card', [
-        box('prop-title-card-scrim', 'Scrim', { x: 0, y: 0, w: W, h: H }, 'rgba(0,0,0,.55)'),
-        text('prop-title-card-title', 'Title', { x: 160, y: 330, w: 1600, h: 270 }, 'Sermon title', {
+        box('prop-title-card-scrim', tr('Scrim'), { x: 0, y: 0, w: W, h: H }, 'rgba(0,0,0,.55)'),
+        text('prop-title-card-title', 'Title', { x: 160, y: 330, w: 1600, h: 270 }, tr('Sermon title'), {
           fontFamily: 'Playfair Display',
           fontSize: 120,
           fontWeight: 600,
@@ -517,8 +518,8 @@ export const sampleProps = (now = Date.now()): Prop[] => {
           verticalAlign: 'bottom',
           autofit: 'shrink'
         }),
-        box('prop-title-card-rule', 'Rule', { x: 900, y: 628, w: 120, h: 4 }, '#f5b942'),
-        text('prop-title-card-subtitle', 'Subtitle', { x: 160, y: 660, w: 1600, h: 70 }, 'Series name', {
+        box('prop-title-card-rule', trx('line', 'Rule'), { x: 900, y: 628, w: 120, h: 4 }, '#f5b942'),
+        text('prop-title-card-subtitle', 'Subtitle', { x: 160, y: 660, w: 1600, h: 70 }, tr('Series name'), {
           fontFamily: 'Inter',
           fontSize: 38,
           fontWeight: 500,

@@ -6,6 +6,7 @@
  * trailing clause — "now, next slide" fires, "we should move on to the next
  * slide in a moment" does not.
  */
+import { tr } from '../../../shared/i18n'
 import { normaliseNumberWords, formatRef } from './detect'
 import type { ServiceContext } from '../../context'
 import type { Verse, VerseRef } from '../../../shared/types'
@@ -133,7 +134,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     const last = current.verses[current.verses.length - 1]
     if (showRef(current.translation, refFrom(last, last.chapter, last.verse + 1))) return true
     if (showRef(current.translation, refFrom(last, last.chapter + 1, 1))) return true
-    ctx.toast('warn', 'Already at the end of the book.')
+    ctx.toast('warn', tr('Already at the end of the book.'))
     return true
   }
 
@@ -147,7 +148,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
       const end = lastVerseOf(current.translation, first, first.chapter - 1)
       if (end && showRef(current.translation, refFrom(first, first.chapter - 1, end))) return true
     }
-    ctx.toast('warn', 'Already at the start of the book.')
+    ctx.toast('warn', tr('Already at the start of the book.'))
     return true
   }
 
@@ -157,7 +158,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     const anchor = current.verses[0]
     const chapter = anchor.chapter + delta
     if (chapter < 1 || !showRef(current.translation, refFrom(anchor, chapter, 1))) {
-      ctx.toast('warn', delta > 0 ? 'No further chapters in this book.' : 'Already at chapter 1.')
+      ctx.toast('warn', delta > 0 ? tr('No further chapters in this book.') : tr('Already at chapter 1.'))
     }
     return true
   }
@@ -167,7 +168,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     if (!current) return false
     const anchor = current.verses[0]
     if (!showRef(current.translation, refFrom(anchor, anchor.chapter, number))) {
-      ctx.toast('warn', `${anchor.book} ${anchor.chapter} has no verse ${number}.`)
+      ctx.toast('warn', tr('{book} {chapter} has no verse {number}.', { book: anchor.book, chapter: anchor.chapter, number }))
     }
     return true
   }
@@ -191,7 +192,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     if (!item || slidePosition(item, content) < 0) return false
     const next = slideBeside(item, content, delta)
     if (!next) {
-      ctx.toast('warn', delta > 0 ? 'Last slide.' : 'First slide.')
+      ctx.toast('warn', delta > 0 ? tr('Last slide.') : tr('First slide.'))
       return true
     }
     // "Next slide" said aloud sends it live like the arrow key, actions and all.
@@ -222,23 +223,23 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     /** Acts on the live output, so it obeys the opt-in setting. */
     slideControl?: boolean
   }> = [
-    { slideControl: true, label: 'next verse', re: /^(?:go to the |go to |show )?next verse$/, run: () => nextVerse() },
+    { slideControl: true, label: tr('next verse'), re: /^(?:go to the |go to |show )?next verse$/, run: () => nextVerse() },
     {
       slideControl: true,
-      label: 'previous verse',
+      label: tr('previous verse'),
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) verse$/,
       run: () => previousVerse()
     },
-    { slideControl: true, label: 'next chapter', re: /^(?:go to the |go to |show )?next chapter$/, run: () => changeChapter(1) },
+    { slideControl: true, label: tr('next chapter'), re: /^(?:go to the |go to |show )?next chapter$/, run: () => changeChapter(1) },
     {
       slideControl: true,
-      label: 'previous chapter',
+      label: tr('previous chapter'),
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last) chapter$/,
       run: () => changeChapter(-1)
     },
     {
       slideControl: true,
-      label: 'go to verse',
+      label: tr('go to verse'),
       re: /^(?:go to|jump to|show|show me) verse (\d{1,3})$/,
       run: (m) => goToVerse(Number(m[1]))
     },
@@ -255,11 +256,11 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
      * breath, and where a version that is not installed is said out loud to
      * the operator rather than silently ignored.
      */
-    { slideControl: true, label: 'clear screen', re: /^clear (?:the )?(?:screen|output|display)$/, run: () => clearScreen() },
-    { slideControl: true, label: 'next slide', re: /^(?:go to the |go to |show )?next slide$/, run: () => moveSlide(1) },
+    { slideControl: true, label: tr('clear screen'), re: /^clear (?:the )?(?:screen|output|display)$/, run: () => clearScreen() },
+    { slideControl: true, label: tr('next slide'), re: /^(?:go to the |go to |show )?next slide$/, run: () => moveSlide(1) },
     {
       slideControl: true,
-      label: 'previous slide',
+      label: tr('previous slide'),
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) slide$/,
       run: () => moveSlide(-1)
     }
@@ -277,11 +278,11 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
           try {
             fired = rule.run(match, phrase)
           } catch (err) {
-            ctx.toast('error', `Voice command failed: ${err instanceof Error ? err.message : String(err)}`)
+            ctx.toast('error', tr('Voice command failed: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
             return true
           }
           if (fired) {
-            ctx.toast('info', `Voice: ${rule.label}`)
+            ctx.toast('info', tr('Voice: {label}', { label: rule.label }))
             return true
           }
         }

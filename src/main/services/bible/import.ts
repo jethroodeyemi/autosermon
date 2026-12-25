@@ -17,6 +17,7 @@
  * the unit tests call these directly.
  */
 import { BOOKS, findBook } from './books'
+import { bookInAnyLanguage } from './spoken'
 import type { VerseRow } from './kjv'
 
 /* ------------------------------------------------------------ book codes */
@@ -45,7 +46,8 @@ const OSIS_INDEX = new Map(OSIS_BOOKS.map((code, i) => [code.toLowerCase(), i + 
 
 /**
  * A book named any way a table might name it: a canonical name or alias, a
- * USFM or OSIS identifier, or its number 1–66. 0 when it is none of those.
+ * USFM or OSIS identifier, its name in another language, or its number 1–66.
+ * 0 when it is none of those.
  */
 export const resolveBookCell = (raw: string): number => {
   const s = raw.trim()
@@ -54,7 +56,7 @@ export const resolveBookCell = (raw: string): number => {
     const n = Number(s)
     return n >= 1 && n <= BOOKS.length ? n : 0
   }
-  return USFM_INDEX.get(s.toUpperCase()) ?? OSIS_INDEX.get(s.toLowerCase()) ?? findBook(s)?.index ?? 0
+  return USFM_INDEX.get(s.toUpperCase()) ?? OSIS_INDEX.get(s.toLowerCase()) ?? findBook(s)?.index ?? bookInAnyLanguage(s)?.index ?? 0
 }
 
 const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -525,7 +527,7 @@ export const rowsFromCsv = (text: string): VerseRow[] => {
 
 /* -------------------------------------------------- one verse per line */
 
-const LINE_REF = /^\s*([1-3]?\s*[A-Za-z][A-Za-z.'’]*(?:\s+(?:of\s+)?[A-Za-z.'’]+)*?)\s*(\d{1,3})\s*[:.]\s*(\d{1,3})\s*[.)\-\]]?\s+(.+?)\s*$/
+const LINE_REF = /^\s*([1-5]?\.?\s*\p{L}[\p{L}\p{M}.'’-]*(?:\s+[\p{L}\p{M}.'’-]+)*?)\s*(\d{1,3})\s*[:.,]\s*(\d{1,3})\s*[.)\-\]]?\s+(.+?)\s*$/u
 
 /**
  * Plain-text translations: one verse per line, either delimited
@@ -552,11 +554,11 @@ export const rowsFromLines = (text: string): VerseRow[] => {
 
     const match = LINE_REF.exec(line)
     if (!match) continue
-    const book = findBook(match[1])
+    const book = resolveBookCell(match[1])
     if (!book) continue
     const t = collapse(match[4])
     if (!t) continue
-    out.push({ b: book.index, c: Number.parseInt(match[2], 10), v: Number.parseInt(match[3], 10), t })
+    out.push({ b: book, c: Number.parseInt(match[2], 10), v: Number.parseInt(match[3], 10), t })
   }
   return out
 }

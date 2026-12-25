@@ -3,6 +3,7 @@
  * (words put up over everything for a while, in a message theme): the Props
  * and Messages tabs, their editors, and showing and hiding them.
  */
+import { tr, trx } from '../../../../../shared/i18n'
 import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
 import { resizeSlide, sameSize, sizeOf, sizeText } from '@shared/sizes'
@@ -49,7 +50,7 @@ const dismissFrom = (v: unknown): Message['dismiss'] => {
   return Math.min(DISMISS_MAX_SECONDS, Math.round(n))
 }
 
-const propLink = (id: string) => link('Open in editor', { kind: 'prop', id })
+const propLink = (id: string) => link(tr('Open in editor'), { kind: 'prop', id })
 
 export const overlayActions: ActionSpec[] = [
   /* ---- props ---- */
@@ -78,7 +79,7 @@ export const overlayActions: ActionSpec[] = [
       const now = Date.now()
       const saved = await saveProp(env, { id: makeId(), name: String(a.name).trim() || 'New prop', slide, createdAt: now, updatedAt: now }, null)
       return {
-        summary: `Made the prop ${q(saved.name)}`,
+        summary: tr('Made the prop {name}', { name: q(saved.name) }),
         data: { propId: saved.id, layers: saved.slide.layers.map(layerSummary) },
         link: propLink(saved.id)
       }
@@ -100,7 +101,7 @@ export const overlayActions: ActionSpec[] = [
       if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
       if (a.background !== undefined) next.slide.background = buildBackground(a.background, env)
       const saved = await saveProp(env, next, before)
-      return { summary: `Updated the prop ${q(saved.name)}`, data: { propId: saved.id }, link: propLink(saved.id) }
+      return { summary: tr('Updated the prop {name}', { name: q(saved.name) }), data: { propId: saved.id }, link: propLink(saved.id) }
     }
   },
   {
@@ -122,7 +123,7 @@ export const overlayActions: ActionSpec[] = [
         updatedAt: now
       }
       const saved = await saveProp(env, copy, null)
-      return { summary: `Copied ${q(source.name)} as ${q(saved.name)}`, data: { propId: saved.id }, link: propLink(saved.id) }
+      return { summary: tr('Copied {name} as {name2}', { name: q(source.name), name2: q(saved.name) }), data: { propId: saved.id }, link: propLink(saved.id) }
     }
   },
   {
@@ -134,13 +135,13 @@ export const overlayActions: ActionSpec[] = [
     ipc: ['props:delete'],
     args: object({ propId: id('Prop') }),
     async describeCall(a, env) {
-      return `Delete the prop ${q((await R.prop(env, a.propId)).name)}`
+      return tr('Delete the prop {name}', { name: q((await R.prop(env, a.propId)).name) })
     },
     async run(a, env) {
       const prop = await R.prop(env, a.propId)
       remember(env, 'prop', prop.id, prop)
       await env.ctx.invoke('props:delete', prop.id)
-      return { summary: `Deleted the prop ${q(prop.name)}` }
+      return { summary: tr('Deleted the prop {name}', { name: q(prop.name) }) }
     }
   },
   {
@@ -154,7 +155,7 @@ export const overlayActions: ActionSpec[] = [
     async run(a, env) {
       const prop = await R.prop(env, a.propId)
       await env.ctx.invoke('program:showProp', prop.id)
-      return { summary: `Put ${q(prop.name)} up` }
+      return { summary: tr('Put {name} up', { name: q(prop.name) }) }
     }
   },
   {
@@ -168,7 +169,7 @@ export const overlayActions: ActionSpec[] = [
     async run(a, env) {
       const prop = await R.prop(env, a.propId)
       await env.ctx.invoke('program:hideProp', prop.id)
-      return { summary: `Took ${q(prop.name)} down` }
+      return { summary: tr('Took {name} down', { name: q(prop.name) }) }
     }
   },
   {
@@ -182,7 +183,7 @@ export const overlayActions: ActionSpec[] = [
     async run(a, env) {
       const prop = await R.prop(env, a.propId)
       const up = await env.ctx.invoke('program:toggleProp', prop.id)
-      return { summary: `${up ? 'Put' : 'Took'} ${q(prop.name)} ${up ? 'up' : 'down'}`, data: { up } }
+      return { summary: up ? tr('Put {name} up', { name: q(prop.name) }) : tr('Took {name} down', { name: q(prop.name) }), data: { up } }
     }
   },
 
@@ -221,9 +222,9 @@ export const overlayActions: ActionSpec[] = [
         null
       )
       return {
-        summary: `Made the message ${q(saved.name)}`,
+        summary: tr('Made the message {name}', { name: q(saved.name) }),
         data: { messageId: saved.id, fields: messageFields(saved.text), themeId: saved.themeId },
-        link: link('Open', { kind: 'screen', screen: 'service' })
+        link: link(trx('verb', 'Open'), { kind: 'screen', screen: 'service' })
       }
     }
   },
@@ -245,7 +246,7 @@ export const overlayActions: ActionSpec[] = [
     async loses(a, env) {
       if (typeof a.text !== 'string') return []
       const before = await R.message(env, a.messageId)
-      return before.text.trim() && before.text.trim() !== a.text.trim() ? [`Replace the words of the message ${q(before.name)}: “${gist(before.text)}” → “${gist(a.text)}”`] : []
+      return before.text.trim() && before.text.trim() !== a.text.trim() ? [tr('Replace the words of the message {name}: “{before}” → “{after}”', { name: q(before.name), before: gist(before.text), after: gist(a.text) })] : []
     },
     async run(a, env) {
       const before = await R.message(env, a.messageId)
@@ -259,7 +260,7 @@ export const overlayActions: ActionSpec[] = [
         else delete next.phonePage
       }
       const saved = await saveMessage(env, next, before)
-      return { summary: `Updated the message ${q(saved.name)}`, data: { messageId: saved.id, fields: messageFields(saved.text) } }
+      return { summary: tr('Updated the message {name}', { name: q(saved.name) }), data: { messageId: saved.id, fields: messageFields(saved.text) } }
     }
   },
   {
@@ -271,13 +272,13 @@ export const overlayActions: ActionSpec[] = [
     ipc: ['messages:delete'],
     args: object({ messageId: id('Message') }),
     async describeCall(a, env) {
-      return `Delete the message ${q((await R.message(env, a.messageId)).name)}`
+      return tr('Delete the message {name}', { name: q((await R.message(env, a.messageId)).name) })
     },
     async run(a, env) {
       const message = await R.message(env, a.messageId)
       remember(env, 'message', message.id, message)
       await env.ctx.invoke('messages:delete', message.id)
-      return { summary: `Deleted the message ${q(message.name)}` }
+      return { summary: tr('Deleted the message {name}', { name: q(message.name) }) }
     }
   },
   {
@@ -296,7 +297,7 @@ export const overlayActions: ActionSpec[] = [
       const missing = missingFields(message.text, merged)
       if (missing.length) throw new ActionError(`${q(message.name)} needs a value for ${missing.map((m) => `{${m}}`).join(', ')}. Ask the operator.`)
       await env.ctx.invoke('program:showMessage', message.id, merged)
-      return { summary: `Put the message ${q(message.name)} up` }
+      return { summary: tr('Put the message {name} up', { name: q(message.name) }) }
     }
   },
   {
@@ -310,7 +311,7 @@ export const overlayActions: ActionSpec[] = [
     async run(a, env) {
       const message = await R.message(env, a.messageId)
       await env.ctx.invoke('program:hideMessage', message.id)
-      return { summary: `Took the message ${q(message.name)} down` }
+      return { summary: tr('Took the message {name} down', { name: q(message.name) }) }
     }
   },
   {
@@ -326,7 +327,7 @@ export const overlayActions: ActionSpec[] = [
       const values: Record<string, string> = { ...message.values }
       for (const [k, v] of Object.entries((a.values as Record<string, unknown> | undefined) ?? {})) values[k] = String(v)
       const up = await env.ctx.invoke('program:toggleMessage', message.id, values)
-      return { summary: `${up ? 'Put' : 'Took'} the message ${q(message.name)} ${up ? 'up' : 'down'}`, data: { up } }
+      return { summary: up ? tr('Put the message {name} up', { name: q(message.name) }) : tr('Took the message {name} down', { name: q(message.name) }), data: { up } }
     }
   },
   {
@@ -360,7 +361,7 @@ export const overlayActions: ActionSpec[] = [
       }
       const now = Date.now()
       const saved = await saveMessageTheme(env, { id: makeId(), name: String(a.name).trim() || 'New message theme', slide, textLayerId: textLayerId ?? primaryText(slide)?.id ?? null, createdAt: now, updatedAt: now }, null)
-      return { summary: `Made the message theme ${q(saved.name)}`, data: { messageThemeId: saved.id, textLayerId: saved.textLayerId }, link: link('Open in editor', { kind: 'messageTheme', id: saved.id }) }
+      return { summary: tr('Made the message theme {name}', { name: q(saved.name) }), data: { messageThemeId: saved.id, textLayerId: saved.textLayerId }, link: link(tr('Open in editor'), { kind: 'messageTheme', id: saved.id }) }
     }
   },
   {
@@ -380,10 +381,10 @@ export const overlayActions: ActionSpec[] = [
       }
       const size = a.size === undefined ? sizeOf(before.slide) : buildSize(a.size)
       const changes = [
-        ...(sameSize(size, sizeOf(before.slide)) ? [] : [`size ${sizeText(sizeOf(before.slide))} → ${sizeText(size)}`]),
+        ...(sameSize(size, sizeOf(before.slide)) ? [] : [tr('size {before} → {after}', { before: sizeText(sizeOf(before.slide)), after: sizeText(size) })]),
         ...fieldChanges({ background: before.slide.background, textLayerId: before.textLayerId }, after)
       ]
-      return changes.length ? [`Restyle the message theme ${q(before.name)}, which every message in it shows: ${changes.join(', ')}`] : []
+      return changes.length ? [tr('Restyle the message theme {name}, which every message in it shows: {changes}', { name: q(before.name), changes: changes.join(', ') })] : []
     },
     async run(a, env) {
       const before = await R.messageTheme(env, a.messageThemeId)
@@ -396,7 +397,7 @@ export const overlayActions: ActionSpec[] = [
         next.textLayerId = a.textLayerId
       }
       const saved = await saveMessageTheme(env, next, before)
-      return { summary: `Updated the message theme ${q(saved.name)}`, link: link('Open in editor', { kind: 'messageTheme', id: saved.id }) }
+      return { summary: tr('Updated the message theme {name}', { name: q(saved.name) }), link: link(tr('Open in editor'), { kind: 'messageTheme', id: saved.id }) }
     }
   },
   {
@@ -408,13 +409,13 @@ export const overlayActions: ActionSpec[] = [
     ipc: ['messages:deleteTheme'],
     args: object({ messageThemeId: id('Message theme') }),
     async describeCall(a, env) {
-      return `Delete the message theme ${q((await R.messageTheme(env, a.messageThemeId)).name)}`
+      return tr('Delete the message theme {name}', { name: q((await R.messageTheme(env, a.messageThemeId)).name) })
     },
     async run(a, env) {
       const theme = await R.messageTheme(env, a.messageThemeId)
       remember(env, 'messageTheme', theme.id, theme)
       await env.ctx.invoke('messages:deleteTheme', theme.id)
-      return { summary: `Deleted the message theme ${q(theme.name)}` }
+      return { summary: tr('Deleted the message theme {name}', { name: q(theme.name) }) }
     }
   }
 ]

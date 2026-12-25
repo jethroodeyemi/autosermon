@@ -7,6 +7,7 @@
  * They, and the slides every mode ends in, are built by text-templates.ts: the
  * one engine Import text and the template editor use as well.
  */
+import { tr } from '../../../shared/i18n'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import type {
@@ -155,7 +156,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
       'You turn plain text into church presentation slides.',
       template.aiPrompt.trim(),
       hint ? `Extra instruction from the operator: ${hint.trim()}` : '',
-      'Never invent content that is not in the source text. Keep the original wording.',
+      'Never invent content that is not in the source text. Keep the original wording. Write anything of your own, such as a title, in the language of the source text.',
       'Every phrase in "highlights" must appear character-for-character in that slide’s text.',
       jsonInstruction(SLIDES_SCHEMA)
     ]
@@ -176,7 +177,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
 
     const parsed = asRecord(parseJsonLoose(res.text))
     const drafts = toDrafts(parsed?.slides)
-    if (!drafts.length) throw new AiError(provider, 'The model did not return any slides.')
+    if (!drafts.length) throw new AiError(provider, tr('The model did not return any slides.'))
     return drafts
   }
 
@@ -198,13 +199,13 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     let drafts: SlideDraft[]
     if (template.processing === 'ai') {
       if (!deps.configured()) {
-        ctx.toast('warn', `${template.name} needs an AI provider. Split by paragraph instead.`)
+        ctx.toast('warn', tr('{name} needs an AI provider. Split by paragraph instead.', { name: template.name }))
         drafts = await paragraphs(source, template)
       } else {
         try {
           drafts = await aiDrafts(source, template, hint)
         } catch (error) {
-          ctx.toast('warn', `${template.name}: ${errorMessage(error)} Split by paragraph instead.`)
+          ctx.toast('warn', tr('{name}: {reason} Split by paragraph instead.', { name: template.name, reason: errorMessage(error) }))
           drafts = await paragraphs(source, template)
         }
       }
@@ -221,7 +222,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     const source = text ?? ''
     if (!source.trim()) return { text: source, changes: [] }
     if (!deps.configured()) {
-      ctx.toast('warn', 'Proofreading needs an AI provider. Add one in Settings → AI providers.')
+      ctx.toast('warn', tr('Proofreading needs an AI provider. Add one in Settings → AI providers.'))
       return { text: source, changes: [] }
     }
 
@@ -232,6 +233,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
       'Never rewrite for style, never shorten, never add or remove ideas.',
       'Leave quoted scripture exactly as written, including its wording and punctuation.',
       'If nothing needs changing, return the text unchanged with an empty changes array.',
+      'The text stays in the language it is in; write the changes in that language too.',
       jsonInstruction(PROOFREAD_SCHEMA)
     ].join('\n')
 
@@ -256,17 +258,17 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         .filter(Boolean)
 
       if (!corrected.trim()) {
-        ctx.toast('warn', 'Proofreading failed. The text was not changed.')
+        ctx.toast('warn', tr('Proofreading failed. The text was not changed.'))
         return { text: source, changes: [] }
       }
       // A wildly different length means the model rewrote rather than corrected.
       if (Math.abs(corrected.length - source.length) > source.length * 0.4) {
-        ctx.toast('warn', 'Proofreading changed too much. The text was not changed.')
+        ctx.toast('warn', tr('Proofreading changed too much. The text was not changed.'))
         return { text: source, changes: [] }
       }
       return { text: corrected, changes }
     } catch (error) {
-      ctx.toast('error', `Proofreading failed. ${errorMessage(error)}`)
+      ctx.toast('error', tr('Proofreading failed. {reason}', { reason: errorMessage(error) }))
       return { text: source, changes: [] }
     }
   }
@@ -277,7 +279,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     if (!mime) {
       throw new AiError(
         chosen.provider,
-        'That file is not a supported image. Use a PNG, JPEG, WebP or GIF.'
+        tr('That file is not a supported image. Use a PNG, JPEG, WebP or GIF.')
       )
     }
 
@@ -287,13 +289,13 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
       if (buffer.byteLength > 4_000_000) {
         throw new AiError(
           chosen.provider,
-          `That image is ${(buffer.byteLength / 1_000_000).toFixed(1)} MB. Use one under 4 MB.`
+          tr('That image is {size} MB. Use one under 4 MB.', { size: (buffer.byteLength / 1_000_000).toFixed(1) })
         )
       }
       base64 = buffer.toString('base64')
     } catch (error) {
       if (error instanceof AiError) throw error
-      throw new AiError(chosen.provider, `Could not read that image. ${errorMessage(error)}`)
+      throw new AiError(chosen.provider, tr('Could not read that image. {reason}', { reason: errorMessage(error) }))
     }
 
     const models = await deps.listModels(chosen.provider).catch(() => [] as AiModelInfo[])
@@ -301,7 +303,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     if (!visionModel) {
       throw new AiError(
         chosen.provider,
-        `${PROVIDER_LABELS[chosen.provider]} has no image-capable model available. Pick a vision model or another provider in Settings → AI providers.`
+        tr('{provider} has no image-capable model available. Pick a vision model or another provider in Settings → AI providers.', { provider: PROVIDER_LABELS[chosen.provider] })
       )
     }
 
@@ -310,7 +312,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
       'List every item in order, top to bottom.',
       'Use the times exactly as printed; convert to a 24-hour "HH:MM" clock.',
       'durationMinutes is the length of the item in minutes when it is shown or can be worked out from the next start time.',
-      'minister is the person or team named against the item, if any.',
+      'minister is the person or team named against the item, if any. Keep every name in the language it is written in.',
       jsonInstruction(SCHEDULE_SCHEMA)
     ].join('\n')
 
@@ -332,7 +334,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     const parsed = asRecord(parseJsonLoose(res.text))
     const sessions = toSessions(asArray(parsed?.sessions))
     if (!sessions.length) {
-      throw new AiError(chosen.provider, 'No schedule items could be read from that image.')
+      throw new AiError(chosen.provider, tr('No schedule items could be read from that image.'))
     }
     return sessions
   }
@@ -348,7 +350,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
       'Use the times exactly as written; convert to a 24-hour "HH:MM" clock.',
       'durationMinutes is the length of the item in minutes when it is shown, or can be',
       'worked out from the next start time.',
-      'minister is the person or team named against the item, if any.',
+      'minister is the person or team named against the item, if any. Keep every name in the language it is written in.',
       'Ignore headings, page furniture and anything that is not an item of the programme.',
       'If the document is not an order of service, return an empty list.',
       jsonInstruction(SCHEDULE_SCHEMA)

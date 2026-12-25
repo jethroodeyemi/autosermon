@@ -7,6 +7,7 @@
  *
  * Web MIDI lives in the renderer, so it is real here and nowhere else.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { MidiAction, MidiBinding } from '@shared/types'
 import { useStore } from '@/store'
@@ -38,25 +39,31 @@ type Support = 'checking' | 'ready' | 'denied' | 'unsupported'
 
 /** Every action a message can fire, in the order an operator would want them. */
 const ACTIONS: Array<{ value: MidiAction; label: string }> = [
-  { value: 'nextSlide', label: 'Next slide' },
-  { value: 'prevSlide', label: 'Previous slide' },
-  { value: 'clearOutput', label: 'Clear output' },
-  { value: 'clearSlideLayer', label: 'Clear slide layer' },
-  { value: 'clearMediaLayer', label: 'Clear media layer' },
-  { value: 'clearPropsLayer', label: 'Clear props' },
-  { value: 'clearMessagesLayer', label: 'Clear messages' },
-  { value: 'clearVideoInputLayer', label: 'Clear video input' },
-  { value: 'clearAudioLayer', label: 'Clear audio' },
-  { value: 'timerStart', label: 'Start timer' },
-  { value: 'timerPause', label: 'Pause timer' },
-  { value: 'timerReset', label: 'Reset timer' },
-  { value: 'stageGoNext', label: 'Next session' },
-  { value: 'toggleTranscription', label: 'Start / stop transcription' }
+  { value: 'nextSlide', label: tr('Next slide') },
+  { value: 'prevSlide', label: tr('Previous slide') },
+  { value: 'clearOutput', label: tr('Clear output') },
+  { value: 'clearSlideLayer', label: tr('Clear slide layer') },
+  { value: 'clearMediaLayer', label: tr('Clear media layer') },
+  { value: 'clearPropsLayer', label: tr('Clear props') },
+  { value: 'clearMessagesLayer', label: tr('Clear messages') },
+  { value: 'clearVideoInputLayer', label: tr('Clear video input') },
+  { value: 'clearAudioLayer', label: tr('Clear audio') },
+  { value: 'timerStart', label: tr('Start timer') },
+  { value: 'timerPause', label: tr('Pause timer') },
+  { value: 'timerReset', label: tr('Reset timer') },
+  { value: 'stageGoNext', label: tr('Next session') },
+  { value: 'toggleTranscription', label: tr('Start / stop transcription') }
 ]
 
 /** "Ch 3 - Note 60", or "Ch any - CC 20". */
 const describe = (b: MidiBinding): string =>
-  `Ch ${b.channel === 0 ? 'any' : b.channel} · ${b.kind === 'note' ? 'Note' : 'CC'} ${b.number}`
+  b.channel === 0
+    ? b.kind === 'note'
+      ? tr('Ch any · Note {number}', { number: b.number })
+      : tr('Ch any · CC {number}', { number: b.number })
+    : b.kind === 'note'
+      ? tr('Ch {channel} · Note {number}', { channel: b.channel, number: b.number })
+      : tr('Ch {channel} · CC {number}', { channel: b.channel, number: b.number })
 
 export const MidiPage: React.FC = () => {
   const settings = useSettings()
@@ -176,36 +183,36 @@ export const MidiPage: React.FC = () => {
         id="midi"
         actions={
           <Button onClick={() => void connect()}>
-            Refresh devices
+            {tr('Refresh devices')}
           </Button>
         }
       />
       <Stack>
-        <Card title="Actions from MIDI">
+        <Card title={tr('Actions from MIDI')}>
           {support === 'unsupported' ? (
-            <NoteRow tone="warn">MIDI is not available on this computer</NoteRow>
+            <NoteRow tone="warn">{tr('MIDI is not available on this computer')}</NoteRow>
           ) : null}
           {support === 'denied' ? (
-            <NoteRow tone="warn" right={<Button size="sm" onClick={() => void connect()}>Retry</Button>}>
-              MIDI access was refused. {error}
+            <NoteRow tone="warn" right={<Button size="sm" onClick={() => void connect()}>{tr('Retry')}</Button>}>
+              {tr('MIDI access was refused. {reason}', { reason: error ?? '' })}
             </NoteRow>
           ) : null}
           <SelectRow
-            label="Input"
+            label={tr('Input')}
             desc={
               inputs.length === 0
-                ? 'No MIDI inputs connected'
+                ? tr('No MIDI inputs connected')
                 : midi.inputId && !inputs.some((i) => i.id === midi.inputId)
-                  ? 'Not connected; listening to all inputs'
+                  ? tr('Not connected; listening to all inputs')
                   : undefined
             }
             value={inputs.some((i) => i.id === midi.inputId) ? midi.inputId : ''}
-            options={[{ value: '', label: 'All inputs' }, ...inputs.map((i) => ({ value: i.id, label: i.label }))]}
+            options={[{ value: '', label: tr('All inputs') }, ...inputs.map((i) => ({ value: i.id, label: i.label }))]}
             onChange={(inputId) => void patchSettings({ midi: { inputId } })}
           />
 
           {rows.length === 0 ? (
-            <NoteRow>No mappings yet</NoteRow>
+            <NoteRow>{tr('No mappings yet')}</NoteRow>
           ) : (
             rows.map((binding) => {
               const isDraft = draft?.id === binding.id
@@ -216,7 +223,7 @@ export const MidiPage: React.FC = () => {
                     <Select
                       value={binding.action}
                       options={ACTIONS}
-                      title="Action"
+                      title={tr('Action')}
                       onChange={(e) => {
                         const action = e.target.value as MidiAction
                         if (isDraft) setDraft({ ...binding, action })
@@ -238,9 +245,9 @@ export const MidiPage: React.FC = () => {
                           setLearn(binding.id)
                         }
                       }}
-                      title={learn === binding.id ? 'Stop listening' : 'Learn a new control'}
+                      title={learn === binding.id ? tr('Stop listening') : tr('Learn a new control')}
                     >
-                      {learn === binding.id ? 'Press a control…' : describe(binding)}
+                      {learn === binding.id ? tr('Press a control…') : describe(binding)}
                     </Button>
                     <Button
                       variant="danger"
@@ -249,7 +256,7 @@ export const MidiPage: React.FC = () => {
                         else write(bindings.filter((b) => b.id !== binding.id))
                       }}
                     >
-                      Remove
+                      {tr('Remove')}
                     </Button>
                   </span>
                 </Row>
@@ -278,7 +285,7 @@ export const MidiPage: React.FC = () => {
                 setLearn(made.id)
               }}
             >
-              Add mapping
+              {tr('Add mapping')}
             </Button>
           </Row>
         </Card>

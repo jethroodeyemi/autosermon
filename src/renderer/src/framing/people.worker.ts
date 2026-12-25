@@ -17,7 +17,7 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: 'ready' }
-  | { type: 'failed'; message: string }
+  | { type: 'failed'; message: string | null }
   | { type: 'found'; id: number; boxes: Array<{ x: number; y: number; w: number; h: number; score: number }> }
   | { type: 'error'; id: number; message: string }
 
@@ -41,7 +41,11 @@ self.onmessage = (e: MessageEvent<ToWorker>): void => {
   if (msg.type === 'init') {
     void (async () => {
       try {
-        if (!canDrawWebGL()) throw new Error('This computer has no 3D graphics support')
+        // Said by people.ts: a worker has no language of its own.
+        if (!canDrawWebGL()) {
+          self.postMessage({ type: 'failed', message: null })
+          return
+        }
         const loader = URL.createObjectURL(new Blob([msg.loader], { type: 'text/javascript' }))
         const wasm = URL.createObjectURL(new Blob([msg.wasm], { type: 'application/wasm' }))
         detector = await ObjectDetector.createFromOptions(

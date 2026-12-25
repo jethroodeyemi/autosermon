@@ -6,18 +6,20 @@
  * payload's. The country is not sent: the server works it out from the
  * connection when the check-in arrives.
  */
+import { tr } from './i18n'
+
 export const CHECK_IN_FIELDS = {
-  installId: 'random ID',
-  version: 'version',
-  platform: 'operating system',
-  arch: 'processor',
-  source: 'install source',
-  signedIn: 'signed in or not'
+  installId: tr('random ID'),
+  version: tr('version'),
+  platform: tr('operating system'),
+  arch: tr('processor'),
+  source: tr('install source'),
+  signedIn: tr('signed in or not')
 } as const
 
 /** The server-side addition, named so the description lists it too. */
-export const CHECK_IN_DERIVED = ['country'] as const
+export const CHECK_IN_DERIVED = [tr('country')] as const
 
 /** "Once a day: random ID, version, ..." for the Account page. */
 export const checkInDescription = (): string =>
-  `Once a day: ${[...Object.values(CHECK_IN_FIELDS), ...CHECK_IN_DERIVED].join(', ')}`
+  tr('Once a day: {fields}', { fields: [...Object.values(CHECK_IN_FIELDS), ...CHECK_IN_DERIVED].join(', ') })

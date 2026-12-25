@@ -5,6 +5,7 @@
  * function calls/results are parts inside a content turn rather than separate
  * message roles.
  */
+import { tr } from '../../../shared/i18n'
 import type { AiCompletionResponse, AiMessage, AiModelInfo, AiToolCall } from '@shared/types'
 import {
   AiError,
@@ -264,7 +265,7 @@ export const geminiProvider: Provider = {
     const base = trimBase(baseUrl, DEFAULT_BASE_URLS.gemini)
     const payload = toGeminiContents(req.messages, req.model)
     if (!payload.contents.length) {
-      throw new AiError('gemini', 'Gemini needs at least one user message.')
+      throw new AiError('gemini', tr('{provider} needs at least one user message.', { provider: 'Gemini' }))
     }
 
     const generationConfig: Record<string, unknown> = {}
@@ -318,7 +319,7 @@ export const geminiProvider: Provider = {
 
     const blocked = res.promptFeedback?.blockReason
     if (blocked && !res.candidates?.length) {
-      throw new AiError('gemini', `Gemini blocked that request (${blocked}).`)
+      throw new AiError('gemini', tr('Gemini blocked that request ({reason}).', { reason: blocked }))
     }
 
     const reply = readReply(res)
@@ -351,7 +352,7 @@ export const geminiProvider: Provider = {
     })
     const rows = asArray(res.embeddings)
     if (rows.length !== texts.length) {
-      throw new AiError('gemini', 'The embedding response did not cover every input.')
+      throw new AiError('gemini', tr('The embedding response did not cover every input.'))
     }
     return rows.map((row) => {
       const values = asArray(asRecord(row)?.values)

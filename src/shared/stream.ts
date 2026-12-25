@@ -10,6 +10,7 @@
  *
  * Pure: settings.ts reads stored settings through it, and the tests read it here.
  */
+import { tr } from './i18n'
 import { MAX_INPUTS, appSourceKey, appSources, coercePanel, defaultPanel, type SwitcherSource, type SwitcherView } from './switcher'
 import type { AutoSwitchSettings, StreamAppEvent, StreamSettings, StreamSourceKey, SwitchRule, VideoInput } from './types'
 
@@ -221,13 +222,13 @@ export const ingestUrl = (settings: Pick<StreamSettings, 'service' | 'serverUrl'
 
 /** A source's name for the operator: its own on the switcher in use, or what it was. */
 export const sourceName = (key: StreamSourceKey, sources: readonly SwitcherSource[]): string => {
-  if (key === '@lead') return 'Lead camera'
-  if (key === '@media') return 'Media feed'
-  if (key === '@cameras') return 'Other cameras'
+  if (key === '@lead') return tr('Lead camera')
+  if (key === '@media') return tr('Media feed')
+  if (key === '@cameras') return tr('Other cameras')
   const known = sources.find((s) => s.key === key)
   if (known) return known.long || known.short
-  if (key.startsWith('cam:')) return 'Camera (missing)'
-  if (key.startsWith('atem:')) return `Input ${key.slice(5)}`
+  if (key.startsWith('cam:')) return tr('Camera (missing)')
+  if (key.startsWith('atem:')) return tr('Input {n}', { n: key.slice(5) })
   // One of this computer's own, named while an ATEM is in use.
   return appSources([]).find((s) => s.key === key)?.long ?? key
 }

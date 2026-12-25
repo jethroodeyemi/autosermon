@@ -10,6 +10,7 @@
  * It never puts a `<video>` on the page: a video shows its poster, made once
  * in the main process (media-previews.ts), and an icon until then.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type { Id, MediaAsset } from '@shared/types'
 import { assetBackground } from '@shared/media'
@@ -211,7 +212,9 @@ export interface MediaBinTileProps {
   on: TileHandlers
 }
 
-const KIND_LABEL: Record<MediaAsset['kind'], string> = { image: 'Image', video: 'Video', audio: 'Audio' }
+const KIND_LABEL: Record<MediaAsset['kind'], string> = { image: tr('Image'), video: tr('Video'), audio: tr('Audio') }
+/** The same, inside a line. */
+const KIND_WORD: Record<MediaAsset['kind'], string> = { image: tr('image'), video: tr('video'), audio: tr('audio') }
 
 const TileImpl: React.FC<MediaBinTileProps> = ({
   asset: a,
@@ -255,7 +258,7 @@ const TileImpl: React.FC<MediaBinTileProps> = ({
         held && s.dockCellHeld
       )}
       style={{ left: x, top: y, width: w, height: h }}
-      title={held ? `${a.name} · hidden while ${heldWhy}` : `${a.name} · ${a.kind} · ${bytes(a.size)}`}
+      title={held ? `${a.name} · ${heldWhy}` : `${a.name} · ${KIND_WORD[a.kind]} · ${bytes(a.size)}`}
       data-media-live={live || undefined}
       data-media-held={held || undefined}
       data-dragging={dragging || undefined}
@@ -312,7 +315,7 @@ const TileImpl: React.FC<MediaBinTileProps> = ({
             <span className={s.dockIndex}>{number}</span>
             <span className={s.dockName}>{a.name}</span>
             {loops && (
-              <span className={s.dockLoop} title="Loops">
+              <span className={s.dockLoop} title={tr('Loops')}>
                 <LoopIcon size={10} />
               </span>
             )}

@@ -7,16 +7,42 @@
  * Recycle Bin takes the file away too. A file nothing uses has only the
  * second: kept off every list, it would be a file nobody could find again.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import type { MediaAsset, MediaDeletion, MediaUses } from '@shared/types'
 import { usersText } from '@shared/media'
 import { Button, ConfirmDialog, Modal, useToast } from '@/components/ui'
-import { TRASH } from '@/lib/trash'
+import { MOVE_TO_TRASH, RECYCLE_BIN } from '@/lib/trash'
 import s from './media.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-const files = (list: readonly MediaAsset[]): string => (list.length === 1 ? list[0]!.name : `${list.length} files`)
+/** One file goes by its name, several by how many. */
+const goneText = (list: readonly MediaAsset[], how: MediaDeletion): string => {
+  const n = list.length
+  if (n === 1) {
+    const { name } = list[0]!
+    if (how === 'cue') return tr('{name} deleted.', { name })
+    if (how === 'permanently') return tr('{name} deleted permanently.', { name })
+    return RECYCLE_BIN ? tr('{name} moved to the Recycle Bin.', { name }) : tr('{name} moved to the Trash.', { name })
+  }
+  if (how === 'cue') return trn(n, '{n} file deleted.', '{n} files deleted.')
+  if (how === 'permanently') return trn(n, '{n} file deleted permanently.', '{n} files deleted permanently.')
+  return RECYCLE_BIN
+    ? trn(n, '{n} file moved to the Recycle Bin.', '{n} files moved to the Recycle Bin.')
+    : trn(n, '{n} file moved to the Trash.', '{n} files moved to the Trash.')
+}
+
+const refusedText = (list: readonly MediaAsset[]): string => {
+  const n = list.length
+  if (n === 1) {
+    const { name } = list[0]!
+    return RECYCLE_BIN ? tr("“{name}” can't be moved to the Recycle Bin", { name }) : tr("“{name}” can't be moved to the Trash", { name })
+  }
+  return RECYCLE_BIN
+    ? trn(n, "{n} file can't be moved to the Recycle Bin", "{n} files can't be moved to the Recycle Bin")
+    : trn(n, "{n} file can't be moved to the Trash", "{n} files can't be moved to the Trash")
+}
 
 export const DeleteMediaDialog: React.FC<{
   /** The files asked about; null while nothing is. */
@@ -43,7 +69,13 @@ export const DeleteMediaDialog: React.FC<{
       },
       (err: unknown) => {
         if (!alive) return
-        push('error', `Could not delete ${files(assets)}. ${errorText(err)}`)
+        const reason = errorText(err)
+        push(
+          'error',
+          assets.length === 1
+            ? tr('Could not delete {name}. {reason}', { name: assets[0]!.name, reason })
+            : trn(assets.length, 'Could not delete {n} file. {reason}', 'Could not delete {n} files. {reason}', { reason })
+        )
         onClose()
       }
     )
@@ -64,7 +96,7 @@ export const DeleteMediaDialog: React.FC<{
       setRefused(left)
       if (gone.length === 0) return
       onDeleted?.()
-      push('info', `${files(gone)} ${how === 'file' ? `moved to the ${TRASH}` : how === 'cue' ? 'deleted' : 'deleted permanently'}.`)
+      push('info', goneText(gone, how))
     } catch (err) {
       /*
        * Main deletes what it can and refuses only the files on the screens or
@@ -72,7 +104,7 @@ export const DeleteMediaDialog: React.FC<{
        * is shown as it is. The deleted ones leave the list when main announces
        * the change; the kept ones stay picked, ready to delete once cleared.
        */
-      push('error', list.length === 1 ? `Could not delete that file. ${errorText(err)}` : errorText(err))
+      push('error', list.length === 1 ? tr('Could not delete that file. {reason}', { reason: errorText(err) }) : errorText(err))
     }
   }
 
@@ -90,34 +122,36 @@ export const DeleteMediaDialog: React.FC<{
       <Modal
         open={asked !== null}
         onClose={onClose}
-        title={one ? `Delete “${asked!.assets[0]!.name}”?` : `Delete ${count} files?`}
+        title={one ? tr('Delete “{name}”?', { name: asked!.assets[0]!.name }) : trn(count, 'Delete {n} file?', 'Delete {n} files?')}
         width={440}
         zIndex={95}
         footer={
           <>
             {/* Enter answers it, but never with a deletion. */}
             <Button autoFocus onClick={onClose}>
-              Cancel
+              {tr('Cancel')}
             </Button>
-            {used > 0 && <Button onClick={() => answer('cue')}>{one ? 'Delete cue' : 'Delete cues'}</Button>}
+            {used > 0 && <Button onClick={() => answer('cue')}>{one ? tr('Delete cue') : tr('Delete cues')}</Button>}
             <Button variant="danger" onClick={() => answer('file')}>
-              Move to {TRASH}
+              {MOVE_TO_TRASH}
             </Button>
           </>
         }
       >
         {asked && used > 0 && (
           <p className={s.ask}>
-            {used === count ? 'Used' : `${used} of ${count} used`} in {usersText(asked.uses.by)}
+            {used === count
+              ? tr('Used in {places}', { places: usersText(asked.uses.by) })
+              : tr('{used} of {count} used in {places}', { used, count, places: usersText(asked.uses.by) })}
           </p>
         )}
       </Modal>
       <ConfirmDialog
         open={refused.length > 0}
-        title="Delete permanently?"
+        title={tr('Delete permanently?')}
         danger
-        confirmLabel="Delete permanently"
-        message={`${refused.length === 1 ? `“${refused[0]!.name}”` : `${refused.length} files`} can't be moved to the ${TRASH}`}
+        confirmLabel={tr('Delete permanently')}
+        message={refusedText(refused)}
         onConfirm={() => void remove(refused, 'permanently')}
         onClose={() => setRefused([])}
       />

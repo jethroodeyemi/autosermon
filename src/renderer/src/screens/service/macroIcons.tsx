@@ -2,28 +2,29 @@
  * The pictures a macro's tile can carry (shared/macros.ts MACRO_ICONS), drawn
  * as line icons in the tile's text colour, with the names Change Icon lists.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import { isMacroIcon, type MacroIcon } from '@shared/macros'
 
 export const MACRO_ICON_LABEL: Record<MacroIcon, string> = {
-  macro: 'Macro',
-  play: 'Play',
-  stop: 'Stop',
-  record: 'Record',
-  broadcast: 'Broadcast',
-  camera: 'Camera',
-  microphone: 'Microphone',
-  music: 'Music',
-  message: 'Message',
-  layers: 'Layers',
-  timer: 'Timer',
-  screen: 'Screen',
-  light: 'Light',
-  star: 'Star',
-  bell: 'Bell',
-  flag: 'Flag',
-  bolt: 'Bolt',
-  cross: 'Cross'
+  macro: tr('Macro'),
+  play: tr('Play'),
+  stop: tr('Stop'),
+  record: tr('Record'),
+  broadcast: tr('Broadcast'),
+  camera: tr('Camera'),
+  microphone: tr('Microphone'),
+  music: tr('Music'),
+  message: tr('Message'),
+  layers: tr('Layers'),
+  timer: tr('Timer'),
+  screen: tr('Screen'),
+  light: tr('Light'),
+  star: tr('Star'),
+  bell: tr('Bell'),
+  flag: tr('Flag'),
+  bolt: tr('Bolt'),
+  cross: tr('Cross')
 }
 
 const PATHS: Record<MacroIcon, React.ReactNode> = {

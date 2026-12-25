@@ -30,6 +30,7 @@
  * a decoder — each tile re-renders only when what it draws changes, and a
  * long shelf puts only the rows on screen into the page (lib/mediaBin.ts).
  */
+import { tr, trn, trx } from '@shared/i18n'
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, Id, MediaAsset, MediaCrop, MediaFit } from '@shared/types'
 import { browsableMedia } from '@shared/media'
@@ -154,7 +155,7 @@ const isTileDrag = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.ty
 const sameSet = (a: ReadonlySet<Id>, b: ReadonlySet<Id>): boolean =>
   a.size === b.size && [...a].every((id) => b.has(id))
 
-const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
+const addedText = (n: number): string => trn(n, 'Added {n} file.', 'Added {n} files.')
 
 const MediaDockView: React.FC = () => {
   const allMedia = useStore((st) => st.media)
@@ -179,7 +180,7 @@ const MediaDockView: React.FC = () => {
   const clearMediaLayer = useCallback(
     () =>
       void clearMediaLayerRaw().catch((err: unknown) =>
-        push('error', `Could not clear the media layer. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not clear the media layer. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       ),
     [clearMediaLayerRaw, push]
   )
@@ -344,7 +345,7 @@ const MediaDockView: React.FC = () => {
    * what will appear the moment the output goes on.
    */
   const heldMediaId = !liveMediaId ? layerAssetId : null
-  const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
+  const heldWhy = programBlackout ? tr('hidden while blacked out') : tr('hidden while the audience screens are off')
 
   /* -------------------------------------------------------- layout */
 
@@ -476,7 +477,7 @@ const MediaDockView: React.FC = () => {
     setBusy(true)
     try {
       const chosen = await window.autosermon['doc:openDialog'](
-        [{ name: 'Media', extensions: [...IMAGE_EXT, ...VIDEO_EXT] }],
+        [{ name: tr('Media'), extensions: [...IMAGE_EXT, ...VIDEO_EXT] }],
         true
       )
       if (chosen.canceled || chosen.paths.length === 0) return
@@ -486,9 +487,9 @@ const MediaDockView: React.FC = () => {
       if (shelf && added.length) await window.autosermon['media:move'](added.map((a) => a.id), shelf)
       revealAdded(added)
       // Nothing added: the import has already said why.
-      if (added.length) push('success', `Added ${plural(added.length, 'file')}.`)
+      if (added.length) push('success', addedText(added.length))
     } catch (err) {
-      push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Could not add that media. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     } finally {
       setBusy(false)
     }
@@ -521,9 +522,9 @@ const MediaDockView: React.FC = () => {
         if (folderId && added.length) await window.autosermon['media:move'](added.map((a) => a.id), folderId)
         // Dropped on the shelf open, or on All media: the new files are in this list.
         if (folderId === shelf || shelf === null) revealAdded(added)
-        if (added.length) push('success', `Added ${plural(added.length, 'file')}.`)
+        if (added.length) push('success', addedText(added.length))
       } catch (err) {
-        push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not add that media. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push, shelf, revealAdded]
@@ -536,7 +537,7 @@ const MediaDockView: React.FC = () => {
   const dropPaths = (e: React.DragEvent): string[] => {
     const { paths, folders } = droppedFiles(e.dataTransfer, (f) => window.autosermon.pathForFile(f))
     if (folders.length) push('warn', folderDropWarning(folders))
-    else if (paths.length === 0) push('warn', 'Could not read that file. Use Add media instead.')
+    else if (paths.length === 0) push('warn', tr('Could not read that file. Use Add media instead.'))
     return paths
   }
 
@@ -593,7 +594,7 @@ const MediaDockView: React.FC = () => {
        * Clear ▾ in the Program panel.
        */
       void showMedia(backgroundForAsset(a)).catch((err: unknown) =>
-        push('error', `Could not send that to the media layer. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not send that to the media layer. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       )
     },
     [push, showMedia]
@@ -788,7 +789,7 @@ const MediaDockView: React.FC = () => {
       try {
         await window.autosermon['media:reorder'](ids, shelf ?? undefined)
       } catch (err) {
-        push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not save that order. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push, shelf]
@@ -955,7 +956,10 @@ const MediaDockView: React.FC = () => {
       } catch (err) {
         push(
           'error',
-          `Could not move ${ids.length === 1 ? 'that file' : 'those files'}. ${err instanceof Error ? err.message : ''}`.trim()
+          (ids.length === 1
+            ? tr('Could not move that file. {reason}', { reason: err instanceof Error ? err.message : '' })
+            : tr('Could not move those files. {reason}', { reason: err instanceof Error ? err.message : '' })
+          ).trim()
         )
       }
     },
@@ -992,7 +996,7 @@ const MediaDockView: React.FC = () => {
         if (isNew) await refreshLibrary(['media'])
         return true
       } catch (err) {
-        push('error', `Could not save that shelf. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not save that shelf. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
         return false
       }
     },
@@ -1007,23 +1011,23 @@ const MediaDockView: React.FC = () => {
 
   /** Right-clicking the space around the tiles, not a tile. */
   const blankMenu = (): MenuItemSpec[] => [
-    { label: 'Add media…', onSelect: () => void importFiles() },
-    { label: 'New shelf', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
+    { label: tr('Add media…'), onSelect: () => void importFiles() },
+    { label: tr('New shelf'), onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
     { sep: true },
-    { label: 'Select all', right: keyLabel('Mod+A'), disabled: shown.length === 0, onSelect: selectAll },
+    { label: tr('Select all'), right: keyLabel('Mod+A'), disabled: shown.length === 0, onSelect: selectAll },
     {
-      label: 'Clear media layer',
+      label: tr('Clear media layer'),
       disabled: !layerUp,
       onSelect: () => void clearMediaLayer()
     },
-    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) }
+    { label: tr('Open media library…'), onSelect: () => setOverlay({ mediaModal: 'library' }) }
   ]
 
   const shelfMenu = (f: Folder): MenuItemSpec[] => [
-    { label: 'Open', onSelect: () => go(shelfPlace(f.id)) },
-    { label: 'Rename', onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
+    { label: trx('verb', 'Open'), onSelect: () => go(shelfPlace(f.id)) },
+    { label: tr('Rename'), onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setConfirm(f) }
+    { label: tr('Delete'), danger: true, onSelect: () => setConfirm(f) }
   ]
 
   /**
@@ -1051,7 +1055,7 @@ const MediaDockView: React.FC = () => {
           await showMedia({ ...rest, ...assetFit(onAir, 'cover') })
         }
       } catch (err) {
-        push('error', `Could not change the fit. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not change the fit. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push, showMedia]
@@ -1073,7 +1077,7 @@ const MediaDockView: React.FC = () => {
     const ids = list.map((a) => a.id)
     return [
       {
-        label: 'Unfiled',
+        label: tr('Unfiled'),
         checked: list.every((a) => (a.folderId ?? null) === null),
         onSelect: () => void moveTo(ids, null)
       },
@@ -1088,23 +1092,23 @@ const MediaDockView: React.FC = () => {
   const assetMenu = (a: MediaAsset): MenuItemSpec[] => [
     // It used to call sendToOutput either way, so "Take off" put the media straight back up.
     layerAssetId === a.id
-      ? { label: 'Clear media layer', onSelect: () => void clearMediaLayer() }
-      : { label: 'Send to media layer', onSelect: () => sendToOutput(a) },
-    { label: 'Add as slide', onSelect: () => addAsSlides([a]) },
-    { label: 'Fit', items: fitItems([a]) },
-    { label: 'Move to', items: shelfItems([a]) },
+      ? { label: tr('Clear media layer'), onSelect: () => void clearMediaLayer() }
+      : { label: tr('Send to media layer'), onSelect: () => sendToOutput(a) },
+    { label: tr('Add as slide'), onSelect: () => addAsSlides([a]) },
+    { label: tr('Fit'), items: fitItems([a]) },
+    { label: tr('Move to'), items: shelfItems([a]) },
     {
-      label: 'Show in folder',
+      label: tr('Show in folder'),
       onSelect: () =>
         void window.autosermon['media:reveal'](a.id).catch((err: unknown) =>
-          push('error', `Could not show that file. ${err instanceof Error ? err.message : ''}`.trim())
+          push('error', tr('Could not show that file. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
         )
     },
     { sep: true },
-    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) },
+    { label: tr('Open media library…'), onSelect: () => setOverlay({ mediaModal: 'library' }) },
     { sep: true },
     {
-      label: 'Delete',
+      label: tr('Delete'),
       right: deleteKey,
       danger: true,
       onSelect: () => setDoomed([a])
@@ -1117,14 +1121,14 @@ const MediaDockView: React.FC = () => {
    * those stay on a single tile's menu.
    */
   const selectionMenu = (list: MediaAsset[]): MenuItemSpec[] => [
-    { label: `Add ${list.length} as slides`, onSelect: () => addAsSlides(list) },
-    { label: 'Fit', items: fitItems(list) },
-    { label: `Move ${list.length} files to`, items: shelfItems(list) },
+    { label: trn(list.length, 'Add {n} as slides', 'Add {n} as slides'), onSelect: () => addAsSlides(list) },
+    { label: tr('Fit'), items: fitItems(list) },
+    { label: trn(list.length, 'Move {n} file to', 'Move {n} files to'), items: shelfItems(list) },
     { sep: true },
-    { label: 'Select all', right: keyLabel('Mod+A'), onSelect: selectAll },
-    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) },
+    { label: tr('Select all'), right: keyLabel('Mod+A'), onSelect: selectAll },
+    { label: tr('Open media library…'), onSelect: () => setOverlay({ mediaModal: 'library' }) },
     { sep: true },
-    { label: `Delete ${list.length} files`, right: pickedDeleteKey, danger: true, onSelect: () => setDoomed(list) }
+    { label: trn(list.length, 'Delete {n} file', 'Delete {n} files'), right: pickedDeleteKey, danger: true, onSelect: () => setDoomed(list) }
   ]
 
   /**
@@ -1186,8 +1190,8 @@ const MediaDockView: React.FC = () => {
       <button
         type="button"
         className={cx(s.binIconBtn, prefs.sidebar && s.binIconOn)}
-        title={prefs.sidebar ? 'Hide sidebar' : 'Show sidebar'}
-        aria-label={prefs.sidebar ? 'Hide media sidebar' : 'Show media sidebar'}
+        title={prefs.sidebar ? tr('Hide sidebar') : tr('Show sidebar')}
+        aria-label={prefs.sidebar ? tr('Hide media sidebar') : tr('Show media sidebar')}
         aria-pressed={prefs.sidebar}
         onClick={() => changePrefs({ sidebar: !prefs.sidebar })}
       >
@@ -1196,8 +1200,8 @@ const MediaDockView: React.FC = () => {
       <button
         type="button"
         className={s.binIconBtn}
-        title="Back"
-        aria-label="Back"
+        title={tr('Back')}
+        aria-label={tr('Back')}
         disabled={history.back.length === 0}
         onClick={() => setHistory(goBack)}
       >
@@ -1206,8 +1210,8 @@ const MediaDockView: React.FC = () => {
       <button
         type="button"
         className={s.binIconBtn}
-        title="Forward"
-        aria-label="Forward"
+        title={tr('Forward')}
+        aria-label={tr('Forward')}
         disabled={history.forward.length === 0}
         onClick={() => setHistory(goForward)}
       >
@@ -1240,8 +1244,8 @@ const MediaDockView: React.FC = () => {
       onDrop={onFileDrop}
     >
       {prefs.sidebar && (
-        <div className={s.binSide} role="navigation" aria-label="Media" data-bin-sidebar onDragLeave={clearHover}>
-          <div className={s.binSideTitle}>Media</div>
+        <div className={s.binSide} role="navigation" aria-label={tr('Media')} data-bin-sidebar onDragLeave={clearHover}>
+          <div className={s.binSideTitle}>{tr('Media')}</div>
           <button
             type="button"
             className={cx(s.shelf, place.kind === 'all' && s.shelfOn)}
@@ -1253,17 +1257,17 @@ const MediaDockView: React.FC = () => {
             <span className={s.sideIcon}>
               <AllMediaIcon size={12} />
             </span>
-            <span className={s.sideName}>All media</span>
+            <span className={s.sideName}>{tr('All media')}</span>
             <span className={s.shelfCount}>{counts.get(null) ?? 0}</span>
           </button>
 
           <div className={s.binGroup}>
-            Shelves
+            {tr('Shelves')}
             <button
               type="button"
               className={s.shelfAdd}
-              title="New shelf"
-              aria-label="New media shelf"
+              title={tr('New shelf')}
+              aria-label={tr('New media shelf')}
               onClick={() => setPrompt({ kind: 'newFolder', value: '' })}
             >
               <PlusIcon size={11} />
@@ -1296,26 +1300,26 @@ const MediaDockView: React.FC = () => {
             type="button"
             className={cx(s.shelf, stockOpen && s.shelfOn)}
             aria-current={stockOpen || undefined}
-            title="Free images and video"
+            title={tr('Free images and video')}
             onClick={() => go(STOCK)}
           >
             <span className={s.sideIcon}>
               <GlobeIcon size={12} />
             </span>
-            <span className={s.sideName}>Stock</span>
+            <span className={s.sideName}>{tr('Stock')}</span>
           </button>
           <button
             type="button"
             className={cx(s.shelf, inputsOpen && s.shelfOn)}
             aria-current={inputsOpen || undefined}
-            title="Cameras and capture cards, live"
+            title={tr('Cameras and capture cards, live')}
             data-shelf-inputs=""
             onClick={() => go(INPUTS)}
           >
             <span className={s.sideIcon}>
               <CameraIcon size={12} />
             </span>
-            <span className={s.sideName}>Video inputs</span>
+            <span className={s.sideName}>{tr('Video inputs')}</span>
           </button>
         </div>
       )}
@@ -1332,10 +1336,10 @@ const MediaDockView: React.FC = () => {
               <div className={s.dockEmpty} onContextMenu={(e) => openAt(e, blankMenu())}>
                 <p className={s.dockEmptyText}>
                   {media.length === 0
-                    ? 'No media yet'
+                    ? tr('No media yet')
                     : filtering && inShelf.length > 0
-                      ? `Nothing matches “${filterText.trim()}”`
-                      : 'This shelf is empty'}
+                      ? tr('Nothing matches “{text}”', { text: filterText.trim() })
+                      : tr('This shelf is empty')}
                 </p>
               </div>
             ) : (
@@ -1343,7 +1347,7 @@ const MediaDockView: React.FC = () => {
                 ref={attachGrid}
                 className={s.dockGrid}
                 role="listbox"
-                aria-label="Media"
+                aria-label={tr('Media')}
                 aria-multiselectable
                 tabIndex={-1}
                 data-dock-grid
@@ -1414,14 +1418,14 @@ const MediaDockView: React.FC = () => {
         <div className={s.binFoot}>
           <Button size="xs" disabled={busy} onClick={() => void importFiles()}>
             <PlusIcon size={11} />
-            Add media
+            {tr('Add media')}
           </Button>
           <InputGroup className={s.binFilter} style={{ height: 22, padding: '0 7px', gap: 6 }}>
             <SearchIcon size={11} color="var(--fg-subtle)" />
             <input
               value={filter}
-              placeholder="Filter"
-              aria-label="Filter media"
+              placeholder={tr('Filter')}
+              aria-label={tr('Filter media')}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape' && filter) {
@@ -1434,8 +1438,8 @@ const MediaDockView: React.FC = () => {
               <button
                 type="button"
                 className={s.binFilterClear}
-                title="Clear filter"
-                aria-label="Clear media filter"
+                title={tr('Clear filter')}
+                aria-label={tr('Clear media filter')}
                 onClick={() => setFilter('')}
               >
                 ×
@@ -1443,12 +1447,12 @@ const MediaDockView: React.FC = () => {
             )}
           </InputGroup>
           {/* Stock and Video inputs are always a grid: there, Grid is what shows and List has nothing to switch. */}
-          <div className={s.binViews} role="group" aria-label="View">
+          <div className={s.binViews} role="group" aria-label={tr('View')}>
             <button
               type="button"
               className={cx(s.binIconBtn, viewShown === 'grid' && s.binIconOn)}
-              title="Grid"
-              aria-label="Grid view"
+              title={tr('Grid')}
+              aria-label={tr('Grid view')}
               aria-pressed={viewShown === 'grid'}
               disabled={gridOnly}
               onClick={() => changePrefs({ view: 'grid' })}
@@ -1458,8 +1462,8 @@ const MediaDockView: React.FC = () => {
             <button
               type="button"
               className={cx(s.binIconBtn, viewShown === 'list' && s.binIconOn)}
-              title="List"
-              aria-label="List view"
+              title={tr('List')}
+              aria-label={tr('List view')}
               aria-pressed={viewShown === 'list'}
               disabled={gridOnly}
               onClick={() => changePrefs({ view: 'list' })}
@@ -1475,8 +1479,8 @@ const MediaDockView: React.FC = () => {
             step={2}
             value={prefs.tile}
             disabled={viewShown === 'list'}
-            title="Tile size"
-            aria-label="Media tile size"
+            title={tr('Tile size')}
+            aria-label={tr('Media tile size')}
             onChange={(e) => changePrefs({ tile: clampTile(Number(e.target.value)) }, SIZE_SAVE_MS)}
           />
         </div>
@@ -1484,10 +1488,10 @@ const MediaDockView: React.FC = () => {
 
       <PromptDialog
         open={prompt !== null}
-        title={prompt?.kind === 'renameFolder' ? 'Rename shelf' : 'New shelf'}
-        label="Name"
+        title={prompt?.kind === 'renameFolder' ? tr('Rename shelf') : tr('New shelf')}
+        label={tr('Name')}
         defaultValue={prompt?.value ?? ''}
-        confirmLabel={prompt?.kind === 'renameFolder' ? 'Rename' : 'Create'}
+        confirmLabel={prompt?.kind === 'renameFolder' ? tr('Rename') : tr('Create')}
         onSubmit={(value) => {
           if (!prompt) return
           const id = prompt.kind === 'renameFolder' ? prompt.id! : newId()
@@ -1503,8 +1507,8 @@ const MediaDockView: React.FC = () => {
 
       <ConfirmDialog
         open={confirm !== null}
-        title={`Delete shelf “${confirm?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete shelf “{name}”?', { name: confirm?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (!confirm) return
@@ -1513,9 +1517,9 @@ const MediaDockView: React.FC = () => {
             try {
               // The history lets go of it when the shelves come back without it.
               await window.autosermon['media:deleteFolder'](confirm.id)
-              push('success', `“${name}” deleted.`)
+              push('success', tr('“{name}” deleted.', { name }))
             } catch (err) {
-              push('error', `Could not delete “${name}”. ${err instanceof Error ? err.message : ''}`.trim())
+              push('error', tr('Could not delete “{name}”. {reason}', { name, reason: err instanceof Error ? err.message : '' }).trim())
             }
           })()
         }}
@@ -1524,12 +1528,12 @@ const MediaDockView: React.FC = () => {
       <Modal
         open={cropping !== null}
         onClose={() => setCropping(null)}
-        title="Custom Fit"
+        title={tr('Custom Fit')}
         width={360}
         zIndex={95}
         footer={
           <>
-            <Button onClick={() => setCropping(null)}>Cancel</Button>
+            <Button onClick={() => setCropping(null)}>{tr('Cancel')}</Button>
             <Button
               variant="primary"
               onClick={() => {
@@ -1537,7 +1541,7 @@ const MediaDockView: React.FC = () => {
                 setCropping(null)
               }}
             >
-              Apply
+              {tr('Apply')}
             </Button>
           </>
         }
@@ -1558,7 +1562,7 @@ const MediaDockView: React.FC = () => {
  */
 const dragBadge = (e: React.DragEvent, count: number): void => {
   const badge = document.createElement('div')
-  badge.textContent = `${count} files`
+  badge.textContent = trn(count, '{n} file', '{n} files')
   Object.assign(badge.style, {
     position: 'fixed',
     top: '-100px',

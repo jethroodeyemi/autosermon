@@ -23,6 +23,7 @@
  * console of its own, minimised and hidden, outside the app's job. The script
  * travels as -EncodedCommand, so no path can break its quoting.
  */
+import { tr } from '../../shared/i18n'
 import { spawn } from 'node:child_process'
 // Windows paths, split by Windows' rules wherever this is built or tested.
 import { win32 } from 'node:path'
@@ -30,8 +31,8 @@ import { win32 } from 'node:path'
 /** Longest the watcher waits for an installer before opening the app regardless. */
 export const REOPEN_WAIT_MINUTES = 10
 
-/** A single-quoted PowerShell string. */
-const quoted = (value: string): string => `'${value.replace(/'/g, "''")}'`
+/** A single-quoted PowerShell string. PowerShell ends one at a curly quote too. */
+const quoted = (value: string): string => `'${value.replace(/['‘’‚‛]/g, '$&$&')}'`
 
 /** How long the "Updating" window waits for the new version's window before closing anyway. */
 export const SHOWN_WAIT_SECONDS = 60
@@ -60,12 +61,12 @@ const progressWindow = (): string[] => [
   '$f.BackColor = [System.Drawing.Color]::FromArgb(24, 24, 27)',
   '$f.ForeColor = [System.Drawing.Color]::White',
   '$t = New-Object System.Windows.Forms.Label',
-  "$t.Text = 'Updating AutoSermon'",
+  `$t.Text = ${quoted(tr('Updating AutoSermon'))}`,
   "$t.Font = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)",
   '$t.AutoSize = $true',
   '$t.Location = New-Object System.Drawing.Point(20, 16)',
   '$s = New-Object System.Windows.Forms.Label',
-  "$s.Text = 'AutoSermon will restart when the update is installed.'",
+  `$s.Text = ${quoted(tr('AutoSermon will restart when the update is installed.'))}`,
   "$s.Font = New-Object System.Drawing.Font('Segoe UI', 9)",
   '$s.ForeColor = [System.Drawing.Color]::FromArgb(161, 161, 170)',
   '$s.AutoSize = $true',

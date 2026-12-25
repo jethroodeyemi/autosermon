@@ -9,6 +9,7 @@
  * (stream/watcher): the cameras themselves, or the windows of the ATEM's
  * multiview.
  */
+import './i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'

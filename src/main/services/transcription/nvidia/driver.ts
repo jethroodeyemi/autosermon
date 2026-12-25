@@ -23,6 +23,7 @@
  * models either ran slower than on the processor or returned nothing — so
  * whisper keeps it.
  */
+import { tr } from '../../../../shared/i18n'
 import path from 'node:path'
 import { appendFileSync, existsSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
@@ -163,9 +164,11 @@ export class BacklogWatch {
  * where one is set to the 160 ms stream, otherwise to give it the processor.
  */
 export const behindMessage = (modelId: string): string =>
-  modelId === NVIDIA_DEFAULT
-    ? 'Transcription is falling behind on this computer. Close programs you are not using.'
-    : `Transcription is falling behind on this computer. Choose ${nvidiaModel(NVIDIA_DEFAULT)?.name ?? 'NVIDIA Nemotron + Parakeet'} in Settings → Transcription.`
+  modelId !== 'nvidia-nemotron-parakeet-160'
+    ? tr('Transcription is falling behind on this computer. Close programs you are not using.')
+    : tr('Transcription is falling behind on this computer. Choose {name} in Settings → Transcription.', {
+        name: nvidiaModel(NVIDIA_DEFAULT)?.name ?? 'NVIDIA Nemotron + Parakeet'
+      })
 
 /** 16-bit little-endian PCM to the float samples the engine takes. */
 const toFloat32 = (pcm: Buffer): Float32Array => {
@@ -218,23 +221,25 @@ export class NvidiaDriver implements TranscriptionDriver {
 
   async start(): Promise<void> {
     const def = nvidiaModel(this.modelId)
-    if (!def) throw new DriverStartError(`Unknown speech model "${this.modelId}".`, true)
+    if (!def) throw new DriverStartError(tr('Unknown speech model "{modelId}".', { modelId: this.modelId }), true)
     const ctx = this.host.ctx
     if (!(await engineInstalled(ctx))) {
-      throw new DriverStartError('The speech engine is not installed. Install a model in Settings → Transcription.', true)
+      throw new DriverStartError(tr('The speech engine is not installed. Install a model in Settings → Transcription.'), true)
     }
     if (!(await modelInstalled(ctx, def))) {
-      throw new DriverStartError(`${def.name} is not installed. Install it in Settings → Transcription.`, true)
+      throw new DriverStartError(tr('{name} is not installed. Install it in Settings → Transcription.', { name: def.name }), true)
     }
     const file = workerFile()
-    if (!existsSync(file)) throw new DriverStartError('The speech engine is missing a file. Reinstall AutoSermon.', true)
+    if (!existsSync(file)) throw new DriverStartError(tr('The speech engine is missing a file. Reinstall AutoSermon.'), true)
 
+    const language = (ctx.settings().transcription.language?.trim().split('-')[0] || 'en').toLowerCase()
     const skip = new Int32Array(new SharedArrayBuffer(4))
     const config: WorkerConfig = {
       skip,
       addonDir: addonDir(ctx),
       stream: { dir: componentDir(ctx, def.stream) },
-      settle: { dir: componentDir(ctx, def.settle) },
+      ...(def.settles.includes(language) ? { settle: { dir: componentDir(ctx, def.settle) } } : {}),
+      ...(def.languages.length > 1 ? { language } : {}),
       /*
        * The model's own threads for the stream: two for the 560 ms stream.
        * Four ran it at 0.27 of real time on 2.5 cores; two at 0.30 on 1.1,
@@ -286,7 +291,7 @@ export class NvidiaDriver implements TranscriptionDriver {
     trackEngine(worker, skip)
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('the models took too long to load')), LOAD_TIMEOUT_MS)
+        const timer = setTimeout(() => reject(new Error(tr('the models took too long to load'))), LOAD_TIMEOUT_MS)
         const onMessage = (m: WorkerOut): void => {
           if (m.type === 'ready') {
             clearTimeout(timer)
@@ -308,12 +313,12 @@ export class NvidiaDriver implements TranscriptionDriver {
       void worker.terminate()
       this.worker = null
       log.warn('nvidia: the engine could not start', err)
-      throw new DriverStartError('The speech engine could not start.', true)
+      throw new DriverStartError(tr('The speech engine could not start.'), true)
     }
     worker.on('message', (m: WorkerOut) => this.onWorker(m))
     worker.on('error', (err) => {
       log.warn('nvidia: the engine stopped', err)
-      if (this.running) this.host.setState('error', 'The speech engine stopped.')
+      if (this.running) this.host.setState('error', tr('The speech engine stopped.'))
     })
     // Before the first audio, so the voice thread's two-second blocks start where the gate's seconds do.
     if (this.host.onVoice) {

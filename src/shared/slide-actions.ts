@@ -13,6 +13,7 @@
  * the main process reads them through `coerceSlideActions` before it keeps or
  * runs any; the renderer names them with `describeSlideAction`.
  */
+import { tr } from './i18n'
 import type { Id, Macro, Slide, SlideAction, SlideActionDraft } from './types'
 import { makeId } from './defaults'
 import { describeSwitcherAction, readSwitcherAction } from './switcher-actions'
@@ -189,21 +190,35 @@ export interface ActionNames {
 }
 
 const CAPTURE_LABEL: Record<CaptureAction['target'], Record<CaptureAction['op'], string>> = {
-  stream: { start: 'Start stream', stop: 'End stream' },
-  recording: { start: 'Start recording', stop: 'Stop recording' }
+  stream: { start: tr('Start stream'), stop: tr('End stream') },
+  recording: { start: tr('Start recording'), stop: tr('Stop recording') }
 }
 
 const CLEAR_LABEL: Record<ClearTarget, string> = {
-  all: 'Clear all',
-  slide: 'Clear slide',
-  media: 'Clear media',
-  props: 'Clear props',
-  messages: 'Clear messages',
-  videoInput: 'Clear video input',
-  audio: 'Clear audio'
+  all: tr('Clear all'),
+  slide: tr('Clear slide'),
+  media: tr('Clear media'),
+  props: tr('Clear props'),
+  messages: tr('Clear messages'),
+  videoInput: tr('Clear video input'),
+  audio: tr('Clear audio')
 }
 
-const quoted = (name: string | undefined): string => (name ? `“${name}”` : '(missing)')
+const quoted = (name: string | undefined): string => (name ? `“${name}”` : tr('(missing)'))
+
+/** What a timer action does; without a name, to the timer the schedule runs on. */
+const timerText = (op: Extract<SlideAction, { kind: 'timer' }>['op'], name?: string): string => {
+  switch (op) {
+    case 'start':
+      return name ? tr('Start timer {name}', { name }) : tr('Start timer')
+    case 'pause':
+      return name ? tr('Pause timer {name}', { name }) : tr('Pause timer')
+    case 'reset':
+      return name ? tr('Reset timer {name}', { name }) : tr('Reset timer')
+    case 'next':
+      return tr('Next session')
+  }
+}
 
 /** What an action does, in a few words: "Clear media", "Show prop “Welcome”". */
 export const describeSlideAction = (action: SlideAction, names: ActionNames = {}): string => {
@@ -211,29 +226,35 @@ export const describeSlideAction = (action: SlideAction, names: ActionNames = {}
     case 'clear':
       return CLEAR_LABEL[action.target]
     case 'media':
-      return `Media ${quoted(names.asset?.(action.assetId))}`
-    case 'prop':
-      return `${action.show ? 'Show' : 'Hide'} prop ${quoted(names.prop?.(action.propId))}`
-    case 'message':
-      return `${action.show ? 'Show' : 'Hide'} message ${quoted(names.message?.(action.messageId))}`
+      return tr('Media {name}', { name: quoted(names.asset?.(action.assetId)) })
+    case 'prop': {
+      const name = quoted(names.prop?.(action.propId))
+      return action.show ? tr('Show prop {name}', { name }) : tr('Hide prop {name}', { name })
+    }
+    case 'message': {
+      const name = quoted(names.message?.(action.messageId))
+      return action.show ? tr('Show message {name}', { name }) : tr('Hide message {name}', { name })
+    }
     case 'timer':
-      if (action.timerId) return `${action.op[0].toUpperCase()}${action.op.slice(1)} timer ${quoted(names.timer?.(action.timerId))}`
-      if (action.op === 'start' && action.sessionId) return `Start ${quoted(names.session?.(action.sessionId))}`
-      return action.op === 'next' ? 'Next session' : `${action.op[0].toUpperCase()}${action.op.slice(1)} timer`
+      if (action.timerId) return timerText(action.op, quoted(names.timer?.(action.timerId)))
+      if (action.op === 'start' && action.sessionId) return tr('Start {name}', { name: quoted(names.session?.(action.sessionId)) })
+      return timerText(action.op)
     case 'stage-layout': {
-      const layout = `Stage layout ${quoted(names.stageLayout?.(action.layoutId))}`
-      return action.outputId ? `${layout} on ${quoted(names.output?.(action.outputId))}` : layout
+      const name = quoted(names.stageLayout?.(action.layoutId))
+      return action.outputId
+        ? tr('Stage layout {name} on {screen}', { name, screen: quoted(names.output?.(action.outputId)) })
+        : tr('Stage layout {name}', { name })
     }
     case 'stage-message':
-      return action.text ? `Stage message “${action.text}”` : 'Hide stage message'
+      return action.text ? tr('Stage message “{text}”', { text: action.text }) : tr('Hide stage message')
     case 'look':
-      return `Look ${quoted(names.look?.(action.lookId))}`
+      return tr('Look {name}', { name: quoted(names.look?.(action.lookId)) })
     case 'macro':
-      return `Macro ${quoted(names.macro?.(action.macroId))}`
+      return tr('Macro {name}', { name: quoted(names.macro?.(action.macroId)) })
     case 'video-input':
-      return `Video input ${quoted(names.videoInput?.(action.inputId))}`
+      return tr('Video input {name}', { name: quoted(names.videoInput?.(action.inputId)) })
     case 'audio':
-      return `Audio ${quoted(names.asset?.(action.assetId))}`
+      return tr('Audio {name}', { name: quoted(names.asset?.(action.assetId)) })
     case 'capture':
       return CAPTURE_LABEL[action.target][action.op]
     case 'switcher':

@@ -16,6 +16,7 @@
  * button turns amber while it is off, so a service followed with nothing going
  * up never looks like one being put up.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useState } from 'react'
 import type { DirectorState } from '@shared/types'
 import { useStore } from '@/store'
@@ -108,11 +109,11 @@ export const AutoService: React.FC = () => {
     const resolved = await window.autosermon['director:use'](null, state?.playlistId ?? null)
     setState(resolved)
     if (!resolved.scheduleId) {
-      push('warn', 'Load a schedule first.')
+      push('warn', tr('Load a schedule first.'))
       return
     }
     if (resolved.segmentCount === 0) {
-      push('warn', `“${resolved.scheduleName}” has no sessions.`)
+      push('warn', tr('“{schedule}” has no sessions.', { schedule: resolved.scheduleName ?? '' }))
       return
     }
 
@@ -132,9 +133,9 @@ export const AutoService: React.FC = () => {
       setState(next)
       // A session follows what it is linked to and nothing else, unless Follow songs outside the session is on.
       const linked = useStore.getState().schedule?.sessions.some((s) => s.playlistId || s.presentationId)
-      if (next.songCount === 0 && !linked) push('warn', 'Link a presentation or playlist to a session first.')
+      if (next.songCount === 0 && !linked) push('warn', tr('Link a presentation or playlist to a session first.'))
     } catch (err) {
-      if (!transcriptionFailed) push('error', err instanceof Error ? err.message : 'Could not start the service.')
+      if (!transcriptionFailed) push('error', err instanceof Error ? err.message : tr('Could not start the service.'))
     } finally {
       setBusy(false)
     }
@@ -170,7 +171,7 @@ export const AutoService: React.FC = () => {
     try {
       setState(await window.autosermon['director:use'](null, null))
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'That order of service could not be loaded.')
+      push('error', err instanceof Error ? err.message : tr('That order of service could not be loaded.'))
     }
   }, [push])
 
@@ -196,12 +197,12 @@ export const AutoService: React.FC = () => {
     if (!at?.enabled) {
       return [
         {
-          label: named ? `Start — ${named}` : 'Start',
+          label: named ? tr('Start — {schedule}', { schedule: named }) : tr('Start'),
           onSelect: () => void start()
         },
         { sep: true },
         {
-          label: named ? `${at?.segmentCount ?? 0} sessions, from Schedule` : 'No schedule loaded',
+          label: named ? trn(at?.segmentCount ?? 0, '{n} sessions, from Schedule', '{n} sessions, from Schedule') : tr('No schedule loaded'),
           disabled: true,
           onSelect: () => undefined
         }
@@ -220,9 +221,9 @@ export const AutoService: React.FC = () => {
     const order = at.sessionNames.length ? at.sessionNames : sessions.map((s) => s.name)
     const elsewhere = loadedSchedule && at.scheduleId && loadedSchedule.id !== at.scheduleId
     return [
-      { label: 'Stop running the service', onSelect: () => void stop() },
+      { label: tr('Stop running the service'), onSelect: () => void stop() },
       // The service is still followed with it off; only what goes up by itself stops.
-      { label: 'Auto live', checked: autoLive, onSelect: () => setAutoLive(!autoLive) },
+      { label: tr('Auto live'), checked: autoLive, onSelect: () => setAutoLive(!autoLive) },
       /*
        * A service moved by hand stays there, so the menu says so and offers the
        * way back — otherwise an operator who moved it once at 10:40 would find
@@ -231,8 +232,8 @@ export const AutoService: React.FC = () => {
       ...(at.heldByOperator
         ? [
             { sep: true },
-            { label: `Held on ${at.segmentName ?? 'this session'}`, disabled: true, onSelect: () => undefined },
-            { label: 'Resume order of service', onSelect: () => void resume() }
+            { label: at.segmentName ? tr('Held on {session}', { session: at.segmentName }) : tr('Held on this session'), disabled: true, onSelect: () => undefined },
+            { label: tr('Resume order of service'), onSelect: () => void resume() }
           ]
         : []),
       ...(at.presentation
@@ -241,8 +242,8 @@ export const AutoService: React.FC = () => {
             {
               label:
                 at.presentation.slide === null
-                  ? `Following ${at.presentation.name} — waiting for the first slide`
-                  : `Following ${at.presentation.name} — slide ${at.presentation.slide + 1} of ${at.presentation.slides}`,
+                  ? tr('Following {name} — waiting for the first slide', { name: at.presentation.name })
+                  : tr('Following {name} — slide {slide} of {slides}', { name: at.presentation.name, slide: at.presentation.slide + 1, slides: at.presentation.slides }),
               disabled: true,
               onSelect: () => undefined
             }
@@ -259,11 +260,11 @@ export const AutoService: React.FC = () => {
              * it, and costs them the middle of a service to work out.
              */
             {
-              label: `Switch to ${loadedSchedule.name}`,
+              label: tr('Switch to {name}', { name: loadedSchedule.name }),
               onSelect: () => void switchToLoaded()
             },
             {
-              label: `Running ${named ?? 'another order of service'} instead`,
+              label: named ? tr('Running {schedule} instead', { schedule: named }) : tr('Running another order of service instead'),
               disabled: true,
               onSelect: () => undefined
             }
@@ -282,7 +283,7 @@ export const AutoService: React.FC = () => {
     ]
   }
 
-  const label = running ? (state?.segmentName ?? 'Listening…') : 'Auto'
+  const label = running ? (state?.segmentName ?? tr('Listening…')) : tr('Auto')
   /*
    * Running with Auto live off: followed, with nothing going up by itself.
    * Amber and still, so it never reads as the app putting the service up.
@@ -299,12 +300,16 @@ export const AutoService: React.FC = () => {
         disabled={busy}
         title={
           handsOff
-            ? `Running ${name ?? 'the service'} · Auto live off`
+            ? name
+                ? tr('Running {schedule} · Auto live off', { schedule: name })
+                : tr('Running the service · Auto live off')
             : running
-              ? `Running ${name ?? 'the service'}`
+              ? name
+                ? tr('Running {schedule}', { schedule: name })
+                : tr('Running the service')
               : name
-                ? `Run ${name} automatically`
-                : 'Load a schedule first'
+                ? tr('Run {schedule} automatically', { schedule: name })
+                : tr('Load a schedule first')
         }
         onClick={(e) => void open(e.currentTarget)}
         style={{

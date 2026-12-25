@@ -5,6 +5,7 @@
  * larger than it holds, or a bin that is switched off, is refused and the file
  * stays where it was. What to do about it is the operator's to say.
  */
+import { tr } from '../../shared/i18n'
 import { shell } from 'electron'
 import { mkdir, rename, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
@@ -12,7 +13,7 @@ import { log } from '../log'
 import { explorerPath } from '../paths'
 
 /** What this computer calls it. */
-export const TRASH_NAME = process.platform === 'win32' ? 'Recycle Bin' : 'Trash'
+export const TRASH_NAME = process.platform === 'win32' ? tr('Recycle Bin') : tr('Trash')
 
 /** Longest name a file goes in under, short of what a path can hold. */
 const NAME_MAX = 80

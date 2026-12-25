@@ -2,6 +2,7 @@
  * Media files as slides: from a tile's menu in the media dock, or dropped on
  * the deck.
  */
+import { tr, trn } from '@shared/i18n'
 import { useCallback } from 'react'
 import type { Id, MediaAsset } from '@shared/types'
 import { slideForAsset } from '@/components/media/shared'
@@ -25,11 +26,11 @@ export function useAddMediaSlides(): (assets: MediaAsset[], to?: Id) => void {
       const { items, activeItemId, ready, addSlides } = useStore.getState()
       const item = items.find((i) => i.id === (to ?? activeItemId))
       if (!item) {
-        push('warn', ready ? 'Open a presentation first.' : 'The library is still loading. Try again in a moment.')
+        push('warn', ready ? tr('Open a presentation first.') : tr('The library is still loading. Try again in a moment.'))
         return
       }
       void addSlides(item.id, assets.map(slideForAsset))
-      push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
+      push('success', assets.length === 1 ? tr('“{name}” added as a slide.', { name: assets[0].name }) : trn(assets.length, 'Added {n} slide.', 'Added {n} slides.'))
     },
     [push]
   )

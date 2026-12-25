@@ -8,6 +8,7 @@
  * #rrggbb, with or without the #), and puts the last good colour back when the
  * field is left on something that is not one.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import { Input } from '@/components/ui'
 
@@ -84,8 +85,8 @@ export const HexField: React.FC<{
       <input
         type="color"
         value={value}
-        title={title ?? 'Pick a color'}
-        aria-label={title ? `${title}, picker` : 'Pick a color'}
+        title={title ?? tr('Pick a color')}
+        aria-label={title ? tr('{title}, picker', { title }) : tr('Pick a color')}
         onChange={(e) => onChange(e.target.value)}
         style={{
           width: 28,
@@ -100,8 +101,8 @@ export const HexField: React.FC<{
       <Input
         mono
         value={draft}
-        title={title ?? 'Hex color'}
-        aria-label={title ?? 'Hex color'}
+        title={title ?? tr('Hex color')}
+        aria-label={title ?? tr('Hex color')}
         spellCheck={false}
         maxLength={7}
         onFocus={() => {

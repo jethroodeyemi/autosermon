@@ -7,6 +7,8 @@
  * is marked and brought into view. Open does what Enter does; a slide in the
  * Slides view opens the item there.
  */
+import { tr, trn, trx } from '@shared/i18n'
+import { verseRefShown } from '@shared/book-name'
 import React, { useEffect, useRef, useState } from 'react'
 import type { SearchResult, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
@@ -78,7 +80,7 @@ const PreviewThumb = React.memo(function PreviewThumb({
       data-preview-slide={index}
       data-preview-match={on ? '' : undefined}
       className={cx(s.palPreviewThumb, on && s.palPreviewOn)}
-      title={`Open at slide ${index + 1}`}
+      title={tr('Open at slide {number}', { number: index + 1 })}
       onClick={() => onOpen(index)}
     >
       <SlideView transparency still deferFit frame={CANVAS} slide={slide} width={THUMB} resolveAsset={resolveAsset} />
@@ -131,15 +133,15 @@ const PalettePreviewView: React.FC<PalettePreviewProps> = ({ hit, verse, onOpen,
 
   if (!hit && !verse) return null
 
-  const head = verse ? verse.verse.ref : item ? item.name : (hit?.title ?? '')
+  const head = verse ? verseRefShown(verse.verse) : item ? item.name : (hit?.title ?? '')
   const sub = verse
     ? verse.verse.translation
     : item
-      ? `${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}`
+      ? trn(item.slides.length, '{n} slide', '{n} slides')
       : (hit?.sub ?? '')
 
   return (
-    <aside className={s.palPreview} aria-label="Preview" data-palette-preview={item?.id ?? hit?.id ?? verse?.verse.ref}>
+    <aside className={s.palPreview} aria-label={tr('Preview')} data-palette-preview={item?.id ?? hit?.id ?? verse?.verse.ref}>
       <div className={s.palPreviewHead}>
         <div className={s.palPreviewTitle} title={head}>
           {head}
@@ -201,8 +203,8 @@ const PalettePreviewView: React.FC<PalettePreviewProps> = ({ hit, verse, onOpen,
             value={view}
             onChange={pick}
             options={[
-              { value: 'words', label: 'Words' },
-              { value: 'slides', label: 'Slides' }
+              { value: 'words', label: tr('Words') },
+              { value: 'slides', label: tr('Slides') }
             ]}
           />
         )}
@@ -212,14 +214,14 @@ const PalettePreviewView: React.FC<PalettePreviewProps> = ({ hit, verse, onOpen,
             size="sm"
             variant="ghost"
             disabled={!addTo}
-            title={addTo ? `Add to “${addTo}”` : 'Open a playlist first'}
+            title={addTo ? tr('Add to “{name}”', { name: addTo }) : tr('Open a playlist first')}
             onClick={onAdd}
           >
-            Add to playlist
+            {tr('Add to playlist')}
           </Button>
         )}
         <Button size="sm" onClick={() => onOpen(found)}>
-          Open
+          {trx('verb', 'Open')}
         </Button>
       </div>
     </aside>

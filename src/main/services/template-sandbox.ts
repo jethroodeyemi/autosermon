@@ -13,6 +13,7 @@
  * and the page is thrown away if it ever stops answering. What comes back is
  * JSON, so nothing live crosses back either.
  */
+import { tr } from '../../shared/i18n'
 import { BrowserWindow, app, session, type Session } from 'electron'
 import { log } from '../log'
 
@@ -189,8 +190,8 @@ const runner = (source: string, text: string): string => `(() => new Promise((re
  */
 export const runTemplateScript = async (source: string, text: string): Promise<unknown> => {
   const body = prepareSource(source)
-  if (!body) throw new Error('The template has no script.')
-  if (!app.isReady()) throw new Error('The template could not be run.')
+  if (!body) throw new Error(tr('The template has no script.'))
+  if (!app.isReady()) throw new Error(tr('The template could not be run.'))
 
   const win = await ready()
   touch()
@@ -202,16 +203,16 @@ export const runTemplateScript = async (source: string, text: string): Promise<u
         // The page itself stopped answering: a new one is made next time.
         log.warn('templates: the script sandbox stopped answering and was closed')
         discard(win)
-        reject(new Error('The template script ran longer than 1 second and was stopped.'))
+        reject(new Error(tr('The template script ran longer than 1 second and was stopped.')))
       }, BACKSTOP_MS)
     })
   ]).finally(() => {
     if (backstop) clearTimeout(backstop)
   })
 
-  if (!outcome?.ok) throw new Error(outcome?.error || 'The template script failed.')
+  if (!outcome?.ok) throw new Error(outcome?.error || tr('The template script failed.'))
   const json = outcome.json ?? 'null'
-  if (json.length > MAX_RESULT_CHARS) throw new Error('The template script returned too much text.')
+  if (json.length > MAX_RESULT_CHARS) throw new Error(tr('The template script returned too much text.'))
   return JSON.parse(json) as unknown
 }
 

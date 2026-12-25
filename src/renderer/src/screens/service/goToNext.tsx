@@ -8,6 +8,7 @@
  * The times are kept on the item and its slides (shared/go-to-next.ts), and
  * the main process moves the slides on (main/services/go-to-next.ts).
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Id, ServiceItem } from '@shared/types'
 import {
@@ -35,9 +36,9 @@ const sharedTime = (item: ServiceItem, targets: readonly number[]): number | nul
 const timeItems = (now: number | null | undefined, set: (seconds: number | null) => void, custom: () => void): MenuItemSpec[] => {
   const own = typeof now === 'number' && !GO_TO_NEXT_PRESETS.includes(now)
   return [
-    { label: 'None', checked: now === null, onSelect: () => set(null) },
-    ...GO_TO_NEXT_PRESETS.map((seconds) => ({ label: `${seconds} seconds`, checked: now === seconds, onSelect: () => set(seconds) })),
-    { label: 'Custom…', checked: own, right: own ? goToNextLabel(now) : undefined, onSelect: custom }
+    { label: tr('None'), checked: now === null, onSelect: () => set(null) },
+    ...GO_TO_NEXT_PRESETS.map((seconds) => ({ label: trn(seconds, '{n} second', '{n} seconds'), checked: now === seconds, onSelect: () => set(seconds) })),
+    { label: tr('Custom…'), checked: own, right: own ? goToNextLabel(now) : undefined, onSelect: custom }
   ]
 }
 
@@ -87,7 +88,7 @@ export function useGoToNextMenu(): {
         ),
         { sep: true },
         {
-          label: 'Loop to first slide',
+          label: tr('Loop to first slide'),
           checked: loop && goesOn(item),
           disabled: !goesOn(item),
           onSelect: () => void updateItem(item.id, (it) => withGoToNextLoop(it, !loop))
@@ -102,7 +103,7 @@ export function useGoToNextMenu(): {
       const slideIds = targets.flatMap((i) => (item.slides[i] ? [item.slides[i]!.id] : []))
       const now = sharedTime(item, targets)
       return {
-        label: 'Go to next timer',
+        label: tr('Go to next timer'),
         items: timeItems(
           now,
           (seconds) => set(item.id, slideIds, seconds),
@@ -116,8 +117,8 @@ export function useGoToNextMenu(): {
   const dialogs = (
     <PromptDialog
       open={asking !== null}
-      title="Go to next timer"
-      label="Seconds"
+      title={tr('Go to next timer')}
+      label={tr('Seconds')}
       defaultValue={asking?.now ?? ''}
       accepts={(value) => goToNextSeconds(value) !== null}
       onSubmit={(value) => {
@@ -163,7 +164,11 @@ export const SlideTime: React.FC<SlideTimeProps> = ({ seconds, loops, up }) => {
   return (
     <span
       className={cx(s.slideTime, left !== null && s.slideTimeOn)}
-      title={`Goes to the ${loops ? 'first' : 'next'} slide after ${goToNextLabel(seconds)}`}
+      title={
+        loops
+          ? tr('Goes to the first slide after {time}', { time: goToNextLabel(seconds) })
+          : tr('Goes to the next slide after {time}', { time: goToNextLabel(seconds) })
+      }
       data-go-to-next={seconds}
       data-go-to-next-loops={loops || undefined}
     >

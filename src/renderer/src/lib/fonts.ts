@@ -1,3 +1,4 @@
+import { tr } from '@shared/i18n'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { BUNDLED_FONTS, fontNames, type FontFace } from '@shared/fonts'
 import type { SearchOption } from '@/components/ui/searchOptions'
@@ -100,9 +101,9 @@ export const fontOptions = (installed: readonly string[] | null, chosen: string,
   const option = (f: string, label: string, group: string): SearchOption => ({ value: isChosen(f) ? chosen : f, label, group })
   const listed = BUNDLED_FONTS.some(isChosen) || here.some(isChosen)
   return [
-    ...(chosen && !listed ? [{ value: chosen, label: works(chosen) ? chosen : `${chosen} (not installed)` }] : []),
-    ...BUNDLED_FONTS.map((f) => option(f, f === 'Geist' ? 'Geist (default)' : f, 'Included')),
-    ...here.map((f) => option(f, f, 'On this computer'))
+    ...(chosen && !listed ? [{ value: chosen, label: works(chosen) ? chosen : tr('{font} (not installed)', { font: chosen }) }] : []),
+    ...BUNDLED_FONTS.map((f) => option(f, f === 'Geist' ? tr('{font} (default)', { font: f }) : f, tr('Included'))),
+    ...here.map((f) => option(f, f, tr('On this computer')))
   ]
 }
 

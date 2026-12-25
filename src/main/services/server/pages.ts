@@ -9,6 +9,7 @@
  * substituted by `fill()`.
  */
 
+import { tr, trx, appLanguage } from '../../../shared/i18n'
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '../../../shared/entrance'
 import { SESSION_TIMER_ID } from '../../../shared/timers'
 import { EASE_CSS, FLOAT_TRAVEL, MOTION_BLUR, MOTION_TRAVEL, MOTION_ZOOM_FROM, SHINE_MASK, SIZE_FROM, TICK_ANIMATION, TURN_FROM, motionKeyframes } from '../../../shared/motion'
@@ -29,6 +30,9 @@ const embed = (value: unknown): string =>
     .replace(/</g, '\\u003c')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029')
+
+/** A sentence as the page's own HTML. */
+const h = (text: string): string => escapeHtml(text)
 
 const fill = (template: string, vars: Record<string, string>): string => {
   let out = template
@@ -127,13 +131,13 @@ export interface LandingVars {
   apiEnabled: boolean
 }
 
-const LANDING = String.raw`<!doctype html><html lang="en"><head>
+const LANDING = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__</style></head><body>
 <div class="wrap">
 <div class="head">
 <div class="brand">${MARK}<b>AutoSermon</b></div>
-<div class="status"><span class="dot"></span>Connected to <span class="em">__DEVICE__</span></div>
+<div class="status"><span class="dot"></span>${h(tr('Connected to {computer}')).replace('{computer}', '<span class="em">__DEVICE__</span>')}</div>
 </div>
 <div class="list">
 __DISPLAY__
@@ -142,7 +146,7 @@ __MESSAGES__
 __MEDIA__
 </div>
 <div class="panel">
-<div class="lbl">Addresses</div>
+<div class="lbl">${h(tr('Addresses'))}</div>
 <div class="row">__ADDRESSES__</div>
 </div>
 __API__
@@ -155,33 +159,34 @@ export const landingPage = (v: LandingVars): string =>
     VERSION: escapeHtml(v.version),
     DEVICE: escapeHtml(v.deviceName),
     DISPLAY: v.display
-      ? '<a class="card" href="/display"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
-        '<span class="s">Full-screen output for a TV or browser</span></span><span class="go">&rsaquo;</span></a>'
-      : '<div class="card off"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
+      ? `<a class="card" href="/display"><span class="tile">&#9635;</span><span class="txt"><span class="t">${h(tr('Audience display'))}</span>` +
+        `<span class="s">${h(tr('Full-screen output for a TV or browser'))}</span></span><span class="go">&rsaquo;</span></a>`
+      : `<div class="card off"><span class="tile">&#9635;</span><span class="txt"><span class="t">${h(tr('Audience display'))}</span>` +
         `<span class="s">${escapeHtml(v.displayNote)}</span></span></div>`,
     REMOTE: v.remote
-      ? '<a class="card" href="/remote"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
-        '<span class="s">Slides and the timer</span></span><span class="go">&rsaquo;</span></a>'
-      : '<div class="card off"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
-        '<span class="s">Set a remote PIN in Settings &rarr; Network</span></span></div>',
+      ? `<a class="card" href="/remote"><span class="tile">&#9703;</span><span class="txt"><span class="t">${h(tr('Remote control'))}</span>` +
+        `<span class="s">${h(tr('Slides and the timer'))}</span></span><span class="go">&rsaquo;</span></a>`
+      : `<div class="card off"><span class="tile">&#9703;</span><span class="txt"><span class="t">${h(tr('Remote control'))}</span>` +
+        `<span class="s">${h(tr('Set a remote PIN in Settings → Network'))}</span></span></div>`,
     // Behind the same PIN as the remote, so offered on the same terms.
     MESSAGES: v.remote
-      ? `<a class="card" href="/messages"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
-        '<span class="s">Show a message on the screens</span></span><span class="go">&rsaquo;</span></a>'
-      : `<div class="card off"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
-        '<span class="s">Set a remote PIN in Settings &rarr; Network</span></span></div>',
+      ? `<a class="card" href="/messages"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">${h(tr('Messages'))}</span>` +
+        `<span class="s">${h(tr('Show a message on the screens'))}</span></span><span class="go">&rsaquo;</span></a>`
+      : `<div class="card off"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">${h(tr('Messages'))}</span>` +
+        `<span class="s">${h(tr('Set a remote PIN in Settings → Network'))}</span></span></div>`,
     MEDIA: v.remoteMedia
-      ? '<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Send photos and videos</span></span><span class="go">&rsaquo;</span></a>'
-      : '<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Turn on Upload page in Settings &rarr; Network</span></span></div>',
+      ? `<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">${h(tr('Upload media'))}</span>` +
+        `<span class="s">${h(tr('Send photos and videos'))}</span></span><span class="go">&rsaquo;</span></a>`
+      : `<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">${h(tr('Upload media'))}</span>` +
+        `<span class="s">${h(tr('Turn on Upload page in Settings → Network'))}</span></span></div>`,
     ADDRESSES:
       v.addresses.length === 0
-        ? '<span class="pill">No network connection</span>'
+        ? `<span class="pill">${h(tr('No network connection'))}</span>`
         : v.addresses.map((a) => `<span class="pill">http://${escapeHtml(a)}:${v.port}</span>`).join(''),
     API: v.apiEnabled
-      ? '<div class="panel"><div class="lbl">Control API</div><div class="s" style="color:var(--fg2);line-height:1.5">' +
-        'Endpoints are under <span class="mono">/api/v1</span>. Use the token from Settings &rarr; Network.</div></div>'
+      ? `<div class="panel"><div class="lbl">${h(tr('Control API'))}</div><div class="s" style="color:var(--fg2);line-height:1.5">` +
+        h(tr('Endpoints are under {path}. Use the token from Settings → Network.')).replace('{path}', '<span class="mono">/api/v1</span>') +
+        '</div></div>'
       : ''
   })
 
@@ -222,9 +227,9 @@ function conditionsHold(l,ls){
 function shownLayers(ls){return ls.some(function(l){return l&&l.showWhen})?ls.filter(function(l){return conditionsHold(l,ls)}):ls}
 `
 
-const DISPLAY = String.raw`<!doctype html><html lang="en"><head>
+const DISPLAY = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AutoSermon Display</title><style>
+<title>${h(tr('AutoSermon Display'))}</title><style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:#000;overflow:hidden;cursor:none;
   font:600 16px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;
@@ -286,7 +291,7 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 __MOTION__
 </style></head><body>
 <div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="black"></div></div>
-<div id="net"><i></i><span>Reconnecting</span></div>
+<div id="net"><i></i><span>${h(tr('Reconnecting'))}</span></div>
 <div id="offair"><span></span></div>
 <script>
 (function(){
@@ -573,7 +578,7 @@ function fitMeta(st){
 
 /* The same fill-ins as src/shared/messages.ts: {Name} typed before showing,
    {Timer}, {Timer: Name} and {Clock} live, kept current by paintTimer below. */
-var TOKRX=/\{(timer\s*:\s*[^{}\s][^{}]{0,59}|[A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/gi;
+var TOKRX=/\{(timer\s*:\s*[^{}\s][^{}]{0,59}|[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,31})\}/giu;
 var OWNRX=/^timer\s*:\s*(.+)$/i;
 function fieldVal(values,name){
   values=values||{};
@@ -934,6 +939,11 @@ function themedSlide(c){
 /* A verse or an AI note set in the mirrored screen's theme, in the boxes its
    look maps them to: made by the computer and sent with the frame for this
    one only. Without it the page sets the verse or the note itself. */
+/* The reference with its book named as the Bible it is from names it. */
+function refOf(c){
+  var v=(c.verses||[])[0],r=c.ref||'';
+  return v&&v.localBook&&v.book&&r.indexOf(v.book)===0?v.localBook+r.slice(v.book.length):r;
+}
 function themedWords(c){
   var id=c.type==='scripture'?'scripture:'+c.ref+'|'+c.translation:'note:'+(c.note&&c.note.id);
   return (disp.slide&&disp.slideFor===id)?disp.slide:null;
@@ -947,13 +957,13 @@ function scriptureHtml(c){
     if(showNum)body+=(style==='inline'?'<span class="vni">':'<sup class="vn">')+esc(v.verse)+(style==='inline'?'</span>':'</sup>');
     body+=esc(v.text)+' ';
   }
-  if(!body)body=esc(c.ref||'');
+  if(!body)body=esc(refOf(c));
   /* A licensed translation keeps its abbreviation whatever the layout says. */
   var tr=((disp.showTranslationName!==false||c.licensed===true)&&c.translation)?'<span class="tr">'+esc(c.translation)+'</span>':'';
   var sbg=(disp.scriptureFill==='none')?'':'<div class="bg" style="background:#000"></div>';
   return sbg+onPage(USUAL,'<div class="script"><div class="vwrap">'+
     '<div class="verses fitme" data-max="118">'+body+'</div></div>'+
-    '<div class="ref">'+esc(c.ref||'')+tr+'</div></div>');
+    '<div class="ref">'+esc(refOf(c))+tr+'</div></div>');
 }
 function noteHtml(n){
   n=n||{};
@@ -1236,7 +1246,7 @@ function apply(st){
   black.style.opacity=dark?'1':'0';
   var off=document.getElementById('offair');
   if(off){
-    var why=!st?'':(!st.live?'Output is off':(st.blackout?'Blacked out':''));
+    var why=!st?'':(!st.live?${embed(tr('Output is off'))}:(st.blackout?${embed(tr('Blacked out'))}:''));
     off.firstChild.textContent=why+(why&&disp.mirroring?' · '+disp.mirroring:'');
     off.style.opacity=why?'1':'0';
   }
@@ -1446,9 +1456,9 @@ export interface RemoteVars {
   deviceName: string
 }
 
-const REMOTE = String.raw`<!doctype html><html lang="en"><head>
+const REMOTE = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#050505"><title>AutoSermon Remote</title><style>__CSS__
+<meta name="theme-color" content="#050505"><title>${h(tr('AutoSermon Remote'))}</title><style>__CSS__
 body{padding:0}
 .wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
 /* Header: what the output is doing, and the wall clock beside it. */
@@ -1500,29 +1510,30 @@ body{padding:0}
 </style></head><body>
 <div class="wrap">
 <div class="rhead">
-<span class="live wait" id="live"><i></i><span id="livet">Connecting</span></span>
+<span class="live wait" id="live"><i></i><span id="livet">${h(tr('Connecting'))}</span></span>
 <span class="clk" id="clk">--:--</span>
 </div>
 <div class="now" id="nowbox">
-<div class="pv"><div><div class="pvt" id="now">Nothing on screen</div><div class="pvk" id="nowk"></div></div></div>
-<div class="ft"><span id="nowl">Now showing</span><b id="nowct"></b></div>
+<div class="pv"><div><div class="pvt" id="now">${h(tr('Nothing on screen'))}</div><div class="pvk" id="nowk"></div></div></div>
+<div class="ft"><span id="nowl">${h(tr('Now showing'))}</span><b id="nowct"></b></div>
 </div>
 <div class="tmr">
-<div><div class="k" id="tk">Timer</div><div class="v" id="tv">--:--</div><div class="n" id="tn">idle</div></div>
-<div class="keys"><button id="tstart">Start</button><button id="tpause">Pause</button><button id="treset">Reset</button></div>
+<div><div class="k" id="tk">${h(tr('Timer'))}</div><div class="v" id="tv">--:--</div><div class="n" id="tn">${h(tr('idle'))}</div></div>
+<div class="keys"><button id="tstart">${h(tr('Start'))}</button><button id="tpause">${h(tr('Pause'))}</button><button id="treset">${h(tr('Reset'))}</button></div>
 </div>
 <div class="deck">
-<button id="prev"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>Previous</button>
-<button id="next" class="primary next"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>Next</button>
+<button id="prev"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>${h(tr('Previous'))}</button>
+<button id="next" class="primary next"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>${h(tr('Next'))}</button>
 </div>
-<div class="cuts"><button id="clear">Clear output</button></div>
-<div class="rfoot"><span>__DEVICE__ &middot; v__VERSION__</span><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+<div class="cuts"><button id="clear">${h(tr('Clear output'))}</button></div>
+<div class="rfoot"><span>__DEVICE__ &middot; v__VERSION__</span><a href="/" style="color:var(--fg2)">${h(tr('All pages'))} &rsaquo;</a></div>
 </div>
 <div id="toast"></div>
 <script>
 (function(){
 'use strict';
 var TOKEN=__TOKEN__;
+var NOTES=${embed({ point: tr('Point'), quote: tr('Quote'), application: trx('sermon notes', 'Application'), summary: tr('Summary') })};
 var tk=document.getElementById('tk'),tv=document.getElementById('tv'),tn=document.getElementById('tn'),now=document.getElementById('now');
 var nowk=document.getElementById('nowk'),nowct=document.getElementById('nowct'),nowbox=document.getElementById('nowbox');
 var clk=document.getElementById('clk');
@@ -1544,10 +1555,10 @@ function post(path,body){
     /* The PIN changed, or the server restarted: back to the PIN page. */
     if(r.status===401){window.location.reload();return {}}
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok)throw new Error((j&&j.error)||'Something went wrong. Try again.');
+      if(!r.ok)throw new Error((j&&j.error)||${embed(tr('Something went wrong. Try again.'))});
       return j;
     });
-  }).catch(function(e){say(e instanceof TypeError?'Could not reach the computer':String(e&&e.message||e))});
+  }).catch(function(e){say(e instanceof TypeError?${embed(tr('Could not reach the computer'))}:String(e&&e.message||e))});
 }
 function tap(id,fn){
   var el=document.getElementById(id);
@@ -1564,6 +1575,11 @@ tap('prev',function(){post('/output/previous')});
 tap('clear',function(){post('/output/clear')});
 
 function p2(n){return (n<10?'0':'')+n}
+/* The reference with its book named as the Bible it is from names it. */
+function refOf(c){
+  var v=(c.verses||[])[0],r=c.ref||'';
+  return v&&v.localBook&&v.book&&r.indexOf(v.book)===0?v.localBook+r.slice(v.book.length):r;
+}
 /* The second the app's screens show (timer.ts displaySeconds). */
 function shown(sec){return sec>=0?Math.ceil(sec):Math.trunc(sec)}
 function fmt(sec){
@@ -1573,15 +1589,15 @@ function fmt(sec){
 }
 function paint(){
   if(tmr&&tmr.timerId===null){
-    tk.textContent='Timer';tv.textContent='--:--';tn.textContent='no timers';tv.classList.remove('over');
+    tk.textContent=${embed(tr('Timer'))};tv.textContent='--:--';tn.textContent=${embed(tr('no timers'))};tv.classList.remove('over');
   }else if(tmr){
     var up=tmr.mode==='elapsed',rem=tRun?tBase+(up?1:-1)*(Date.now()-tAt)/1000:tBase;
     if(up)rem=Math.floor(rem);
     /* The session on it, by name. */
-    tk.textContent=tmr.label||'Timer';
+    tk.textContent=tmr.label||${embed(tr('Timer'))};
     tv.textContent=fmt(rem);
     if(shown(rem)<0)tv.classList.add('over');else tv.classList.remove('over');
-    tn.textContent=(tRun?'running':'paused')+' · '+(up?'elapsed':tmr.mode==='countto'?('to '+(tmr.targetTime||'--:--')):(Math.round((tmr.duration||0)/60)+' min'));
+    tn.textContent=(tRun?${embed(tr('running'))}:${embed(tr('paused'))})+' · '+(up?${embed(tr('elapsed'))}:tmr.mode==='countto'?${embed(tr('to {time}'))}.split('{time}').join(tmr.targetTime||'--:--'):${embed(tr('{minutes} min'))}.split('{minutes}').join(Math.round((tmr.duration||0)/60)));
     if(tRun)live.classList.remove('wait');
   }
   if(prog){
@@ -1599,21 +1615,21 @@ function paint(){
       for(var i=0;i<ls.length;i++){
         if(ls[i]&&ls[i].kind==='text'&&ls[i].visible!==false&&ls[i].text)words.push(String(ls[i].text));
       }
-      body=words.join(' ')||(c.slide&&(c.slide.title||c.slide.group))||'Slide';
+      body=words.join(' ')||(c.slide&&(c.slide.title||c.slide.group))||${embed(tr('Slide'))};
       key=String((c.slide&&(c.slide.group||c.slide.title))||'');
-      count='Slide '+((c.slideIndex||0)+1);
+      count=${embed(tr('Slide {number}'))}.split('{number}').join((c.slideIndex||0)+1);
     }else if(c&&c.type==='scripture'){
-      body=String((c.verses&&c.verses.map(function(x){return (x&&x.text)||''}).join(' ').trim())||c.ref||'Scripture');
-      key=String((c.ref||'')+' '+(c.translation||'')).trim().toUpperCase();
+      body=String((c.verses&&c.verses.map(function(x){return (x&&x.text)||''}).join(' ').trim())||refOf(c)||${embed(tr('Scripture'))});
+      key=String(refOf(c)+' '+(c.translation||'')).trim().toUpperCase();
     }else if(c&&c.type==='message'){
       body=String(c.text||'');
     }else if(c&&c.type==='note'){
-      body=String((c.note&&c.note.text)||'Note');
-      key=String((c.note&&c.note.type)||'note').toUpperCase();
+      body=String((c.note&&c.note.text)||${embed(tr('Note'))});
+      key=String(NOTES[c.note&&c.note.type]||${embed(tr('Note'))}).toUpperCase();
     }
-    if(prog.blackout){body='BLACKOUT';key='';}
-    else if(!prog.live){body='OUTPUT OFF';key='';}
-    else if(!body){body='Nothing on screen';key='';}
+    if(prog.blackout){body=${embed(tr('BLACKOUT'))};key='';}
+    else if(!prog.live){body=${embed(tr('OUTPUT OFF'))};key='';}
+    else if(!body){body=${embed(tr('Nothing on screen'))};key='';}
     now.textContent=body;
     nowk.textContent=key;
     nowct.textContent=count;
@@ -1621,7 +1637,7 @@ function paint(){
     var over=[],ps=prog.props||[],msgs=prog.messages||[],j;
     for(j=0;j<ps.length;j++)if(ps[j]&&ps[j].name)over.push(String(ps[j].name));
     for(j=0;j<msgs.length;j++)if(msgs[j]&&msgs[j].name)over.push(String(msgs[j].name));
-    document.getElementById('nowl').textContent='Now showing'+(over.length?' · '+over.join(', '):'');
+    document.getElementById('nowl').textContent=${embed(tr('Now showing'))}+(over.length?' · '+over.join(', '):'');
     if(prog.blackout||!prog.live)nowbox.classList.add('black');else nowbox.classList.remove('black');
   }
   // The wall clock, because a phone held in one hand is covering its own.
@@ -1634,7 +1650,7 @@ var ws=null,backoff=600,retryId=0;
 function connect(){
   try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws')}catch(e){again();return}
   ws.onopen=function(){
-    backoff=600;live.classList.add('on');live.classList.remove('wait');livet.textContent='Connected';
+    backoff=600;live.classList.add('on');live.classList.remove('wait');livet.textContent=${embed(tr('Connected'))};
     try{ws.send('{"sub":["program","timer"]}')}catch(e){}
   };
   ws.onmessage=function(ev){
@@ -1646,7 +1662,7 @@ function connect(){
     else if(m.ch==='timer'){tmr=d.state||d;tBase=(tmr&&typeof tmr.remaining==='number')?tmr.remaining:0;tAt=Date.now();tRun=!!(tmr&&tmr.running);paint()}
   };
   ws.onerror=function(){try{ws.close()}catch(e){}};
-  ws.onclose=function(){live.classList.remove('on');live.classList.add('wait');livet.textContent='Reconnecting';again()};
+  ws.onclose=function(){live.classList.remove('on');live.classList.add('wait');livet.textContent=${embed(tr('Reconnecting'))};again()};
 }
 function again(){
   window.clearTimeout(retryId);
@@ -1679,9 +1695,9 @@ export interface MediaVars {
   deviceName: string
 }
 
-const MEDIA = String.raw`<!doctype html><html lang="en"><head>
+const MEDIA = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#050505"><title>AutoSermon Media</title><style>__CSS__
+<meta name="theme-color" content="#050505"><title>${h(tr('AutoSermon Media'))}</title><style>__CSS__
 body{padding:0}
 .wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
 .mhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
@@ -1718,20 +1734,20 @@ body{padding:0}
 .file.bad .p{color:#fca5a5}
 </style></head><body>
 <div class="wrap">
-<div class="mhead"><span class="t">Upload media</span><span class="s">to <b>__DEVICE__</b></span></div>
+<div class="mhead"><span class="t">${h(tr('Upload media'))}</span><span class="s">${h(tr('to {computer}')).replace('{computer}', '<b>__DEVICE__</b>')}</span></div>
 <div class="body">
 <button id="drop">
 <span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"></path></svg></span>
-<span class="h">Choose photos or videos</span>
-<span class="s">__ACCEPT__ &middot; up to __MAXTEXT__ each</span>
+<span class="h">${h(tr('Choose photos or videos'))}</span>
+<span class="s">${h(tr('{kinds} · up to {size} each', { kinds: '__ACCEPT__', size: '__MAXTEXT__' }))}</span>
 </button>
 <input id="pick" type="file" multiple accept="__ACCEPTATTR__">
 <div>
-<div class="qhead">Uploads<span class="mono" id="qsum">nothing yet</span></div>
+<div class="qhead">${h(tr('Uploads'))}<span class="mono" id="qsum">${h(tr('nothing yet'))}</span></div>
 <div id="list"></div>
 </div>
 </div>
-<div class="foot" style="padding:12px 20px 0"><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+<div class="foot" style="padding:12px 20px 0"><a href="/" style="color:var(--fg2)">${h(tr('All pages'))} &rsaquo;</a></div>
 </div>
 <script>
 (function(){
@@ -1756,7 +1772,7 @@ function human(n){
 }
 var queued=0,done=0;
 function summarise(){
-  qsum.textContent=queued?(done+' of '+queued+' sent'):'nothing yet';
+  qsum.textContent=queued?${embed(tr('{done} of {total} sent'))}.split('{done}').join(done).split('{total}').join(queued):${embed(tr('nothing yet'))};
 }
 function kindOf(file){
   var t=String(file.type||'');
@@ -1784,7 +1800,7 @@ function send(files){
 function one(file){
   var r=row(file,human(file.size));
   queued++;summarise();
-  if(file.size>MAX){r.box.className='file bad';r.pct.textContent='too big';return}
+  if(file.size>MAX){r.box.className='file bad';r.pct.textContent=${embed(tr('too big'))};return}
   var fd=new FormData();
   fd.append('file',file,file.name);
   var xhr=new XMLHttpRequest();
@@ -1800,15 +1816,15 @@ function one(file){
     var j=null;
     try{j=JSON.parse(xhr.responseText)}catch(e){}
     if(xhr.status>=200&&xhr.status<300&&j&&j.ok){
-      r.box.className='file ok';r.pct.textContent='added';r.fill.style.width='100%';
+      r.box.className='file ok';r.pct.textContent=${embed(tr('added'))};r.fill.style.width='100%';
       done++;summarise();
     }else{
       r.box.className='file bad';
-      r.pct.textContent=(j&&j.error)||'failed';
+      r.pct.textContent=(j&&j.error)||${embed(tr('failed'))};
       if(xhr.status===401)window.location.reload();
     }
   };
-  xhr.onerror=function(){r.box.className='file bad';r.pct.textContent='network error'};
+  xhr.onerror=function(){r.box.className='file bad';r.pct.textContent=${embed(tr('network error'))}};
   xhr.send(fd);
 }
 })();
@@ -1856,9 +1872,9 @@ export interface MessagesVars {
  * the API when the phone wakes, so a name being typed survives a refresh; the
  * program feed says which are up, the way the remote follows the output.
  */
-const MESSAGES = String.raw`<!doctype html><html lang="en"><head>
+const MESSAGES = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#050505"><title>AutoSermon Messages</title><style>__CSS__
+<meta name="theme-color" content="#050505"><title>${h(tr('AutoSermon Messages'))}</title><style>__CSS__
 body{padding:0}
 .wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
 .mhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
@@ -1894,9 +1910,9 @@ body{padding:0}
   padding:14px 20px 8px;font-size:11px;color:var(--fg3)}
 </style></head><body>
 <div class="wrap">
-<div class="mhead"><span class="t">Messages</span><span class="live" id="live"><i></i><span>__DEVICE__</span></span></div>
+<div class="mhead"><span class="t">${h(tr('Messages'))}</span><span class="live" id="live"><i></i><span>__DEVICE__</span></span></div>
 <div id="list"></div>
-<div class="rfoot"><span>v__VERSION__</span><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+<div class="rfoot"><span>v__VERSION__</span><a href="/" style="color:var(--fg2)">${h(tr('All pages'))} &rsaquo;</a></div>
 </div>
 <script>
 (function(){
@@ -1906,7 +1922,7 @@ var LIST=__LIST__;
 var list=document.getElementById('list'),live=document.getElementById('live');
 var cards={},prog=null,skew=0,empty=null;
 /* The fill-ins as src/shared/messages.ts reads them, for the preview. */
-var TOKRX=/\{([A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/g;
+var TOKRX=/\{([\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,31})\}/gu;
 
 function call(method,path,body){
   return fetch('/api/v1'+path,{
@@ -1918,7 +1934,7 @@ function call(method,path,body){
     /* The PIN changed, or the server restarted: back to the PIN page. */
     if(r.status===401){window.location.reload();return null}
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok)throw new Error((j&&j.error)||'Something went wrong. Try again.');
+      if(!r.ok)throw new Error((j&&j.error)||${embed(tr('Something went wrong. Try again.'))});
       return j;
     });
   });
@@ -1972,9 +1988,9 @@ function build(m){
     c.inputs.push(inp);
   }
   var keys=el('div','keys');
-  c.show=el('button','primary','Show');
+  c.show=el('button','primary',${embed(tr('Show'))});
   c.show.type='button';
-  c.hide=el('button',null,'Hide');
+  c.hide=el('button',null,${embed(tr('Hide'))});
   c.hide.type='button';
   keys.appendChild(c.show);
   keys.appendChild(c.hide);
@@ -2016,8 +2032,8 @@ function render(ms){
   }
   if(ms.length===0&&!empty){
     empty=el('div','empty');
-    empty.appendChild(el('b',null,'No messages'));
-    empty.appendChild(el('span',null,'Turn on Phone page for a message in the Messages tab'));
+    empty.appendChild(el('b',null,${embed(tr('No messages'))}));
+    empty.appendChild(el('span',null,${embed(tr('Turn on Phone page for a message in the Messages tab'))}));
     list.appendChild(empty);
   }else if(ms.length>0&&empty){
     if(empty.parentNode)empty.parentNode.removeChild(empty);
@@ -2042,11 +2058,11 @@ function paint(){
     c.box.classList.toggle('up',!!e);
     c.box.classList.toggle('live',!!e&&onWall);
     c.box.setAttribute('data-up',e?'true':'false');
-    if(!c.busy){c.show.textContent=e?'Update':'Show';c.hide.disabled=!e}
+    if(!c.busy){c.show.textContent=e?${embed(tr('Update'))}:${embed(tr('Show'))};c.hide.disabled=!e}
     if(!e){c.stt.textContent='';continue}
-    if(!onWall){c.stt.textContent=prog&&prog.blackout?'Blacked out':'Audience off';continue}
+    if(!onWall){c.stt.textContent=prog&&prog.blackout?${embed(tr('Blacked out'))}:${embed(tr('Audience off'))};continue}
     var left=typeof e.until==='number'?Math.max(0,Math.ceil((e.until-(Date.now()+skew))/1000)):null;
-    c.stt.textContent='On screen'+(left===null?'':' · '+left+'s');
+    c.stt.textContent=left===null?${embed(tr('On screen'))}:${embed(tr('On screen · {seconds}s'))}.split('{seconds}').join(left);
   }
 }
 function busy(c,on){
@@ -2057,7 +2073,7 @@ function busy(c,on){
 }
 /* Says what went wrong on the card, and fetches the list again: a refusal usually means it changed. */
 function failed(c,e){
-  c.err.textContent=e instanceof TypeError?'Could not reach the computer':String((e&&e.message)||e);
+  c.err.textContent=e instanceof TypeError?${embed(tr('Could not reach the computer'))}:String((e&&e.message)||e);
   refresh();
 }
 /* Marks a message up or down at once, before the feed confirms it. */
@@ -2078,7 +2094,7 @@ function show(c){
     if(!v[f]){
       c.inputs[i].classList.add('bad');
       c.inputs[i].focus();
-      c.err.textContent='Fill in '+f;
+      c.err.textContent=${embed(tr('Fill in {field}'))}.split('{field}').join(f);
       return;
     }
   }
@@ -2153,7 +2169,7 @@ export const messagesPage = (v: MessagesVars): string =>
 
 /* ------------------------------------------------------------- pin gate */
 
-const PIN = String.raw`<!doctype html><html lang="en"><head>
+const PIN = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050505"><title>AutoSermon __TITLE__</title><style>__CSS__
 .wrap{max-width:340px;justify-content:center;gap:20px}
@@ -2164,15 +2180,15 @@ const PIN = String.raw`<!doctype html><html lang="en"><head>
 <div class="wrap">
 <div class="head">
 <div class="brand">${MARK}<b>__TITLE__</b></div>
-<div class="status"><span class="dot idle"></span>Locked</div>
+<div class="status"><span class="dot idle"></span>${h(tr('Locked'))}</div>
 </div>
 <form class="pinbox" method="post" action="__ACTION__">
-<div class="lbl">Enter the PIN</div>
-<input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="PIN" autofocus>
-<button class="primary" type="submit">Unlock</button>
+<div class="lbl">${h(tr('Enter the PIN'))}</div>
+<input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="${h(tr('PIN'))}" autofocus>
+<button class="primary" type="submit">${h(tr('Unlock'))}</button>
 __ERROR__
 </form>
-<div class="foot"><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+<div class="foot"><a href="/" style="color:var(--fg2)">${h(tr('All pages'))} &rsaquo;</a></div>
 </div></body></html>`
 
 export interface PinVars {
@@ -2198,7 +2214,7 @@ export const pinPage = (v: PinVars): string =>
 
 /* --------------------------------------------------------------- error */
 
-const ERROR = String.raw`<!doctype html><html lang="en"><head>
+const ERROR = String.raw`<!doctype html><html lang="${appLanguage()}"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__
 .wrap{max-width:340px;justify-content:center;gap:16px;text-align:center;align-items:center}
@@ -2210,7 +2226,7 @@ const ERROR = String.raw`<!doctype html><html lang="en"><head>
 <div class="brand">${MARK}<b>AutoSermon</b></div>
 <div class="__KIND__">__CODE__</div>
 <div class="msg">__MESSAGE__</div>
-<a class="pill" href="/">All pages</a>
+<a class="pill" href="/">${h(tr('All pages'))}</a>
 </div></body></html>`
 
 export const errorPage = (code: number, message: string): string =>

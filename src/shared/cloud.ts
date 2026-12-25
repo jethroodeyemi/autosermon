@@ -11,6 +11,8 @@
  * mirrors both flags in web/src/lib/cloud.ts, and web/tests/plans.test.ts fails
  * if the two copies disagree.
  */
+import { tr } from './i18n'
+
 
 /**
  * AI on the plan's credits, through the gateway. A signed-in account uses it
@@ -27,4 +29,4 @@ export const CLOUD_AI_LIVE: boolean = true
 export const CLOUD_TRANSCRIPTION_LIVE: boolean = false
 
 /** What the app says wherever a Cloud half is listed but cannot be chosen. */
-export const CLOUD_SOON = 'Coming soon'
+export const CLOUD_SOON = tr('Coming soon')

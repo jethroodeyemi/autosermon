@@ -17,6 +17,7 @@
  * Positions are in EMU, as the file has them (914,400 to the inch); the
  * caller scales them to its canvas.
  */
+import { tr } from '../../../shared/i18n'
 import { unzipSync } from 'fflate'
 import { findAll, findFirst, parseXml, type XmlNode } from '../importers'
 
@@ -1621,7 +1622,7 @@ export const readPptx = (bytes: Uint8Array): PptxDeck => {
   }
 
   const presentation = tree('ppt/presentation.xml')
-  if (!presentation) throw new Error('That file is not a PowerPoint presentation.')
+  if (!presentation) throw new Error(tr('That file is not a PowerPoint presentation.'))
   const size = findFirst(presentation, 'p:sldSz')
   const width = num(size?.attrs.cx) ?? 12_192_000
   const height = num(size?.attrs.cy) ?? 6_858_000

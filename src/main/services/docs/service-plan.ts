@@ -12,6 +12,7 @@
  * which part of the service the director thinks it is in, so a hallucinated row
  * is a service that runs to the wrong clock.
  */
+import { tr } from '../../../shared/i18n'
 import type { Session } from '@shared/types'
 import { makeId } from '@shared/defaults'
 
@@ -245,7 +246,7 @@ export const readServicePlans = (rows: string[][]): ServicePlan[] => {
 
     const item = readRow(cells)
     if (!item) continue
-    if (!current) current = open('Service')
+    if (!current) current = open(tr('Service'))
     /*
      * A repeated first item starts the next service.
      *
@@ -255,7 +256,7 @@ export const readServicePlans = (rows: string[][]): ServicePlan[] => {
      */
     const previous = current.items[current.items.length - 1]
     if (previous?.start && item.start && minutesOfDay(item.start) < minutesOfDay(previous.start)) {
-      current = open(`Service ${plans.length + 1}`)
+      current = open(tr('Service {number}', { number: plans.length + 1 }))
     }
     current.items.push(item)
   }
@@ -298,6 +299,6 @@ export const planToSessions = (plan: ServicePlan): Session[] =>
     }
     if (item.start) session.start = item.start
     if (item.coordinator) session.minister = item.coordinator
-    if (item.backup) session.notes = `Back-up: ${item.backup}`
+    if (item.backup) session.notes = tr('Back-up: {name}', { name: item.backup })
     return session
   })

@@ -7,6 +7,7 @@
  * side and its length. Props have one and messages another, each kept in
  * settings and used by every screen.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { OverlayTransition, OverlayTransitionKind, Slide, TransitionSide } from '@shared/types'
@@ -35,10 +36,10 @@ const LONGEST = 3000
 const HOLD_MS = 250
 
 const SIDES: Array<{ value: TransitionSide; label: string }> = [
-  { value: 'left', label: 'Left' },
-  { value: 'right', label: 'Right' },
-  { value: 'top', label: 'Top' },
-  { value: 'bottom', label: 'Bottom' }
+  { value: 'left', label: tr('Left') },
+  { value: 'right', label: tr('Right') },
+  { value: 'top', label: tr('Top') },
+  { value: 'bottom', label: tr('Bottom') }
 ]
 
 /** The sample coming up and going, over and over, from the start at every change. */
@@ -107,7 +108,7 @@ export const TransitionButton: React.FC<{
   const save = useCallback(
     (patch: Partial<OverlayTransition>): Promise<unknown> =>
       patchSettings({ [layer]: { transition: patch } }).catch((err: unknown) =>
-        push('error', `Could not change the transition. ${err instanceof Error ? err.message : String(err)}`)
+        push('error', tr('Could not change the transition. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
       ),
     [layer, patchSettings, push]
   )
@@ -158,12 +159,12 @@ export const TransitionButton: React.FC<{
 
   return (
     <>
-      <span>Transition</span>
+      <span>{tr('Transition')}</span>
       <button
         ref={button}
         type="button"
         className={cx(r.iconBtn, open && r.iconBtnOn)}
-        aria-label={`Transition: ${transitionText(shown)}`}
+        aria-label={tr('Transition: {name}', { name: transitionText(shown) })}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={toggle}
@@ -173,7 +174,7 @@ export const TransitionButton: React.FC<{
       {place &&
         createPortal(
           <Popover open onClose={close} className={r.transition} style={{ position: 'fixed', ...place }}>
-            <div className={r.transitionTypes} role="radiogroup" aria-label="Transition" ref={list} onKeyDown={onKeyDown}>
+            <div className={r.transitionTypes} role="radiogroup" aria-label={tr('Transition')} ref={list} onKeyDown={onKeyDown}>
               {OVERLAY_TRANSITIONS.map((t) => (
                 <button
                   key={t.kind}
@@ -193,21 +194,21 @@ export const TransitionButton: React.FC<{
               <TransitionPreview transition={shown} sample={sample} />
               {/* What a type has no use for keeps its room, so the list beside it holds still from one type to the next. */}
               <label className={r.transitionField} style={{ visibility: kind === 'none' ? 'hidden' : undefined }}>
-                <span>Duration</span>
+                <span>{tr('Duration')}</span>
                 <input
                   type="range"
                   min={SHORTEST}
                   max={LONGEST}
                   step={100}
                   value={duration}
-                  aria-label="Duration"
+                  aria-label={tr('Duration')}
                   onChange={(e) => drag(Number(e.target.value))}
                   onPointerUp={flush}
                 />
                 <span className={r.value}>{(duration / 1000).toFixed(1)} s</span>
               </label>
               <div className={r.transitionField} style={{ visibility: comesFromSide(kind) ? undefined : 'hidden' }}>
-                <span>From</span>
+                <span>{tr('From')}</span>
                 <Segmented size="xs" value={side} options={SIDES} onChange={(next) => void save({ side: next })} />
               </div>
               {note && <p className={r.transitionNote}>{note}</p>}

@@ -26,6 +26,7 @@
  *
  * Pure: the wiring (transcription/index.ts) owns the screens and the clock.
  */
+import { folded, isCommonWord, isLatin, lettersAndDigits, spaced } from '@shared/words'
 import { normaliseNumberWords } from '../transcription/detect'
 
 /** A verse of the chapter being read. */
@@ -91,10 +92,10 @@ const SAME: Record<string, string> = {
 
 /** A word as a reading is compared: its stem, the King James's forms made modern. */
 export const readingWord = (raw: string): string => {
-  const word = raw.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const word = lettersAndDigits(raw)
   if (!word) return ''
   if (SAME[word]) return SAME[word]
-  if (/^\d+$/.test(word)) return word
+  if (/^\d+$/.test(word) || !isLatin(word)) return word
   let s = word
   if (s.length > 5 && (s.endsWith('eth') || s.endsWith('est'))) s = s.slice(0, -3)
   else if (s.length > 5 && s.endsWith('ing')) s = s.slice(0, -3)
@@ -126,14 +127,13 @@ const JOINED_WORD = new RegExp(`\\b(?:${Object.keys(JOINED).join('|')})\\b`, 'g'
 
 /** The words of a stretch of text, in order, as a reading is compared. */
 export const readingWords = (text: string): string[] =>
-  normaliseNumberWords(text.replace(/[’']/g, ''))
-    .toLowerCase()
+  folded(normaliseNumberWords(spaced(text).replace(/[’']/g, '')))
     .replace(JOINED_WORD, (word) => JOINED[word]!)
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .map(readingWord)
     .filter(Boolean)
 
-const weightOf = (word: string): number => (LIGHT.has(word) || /^\d+$/.test(word) ? 0.4 : 1)
+const weightOf = (word: string): number => (LIGHT.has(word) || isCommonWord(word) || /^\d+$/.test(word) ? 0.4 : 1)
 
 const isNumber = (word: string | undefined): word is string => word !== undefined && /^\d+$/.test(word)
 

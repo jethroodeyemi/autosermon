@@ -5,6 +5,7 @@
  * the real server; the scan is a real scan; the token is generated here and
  * stored in settings.
  */
+import { tr, trn, trx } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, PromptDialog, useToast } from '@/components/ui'
@@ -42,6 +43,13 @@ const pinOf = (typed: string): string => typed.replace(/\D/g, '').slice(0, 8)
 /** The phone page for messages, beside the remote on the same server. */
 const messagesUrl = (remoteUrl: string): string => remoteUrl.replace(/\/remote\/?$/, '') + '/messages'
 
+/** What copying each says. */
+const COPIED = {
+  url: { done: tr('URL copied.'), failed: tr('Could not copy the url.') },
+  baseUrl: { done: tr('Base URL copied.'), failed: tr('Could not copy the base url.') },
+  token: { done: tr('Token copied.'), failed: tr('Could not copy the token.') }
+}
+
 export const NetworkPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
@@ -78,22 +86,22 @@ export const NetworkPage: React.FC = () => {
 
   /** What this desk's outbound link to `peer` is doing, in plain words. */
   const peerState = (peer: string): string => {
-    if (!server.running) return 'server stopped'
-    if (net.syncMode === 'off') return 'sync off'
-    if (net.syncMode === 'master') return 'waiting to be followed'
+    if (!server.running) return tr('server stopped')
+    if (net.syncMode === 'off') return tr('sync off')
+    if (net.syncMode === 'master') return tr('waiting to be followed')
     const link = server.sync.peers.find((p) => p.entry === peer)
-    if (!link) return 'connecting'
-    return link.connected ? 'connected' : 'not reachable'
+    if (!link) return tr('connecting')
+    return link.connected ? tr('connected') : tr('not reachable')
   }
   const ip = server.addresses[0] ?? null
   const baseUrl = server.apiUrl ?? (ip ? `http://${ip}:${net.port}` : `http://localhost:${net.port}`)
 
-  const copy = async (text: string, what: string): Promise<void> => {
+  const copy = async (text: string, what: keyof typeof COPIED): Promise<void> => {
     try {
       await window.autosermon['system:clipboardWrite'](text)
-      push('success', `${what} copied.`)
+      push('success', COPIED[what].done)
     } catch {
-      push('error', `Could not copy the ${what.toLowerCase()}.`)
+      push('error', COPIED[what].failed)
     }
   }
 
@@ -107,9 +115,10 @@ export const NetworkPage: React.FC = () => {
       setPortDirty(false)
       // A start that failed has already said why, and the reason stays under the status.
       if (run && !now.running) return
-      push('success', run ? 'Local server started.' : 'Local server stopped.')
+      push('success', run ? tr('Local server started.') : tr('Local server stopped.'))
     } catch (err) {
-      push('error', `Could not ${run ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
+      const reason = err instanceof Error ? err.message : String(err)
+      push('error', run ? tr('Could not start the server. {reason}', { reason }) : tr('Could not stop the server. {reason}', { reason }))
     } finally {
       setBusy(false)
     }
@@ -123,9 +132,9 @@ export const NetworkPage: React.FC = () => {
       await refreshServer()
       setPortDirty(false)
       if (!now.running) return
-      push('success', 'Local server restarted.')
+      push('success', tr('Local server restarted.'))
     } catch (err) {
-      push('error', `Restart failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Restart failed. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(false)
     }
@@ -136,7 +145,7 @@ export const NetworkPage: React.FC = () => {
     try {
       setFound(await window.autosermon['server:scan']())
     } catch (err) {
-      push('error', `Scan failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Scan failed. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
       setFound([])
     } finally {
       setScanning(false)
@@ -151,18 +160,18 @@ export const NetworkPage: React.FC = () => {
     <>
       <PageHead id="network" />
       <Stack>
-        <Card title="Local server">
+        <Card title={tr('Local server')}>
           <StatusRow
-            label="Server status"
-            desc={server.running ? server.url ?? `Port ${server.port}` : server.startError}
-            status={server.running ? 'Running' : server.startError ? 'Could not start' : 'Stopped'}
+            label={tr('Server status')}
+            desc={server.running ? server.url ?? tr('Port {port}', { port: server.port }) : server.startError}
+            status={server.running ? tr('Running') : server.startError ? tr('Could not start') : tr('Stopped')}
             tone={server.running ? 'ok' : server.startError ? 'bad' : 'idle'}
             busy={busy}
-            button={server.running ? 'Stop server' : 'Start server'}
+            button={server.running ? tr('Stop server') : tr('Start server')}
             onClick={() => void setRunning(!server.running)}
           />
           <NumberRow
-            label="Server port"
+            label={tr('Server port')}
             desc="1024–65535"
             value={net.port}
             min={1024}
@@ -177,15 +186,15 @@ export const NetworkPage: React.FC = () => {
               tone="warn"
               right={
                 <Button size="sm" disabled={busy} onClick={() => void restart()}>
-                  Restart server
+                  {tr('Restart server')}
                 </Button>
               }
             >
-              Restart the server to use the new port
+              {tr('Restart the server to use the new port')}
             </NoteRow>
           ) : null}
           <SwitchRow
-            label="Start with AutoSermon"
+            label={tr('Start with AutoSermon')}
             checked={net.autoStart}
             onChange={(autoStart) => void patchSettings({ network: { autoStart } })}
           />
@@ -196,88 +205,88 @@ export const NetworkPage: React.FC = () => {
           with a PIN; with none set it stays locked. It used to be open to
           anyone on the network who typed the address.
         */}
-        <Card title="Remote control">
+        <Card title={tr('Remote control')}>
           <TextRow
-            label="PIN"
-            desc="4 to 8 digits"
+            label={tr('PIN')}
+            desc={tr('4 to 8 digits')}
             value={net.remote.pin}
-            placeholder="Not set"
+            placeholder={tr('Not set')}
             width={140}
             // Only its digits are kept; one too short to use, or letters alone, is said here and not saved.
-            validate={(raw) => (raw.trim() && pinOf(raw).length < 4 ? 'Use 4 to 8 digits' : null)}
+            validate={(raw) => (raw.trim() && pinOf(raw).length < 4 ? tr('Use 4 to 8 digits') : null)}
             onCommit={(raw) => patchSettings({ network: { remote: { pin: pinOf(raw) } } })}
           />
           {!net.remote.pin ? (
-            <NoteRow tone="warn">Set a PIN to use remote control</NoteRow>
+            <NoteRow tone="warn">{tr('Set a PIN to use remote control')}</NoteRow>
           ) : server.running && server.remoteUrl ? (
             <>
               <InfoRow
-                label="Remote page"
+                label={tr('Remote page')}
                 value={server.remoteUrl}
                 right={
-                  <Button size="sm" onClick={() => void copy(server.remoteUrl as string, 'URL')}>
-                    Copy
+                  <Button size="sm" onClick={() => void copy(server.remoteUrl as string, 'url')}>
+                    {tr('Copy')}
                   </Button>
                 }
               />
               {/* The phone page for messages opens with the same PIN. */}
               <InfoRow
-                label="Messages page"
+                label={tr('Messages page')}
                 value={messagesUrl(server.remoteUrl)}
                 right={
-                  <Button size="sm" onClick={() => void copy(messagesUrl(server.remoteUrl as string), 'URL')}>
-                    Copy
+                  <Button size="sm" onClick={() => void copy(messagesUrl(server.remoteUrl as string), 'url')}>
+                    {tr('Copy')}
                   </Button>
                 }
               />
             </>
           ) : (
-            <NoteRow tone="warn">Local server is stopped</NoteRow>
+            <NoteRow tone="warn">{tr('Local server is stopped')}</NoteRow>
           )}
         </Card>
 
-        <Card title="Remote media">
+        <Card title={tr('Remote media')}>
           <SwitchRow
-            label="Upload page"
-            desc="Upload media from a phone or computer"
+            label={tr('Upload page')}
+            desc={tr('Upload media from a phone or computer')}
             checked={net.remoteMedia.enabled}
             onChange={(enabled) => void patchSettings({ network: { remoteMedia: { enabled } } })}
           />
           <TextRow
-            label="PIN"
-            desc="Optional, up to 8 digits"
+            label={tr('PIN')}
+            desc={tr('Optional, up to 8 digits')}
             value={net.remoteMedia.pin}
-            placeholder="None"
+            placeholder={tr('None')}
             disabled={!net.remoteMedia.enabled}
             width={140}
-            validate={(raw) => (raw.trim() && !pinOf(raw) ? 'Use digits only' : null)}
+            validate={(raw) => (raw.trim() && !pinOf(raw) ? tr('Use digits only') : null)}
             onCommit={(raw) => patchSettings({ network: { remoteMedia: { pin: pinOf(raw) } } })}
           />
           {net.remoteMedia.enabled && server.mediaUrl ? (
             <InfoRow
-              label="Upload page"
+              label={tr('Upload page')}
               value={server.mediaUrl}
               right={
-                <Button size="sm" onClick={() => void copy(server.mediaUrl as string, 'URL')}>
-                  Copy
+                <Button size="sm" onClick={() => void copy(server.mediaUrl as string, 'url')}>
+                  {tr('Copy')}
                 </Button>
               }
             />
           ) : null}
           {net.remoteMedia.enabled && !server.running ? (
-            <NoteRow tone="warn">Local server is stopped</NoteRow>
+            <NoteRow tone="warn">{tr('Local server is stopped')}</NoteRow>
           ) : null}
         </Card>
 
-        <Card title="Network sync">
+        <Card title={tr('Network sync')}>
           <SegRow
-            label="Sync mode"
+            label={tr('Sync mode')}
             value={net.syncMode}
             options={[
-              { value: 'off' as const, label: 'Off' },
-              { value: 'master' as const, label: 'Master', title: 'This computer broadcasts changes' },
-              { value: 'slave' as const, label: 'Slave', title: 'This computer follows another' },
-              { value: 'peer' as const, label: 'Peer', title: 'Two-way sync' }
+              { value: 'off' as const, label: tr('Off') },
+              { value: 'master' as const, label: tr('Master'), title: tr('This computer broadcasts changes') },
+              { value: 'slave' as const, label: tr('Slave'), title: tr('This computer follows another') },
+              { value: 'peer' as const, label: tr('Peer'), title: tr('Two-way sync') }
             ]}
             onChange={(syncMode) => void patchSettings({ network: { syncMode } })}
           />
@@ -286,7 +295,7 @@ export const NetworkPage: React.FC = () => {
             none of this does anything at all — and the card said nothing.
           */}
           {net.syncMode !== 'off' && !server.running && (
-            <NoteRow tone="warn">Local server is stopped</NoteRow>
+            <NoteRow tone="warn">{tr('Local server is stopped')}</NoteRow>
           )}
           {/*
             Peers show whatever the mode. The list is also who may load this
@@ -297,7 +306,7 @@ export const NetworkPage: React.FC = () => {
           {
             <>
               {net.syncPeers.length === 0 ? (
-                <NoteRow>No peers yet</NoteRow>
+                <NoteRow>{tr('No peers yet')}</NoteRow>
               ) : (
                 net.syncPeers.map((peer, index) => (
                   <div key={`${index}:${peer}`} className={c.listRow}>
@@ -311,31 +320,31 @@ export const NetworkPage: React.FC = () => {
                     <Button
                       size="sm"
                       variant="danger"
-                      title={`Remove ${peer}`}
+                      title={tr('Remove {peer}', { peer })}
                       onClick={() =>
                         void patchSettings({ network: { syncPeers: net.syncPeers.filter((_, at) => at !== index) } })
                       }
                     >
-                      Remove
+                      {tr('Remove')}
                     </Button>
                   </div>
                 ))
               )}
               <ActionRow
-                label="Peers"
-                button="Add peer"
+                label={tr('Peers')}
+                button={tr('Add peer')}
                 onClick={() => setAddPeer(true)}
               />
               <ActionRow
-                label="Available computers"
+                label={tr('Available computers')}
                 desc={
                   found === null
                     ? undefined
                     : found.length === 0
-                      ? 'No servers found'
-                      : `${found.length} computer${found.length === 1 ? '' : 's'} found`
+                      ? tr('No servers found')
+                      : trn(found.length, '{n} computer found', '{n} computers found')
                 }
-                button={found ? 'Scan again' : 'Scan'}
+                button={found ? tr('Scan again') : tr('Scan')}
                 busy={scanning}
                 onClick={() => void scan()}
               />
@@ -350,12 +359,12 @@ export const NetworkPage: React.FC = () => {
                     <Button
                       size="sm"
                       disabled={!asPeer.ok}
-                      title={asPeer.ok ? 'Add as a sync peer' : asPeer.reason}
+                      title={asPeer.ok ? tr('Add as a sync peer') : asPeer.reason}
                       onClick={() => {
                         if (asPeer.ok) void patchSettings({ network: { syncPeers: [...net.syncPeers, asPeer.entry] } })
                       }}
                     >
-                      Add peer
+                      {tr('Add peer')}
                     </Button>
                   </div>
                 )
@@ -366,44 +375,44 @@ export const NetworkPage: React.FC = () => {
 
         <Card title="HTTP API">
           <SwitchRow
-            label="Enable API"
-            desc="Control AutoSermon from other apps"
+            label={tr('Enable API')}
+            desc={tr('Control AutoSermon from other apps')}
             checked={net.api.enabled}
             onChange={(enabled) => void patchSettings({ network: { api: { enabled } } })}
           />
           <InfoRow
-            label="Base URL"
+            label={tr('Base URL')}
             value={baseUrl}
             right={
-              <Button size="sm" onClick={() => void copy(baseUrl, 'Base URL')}>
-                Copy
+              <Button size="sm" onClick={() => void copy(baseUrl, 'baseUrl')}>
+                {tr('Copy')}
               </Button>
             }
           />
           <InfoRow
-            label="Token"
-            value={net.api.token ? `${net.api.token.slice(0, 8)}…` : 'Not generated'}
+            label={tr('Token')}
+            value={net.api.token ? `${net.api.token.slice(0, 8)}…` : tr('Not generated')}
             right={
               <>
                 <Button
                   size="sm"
                   disabled={!net.api.token}
-                  onClick={() => void copy(net.api.token, 'Token')}
+                  onClick={() => void copy(net.api.token, 'token')}
                 >
-                  Copy
+                  {tr('Copy')}
                 </Button>
                 <Button size="sm" onClick={() => setRegenOpen(true)}>
-                  {net.api.token ? 'Regenerate' : 'Generate'}
+                  {net.api.token ? tr('Regenerate') : tr('Generate')}
                 </Button>
               </>
             }
           />
           {net.api.enabled && !net.api.token ? (
-            <NoteRow tone="warn">Generate a token to use the API</NoteRow>
+            <NoteRow tone="warn">{tr('Generate a token to use the API')}</NoteRow>
           ) : null}
           <ActionRow
-            label="Documentation"
-            button="Open"
+            label={tr('Documentation')}
+            button={trx('verb', 'Open')}
             onClick={() => void openDocs()}
           />
         </Card>
@@ -411,10 +420,10 @@ export const NetworkPage: React.FC = () => {
 
       <PromptDialog
         open={addPeer}
-        title="Add sync peer"
-        label="Address"
+        title={tr('Add sync peer')}
+        label={tr('Address')}
         placeholder="http://10.0.0.42:9876"
-        confirmLabel="Add"
+        confirmLabel={tr('Add')}
         onSubmit={(value) => {
           const check = checkPeer(value, net.syncPeers, net.port)
           if (!check.ok) {
@@ -428,14 +437,14 @@ export const NetworkPage: React.FC = () => {
 
       <ConfirmDialog
         open={regenOpen}
-        title={net.api.token ? 'Regenerate API token?' : 'Generate API token?'}
-        confirmLabel={net.api.token ? 'Regenerate' : 'Generate'}
+        title={net.api.token ? tr('Regenerate API token?') : tr('Generate API token?')}
+        confirmLabel={net.api.token ? tr('Regenerate') : tr('Generate')}
         danger={Boolean(net.api.token)}
-        message={net.api.token ? 'Apps using the current token will lose access' : undefined}
+        message={net.api.token ? tr('Apps using the current token will lose access') : undefined}
         onConfirm={() => {
           void patchSettings({ network: { api: { token: newApiToken() } } }).then(
-            () => push('success', 'API token generated.'),
-            () => push('error', 'The token could not be saved. Try again.')
+            () => push('success', tr('API token generated.')),
+            () => push('error', tr('The token could not be saved. Try again.'))
           )
         }}
         onClose={() => setRegenOpen(false)}

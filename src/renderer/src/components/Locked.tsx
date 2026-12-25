@@ -8,8 +8,10 @@
  * the control: an operator should be able to see what the app can do before
  * deciding whether to pay for it.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import type { GateResult } from '@shared/entitlements'
+import { APP_STORE } from '@/lib/appStore'
 import { Button } from '@/components/ui'
 import s from './locked.module.css'
 
@@ -31,15 +33,15 @@ export const LockNote: React.FC<LockProps> = ({ gate, children }) => {
       <span className={s.text}>{gate.message}</span>
       {gate.reason === 'signin' ? (
         <Button size="sm" variant="primary" onClick={() => openWorkspace('overview')}>
-          Create account
+          {tr('Create account')}
         </Button>
-      ) : gate.reason === 'quota' ? (
+      ) : APP_STORE ? null : gate.reason === 'quota' ? (
         <Button size="sm" onClick={() => openWorkspace('billing')}>
-          View usage
+          {tr('View usage')}
         </Button>
       ) : (
         <Button size="sm" variant="primary" onClick={() => openWorkspace('billing')}>
-          {gate.needs ? `Upgrade to ${gate.needs.name}` : 'See plans'}
+          {gate.needs ? tr('Upgrade to {plan}', { plan: gate.needs.name }) : tr('See plans')}
         </Button>
       )}
     </div>
@@ -49,7 +51,7 @@ export const LockNote: React.FC<LockProps> = ({ gate, children }) => {
 /** Sits beside a disabled control and names the plan that would enable it. */
 export const LockBadge: React.FC<{ gate: GateResult }> = ({ gate }) => {
   if (gate.allowed) return null
-  const label = gate.reason === 'quota' ? 'No credit' : (gate.needs?.name ?? 'Locked')
+  const label = gate.reason === 'quota' ? tr('No credit') : (gate.needs?.name ?? tr('Locked'))
   return (
     <span className={s.badge} title={gate.message}>
       {label}

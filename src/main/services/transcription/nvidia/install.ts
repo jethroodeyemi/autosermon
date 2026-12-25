@@ -13,6 +13,7 @@
  * and Parakeet TDT reads each finished sentence again, with the seconds before
  * it for context, for the text that settles. See driver.ts for the numbers.
  */
+import { tr } from '../../../../shared/i18n'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -20,6 +21,7 @@ import path from 'node:path'
 import { once } from 'node:events'
 import os from 'node:os'
 import { gunzipSync } from 'fflate'
+import { APP_STORE, bundled } from '../../../app-store'
 import type { ServiceContext } from '../../../context'
 import { log } from '../../../log'
 import { INSTALL_MS, renameWhenFree } from '../../../rename'
@@ -184,6 +186,37 @@ export const PARAKEET_V2: NvidiaComponent = {
 }
 
 /**
+ * Nemotron 3.5: the same streaming model trained on forty languages, told
+ * which one it is hearing (WorkerConfig.language).
+ *
+ * On readings of Spanish, Portuguese and French Bibles it was nearly word
+ * perfect at 0.36 of real time on two threads (25 Dec 2026).
+ */
+export const NEMOTRON_35: NvidiaComponent = {
+  dir: 'sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11',
+  repo: 'csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11',
+  rev: 'ab43d895f5985b1bbab8b6eac8607fcdc05343f3',
+  files: [
+    ['encoder.int8.onnx', 657_601_403],
+    ['decoder.int8.onnx', 14_978_075],
+    ['joiner.int8.onnx', 9_504_438],
+    ['tokens.txt', 131_440]
+  ]
+}
+/** Parakeet for the twenty-five languages of Europe. */
+export const PARAKEET_V3: NvidiaComponent = {
+  dir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
+  repo: 'csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
+  rev: '1b9656b62082e659d631466eedad15e7fa75b2e0',
+  files: [
+    ['encoder.int8.onnx', 653_312_901],
+    ['decoder.int8.onnx', 11_845_274],
+    ['joiner.int8.onnx', 6_355_277],
+    ['tokens.txt', 93_939]
+  ]
+}
+
+/**
  * Who is at the microphone: a speaker-verification model (3D-Speaker's CAM++,
  * 512 numbers for each two seconds), from which the session model hears a new
  * voice take over (session-model.ts). Fetched with the speech models; an
@@ -224,6 +257,10 @@ export interface NvidiaModelDef {
   chunkSeconds: number
   /** The offline model that reads each finished sentence again. */
   settle: NvidiaComponent
+  /** The languages the stream hears. */
+  languages: readonly string[]
+  /** Those of them the settling model reads; in the others the stream's own words settle. */
+  settles: readonly string[]
   /** Threads the streaming model reads with. */
   threads: number
   /**
@@ -235,7 +272,7 @@ export interface NvidiaModelDef {
 }
 
 /**
- * Two pairings, measured on this church's recordings (see driver.ts).
+ * The pairings. The two for English, measured on this church's recordings (see driver.ts).
  *
  * The 560 ms stream is the default: words a median 0.45 s after they are
  * said, on about a core.
@@ -258,6 +295,8 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
     stream: NEMOTRON_560,
     chunkSeconds: 0.56,
     settle: PARAKEET_V2,
+    languages: ['en'],
+    settles: ['en'],
     threads: 2,
     minThreads: 4
   },
@@ -268,13 +307,38 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
     stream: NEMOTRON_160,
     chunkSeconds: 0.16,
     settle: PARAKEET_V2,
+    languages: ['en'],
+    settles: ['en'],
     threads: 4,
     minThreads: 12
+  },
+  {
+    id: 'nvidia-nemotron-multilingual',
+    name: 'NVIDIA Nemotron 3.5 + Parakeet',
+    tag: 'multilingual',
+    stream: NEMOTRON_35,
+    chunkSeconds: 0.56,
+    settle: PARAKEET_V3,
+    languages: [
+      'en', 'es', 'pt', 'fr', 'de', 'it', 'nl', 'pl', 'ro', 'ru', 'uk', 'ko', 'zh', 'ja', 'vi', 'ar', 'hi', 'he', 'cs', 'da',
+      'no', 'sv', 'th', 'tr', 'bg', 'el', 'et', 'fi', 'hr', 'hu', 'lt', 'lv', 'sk', 'mt', 'sl'
+    ],
+    settles: [
+      'en', 'es', 'pt', 'fr', 'de', 'it', 'nl', 'pl', 'ro', 'ru', 'uk', 'cs', 'da', 'sv', 'bg', 'el', 'et', 'fi', 'hr', 'hu',
+      'lt', 'lv', 'sk', 'mt', 'sl'
+    ],
+    threads: 2,
+    minThreads: 4
   }
 ]
 
 /** The app's default speech model. */
 export const NVIDIA_DEFAULT = 'nvidia-nemotron-parakeet'
+/** And for a service in another language. */
+export const NVIDIA_MULTILINGUAL = 'nvidia-nemotron-multilingual'
+
+/** Whether a pair hears a language, by its two-letter code. */
+export const nvidiaHears = (id: string, language: string): boolean => nvidiaModel(id)?.languages.includes(language) ?? false
 
 /**
  * Whether this computer can carry a pair (the default unless named): both
@@ -290,7 +354,7 @@ export const isNvidia = (id: string): boolean => id.startsWith('nvidia-')
 export const nvidiaModel = (id: string): NvidiaModelDef | undefined => NVIDIA_MODELS.find((m) => m.id === id)
 
 export const nvidiaRoot = (ctx: ServiceContext): string => path.join(ctx.paths.models, 'nvidia')
-export const engineDir = (ctx: ServiceContext): string => path.join(nvidiaRoot(ctx), 'engine')
+export const engineDir = (ctx: ServiceContext): string => (APP_STORE ? bundled('engine') : path.join(nvidiaRoot(ctx), 'engine'))
 export const componentDir = (ctx: ServiceContext, c: NvidiaComponent): string => path.join(nvidiaRoot(ctx), c.dir)
 /** Where the addon's JavaScript half is, for `require`. */
 export const addonDir = (ctx: ServiceContext): string => path.join(engineDir(ctx), 'sherpa-onnx-node')
@@ -364,7 +428,7 @@ const fetchTo = async (
   const part = `${dest}.part`
   await fs.mkdir(path.dirname(dest), { recursive: true })
   const res = await fetch(what.url)
-  if (!res.ok || !res.body) throw new Error(`Could not download ${what.label}. Check the internet connection.`)
+  if (!res.ok || !res.body) throw new Error(tr('Could not download {name}. Check the internet connection.', { name: what.label }))
   const total = Number(res.headers.get('content-length') ?? 0) || what.bytes
   const out = createWriteStream(part)
   const reader = res.body.getReader()
@@ -431,27 +495,28 @@ export const installEngine = async (
 ): Promise<{ ok: boolean; error?: string }> => {
   const native = nativeFor()
   if (!native) {
-    return { ok: false, error: 'The speech engine is not available for this computer.' }
+    return { ok: false, error: tr('The speech engine is not available for this computer.') }
   }
   const { tarballs } = engineFor(native)
   if (await engineInstalled(ctx)) return { ok: true }
+  if (APP_STORE) return { ok: false, error: tr('The speech engine is missing. Install AutoSermon again.') }
   const dir = engineDir(ctx)
   try {
-    if (!progress.quiet) ctx.toast('info', 'Downloading the speech engine…')
+    if (!progress.quiet) ctx.toast('info', tr('Downloading the speech engine…'))
     for (const tb of tarballs) {
       const tmp = path.join(dir, `${tb.name}-${ENGINE_VERSION}.tgz`)
-      await fetchTo(ctx, { label: 'Speech engine', url: tb.url, bytes: 10_000_000 }, tmp, progress)
+      await fetchTo(ctx, { label: tr('Speech engine'), url: tb.url, bytes: 10_000_000 }, tmp, progress)
       const bytes = await fs.readFile(tmp)
       await fs.rm(tmp, { force: true })
       const digest = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
-      if (digest !== tb.integrity) throw new Error('The speech engine download is damaged. Try again.')
+      if (digest !== tb.integrity) throw new Error(tr('The speech engine download is damaged. Try again.'))
       for (const [name, body] of untar(new Uint8Array(bytes))) {
         const dest = path.join(dir, tb.name, name)
         await fs.mkdir(path.dirname(dest), { recursive: true })
         await fs.writeFile(dest, body)
       }
     }
-    if (!(await engineInstalled(ctx))) throw new Error('The speech engine is incomplete. Try again.')
+    if (!(await engineInstalled(ctx))) throw new Error(tr('The speech engine is incomplete. Try again.'))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -464,7 +529,7 @@ export const installNvidiaModel = async (
   progress: InstallProgress = {}
 ): Promise<{ ok: boolean; error?: string }> => {
   const def = nvidiaModel(id)
-  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
+  if (!def) return { ok: false, error: tr('Unknown speech model "{id}".', { id }) }
   const engine = await installEngine(ctx, progress)
   if (!engine.ok) return engine
   try {
@@ -478,16 +543,16 @@ export const installNvidiaModel = async (
           progress.onBytes?.(bytes)
           continue
         }
-        const label = `${def.name} (part ${part} of ${parts})`
+        const label = tr('{name} (part {part} of {total})', { name: def.name, part, total: parts })
         await fetchTo(ctx, { label, url: componentUrl(c, name), bytes }, dest, progress)
         const got = await sizeOf(dest)
-        if (got !== bytes) throw new Error(`The ${def.name} download was incomplete. Try again.`)
+        if (got !== bytes) throw new Error(tr('The {name} download was incomplete. Try again.', { name: def.name }))
       }
     }
     // The speech model works without them: a failure here is fetched again when the engine starts.
     if (!(await fetchSpeaker(ctx, progress))) log.warn('nvidia: the speaker model was not fetched; the engine will try again when it starts')
     if (!(await fetchExtra(ctx, TAGGER, 'Sound tagger', progress))) log.warn('nvidia: the sound tagger was not fetched; the engine will try again when it starts')
-    if (!progress.quiet) ctx.toast('success', `${def.name} installed.`)
+    if (!progress.quiet) ctx.toast('success', tr('{name} installed.', { name: def.name }))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }

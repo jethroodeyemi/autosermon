@@ -11,6 +11,7 @@
  * digests GitHub publishes for it, compressed and unpacked, so a file that
  * has been tampered with or cut short is never run.
  */
+import { tr } from '../../../shared/i18n'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -20,6 +21,7 @@ import { createGunzip } from 'node:zlib'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { spawn } from 'node:child_process'
+import { APP_STORE, bundled } from '../../app-store'
 import { INSTALL_MS, renameWhenFree } from '../../rename'
 
 const RELEASE = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1'
@@ -71,7 +73,7 @@ export const buildFor = (platform: string = process.platform, arch: string = pro
 
 /** Where the encoder lives once downloaded. */
 export const encoderPath = (modelsDir: string): string =>
-  path.join(modelsDir, 'ffmpeg', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+  APP_STORE ? bundled('ffmpeg') : path.join(modelsDir, 'ffmpeg', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
 
 /**
  * The encoder to run: a test or a church can point at one of its own with
@@ -124,13 +126,14 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
   installing ??= (async () => {
     try {
       const build = buildFor()
-      if (!build) throw new Error('Streaming from this computer is not supported on this system.')
+      if (!build) throw new Error(tr('Streaming from this computer is not supported on this system.'))
+      if (APP_STORE) throw new Error(tr('The encoder is missing. Install AutoSermon again.'))
       const dest = encoderPath(modelsDir)
       const dir = path.dirname(dest)
       await fs.mkdir(dir, { recursive: true })
       const gz = path.join(dir, `${build.asset}.part`)
       const res = await fetchImpl(`${RELEASE}/${build.asset}`)
-      if (!res.ok || !res.body) throw new Error('Could not set up streaming. Check the internet connection.')
+      if (!res.ok || !res.body) throw new Error(tr('Could not set up streaming. Check the internet connection.'))
       const total = Number(res.headers.get('content-length') ?? 0) || build.bytes
       const out = createWriteStream(gz)
       const reader = res.body.getReader()
@@ -152,7 +155,7 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
         out.destroy()
         throw err
       }
-      if ((await sha256Of(gz)) !== build.gz) throw new Error('Could not set up streaming. Try again.')
+      if ((await sha256Of(gz)) !== build.gz) throw new Error(tr('Could not set up streaming. Try again.'))
       const unpacked = `${dest}.part`
       let bytes = 0
       const hash = createHash('sha256')
@@ -171,13 +174,13 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
       await fs.rm(gz, { force: true })
       if (hash.digest('hex') !== build.bin || bytes === 0) {
         await fs.rm(unpacked, { force: true })
-        throw new Error('Could not set up streaming. Try again.')
+        throw new Error(tr('Could not set up streaming. Try again.'))
       }
       await fs.chmod(unpacked, 0o755)
       await renameWhenFree(unpacked, dest, INSTALL_MS)
       if (!(await encoderRuns(dest))) {
         await fs.rm(dest, { force: true })
-        throw new Error('Streaming from this computer is not supported on this system.')
+        throw new Error(tr('Streaming from this computer is not supported on this system.'))
       }
       onPercent(100)
       return dest
@@ -257,11 +260,8 @@ export const sendArgs = (
     ? ['-c:v', 'copy']
     : [
         '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-tune',
-        'zerolatency',
+        // The App Store copy's encoder is built without x264, whose licence the App Store does not allow.
+        ...(APP_STORE ? ['h264_videotoolbox', '-realtime', '1'] : ['libx264', '-preset', 'veryfast', '-tune', 'zerolatency']),
         '-pix_fmt',
         'yuv420p',
         '-b:v',
@@ -295,9 +295,9 @@ export const encoderError = (stderr: string, key: string): string => {
     .pop()
   const said = (line ?? '').split(key).join('…')
   if (/Connection refused|Network is unreachable|could not resolve|Failed to resolve|Name or service not known/i.test(said)) {
-    return 'Could not reach the streaming server. Check the internet connection.'
+    return tr('Could not reach the streaming server. Check the internet connection.')
   }
-  if (/Input\/output error|Broken pipe|end of file|Connection reset/i.test(said)) return 'The streaming server closed the connection.'
-  if (/401|403|Unauthorized|Forbidden/i.test(said)) return 'The streaming server refused the stream key.'
-  return said ? `The stream stopped: ${said.slice(0, 200)}` : 'The stream stopped.'
+  if (/Input\/output error|Broken pipe|end of file|Connection reset/i.test(said)) return tr('The streaming server closed the connection.')
+  if (/401|403|Unauthorized|Forbidden/i.test(said)) return tr('The streaming server refused the stream key.')
+  return said ? tr('The stream stopped: {reason}', { reason: said.slice(0, 200) }) : tr('The stream stopped.')
 }

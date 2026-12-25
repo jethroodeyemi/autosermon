@@ -12,6 +12,7 @@
  * zero. What it reads is worked out from the computer's own clock each time,
  * so nothing drifts and a missed look costs nothing.
  */
+import { tr } from './i18n'
 import type { AppTimer, AppTimerMode, Id, Schedule, SharedTimerState, TimerCue, TimerCueAction, TimerSession } from './types'
 import { makeId } from './defaults'
 import { coerceSlideAction } from './slide-actions'
@@ -19,9 +20,9 @@ import { coerceSlideAction } from './slide-actions'
 export const APP_TIMER_MODES: readonly AppTimerMode[] = ['countdown', 'countto', 'elapsed']
 
 export const APP_TIMER_MODE_LABELS: Record<AppTimerMode, string> = {
-  countdown: 'Countdown',
-  countto: 'Countdown to time',
-  elapsed: 'Elapsed time'
+  countdown: tr('Countdown'),
+  countto: tr('Countdown to time'),
+  elapsed: tr('Elapsed time')
 }
 
 /**
@@ -31,7 +32,7 @@ export const APP_TIMER_MODE_LABELS: Record<AppTimerMode, string> = {
  * the one.
  */
 export const SESSION_TIMER_ID: Id = 'session-timer'
-export const SESSION_TIMER_NAME = 'Session timer'
+export const SESSION_TIMER_NAME = tr('Session timer')
 
 /** The timer something shows or runs on: the one it names, or the Session timer. */
 export const timerIdOf = (id: Id | null | undefined): Id => id || SESSION_TIMER_ID
@@ -56,7 +57,7 @@ const idOf = (v: unknown): Id | null => (typeof v === 'string' && v.trim() && v.
 const stamp = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback)
 
 /** A timer's name: one line, no braces, which a message's {Timer: name} could not hold. */
-export const timerName = (v: unknown, fallback = 'Timer'): string =>
+export const timerName = (v: unknown, fallback = tr('Timer')): string =>
   (typeof v === 'string' ? v : '').replace(/[{}\s]+/g, ' ').trim().slice(0, TIMER_NAME_MAX).trim() || fallback
 
 /** "9:05" or "09:05" as "09:05"; null when it is not a time of day. */
@@ -127,7 +128,7 @@ export const freeTimerName = (timers: readonly Pick<AppTimer, 'id' | 'name'>[], 
 }
 
 /** A new timer: a five-minute countdown. */
-export const newAppTimer = (name = 'Timer', now = Date.now()): AppTimer => ({
+export const newAppTimer = (name = tr('Timer'), now = Date.now()): AppTimer => ({
   id: makeId(),
   name,
   mode: 'countdown',

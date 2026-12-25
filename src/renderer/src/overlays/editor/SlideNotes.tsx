@@ -8,6 +8,7 @@
  * what makes that work on a deck nobody wrote notes for, and anything added
  * is more for it to go on — the point the slide makes, the verse it leads to.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useRef, useState } from 'react'
 import s from './editor.module.css'
 
@@ -67,8 +68,8 @@ export const SlideNotes: React.FC<SlideNotesProps> = ({ value, onChange, height,
         className={s.notesGrip}
         role="separator"
         aria-orientation="horizontal"
-        aria-label="Resize the notes"
-        title="Drag to resize"
+        aria-label={tr('Resize the notes')}
+        title={tr('Drag to resize')}
         onPointerDown={startDrag}
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
@@ -76,16 +77,16 @@ export const SlideNotes: React.FC<SlideNotesProps> = ({ value, onChange, height,
         onDoubleClick={() => onHeight(height > NOTES_MIN_HEIGHT ? NOTES_MIN_HEIGHT : 160)}
       />
       <div className={s.notesHead}>
-        <span className={s.notesLabel}>Notes</span>
-        <span className={s.notesHint}>Used to follow the preacher</span>
+        <span className={s.notesLabel}>{tr('Notes')}</span>
+        <span className={s.notesHint}>{tr('Used to follow the preacher')}</span>
       </div>
       <textarea
         className={s.notesText}
         value={value ?? ''}
         disabled={value === null}
         spellCheck
-        placeholder="Add notes"
-        aria-label="Slide notes"
+        placeholder={tr('Add notes')}
+        aria-label={tr('Slide notes')}
         onChange={(e) => onChange(e.target.value)}
       />
     </div>

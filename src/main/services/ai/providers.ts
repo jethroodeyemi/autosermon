@@ -7,6 +7,7 @@
  * on, and a way to smuggle images through the string-only `AiMessage.content`
  * so vision works without changing the shared domain model.
  */
+import { tr } from '../../../shared/i18n'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -103,17 +104,17 @@ export const FAST_MODELS: Partial<Record<AiProviderId, string>> = {
 /** Providers that work with no API key at all. */
 export const KEYLESS_PROVIDERS: ReadonlySet<AiProviderId> = new Set<AiProviderId>(['ollama'])
 
-export const SETTINGS_HINT = 'Settings → AI providers'
+export const SETTINGS_HINT = tr('Settings → AI providers')
 
 /** A Cloud request from an app that is not signed in. */
 export const CLOUD_NOT_CONNECTED = CLOUD_SIGN_IN
 
 /** A Cloud request from a signed-in app whose sign-in could not be renewed: the network. */
-export const CLOUD_UNREACHABLE = 'Could not reach AutoSermon Cloud. Check the internet connection.'
+export const CLOUD_UNREACHABLE = tr('Could not reach AutoSermon Cloud. Check the internet connection.')
 
 /** Every AI feature's answer when the church has connected no provider at all. */
 export const NO_PROVIDER =
-  'No AI provider is set up. Sign in for AutoSermon Cloud, or add an API key in Settings → AI providers.'
+  tr('No AI provider is set up. Sign in for AutoSermon Cloud, or add an API key in Settings → AI providers.')
 
 export const noProviderError = (provider: AiProviderId): AiError => new AiError(provider, NO_PROVIDER)
 
@@ -168,7 +169,7 @@ export const isCancelled = (error: unknown): boolean =>
 export const errorMessage = (error: unknown): string => {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error) return error
-  return 'Unknown error'
+  return tr('Unknown error')
 }
 
 export const missingKeyError = (provider: AiProviderId): AiError =>
@@ -176,7 +177,7 @@ export const missingKeyError = (provider: AiProviderId): AiError =>
     provider,
     provider === 'cloud'
       ? CLOUD_NOT_CONNECTED
-      : `${PROVIDER_LABELS[provider]} is not connected. Add an API key in ${SETTINGS_HINT}.`
+      : tr('{provider} is not connected. Add an API key in {settings}.', { provider: PROVIDER_LABELS[provider], settings: SETTINGS_HINT })
   )
 
 /* -------------------------------------------------------- cancellation */
@@ -288,32 +289,32 @@ const mapStatus = (provider: AiProviderId, status: number, detail: string): AiEr
   if (provider === 'cloud') {
     const said = gatewaySentence(detail)
     if (said) return new AiError(provider, said, { status })
-    if (status === 401) return new AiError(provider, 'Sign in again to use AutoSermon Cloud.', { status })
+    if (status === 401) return new AiError(provider, tr('Sign in again to use AutoSermon Cloud.'), { status })
   }
   if (status === 401 || status === 403) {
     return new AiError(
       provider,
       provider === 'cloud'
         ? CLOUD_NOT_CONNECTED
-        : `${label} rejected the API key. Check it in ${SETTINGS_HINT}.`,
+        : tr('{provider} rejected the API key. Check it in {settings}.', { provider: label, settings: SETTINGS_HINT }),
       { status }
     )
   }
   if (status === 404) {
-    return new AiError(provider, withDetail(`${label} could not find that model or endpoint.`, detail), {
+    return new AiError(provider, withDetail(tr('{provider} could not find that model or endpoint.', { provider: label }), detail), {
       status
     })
   }
   if (status === 413) {
-    return new AiError(provider, `The request is too large for ${label}.`, { status })
+    return new AiError(provider, tr('The request is too large for {provider}.', { provider: label }), { status })
   }
   if (status === 429) {
-    return new AiError(provider, `${label} is rate limiting requests. Try again in a moment.`, { status })
+    return new AiError(provider, tr('{provider} is rate limiting requests. Try again in a moment.', { provider: label }), { status })
   }
   if (status >= 500) {
-    return new AiError(provider, withDetail(`${label} is having trouble right now.`, detail), { status })
+    return new AiError(provider, withDetail(tr('{provider} is having trouble right now.', { provider: label }), detail), { status })
   }
-  return new AiError(provider, withDetail(`${label} rejected the request.`, detail), { status })
+  return new AiError(provider, withDetail(tr('{provider} rejected the request.', { provider: label }), detail), { status })
 }
 
 const connectError = (provider: AiProviderId, url: string, _cause: unknown): AiError => {
@@ -321,13 +322,13 @@ const connectError = (provider: AiProviderId, url: string, _cause: unknown): AiE
   if (provider === 'ollama') {
     return new AiError(
       provider,
-      `Ollama is not running at ${origin}. Start Ollama, or pick another provider in ${SETTINGS_HINT}.`
+      tr('Ollama is not running at {address}. Start Ollama, or pick another provider in {settings}.', { address: origin, settings: SETTINGS_HINT })
     )
   }
   if (provider === 'cloud') return new AiError(provider, CLOUD_UNREACHABLE)
   return new AiError(
     provider,
-    `Could not reach ${PROVIDER_LABELS[provider]} at ${origin}. Check the connection.`
+    tr('Could not reach {provider} at {address}. Check the connection.', { provider: PROVIDER_LABELS[provider], address: origin })
   )
 }
 
@@ -340,7 +341,7 @@ export const httpText = async (request: HttpRequest): Promise<string> => {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0) await sleep(RETRY_DELAY_MS)
     if (request.signal?.aborted) {
-      throw new AiError(request.provider, 'Request cancelled.', { cancelled: true })
+      throw new AiError(request.provider, tr('Request cancelled.'), { cancelled: true })
     }
 
     const timeout = AbortSignal.timeout(timeoutMs)
@@ -359,12 +360,12 @@ export const httpText = async (request: HttpRequest): Promise<string> => {
       })
     } catch (cause) {
       if (request.signal?.aborted) {
-        throw new AiError(request.provider, 'Request cancelled.', { cancelled: true })
+        throw new AiError(request.provider, tr('Request cancelled.'), { cancelled: true })
       }
       if (timeout.aborted) {
         throw new AiError(
           request.provider,
-          `${PROVIDER_LABELS[request.provider]} did not respond in time.`
+          tr('{provider} did not respond in time.', { provider: PROVIDER_LABELS[request.provider] })
         )
       }
       throw connectError(request.provider, request.url, cause)
@@ -383,7 +384,7 @@ export const httpText = async (request: HttpRequest): Promise<string> => {
     throw error
   }
 
-  throw retryable ?? new AiError(request.provider, `${PROVIDER_LABELS[request.provider]} did not respond.`)
+  throw retryable ?? new AiError(request.provider, tr('{provider} did not respond.', { provider: PROVIDER_LABELS[request.provider] }))
 }
 
 export const httpJson = async <T>(request: HttpRequest): Promise<T> => {
@@ -394,7 +395,7 @@ export const httpJson = async <T>(request: HttpRequest): Promise<T> => {
   } catch {
     throw new AiError(
       request.provider,
-      `${PROVIDER_LABELS[request.provider]} sent a reply that could not be read.`
+      tr('{provider} sent a reply that could not be read.', { provider: PROVIDER_LABELS[request.provider] })
     )
   }
 }

@@ -3,6 +3,7 @@
  * record's previous state remembered for undo, the links an action offers,
  * and small readers for arguments.
  */
+import { appLanguage, tr, trx } from '../../../../shared/i18n'
 import type { AssistantLink, AssistantTarget, Id, ServiceItem, Theme } from '@shared/types'
 import { ActionError, type ActionEnv, type ActionEffect } from './types'
 import type { UndoKind } from './undo'
@@ -21,9 +22,9 @@ export const saveItem = async (env: ActionEnv, next: ServiceItem, before: Servic
 
 export const link = (label: string, target: AssistantTarget): AssistantLink => ({ label, target })
 
-export const openItem = (id: Id, slide?: number): AssistantLink => link('Open', { kind: 'item', id, ...(slide !== undefined ? { slide } : {}) })
+export const openItem = (id: Id, slide?: number): AssistantLink => link(trx('verb', 'Open'), { kind: 'item', id, ...(slide !== undefined ? { slide } : {}) })
 export const editItem = (id: Id, slide?: number): AssistantLink =>
-  link('Open in editor', { kind: 'editor', id, ...(slide !== undefined ? { slide } : {}) })
+  link(tr('Open in editor'), { kind: 'editor', id, ...(slide !== undefined ? { slide } : {}) })
 
 export const effect = (name: string, args: Record<string, unknown> = {}): ActionEffect => ({ name, args })
 
@@ -48,7 +49,7 @@ export const stableJson = (value: unknown): string =>
 
 /** "a", "a and b", "a, b and c". */
 export const andList = (parts: string[]): string =>
-  parts.length <= 1 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+  parts.length <= 1 ? (parts[0] ?? '') : tr('{names} and {last}', { names: parts.slice(0, -1).join(', '), last: parts[parts.length - 1] })
 
 /** Words for a card, cut to a line: what the operator reads to know what goes. */
 export const gist = (text: string, max = 60): string => {
@@ -64,7 +65,7 @@ export const gist = (text: string, max = 60): string => {
 export const fieldChanges = (before: Record<string, unknown>, after: Record<string, unknown>, keys?: string[], options: { filledOnly?: boolean } = {}): string[] => {
   const empty = (v: unknown): boolean => v === undefined || v === null || v === ''
   const show = (v: unknown): string => {
-    if (empty(v)) return 'none'
+    if (empty(v)) return tr('none')
     if (typeof v === 'object') return gist(JSON.stringify(v), 40)
     return gist(String(v), 40)
   }
@@ -106,3 +107,33 @@ export const library = (env: ActionEnv): NonNullable<ActionEnv['ctx']['services'
   if (!lib) throw new ActionError('The library is not available yet.')
   return lib
 }
+
+/** The app's own words for its modes, kinds and states, as they are shown; anything else as it is. */
+const CODE_WORDS: Record<string, string> = {
+  off: tr('off'),
+  on: tr('on'),
+  assist: tr('Assist'),
+  auto: tr('auto'),
+  peer: tr('Peer'),
+  local: tr('Local'),
+  cloud: trx('transcription', 'Cloud'),
+  granted: tr('Granted'),
+  denied: tr('Not allowed'),
+  restricted: tr('Not allowed'),
+  text: tr('text'),
+  timer: tr('timer'),
+  clock: tr('clock'),
+  image: tr('image'),
+  video: tr('Video'),
+  shape: tr('shape'),
+  media: tr('Media'),
+  message: tr('Message'),
+  scripture: tr('Scripture'),
+  song: tr('Song'),
+  slides: tr('Slides'),
+  clear: tr('Clear'),
+  macro: tr('Macro'),
+  prop: tr('Prop'),
+  look: tr('Look')
+}
+export const codeWord = (value: unknown): string => (appLanguage() === 'en' ? undefined : CODE_WORDS[String(value)]) ?? String(value)

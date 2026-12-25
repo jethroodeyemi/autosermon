@@ -5,6 +5,7 @@
  * the finished slides in the store and lets this ask where they go, so there
  * is one dialog and one answer rather than three quiet guesses.
  */
+import { tr, trn } from '@shared/i18n'
 import React from 'react'
 import { useStore } from '@/store'
 import { useToast } from '@/components/ui'
@@ -20,11 +21,11 @@ export const AddSlideDialog: React.FC = () => {
   return (
     <DestinationDialog
       open={request !== null}
-      title="Add as slide"
-      what={request?.label ?? 'Slide'}
+      title={tr('Add as slide')}
+      what={request?.label ?? tr('Slide')}
       pickItem
       kind={request?.kind}
-      confirmLabel="Add slide"
+      confirmLabel={tr('Add slide')}
       onConfirm={(destination) => {
         if (!request) return
         void (async () => {
@@ -32,9 +33,9 @@ export const AddSlideDialog: React.FC = () => {
             const item = await fileSlides(destination, request.slides, request.kind)
             setActiveItem(item.id)
             const n = request.slides.length
-            push('success', `${n === 1 ? 'Slide' : `${n} slides`} added to “${item.name}”.`)
+            push('success', trn(n, 'Slide added to “{name}”.', '{n} slides added to “{name}”.', { name: item.name }))
           } catch (err) {
-            push('error', `Could not add the slide. ${err instanceof Error ? err.message : ''}`.trim())
+            push('error', tr('Could not add the slide. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
           }
         })()
       }}

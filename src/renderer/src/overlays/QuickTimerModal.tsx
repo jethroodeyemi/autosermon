@@ -7,6 +7,7 @@
  * leaving the slide that is up. It is the timer the session is on, unless
  * another is chosen, and it leaves whatever it was doing.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { Id } from '@shared/types'
 import { newAppTimer, timerIdOf } from '@shared/timers'
@@ -76,7 +77,7 @@ export const QuickTimerModal: React.FC = () => {
       await window.autosermon['timers:reset'](id)
       await window.autosermon['timers:start'](id)
     } catch (err) {
-      push('error', `Could not start the timer. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not start the timer. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -84,19 +85,19 @@ export const QuickTimerModal: React.FC = () => {
     <Modal
       open={open}
       onClose={close}
-      title="Quick timer"
+      title={tr('Quick timer')}
       width={380}
       footer={
         <>
-          <Button onClick={close}>Cancel</Button>
+          <Button onClick={close}>{tr('Cancel')}</Button>
           <Button variant="primary" disabled={minutes === null} onClick={() => void start()}>
-            Start
+            {tr('Start')}
           </Button>
         </>
       }
     >
       <div className={s.stack}>
-        <div className={s.quickTimerPresets} role="group" aria-label="Length">
+        <div className={s.quickTimerPresets} role="group" aria-label={tr('Length')}>
           {PRESETS.map((m) => (
             <button
               key={m}
@@ -105,17 +106,17 @@ export const QuickTimerModal: React.FC = () => {
               aria-pressed={minutes === m}
               onClick={() => setText(String(m))}
             >
-              {m} min
+              {tr('{minutes} min', { minutes: m })}
             </button>
           ))}
         </div>
         <label className={s.quickTimerField}>
-          Minutes
+          {tr('Minutes')}
           <Input
             ref={field}
             size="md"
             inputMode="decimal"
-            aria-label="Minutes"
+            aria-label={tr('Minutes')}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -125,11 +126,11 @@ export const QuickTimerModal: React.FC = () => {
         </label>
         {timers.length > 1 && (
           <label className={s.quickTimerField}>
-            Timer
+            {tr('Timer')}
             <TimerSelect size="md" value={timerId} onChange={(id) => setTimerId(timerIdOf(id))} />
           </label>
         )}
-        {running && <p className={s.quickTimerNote}>Replaces the running timer</p>}
+        {running && <p className={s.quickTimerNote}>{tr('Replaces the running timer')}</p>}
       </div>
     </Modal>
   )

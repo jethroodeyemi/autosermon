@@ -12,6 +12,7 @@
  * of lines, because that is how a congregation reads them off a wall: two lines
  * at a time, not one and not a whole verse.
  */
+import { tr } from '../../../shared/i18n'
 import type { ServiceItem, Slide } from '@shared/types'
 import { canonicalGroup, makeItem, slidesFromChunks, type TextChunk } from '../importers'
 
@@ -78,7 +79,7 @@ export const titleFromFirstLine = (line: string): string => {
   const words = text.split(/\s+/)
   // Long first lines make unreadable titles in a sidebar; six words is enough
   // to tell two songs apart.
-  return (words.length > 7 ? `${words.slice(0, 7).join(' ')}…` : text) || 'Untitled song'
+  return (words.length > 7 ? `${words.slice(0, 7).join(' ')}…` : text) || tr('Untitled song')
 }
 
 /**
@@ -212,7 +213,7 @@ export const songbookFromText = (
   tags: string[] = []
 ): SongbookImport => {
   const songs = splitSongs(text)
-  if (!songs.length) return { items: [], warnings: [`${source}: no songs could be read from that sheet.`] }
+  if (!songs.length) return { items: [], warnings: [`${source}: ${tr('no songs could be read from that sheet.')}`] }
 
   const items = songs.map((song) =>
     makeItem(song.title, 'song', songSlides(song.lines, perSlide), { tags: [...tags] })

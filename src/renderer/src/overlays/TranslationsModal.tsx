@@ -14,9 +14,11 @@
  * the store again when it regains focus and every few seconds, so Install
  * appears as soon as the payment lands, without a restart.
  */
+import { appLanguage, appLocale, tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
 import { MAX_STARRED } from '@shared/bible-search'
+import { APP_STORE } from '@/lib/appStore'
 import { useStore } from '@/store'
 import { SignInForm } from './SignInForm'
 import {
@@ -55,17 +57,27 @@ const LANGUAGES: Record<string, string> = {
   yor: 'Yorùbá',
   hau: 'Hausa',
   ibo: 'Igbo',
-  grc: 'Greek (Koine)',
-  heb: 'Hebrew',
-  lat: 'Latin'
+  grc: tr('Greek (Koine)'),
+  heb: tr('Hebrew'),
+  lat: tr('Latin')
 }
 
-const languageName = (code: string): string => LANGUAGES[code.toLowerCase()] ?? code
+/** A language by its own name: "Русский". A code no system knows is shown as it is. */
+const languageName = (code: string): string => {
+  const known = LANGUAGES[code.toLowerCase()]
+  if (known) return known
+  try {
+    const name = new Intl.DisplayNames([code], { type: 'language' }).of(code)
+    return name ? name[0].toLocaleUpperCase(code) + name.slice(1) : code
+  } catch {
+    return code
+  }
+}
 
 /** "$12.99" from minor units. */
 const price = (minor: number, currency: string): string => {
   try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() }).format(minor / 100)
+    return new Intl.NumberFormat(appLocale(), { style: 'currency', currency: currency.toUpperCase() }).format(minor / 100)
   } catch {
     return `${(minor / 100).toFixed(2)} ${currency.toUpperCase()}`
   }
@@ -104,7 +116,7 @@ const TranslationRow: React.FC<RowProps> = ({ t, busy, buying, starred, isDefaul
         <span className={s.transName}>
           {t.name}
           {starred && (
-            <span title="Starred" style={{ color: 'var(--warning)', marginLeft: 6 }}>
+            <span title={tr('Starred')} style={{ color: 'var(--warning)', marginLeft: 6 }}>
               ★
             </span>
           )}
@@ -117,28 +129,28 @@ const TranslationRow: React.FC<RowProps> = ({ t, busy, buying, starred, isDefaul
           <span className={s.transNotice}>{t.copyright}</span>
         )}
       </span>
-      {isDefault && <Badge>Default</Badge>}
+      {isDefault && <Badge>{tr('Default')}</Badge>}
       {t.installed ? (
-        <Button size="sm" onClick={onMenu} title={`Manage ${t.name}`}>
-          Installed ▾
+        <Button size="sm" onClick={onMenu} title={tr('Manage {name}', { name: t.name })}>
+          {tr('Installed ▾')}
         </Button>
       ) : busy ? (
         <Button size="sm" disabled>
           <Spinner />
-          Installing…
+          {tr('Installing…')}
         </Button>
-      ) : offer?.state === 'buy' && offer.price !== undefined ? (
+      ) : offer?.state === 'buy' && offer.price !== undefined && !APP_STORE ? (
         <Button size="sm" variant="primary" disabled={buying} onClick={onBuy}>
           {buying ? <Spinner /> : null}
-          Buy {price(offer.price, offer.currency ?? 'usd')}
+          {tr('Buy {price}', { price: price(offer.price, offer.currency ?? 'usd') })}
         </Button>
-      ) : offer?.state === 'unavailable' ? (
-        <span className={s.transState}>Not yet available</span>
+      ) : offer?.state === 'unavailable' || (APP_STORE && offer?.state === 'buy') ? (
+        <span className={s.transState}>{tr('Not yet available')}</span>
       ) : offer?.state === 'unreachable' ? (
-        <span className={s.transState}>Offline</span>
+        <span className={s.transState}>{tr('Offline')}</span>
       ) : (
         <Button size="sm" variant="primary" onClick={onInstall}>
-          Install
+          {tr('Install')}
         </Button>
       )}
     </div>
@@ -256,7 +268,7 @@ export const TranslationsModal: React.FC = () => {
     const row = catalog.find((t) => t.id === awaiting.id)
     if (row && (row.installed || row.store?.state === 'owned')) {
       setAwaiting(null)
-      push('success', `${row.name} is ready to install.`)
+      push('success', tr('{name} is ready to install.', { name: row.name }))
     }
   }, [catalog, awaiting, push])
 
@@ -279,13 +291,13 @@ export const TranslationsModal: React.FC = () => {
           return
         }
         if (!res.ok) {
-          push('error', `Could not open checkout. ${res.error ?? ''}`.trim())
+          push('error', tr('Could not open checkout. {reason}', { reason: res.error ?? '' }).trim())
           return
         }
         setAwaiting({ id: t.id, since: Date.now() })
-        push('info', 'Finish checkout in your browser.')
+        push('info', tr('Finish checkout in your browser.'))
       } catch (err) {
-        push('error', `Could not open checkout. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not open checkout. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       } finally {
         setBuying(null)
       }
@@ -312,7 +324,8 @@ export const TranslationsModal: React.FC = () => {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         // A failed download was toasted there too; what it refuses before starting (signed out, another install running) only comes back here.
-        if (!message.startsWith('Could not install')) push('error', `Could not install ${t.name}. ${message}`.trim())
+        const said = tr('Could not install {name}: {message}', { name: t.name, message: '\n' }).split('\n')[0]
+        if (!message.startsWith(said)) push('error', tr('Could not install {name}. {reason}', { name: t.name, reason: message }).trim())
       } finally {
         setInstalling((x) => x.filter((id) => id !== t.id))
       }
@@ -342,9 +355,9 @@ export const TranslationsModal: React.FC = () => {
             ? (list?.filter((x) => x.id !== t.id) ?? null)
             : (list?.map((x) => (x.id === t.id ? { ...x, installed: false } : x)) ?? null)
         )
-        push('info', `${t.name} removed.`)
+        push('info', tr('{name} removed.', { name: t.name }))
       } catch (err) {
-        push('error', `Could not remove ${t.name}. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not remove {name}. {reason}', { name: t.name, reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -355,7 +368,7 @@ export const TranslationsModal: React.FC = () => {
       const on = starred.includes(id)
       // The same limit the version picker keeps; a sixth star was saved here and then dropped by the Bible screen.
       if (!on && starred.length >= MAX_STARRED) {
-        push('warn', `You can star up to ${MAX_STARRED} translations. Unstar one first.`)
+        push('warn', trn(MAX_STARRED, 'You can star up to {n} translation. Unstar one first.', 'You can star up to {n} translations. Unstar one first.'))
         return
       }
       void patchSettings({ bible: { starred: on ? starred.filter((x) => x !== id) : [...starred, id] } })
@@ -367,18 +380,18 @@ export const TranslationsModal: React.FC = () => {
     (e: React.MouseEvent, t: BibleTranslation) => {
       openUnder(e, [
         {
-          label: 'Use as default translation',
+          label: tr('Use as default translation'),
           checked: defaultTranslation === t.id,
           disabled: defaultTranslation === t.id,
           onSelect: () => void setTranslation(t.id)
         },
         {
-          label: starred.includes(t.id) ? 'Remove star' : 'Star this translation',
+          label: starred.includes(t.id) ? tr('Remove star') : tr('Star this translation'),
           onSelect: () => toggleStar(t.id)
         },
         { sep: true },
         {
-          label: 'Remove',
+          label: tr('Remove'),
           danger: true,
           disabled: installedCount <= 1,
           onSelect: () => setConfirmRemove(t)
@@ -396,7 +409,7 @@ export const TranslationsModal: React.FC = () => {
     try {
       const found = await window.autosermon['bible:catalog'](url)
       setThirdParty(found)
-      if (!found.length) push('warn', 'That catalog listed no translations.')
+      if (!found.length) push('warn', tr('That catalog listed no translations.'))
     } catch (err) {
       setThirdParty(null)
       setThirdError(err instanceof Error ? err.message : String(err))
@@ -424,7 +437,7 @@ export const TranslationsModal: React.FC = () => {
         setTab('official')
       }
     } catch (err) {
-      push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Import failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     }
   }, [push])
 
@@ -452,8 +465,9 @@ export const TranslationsModal: React.FC = () => {
       if (list) list.push(t)
       else map.set(key, [t])
     }
+    const own = languageName(appLanguage())
     return [...map.entries()]
-      .sort((a, b) => (a[0] === 'English' ? -1 : b[0] === 'English' ? 1 : a[0].localeCompare(b[0])))
+      .sort((a, b) => (a[0] === own ? -1 : b[0] === own ? 1 : a[0] === 'English' ? -1 : b[0] === 'English' ? 1 : a[0].localeCompare(b[0])))
       .map(([name, list]) => [name, list.sort((a, b) => a.name.localeCompare(b.name))] as const)
   }, [catalog, language, query])
 
@@ -479,16 +493,16 @@ export const TranslationsModal: React.FC = () => {
         width={720}
         align="top"
         zIndex={stacked ? 86 : undefined}
-        title="Bible translations"
+        title={tr('Bible translations')}
         beforeBody={
           <div style={{ padding: '12px 20px 0', borderBottom: '1px solid var(--border)' }}>
             <Tabs
               value={tab}
               onChange={setTab}
               options={[
-                { value: 'official', label: 'Official' },
-                { value: 'third', label: 'Third party' },
-                { value: 'more', label: 'Import' }
+                { value: 'official', label: tr('Official') },
+                { value: 'third', label: tr('Third party') },
+                { value: 'more', label: tr('Import') }
               ]}
             />
           </div>
@@ -500,11 +514,11 @@ export const TranslationsModal: React.FC = () => {
               <div className={s.filterGrid}>
                 <Select
                   size="md"
-                  aria-label="Filter by language"
+                  aria-label={tr('Filter by language')}
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
                 >
-                  <option value="all">All languages</option>
+                  <option value="all">{tr('All languages')}</option>
                   {languages.map(([code, name]) => (
                     <option key={code} value={code}>
                       {name}
@@ -515,30 +529,30 @@ export const TranslationsModal: React.FC = () => {
                   size="md"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search translations"
-                  aria-label="Search translations"
+                  placeholder={tr('Search translations')}
+                  aria-label={tr('Search translations')}
                 />
               </div>
 
               {loading && (
                 <div className={s.busyRow}>
                   <Spinner />
-                  Loading catalog…
+                  {tr('Loading catalog…')}
                 </div>
               )}
 
               {!loading && error && (
                 <div className={s.errorBox}>
-                  <span style={{ flex: 1 }}>Could not load the catalog. {error}</span>
+                  <span style={{ flex: 1 }}>{tr('Could not load the catalog. {reason}', { reason: error })}</span>
                   <Button size="xs" onClick={() => setReload((n) => n + 1)}>
-                    Retry
+                    {tr('Retry')}
                   </Button>
                 </div>
               )}
 
               {!loading && !error && grouped.length === 0 && (
                 <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                  No translations match {query.trim() ? `“${query.trim()}”` : 'that filter'}
+                  {query.trim() ? tr('No translations match “{query}”', { query: query.trim() }) : tr('No translations match that filter')}
                 </div>
               )}
 
@@ -555,9 +569,9 @@ export const TranslationsModal: React.FC = () => {
           {tab === 'third' && (
             <>
               <div className={s.rowBetween}>
-                <span style={{ fontWeight: 500 }}>Catalog source URL</span>
+                <span style={{ fontWeight: 500 }}>{tr('Catalog source URL')}</span>
                 <Button size="sm" onClick={() => void window.autosermon['app:openExternal'](CATALOGS_URL)}>
-                  Find third-party catalogs ↗
+                  {tr('Find third-party catalogs ↗')}
                 </Button>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -570,7 +584,7 @@ export const TranslationsModal: React.FC = () => {
                     if (e.key === 'Enter') void addSource()
                   }}
                   placeholder="https://example.com/bibles.json"
-                  aria-label="Catalog source URL"
+                  aria-label={tr('Catalog source URL')}
                   style={{ flex: 1 }}
                 />
                 <Button
@@ -580,26 +594,26 @@ export const TranslationsModal: React.FC = () => {
                   onClick={() => void addSource()}
                 >
                   {thirdBusy ? <Spinner /> : null}
-                  Add source
+                  {tr('Add source')}
                 </Button>
               </div>
-              <p className={s.copySm}>Check each source’s license before use</p>
+              <p className={s.copySm}>{tr('Check each source’s license before use')}</p>
 
               {thirdError && (
                 <div className={s.errorBox}>
-                  <span style={{ flex: 1 }}>Could not read that catalog. {thirdError}</span>
+                  <span style={{ flex: 1 }}>{tr('Could not read that catalog. {reason}', { reason: thirdError })}</span>
                   <Button size="xs" onClick={() => void addSource()}>
-                    Retry
+                    {tr('Retry')}
                   </Button>
                 </div>
               )}
 
               {!thirdError && !thirdParty && (
-                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>Add a catalog URL to browse its translations</div>
+                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>{tr('Add a catalog URL to browse its translations')}</div>
               )}
 
               {thirdParty && thirdParty.length === 0 && !thirdError && (
-                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>This catalog lists no translations</div>
+                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>{tr('This catalog lists no translations')}</div>
               )}
 
               {thirdParty?.map(renderRow)}
@@ -608,14 +622,14 @@ export const TranslationsModal: React.FC = () => {
 
           {tab === 'more' && (
             <>
-              <p className={s.copy}>Supported files: USFM, OSIS, Zefania and OpenSong XML, JSON, CSV and text, or a .zip of them</p>
+              <p className={s.copy}>{tr('Supported files: USFM, OSIS, Zefania and OpenSong XML, JSON, CSV and text, or a .zip of them')}</p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" onClick={() => void window.autosermon['app:openExternal'](SOURCES_URL)}>
-                  Find Bible sources ↗
+                  {tr('Find Bible sources ↗')}
                 </Button>
-                <Button onClick={() => void importFile()}>Import files</Button>
+                <Button onClick={() => void importFile()}>{tr('Import files')}</Button>
               </div>
-              <div className={s.noteBox}>Use only Bible files you have rights to</div>
+              <div className={s.noteBox}>{tr('Use only Bible files you have rights to')}</div>
             </>
           )}
         </div>
@@ -623,9 +637,9 @@ export const TranslationsModal: React.FC = () => {
 
       <ConfirmDialog
         open={confirmRemove !== null}
-        title={`Remove “${confirmRemove?.name ?? ''}”?`}
+        title={tr('Remove “{name}”?', { name: confirmRemove?.name ?? '' })}
         danger
-        confirmLabel="Remove"
+        confirmLabel={tr('Remove')}
         onConfirm={() => {
           if (confirmRemove) void uninstall(confirmRemove)
         }}
@@ -638,7 +652,7 @@ export const TranslationsModal: React.FC = () => {
         onClose={() => setSignInFor(null)}
         width={440}
         zIndex={96}
-        title={signInFor ? `Sign in to buy ${signInFor.id}` : 'Sign in'}
+        title={signInFor ? tr('Sign in to buy {translation}', { translation: signInFor.id }) : tr('Sign in')}
       >
         <SignInForm />
       </Modal>

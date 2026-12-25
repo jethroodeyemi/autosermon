@@ -23,6 +23,7 @@
  * within a song, and the only thing that separates its fourth appearance from
  * its first is where the choir already was.
  */
+import { isCommonWord, isLatin, letters, otherScriptWord, paired, pulpitWords, spaced } from '@shared/words'
 import type { Id, ServiceItem, Session, Slide } from '@shared/types'
 import { segmentSings } from '@shared/types'
 
@@ -41,12 +42,11 @@ import { segmentSings } from '@shared/types'
  * the doubled vowels of "Oshimiri" carry nothing.
  */
 export const soundKey = (raw: string): string => {
-  let s = raw
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z]/g, '')
+  let s = letters(raw)
   if (!s) return ''
+  // The merging below is of Latin letters. A word in another alphabet is its own key.
+  if (!isLatin(s)) return otherScriptWord(s) ?? s
+  s = s.replace(/[^a-z]/g, '')
   s = s
     .replace(/ph/g, 'f')
     .replace(/ck/g, 'k')
@@ -199,7 +199,7 @@ const FILLER = new Set([
 
 /** Lyric text reduced to the phonetic keys worth matching on. */
 export const lyricKeys = (text: string): string[] => {
-  const words = text
+  const words = spaced(text)
     .toLowerCase()
     // A parenthesis on a lyric sheet is a note to the singers — a translation,
     // "(2x)", a cue — and never a word anybody sings.
@@ -209,15 +209,17 @@ export const lyricKeys = (text: string): string[] => {
     // meet.
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
+    // Hangul and kana come apart as accented letters do, and go back together.
+    .normalize('NFC')
     .replace(/[^\p{L}\p{N}\s']/gu, ' ')
     .split(/\s+/)
     .filter(Boolean)
 
   const keys: string[] = []
-  for (const word of words) {
+  for (const word of paired(words)) {
     // A repeat mark is an instruction, not a lyric.
     if (/^\d+x?$/.test(word)) continue
-    if (FILLER.has(word)) continue
+    if (FILLER.has(word) || isCommonWord(word)) continue
     const key = soundKey(word)
     if (key.length >= 2) keys.push(key)
   }
@@ -254,10 +256,22 @@ const gramsOf = (keys: string[]): Set<string> => {
   return out
 }
 
+let pulpitFrom: ReadonlySet<string> | null = null
+let servicePulpit: ReadonlySet<string> = new Set()
+/** PULPIT_KEYS, and the same words in the language the service is in. */
+const isPulpitKey = (key: string): boolean => {
+  const now = pulpitWords()
+  if (now !== pulpitFrom) {
+    pulpitFrom = now
+    servicePulpit = new Set([...now].map(soundKey))
+  }
+  return PULPIT_KEYS.has(key) || servicePulpit.has(key)
+}
+
 /** Whether a bigram is two of the pulpit's words. */
 const stockPair = (gram: string): boolean => {
   const [a, b] = gram.split(PAIR)
-  return PULPIT_KEYS.has(a) && PULPIT_KEYS.has(b)
+  return isPulpitKey(a) && isPulpitKey(b)
 }
 
 /** A slide's words; none for a disabled one, so nothing sung takes the screens to it. */

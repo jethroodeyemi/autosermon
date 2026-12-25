@@ -15,6 +15,7 @@
  * Anything else that is up (a note, a message, nothing) is left alone and the
  * caller is told why, rather than having Next move something else.
  */
+import { tr } from '../../../shared/i18n'
 import type { Id, ProgramContent, ProgramState, ServiceItem, Verse } from '../../../shared/types'
 import { playbackOrder, slidePosition, stepSlide } from '../../../shared/stage'
 
@@ -41,7 +42,7 @@ export interface StepDeps {
   rollOnDesk: (itemId: Id, delta: 1 | -1) => Promise<'done' | 'timeout'>
 }
 
-const STARTING = 'AutoSermon is still starting. Try again in a moment.'
+const STARTING = tr('AutoSermon is still starting. Try again in a moment.')
 
 /**
  * The verse beside the passage up: the one after its last verse, or before
@@ -75,19 +76,19 @@ export const stepProgram = async (delta: 1 | -1, deps: StepDeps): Promise<StepRe
   if (!program) return { ok: false, error: STARTING }
 
   const content = program.state()?.content
-  if (!content) return { ok: false, error: 'No slide is showing.' }
+  if (!content) return { ok: false, error: tr('No slide is showing.') }
 
   if (content.type === 'scripture') {
     const verse = await verseBeside(content, delta, deps.chapter)
-    if (!verse) return { ok: false, error: delta > 0 ? 'Already on the last verse.' : 'Already on the first verse.' }
+    if (!verse) return { ok: false, error: delta > 0 ? tr('Already on the last verse.') : tr('Already on the first verse.') }
     program.show({ type: 'scripture', verses: [verse], ref: verse.ref, translation: verse.translation || content.translation })
     return { ok: true, ref: verse.ref }
   }
 
-  if (content.type !== 'slide') return { ok: false, error: 'Next and Previous work only on slides and verses.' }
+  if (content.type !== 'slide') return { ok: false, error: tr('Next and Previous work only on slides and verses.') }
 
   const item = deps.item(content.itemId)
-  if (!item) return { ok: false, error: 'That presentation is no longer in the library.' }
+  if (!item) return { ok: false, error: tr('That presentation is no longer in the library.') }
 
   /*
    * The slide that is up is found by its own id in the playback order, not by
@@ -97,7 +98,7 @@ export const stepProgram = async (delta: 1 | -1, deps: StepDeps): Promise<StepRe
    */
   const slides = playbackOrder(item)
   const here = slidePosition(item, content)
-  if (here < 0) return { ok: false, error: 'That slide is no longer in the presentation.' }
+  if (here < 0) return { ok: false, error: tr('That slide is no longer in the presentation.') }
   const index = stepSlide(slides, here, delta)
   if (index >= 0) {
     // Next and Previous from the API and the phone remote send the slide live, actions and all.
@@ -118,6 +119,6 @@ export const stepProgram = async (delta: 1 | -1, deps: StepDeps): Promise<StepRe
     const at = slidePosition(deps.item(now.itemId), now)
     return { ok: true, itemId: now.itemId, slideIndex: at >= 0 ? at : now.slideIndex }
   }
-  if (answer === 'timeout') return { ok: false, error: 'AutoSermon did not answer. Try again.' }
-  return { ok: false, error: delta > 0 ? 'Already on the last slide.' : 'Already on the first slide.' }
+  if (answer === 'timeout') return { ok: false, error: tr('AutoSermon did not answer. Try again.') }
+  return { ok: false, error: delta > 0 ? tr('Already on the last slide.') : tr('Already on the first slide.') }
 }

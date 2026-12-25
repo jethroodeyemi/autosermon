@@ -11,19 +11,21 @@
 import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { gzipSync } from 'fflate'
-import { NEMOTRON_160, NEMOTRON_560, NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { NEMOTRON_160, NEMOTRON_560, NVIDIA_DEFAULT, NVIDIA_MODELS, NVIDIA_MULTILINGUAL, PARAKEET_V2, PARAKEET_V3, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
 import { MEANING_MODEL } from '../../src/main/services/director/meaning'
 import { LOCAL_MODELS, recommendedLocalModel, resolveModelId } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
-import { withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
+import { backToPause, phraseEnded, streamed, withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
 import { endsParagraph, type BreakFacts } from '../../src/main/services/transcription/paragraphs'
 
 describe('the NVIDIA catalogue', () => {
   it('pairs a streaming model with the one that settles, and names every file with its size', () => {
-    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160'])
+    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160', NVIDIA_MULTILINGUAL])
     for (const def of NVIDIA_MODELS) {
-      expect(def.settle).toBe(PARAKEET_V2)
+      expect(def.settle).toBe(def.id === NVIDIA_MULTILINGUAL ? PARAKEET_V3 : PARAKEET_V2)
+      // What settles a language is a language the stream hears.
+      expect(def.settles.filter((l) => !def.languages.includes(l))).toEqual([])
       for (const c of [def.stream, def.settle]) {
         const names = c.files.map(([name]) => name)
         for (const needed of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) expect(names, `${c.dir}`).toContain(needed)
@@ -328,5 +330,35 @@ describe('every model downloaded comes from a fixed commit', () => {
   it('the meaning model and the whisper models', () => {
     expect(MEANING_MODEL.rev).toMatch(COMMIT)
     for (const m of LOCAL_MODELS) if ('url' in m && typeof m.url === 'string' && m.url.includes('huggingface.co')) expect(m.url).toMatch(/\/resolve\/[0-9a-f]{40}\//)
+  })
+})
+
+describe('where the multilingual stream is cut', () => {
+  const RATE = 16_000
+  /** Seconds of sound, loud or quiet, end to end. */
+  const sound = (...parts: Array<[seconds: number, level: number]>): Float32Array =>
+    Float32Array.from(parts.flatMap(([seconds, level]) => Array.from({ length: seconds * RATE }, (_, i) => level * Math.sin(i / 5))))
+
+  it('goes back to the pause when the reader is already into the next sentence', () => {
+    const back = backToPause(sound([3, 0.3], [0.5, 0.001], [0.7, 0.3]))
+    expect(back).toBeGreaterThan(0.7)
+    expect(back).toBeLessThan(1.2)
+  })
+
+  it('stays where it is in silence, and in a clip too short to hold a pause', () => {
+    expect(backToPause(sound([3, 0.3], [1, 0.001]))).toBe(0)
+    expect(backToPause(sound([0.1, 0.3]))).toBe(0)
+  })
+
+  it('knows a phrase and its pause from talking on, from a word too short, and from an empty room', () => {
+    expect(phraseEnded(sound([1.2, 0.3], [0.35, 0.001]))).toBe(true)
+    expect(phraseEnded(sound([1.6, 0.3]))).toBe(false)
+    expect(phraseEnded(sound([0.3, 0.3], [0.35, 0.001]))).toBe(false)
+    expect(phraseEnded(sound([2, 0.001]))).toBe(false)
+  })
+
+  it('leaves out letters of alphabets nobody is speaking', () => {
+    expect(streamed({ text: '当那些日子凯萨อออ有旨意下来' })).toBe('当那些日子凯萨有旨意下来')
+    expect(streamed({ text: '다음절', tokens: [' 다음', ' 절'] })).toBe('다음 절')
   })
 })

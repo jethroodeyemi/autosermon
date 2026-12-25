@@ -18,6 +18,7 @@ import {
   normaliseBookKey,
   verseCount
 } from './books'
+import { typedInEnglish } from './spoken'
 
 /* -------------------------------------------------------- number words */
 
@@ -748,12 +749,21 @@ const TYPED_BOOK = /^\s*((?:[1-3]\s*)?[a-z][a-z\s.']*?)\s*(\d[\s\S]*)$/i
  * (Ezra before Ezekiel). Anything parseReferences reads is read the same.
  */
 export function parseTypedReference(text: string): VerseRef[] {
+  if (!text) return []
   const refs = parseReferences(text)
-  if (refs.length > 0 || !text) return refs
-  const m = TYPED_BOOK.exec(prepare(text))
-  if (!m) return []
-  const book = findBook(m[1]) ?? bookByPrefix(m[1])
-  return book ? parseReferences(`${book.name} ${m[2]}`).map((ref) => ({ ...ref, shortForm: true })) : []
+  // The Italian "1 Re 3" holds the English "Re 3": English only when the whole name typed is an English one.
+  const named = TYPED_BOOK.exec(prepare(text))
+  if (refs.length > 0 && (!named || findBook(named[1]))) return refs
+  // In another language: "Juan 3:16", "Johannes 3,16", "요한복음 3장 16절".
+  // Only when the whole name typed is one: "1 jo 4:8" is a start of "1 John", not a 1 and the Portuguese Job.
+  const english = typedInEnglish(text.normalize('NFKC'), (t) => {
+    const whole = TYPED_BOOK.exec(prepare(t))
+    return Boolean(whole && findBook(whole[1])) && parseReferences(t).length > 0
+  })
+  if (english) return parseReferences(english).map((ref) => ({ ...ref, shortForm: true }))
+  if (refs.length > 0 || !named) return refs
+  const book = findBook(named[1]) ?? bookByPrefix(named[1])
+  return book ? parseReferences(`${book.name} ${named[2]}`).map((ref) => ({ ...ref, shortForm: true })) : []
 }
 
 /** Human form of a reference: "John 3:16", "Romans 8:1-4", "Psalm 23". */

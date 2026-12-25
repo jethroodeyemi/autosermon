@@ -243,7 +243,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Which Bible translations are included?',
-    'KJV is built in. ASV, AKJV, YLT, Darby, Webster’s, BBE, Geneva 1599 and JPS 1917 are free to install, and you can import your own from USFM, OSIS, CSV, JSON or text files.'
+    'KJV is built in. ASV, AKJV, YLT, Darby, Webster’s, BBE, Geneva 1599 and JPS 1917 are free to install, with free Bibles in 14 other languages, and you can import your own from USFM, OSIS, CSV, JSON or text files.'
   ],
   [
     'Does it work with ProPresenter?',
@@ -283,7 +283,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.18'
+export const APP_VERSION = '1.0.19'
 
 export interface Download {
   os: string
@@ -363,6 +363,20 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.19',
+    date: 'December 25, 2026',
+    title: 'AutoSermon in 17 languages',
+    items: [
+      { kind: 'NEW', text: 'The app is in English, Spanish, Portuguese, French, German, Italian, Dutch, Polish, Romanian, Russian, Korean, Chinese, Japanese, Vietnamese, Indonesian, Filipino and Swahili. It opens in the computer’s language. To change it, use Settings → General → Language.' },
+      { kind: 'NEW', text: 'Bible references, quoted verses and “next verse” are heard in the language of the sermon. Set it in Settings → Transcription.' },
+      { kind: 'NEW', text: 'NVIDIA Nemotron 3.5 + Parakeet, a speech model for 13 languages besides English.' },
+      { kind: 'NEW', text: 'Free Bibles in 14 more languages in the translations window, such as Reina-Valera (1909), Louis Segond (1910), Elberfelder (1905) and the Synodal translation.' },
+      { kind: 'NEW', text: 'Bible books have their names in the Bible’s language on every screen, such as Juan 3:16. References can be typed in that language or in English.' },
+      { kind: 'CHANGE', text: 'A Bible keeps its own verse numbers where they differ from the King James Version.' },
+      { kind: 'FIX', text: 'Free translations installed from the translations window had no Revelation. Installed copies are repaired the next time AutoSermon opens with an internet connection.' }
+    ]
+  },
   {
     v: '1.0.18',
     date: 'December 25, 2026',

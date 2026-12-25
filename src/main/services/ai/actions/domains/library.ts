@@ -3,6 +3,7 @@
  * text import templates — what the Library tab, the item menus and Settings ›
  * Text import templates do.
  */
+import { tr, trn, trx } from '../../../../../shared/i18n'
 import { CANVAS, makeId, textSlide } from '@shared/defaults'
 import { itemSize, resizeItem, resizeSlide, sameSize, sizeText, withSize } from '@shared/sizes'
 import { themeNewSlides } from '@shared/theming'
@@ -102,7 +103,7 @@ export const libraryActions: ActionSpec[] = [
         id: makeId(),
         // Saved, it is a song if its words are one's (shared/lyrics.ts).
         kind: 'presentation',
-        name: String(a.name).trim() || 'Untitled presentation',
+        name: String(a.name).trim() || tr('Untitled presentation'),
         color: '#8b9cf5',
         slides: themeNewSlides(slides, theme),
         tags: [],
@@ -118,7 +119,9 @@ export const libraryActions: ActionSpec[] = [
       const saved = await saveItem(env, withSize(item, size), null)
       if (playlist) await savePlaylist(env, { ...playlist, itemIds: [...playlist.itemIds, saved.id] }, playlist)
       return {
-        summary: `Created ${q(saved.name)} with ${saved.slides.length} slide${saved.slides.length === 1 ? '' : 's'}${playlist ? ` in ${q(playlist.name)}` : ''}`,
+        summary: playlist
+          ? trn(saved.slides.length, 'Created {name} with {n} slide in {playlist}', 'Created {name} with {n} slides in {playlist}', { name: q(saved.name), playlist: q(playlist.name) })
+          : trn(saved.slides.length, 'Created {name} with {n} slide', 'Created {name} with {n} slides', { name: q(saved.name) }),
         data: { itemId: saved.id, slides: saved.slides.length, folderId: saved.folderId ?? null, themeId: saved.themeId ?? null, ...(playlist ? { playlistId: playlist.id } : {}) },
         link: openItem(saved.id)
       }
@@ -151,10 +154,10 @@ export const libraryActions: ActionSpec[] = [
       const item = await R.item(env, a.itemId)
       const was = item.arrangement ?? []
       if (!was.length) return []
-      if (a.arrangement === null) return [`Drop the song order of ${q(item.name)} (${slideOrder(item, was)}); it plays its slides in order`]
+      if (a.arrangement === null) return [tr('Drop the song order of {name} ({order}); it plays its slides in order', { name: q(item.name), order: slideOrder(item, was) })]
       const next = (a.arrangement as number[]).map((n) => item.slides[R.slideIndex(item, n)].id)
       if (next.join('|') === was.join('|')) return []
-      return [`Replace the song order of ${q(item.name)}: ${slideOrder(item, was)} → ${slideOrder(item, next)}`]
+      return [tr('Replace the song order of {name}: {before} → {after}', { name: q(item.name), before: slideOrder(item, was), after: slideOrder(item, next) })]
     },
     async run(a, env) {
       const before = await R.item(env, a.itemId)
@@ -183,7 +186,13 @@ export const libraryActions: ActionSpec[] = [
       const saved = await saveItem(env, next, before)
       const folder = a.folderId ? (await R.folders(env)).find((f) => f.id === saved.folderId)?.name : null
       return {
-        summary: `Updated ${q(saved.name)}${folder ? `, now in ${q(folder)}` : ''}${sameSize(size, itemSize(before)) ? '' : `, slides now ${sizeText(size)}`}`,
+        summary: [
+          tr('Updated {name}', { name: q(saved.name) }),
+          folder ? tr('now in {folder}', { folder: q(folder) }) : '',
+          sameSize(size, itemSize(before)) ? '' : tr('slides now {size}', { size: sizeText(size) })
+        ]
+          .filter(Boolean)
+          .join(', '),
         data: { itemId: saved.id, name: saved.name, folderId: saved.folderId ?? null, changed },
         link: openItem(saved.id)
       }
@@ -210,7 +219,7 @@ export const libraryActions: ActionSpec[] = [
         itemIds.splice(at < 0 ? itemIds.length : at + 1, 0, copy.id)
         await savePlaylist(env, { ...pl, itemIds }, pl)
       }
-      return { summary: `Copied ${q(source.name)} as ${q(copy.name)}`, data: { itemId: copy.id, name: copy.name }, link: openItem(copy.id) }
+      return { summary: tr('Copied {name} as {name2}', { name: q(source.name), name2: q(copy.name) }), data: { itemId: copy.id, name: copy.name }, link: openItem(copy.id) }
     }
   },
   {
@@ -223,13 +232,18 @@ export const libraryActions: ActionSpec[] = [
     args: object({ itemId: id('Item') }),
     async describeCall(a, env) {
       const item = await R.item(env, a.itemId)
-      return `Delete ${q(item.name)} (${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}); it can be restored from Recovery`
+      return trn(
+        item.slides.length,
+        'Delete {name} ({n} slide); it can be restored from Recovery',
+        'Delete {name} ({n} slides); it can be restored from Recovery',
+        { name: q(item.name) }
+      )
     },
     async run(a, env) {
       const item = await R.item(env, a.itemId)
       await env.ctx.invoke('library:deleteItem', item.id)
       remember(env, 'item', item.id, item, true)
-      return { summary: `Deleted ${q(item.name)} (in Recovery)`, data: { itemId: item.id }, link: link('Recovery', { kind: 'settings', page: 'recovery' }) }
+      return { summary: tr('Deleted {name} (in Recovery)', { name: q(item.name) }), data: { itemId: item.id }, link: link(tr('Recovery'), { kind: 'settings', page: 'recovery' }) }
     }
   },
   {
@@ -245,7 +259,7 @@ export const libraryActions: ActionSpec[] = [
       const deleted = (await env.ctx.invoke('library:parts', ['trash'], null)).deleted ?? []
       const entry = R.pick(deleted.map((d) => ({ ...d, name: d.name })), a.id, 'Recovery entry', 'read scope "recovery" lists them.')
       await env.ctx.invoke('library:restoreItem', entry.id)
-      return { summary: `Restored ${q(entry.name)} from Recovery`, data: { id: entry.id, kind: entry.kind } }
+      return { summary: tr('Restored {name} from Recovery', { name: q(entry.name) }), data: { id: entry.id, kind: entry.kind } }
     }
   },
   {
@@ -258,19 +272,19 @@ export const libraryActions: ActionSpec[] = [
     args: object({ id: opt(str('The Recovery entry id; leave out to empty Recovery.')) }),
     async describeCall(a, env) {
       const deleted = (await env.ctx.invoke('library:parts', ['trash'], null)).deleted ?? []
-      if (!a.id) return `Empty Recovery for good (${deleted.length} entr${deleted.length === 1 ? 'y' : 'ies'}); this cannot be undone`
+      if (!a.id) return trn(deleted.length, 'Empty Recovery for good ({n} entry); this cannot be undone', 'Empty Recovery for good ({n} entries); this cannot be undone')
       const entry = deleted.find((d) => d.id === a.id)
-      return `Remove ${q(entry?.name ?? String(a.id))} from Recovery for good; this cannot be undone`
+      return tr('Remove {name} from Recovery for good; this cannot be undone', { name: q(entry?.name ?? String(a.id)) })
     },
     async run(a, env) {
       const deleted = (await env.ctx.invoke('library:parts', ['trash'], null)).deleted ?? []
       if (a.id) {
         const entry = R.pick(deleted, a.id, 'Recovery entry')
         await env.ctx.invoke('library:purgeDeleted', entry.id)
-        return { summary: `Removed ${q(entry.name)} for good` }
+        return { summary: tr('Removed {name} for good', { name: q(entry.name) }) }
       }
       await env.ctx.invoke('library:purgeDeleted')
-      return { summary: `Emptied Recovery (${deleted.length} entr${deleted.length === 1 ? 'y' : 'ies'})` }
+      return { summary: trn(deleted.length, 'Emptied Recovery ({n} entry)', 'Emptied Recovery ({n} entries)') }
     }
   },
 
@@ -287,7 +301,7 @@ export const libraryActions: ActionSpec[] = [
       const parentId = a.parentId ? (await R.folder(env, a.parentId)).id : null
       const saved = await env.ctx.invoke('library:saveFolder', { id: makeId(), name: String(a.name).trim() || 'New folder', parentId })
       remember(env, 'folder', saved.id, null)
-      return { summary: `Made folder ${q(saved.name)}`, data: { folderId: saved.id }, link: link('Open', { kind: 'folder', id: saved.id }) }
+      return { summary: tr('Made folder {name}', { name: q(saved.name) }), data: { folderId: saved.id }, link: link(trx('verb', 'Open'), { kind: 'folder', id: saved.id }) }
     }
   },
   {
@@ -305,7 +319,7 @@ export const libraryActions: ActionSpec[] = [
       if (a.parentId !== undefined) next.parentId = a.parentId ? (await R.folder(env, a.parentId)).id : null
       remember(env, 'folder', before.id, before)
       const saved = await env.ctx.invoke('library:saveFolder', next)
-      return { summary: `Updated folder ${q(saved.name)}`, data: { folderId: saved.id }, link: link('Open', { kind: 'folder', id: saved.id }) }
+      return { summary: tr('Updated folder {name}', { name: q(saved.name) }), data: { folderId: saved.id }, link: link(trx('verb', 'Open'), { kind: 'folder', id: saved.id }) }
     }
   },
   {
@@ -325,9 +339,9 @@ export const libraryActions: ActionSpec[] = [
       for (const one of items) remember(env, 'item', one, null)
       const [copy] = folders
       return {
-        summary: `Copied folder ${q(source.name)} as ${q(copy!.name)}, with ${items.length} item${items.length === 1 ? '' : 's'}`,
+        summary: trn(items.length, 'Copied folder {name} as {copy}, with {n} item', 'Copied folder {name} as {copy}, with {n} items', { name: q(source.name), copy: q(copy!.name) }),
         data: { folderId: copy!.id },
-        link: link('Open', { kind: 'folder', id: copy!.id })
+        link: link(trx('verb', 'Open'), { kind: 'folder', id: copy!.id })
       }
     }
   },
@@ -348,13 +362,15 @@ export const libraryActions: ActionSpec[] = [
         for (const f of all) if (f.parentId && inside.has(f.parentId) && !inside.has(f.id)) grew = !!inside.add(f.id)
       }
       const held = (await R.allItems(env)).filter((i) => i.folderId && inside.has(i.folderId)).length
-      return held ? `Delete the folder ${q(folder.name)} and its ${held} item${held === 1 ? '' : 's'}` : `Delete the folder ${q(folder.name)}`
+      return held
+        ? trn(held, 'Delete the folder {name} and its {n} item', 'Delete the folder {name} and its {n} items', { name: q(folder.name) })
+        : tr('Delete the folder {name}', { name: q(folder.name) })
     },
     async run(a, env) {
       const folder = await R.folder(env, a.folderId)
       remember(env, 'folder', folder.id, folder, true)
       await env.ctx.invoke('library:deleteFolder', folder.id)
-      return { summary: `Deleted folder ${q(folder.name)}` }
+      return { summary: tr('Deleted folder {name}', { name: q(folder.name) }) }
     }
   },
 
@@ -378,7 +394,7 @@ export const libraryActions: ActionSpec[] = [
         ...(position !== undefined ? { position } : {})
       })
       remember(env, 'playlistFolder', saved.id, null)
-      return { summary: `Made playlist folder ${q(saved.name)}`, data: { playlistFolderId: saved.id } }
+      return { summary: tr('Made playlist folder {name}', { name: q(saved.name) }), data: { playlistFolderId: saved.id } }
     }
   },
   {
@@ -393,7 +409,7 @@ export const libraryActions: ActionSpec[] = [
       const folder = await R.playlistFolder(env, a.folderId)
       remember(env, 'playlistFolder', folder.id, folder)
       const saved = await env.ctx.invoke('library:savePlaylistFolder', { ...folder, name: String(a.name).trim() || folder.name })
-      return { summary: `Renamed ${q(folder.name)} to ${q(saved.name)}` }
+      return { summary: tr('Renamed {name} to {name2}', { name: q(folder.name), name2: q(saved.name) }) }
     }
   },
   {
@@ -412,7 +428,7 @@ export const libraryActions: ActionSpec[] = [
       for (const one of playlists) remember(env, 'playlist', one, null)
       const [copy] = folders
       return {
-        summary: `Copied the playlist folder ${q(source.name)} as ${q(copy!.name)}, with ${playlists.length} playlist${playlists.length === 1 ? '' : 's'}`,
+        summary: trn(playlists.length, 'Copied the playlist folder {name} as {copy}, with {n} playlist', 'Copied the playlist folder {name} as {copy}, with {n} playlists', { name: q(source.name), copy: q(copy!.name) }),
         data: { folderId: copy!.id }
       }
     }
@@ -430,8 +446,13 @@ export const libraryActions: ActionSpec[] = [
       const folder = await R.playlistFolder(env, a.folderId)
       const inside = await insideFolder(env, folder.id)
       return inside.playlists.length
-        ? `Delete the playlist folder ${q(folder.name)} and its ${inside.playlists.length} playlist${inside.playlists.length === 1 ? '' : 's'}`
-        : `Delete the playlist folder ${q(folder.name)}`
+        ? trn(
+            inside.playlists.length,
+            'Delete the playlist folder {name} and its {n} playlist',
+            'Delete the playlist folder {name} and its {n} playlists',
+            { name: q(folder.name) }
+          )
+        : tr('Delete the playlist folder {name}', { name: q(folder.name) })
     },
     async run(a, env) {
       const folder = await R.playlistFolder(env, a.folderId)
@@ -440,7 +461,7 @@ export const libraryActions: ActionSpec[] = [
       for (const pl of inside.playlists) remember(env, 'playlist', pl.id, pl, true)
       for (const f of [...inside.folders].reverse()) remember(env, 'playlistFolder', f.id, f)
       await env.ctx.invoke('library:deletePlaylistFolder', folder.id)
-      return { summary: `Deleted playlist folder ${q(folder.name)}`, data: { playlists: inside.playlists.length } }
+      return { summary: tr('Deleted playlist folder {name}', { name: q(folder.name) }), data: { playlists: inside.playlists.length } }
     }
   },
   {
@@ -493,9 +514,16 @@ export const libraryActions: ActionSpec[] = [
       await env.ctx.invoke('library:arrangePlaylists', places)
       // Said from where it went, which before decides when there is one.
       const dest = folders.find((f) => f.id === parentId)
-      const where = before ? `before ${q(before.name)}${dest ? ` in ${q(dest.name)}` : ''}` : `to ${dest ? q(dest.name) : 'the top of the list'}`
+      const name = q(node.name)
+      const summary = before
+        ? dest
+          ? tr('Moved {name} before {other} in {folder}', { name, other: q(before.name), folder: q(dest.name) })
+          : tr('Moved {name} before {other}', { name, other: q(before.name) })
+        : dest
+          ? tr('Moved {name} to {collection}', { name, collection: q(dest.name) })
+          : tr('Moved {name} to the top of the list', { name })
       // The list it went into, in its new order.
-      return { summary: `Moved ${q(node.name)} ${where}`, data: { order: places.map((place) => place.id) } }
+      return { summary, data: { order: places.map((place) => place.id) } }
     }
   },
 
@@ -533,9 +561,9 @@ export const libraryActions: ActionSpec[] = [
       })
       remember(env, 'playlist', saved.id, null)
       return {
-        summary: `Made playlist ${q(saved.name)} with ${items.length} item${items.length === 1 ? '' : 's'}`,
+        summary: trn(items.length, 'Made playlist {name} with {n} item', 'Made playlist {name} with {n} items', { name: q(saved.name) }),
         data: { playlistId: saved.id, itemIds: saved.itemIds },
-        link: link('Open', { kind: 'playlist', id: saved.id })
+        link: link(trx('verb', 'Open'), { kind: 'playlist', id: saved.id })
       }
     }
   },
@@ -550,7 +578,7 @@ export const libraryActions: ActionSpec[] = [
     async loses(a, env) {
       if (typeof a.notes !== 'string') return []
       const pl = await R.playlist(env, a.playlistId)
-      return pl.notes?.trim() && pl.notes !== a.notes ? [`Replace the notes of ${q(pl.name)} (“${gist(pl.notes)}”)`] : []
+      return pl.notes?.trim() && pl.notes !== a.notes ? [tr('Replace the notes of {name} (“{notes}”)', { name: q(pl.name), notes: gist(pl.notes) })] : []
     },
     async run(a, env) {
       const before = await R.playlist(env, a.playlistId)
@@ -559,7 +587,7 @@ export const libraryActions: ActionSpec[] = [
       if (typeof a.date === 'string') next.date = a.date
       if (typeof a.notes === 'string') next.notes = a.notes
       const saved = await savePlaylist(env, next, before)
-      return { summary: `Updated playlist ${q(saved.name)}`, data: { playlistId: saved.id }, link: link('Open', { kind: 'playlist', id: saved.id }) }
+      return { summary: tr('Updated playlist {name}', { name: q(saved.name) }), data: { playlistId: saved.id }, link: link(trx('verb', 'Open'), { kind: 'playlist', id: saved.id }) }
     }
   },
   {
@@ -583,9 +611,9 @@ export const libraryActions: ActionSpec[] = [
       itemIds.splice(at, 0, ...items.map((i) => i.id))
       const saved = await savePlaylist(env, { ...before, itemIds }, before)
       return {
-        summary: `Added ${items.map((i) => q(i.name)).join(', ')} to ${q(saved.name)}`,
+        summary: tr('Added {name} to {playlist}', { name: items.map((i) => q(i.name)).join(', '), playlist: q(saved.name) }),
         data: { playlistId: saved.id, itemIds: saved.itemIds },
-        link: link('Open', { kind: 'playlist', id: saved.id })
+        link: link(trx('verb', 'Open'), { kind: 'playlist', id: saved.id })
       }
     }
   },
@@ -602,7 +630,12 @@ export const libraryActions: ActionSpec[] = [
       const gone = ids(a.itemIds).filter((g) => pl.itemIds.includes(g))
       // One it does not hold is refused when it runs; there is nothing to put to the operator.
       if (!gone.length || gone.length !== ids(a.itemIds).length) return []
-      return [`Take ${andList(gone.map((g) => q(entryName(env, pl, g))))} out of the running order ${q(pl.name)} (they stay in the library)`]
+      return [
+        tr('Take {names} out of the running order {playlist} (they stay in the library)', {
+          names: andList(gone.map((g) => q(entryName(env, pl, g)))),
+          playlist: q(pl.name)
+        })
+      ]
     },
     async run(a, env) {
       const before = await R.playlist(env, a.playlistId)
@@ -610,7 +643,7 @@ export const libraryActions: ActionSpec[] = [
       const missing = [...gone].filter((g) => !before.itemIds.includes(g))
       if (missing.length) throw new ActionError(`${q(before.name)} does not hold ${missing.join(', ')}. read scope "playlist" shows what it holds.`)
       const saved = await savePlaylist(env, { ...before, itemIds: before.itemIds.filter((i) => !gone.has(i)) }, before)
-      return { summary: `Took ${gone.size} out of ${q(saved.name)}`, data: { playlistId: saved.id, itemIds: saved.itemIds } }
+      return { summary: tr('Took {size} out of {name}', { size: gone.size, name: q(saved.name) }), data: { playlistId: saved.id, itemIds: saved.itemIds } }
     }
   },
   {
@@ -628,7 +661,7 @@ export const libraryActions: ActionSpec[] = [
       // An order that is not the playlist's own entries is refused when it runs.
       if (!same || order.join('|') === pl.itemIds.join('|')) return []
       const names = (list: string[]): string => list.map((e) => entryName(env, pl, e)).join(', ')
-      return [`Put the running order ${q(pl.name)} in a new order: ${names(pl.itemIds)} → ${names(order)}`]
+      return [tr('Put the running order {name} in a new order: {before} → {after}', { name: q(pl.name), before: names(pl.itemIds), after: names(order) })]
     },
     async run(a, env) {
       const before = await R.playlist(env, a.playlistId)
@@ -636,7 +669,7 @@ export const libraryActions: ActionSpec[] = [
       const same = order.length === before.itemIds.length && [...order].sort().join('|') === [...before.itemIds].sort().join('|')
       if (!same) throw new ActionError(`order must list every entry of ${q(before.name)} exactly once: ${before.itemIds.join(', ')}.`)
       const saved = await savePlaylist(env, { ...before, itemIds: order }, before)
-      return { summary: `Reordered ${q(saved.name)}`, data: { playlistId: saved.id, itemIds: saved.itemIds } }
+      return { summary: tr('Reordered {name}', { name: q(saved.name) }), data: { playlistId: saved.id, itemIds: saved.itemIds } }
     }
   },
   {
@@ -649,11 +682,11 @@ export const libraryActions: ActionSpec[] = [
     args: object({ playlistId: id('Playlist'), name: str('Heading.'), at: opt(int('0-based position; the end when left out.', { minimum: 0 })) }),
     async run(a, env) {
       const before = await R.playlist(env, a.playlistId)
-      const heading = { id: makeId(), name: String(a.name).trim() || 'Section' }
+      const heading = { id: makeId(), name: String(a.name).trim() || tr('Section') }
       const itemIds = before.itemIds.slice()
       itemIds.splice(typeof a.at === 'number' ? Math.min(a.at, itemIds.length) : itemIds.length, 0, heading.id)
       const saved = await savePlaylist(env, { ...before, itemIds, separators: [...(before.separators ?? []), heading] }, before)
-      return { summary: `Added the heading ${q(heading.name)} to ${q(saved.name)}`, data: { playlistId: saved.id, headingId: heading.id } }
+      return { summary: tr('Added the heading {name} to {name2}', { name: q(heading.name), name2: q(saved.name) }), data: { playlistId: saved.id, headingId: heading.id } }
     }
   },
   {
@@ -670,7 +703,7 @@ export const libraryActions: ActionSpec[] = [
       if (!sep) throw new ActionError(`${q(before.name)} has no heading ${String(a.headingId)}.`)
       const separators = (before.separators ?? []).map((s) => (s.id === sep.id ? { ...s, name: String(a.name).trim() || s.name } : s))
       await savePlaylist(env, { ...before, separators }, before)
-      return { summary: `Renamed the heading to ${q(String(a.name))}` }
+      return { summary: tr('Renamed the heading to {name}', { name: q(String(a.name)) }) }
     }
   },
   {
@@ -683,13 +716,13 @@ export const libraryActions: ActionSpec[] = [
     args: object({ playlistId: id('Playlist') }),
     async describeCall(a, env) {
       const pl = await R.playlist(env, a.playlistId)
-      return `Delete the playlist ${q(pl.name)} (${pl.itemIds.length} entries); its items stay, and it can be restored from Recovery`
+      return tr('Delete the playlist {name} ({count} entries); its items stay, and it can be restored from Recovery', { name: q(pl.name), count: pl.itemIds.length })
     },
     async run(a, env) {
       const pl = await R.playlist(env, a.playlistId)
       await env.ctx.invoke('library:deletePlaylist', pl.id)
       remember(env, 'playlist', pl.id, pl, true)
-      return { summary: `Deleted playlist ${q(pl.name)} (in Recovery)` }
+      return { summary: tr('Deleted playlist {name} (in Recovery)', { name: q(pl.name) }) }
     }
   },
 
@@ -740,7 +773,7 @@ export const libraryActions: ActionSpec[] = [
         updatedAt: now
       } as TextTemplate)
       remember(env, 'template', saved.id, null)
-      return { summary: `Made the template ${q(saved.name)}`, data: { templateId: saved.id }, link: link('Open', { kind: 'settings', page: 'templates' }) }
+      return { summary: tr('Made the template {name}', { name: q(saved.name) }), data: { templateId: saved.id }, link: link(trx('verb', 'Open'), { kind: 'settings', page: 'templates' }) }
     }
   },
   {
@@ -773,7 +806,7 @@ export const libraryActions: ActionSpec[] = [
       if (a.everyN !== undefined || a.simpleSplit !== undefined) next.simpleSplit = splitFor(a, before.simpleSplit)
       if (a.scripture) next.scripture = { ...before.scripture, ...(a.scripture as object) }
       const changes = fieldChanges(was, next, [...TEMPLATE_RULES, 'scripture'])
-      return changes.length ? [`Change how the template ${q(before.name)} splits words: ${changes.join(', ')}`] : []
+      return changes.length ? [tr('Change how the template {name} splits words: {changes}', { name: q(before.name), changes: changes.join(', ') })] : []
     },
     async run(a, env) {
       const before = await R.template(env, a.templateId)
@@ -785,7 +818,7 @@ export const libraryActions: ActionSpec[] = [
       if (a.scripture) next.scripture = { ...before.scripture, ...(a.scripture as object) }
       remember(env, 'template', before.id, before)
       const saved = await env.ctx.invoke('library:saveTemplate', next as unknown as TextTemplate)
-      return { summary: `Updated the template ${q(saved.name)}`, data: { templateId: saved.id } }
+      return { summary: tr('Updated the template {name}', { name: q(saved.name) }), data: { templateId: saved.id } }
     }
   },
   {
@@ -797,13 +830,13 @@ export const libraryActions: ActionSpec[] = [
     ipc: ['library:deleteTemplate'],
     args: object({ templateId: id('Template') }),
     async describeCall(a, env) {
-      return `Delete the text import template ${q((await R.template(env, a.templateId)).name)}`
+      return tr('Delete the text import template {name}', { name: q((await R.template(env, a.templateId)).name) })
     },
     async run(a, env) {
       const tpl = await R.template(env, a.templateId)
       remember(env, 'template', tpl.id, tpl)
       await env.ctx.invoke('library:deleteTemplate', tpl.id)
-      return { summary: `Deleted the template ${q(tpl.name)}` }
+      return { summary: tr('Deleted the template {name}', { name: q(tpl.name) }) }
     }
   },
   {
@@ -818,7 +851,7 @@ export const libraryActions: ActionSpec[] = [
       const text = String(a.text ?? '')
       if (!text.trim()) throw new ActionError('text is required.')
       const result = await env.deps.proofread(text)
-      return { summary: `Proofread ${text.length} characters (${result.changes.length} change${result.changes.length === 1 ? '' : 's'})`, data: { text: result.text, changes: result.changes } }
+      return { summary: trn(result.changes.length, 'Proofread {length} characters ({n} change)', 'Proofread {length} characters ({n} changes)', { length: text.length }), data: { text: result.text, changes: result.changes } }
     }
   },
   {
@@ -836,7 +869,7 @@ export const libraryActions: ActionSpec[] = [
       const item: ServiceItem = {
         id: makeId(),
         kind: 'presentation',
-        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Sermon recap',
+        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : tr('Sermon recap'),
         color: '#8b9cf5',
         slides,
         tags: [],
@@ -851,7 +884,7 @@ export const libraryActions: ActionSpec[] = [
         const pl = await R.playlist(env, a.playlistId)
         await savePlaylist(env, { ...pl, itemIds: [...pl.itemIds, saved.id] }, pl)
       }
-      return { summary: `Made ${q(saved.name)} with ${slides.length} slides`, data: { itemId: saved.id }, link: openItem(saved.id) }
+      return { summary: tr('Made {name} with {n} slides', { name: q(saved.name), n: slides.length }), data: { itemId: saved.id }, link: openItem(saved.id) }
     }
   },
   {
@@ -865,7 +898,7 @@ export const libraryActions: ActionSpec[] = [
     async run(a, env) {
       const hits = await env.ctx.invoke('library:search', String(a.query ?? ''))
       return {
-        summary: `Searched the library for ${q(String(a.query))}: ${hits.length} found`,
+        summary: tr('Searched the library for {query}: {n} found', { query: q(String(a.query)), n: hits.length }),
         data: { results: hits.slice(0, 30).map((h) => ({ id: h.id, kind: h.kind, title: h.title, sub: h.sub, ...(h.match ? { match: h.match } : {}), ...(h.slideIndex !== undefined ? { slideIndex: h.slideIndex } : {}) })) }
       }
     }

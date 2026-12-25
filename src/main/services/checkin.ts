@@ -40,9 +40,9 @@ export interface CheckInPayload {
   signedIn: boolean
 }
 
-/** The Microsoft Store's copy, the portable .exe, or an installer from the website (dmg, setup, AppImage). */
-export const installSource = (proc: { windowsStore?: boolean; env: NodeJS.ProcessEnv } = process): InstallSource => {
-  if (proc.windowsStore === true) return 'store'
+/** A store's copy (Microsoft's, or Apple's on a Mac), the portable .exe, or an installer from the website (dmg, setup, AppImage). */
+export const installSource = (proc: { windowsStore?: boolean; mas?: boolean; env: NodeJS.ProcessEnv } = process): InstallSource => {
+  if (proc.windowsStore === true || proc.mas === true) return 'store'
   if (proc.env.PORTABLE_EXECUTABLE_DIR) return 'portable'
   return 'website'
 }

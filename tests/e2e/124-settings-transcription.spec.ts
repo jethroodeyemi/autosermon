@@ -148,7 +148,10 @@ test.describe('language', () => {
     await expect(h.page.getByText(/is English only/)).toHaveCount(0)
 
     await selectRow(h.page, 'Language').selectOption('es')
-    await expect(h.page.getByText(/is English only; install Small for Spanish/)).toBeVisible()
+    await expect(h.page.getByText(/is English only; install NVIDIA Nemotron 3\.5 \+ Parakeet for Spanish/)).toBeVisible()
+    // One neither pair hears.
+    await selectRow(h.page, 'Language').selectOption('sw')
+    await expect(h.page.getByText(/is English only; install Small for Swahili/)).toBeVisible()
 
     await selectRow(h.page, 'Language').selectOption('en')
     await expect(h.page.getByText(/is English only/)).toHaveCount(0)

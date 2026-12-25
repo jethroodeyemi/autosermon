@@ -8,10 +8,14 @@
  * for before they are all in waits for them (holdInvokes), so no request ever
  * meets a key that is not live yet.
  */
+// First: everything below may say something as it loads.
+import './i18n'
+import { tr } from '../shared/i18n'
 import { app, dialog, ipcMain } from 'electron'
 import { IPC_INVOKE, type ApiKey } from '../shared/ipc'
 import type { ServiceContext, ServiceModule } from './context'
 import { createContext, installRouter, invokeHandler, missingKeys, scopeContext } from './ipc'
+import { restoreAccess } from './app-store'
 import { flushLog, flushLogSync, initLog, log } from './log'
 import { buildMenu, disposeMenu } from './menu'
 import { fileToOpen } from './openFile'
@@ -216,7 +220,7 @@ async function start(): Promise<void> {
       await service.register(scopeContext(context, service.name))
     } catch (err) {
       log.error(`service "${service.name}" failed to register: ${describe(err)}`)
-      context.toast('error', 'Part of AutoSermon did not start. Restart AutoSermon.')
+      context.toast('error', tr('Part of AutoSermon did not start. Restart AutoSermon.'))
     }
   }
 
@@ -304,14 +308,14 @@ function installCrashHandlers(): void {
   process.on('uncaughtException', (err) => {
     log.error(`uncaughtException: ${describe(err)}`)
     flushLogSync()
-    ctx?.toast('error', `Something went wrong: ${err.message}`)
+    ctx?.toast('error', tr('Something went wrong: {reason}', { reason: err.message }))
   })
 
   process.on('unhandledRejection', (reason) => {
     log.error(`unhandledRejection: ${describe(reason)}`)
     flushLogSync()
     const message = reason instanceof Error ? reason.message : String(reason)
-    ctx?.toast('error', `Something went wrong: ${message}`)
+    ctx?.toast('error', tr('Something went wrong: {reason}', { reason: message }))
   })
 
   // A helper process that died (the graphics process, a utility): logged, so the error report counts it.
@@ -401,11 +405,14 @@ if (!app.requestSingleInstanceLock()) {
 
   app
     .whenReady()
-    .then(start)
+    .then(() => {
+      restoreAccess()
+      return start()
+    })
     .catch((err) => {
       log.error(`fatal: startup failed: ${describe(err)}`)
       flushLogSync()
-      dialog.showErrorBox('AutoSermon could not start', err instanceof Error ? err.message : String(err))
+      dialog.showErrorBox(tr('AutoSermon could not start'), err instanceof Error ? err.message : String(err))
       app.exit(1)
     })
 }

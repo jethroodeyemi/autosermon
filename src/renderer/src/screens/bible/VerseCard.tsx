@@ -5,6 +5,8 @@
  * go live, add as slide, copy, star, compare — so they live here once and the
  * three surfaces only decide which of them to show.
  */
+import { tr, trx } from '@shared/i18n'
+import { shownRef, verseRefShown } from '@shared/book-name'
 import React, { useCallback, useEffect, useState } from 'react'
 import type { AiNote, Detection, SearchResult, Verse } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, makeId, textSlide } from '@shared/defaults'
@@ -106,7 +108,7 @@ export interface VerseActions {
   /** Push scripture to the program output, honouring the go-live settings. */
   goLiveVerses: (verses: Verse[], ref: string, source: GoLiveSource) => Promise<void>
   goLiveNote: (note: AiNote) => Promise<void>
-  addSlide: (text: string, ref?: string) => Promise<void>
+  addSlide: (text: string, ref?: string, verses?: readonly Verse[]) => Promise<void>
   /** File an AI note as a slide, carrying the app's screen judgement with it. */
   addNoteSlide: (note: AiNote) => Promise<void>
   copyText: (text: string) => Promise<void>
@@ -146,7 +148,7 @@ export function useVerseActions(): VerseActions {
     async (verses: Verse[], ref: string, source: GoLiveSource) => {
       const st = useStore.getState()
       if (verses.length === 0) {
-        push('warn', `${ref} has no verse text in ${st.translation}.`)
+        push('warn', tr('{reference} has no verse text in {translation}.', { reference: ref, translation: st.translation }))
         return
       }
       /*
@@ -167,7 +169,7 @@ export function useVerseActions(): VerseActions {
       try {
         await st.goLive({ type: 'scripture', verses: shown, ref, translation: shown[0].translation || st.translation }, null)
       } catch (err) {
-        push('error', `Could not send ${ref} to the output. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not send {reference} to the output. {reason}', { reference: ref, reason: err instanceof Error ? err.message : '' }).trim())
         return
       }
       // Chat keeps the operator on their results; the chapter still loads so
@@ -187,7 +189,7 @@ export function useVerseActions(): VerseActions {
       try {
         await useStore.getState().goLive({ type: 'note', note }, null)
       } catch (err) {
-        push('error', `Could not send the note to the output. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not send the note to the output. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -201,18 +203,19 @@ export function useVerseActions(): VerseActions {
    * last week's song, or in a stray "Scripture" item nobody had asked for.
    * The dialog owns the answer; this only says what is being filed.
    */
-  const addSlide = useCallback(async (text: string, ref?: string) => {
+  const addSlide = useCallback(async (text: string, ref?: string, verses?: readonly Verse[]) => {
     const st = useStore.getState()
+    const shown = ref && shownRef(ref, verses)
     const body = ref ? `${text}
 
-${ref} (${st.translation})` : text
+${shown} (${st.translation})` : text
     const slide = textSlide(body, {
       kind: 'scripture',
-      title: ref,
+      title: shown,
       background: gradientBg(PRESET_BACKGROUNDS[2]),
       ...(ref ? { scripture: { ref, translation: st.translation } } : {})
     })
-    st.setOverlay({ addSlideTo: { slides: [slide], label: ref ?? 'Scripture', kind: 'scripture' } })
+    st.setOverlay({ addSlideTo: { slides: [slide], label: shown ?? tr('Scripture'), kind: 'scripture' } })
   }, [])
 
   /*
@@ -225,16 +228,16 @@ ${ref} (${st.translation})` : text
   const addNoteSlide = useCallback(async (note: AiNote) => {
     useStore
       .getState()
-      .setOverlay({ addSlideTo: { slides: [noteSlide(note)], label: 'Note', kind: 'scripture' } })
+      .setOverlay({ addSlideTo: { slides: [noteSlide(note)], label: tr('Note'), kind: 'scripture' } })
   }, [])
 
   const copyText = useCallback(
     async (text: string) => {
       try {
         await window.autosermon['system:clipboardWrite'](text)
-        push('success', 'Copied.')
+        push('success', tr('Copied.'))
       } catch {
-        push('error', 'Could not write to the clipboard.')
+        push('error', tr('Could not write to the clipboard.'))
       }
     },
     [push]
@@ -255,6 +258,7 @@ ${ref} (${st.translation})` : text
     (ref: string, verses: Verse[]) => {
       const st = useStore.getState()
       const existing = st.detections.find((d) => d.ref === ref)
+      const shown = shownRef(ref, verses)
       if (existing) {
         /*
          * A verse starred from a search exists only because it was starred.
@@ -263,11 +267,11 @@ ${ref} (${st.translation})` : text
          */
         if (existing.manual && existing.starred) {
           useStore.setState((prev) => ({ detections: prev.detections.filter((d) => d.id !== existing.id) }))
-          push('info', `${ref} unstarred.`)
+          push('info', tr('{reference} unstarred.', { reference: shown }))
           return
         }
         st.starDetection(existing.id)
-        push('info', existing.starred ? `${ref} unstarred.` : `${ref} starred.`)
+        push('info', existing.starred ? tr('{reference} unstarred.', { reference: shown }) : tr('{reference} starred.', { reference: shown }))
         return
       }
       const detection: Detection = {
@@ -285,7 +289,7 @@ ${ref} (${st.translation})` : text
         manual: true
       }
       useStore.setState((prev) => ({ detections: [detection, ...prev.detections] }))
-      push('info', `${ref} starred.`)
+      push('info', tr('{reference} starred.', { reference: shown }))
     },
     [push]
   )
@@ -321,15 +325,15 @@ export interface VerseMenuOptions {
 /** The right-click list the design specifies for every verse surface. */
 export function verseMenuItems(a: VerseActions, o: VerseMenuOptions): MenuItemSpec[] {
   const items: MenuItemSpec[] = [
-    { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void a.goLiveVerses(o.verses, o.ref, o.source) }
+    { label: tr('Go live'), right: keyLabel('Shift+Enter'), onSelect: () => void a.goLiveVerses(o.verses, o.ref, o.source) }
   ]
-  if (o.includeOpenInBible) items.push({ label: 'Open in Bible tab', onSelect: () => void a.openInBibleTab(o.ref, o.verses[0]?.verse) })
+  if (o.includeOpenInBible) items.push({ label: tr('Open in Bible tab'), onSelect: () => void a.openInBibleTab(o.ref, o.verses[0]?.verse) })
   items.push(
-    { label: 'Add as slide', onSelect: () => void a.addSlide(o.text, o.ref) },
-    { label: 'Copy text', onSelect: () => void a.copyText(`${o.text}\n${o.ref}`) },
-    { label: 'Star', checked: a.isStarred(o.ref), onSelect: () => a.toggleStar(o.ref, o.verses) },
+    { label: tr('Add as slide'), onSelect: () => void a.addSlide(o.text, o.ref, o.verses) },
+    { label: tr('Copy text'), onSelect: () => void a.copyText(`${o.text}\n${shownRef(o.ref, o.verses)}`) },
+    { label: trx('verb', 'Star'), checked: a.isStarred(o.ref), onSelect: () => a.toggleStar(o.ref, o.verses) },
     { sep: true },
-    { label: 'Compare translations', onSelect: () => a.compare(o.ref) }
+    { label: tr('Compare translations'), onSelect: () => a.compare(o.ref) }
   )
   return items
 }
@@ -404,7 +408,10 @@ export const VerseCard: React.FC<VerseCardProps> = ({
     } catch (err) {
       push(
         'error',
-        `Could not load the ${dir === 'prev' ? 'previous' : 'next'} verse. ${err instanceof Error ? err.message : ''}`.trim()
+        (dir === 'prev'
+          ? tr('Could not load the previous verse. {reason}', { reason: err instanceof Error ? err.message : '' })
+          : tr('Could not load the next verse. {reason}', { reason: err instanceof Error ? err.message : '' })
+        ).trim()
       )
     } finally {
       setBusy(null)
@@ -421,7 +428,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
     } catch (err) {
       push(
         'error',
-        `Could not open ${cur.book} ${cur.chapter}. ${err instanceof Error ? err.message : ''}`.trim()
+        tr('Could not open {book} {chapter}. {reason}', { book: cur.book, chapter: cur.chapter, reason: err instanceof Error ? err.message : '' }).trim()
       )
     }
   }
@@ -430,7 +437,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
     <article
       ref={cardRef}
       className={cx(s.card, variant === 'chapter' && s.cardChapter, selected && s.cardSel, live && s.cardLive)}
-      title={`${cur.ref} — ${preview(cur.text)}`}
+      title={`${verseRefShown(cur)} — ${preview(cur.text)}`}
       onClick={(e) => {
         onSelect?.(cur)
         // No preview stage here either: a plain click sends the verse to the
@@ -446,7 +453,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
       onContextMenu={(e) => onMenu(e, cur)}
     >
       <div className={s.cardHead}>
-        <span className={s.cardRef}>{cur.ref}</span>
+        <span className={s.cardRef}>{verseRefShown(cur)}</span>
         {variant === 'chat' && (
           <>
             <span className={s.transBadge}>{cur.translation || translation}</span>
@@ -454,8 +461,8 @@ export const VerseCard: React.FC<VerseCardProps> = ({
               <button
                 type="button"
                 className={cx(s.starBtn, starred && s.starOn)}
-                title={starred ? 'Unstar this verse' : 'Star this verse'}
-                aria-label={starred ? `Unstar ${cur.ref}` : `Star ${cur.ref}`}
+                title={starred ? tr('Unstar this verse') : tr('Star this verse')}
+                aria-label={starred ? tr('Unstar {name}', { name: verseRefShown(cur) }) : tr('Star {name}', { name: verseRefShown(cur) })}
                 aria-pressed={!!starred}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -486,7 +493,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
               void step('prev')
             }}
           >
-            {'←'} Prev verse
+            {'←'} {tr('Prev verse')}
           </button>
           <button
             type="button"
@@ -497,18 +504,18 @@ export const VerseCard: React.FC<VerseCardProps> = ({
               void step('next')
             }}
           >
-            Next verse {'→'}
+            {tr('Next verse')} {'→'}
           </button>
           <button
             type="button"
             className={s.navBtn}
-            title={`Open ${cur.book} ${cur.chapter} in the Bible tab`}
+            title={tr('Open {book} {chapter} in the Bible tab', { book: cur.localBook ?? cur.book, chapter: cur.chapter })}
             onClick={(e) => {
               e.stopPropagation()
               void openChapter()
             }}
           >
-            Full chapter
+            {tr('Full chapter')}
           </button>
           {moved && (
             <button
@@ -520,7 +527,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
                 setEdge({ prev: false, next: false })
               }}
             >
-              Back to {verse.ref}
+              {tr('Back to {reference}', { reference: verseRefShown(verse) })}
             </button>
           )}
         </div>

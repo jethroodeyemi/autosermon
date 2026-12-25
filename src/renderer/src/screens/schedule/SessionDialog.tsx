@@ -5,6 +5,8 @@
  * or any one presentation, which is what Auto follows in it (session-link.ts),
  * and its trigger: a slide sent live the moment the session starts.
  */
+import { appLocale, tr, trn } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useMemo, useState } from 'react'
 import type { AutoLiveKind, Folder, Playlist, PlaylistFolder, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
 import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, inheritedAutoLive, offeredKind, segmentKind } from '@shared/types'
@@ -95,14 +97,24 @@ const toDraft = (s: Session | null, guess: (s: Session) => SegmentKind): Draft =
       }
     : EMPTY_DRAFT
 
+/** What a slide with no words is called. */
+const SLIDE_KINDS: Record<Slide['kind'], string> = {
+  text: tr('text'),
+  timer: tr('timer'),
+  image: tr('image'),
+  video: tr('video'),
+  scripture: tr('scripture'),
+  blank: tr('blank')
+}
+
 /** A readable one-line label for a slide inside the trigger picker. */
 export const slideLabel = (slide: Slide, index: number): string => {
   const text = slide.layers.find((l): l is Extract<Slide['layers'][number], { kind: 'text' }> =>
     l.kind === 'text' && l.text.trim().length > 0
   )
-  const raw = slide.title ?? slide.group ?? (text ? text.text.replace(/\s+/g, ' ').trim() : '')
+  const raw = slide.title ?? (slide.group === undefined ? undefined : shownName(slide.group)) ?? (text ? text.text.replace(/\s+/g, ' ').trim() : '')
   const label = raw.length > 46 ? `${raw.slice(0, 46)}…` : raw
-  return `${index + 1}. ${label || slide.kind}`
+  return `${index + 1}. ${label || SLIDE_KINDS[slide.kind]}`
 }
 
 /** A folder's name with the folders above it: "Sundays / October". */
@@ -119,7 +131,7 @@ const folderPath = <T extends { id: string; name: string; parentId: string | nul
  * makes one at every comparison, which on a library of thousands of songs
  * took a quarter of a second each time the list was built.
  */
-const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
+const compareNames = new Intl.Collator(appLocale(), { numeric: true, sensitivity: 'base' }).compare
 
 /** Items under their library folder, the folders as the library lists them and A to Z in each. */
 export const itemOptions = (items: readonly ServiceItem[], folders: readonly Folder[], sub?: (item: ServiceItem) => string): SearchOption[] => {
@@ -139,7 +151,7 @@ export const itemOptions = (items: readonly ServiceItem[], folders: readonly Fol
     .map((item) => ({
       value: item.id,
       label: item.name,
-      group: pathOf(item.folderId) || 'Other',
+      group: pathOf(item.folderId) || tr('Other'),
       ...(sub ? { sub: sub(item) } : {})
     }))
 }
@@ -152,8 +164,8 @@ export const playlistOptions = (playlists: readonly Playlist[], folders: readonl
   return [...top, ...inFolders].map((p) => ({
     value: p.id,
     label: p.name,
-    group: top.includes(p) ? 'Playlists' : folderPath(p.folderId, folders),
-    sub: `${presentationCount(p)} presentation${presentationCount(p) === 1 ? '' : 's'}`
+    group: top.includes(p) ? tr('Playlists') : folderPath(p.folderId, folders),
+    sub: trn(presentationCount(p), '{n} presentation', '{n} presentations')
   }))
 }
 
@@ -180,8 +192,8 @@ export const linkOptions = (playlists: readonly SearchOption[], items: readonly 
     ...items.map((o) => ({ ...o, value: `item:${o.value}` }))
   ]
   if (linkValue(link) !== BOTH) return all
-  const name = (list: readonly SearchOption[], id: string): string => list.find((o) => o.value === id)?.label ?? 'Missing'
-  return [{ value: BOTH, label: `${name(playlists, link.playlistId)} + ${name(items, link.presentationId)}`, group: 'Linked now' }, ...all]
+  const name = (list: readonly SearchOption[], id: string): string => list.find((o) => o.value === id)?.label ?? tr('Missing')
+  return [{ value: BOTH, label: `${name(playlists, link.playlistId)} + ${name(items, link.presentationId)}`, group: tr('Linked now') }, ...all]
 }
 
 /** The trigger's presentations: the linked ones first, then the rest under their folders. */
@@ -190,7 +202,7 @@ export const triggerOptions = (items: readonly SearchOption[], linked: readonly 
   const byId = new Map(items.map((o) => [o.value, o]))
   const first = linked.flatMap((id) => byId.get(id) ?? [])
   const taken = new Set(first.map((o) => o.value))
-  return [...first.map((o) => ({ ...o, group: 'Linked' })), ...items.filter((o) => !taken.has(o.value))]
+  return [...first.map((o) => ({ ...o, group: tr('Linked') })), ...items.filter((o) => !taken.has(o.value))]
 }
 
 /**
@@ -244,14 +256,14 @@ const SessionForm: React.FC<SessionDialogProps> = ({
   const triggerItem = byId.get(draft.triggerItemId) ?? null
 
   const slideChoices = useMemo<SearchOption[]>(
-    () => (triggerItem?.slides ?? []).map((sl, i) => ({ value: String(i), label: slideLabel(sl, i), ...(sl.group ? { sub: sl.group } : {}) })),
+    () => (triggerItem?.slides ?? []).map((sl, i) => ({ value: String(i), label: slideLabel(sl, i), ...(sl.group ? { sub: shownName(sl.group) } : {}) })),
     [triggerItem]
   )
 
   const durationSeconds = Math.max(60, Math.round(Number(draft.durationMin) || 0) * 60)
-  const nameError = touched && !draft.name.trim() ? 'Give the session a name.' : null
+  const nameError = touched && !draft.name.trim() ? tr('Give the session a name.') : null
   const durationError =
-    touched && (!Number(draft.durationMin) || Number(draft.durationMin) < 1) ? 'At least one minute.' : null
+    touched && (!Number(draft.durationMin) || Number(draft.durationMin) < 1) ? tr('At least one minute.') : null
   const valid = !!draft.name.trim() && Number(draft.durationMin) >= 1
 
   const submit = (): void => {
@@ -295,17 +307,17 @@ const SessionForm: React.FC<SessionDialogProps> = ({
       open={open}
       onClose={onClose}
       width={560}
-      title={session ? 'Edit session' : 'Add session'}
+      title={session ? tr('Edit session') : tr('Add session')}
       sub={
         draft.start
           ? `${timeRange(draft.start, durationSeconds)} · ${minutes(durationSeconds)}`
-          : `${minutes(durationSeconds)} · no fixed start time`
+          : tr('{duration} · no fixed start time', { duration: minutes(durationSeconds) })
       }
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{tr('Cancel')}</Button>
           <Button variant="primary" onClick={submit} disabled={!draft.name.trim()}>
-            {session ? 'Save session' : 'Add session'}
+            {session ? tr('Save session') : tr('Add session')}
           </Button>
         </>
       }
@@ -317,33 +329,33 @@ const SessionForm: React.FC<SessionDialogProps> = ({
         }}
       >
         <label className={css.formField}>
-          <span className={css.formLabel}>Session</span>
+          <span className={css.formLabel}>{tr('Session')}</span>
           <Input
             size="md"
             autoFocus
             value={draft.name}
-            placeholder="Worship & Praise"
+            placeholder={tr('Worship & Praise')}
             onChange={(e) => patch({ name: e.target.value })}
           />
           {nameError && <span className={css.formError}>{nameError}</span>}
         </label>
 
         <label className={css.formField}>
-          <span className={css.formLabel}>Type</span>
+          <span className={css.formLabel}>{tr('Type')}</span>
           <Select
             size="md"
             // A finer kind a session already has is shown as its type, and kept unless another is chosen.
             value={draft.kind && offeredKind(draft.kind)}
             onChange={(e) => patch({ kind: e.target.value as SegmentKind | '' })}
           >
-            <option value="">{`Automatic (${SEGMENT_KIND_NAMES[guessed]})`}</option>
+            <option value="">{tr('Automatic ({type})', { type: SEGMENT_KIND_NAMES[guessed] })}</option>
             {OFFERED_SEGMENT_KINDS.map((k) => (
               <option key={k} value={k}>
                 {SEGMENT_KIND_NAMES[k]}
               </option>
             ))}
           </Select>
-          {offeredKind(type) === 'praise' && <span className={css.formHint}>Verses are not shown</span>}
+          {offeredKind(type) === 'praise' && <span className={css.formHint}>{tr('Verses are not shown')}</span>}
         </label>
 
         {/*
@@ -357,8 +369,8 @@ const SessionForm: React.FC<SessionDialogProps> = ({
         */}
         <div className={css.triggerBox}>
           <div className={css.formField}>
-            <span className={css.formLabel}>Auto live</span>
-            {!draft.autoLive && <span className={css.formHint}>From Settings → Bible & AI</span>}
+            <span className={css.formLabel}>{tr('Auto live')}</span>
+            {!draft.autoLive && <span className={css.formHint}>{tr('From Settings → Bible & AI')}</span>}
           </div>
           <div className={css.pills}>
             <button
@@ -367,7 +379,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               aria-pressed={!draft.autoLive}
               onClick={() => patch({ autoLive: null })}
             >
-              Default
+              {tr('Default')}
             </button>
             <button
               type="button"
@@ -375,7 +387,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               aria-pressed={draft.autoLive?.length === 0}
               onClick={() => patch({ autoLive: [] })}
             >
-              None
+              {tr('None')}
             </button>
             <span className={css.pillGap} aria-hidden="true" />
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
@@ -407,17 +419,17 @@ const SessionForm: React.FC<SessionDialogProps> = ({
 
         <div className={css.formRow}>
           <label className={css.formField}>
-            <span className={css.formLabel}>Start time</span>
+            <span className={css.formLabel}>{tr('Start time')}</span>
             <Input
               size="md"
               type="time"
               value={draft.start}
               onChange={(e) => patch({ start: e.target.value })}
             />
-            <span className={css.formHint}>Leave empty to follow the previous session</span>
+            <span className={css.formHint}>{tr('Leave empty to follow the previous session')}</span>
           </label>
           <label className={css.formField}>
-            <span className={css.formLabel}>Duration (minutes)</span>
+            <span className={css.formLabel}>{tr('Duration (minutes)')}</span>
             <Input
               size="md"
               type="number"
@@ -431,11 +443,11 @@ const SessionForm: React.FC<SessionDialogProps> = ({
         </div>
 
         <label className={css.formField}>
-          <span className={css.formLabel}>Minister</span>
+          <span className={css.formLabel}>{tr('Minister')}</span>
           <Input
             size="md"
             value={draft.minister}
-            placeholder="Add minister"
+            placeholder={tr('Add minister')}
             onChange={(e) => patch({ minister: e.target.value })}
           />
         </label>
@@ -448,45 +460,45 @@ const SessionForm: React.FC<SessionDialogProps> = ({
             being sung this morning.
           */}
           <label className={css.formField}>
-            <span className={css.formLabel}>Presentation or playlist</span>
+            <span className={css.formLabel}>{tr('Presentation or playlist')}</span>
             <SearchSelect
-              aria-label="Presentation or playlist"
+              aria-label={tr('Presentation or playlist')}
               value={linkValue(link)}
-              none={{ value: '', label: 'None' }}
+              none={{ value: '', label: tr('None') }}
               options={links}
               onChange={(value) => patch(linkChosen(value) ?? {})}
             />
             {/* What Auto follows here with nothing linked, when Follow songs outside the session is on. */}
             {items.length === 0 ? (
-              <span className={css.formHint}>No presentations yet</span>
+              <span className={css.formHint}>{tr('No presentations yet')}</span>
             ) : !draft.playlistId && !draft.presentationId && outside ? (
-              <span className={css.formHint}>Follows the service playlist</span>
+              <span className={css.formHint}>{tr('Follows the service playlist')}</span>
             ) : null}
           </label>
 
           <div className={css.formField}>
-            <span className={css.formLabel}>Trigger</span>
-            <span className={css.formHint}>Goes live when this session starts</span>
+            <span className={css.formLabel}>{tr('Trigger')}</span>
+            <span className={css.formHint}>{tr('Goes live when this session starts')}</span>
           </div>
           <div className={css.formRow}>
             <label className={css.formField}>
-              <span className={css.formLabel}>Presentation</span>
+              <span className={css.formLabel}>{tr('Presentation')}</span>
               <SearchSelect
-                aria-label="Trigger presentation"
+                aria-label={tr('Trigger presentation')}
                 disabled={items.length === 0}
                 value={draft.triggerItemId}
-                none={{ value: '', label: 'No trigger' }}
+                none={{ value: '', label: tr('No trigger') }}
                 options={triggers}
                 onChange={(triggerItemId) => patch({ triggerItemId, triggerSlideIndex: 0 })}
               />
             </label>
             <label className={css.formField}>
-              <span className={css.formLabel}>Slide</span>
+              <span className={css.formLabel}>{tr('Slide')}</span>
               <SearchSelect
-                aria-label="Trigger slide"
+                aria-label={tr('Trigger slide')}
                 disabled={!triggerItem || triggerItem.slides.length === 0}
                 value={String(draft.triggerSlideIndex)}
-                placeholder={triggerItem ? 'No slides' : 'Choose a presentation first'}
+                placeholder={triggerItem ? tr('No slides') : tr('Choose a presentation first')}
                 options={slideChoices}
                 onChange={(v) => patch({ triggerSlideIndex: Number(v) })}
               />
@@ -495,11 +507,11 @@ const SessionForm: React.FC<SessionDialogProps> = ({
         </div>
 
         <label className={css.formField}>
-          <span className={css.formLabel}>Notes</span>
+          <span className={css.formLabel}>{tr('Notes')}</span>
           <Textarea
             rows={3}
             value={draft.notes}
-            placeholder="Notes for the operator"
+            placeholder={tr('Notes for the operator')}
             onChange={(e) => patch({ notes: e.target.value })}
           />
         </label>

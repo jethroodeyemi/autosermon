@@ -167,7 +167,7 @@ export const BIBLE: DocGroup = {
         },
         {
           h: 'Installing a free translation',
-          p: 'The Official tab lists public-domain translations, among them the American Standard Version (1901), American King James Version, Young’s Literal Translation, Darby, Webster’s Bible, Bible in Basic English, Geneva Bible (1599) and Jewish Publication Society (1917).',
+          p: 'The Official tab lists public-domain translations, among them the American Standard Version (1901), American King James Version, Young’s Literal Translation, Darby, Webster’s Bible, Bible in Basic English, Geneva Bible (1599) and Jewish Publication Society (1917). It also has free Bibles in Spanish, Portuguese, French, German, Italian, Dutch, Polish, Romanian, Russian, Korean, Chinese, Japanese, Vietnamese and Filipino.',
           steps: [
             'On the Official tab, filter by language or search by name.',
             'Press Install. Once installed, the translation works offline.'
@@ -198,7 +198,7 @@ export const BIBLE: DocGroup = {
             'Text files with one verse per line (.txt, .tsv, .vpl), written out or separated by tabs or |, as below'
           ],
           code: 'Genesis 1:1 In the beginning God created the heaven and the earth.\nGen|1|2|And the earth was without form, and void; ...\nGenesis,1,3,"And God said, Let there be light: and there was light."',
-          note: 'Use only Bible files you have rights to.'
+          note: 'Use only Bible files you have rights to. A Bible in another language shows its books by their names in that language, such as Juan 3:16, on every screen; references can be typed in that language or in English.'
         },
         {
           h: 'Choosing the default',

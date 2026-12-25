@@ -4,6 +4,7 @@
  * transcripts, requests from the room), and the media library with its
  * shelves and the stock shelf.
  */
+import { tr, trn } from '../../../../../shared/i18n'
 import type { StockResult } from '@shared/ipc'
 import { AUTO_LIVE_SETTING_KINDS } from '@shared/types'
 import type { MediaAsset, MediaCrop, MediaFit, TranscriptExportFormat } from '@shared/types'
@@ -13,7 +14,7 @@ import { MAX_STARRED, quickSearchMode } from '@shared/bible-search'
 import { makeId } from '@shared/defaults'
 import { assetsShowing } from '../../../media-use'
 import { TRASH_NAME } from '../../../trash'
-import { andList, link, q, remember } from '../helpers'
+import { codeWord, andList, link, q, remember } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, bool, id, int, list, nullable, object, oneOf, opt, str } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
@@ -62,7 +63,7 @@ export const sourceActions: ActionSpec[] = [
       const limit = typeof a.limit === 'number' ? a.limit : 5
       const results = await env.ctx.invoke('bible:search', { text: query, translation, mode: quickSearchMode(settings.bible.searchMode), threshold: settings.bible.threshold, limit })
       return {
-        summary: `Searched scripture for ${q(query)}`,
+        summary: tr('Searched scripture for {query}', { query: q(query) }),
         data: { translation, results: results.slice(0, limit).map((r) => ({ ref: r.verse.ref, text: r.verse.text, score: Math.round(r.score), matchedBy: r.matchedBy })) }
       }
     }
@@ -81,7 +82,7 @@ export const sourceActions: ActionSpec[] = [
       const was = env.ctx.settings().bible.defaultTranslation
       await patchSettings(env, 'bible.defaultTranslation', { bible: { defaultTranslation: was } }, { bible: { defaultTranslation: t.id } })
       // The window's chapter follows the setting into the new translation by itself.
-      return { summary: `Now using ${t.id} (${t.name})` }
+      return { summary: tr('Now using {id} ({name})', { id: t.id, name: t.name }) }
     }
   },
   {
@@ -100,7 +101,7 @@ export const sourceActions: ActionSpec[] = [
       }
       const next = a.starred ? [...new Set([...starred, t.id])] : starred.filter((s) => s.toUpperCase() !== t.id.toUpperCase())
       await patchSettings(env, 'bible.starred', { bible: { starred } }, { bible: { starred: next } })
-      return { summary: `${a.starred ? 'Starred' : 'Unstarred'} ${t.id}`, data: { starred: next } }
+      return { summary: a.starred ? tr('Starred {id}', { id: t.id }) : tr('Unstarred {id}', { id: t.id }), data: { starred: next } }
     }
   },
   {
@@ -120,7 +121,7 @@ export const sourceActions: ActionSpec[] = [
         throw new ActionError(entry.store.state === 'buy' ? `${entry.id} is sold under its publisher’s license; it has to be bought first (buy_translation).` : `${entry.id} cannot be installed: it is not available.`)
       }
       const installed = await env.ctx.invoke('bible:install', entry?.id ?? want)
-      return { summary: `Installed ${installed.id} (${installed.name})`, data: { translation: installed.id }, link: link('Translations', { kind: 'settings', page: 'bible', tab: 'Translations' }) }
+      return { summary: tr('Installed {id} ({name})', { id: installed.id, name: installed.name }), data: { translation: installed.id }, link: link(tr('Translations'), { kind: 'settings', page: 'bible', tab: 'Translations' }) }
     }
   },
   {
@@ -133,9 +134,9 @@ export const sourceActions: ActionSpec[] = [
     args: object({ id: str('Translation id from the catalogue.') }),
     async run(a, env) {
       const result = await env.ctx.invoke('bible:buy', String(a.id))
-      if (result.signIn) return { summary: 'Buying a translation needs an account; opened nothing', data: { needsSignIn: true }, link: link('Sign in', { kind: 'settings', page: 'account' }) }
+      if (result.signIn) return { summary: tr('Buying a translation needs an account; opened nothing'), data: { needsSignIn: true }, link: link(tr('Sign in'), { kind: 'settings', page: 'account' }) }
       if (!result.ok) throw new ActionError(result.error ?? 'The checkout could not be opened.')
-      return { summary: `Opened the checkout for ${String(a.id).toUpperCase()} in the browser`, data: { note: 'Nothing is bought until the operator pays in the browser.' } }
+      return { summary: tr('Opened the checkout for {id} in the browser', { id: String(a.id).toUpperCase() }), data: { note: 'Nothing is bought until the operator pays in the browser.' } }
     }
   },
   {
@@ -148,13 +149,13 @@ export const sourceActions: ActionSpec[] = [
     args: object({ translation: str('Installed translation abbreviation.') }),
     async describeCall(a, env) {
       const t = await R.translation(env, a.translation)
-      return `Remove the ${t.id} (${t.name}) translation from this computer`
+      return tr('Remove the {id} ({name}) translation from this computer', { id: t.id, name: t.name })
     },
     async run(a, env) {
       const t = await R.translation(env, a.translation)
       if ((await R.translations(env)).length <= 1) throw new ActionError(`${t.id} is the only translation; install another before removing it.`)
       await env.ctx.invoke('bible:uninstall', t.id)
-      return { summary: `Removed ${t.id}` }
+      return { summary: tr('Removed {id}', { id: t.id }) }
     }
   },
   {
@@ -169,7 +170,7 @@ export const sourceActions: ActionSpec[] = [
       const file = R.attachment(env, a.attachmentId)
       const imported = await env.ctx.invoke('bible:importFile', [file.path])
       if (!imported.length) throw new ActionError(`${file.name} could not be read as a Bible.`)
-      return { summary: `Installed ${imported.map((t) => t.id).join(', ')} from ${file.name}` }
+      return { summary: tr('Installed {ids} from {file}', { ids: imported.map((t) => t.id).join(', '), file: file.name }) }
     }
   },
   {
@@ -184,7 +185,7 @@ export const sourceActions: ActionSpec[] = [
       const t = await R.translation(env, a.translation)
       const res = await env.ctx.invoke('bible:buildIndex', t.id)
       if (!res.ok) throw new ActionError(`The index for ${t.id} could not be built.`)
-      return { summary: `Built the search index for ${t.id} (${res.vectors} verses)` }
+      return { summary: tr('Built the search index for {id} ({vectors} verses)', { id: t.id, vectors: res.vectors }) }
     }
   },
   {
@@ -229,7 +230,7 @@ export const sourceActions: ActionSpec[] = [
       await env.ctx.invoke('transcribe:start', a.mode as never)
       const status = await env.ctx.invoke('transcribe:status')
       if (status.state === 'error') throw new ActionError(status.message ?? 'Transcription could not start.')
-      return { summary: `Started transcription (${status.mode})`, data: { state: status.state, mode: status.mode, ...(status.setup ? { setup: status.setup } : {}) } }
+      return { summary: tr('Started transcription ({mode})', { mode: codeWord(status.mode) }), data: { state: status.state, mode: status.mode, ...(status.setup ? { setup: status.setup } : {}) } }
     }
   },
   {
@@ -242,7 +243,7 @@ export const sourceActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('transcribe:stop')
-      return { summary: 'Stopped transcription' }
+      return { summary: tr('Stopped transcription') }
     }
   },
   {
@@ -268,7 +269,7 @@ export const sourceActions: ActionSpec[] = [
       const patch: Record<string, unknown> = { mode: a.mode }
       if (typeof a.remoteUrl === 'string') patch.remoteUrl = a.remoteUrl
       await patchSettings(env, 'transcription.mode', { transcription: { mode: t.mode, remoteUrl: t.remoteUrl } }, { transcription: patch })
-      return { summary: `Transcription now runs ${a.mode === 'local' ? 'on this computer' : a.mode === 'cloud' ? 'in the cloud' : 'from another AutoSermon'}` }
+      return { summary: a.mode === 'local' ? tr('Transcription now runs on this computer') : a.mode === 'cloud' ? tr('Transcription now runs in the cloud') : tr('Transcription now runs from another AutoSermon') }
     }
   },
   {
@@ -284,7 +285,7 @@ export const sourceActions: ActionSpec[] = [
       const model = R.pick(models.map((m) => ({ ...m, name: m.name })), a.model, 'speech model', 'read scope "speech_models" lists them.')
       const was = env.ctx.settings().transcription.localModel
       await patchSettings(env, 'transcription.localModel', { transcription: { localModel: was } }, { transcription: { localModel: model.id } })
-      return { summary: `Local transcription now uses ${model.name}${model.installed ? '' : ' (it downloads when transcription starts, or install_speech_model)'}`, data: { installed: model.installed } }
+      return { summary: model.installed ? tr('Local transcription now uses {name}', { name: model.name }) : tr('Local transcription now uses {name} (it downloads when transcription starts)', { name: model.name }), data: { installed: model.installed } }
     }
   },
   {
@@ -298,7 +299,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const res = await env.ctx.invoke('transcribe:installLocalModel', String(a.model))
       if (!res.ok) throw new ActionError(res.error ?? 'The model could not be installed.')
-      return { summary: `Installed the speech model ${String(a.model)}` }
+      return { summary: tr('Installed the speech model {model}', { model: String(a.model) }) }
     }
   },
   {
@@ -309,11 +310,11 @@ export const sourceActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['transcribe:removeLocalModel'],
     args: object({ model: str('Model id.') }),
-    describeCall: async (a) => `Delete the speech model ${String(a.model)} from this computer`,
+    describeCall: async (a) => tr('Delete the speech model {name} from this computer', { name: String(a.model) }),
     async run(a, env) {
       const res = await env.ctx.invoke('transcribe:removeLocalModel', String(a.model))
       if (!res.ok) throw new ActionError(res.error ?? 'The model could not be removed.')
-      return { summary: `Removed the speech model ${String(a.model)}` }
+      return { summary: tr('Removed the speech model {model}', { model: String(a.model) }) }
     }
   },
   {
@@ -327,7 +328,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const res = await env.ctx.invoke('transcribe:benchmarkModel', String(a.model))
       if (!res.ok) throw new ActionError(res.error ?? 'The model could not be timed.')
-      return { summary: `Timed ${String(a.model)}: ${res.ms} ms for ${res.seconds} s of audio`, data: res }
+      return { summary: tr('Timed {model}: {ms} ms for {seconds} s of audio', { model: String(a.model), ms: res.ms ?? 0, seconds: res.seconds ?? 0 }), data: res }
     }
   },
   {
@@ -340,7 +341,7 @@ export const sourceActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('transcribe:setupModel')
-      return { summary: 'Started setting up the speech model' }
+      return { summary: tr('Started setting up the speech model') }
     }
   },
   {
@@ -356,7 +357,7 @@ export const sourceActions: ActionSpec[] = [
       if (!/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(language)) throw new ActionError('language must be a code like "en" or "pt-br".')
       const was = env.ctx.settings().transcription.language
       await patchSettings(env, 'transcription.language', { transcription: { language: was } }, { transcription: { language } })
-      return { summary: `Transcription now listens for ${language}` }
+      return { summary: tr('Transcription now listens for {language}', { language }) }
     }
   },
   {
@@ -380,7 +381,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const res = await env.ctx.invoke('transcribe:testRemote', String(a.url))
       if (!res.ok) throw new ActionError(res.error ?? 'It could not be reached.')
-      return { summary: `Reached ${String(a.url)} in ${res.ms} ms` }
+      return { summary: tr('Reached {url} in {ms} ms', { url: String(a.url), ms: res.ms ?? 0 }) }
     }
   },
   {
@@ -395,7 +396,7 @@ export const sourceActions: ActionSpec[] = [
       if (!(await env.ctx.invoke('transcribe:engineInstallable'))) throw new ActionError('There is no engine to download for this computer; one has to be chosen by hand in Settings › Transcription.')
       const res = await env.ctx.invoke('transcribe:installLocalEngine', { replace: a.replace === true })
       if (!res.ok) throw new ActionError(res.error ?? 'The engine could not be installed.')
-      return { summary: 'Installed the speech engine' }
+      return { summary: tr('Installed the speech engine') }
     }
   },
   {
@@ -409,7 +410,7 @@ export const sourceActions: ActionSpec[] = [
     async run(_a, env) {
       const res = await env.ctx.invoke('transcribe:chooseLocalEngine')
       if (res.error) throw new ActionError(res.error)
-      return { summary: res.path ? `Using the engine at ${res.path}` : 'No engine was chosen' }
+      return { summary: res.path ? tr('Using the engine at {path}', { path: res.path }) : tr('No engine was chosen') }
     }
   },
   {
@@ -422,7 +423,7 @@ export const sourceActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('transcribe:clearLocalEngine')
-      return { summary: 'Forgot the chosen speech engine' }
+      return { summary: tr('Forgot the chosen speech engine') }
     }
   },
   {
@@ -435,9 +436,9 @@ export const sourceActions: ActionSpec[] = [
     args: object({ sessionId: str('Transcript id from read scope "transcripts".'), format: oneOf(['txt', 'srt', 'json', 'summary'], 'File format.') }),
     async run(a, env) {
       const res = await env.ctx.invoke('transcribe:exportSession', String(a.sessionId), a.format as TranscriptExportFormat)
-      if (res.canceled || !res.path) return { summary: 'The export was canceled' }
+      if (res.canceled || !res.path) return { summary: tr('The export was canceled') }
       env.scope.files.add(res.path)
-      return { summary: `Saved the transcript to ${res.path}`, data: { path: res.path }, link: link('Show in folder', { kind: 'file', path: res.path }) }
+      return { summary: tr('Saved the transcript to {path}', { path: res.path }), data: { path: res.path }, link: link(tr('Show in folder'), { kind: 'file', path: res.path }) }
     }
   },
   {
@@ -450,13 +451,13 @@ export const sourceActions: ActionSpec[] = [
     args: object({ sessionId: str('Transcript id.') }),
     async describeCall(a, env) {
       const s = await env.ctx.invoke('transcribe:session', String(a.sessionId))
-      return `Delete the transcript ${q(s?.title ?? String(a.sessionId))} for good`
+      return tr('Delete the transcript {name} for good', { name: q(s?.title ?? String(a.sessionId)) })
     },
     async run(a, env) {
       const s = await env.ctx.invoke('transcribe:session', String(a.sessionId))
       if (!s) throw new ActionError('There is no such transcript. read scope "transcripts" lists them.')
       await env.ctx.invoke('transcribe:deleteSession', s.id)
-      return { summary: `Deleted the transcript ${q(s.title)}` }
+      return { summary: tr('Deleted the transcript {name}', { name: q(s.title) }) }
     }
   },
   {
@@ -469,7 +470,7 @@ export const sourceActions: ActionSpec[] = [
     args: object({ requestId: str('Request id from read scope "requests".') }),
     async run(a, env) {
       if (!(await env.ctx.invoke('transcribe:requestAccept', String(a.requestId)))) throw new ActionError('That request can no longer be carried out.')
-      return { summary: 'Carried out the request from the room' }
+      return { summary: tr('Carried out the request from the room') }
     }
   },
   {
@@ -482,7 +483,7 @@ export const sourceActions: ActionSpec[] = [
     args: object({ requestId: str('Request id.') }),
     async run(a, env) {
       if (!(await env.ctx.invoke('transcribe:requestUndo', String(a.requestId)))) throw new ActionError('That request can no longer be undone.')
-      return { summary: 'Undid the request from the room' }
+      return { summary: tr('Undid the request from the room') }
     }
   },
   {
@@ -508,7 +509,7 @@ export const sourceActions: ActionSpec[] = [
       const was = env.ctx.settings().bible.general.autoLiveKinds
       const kinds = [...new Set(a.kinds as string[])]
       await patchSettings(env, 'bible.general.autoLiveKinds', { bible: { general: { autoLiveKinds: was } } }, { bible: { general: { autoLiveKinds: kinds } } })
-      return { summary: kinds.length ? `Auto live may now put up ${andList(kinds.map((k) => (AUTO_LIVE_SETTING_KINDS.find((x) => x.kind === k)?.label ?? k).toLowerCase()))}` : 'Auto live puts no verse or note up by itself now', data: { kinds, was } }
+      return { summary: kinds.length ? tr('Auto live may now put up {kinds}', { kinds: andList(kinds.map((k) => (AUTO_LIVE_SETTING_KINDS.find((x) => x.kind === k)?.label ?? k).toLowerCase())) }) : tr('Auto live puts no verse or note up by itself now'), data: { kinds, was } }
     }
   },
 
@@ -536,7 +537,7 @@ export const sourceActions: ActionSpec[] = [
       } else {
         const had = new Set((await env.ctx.invoke('media:list')).map((x) => x.id))
         assets = await env.ctx.invoke('media:import')
-        if (!assets.length) return { summary: 'No files were chosen' }
+        if (!assets.length) return { summary: tr('No files were chosen') }
         // A file already in the library comes back as it is; only the others are the assistant's to take back.
         made = assets.filter((x) => !had.has(x.id))
       }
@@ -545,7 +546,7 @@ export const sourceActions: ActionSpec[] = [
         for (const asset of assets) remember(env, 'media', asset.id, { folderId: asset.folderId ?? null })
         await env.ctx.invoke('media:move', assets.map((x) => x.id), shelf)
       }
-      return { summary: `Put ${assets.length} file${assets.length === 1 ? '' : 's'} in the media library`, data: { assets: assets.map((x) => ({ assetId: x.id, name: x.name, kind: x.kind })) }, link: link('Media', { kind: 'media' }) }
+      return { summary: trn(assets.length, 'Put {n} file in the media library', 'Put {n} files in the media library'), data: { assets: assets.map((x) => ({ assetId: x.id, name: x.name, kind: x.kind })) }, link: link(tr('Media'), { kind: 'media' }) }
     }
   },
   {
@@ -565,7 +566,7 @@ export const sourceActions: ActionSpec[] = [
       if (a.crop) patch.crop = a.crop as MediaCrop
       if (!Object.keys(patch).length) throw new ActionError('Give a name, a fit or a crop.')
       const saved = await mediaUpdate(env, asset, patch)
-      return { summary: `Updated ${q(saved.name)}`, data: { assetId: saved.id, fit: saved.fit ?? 'cover' } }
+      return { summary: tr('Updated {name}', { name: q(saved.name) }), data: { assetId: saved.id, fit: saved.fit ?? 'cover' } }
     }
   },
   {
@@ -582,7 +583,7 @@ export const sourceActions: ActionSpec[] = [
       const shelf = a.shelfId ? await R.mediaShelf(env, a.shelfId) : null
       for (const asset of assets) remember(env, 'media', asset.id, { folderId: asset.folderId ?? null })
       await env.ctx.invoke('media:move', assets.map((x) => x.id), shelf?.id ?? null)
-      return { summary: `Moved ${assets.length} file${assets.length === 1 ? '' : 's'} to ${shelf ? q(shelf.name) : 'Unfiled'}` }
+      return { summary: trn(assets.length, 'Moved {n} file to {shelf}', 'Moved {n} files to {shelf}', { shelf: shelf ? q(shelf.name) : tr('Unfiled') }) }
     }
   },
   {
@@ -598,7 +599,7 @@ export const sourceActions: ActionSpec[] = [
       for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
       const shelf = a.shelfId === undefined ? undefined : a.shelfId ? (await R.mediaShelf(env, a.shelfId)).id : null
       await env.ctx.invoke('media:reorder', assets.map((x) => x.id), shelf)
-      return { summary: `Reordered ${assets.length} media files` }
+      return { summary: tr('Reordered {n} media files', { n: assets.length }) }
     }
   },
   {
@@ -612,7 +613,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const parentId = a.parentId ? (await R.mediaShelf(env, a.parentId)).id : null
       const saved = await env.ctx.invoke('media:saveFolder', { id: makeId(), name: String(a.name).trim() || 'New shelf', parentId })
-      return { summary: `Made the shelf ${q(saved.name)}`, data: { shelfId: saved.id }, link: link('Media', { kind: 'media' }) }
+      return { summary: tr('Made the shelf {name}', { name: q(saved.name) }), data: { shelfId: saved.id }, link: link(tr('Media'), { kind: 'media' }) }
     }
   },
   {
@@ -626,7 +627,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const shelf = await R.mediaShelf(env, a.shelfId)
       const saved = await env.ctx.invoke('media:saveFolder', { ...shelf, name: String(a.name).trim() || shelf.name })
-      return { summary: `Renamed the shelf to ${q(saved.name)}` }
+      return { summary: tr('Renamed the shelf to {name}', { name: q(saved.name) }) }
     }
   },
   {
@@ -638,12 +639,12 @@ export const sourceActions: ActionSpec[] = [
     ipc: ['media:deleteFolder'],
     args: object({ shelfId: id('Shelf') }),
     async describeCall(a, env) {
-      return `Remove the shelf ${q((await R.mediaShelf(env, a.shelfId)).name)}; its files stay in the library`
+      return tr('Remove the shelf {name}; its files stay in the library', { name: q((await R.mediaShelf(env, a.shelfId)).name) })
     },
     async run(a, env) {
       const shelf = await R.mediaShelf(env, a.shelfId)
       await env.ctx.invoke('media:deleteFolder', shelf.id)
-      return { summary: `Removed the shelf ${q(shelf.name)}` }
+      return { summary: tr('Removed the shelf {name}', { name: q(shelf.name) }) }
     }
   },
   {
@@ -665,16 +666,24 @@ export const sourceActions: ActionSpec[] = [
       for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
       const names = assets.map((x) => q(x.name)).join(', ')
       const { by } = await env.ctx.invoke('media:uses', assets.map((x) => x.id))
-      const it = assets.length === 1 ? 'it' : 'them'
-      if (a.how !== 'file') return `Take ${names} off the media dock${by.length ? `; ${usersText(by)} keep${by.length === 1 ? 's' : ''} ${it}` : ''}`
-      return `Move ${names} to the ${TRASH_NAME}${by.length ? `; ${usersText(by)} will show without ${it}` : ''}`
+      const said = { names, users: usersText(by), trash: TRASH_NAME }
+      const single = assets.length === 1
+      if (a.how !== 'file') {
+        if (!by.length) return tr('Take {names} off the media dock', said)
+        if (single) return trn(by.length, 'Take {names} off the media dock; {users} keeps it', 'Take {names} off the media dock; {users} keep it', said)
+        return trn(by.length, 'Take {names} off the media dock; {users} keeps them', 'Take {names} off the media dock; {users} keep them', said)
+      }
+      if (!by.length) return tr('Move {names} to the {trash}', said)
+      return single
+        ? tr('Move {names} to the {trash}; {users} will show without it', said)
+        : tr('Move {names} to the {trash}; {users} will show without them', said)
     },
     async run(a, env) {
       const assets: MediaAsset[] = []
       for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
       if (a.how !== 'file') {
         await env.ctx.invoke('media:delete', assets.map((x) => x.id), 'cue')
-        return { summary: `Took ${assets.length} media file${assets.length === 1 ? '' : 's'} off the media dock` }
+        return { summary: trn(assets.length, 'Took {n} media file off the media dock', 'Took {n} media files off the media dock') }
       }
       // What is up stays on the screens; asked first, so a refusal deletes nothing rather than only the rest.
       const showing = assetsShowing(env.ctx.services.program?.state())
@@ -688,7 +697,7 @@ export const sourceActions: ActionSpec[] = [
         const left = assets.filter((x) => refused.includes(x.id))
         throw new ActionError(`The ${TRASH_NAME} would not take ${andList(left.map((x) => q(x.name)))}, so ${left.length === 1 ? 'it is' : 'they are'} still here. Delete in the media dock can delete ${left.length === 1 ? 'it' : 'them'} for good.`)
       }
-      return { summary: `Moved ${assets.length} media file${assets.length === 1 ? '' : 's'} to the ${TRASH_NAME}` }
+      return { summary: trn(assets.length, 'Moved {n} media file to the {trash}', 'Moved {n} media files to the {trash}', { trash: TRASH_NAME }) }
     }
   },
   {
@@ -702,14 +711,16 @@ export const sourceActions: ActionSpec[] = [
     args: object({}),
     async describeCall(_a, env) {
       const { count, size } = await unusedMedia(env)
-      return count ? `Move ${count} unused media file${count === 1 ? '' : 's'} (${size}) to the ${TRASH_NAME}` : 'Clean up media: there is nothing unused'
+      return count
+        ? trn(count, 'Move {n} unused media file ({size}) to the {trash}', 'Move {n} unused media files ({size}) to the {trash}', { size, trash: TRASH_NAME })
+        : tr('Clean up media: there is nothing unused')
     },
     async run(_a, env) {
       const { ids: unused, count } = await unusedMedia(env)
-      if (count === 0) return { summary: 'There is no unused media' }
+      if (count === 0) return { summary: tr('There is no unused media') }
       const done = await env.ctx.invoke('media:cleanUp', unused)
       if (done.refused) throw new ActionError(`The ${TRASH_NAME} would not take them, so nothing was removed. Settings › General › Clean up media can delete them for good.`)
-      return { summary: `Moved ${done.files} unused media file${done.files === 1 ? '' : 's'} (${megabytes(done.bytes)}) to the ${TRASH_NAME}` }
+      return { summary: trn(done.files, 'Moved {n} unused media file ({size}) to the {trash}', 'Moved {n} unused media files ({size}) to the {trash}', { size: megabytes(done.bytes), trash: TRASH_NAME }) }
     }
   },
   {
@@ -723,7 +734,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const asset = await R.media(env, a.assetId)
       await env.ctx.invoke('media:reveal', asset.id)
-      return { summary: `Showed ${q(asset.name)} in its folder` }
+      return { summary: tr('Showed {name} in its folder', { name: q(asset.name) }) }
     }
   },
   {
@@ -741,7 +752,7 @@ export const sourceActions: ActionSpec[] = [
         env.scope.stock.set(key, r)
         return { resultId: key, title: r.title, kind: r.kind, width: r.width, height: r.height, duration: r.duration, author: r.author, licence: r.licence }
       })
-      return { summary: `Found ${results.length} stock ${a.kind === 'video' ? 'videos' : 'pictures'} for ${q(String(a.query))}`, data: { results: listed } }
+      return { summary: a.kind === 'video' ? trn(results.length, 'Found {n} stock video for {query}', 'Found {n} stock videos for {query}', { query: q(String(a.query)) }) : trn(results.length, 'Found {n} stock picture for {query}', 'Found {n} stock pictures for {query}', { query: q(String(a.query)) }), data: { results: listed } }
     }
   },
   {
@@ -762,7 +773,7 @@ export const sourceActions: ActionSpec[] = [
       // New to the library, it is taken back; a file it already held was renamed, credited and shelved, and goes back as it was.
       const old = had.get(res.id)
       remember(env, 'media', res.id, old ? { name: old.name, credit: old.credit ?? null, folderId: old.folderId ?? null } : null)
-      return { summary: `Saved ${q(result.title)} to the media library`, data: { assetId: res.id }, link: link('Media', { kind: 'media' }) }
+      return { summary: tr('Saved {name} to the media library', { name: q(result.title) }), data: { assetId: res.id }, link: link(tr('Media'), { kind: 'media' }) }
     }
   }
 ]

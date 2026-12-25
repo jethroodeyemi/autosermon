@@ -33,6 +33,7 @@
  *    a request waits for the settled line, a median of nought seconds later
  *    and 1.3 s on average, on an utterance where the room is already waiting.
  */
+import { tr } from '../../../../shared/i18n'
 import { normaliseForDetection, normaliseNumberWords, overlapScore } from '../detect'
 import { parseReferences } from '../../bible/parser'
 import type { Id, ProgramContent, Verse, VerseRef } from '../../../../shared/types'
@@ -287,7 +288,7 @@ const correction: Rule = ({ window, fresh, world }) => {
   )
   const ref = candidates[candidates.length - 1]
   if (!ref) return null
-  if (!world.chapterHas(ref)) return { intent: { do: 'notice', why: `that passage is not in ${world.defaultTranslation}` }, rule: 'correction', span: hit[0], heard: window }
+  if (!world.chapterHas(ref)) return { intent: { do: 'notice', why: tr('that passage is not in {id}', { id: world.defaultTranslation }) }, rule: 'correction', span: hit[0], heard: window }
   return { intent: { do: 'show-ref', ref }, rule: 'correction', span: hit[0], heard: window }
 }
 
@@ -326,7 +327,7 @@ const showRef: Rule = ({ window, fresh, clauses, world }) => {
   if (!isFresh(span, fresh) && !isFresh(refText, fresh)) return null
   const heard = asked ?? polite ?? window
   if (!world.chapterHas(ref)) {
-    return { intent: { do: 'notice', why: 'that passage is not in this bible' }, rule: 'show-ref', span, heard }
+    return { intent: { do: 'notice', why: tr('that passage is not in this bible') }, rule: 'show-ref', span, heard }
   }
   /*
    * Never re-show what is already up.
@@ -425,7 +426,7 @@ const translation: Rule = ({ window, fresh, clauses, world }) => {
     // reading only — the regression that once kept a version for a morning.
     if (refsOf(window).length) return null
     if (world.live?.kind !== 'scripture') {
-      return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'translation', span, heard: asked }
+      return { intent: { do: 'notice', why: tr('no verse is up') }, rule: 'translation', span, heard: asked }
     }
     return { intent: { do: 'translation', id: named.id, sticky: true }, rule: 'translation', span, heard: asked }
   }
@@ -434,7 +435,7 @@ const translation: Rule = ({ window, fresh, clauses, world }) => {
     if (!hit) continue
     if (world.installed.some((t) => t.id.toLowerCase() === id.toLowerCase())) continue
     if (!isFresh(hit[0], fresh)) continue
-    return { intent: { do: 'notice', why: `${id} is not installed` }, rule: 'translation', span: hit[0], heard: asked }
+    return { intent: { do: 'notice', why: tr('{id} is not installed', { id }) }, rule: 'translation', span: hit[0], heard: asked }
   }
   return null
 }
@@ -452,7 +453,7 @@ const deck: Rule = ({ window, fresh, clauses, world }) => {
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (world.live?.kind !== 'slide') {
-    return { intent: { do: 'notice', why: 'no deck is loaded' }, rule: 'deck', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no deck is loaded') }, rule: 'deck', span: hit[0], heard: clause }
   }
   if (/\bfirst slide\b/.test(hit[0])) return { intent: { do: 'slide-goto', index: 0 }, rule: 'deck', span: hit[0], heard: clause }
   const back = /\bprevious|last\b/.test(hit[0]) || hit[0].startsWith('go back')
@@ -481,7 +482,7 @@ const restore: Rule = ({ window, fresh, clauses, world }) => {
   }
   const fresher = world.history.filter((h) => world.now - h.at < RESTORE_MS)
   if (!fresher.length) {
-    return { intent: { do: 'notice', why: 'nothing to put back' }, rule: 'restore', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('nothing to put back') }, rule: 'restore', span: hit[0], heard: clause }
   }
   return { intent: { do: 'restore' }, rule: 'restore', span: hit[0], heard: clause }
 }
@@ -504,7 +505,7 @@ const verseStep: Rule = ({ window, fresh, clauses, world }) => {
   if (!ends) return null
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'verse-step', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no verse is up') }, rule: 'verse-step', span: hit[0], heard: clause }
   }
   const back = /previous|preceding|back|before/.test(hit[0])
   const verses = world.live.verses
@@ -578,7 +579,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
     ASKS.some((ask) => ask.test(`${before} verse ${hit[1] ?? ''} ${after}`))
   if (!marked) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-goto', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no passage is up') }, rule: 'verse-goto', span: hit[0], heard: clause }
   }
   const verse = hit[1] ? Number(hit[1]) : 1
   if (!Number.isFinite(verse) || verse < 1) return null
@@ -591,7 +592,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   const chapter = world.live.ref.chapter
   if (verse < span.first - 3 || (span.last !== null && verse > span.last + 6)) {
     return {
-      intent: { do: 'notice', why: `verse ${verse} is outside the passage that is up` },
+      intent: { do: 'notice', why: tr('verse {number} is outside the passage that is up', { number: verse }) },
       rule: 'verse-goto',
       span: hit[0],
       heard: clause
@@ -599,7 +600,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   }
   if (!world.chapterHas({ ...world.live.ref, verse, endVerse: undefined })) {
     return {
-      intent: { do: 'notice', why: `${world.live.ref.book} ${chapter} has no verse ${verse}` },
+      intent: { do: 'notice', why: tr('{book} {chapter} has no verse {number}', { book: world.live.ref.book, chapter, number: verse }) },
       rule: 'verse-goto',
       span: hit[0],
       heard: clause
@@ -659,7 +660,7 @@ const versePosition: Rule = ({ window, fresh, clauses, world }) => {
     ASKS.some((ask) => ask.test(clause))
   if (!asked) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-position', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no passage is up') }, rule: 'verse-position', span: hit[0], heard: clause }
   }
   const first = /first/.test(hit[0])
   const verse = first ? 1 : lastVerseOf(world, world.live.ref)
@@ -720,7 +721,7 @@ const hold: Rule = ({ window, fresh, clauses, world }) => {
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (!world.liveIsOurs || !world.live) {
-    return { intent: { do: 'notice', why: 'nothing to hold' }, rule: 'hold', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('nothing to hold') }, rule: 'hold', span: hit[0], heard: clause }
   }
   return { intent: { do: 'hold' }, rule: 'hold', span: hit[0], heard: clause }
 }

@@ -6,6 +6,7 @@
  * and the unit tests. The browser display carries its own copy of the
  * tokeniser in server/pages.ts; the tests pin the two together.
  */
+import { tr, trx } from './i18n'
 import type { Id, Layer, Message, MessageTheme, ProgramMessage, Slide, TextLayer, TextStyle } from './types'
 import { CANVAS, defaultTextStyle } from './defaults'
 import { DEFAULT_SCROLL, paintableSlide } from './props'
@@ -22,7 +23,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
  * Narrow on purpose, so an ordinary brace in a message ("{ }", "{a, b}") is
  * left as it is rather than read as a fill-in nobody can fill.
  */
-const TOKEN = /\{(timer\s*:\s*[^{}\s][^{}]{0,59}|[A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/gi
+const TOKEN = /\{(timer\s*:\s*[^{}\s][^{}]{0,59}|[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,31})\}/giu
 const NAMED_TIMER = /^timer\s*:\s*(.+)$/i
 
 /** The two fill-ins the app supplies itself, kept current on the screens. */
@@ -235,7 +236,7 @@ export const coerceProgramMessage = (v: unknown): ProgramMessage | null => {
   if (isRecord(v.values)) for (const [k, val] of Object.entries(v.values)) if (typeof val === 'string') values[k] = val
   return {
     id: v.id,
-    name: typeof v.name === 'string' ? v.name : 'Message',
+    name: typeof v.name === 'string' ? v.name : tr('Message'),
     text: typeof v.text === 'string' ? v.text : '',
     values,
     slide: v.slide,
@@ -257,7 +258,7 @@ const base = (id: string, name: string, rect: Layer['rect']) => ({
   locked: false
 })
 
-const bar = (id: string, rect: Layer['rect'], fill: string, name = 'Bar'): Layer => ({
+const bar = (id: string, rect: Layer['rect'], fill: string, name = tr('Bar')): Layer => ({
   ...base(id, name, rect),
   kind: 'shape',
   shape: 'rectangle',
@@ -267,9 +268,9 @@ const bar = (id: string, rect: Layer['rect'], fill: string, name = 'Bar'): Layer
 })
 
 const words = (id: string, rect: Layer['rect'], style: Partial<TextStyle>, scroll = false): TextLayer => ({
-  ...base(id, 'Message text', rect),
+  ...base(id, tr('Message text'), rect),
   kind: 'text',
-  text: 'Message text',
+  text: tr('Message text'),
   style: defaultTextStyle({ autofit: 'off', padding: 12, ...style }),
   highlights: [],
   linkedKey: null,
@@ -297,7 +298,7 @@ export const sampleMessageThemes = (now = Date.now()): MessageTheme[] => {
   return [
     {
       id: 'msgtheme-bottom-ticker',
-      name: 'Bottom ticker',
+      name: tr('Bottom ticker'),
       textLayerId: 'msgtheme-bottom-ticker-text',
       createdAt: now,
       updatedAt: now,
@@ -313,7 +314,7 @@ export const sampleMessageThemes = (now = Date.now()): MessageTheme[] => {
     },
     {
       id: 'msgtheme-top-banner',
-      name: 'Top banner',
+      name: tr('Top banner'),
       textLayerId: 'msgtheme-top-banner-text',
       createdAt: now,
       updatedAt: now,
@@ -329,13 +330,13 @@ export const sampleMessageThemes = (now = Date.now()): MessageTheme[] => {
     // A card in the top right corner with a gold edge: a nursery call, a car with its lights on.
     {
       id: 'msgtheme-corner-notice',
-      name: 'Corner notice',
+      name: tr('Corner notice'),
       textLayerId: 'msgtheme-corner-notice-text',
       createdAt: now,
       updatedAt: now,
       slide: themeSlide('msgtheme-corner-notice', [
-        bar('msgtheme-corner-notice-card', { x: W - 700, y: 60, w: 640, h: 190 }, 'rgba(8,12,20,.88)', 'Card'),
-        bar('msgtheme-corner-notice-edge', { x: W - 700, y: 60, w: 10, h: 190 }, '#f5b942', 'Accent'),
+        bar('msgtheme-corner-notice-card', { x: W - 700, y: 60, w: 640, h: 190 }, 'rgba(8,12,20,.88)', tr('Card')),
+        bar('msgtheme-corner-notice-edge', { x: W - 700, y: 60, w: 10, h: 190 }, '#f5b942', tr('Accent')),
         words('msgtheme-corner-notice-text', { x: W - 666, y: 60, w: 586, h: 190 }, {
           fontFamily: 'Inter',
           fontSize: 42,
@@ -349,13 +350,13 @@ export const sampleMessageThemes = (now = Date.now()): MessageTheme[] => {
     // Everything dimmed and the words large on a red band: for what everyone must see now.
     {
       id: 'msgtheme-alert',
-      name: 'Alert',
+      name: tr('Alert'),
       textLayerId: 'msgtheme-alert-text',
       createdAt: now,
       updatedAt: now,
       slide: themeSlide('msgtheme-alert', [
-        bar('msgtheme-alert-scrim', { x: 0, y: 0, w: W, h: H }, 'rgba(0,0,0,.6)', 'Scrim'),
-        bar('msgtheme-alert-band', { x: 0, y: 380, w: W, h: 320 }, 'rgba(190,24,36,.94)', 'Band'),
+        bar('msgtheme-alert-scrim', { x: 0, y: 0, w: W, h: H }, 'rgba(0,0,0,.6)', tr('Scrim')),
+        bar('msgtheme-alert-band', { x: 0, y: 380, w: W, h: 320 }, 'rgba(190,24,36,.94)', trx('stripe', 'Band')),
         words('msgtheme-alert-text', { x: 140, y: 380, w: W - 280, h: 320 }, {
           fontFamily: 'Inter',
           fontSize: 76,
@@ -382,8 +383,8 @@ export const MESSAGE_THEMES_ADDED_IN: Readonly<Record<Id, number>> = {
 export const sampleMessages = (now = Date.now()): Message[] => [
   {
     id: 'msg-announcement',
-    name: 'Announcement',
-    text: "There are no children's classes today",
+    name: tr('Announcement'),
+    text: tr("There are no children's classes today"),
     themeId: 'msgtheme-bottom-ticker',
     dismiss: 'manual',
     values: {},
@@ -392,8 +393,8 @@ export const sampleMessages = (now = Date.now()): Message[] => [
   },
   {
     id: 'msg-nursery',
-    name: 'Nursery call',
-    text: 'Parent of {Child}, please come to the nursery',
+    name: tr('Nursery call'),
+    text: tr('Parent of {Child}, please come to the nursery'),
     themeId: 'msgtheme-corner-notice',
     dismiss: 30,
     values: {},
@@ -402,8 +403,8 @@ export const sampleMessages = (now = Date.now()): Message[] => [
   },
   {
     id: 'msg-starting',
-    name: 'Starting soon',
-    text: 'The service begins in {Timer}',
+    name: tr('Starting soon'),
+    text: tr('The service begins in {Timer}'),
     themeId: 'msgtheme-top-banner',
     dismiss: 'manual',
     values: {},

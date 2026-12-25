@@ -6,6 +6,7 @@
  * matches (Offline or Online, and its Threshold) is on the Bible screen's
  * Search tab, where it is used.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutoLiveKind, BibleTranslation, Settings } from '@shared/types'
 import { AUTO_LIVE_SETTING_KINDS } from '@shared/types'
@@ -77,34 +78,34 @@ const DetectionTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="Paraphrase detection">
+      <Card title={tr('Paraphrase detection')}>
         <SwitchRow
-          label="Enable"
-          desc="Detects paraphrased verses and searches by meaning"
+          label={tr('Enable')}
+          desc={tr('Detects paraphrased verses and searches by meaning')}
           checked={p.enabled}
           onChange={(enabled) => void patchSettings({ bible: { paraphrase: { enabled } } })}
         />
         {/* The same number as the % beside Paraphrase in the Detected panel. */}
         <RangeRow
-          label="Match threshold"
+          label={tr('Match threshold')}
           value={p.threshold}
           unit="%"
           disabled={!p.enabled}
           onChange={(threshold) => patchSettings({ bible: { paraphrase: { threshold } } })}
         />
       </Card>
-      <Card title="Reading">
+      <Card title={tr('Reading')}>
         {/* A passage put up a verse at a time and followed as it is read (bible/read-along.ts). */}
         <SwitchRow
-          label="Follow passages verse by verse"
-          desc="Shows each verse as it is read"
+          label={tr('Follow passages verse by verse')}
+          desc={tr('Shows each verse as it is read')}
           checked={settings.bible.general.followReading !== false}
           onChange={(followReading) => void patchSettings({ bible: { general: { followReading } } })}
         />
         {/* The version the preacher reads from, when they name one that is installed (version-named.ts). */}
         <SwitchRow
-          label="Switch translation when named"
-          desc="Such as “in the New Living Translation”"
+          label={tr('Switch translation when named')}
+          desc={tr('Such as “in the New Living Translation”')}
           checked={settings.bible.general.followNamedVersion}
           onChange={(followNamedVersion) => void patchSettings({ bible: { general: { followNamedVersion } } })}
         />
@@ -133,17 +134,17 @@ const NotesTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="AI notes">
+      <Card title={tr('AI notes')}>
         <SwitchRow
-          label="Enable AI notes"
-          desc="Take notes from the live transcript"
+          label={tr('Enable AI notes')}
+          desc={tr('Take notes from the live transcript')}
           checked={notes.enabled}
           onChange={(enabled) => void patchSettings({ bible: { aiNotes: { enabled } } })}
         />
         <ActionRow
-          label="Note guidance"
-          desc={custom ? 'Custom' : 'Recommended'}
-          button="Edit"
+          label={tr('Note guidance')}
+          desc={custom ? tr('Custom') : tr('Recommended')}
+          button={tr('Edit')}
           onClick={() => {
             setDraft(notes.guidance)
             setOpen(true)
@@ -154,11 +155,11 @@ const NotesTab: React.FC = () => {
             tone="warn"
             right={
               <Button size="sm" onClick={() => setSettingsPage('ai')}>
-                Set up AI provider
+                {tr('Set up AI provider')}
               </Button>
             }
           >
-            AI notes need an AI provider
+            {tr('AI notes need an AI provider')}
           </NoteRow>
         ) : null}
       </Card>
@@ -166,24 +167,24 @@ const NotesTab: React.FC = () => {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Note guidance"
+        title={tr('Note guidance')}
         width={640}
         footer={
           <>
             <Button variant="subtle" onClick={() => setDraft(RECOMMENDED_GUIDANCE)}>
-              Reset to recommended
+              {tr('Reset to recommended')}
             </Button>
             <span style={{ flex: 1 }} />
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={() => setOpen(false)}>{tr('Cancel')}</Button>
             <Button
               variant="primary"
               onClick={() => {
                 void patchSettings({ bible: { aiNotes: { guidance: draft.trim() || RECOMMENDED_GUIDANCE } } })
                 setOpen(false)
-                push('success', 'Note guidance saved.')
+                push('success', tr('Note guidance saved.'))
               }}
             >
-              Save
+              {tr('Save')}
             </Button>
           </>
         }
@@ -192,7 +193,7 @@ const NotesTab: React.FC = () => {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           style={{ height: 240, fontSize: 13, lineHeight: 1.6 }}
-          title="Note guidance"
+          title={tr('Note guidance')}
         />
       </Modal>
     </Stack>
@@ -223,7 +224,7 @@ const GeneralTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="Auto live">
+      <Card title={tr('Auto live')}>
         {/*
           What the app may put on the screens without being asked.
 
@@ -232,7 +233,7 @@ const GeneralTab: React.FC = () => {
           the screen by a point written a sentence later — only by another
           verse, by the operator, or by the clear time in Outputs › Screens.
         */}
-        <Row label="Auto live sends">
+        <Row label={tr('Auto live sends')}>
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
             {AUTO_LIVE_SETTING_KINDS.map(({ kind, label, hint }) => {
               const on = g.autoLiveKinds.includes(kind)
@@ -277,24 +278,24 @@ const GeneralTab: React.FC = () => {
           part of the service linked to nothing puts no song up. Verses and
           notes are not songs: they go up as Auto live sends says.
         */}
-        {toggle('followOutsideSession', 'Follow songs outside the session')}
+        {toggle('followOutsideSession', tr('Follow songs outside the session'))}
       </Card>
-      <Card title="Verses">
+      <Card title={tr('Verses')}>
         {/*
           How verses read on every screen, whatever theme they are set in.
           Each scripture layout had its own; the default one's are these now.
         */}
         <SegRow
-          label="Verse numbers"
+          label={tr('Verse numbers')}
           value={g.verseNumbers}
           options={[
-            { value: 'superscript' as const, label: 'Superscript' },
-            { value: 'inline' as const, label: 'Inline' },
-            { value: 'hidden' as const, label: 'Hidden' }
+            { value: 'superscript' as const, label: tr('Superscript') },
+            { value: 'inline' as const, label: tr('Inline') },
+            { value: 'hidden' as const, label: tr('Hidden') }
           ]}
           onChange={(verseNumbers) => void patchSettings({ bible: { general: { verseNumbers } } })}
         />
-        {toggle('showTranslation', 'Show translation', 'For example, John 3:16 (KJV)')}
+        {toggle('showTranslation', tr('Show translation'), tr('For example, John 3:16 (KJV)'))}
       </Card>
     </Stack>
   )
@@ -342,39 +343,39 @@ const TranslationsTab: React.FC = () => {
       // The service refuses the last translation and says why itself.
       const after = await window.autosermon['bible:translations']()
       setList(after)
-      if (!after.some((x) => x.id === t.id)) push('success', `${t.name} removed.`)
+      if (!after.some((x) => x.id === t.id)) push('success', tr('{name} removed.', { name: t.name }))
     } catch (err) {
-      push('error', `Could not remove ${t.id}. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not remove {id}. {reason}', { id: t.id, reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
   return (
     <Stack>
-      <Card title="Bible translations">
+      <Card title={tr('Bible translations')}>
         {list === null ? (
           <div className={c.note}>
             <span className={c.noteInner}>
               <Spinner />
-              Loading translations…
+              {tr('Loading translations…')}
             </span>
           </div>
         ) : error ? (
-          <NoteRow tone="warn" right={<Button size="sm" onClick={() => void load()}>Retry</Button>}>
-            Could not read the translation list. {error}
+          <NoteRow tone="warn" right={<Button size="sm" onClick={() => void load()}>{tr('Retry')}</Button>}>
+            {tr('Could not read the translation list. {reason}', { reason: error })}
           </NoteRow>
         ) : installed.length === 0 ? (
           <div style={{ padding: '8px 20px 16px' }}>
             <Empty dashed>
-              No translations installed
+              {tr('No translations installed')}
               <Button variant="primary" size="sm" onClick={() => setOverlay({ translationsModal: true })}>
-                Get translations
+                {tr('Get translations')}
               </Button>
             </Empty>
           </div>
         ) : (
           <>
             <SelectRow
-              label="Default translation"
+              label={tr('Default translation')}
               value={settings.bible.defaultTranslation}
               options={installed.map((t) => ({ value: t.id, label: `${t.id} – ${t.name}` }))}
               onChange={(id) => void setTranslation(id)}
@@ -384,7 +385,7 @@ const TranslationsTab: React.FC = () => {
                 <span className={c.listMain}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {t.name}
-                    {t.id === settings.bible.defaultTranslation ? <Badge>Default</Badge> : null}
+                    {t.id === settings.bible.defaultTranslation ? <Badge>{tr('Default')}</Badge> : null}
                   </span>
                   <span className={c.listSub}>
                     {t.id} · {t.language}
@@ -400,28 +401,28 @@ const TranslationsTab: React.FC = () => {
                   variant="danger"
                   size="sm"
                   disabled={installed.length <= 1}
-                  title={installed.length <= 1 ? 'Install another translation first' : undefined}
+                  title={installed.length <= 1 ? tr('Install another translation first') : undefined}
                   onClick={() => setRemoving(t)}
                 >
-                  Remove
+                  {tr('Remove')}
                 </Button>
               </div>
             ))}
           </>
         )}
         <ActionRow
-          label="More translations"
-          button="Browse"
-          title="Browse and install translations"
+          label={tr('More translations')}
+          button={tr('Browse')}
+          title={tr('Browse and install translations')}
           onClick={() => setOverlay({ translationsModal: true })}
         />
       </Card>
 
       <ConfirmDialog
         open={removing !== null}
-        title={`Remove “${removing?.name ?? ''}”?`}
+        title={tr('Remove “{name}”?', { name: removing?.name ?? '' })}
         danger
-        confirmLabel="Remove"
+        confirmLabel={tr('Remove')}
         onConfirm={() => {
           if (removing) void remove(removing)
         }}

@@ -6,6 +6,8 @@
  * off. Fixed keys the app implements outside the rebindable set are listed too,
  * with the voice-command reference underneath.
  */
+import { tr, trx } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useCallback } from 'react'
 import type { Settings } from '@shared/types'
 import { useStore } from '@/store'
@@ -39,19 +41,31 @@ interface BindingSpec {
 /** "Shift+T" -> ["⇧", "T"] on a Mac and ["Shift", "T"] elsewhere; "Mod+K" -> ["⌘", "K"] or ["Ctrl", "K"]. */
 const chips = (combo: string): string[] => combo.split('+').map((part) => keyLabel(part))
 
+const GROUP_LABELS: Record<GroupId, string> = {
+  Global: tr('Global'),
+  Slides: tr('Slides'),
+  'Slide deck': tr('Slide deck'),
+  Menus: tr('Menus'),
+  Bible: tr('Bible'),
+  Timer: tr('Timer'),
+  Live: trx('page', 'Live'),
+  'Slide editor': tr('Slide editor'),
+  'Stage layout editor': tr('Stage layout editor')
+}
+
 const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Global',
     bindings: [
-      { name: 'slideSearch', label: 'Slide search' },
-      { name: 'openAssistant', label: 'Open AI assistant' },
-      { name: 'toggleAutoTrigger', label: 'Auto live on / off' },
-      { name: 'toggleTranscription', label: 'Start / stop transcription' },
-      { name: 'openSettings', label: 'Open settings' },
-      { label: 'Keyboard shortcuts', fixed: [['?'], chips('Mod+/')] },
-      { label: 'Close dialog or panel', fixed: [['Esc']] },
+      { name: 'slideSearch', label: tr('Slide search') },
+      { name: 'openAssistant', label: tr('Open AI assistant') },
+      { name: 'toggleAutoTrigger', label: tr('Auto live on / off') },
+      { name: 'toggleTranscription', label: tr('Start / stop transcription') },
+      { name: 'openSettings', label: tr('Open settings') },
+      { label: tr('Keyboard shortcuts'), fixed: [['?'], chips('Mod+/')] },
+      { label: tr('Close dialog or panel'), fixed: [['Esc']] },
       {
-        label: 'Move through search results',
+        label: tr('Move through search results'),
         fixed: [['↑'], ['↓'], chips('Enter'), chips('Shift+Enter')]
       }
     ]
@@ -59,19 +73,19 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Slides',
     bindings: [
-      { name: 'nextSlide', label: 'Next slide' },
-      { name: 'prevSlide', label: 'Previous slide' },
-      { name: 'clearOutput', label: 'Clear output' },
-      { name: 'clearSlideLayer', label: 'Clear slide layer' },
-      { name: 'clearMediaLayer', label: 'Clear media layer' },
-      { name: 'clearPropsLayer', label: 'Clear props' },
-      { name: 'clearMessagesLayer', label: 'Clear messages' },
-      { name: 'clearVideoInputLayer', label: 'Clear video input' },
-      { name: 'clearAudioLayer', label: 'Clear audio' },
-      { name: 'quickImport', label: 'Import text' },
+      { name: 'nextSlide', label: tr('Next slide') },
+      { name: 'prevSlide', label: tr('Previous slide') },
+      { name: 'clearOutput', label: tr('Clear output') },
+      { name: 'clearSlideLayer', label: tr('Clear slide layer') },
+      { name: 'clearMediaLayer', label: tr('Clear media layer') },
+      { name: 'clearPropsLayer', label: tr('Clear props') },
+      { name: 'clearMessagesLayer', label: tr('Clear messages') },
+      { name: 'clearVideoInputLayer', label: tr('Clear video input') },
+      { name: 'clearAudioLayer', label: tr('Clear audio') },
+      { name: 'quickImport', label: tr('Import text') },
       {
-        label: 'Previous, next slide',
-        desc: 'On the Presentation screen',
+        label: tr('Previous, next slide'),
+        desc: tr('On the Presentation screen'),
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']]
       }
     ]
@@ -80,129 +94,129 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     // With a slide selected in the deck (ServiceScreen.tsx).
     id: 'Slide deck',
     bindings: [
-      { label: 'Quick edit', fixed: [chips('Enter')] },
-      { label: 'Go live', fixed: [chips('Shift+Enter')] },
-      { label: 'Edit slide', fixed: [chips('Mod+E'), ['E']] },
-      { label: 'Reflow', fixed: [chips('Mod+R')] },
+      { label: tr('Quick edit'), fixed: [chips('Enter')] },
+      { label: tr('Go live'), fixed: [chips('Shift+Enter')] },
+      { label: tr('Edit slide'), fixed: [chips('Mod+E'), ['E']] },
+      { label: tr('Reflow'), fixed: [chips('Mod+R')] },
       {
-        label: 'Delete',
+        label: tr('Delete'),
         fixed: isMac ? [['Del'], [keyLabel('Mod+Backspace')]] : [['Del']]
       },
-      { label: 'Select all', fixed: [chips('Mod+A')] },
-      { label: 'Cut, copy, paste', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
-      { label: 'Duplicate', fixed: [chips('Mod+D')] }
+      { label: tr('Select all'), fixed: [chips('Mod+A')] },
+      { label: tr('Cut, copy, paste'), fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
+      { label: tr('Duplicate'), fixed: [chips('Mod+D')] }
     ]
   },
   {
     // The application menu's keys (main/menu.ts); the menu is the other way to each.
     id: 'Menus',
     bindings: [
-      { label: 'New playlist', fixed: [chips('Mod+Shift+N')] },
-      { label: 'New presentation', fixed: [chips('Mod+N')] },
-      { label: 'Import…', fixed: [chips('Mod+O')] },
-      { label: 'Export…', fixed: [chips('Mod+Shift+E')] },
+      { label: tr('New playlist'), fixed: [chips('Mod+Shift+N')] },
+      { label: tr('New presentation'), fixed: [chips('Mod+N')] },
+      { label: tr('Import…'), fixed: [chips('Mod+O')] },
+      { label: tr('Export…'), fixed: [chips('Mod+Shift+E')] },
       // A Mac's only: Ctrl+Alt is AltGr elsewhere (main/menu.ts).
-      ...(isMac ? [{ label: 'Back up…', fixed: [chips('Mod+Alt+B')] }] : []),
+      ...(isMac ? [{ label: tr('Back up…'), fixed: [chips('Mod+Alt+B')] }] : []),
       {
-        label: 'Undo, redo',
+        label: tr('Undo, redo'),
         fixed: [chips('Mod+Z'), chips(keyPlatform === 'win32' ? 'Mod+Y' : 'Mod+Shift+Z')]
       },
-      { label: 'Audience on', fixed: [chips('Mod+Enter')] },
-      { label: 'Clear output', fixed: [chips('Mod+Shift+X')] },
-      { label: 'Zoom in, out, actual size', fixed: [chips('Mod+='), chips('Mod+-'), chips('Mod+0')] },
-      { label: 'Full screen', fixed: [isMac ? ['⌃⌘F'] : ['F11']] }
+      { label: tr('Audience on'), fixed: [chips('Mod+Enter')] },
+      { label: tr('Clear output'), fixed: [chips('Mod+Shift+X')] },
+      { label: tr('Zoom in, out, actual size'), fixed: [chips('Mod+='), chips('Mod+-'), chips('Mod+0')] },
+      { label: tr('Full screen'), fixed: [isMac ? ['⌃⌘F'] : ['F11']] }
     ]
   },
   {
     id: 'Bible',
     bindings: [
       {
-        label: 'Go live on the selected verse or detection',
+        label: tr('Go live on the selected verse or detection'),
         fixed: [chips('Shift+Enter')]
       },
       {
-        label: 'Go live on the selected verse',
-        desc: 'With “Go live on Enter key” on',
+        label: tr('Go live on the selected verse'),
+        desc: tr('With “Go live on Enter key” on'),
         fixed: [chips('Enter')]
       },
       // On the Bible screen the deck's keys are the verses' (useHotkeys.ts, store stepVerse).
       {
-        label: 'Previous, next verse',
+        label: tr('Previous, next verse'),
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']],
         also: ['prevSlide', 'nextSlide']
       },
       {
-        label: 'Move through the verses',
-        desc: 'In the chapter browser',
+        label: tr('Move through the verses'),
+        desc: tr('In the chapter browser'),
         fixed: [['↑'], ['↓'], ['Home'], ['End']]
       },
       {
-        label: 'Compare translations',
-        fixed: [['Right', 'click']]
+        label: tr('Compare translations'),
+        fixed: [tr('Right click').split(' ')]
       }
     ]
   },
   {
     id: 'Timer',
     bindings: [
-      { name: 'toggleStageTimer', label: 'Start / pause timer' },
-      { name: 'stageGoNext', label: 'Next session' },
-      { name: 'quickTimer', label: 'Quick timer' }
+      { name: 'toggleStageTimer', label: tr('Start / pause timer') },
+      { name: 'stageGoNext', label: tr('Next session') },
+      { name: 'quickTimer', label: tr('Quick timer') }
     ]
   },
   {
     // On the Live page (LiveScreen.tsx).
     id: 'Live',
     bindings: [
-      { label: 'Input 1–10 to Preview', fixed: [['1–9'], ['0']] },
-      { label: 'Cut to input 1–10', fixed: [chips('Mod+1–9'), chips('Mod+0')] },
-      { label: 'Cut', fixed: [['Space']] },
-      { label: 'Auto', fixed: [chips('Enter')] },
-      { name: 'toggleRecording', label: 'Start / stop recording' }
+      { label: tr('Input 1–10 to Preview'), fixed: [['1–9'], ['0']] },
+      { label: tr('Cut to input 1–10'), fixed: [chips('Mod+1–9'), chips('Mod+0')] },
+      { label: trx('transition', 'Cut'), fixed: [['Space']] },
+      { label: trx('transition', 'Auto'), fixed: [chips('Enter')] },
+      { name: 'toggleRecording', label: tr('Start / stop recording') }
     ]
   },
   {
     // The editor for slides, props, message themes and slide themes.
     id: 'Slide editor',
     bindings: [
-      { label: 'Delete', fixed: [['Del'], [keyLabel('Backspace')]] },
+      { label: tr('Delete'), fixed: [['Del'], [keyLabel('Backspace')]] },
       {
-        label: 'Cut, copy, paste',
+        label: tr('Cut, copy, paste'),
         fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')]
       },
-      { label: 'Duplicate', fixed: [chips('Mod+D')] },
-      { label: 'Undo', fixed: [chips('Mod+Z')] },
-      { label: 'Redo', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
-      { label: 'Select all', fixed: [chips('Mod+A')] },
-      { label: 'Nudge', desc: 'Hold Shift for 10×', fixed: [['←'], ['→'], ['↑'], ['↓']] },
-      { label: 'Previous, next in the list', desc: 'With nothing selected', fixed: [['↑'], ['↓']] },
-      { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
-      { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
-      { label: 'Add a text box', fixed: [['T']] },
-      { label: 'Edit the selected text', fixed: [chips('Enter')] },
-      { label: 'Bold, italic, underline', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
-      { label: 'Hand tool', fixed: [['H']] },
-      { label: 'Go live', fixed: [chips('Shift+Enter')] },
-      { label: 'Save', fixed: [chips('Mod+S')] },
-      { label: 'Clear selection, then close', fixed: [['Esc']] }
+      { label: tr('Duplicate'), fixed: [chips('Mod+D')] },
+      { label: tr('Undo'), fixed: [chips('Mod+Z')] },
+      { label: tr('Redo'), fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
+      { label: tr('Select all'), fixed: [chips('Mod+A')] },
+      { label: tr('Nudge'), desc: tr('Hold Shift for 10×'), fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: tr('Previous, next in the list'), desc: tr('With nothing selected'), fixed: [['↑'], ['↓']] },
+      { label: tr('Bring forward, send backward'), fixed: [chips('Mod+]'), chips('Mod+[')] },
+      { label: tr('Bring to front, send to back'), fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
+      { label: tr('Add a text box'), fixed: [['T']] },
+      { label: tr('Edit the selected text'), fixed: [chips('Enter')] },
+      { label: tr('Bold, italic, underline'), fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
+      { label: tr('Hand tool'), fixed: [['H']] },
+      { label: tr('Go live'), fixed: [chips('Shift+Enter')] },
+      { label: tr('Save'), fixed: [chips('Mod+S')] },
+      { label: tr('Clear selection, then close'), fixed: [['Esc']] }
     ]
   },
   {
     id: 'Stage layout editor',
     bindings: [
-      { label: 'Delete', fixed: [['Del'], [keyLabel('Backspace')]] },
-      { label: 'Cut, copy, paste', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
-      { label: 'Duplicate', fixed: [chips('Mod+D')] },
-      { label: 'Undo', fixed: [chips('Mod+Z')] },
-      { label: 'Redo', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
-      { label: 'Select all', fixed: [chips('Mod+A')] },
-      { label: 'Select several', fixed: [chips('Shift+Click'), chips('Mod+Click')] },
-      { label: 'Bold, italic, underline', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
-      { label: 'Nudge', desc: 'Hold Shift for 10×', fixed: [['←'], ['→'], ['↑'], ['↓']] },
-      { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
-      { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
-      { label: 'Save', fixed: [chips('Mod+S')] },
-      { label: 'Clear selection, then close', fixed: [['Esc']] }
+      { label: tr('Delete'), fixed: [['Del'], [keyLabel('Backspace')]] },
+      { label: tr('Cut, copy, paste'), fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
+      { label: tr('Duplicate'), fixed: [chips('Mod+D')] },
+      { label: tr('Undo'), fixed: [chips('Mod+Z')] },
+      { label: tr('Redo'), fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
+      { label: tr('Select all'), fixed: [chips('Mod+A')] },
+      { label: tr('Select several'), fixed: [chips('Shift+Click'), chips('Mod+Click')] },
+      { label: tr('Bold, italic, underline'), fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
+      { label: tr('Nudge'), desc: tr('Hold Shift for 10×'), fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: tr('Bring forward, send backward'), fixed: [chips('Mod+]'), chips('Mod+[')] },
+      { label: tr('Bring to front, send to back'), fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
+      { label: tr('Save'), fixed: [chips('Mod+S')] },
+      { label: tr('Clear selection, then close'), fixed: [['Esc']] }
     ]
   }
 ]
@@ -254,7 +268,7 @@ export const ShortcutsModal: React.FC = () => {
       open={open}
       onClose={close}
       width={720}
-      title="Keyboard shortcuts"
+      title={tr('Keyboard shortcuts')}
       footer={
         <>
           <span style={{ flex: 1, fontSize: 12, color: 'var(--fg-subtle)' }}>
@@ -266,23 +280,23 @@ export const ShortcutsModal: React.FC = () => {
                 close()
               }}
             >
-              Edit shortcuts…
+              {tr('Edit shortcuts…')}
             </button>
           </span>
-          <Button onClick={close} title="Close (Esc)">
-            Close
+          <Button onClick={close} title={tr('Close (Esc)')}>
+            {tr('Close')}
           </Button>
         </>
       }
     >
       <div className={s.stack}>
         {!hotkeys && (
-          <div className={`${s.noteBox} ${s.noteBoxDashed}`}>Loading…</div>
+          <div className={`${s.noteBox} ${s.noteBoxDashed}`}>{tr('Loading…')}</div>
         )}
 
         {sections.map((sec) => (
           <React.Fragment key={sec.id}>
-            <div className={s.sectionLabel}>{sec.id}</div>
+            <div className={s.sectionLabel}>{GROUP_LABELS[sec.id]}</div>
             <div className={s.hkCard}>
               {sec.rows.map((row) => (
                 <div key={row.label} className={cx(s.hkRow, !row.enabled && s.hkOff)}>
@@ -290,8 +304,8 @@ export const ShortcutsModal: React.FC = () => {
                     <span>{row.label}</span>
                     {row.desc && <span className={s.hkDesc}>{row.desc}</span>}
                   </span>
-                  {!row.enabled && <Badge>Off</Badge>}
-                  {row.isFixed && <Badge title="Cannot be rebound">Fixed</Badge>}
+                  {!row.enabled && <Badge>{tr('Off')}</Badge>}
+                  {row.isFixed && <Badge title={tr('Cannot be rebound')}>{tr('Fixed')}</Badge>}
                   <span className={s.hkKeys}>
                     {row.combos.map((combo, i) => (
                       <React.Fragment key={i}>
@@ -308,33 +322,33 @@ export const ShortcutsModal: React.FC = () => {
           </React.Fragment>
         ))}
 
-        <div className={s.sectionLabel}>Sections</div>
+        <div className={s.sectionLabel}>{tr('Sections')}</div>
         <div className={s.hkCard}>
           <div className={cx(s.hkRow, !songKeysOn && s.hkOff)}>
             <span className={s.hkLabel}>
-              <span>Jump to a section</span>
+              <span>{tr('Jump to a section')}</span>
               <span className={s.hkDesc}>
                 {songKeysOn
-                  ? 'In the open presentation'
-                  : 'Turned off in Settings → Songs & lyrics'}
+                  ? tr('In the open presentation')
+                  : tr('Turned off in Settings → Songs & lyrics')}
               </span>
             </span>
             <span className={cx(s.hkKeys, s.songKeys)}>
               {enabledSongKeys.length ? (
                 enabledSongKeys.map((g) => (
-                  <span key={g.name} className={s.songKey} title={g.name}>
+                  <span key={g.name} className={s.songKey} title={shownName(g.name)}>
                     <Kbd>{g.key === ' ' ? 'Space' : g.key}</Kbd>
-                    <span style={{ color: g.color }}>{g.name}</span>
+                    <span style={{ color: g.color }}>{shownName(g.name)}</span>
                   </span>
                 ))
               ) : (
-                <span style={{ color: 'var(--fg-subtle)' }}>None assigned</span>
+                <span style={{ color: 'var(--fg-subtle)' }}>{tr('None assigned')}</span>
               )}
             </span>
           </div>
         </div>
 
-        <div className={s.sectionLabel}>Voice commands</div>
+        <div className={s.sectionLabel}>{tr('Voice commands')}</div>
         <div className={s.hkCard}>
           {VOICE.map(({ label, value, needsSwitch }) => {
             const off = needsSwitch && !screenCommandsOn
@@ -342,9 +356,9 @@ export const ShortcutsModal: React.FC = () => {
               <div key={label} className={cx(s.hkRow, off && s.hkOff)}>
                 <span className={s.hkLabel}>
                   <span>{label}</span>
-                  {off && <span className={s.hkDesc}>Turned off in Settings → Hotkeys</span>}
+                  {off && <span className={s.hkDesc}>{tr('Turned off in Settings → Hotkeys')}</span>}
                 </span>
-                {off && <Badge>Off</Badge>}
+                {off && <Badge>{tr('Off')}</Badge>}
                 <span className="mono" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
                   {value}
                 </span>

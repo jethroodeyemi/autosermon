@@ -8,6 +8,7 @@
  * height: those are the operator's, and a look that set them (Hero split's
  * left and bottom, Hollow + serif's Georgia) left them behind when changed.
  */
+import { tr } from './i18n'
 import type { TextStyle } from './types'
 
 /** The style fields a look owns; anything not listed is left to the operator. */
@@ -21,13 +22,13 @@ export interface TextLook {
 
 export const TEXT_LOOKS: TextLook[] = [
   {
-    name: 'Manual',
-    tip: 'Plain white text, no effects',
+    name: tr('Manual'),
+    tip: tr('Plain white text, no effects'),
     patch: { color: '#ffffff', fontWeight: 600, textTransform: 'none', letterSpacing: 0, stroke: null, shadow: null }
   },
   {
-    name: 'Neon street',
-    tip: 'Bright fill with a violet glow',
+    name: tr('Neon street'),
+    tip: tr('Bright fill with a violet glow'),
     patch: {
       color: '#ffffff',
       fontWeight: 700,
@@ -38,8 +39,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Outline pop',
-    tip: 'Hollow letters with a heavy white outline',
+    name: tr('Outline pop'),
+    tip: tr('Hollow letters with a heavy white outline'),
     patch: {
       color: 'transparent',
       fontWeight: 800,
@@ -50,8 +51,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Hollow amber',
-    tip: 'Hollow letters outlined in warm amber',
+    name: tr('Hollow amber'),
+    tip: tr('Hollow letters outlined in warm amber'),
     patch: {
       color: 'transparent',
       fontWeight: 700,
@@ -62,8 +63,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Retro RGB',
-    tip: 'Chromatic offset — cyan shadow, red edge',
+    name: tr('Retro RGB'),
+    tip: tr('Chromatic offset — cyan shadow, red edge'),
     patch: {
       color: '#f5f5f5',
       fontWeight: 700,
@@ -74,8 +75,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Celebrate',
-    tip: 'Warm headline with a deep drop shadow',
+    name: tr('Celebrate'),
+    tip: tr('Warm headline with a deep drop shadow'),
     patch: {
       color: '#f0a24b',
       fontWeight: 800,
@@ -86,8 +87,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Hero',
-    tip: 'Heavy capitals over a soft shadow',
+    name: tr('Hero'),
+    tip: tr('Heavy capitals over a soft shadow'),
     patch: {
       color: '#ffffff',
       fontWeight: 800,
@@ -98,8 +99,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Warm gold',
-    tip: 'Gold fill, soft shadow',
+    name: tr('Warm gold'),
+    tip: tr('Gold fill, soft shadow'),
     patch: {
       color: '#f5c451',
       fontWeight: 600,
@@ -110,8 +111,8 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Cool cyan',
-    tip: 'Cyan fill with a matching halo',
+    name: tr('Cool cyan'),
+    tip: tr('Cyan fill with a matching halo'),
     patch: {
       color: '#67e8f9',
       fontWeight: 600,
@@ -122,13 +123,13 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Wide caps',
-    tip: 'Light, widely tracked capitals',
+    name: tr('Wide caps'),
+    tip: tr('Light, widely tracked capitals'),
     patch: { color: '#ffffff', fontWeight: 500, textTransform: 'uppercase', letterSpacing: 0.18, stroke: null, shadow: null }
   },
   {
-    name: 'Soft glow',
-    tip: 'White type with a gentle bloom',
+    name: tr('Soft glow'),
+    tip: tr('White type with a gentle bloom'),
     patch: {
       color: '#ffffff',
       fontWeight: 500,

@@ -28,6 +28,8 @@
  * then its speaker's notes, which count for less (see `sayings`), and an
  * operator can add to them. A slide with no notes is read from its text boxes.
  */
+import { folded, letters, paired, spaced } from '@shared/words'
+import { heardInEnglish } from '../bible/spoken'
 import type { ServiceItem, Slide } from '@shared/types'
 import { comparable } from '../transcription/detect'
 import { formatRef, parseReferences } from '../bible/parser'
@@ -274,11 +276,11 @@ const plainWord = (raw: string): string =>
 /** One spoken or written word as the follower compares it, or '' for one it ignores. */
 export const speechToken = (raw: string): string => {
   const word = plainWord(raw)
-  return RAW_STOPWORDS.has(word.toLowerCase().replace(/[^a-z]/g, '')) ? '' : comparable(word)
+  return RAW_STOPWORDS.has(letters(word)) ? '' : comparable(word)
 }
 
 const WORDS = /\s+/
-const tokens = (text: string): string[] => text.split(WORDS).map(speechToken).filter(Boolean)
+const tokens = (text: string): string[] => paired(spaced(text).split(WORDS)).map(speechToken).filter(Boolean)
 
 /** The words of `text` as the follower compares them: a verse's, to leave out of a slide's evidence. */
 export const wordsOf = (text: string): Set<string> => new Set(tokens(text))
@@ -534,7 +536,7 @@ const dot = (a: Float32Array, b: Float32Array): number => {
 }
 
 /** A word as heard, to match a paragraph's words again as it is put right (see `fresh`). */
-const heardWord = (w: string): string => w.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9']/g, '')
+const heardWord = (w: string): string => folded(w).replace(/[’‘]/g, "'").replace(/[^\p{L}\p{M}\p{N}']/gu, '')
 
 /*
  * A verse the app put up over the sermon's slides, and the slides taking the
@@ -619,7 +621,7 @@ const lineCues = (title: string, own: string, alone: (word: string) => boolean, 
   for (const line of [title, ...own.split('\n')]) {
     const words = tokens(line)
     // A line that names scripture is the verse's to follow (see `slideQuoting`), not words to listen for.
-    if (words.length < 2 || (words.length <= run && parseReferences(line).length > 0)) continue
+    if (words.length < 2 || (words.length <= run && parseReferences(heardInEnglish(line)).length > 0)) continue
     const runs = words.length <= run ? [words] : Array.from({ length: words.length - run + 1 }, (_, k) => words.slice(k, k + run))
     for (const run of runs) if (worth(run) >= LINE_EVIDENCE) cues.set(run.join(' '), run)
   }
@@ -746,7 +748,7 @@ export class DeckFollower {
      * verse ("Isaiah 60") is a pointer, not a quotation, and quotes nothing.
      */
     item.slides.forEach((slide, i) => {
-      for (const ref of parseReferences(verseSeparators(slideText(slide)))) {
+      for (const ref of parseReferences(verseSeparators(heardInEnglish(slideText(slide))))) {
         if (!formatRef(ref).includes(':') || ref.endChapter !== undefined) continue
         const last = Math.min(ref.endVerse ?? ref.verse, ref.verse + 40)
         for (let v = ref.verse; v <= last; v += 1) {

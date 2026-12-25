@@ -17,6 +17,7 @@ import { spawn, execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve as fullPath } from 'node:path'
 import { log } from '../../log'
+import { APP_STORE } from '../../app-store'
 import { POWERPOINT_MAC, renderWithPowerPointMac } from './pptx-mac'
 
 /*
@@ -73,7 +74,8 @@ export interface OfficeProblem {
 
 /** Whether PowerPoint is on this computer to draw slides. Looked up when asked: it can be installed while the app runs. */
 export const hasPowerPoint = (): Promise<boolean> => {
-  if (process.env.AUTOSERMON_NO_POWERPOINT === '1') return Promise.resolve(false)
+  // The App Store's sandbox does not let one app drive another.
+  if (process.env.AUTOSERMON_NO_POWERPOINT === '1' || APP_STORE) return Promise.resolve(false)
   if (process.platform === 'darwin') return Promise.resolve(existsSync(POWERPOINT_MAC))
   if (process.platform !== 'win32') return Promise.resolve(false)
   return new Promise((resolve) => {
@@ -171,7 +173,7 @@ export const renderWithPowerPoint = async (
   copyTo?: string
 ): Promise<OfficeRender | OfficeProblem | null> => {
   // What a church PC without Office does, on one that has it: the suite drives both.
-  if (process.env.AUTOSERMON_NO_POWERPOINT === '1') return null
+  if (process.env.AUTOSERMON_NO_POWERPOINT === '1' || APP_STORE) return null
   if (process.platform === 'darwin') {
     // An old .ppt is read through a .pptx copy, which only the Windows route makes.
     if (copyTo) return null

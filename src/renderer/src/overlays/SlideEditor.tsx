@@ -14,6 +14,8 @@
  * Layout is a resizable three-pane PanelGroup — slides, stage, inspector —
  * persisted per booth via settings.panels.
  */
+import { appLocale, tr, trn, trx } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Background,
@@ -105,43 +107,45 @@ import { keyLabel } from '@/lib/chord'
 type Panel = 'text' | 'html' | 'layer' | 'slide' | 'canvas'
 
 const PANEL_OPTIONS: Array<{ value: Panel; label: string }> = [
-  { value: 'text', label: 'Text' },
+  { value: 'text', label: tr('Text') },
   { value: 'html', label: 'HTML' },
-  { value: 'layer', label: 'Layer' },
-  { value: 'slide', label: 'Slide' },
-  { value: 'canvas', label: 'Canvas' }
+  { value: 'layer', label: tr('Layer') },
+  { value: 'slide', label: tr('Slide') },
+  { value: 'canvas', label: tr('Canvas') }
 ]
 
 const ICONS: Array<[string, string]> = [
-  ['☆', 'star'], ['♡', 'heart'], ['✦', 'sparkle'], ['⚡', 'bolt'], ['—', 'dash'], ['|', 'bar'],
-  ['→', 'arrow right'], ['←', 'arrow left'], ['↑', 'arrow up'], ['↓', 'arrow down'], ['☼', 'sun'],
-  ['♪', 'note'], ['🎙', 'microphone'], ['◉', 'dot'], ['⌂', 'home'], ['✚', 'plus'], ['☎', 'phone'],
-  ['✉', 'mail'], ['⚑', 'flag'], ['◷', 'clock'], ['☺', 'smile'], ['✋', 'hand'], ['♬', 'music'],
-  ['▶', 'play'], ['▭', 'frame'], ['⌾', 'target'], ['☁', 'cloud'], ['✈', 'plane'], ['⚙', 'gear'],
-  ['◈', 'diamond'], ['♜', 'rook'], ['✿', 'flower']
+  ['☆', tr('star')], ['♡', tr('heart')], ['✦', tr('sparkle')], ['⚡', tr('bolt')], ['—', tr('dash')], ['|', tr('bar')],
+  ['→', tr('arrow right')], ['←', tr('arrow left')], ['↑', tr('arrow up')], ['↓', tr('arrow down')], ['☼', tr('sun')],
+  ['♪', tr('note')], ['🎙', tr('microphone')], ['◉', tr('dot')], ['⌂', tr('home')], ['✚', tr('plus')], ['☎', tr('phone')],
+  ['✉', tr('mail')], ['⚑', tr('flag')], ['◷', tr('clock')], ['☺', tr('smile')], ['✋', tr('hand')], ['♬', tr('music')],
+  ['▶', tr('play')], ['▭', tr('frame')], ['⌾', tr('target')], ['☁', tr('cloud')], ['✈', tr('plane')], ['⚙', tr('gear')],
+  ['◈', tr('diamond')], ['♜', tr('rook')], ['✿', tr('flower')]
 ]
 
 const SHAPES: Array<{ name: string; shape: ShapeName; radius: string; corner: number }> = [
-  { name: 'Rectangle', shape: 'rectangle', radius: '0', corner: 0 },
-  { name: 'Rounded box', shape: 'rounded', radius: '4px', corner: 32 },
-  { name: 'Circle', shape: 'circle', radius: '50%', corner: 0 },
-  { name: 'Ellipse', shape: 'ellipse', radius: '50%', corner: 0 },
-  { name: 'Triangle', shape: 'triangle', radius: '0', corner: 0 },
-  { name: 'Star', shape: 'star', radius: '0', corner: 0 },
-  { name: 'Arrow', shape: 'arrow', radius: '0', corner: 0 },
-  { name: 'Parallelogram', shape: 'parallelogram', radius: '0', corner: 0 }
+  { name: tr('Rectangle'), shape: 'rectangle', radius: '0', corner: 0 },
+  { name: tr('Rounded box'), shape: 'rounded', radius: '4px', corner: 32 },
+  { name: tr('Circle'), shape: 'circle', radius: '50%', corner: 0 },
+  { name: tr('Ellipse'), shape: 'ellipse', radius: '50%', corner: 0 },
+  { name: tr('Triangle'), shape: 'triangle', radius: '0', corner: 0 },
+  { name: tr('Star'), shape: 'star', radius: '0', corner: 0 },
+  { name: tr('Arrow'), shape: 'arrow', radius: '0', corner: 0 },
+  { name: tr('Parallelogram'), shape: 'parallelogram', radius: '0', corner: 0 }
 ]
 
 const TRANSITIONS: Array<{ value: TransitionKind; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'fade', label: 'Fade' },
-  { value: 'slide', label: 'Slide' },
-  { value: 'zoom', label: 'Zoom' }
+  { value: 'none', label: tr('None') },
+  { value: 'fade', label: tr('Fade') },
+  { value: 'slide', label: trx('motion', 'Slide') },
+  { value: 'zoom', label: tr('Zoom') }
 ]
 
 const DEFAULT_HTML =
   '<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;' +
-  'text-align:center;font-size:48px;font-weight:600;">Edit HTML in the inspector</div>'
+  'text-align:center;font-size:48px;font-weight:600;">' +
+  tr('Edit HTML in the inspector') +
+  '</div>'
 
 const PANEL_IDS = ['slides', 'inspector']
 /** The left column's own two: the list on top takes what the layers leave. */
@@ -341,13 +345,13 @@ const onPage = (layer: Layer, page: SlideCanvas): Layer => {
 const makeText = (): TextLayer => ({
   id: newId(),
   kind: 'text',
-  name: 'New text',
+  name: tr('New text'),
   rect: centred(1200, 300),
   rotation: 0,
   opacity: 1,
   visible: true,
   locked: false,
-  text: 'New text',
+  text: tr('New text'),
   style: defaultTextStyle({ fontSize: 96, autofit: 'shrink' }),
   highlights: [],
   linkedKey: null
@@ -356,7 +360,7 @@ const makeText = (): TextLayer => ({
 const makeTimer = (timerId = newTimerId(useStore.getState().timers)): TimerLayer => ({
   id: newId(),
   kind: 'timer',
-  name: 'Timer',
+  name: tr('Timer'),
   ...(timerId ? { timerId } : {}),
   rect: centred(1200, 400),
   rotation: 0,
@@ -387,7 +391,7 @@ const makeHtml = (): HtmlLayer => ({
 const makeIcon = (glyph: string, name: string): IconLayer => ({
   id: newId(),
   kind: 'icon',
-  name: `Icon ${name}`,
+  name: tr('Icon {name}', { name }),
   rect: centred(300, 300),
   rotation: 0,
   opacity: 1,
@@ -415,7 +419,7 @@ const makeShape = (spec: (typeof SHAPES)[number]): ShapeLayer => ({
 const makeMedia = (kind: 'image' | 'video', assetId: string | null, url: string | null = null): MediaLayer => ({
   id: newId(),
   kind,
-  name: kind === 'image' ? 'Image' : 'Video',
+  name: kind === 'image' ? tr('Image') : tr('Video'),
   rect: centred(960, 540),
   rotation: 0,
   opacity: 1,
@@ -441,7 +445,7 @@ const asKind = (l: MediaLayer, kind: 'image' | 'video'): MediaLayer =>
     : ({
         ...l,
         kind,
-        ...(l.name === 'Image' || l.name === 'Video' ? { name: kind === 'image' ? 'Image' : 'Video' } : {}),
+        ...(['Image', 'Video', tr('Image'), tr('Video')].includes(l.name) ? { name: kind === 'image' ? tr('Image') : tr('Video') } : {}),
         muted: kind !== 'video'
       } as MediaLayer)
 
@@ -449,7 +453,7 @@ const asKind = (l: MediaLayer, kind: 'image' | 'video'): MediaLayer =>
 const makeVideoInput = (inputId: string | null): VideoInputLayer => ({
   id: newId(),
   kind: 'videoInput',
-  name: 'Video input',
+  name: tr('Video input'),
   rect: centred(960, 540),
   rotation: 0,
   opacity: 1,
@@ -464,7 +468,7 @@ const makeVideoInput = (inputId: string | null): VideoInputLayer => ({
 const makeQr = (): QrLayer => ({
   id: newId(),
   kind: 'qr',
-  name: 'QR code',
+  name: tr('QR code'),
   rect: centred(360, 360),
   rotation: 0,
   opacity: 1,
@@ -547,10 +551,31 @@ type OverlayTarget = { kind: 'prop' | 'messageTheme'; id: string }
  */
 type EntryKind = 'prop' | 'messageTheme' | 'theme'
 
-const ENTRY_COPY: Record<EntryKind, { heading: string; plural: string; add: string; noun: string }> = {
-  prop: { heading: 'Props', plural: 'props', add: 'New prop', noun: 'prop' },
-  messageTheme: { heading: 'Messages', plural: 'message themes', add: 'New message theme', noun: 'message theme' },
-  theme: { heading: 'Themes', plural: 'themes', add: 'New theme', noun: 'theme' }
+const ENTRY_COPY: Record<
+  EntryKind,
+  { heading: string; add: string; rename: string; saved: (count: number) => string; notMade: (reason: string) => string }
+> = {
+  prop: {
+    heading: tr('Props'),
+    add: tr('New prop'),
+    rename: tr('Rename prop'),
+    saved: (count) => trn(count, 'Saved {n} prop', 'Saved {n} props'),
+    notMade: (reason) => tr('Could not make a prop. {reason}', { reason })
+  },
+  messageTheme: {
+    heading: tr('Messages'),
+    add: tr('New message theme'),
+    rename: tr('Rename message theme'),
+    saved: (count) => trn(count, 'Saved {n} message theme', 'Saved {n} message themes'),
+    notMade: (reason) => tr('Could not make a message theme. {reason}', { reason })
+  },
+  theme: {
+    heading: tr('Themes'),
+    add: tr('New theme'),
+    rename: tr('Rename theme'),
+    saved: (count) => trn(count, 'Saved {n} theme', 'Saved {n} themes'),
+    notMade: (reason) => tr('Could not make a theme. {reason}', { reason })
+  }
 }
 
 const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
@@ -672,7 +697,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     try {
       await saveTheme({ ...rec, next, updatedAt: Date.now() })
     } catch (err) {
-      push('error', `Could not change “${rec.name}”. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not change “{name}”. {reason}', { name: rec.name, reason: err instanceof Error ? err.message : String(err) }))
     }
   }
   /** A theme's Look change (Animations): how the layers it shares with the last look move in, saved at once on the library's record as Then move to is. */
@@ -682,7 +707,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     try {
       await saveTheme({ ...rec, move, updatedAt: Date.now() })
     } catch (err) {
-      push('error', `Could not change “${rec.name}”. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not change “{name}”. {reason}', { name: rec.name, reason: err instanceof Error ? err.message : String(err) }))
     }
   }
   /** What this editor is called to the rest of the app while it holds unsaved edits (hooks/useUnsavedWork.ts). */
@@ -695,7 +720,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     else closeOverlays()
   }, [closeOverlayEditor, closeOverlays, overlayMode, unsavedKey])
   const editorTitle =
-    overlay?.kind === 'prop' ? 'Props editor' : overlay?.kind === 'messageTheme' ? 'Message theme editor' : 'Slide editor'
+    overlay?.kind === 'prop' ? tr('Props editor') : overlay?.kind === 'messageTheme' ? tr('Message theme editor') : tr('Slide editor')
 
   const [slideIndex, setSlideIndex] = useState(() =>
     single ? 0 : Math.max(0, Math.min(storeSlideIndex, (item?.slides.length ?? 1) - 1))
@@ -840,7 +865,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!history.dirtyNow()) {
       history.reset(buildDoc(item, null))
     } else {
-      push('warn', 'Changed elsewhere. Your edits will replace those changes.')
+      push('warn', tr('Changed elsewhere. Your edits will replace those changes.'))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, saveSettled])
@@ -891,7 +916,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           key: rk,
           kind: kind ?? 'item',
           id: kind ? key : (itemId ?? key),
-          name: d.name.trim() || 'Untitled',
+          name: d.name.trim() || tr('Untitled'),
           doc: d,
           at: Date.now()
         }).catch(() => undefined)
@@ -1111,7 +1136,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       ...list,
       // In the item's theme; the preset shows only in an item without one.
       ...newSlides([
-        textSlide('New slide', {
+        textSlide(tr('New slide'), {
           background: { type: 'gradient', value: PRESET_BACKGROUNDS[list.length % PRESET_BACKGROUNDS.length] }
         })
       ])
@@ -1371,10 +1396,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   })
   /** On the discard prompts, which entries lose their changes, when it is more than the one in view. */
   const unsavedNote = railEntries.some((r) => r.dirty && r.id !== entryId)
-    ? `Unsaved: ${railEntries
-        .filter((r) => r.dirty)
-        .map((r) => r.name)
-        .join(', ')}`
+    ? tr('Unsaved: {names}', {
+        names: railEntries
+          .filter((r) => r.dirty)
+          .map((r) => r.name)
+          .join(', ')
+      })
     : undefined
 
   /**
@@ -1432,7 +1459,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         switchEntry(made.id, buildDoc(null, made))
       }
     } catch (err) {
-      push('error', `Could not make a ${ENTRY_COPY[kind].noun}. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', ENTRY_COPY[kind].notMade(err instanceof Error ? err.message : String(err)))
     } finally {
       setAdding(false)
     }
@@ -1521,7 +1548,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         switchEntry(copy.id, buildDoc(null, copy))
       }
     } catch (err) {
-      push('error', `Could not duplicate. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not duplicate. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -1544,7 +1571,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // Its draft takes the name too, so Save does not put the old one back.
       history.rename(id, name)
     } catch (err) {
-      push('error', `Could not rename. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not rename. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -1567,7 +1594,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       else await deleteTheme(id)
       history.drop(id)
     } catch (err) {
-      push('error', `Could not delete “${name}”. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not delete “{name}”. {reason}', { name, reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -1578,7 +1605,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // Main names the file and its size when it is written.
       await window.autosermon['doc:export']('theme', [id])
     } catch (err) {
-      push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Export failed. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -1590,10 +1617,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       const up = (useStore.getState().program.props ?? []).some((p) => p.id === id)
       items.push(
         {
-          label: up ? 'Hide' : 'Show',
+          label: up ? tr('Hide') : tr('Show'),
           onSelect: () =>
             void window.autosermon['program:toggleProp'](id).catch((err: unknown) =>
-              push('error', `Could not show “${row.name}”. ${err instanceof Error ? err.message : String(err)}`)
+              push('error', tr('Could not show “{name}”. {reason}', { name: row.name, reason: err instanceof Error ? err.message : String(err) }))
             )
         },
         { sep: true }
@@ -1601,23 +1628,23 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     }
     const rec = kind === 'theme' ? allThemes.find((t) => t.id === id) : undefined
     items.push(
-      { label: 'Rename', onSelect: () => setEntryRename({ id, name: row.name }) },
-      { label: 'Duplicate', onSelect: () => void duplicateEntry(id) }
+      { label: tr('Rename'), onSelect: () => setEntryRename({ id, name: row.name }) },
+      { label: tr('Duplicate'), onSelect: () => void duplicateEntry(id) }
     )
     if (rec) {
       items.push(
         {
-          label: 'Show in menus',
+          label: tr('Show in menus'),
           checked: rec.active,
           onSelect: () =>
             void saveTheme({ ...rec, active: !rec.active, updatedAt: Date.now() }).catch((err: unknown) =>
-              push('error', `Could not change “${row.name}”. ${err instanceof Error ? err.message : String(err)}`)
+              push('error', tr('Could not change “{name}”. {reason}', { name: row.name, reason: err instanceof Error ? err.message : String(err) }))
             )
         },
-        { label: 'Export…', onSelect: () => void exportTheme(id) }
+        { label: tr('Export…'), onSelect: () => void exportTheme(id) }
       )
     }
-    items.push({ sep: true }, { label: 'Delete', danger: true, onSelect: () => setEntryDelete({ id, name: row.name }) })
+    items.push({ sep: true }, { label: tr('Delete'), danger: true, onSelect: () => setEntryDelete({ id, name: row.name }) })
     return items
   }
 
@@ -1626,7 +1653,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!entryDelete || !kind) return undefined
     if (kind !== 'messageTheme') return undefined
     const usedBy = messages.filter((m) => m.themeId === entryDelete.id).length
-    return usedBy > 0 ? `Used by ${usedBy} message${usedBy === 1 ? '' : 's'}` : undefined
+    return usedBy > 0 ? trn(usedBy, 'Used by {n} message', 'Used by {n} messages') : undefined
   })()
 
   /* ------------------------------------------------------------ save */
@@ -1697,10 +1724,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     try {
       const names = await autosave.save(() => write(true))
       const slideCount = doc.slides.length
-      if (names.length === 0) push('warn', 'Nothing to save')
-      else if (!kind) push('success', `Saved ${slideCount} slide${slideCount === 1 ? '' : 's'}`)
-      else if (names.length > 1) push('success', `Saved ${names.length} ${ENTRY_COPY[kind].plural}`)
-      else push('success', kind === 'theme' ? `Saved theme “${names[0]}”` : `Saved “${names[0]}”`)
+      if (names.length === 0) push('warn', tr('Nothing to save'))
+      else if (!kind) push('success', trn(slideCount, 'Saved {n} slide', 'Saved {n} slides'))
+      else if (names.length > 1) push('success', ENTRY_COPY[kind].saved(names.length))
+      else push('success', kind === 'theme' ? tr('Saved theme “{name}”', { name: names[0] }) : tr('Saved “{name}”', { name: names[0] }))
     } catch (err) {
       push('error', saveError(err))
     }
@@ -1747,15 +1774,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         textStyle: primary?.style ?? defaultTextStyle(),
         ...(slots.length ? { textSlots: slots } : {}),
         layers: (src?.layers ?? []).filter((l) => l.kind !== 'text'),
-        sampleText: primary?.text || 'This is a line of text',
+        sampleText: primary?.text || tr('This is a line of text'),
         createdAt: now,
         updatedAt: now
       }
       try {
         await saveTheme(withSize(next, src?.size))
-        push('success', `Created theme “${name}”`)
+        push('success', tr('Created theme “{name}”', { name }))
       } catch (err) {
-        push('error', `Could not save the theme. ${err instanceof Error ? err.message : String(err)}`)
+        push('error', tr('Could not save the theme. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
       }
     },
     [push, saveTheme, slide]
@@ -1803,7 +1830,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // The export says where it went in its own toast.
       await window.autosermon['doc:exportSlideImages'](item.id)
     } catch (err) {
-      push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Export failed. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setExporting(false)
     }
@@ -1921,14 +1948,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // The selected layers when there are any, else the whole slide.
       const copied = copySelection()
       if (copied.length > 0) {
-        push('info', copied.length === 1 ? 'Layer copied' : `${copied.length} layers copied`)
+        push('info', trn(copied.length, 'Layer copied', '{n} layers copied'))
         return
       }
       // A prop or a theme is its one slide, with nowhere to paste a copy of it.
       if (single) return
       copiedSlide = slide
       noteSlideCopied()
-      push('info', 'Slide copied')
+      push('info', tr('Slide copied'))
       return
     }
     if (mod && e.key.toLowerCase() === 'v' && pastesLayers()) {
@@ -2053,7 +2080,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const canSplit = !!target && !!splittable(target)
     return [
       {
-        label: 'Go live',
+        label: tr('Go live'),
         right: keyLabel('Shift+Enter'),
         disabled: !item,
         onSelect: () => {
@@ -2061,7 +2088,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         }
       },
       {
-        label: 'Copy slide',
+        label: tr('Copy slide'),
         right: keyLabel('Mod+C'),
         disabled: single || !target,
         onSelect: () => {
@@ -2070,20 +2097,20 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           noteSlideCopied()
         }
       },
-      { label: 'Duplicate', right: keyLabel('Mod+D'), disabled: single, onSelect: () => duplicateSlide(i) },
-      { label: 'Rename…', disabled: single, onSelect: () => setSlideRename(i) },
+      { label: tr('Duplicate'), right: keyLabel('Mod+D'), disabled: single, onSelect: () => duplicateSlide(i) },
+      { label: tr('Rename…'), disabled: single, onSelect: () => setSlideRename(i) },
       ...(single
         ? []
         : target?.disabled
-          ? [{ label: 'Enable', onSelect: () => updateSlideAt(i, ({ disabled: _off, ...sl }) => sl) }]
-          : [{ label: 'Disable', onSelect: () => updateSlideAt(i, (sl) => ({ ...sl, disabled: true })) }]),
+          ? [{ label: tr('Enable'), onSelect: () => updateSlideAt(i, ({ disabled: _off, ...sl }) => sl) }]
+          : [{ label: tr('Disable'), onSelect: () => updateSlideAt(i, (sl) => ({ ...sl, disabled: true })) }]),
       { sep: true },
       {
-        label: 'Group',
+        label: tr('Group'),
         items: [
-          { label: 'Ungroup', onSelect: () => updateSlideAt(i, (sl) => ({ ...sl, group: undefined })) },
+          { label: tr('Ungroup'), onSelect: () => updateSlideAt(i, (sl) => ({ ...sl, group: undefined })) },
           ...GROUPS.map(([name, color]) => ({
-            label: name,
+            label: shownName(name),
             dot: color,
             checked: target?.group === name,
             onSelect: () => updateSlideAt(i, (sl) => ({ ...sl, group: name }))
@@ -2091,7 +2118,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         ]
       },
       {
-        label: 'Transition',
+        label: tr('Transition'),
         items: TRANSITIONS.map((t) => ({
           label: t.label,
           checked: target?.transition.kind === t.value,
@@ -2100,15 +2127,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         }))
       },
       { sep: true },
-      { label: 'Move up', disabled: i === 0, onSelect: () => moveSlide(i, i - 1) },
-      { label: 'Move down', disabled: i >= slides.length - 1, onSelect: () => moveSlide(i, i + 1) },
+      { label: tr('Move up'), disabled: i === 0, onSelect: () => moveSlide(i, i - 1) },
+      { label: tr('Move down'), disabled: i >= slides.length - 1, onSelect: () => moveSlide(i, i + 1) },
       {
-        label: 'Split on blank lines',
+        label: tr('Split on blank lines'),
         disabled: !canSplit || single,
         onSelect: () => splitSlide(i)
       },
       { sep: true },
-      { label: 'Delete slide', danger: true, disabled: single, onSelect: () => removeSlide(i) }
+      { label: tr('Delete slide'), danger: true, disabled: single, onSelect: () => removeSlide(i) }
     ]
   }
 
@@ -2121,41 +2148,41 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const stack = (how: Restack): (() => void) => () => setLayers(restacked(layers, ids, how))
     return [
       {
-        label: 'Rename',
+        label: tr('Rename'),
         disabled: picked.length > 1,
-        title: picked.length > 1 ? 'Rename one layer at a time' : undefined,
+        title: picked.length > 1 ? tr('Rename one layer at a time') : undefined,
         onSelect: () => setRenaming({ id, name: l.name })
       },
       {
-        label: 'Copy',
+        label: tr('Copy'),
         right: keyLabel('Mod+C'),
         onSelect: () => {
           copyLayers(picked, slide?.id ?? null, page)
-          push('info', picked.length === 1 ? 'Layer copied' : `${picked.length} layers copied`)
+          push('info', trn(picked.length, 'Layer copied', '{n} layers copied'))
         }
       },
-      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(page), onSelect: () => pasteLayers() },
-      { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateLayers(ids) },
+      { label: tr('Paste'), right: keyLabel('Mod+V'), disabled: !clipLayers(page), onSelect: () => pasteLayers() },
+      { label: tr('Duplicate'), right: keyLabel('Mod+D'), onSelect: () => duplicateLayers(ids) },
       {
-        label: 'Bring forward',
+        label: tr('Bring forward'),
         right: keyLabel('Mod+]'),
         disabled: restacked(layers, ids, 'forward') === layers,
         onSelect: stack('forward')
       },
       {
-        label: 'Bring to front',
+        label: tr('Bring to front'),
         right: keyLabel('Mod+Shift+]'),
         disabled: restacked(layers, ids, 'front') === layers,
         onSelect: stack('front')
       },
       {
-        label: 'Send backward',
+        label: tr('Send backward'),
         right: keyLabel('Mod+['),
         disabled: restacked(layers, ids, 'backward') === layers,
         onSelect: stack('backward')
       },
       {
-        label: 'Send to back',
+        label: tr('Send to back'),
         right: keyLabel('Mod+Shift+['),
         disabled: restacked(layers, ids, 'back') === layers,
         onSelect: stack('back')
@@ -2164,7 +2191,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         // Hidden unless every one is showing, so a mixed pick is shown first and hidden by the next.
         const hide = picked.every((x) => x.visible)
         return {
-          label: hide ? 'Hide' : 'Show',
+          label: hide ? tr('Hide') : tr('Show'),
           onSelect: () =>
             setLayers(
               layers.map((x) =>
@@ -2177,7 +2204,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         // Locked unless every one is: a mixed pick is locked first, and unlocked by the next.
         const unlock = picked.every((x) => x.locked)
         return {
-          label: unlock ? 'Unlock' : 'Lock',
+          label: unlock ? tr('Unlock') : tr('Lock'),
           onSelect: () =>
             setLayers(
               layers.map((x) =>
@@ -2188,11 +2215,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       })(),
       { sep: true },
       {
-        label: 'Delete',
+        label: tr('Delete'),
         danger: true,
         right: '⌫',
         disabled: picked.every((x) => x.locked),
-        title: picked.every((x) => x.locked) ? 'Unlock it first' : undefined,
+        title: picked.every((x) => x.locked) ? tr('Unlock it first') : undefined,
         onSelect: () => deleteLayers(ids)
       }
     ]
@@ -2202,21 +2229,21 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const firstInput = useStore.getState().settings?.inputs?.video[0]?.id ?? null
 
   const canvasMenuItems = (): MenuItemSpec[] => [
-    { label: 'Add text box', right: 'T', onSelect: () => insertLayer(newTextBox()) },
-    { label: 'Add timer', onSelect: () => insertNew(makeTimer()) },
-    { label: 'Add HTML layer', onSelect: () => insertNew(makeHtml()) },
-    { label: 'Add video input', onSelect: () => insertNew(makeVideoInput(firstInput)) },
-    { label: 'Add QR code', onSelect: () => insertNew(makeQr()) },
+    { label: tr('Add text box'), right: 'T', onSelect: () => insertLayer(newTextBox()) },
+    { label: tr('Add timer'), onSelect: () => insertNew(makeTimer()) },
+    { label: tr('Add HTML layer'), onSelect: () => insertNew(makeHtml()) },
+    { label: tr('Add video input'), onSelect: () => insertNew(makeVideoInput(firstInput)) },
+    { label: tr('Add QR code'), onSelect: () => insertNew(makeQr()) },
     { sep: true },
-    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(page), onSelect: () => pasteLayers() },
+    { label: tr('Paste'), right: keyLabel('Mod+V'), disabled: !clipLayers(page), onSelect: () => pasteLayers() },
     {
-      label: 'Paste slide',
+      label: tr('Paste slide'),
       right: keyLabel('Mod+V'),
       disabled: !copiedSlide || single,
       onSelect: pasteSlide
     },
     {
-      label: 'Select all layers',
+      label: tr('Select all layers'),
       right: keyLabel('Mod+A'),
       disabled: layers.every((l) => l.locked),
       onSelect: () => {
@@ -2225,18 +2252,18 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         setPanel('layer')
       }
     },
-    { label: 'Deselect', disabled: selection.length === 0, onSelect: () => setSelection([]) },
+    { label: tr('Deselect'), disabled: selection.length === 0, onSelect: () => setSelection([]) },
     { sep: true },
-    { label: 'Slide properties', onSelect: () => setPanel('slide') }
+    { label: tr('Slide properties'), onSelect: () => setPanel('slide') }
   ]
 
   const moreItems: MenuItemSpec[] = [
     // A slide is saved as it is edited; what shows on the screens as it is saved can be sent there without leaving.
-    ...(kind ? [{ label: 'Save', right: keyLabel('Mod+S'), disabled: !anyDirty, onSelect: () => void saveNow() }] : []),
-    ...(overlayMode ? [] : [{ label: 'Save as theme…', onSelect: () => setThemePrompt(true) }]),
+    ...(kind ? [{ label: tr('Save'), right: keyLabel('Mod+S'), disabled: !anyDirty, onSelect: () => void saveNow() }] : []),
+    ...(overlayMode ? [] : [{ label: tr('Save as theme…'), onSelect: () => setThemePrompt(true) }]),
     { sep: true },
     // An item's changes are saved already: back to how it was when the editor opened, or at the last Save.
-    { label: 'Discard changes', danger: true, disabled: kind ? !anyDirty : !history.changed, onSelect: () => setConfirmDiscard(true) }
+    { label: tr('Discard changes'), danger: true, disabled: kind ? !anyDirty : !history.changed, onSelect: () => setConfirmDiscard(true) }
   ]
 
   /* ---------------------------------------------------------- panels */
@@ -2260,18 +2287,18 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const railExport = useStableCallback(() => void exportImages())
 
   const tools: Array<{ glyph: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
-    { glyph: 'T', title: 'Text box', onClick: () => insertLayer(newTextBox()) },
-    { glyph: '◷', title: 'Timer', onClick: () => insertNew(makeTimer()) },
+    { glyph: 'T', title: tr('Text box'), onClick: () => insertLayer(newTextBox()) },
+    { glyph: '◷', title: tr('Timer'), onClick: () => insertNew(makeTimer()) },
     // A picture or a video as a layer on this slide, not a slide of its own: one Media layer, as ProPresenter's, whichever file is picked.
-    { glyph: '▣', title: 'Media', onClick: () => pickMedia('media', 'layer') },
-    { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
-    { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
-    { glyph: '</>', title: 'HTML layer', onClick: () => insertNew(makeHtml()) },
-    { glyph: <CameraIcon size={14} />, title: 'Video input', onClick: () => insertNew(makeVideoInput(firstInput)) },
-    { glyph: '▦', title: 'QR code', onClick: () => insertNew(makeQr()) }
+    { glyph: '▣', title: tr('Media'), onClick: () => pickMedia('media', 'layer') },
+    { glyph: '✦', title: tr('Insert icon'), on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
+    { glyph: '▢', title: tr('Insert shape'), on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
+    { glyph: '</>', title: tr('HTML layer'), onClick: () => insertNew(makeHtml()) },
+    { glyph: <CameraIcon size={14} />, title: tr('Video input'), onClick: () => insertNew(makeVideoInput(firstInput)) },
+    { glyph: '▦', title: tr('QR code'), onClick: () => insertNew(makeQr()) }
   ]
 
-  const iconMatches = ICONS.filter(([, name]) => name.includes(iconQuery.trim().toLowerCase()))
+  const iconMatches = ICONS.filter(([, name]) => name.toLowerCase().includes(iconQuery.trim().toLowerCase()))
 
   /* ------------------------------------------------------ inspectors */
 
@@ -2463,9 +2490,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           themeMode={themeMode}
           nameField={
             overlay?.kind === 'prop'
-              ? { label: 'Prop name', placeholder: 'Untitled prop' }
+              ? { label: tr('Prop name'), placeholder: tr('Untitled prop') }
               : overlay?.kind === 'messageTheme'
-                ? { label: 'Theme name', placeholder: 'Untitled message theme' }
+                ? { label: tr('Theme name'), placeholder: tr('Untitled message theme') }
                 : undefined
           }
           meta={{ name: doc.name, artist: doc.artist, copyright: doc.copyright, ccli: doc.ccli }}
@@ -2524,17 +2551,17 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           <span className={s.title}>{editorTitle}</span>
           <span className={cx(s.sub, 'truncate')}>
             {overlay?.kind === 'prop'
-              ? doc.name || 'Untitled prop'
+              ? doc.name || tr('Untitled prop')
               : overlay?.kind === 'messageTheme'
-                ? doc.name || 'Untitled message theme'
+                ? doc.name || tr('Untitled message theme')
                 : themeMode
-                  ? doc.name || 'Untitled theme'
-                  : doc.name || 'Untitled presentation'}
+                  ? doc.name || tr('Untitled theme')
+                  : doc.name || tr('Untitled presentation')}
           </span>
         </div>
         {themeMode && (
           <span className={s.themePill}>
-            Editing theme
+            {tr('Editing theme')}
           </span>
         )}
 
@@ -2563,12 +2590,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             style={{ top: 36, left: '50%', transform: 'translateX(-50%)', width: 300, zIndex: 80 }}
           >
             <div className={s.popTitle}>
-              Insert icon
+              {tr('Insert icon')}
               <input
                 className={s.popSearch}
-                placeholder="Search"
+                placeholder={tr('Search')}
                 value={iconQuery}
-                aria-label="Search icons"
+                aria-label={tr('Search icons')}
                 onChange={(e) => setIconQuery(e.target.value)}
               />
             </div>
@@ -2578,8 +2605,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                   key={glyph}
                   type="button"
                   className={s.iconCell}
-                  title={`Insert ${name}`}
-                  aria-label={`Insert ${name}`}
+                  title={tr('Insert {name}', { name })}
+                  aria-label={tr('Insert {name}', { name })}
                   onClick={() => insertNew(makeIcon(glyph, name))}
                 >
                   {glyph}
@@ -2587,7 +2614,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               ))}
               {iconMatches.length === 0 && (
                 <p className={s.note} style={{ gridColumn: '1 / -1' }}>
-                  No icon matches “{iconQuery}”
+                  {tr('No icon matches “{query}”', { query: iconQuery })}
                 </p>
               )}
             </div>
@@ -2599,7 +2626,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             className={s.pop}
             style={{ top: 36, left: '50%', transform: 'translateX(-50%)', width: 280, zIndex: 80 }}
           >
-            <div className={s.popTitle}>Insert shape</div>
+            <div className={s.popTitle}>{tr('Insert shape')}</div>
             <div className={s.shapeGrid}>
               {SHAPES.map((sh) => (
                 <button
@@ -2620,8 +2647,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           <button
             type="button"
             className={s.toolBtn}
-            title={`Undo (${keyLabel('Mod+Z')})`}
-            aria-label="Undo"
+            title={tr('Undo ({key})', { key: keyLabel('Mod+Z') })}
+            aria-label={tr('Undo')}
             disabled={!history.canUndo}
             onClick={history.undo}
           >
@@ -2630,8 +2657,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           <button
             type="button"
             className={s.toolBtn}
-            title={`Redo (${keyLabel('Mod+Shift+Z')})`}
-            aria-label="Redo"
+            title={tr('Redo ({key})', { key: keyLabel('Mod+Shift+Z') })}
+            aria-label={tr('Redo')}
             disabled={!history.canRedo}
             onClick={history.redo}
           >
@@ -2646,7 +2673,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => setPop((p) => (p === 'anim' ? null : 'anim'))}
           >
-            Animations
+            {tr('Animations')}
           </button>
           <Popover
             open={pop === 'anim'}
@@ -2670,14 +2697,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                       setPlayToken((t) => t + 1)
                     }}
                   >
-                    ▶ {mode === 'in' ? 'Play entrance' : 'Play exit'}
+                    ▶ {mode === 'in' ? tr('Play entrance') : tr('Play exit')}
                   </button>
                 ))}
               </div>
             </div>
             {/* A theme has no transition to keep, and a prop or a message comes up at the screens' prop fade, so their editors offer none. */}
             {!single && (<>
-            <div className={s.popTitle}>Slide transition</div>
+            <div className={s.popTitle}>{tr('Slide transition')}</div>
             <div className={s.group}>
               {TRANSITIONS.map((t) => (
                 <button
@@ -2696,7 +2723,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             </div>
             <div className={s.fieldLabel} style={{ marginTop: 10 }}>
               <div className={s.rowBetween}>
-                Duration
+                {tr('Duration')}
                 <span className={s.mono}>{slide?.transition.duration ?? 0}ms</span>
               </div>
               <input
@@ -2705,7 +2732,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 max={1500}
                 step={20}
                 value={slide?.transition.duration ?? 220}
-                aria-label="Transition duration"
+                aria-label={tr('Transition duration')}
                 disabled={!slide}
                 onChange={(e) => {
                   updateSlideAt(
@@ -2721,7 +2748,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             </>)}
 
             <div className={s.popTitle} style={{ paddingTop: single ? 0 : 12 }}>
-              Layer animations
+              {tr('Layer animations')}
             </div>
             <MotionPanel
               layers={layers}
@@ -2741,22 +2768,22 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <button
           type="button"
           className={s.ghostBtn}
-          title="More"
-          aria-label="More"
+          title={tr('More')}
+          aria-label={tr('More')}
           disabled={noTarget}
           onClick={(e) => openUnder(e, moreItems, 200)}
         >
           ⋯
         </button>
-        <button type="button" className={s.doneBtn} title="Done (Esc)" onClick={attemptClose}>
-          Done
+        <button type="button" className={s.doneBtn} title={tr('Done (Esc)')} onClick={attemptClose}>
+          {tr('Done')}
         </button>
       </header>
 
       {offer && !noTarget && (
         <div className={s.recoverBar} role="note" data-editor-recover>
           <span className={s.recoverText}>
-            Unsaved changes from {new Date(offer.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+            {tr('Unsaved changes from {date}', { date: new Date(offer.at).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' }) })}
           </span>
           <Button
             size="sm"
@@ -2766,7 +2793,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               setOffer(null)
             }}
           >
-            Restore
+            {tr('Restore')}
           </Button>
           <Button
             size="sm"
@@ -2775,7 +2802,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               setOffer(null)
             }}
           >
-            Discard
+            {tr('Discard')}
           </Button>
         </div>
       )}
@@ -2783,12 +2810,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       {noTarget ? (
         <div className={s.errorPane}>
           <div className={s.errorCard}>
-            <Badge mono>Nothing to edit</Badge>
+            <Badge mono>{tr('Nothing to edit')}</Badge>
             <p className={s.note}>
-              {overlayMode ? 'It may have been deleted' : 'This presentation or theme may have been deleted'}
+              {overlayMode ? tr('It may have been deleted') : tr('This presentation or theme may have been deleted')}
             </p>
             <Button variant="primary" onClick={close}>
-              {overlayMode ? 'Back' : 'Back to service'}
+              {overlayMode ? tr('Back') : tr('Back to service')}
             </Button>
           </div>
         </div>
@@ -2897,11 +2924,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             )}
 
             <div className={s.footer}>
-              <span>Zoom</span>
+              <span>{tr('Zoom')}</span>
               <div className={s.toolGroup} style={{ padding: 0, border: 0, gap: 4 }}>
                 {(
                   [
-                    ['fit', 'Fit'],
+                    ['fit', tr('Fit')],
                     [0.5, '50%'],
                     [1, '100%'],
                     [2, '200%']
@@ -2919,7 +2946,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 ))}
               </div>
               <span className={s.zoomPill}>
-                {zoom === 'fit' ? 'Fit' : 'Manual'} · {zoomPercent}%
+                {zoom === 'fit' ? tr('Fit') : tr('Manual')} · {zoomPercent}%
               </span>
 
               <span className="spacer" />
@@ -2930,18 +2957,18 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 aria-pressed={prefs.rulers}
                 onClick={() => setPrefs({ rulers: !prefs.rulers })}
               >
-                Rulers
+                {tr('Rulers')}
               </button>
               <button
                 type="button"
                 className={cx(s.footBtn, hand && s.footBtnOn)}
-                title="Hand tool (H)"
+                title={tr('Hand tool (H)')}
                 aria-pressed={hand}
                 onClick={() => setHand((v) => !v)}
               >
-                Hand
+                {tr('Hand')}
               </button>
-              <span className={s.dims} title="Canvas size">
+              <span className={s.dims} title={tr('Canvas size')}>
                 {page.width}×{page.height}
               </span>
             </div>
@@ -2971,9 +2998,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <ConfirmDialog
         open={confirmClose}
-        title="Discard changes?"
+        title={tr('Discard changes?')}
         message={unsavedNote}
-        confirmLabel="Discard"
+        confirmLabel={tr('Discard')}
         danger
         onConfirm={() => {
           autosave.letGo()
@@ -2985,9 +3012,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <ConfirmDialog
         open={leaving !== null}
-        title="Discard changes?"
+        title={tr('Discard changes?')}
         message={unsavedNote}
-        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard'}
+        confirmLabel={leaving?.quit ? tr('Discard and quit') : tr('Discard')}
         danger
         onConfirm={() => {
           const quit = leaving?.quit ?? true
@@ -3001,9 +3028,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <ConfirmDialog
         open={confirmDiscard}
-        title="Discard changes?"
+        title={tr('Discard changes?')}
         message={unsavedNote}
-        confirmLabel="Discard"
+        confirmLabel={tr('Discard')}
         danger
         onConfirm={() => {
           if (kind) {
@@ -3016,15 +3043,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           }
           setSelection([])
           setEditingLayerId(null)
-          push('info', 'Changes discarded')
+          push('info', tr('Changes discarded'))
         }}
         onClose={() => setConfirmDiscard(false)}
       />
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename layer"
-        label="Layer name"
+        title={tr('Rename layer')}
+        label={tr('Layer name')}
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
           if (!renaming) return
@@ -3033,7 +3060,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           if (themeMode && target && isThemeBox(target)) {
             const clash = layers.find((o) => o.id !== target.id && isThemeBox(o) && normalName(o.name) === normalName(name))
             if (clash) {
-              push('error', `A text box named “${clash.name}” already exists.`)
+              push('error', tr('A text box named “{name}” already exists.', { name: clash.name }))
               return
             }
           }
@@ -3046,10 +3073,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <>
           <PromptDialog
             open={entryRename !== null}
-            title={`Rename ${ENTRY_COPY[kind].noun}`}
-            label="Name"
+            title={ENTRY_COPY[kind].rename}
+            label={tr('Name')}
             defaultValue={entryRename?.name ?? ''}
-            confirmLabel="Rename"
+            confirmLabel={tr('Rename')}
             onSubmit={(name) => {
               const target = entryRename
               if (target && name.trim()) void renameEntry(target.id, name.trim())
@@ -3058,9 +3085,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           />
           <ConfirmDialog
             open={entryDelete !== null}
-            title={`Delete “${entryDelete?.name ?? ''}”?`}
+            title={tr('Delete “{name}”?', { name: entryDelete?.name ?? '' })}
             message={deleteNote}
-            confirmLabel="Delete"
+            confirmLabel={tr('Delete')}
             danger
             onConfirm={() => {
               const target = entryDelete
@@ -3073,11 +3100,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <PromptDialog
         open={slideRename !== null}
-        title="Rename slide"
-        label="Slide name"
+        title={tr('Rename slide')}
+        label={tr('Slide name')}
         defaultValue={(slideRename !== null && slides[slideRename]?.title) || ''}
-        placeholder={slideRename !== null ? slides[slideRename]?.group || `Slide ${slideRename + 1}` : ''}
-        confirmLabel="Rename"
+        placeholder={slideRename !== null ? shownName(slides[slideRename]?.group ?? '') || tr('Slide {number}', { number: slideRename + 1 }) : ''}
+        confirmLabel={tr('Rename')}
         allowEmpty
         onSubmit={(name) => {
           const at = slideRename
@@ -3089,10 +3116,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <PromptDialog
         open={themePrompt}
-        title="Save as theme"
-        label="Theme name"
-        defaultValue={`${doc.name || 'Untitled'} theme`}
-        confirmLabel="Create theme"
+        title={tr('Save as theme')}
+        label={tr('Theme name')}
+        defaultValue={tr('{name} theme', { name: doc.name || tr('Untitled') })}
+        confirmLabel={tr('Create theme')}
         onSubmit={(name) => void saveAsTheme(name)}
         onClose={() => setThemePrompt(false)}
       />

@@ -67,7 +67,7 @@ describe('/bibles matches the desktop', () => {
 
   it('names the file types Import files accepts, and no others', () => {
     const filters = block(store, 'export const IMPORT_FILTERS', '\n]')
-    const lists = [...filters.matchAll(/name:\s*'([^']*)',\s*extensions:\s*\[([^\]]*)\]/g)].map((m) => ({
+    const lists = [...filters.matchAll(/name:\s*(?:tr\()?'([^']*)'\)?,\s*extensions:\s*\[([^\]]*)\]/g)].map((m) => ({
       name: m[1],
       extensions: [...m[2].matchAll(/'([^']*)'/g)].map((e) => e[1])
     }))

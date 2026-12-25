@@ -1,4 +1,5 @@
 /** Formatting helpers shared across screens. */
+import { appLocale, tr, trn } from '@shared/i18n'
 
 export const pad = (n: number): string => String(Math.abs(Math.trunc(n))).padStart(2, '0')
 
@@ -34,19 +35,19 @@ export const clockTime = (d = new Date()): string =>
 
 /** "10:30 – 10:32" from a start time plus a duration in seconds. */
 export const timeRange = (start: string | undefined, duration: number): string => {
-  if (!start) return `${Math.round(duration / 60)} min`
+  if (!start) return minutes(duration)
   const [h, m] = start.split(':').map(Number)
-  if (Number.isNaN(h) || Number.isNaN(m)) return `${Math.round(duration / 60)} min`
+  if (Number.isNaN(h) || Number.isNaN(m)) return minutes(duration)
   const end = new Date(2000, 0, 1, h, m + Math.round(duration / 60))
   return `${start} – ${pad(end.getHours())}:${pad(end.getMinutes())}`
 }
 
-export const minutes = (seconds: number): string => `${Math.round(seconds / 60)} min`
+export const minutes = (seconds: number): string => tr('{n} min', { n: Math.round(seconds / 60) })
 
 export const relativeDate = (t: number): string => {
   const d = Math.floor((Date.now() - t) / 86_400_000)
-  if (d <= 0) return 'Today'
-  if (d === 1) return 'Yesterday'
-  if (d < 7) return `${d} days ago`
-  return new Date(t).toLocaleDateString()
+  if (d <= 0) return tr('Today')
+  if (d === 1) return tr('Yesterday')
+  if (d < 7) return trn(d, '{n} day ago', '{n} days ago')
+  return new Date(t).toLocaleDateString(appLocale())
 }

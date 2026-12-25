@@ -10,6 +10,7 @@
  * or prop has since been deleted, or that holds only what the library already
  * has, is let go without asking.
  */
+import { appLocale, tr, trx } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Modal } from '@/components/ui'
@@ -18,7 +19,7 @@ import { docOf } from './editor/docs'
 import { sameDoc } from './editor/drafts'
 import s from './overlays.module.css'
 
-const when = (at: number): string => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+const when = (at: number): string => new Date(at).toLocaleString(appLocale(), { dateStyle: 'medium', timeStyle: 'short' })
 
 export const DraftRecoveryModal: React.FC = () => {
   const ready = useStore((st) => st.ready)
@@ -30,10 +31,10 @@ export const DraftRecoveryModal: React.FC = () => {
   /** What a draft is of, from the library as it is now; null when that is gone. */
   const kindOf = (d: EditorDraftRecord): string | null => {
     const st = useStore.getState()
-    if (d.kind === 'item') return st.items.some((i) => i.id === d.id) ? 'Presentation' : null
-    if (d.kind === 'theme') return st.themes.some((t) => t.id === d.id) ? 'Theme' : null
-    if (d.kind === 'prop') return st.props.some((p) => p.id === d.id) ? 'Prop' : null
-    return st.messageThemes.some((t) => t.id === d.id) ? 'Message theme' : null
+    if (d.kind === 'item') return st.items.some((i) => i.id === d.id) ? tr('Presentation') : null
+    if (d.kind === 'theme') return st.themes.some((t) => t.id === d.id) ? tr('Theme') : null
+    if (d.kind === 'prop') return st.props.some((p) => p.id === d.id) ? tr('Prop') : null
+    return st.messageThemes.some((t) => t.id === d.id) ? tr('Message theme') : null
   }
 
   /** The drafts still worth offering; the ones whose document is gone, or saved as it stands, are let go. */
@@ -98,24 +99,24 @@ export const DraftRecoveryModal: React.FC = () => {
     <Modal
       open={open}
       onClose={leave}
-      title="Recovered changes"
+      title={tr('Recovered changes')}
       width={520}
       footer={
         <>
           {drafts.length > 1 && (
             <Button variant="danger" onClick={() => void discard(drafts.map((d) => d.key))}>
-              Discard all
+              {tr('Discard all')}
             </Button>
           )}
           <div className="spacer" />
-          <Button onClick={leave}>{drafts.length > 0 ? 'Later' : 'Close'}</Button>
+          <Button onClick={leave}>{drafts.length > 0 ? tr('Later') : tr('Close')}</Button>
         </>
       }
     >
       {drafts.length === 0 ? (
-        <p className={s.recoverEmpty}>No unsaved changes</p>
+        <p className={s.recoverEmpty}>{tr('No unsaved changes')}</p>
       ) : (
-        <ul className={s.recoverList} aria-label="Recovered changes">
+        <ul className={s.recoverList} aria-label={tr('Recovered changes')}>
           {drafts.map((d) => (
             <li key={d.key} className={s.recoverRow} data-draft={d.key}>
               <div className={s.recoverWhat}>
@@ -124,11 +125,11 @@ export const DraftRecoveryModal: React.FC = () => {
                   {kindOf(d)} · {when(d.at)}
                 </span>
               </div>
-              <Button size="sm" onClick={() => void discard([d.key])} aria-label={`Discard ${d.name}`}>
-                Discard
+              <Button size="sm" onClick={() => void discard([d.key])} aria-label={tr('Discard {name}', { name: d.name })}>
+                {tr('Discard')}
               </Button>
-              <Button size="sm" variant="primary" onClick={() => reopen(d)} aria-label={`Open ${d.name}`}>
-                Open
+              <Button size="sm" variant="primary" onClick={() => reopen(d)} aria-label={tr('Open {name}', { name: d.name })}>
+                {trx('verb', 'Open')}
               </Button>
             </li>
           ))}

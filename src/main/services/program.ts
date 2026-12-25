@@ -5,6 +5,7 @@
  * `ProgramState` to every renderer (operator preview + projection window) and
  * to the network server so browser-based displays stay in lockstep.
  */
+import { tr } from '../../shared/i18n'
 import { screen, type BrowserWindow } from 'electron'
 import { claimOf, outranked, type ShowRank } from './screen-rank'
 import type { ServiceContext, ServiceModule } from '../context'
@@ -208,7 +209,7 @@ const readOutput = (raw: unknown, index: number): Output => {
   const target = o.windowed === true ? null : readTarget(o.target)
   return {
     id,
-    name: str(o.name, `Screen ${index + 1}`),
+    name: str(o.name, tr('Screen {number}', { number: index + 1 })),
     displayId: typeof o.displayId === 'number' ? o.displayId : null,
     windowed: o.windowed === true,
     enabled: o.enabled !== false,
@@ -326,7 +327,7 @@ const looksNow = (): { looks: Look[]; liveLookId: Id } => {
     const live = looks.some((l) => l.id === display?.liveLookId) ? (display?.liveLookId as Id) : looks[0].id
     return { looks, liveLookId: live }
   }
-  const first = lookFromOutputs('Default', ensureOutputs())
+  const first = lookFromOutputs(tr('Default'), ensureOutputs())
   persistLooks([first], first.id)
   return { looks: [first], liveLookId: first.id }
 }
@@ -334,7 +335,7 @@ const looksNow = (): { looks: Look[]; liveLookId: Id } => {
 const persistLooks = (looks: Look[], liveLookId: Id): void => {
   if (!ctx) return
   void ctx.patchSettings({ display: { looks, liveLookId } }).catch((err) => {
-    ctx?.toast('warn', `Could not save the looks: ${errorText(err)}`)
+    ctx?.toast('warn', tr('Could not save the looks: {reason}', { reason: errorText(err) }))
   })
 }
 
@@ -360,12 +361,12 @@ const applyLookById = (id: Id): boolean => {
  */
 const saveLook = (raw: unknown): Look => {
   const coerced = coerceLook(raw)
-  if (!coerced) throw new Error('That is not a look the screens can use.')
+  if (!coerced) throw new Error(tr('That is not a look the screens can use.'))
   const { looks, liveLookId } = looksNow()
   // Two looks of one name could not be told apart in Output › Looks.
   const look = { ...coerced, name: freeLookName(looks.filter((l) => l.id !== coerced.id), coerced.name) }
   const at = looks.findIndex((l) => l.id === look.id)
-  if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(`You can save up to ${MAX_LOOKS} looks. Remove one first.`)
+  if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(tr('You can save up to {max} looks. Remove one first.', { max: MAX_LOOKS }))
   const next = at < 0 ? [...looks, look] : looks.map((l, i) => (i === at ? look : l))
   persistLooks(next, liveLookId)
   if (look.id === liveLookId) {
@@ -383,8 +384,8 @@ const saveLook = (raw: unknown): Look => {
 /** A look thrown away. The last one stays; the live one gives way to the first left, which goes on the screens. */
 const removeLook = (id: Id): Look[] => {
   const { looks, liveLookId } = looksNow()
-  if (!looks.some((l) => l.id === id)) throw new Error('That look is no longer saved.')
-  if (looks.length === 1) throw new Error('At least one look is required.')
+  if (!looks.some((l) => l.id === id)) throw new Error(tr('That look is no longer saved.'))
+  if (looks.length === 1) throw new Error(tr('At least one look is required.'))
   const next = looks.filter((l) => l.id !== id)
   if (id !== liveLookId) {
     persistLooks(next, liveLookId)
@@ -431,7 +432,7 @@ const persistOutputs = (): void => {
   void ctx
     .patchSettings({ display: { outputs } })
     .catch((err) => {
-      ctx?.toast('warn', `Could not save the output setup: ${errorText(err)}`)
+      ctx?.toast('warn', tr('Could not save the output setup: {reason}', { reason: errorText(err) }))
     })
     .finally(() => {
       outputWritesInFlight -= 1
@@ -697,12 +698,12 @@ const ensureOutputs = (): Output[] => {
      */
     const freedByChoice = !firstLook && !arrived.has(display.id)
     const enabled = !(anyOn() && !firstLook) && !onOperatorScreen && !freedByChoice
-    const output = newOutput(first ? 'Main screen' : display.label, display.id, false, enabled)
+    const output = newOutput(first ? tr('Main screen') : display.label, display.id, false, enabled)
     state.outputs = [...state.outputs, output]
     claimed.add(display.id)
     changed = true
     if (!enabled && anyOn() && !firstLook && !freedByChoice) {
-      ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs.`)
+      ctx?.toast('info', tr('{name} connected. Switch it on in Settings → Outputs.', { name: output.name }))
     }
   }
 
@@ -737,7 +738,7 @@ const ensureOutputs = (): Output[] => {
 
   // A machine that reports no monitors at all still needs somewhere to go.
   if (state.outputs.length === 0) {
-    state.outputs = [newOutput('Main screen', null)]
+    state.outputs = [newOutput(tr('Main screen'), null)]
     changed = true
   }
 
@@ -1031,7 +1032,7 @@ const syncOutputs = (): void => {
       const win = createProjectionWindow(output.id, output.displayId, output.windowed, output.name, { target: output.target, size: output.size })
       attach(win, output.id)
     } catch (err) {
-      ctx?.toast('error', `Could not open "${output.name}": ${errorText(err)}`)
+      ctx?.toast('error', tr('Could not open "{name}": {reason}', { name: output.name, reason: errorText(err) }))
     }
   }
 }
@@ -1040,7 +1041,7 @@ const closeOutput = async (): Promise<void> => {
   try {
     closeProjectionWindow()
   } catch (err) {
-    ctx?.toast('warn', `Could not close the output window: ${errorText(err)}`)
+    ctx?.toast('warn', tr('Could not close the output window: {reason}', { reason: errorText(err) }))
   }
   attached.clear()
 }
@@ -1073,7 +1074,7 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
   }
   if (displays().length === 0) {
     set(false)
-    ctx.toast('error', 'No display is available for audience output.')
+    ctx.toast('error', tr('No display is available for audience output.'))
     publish()
     return
   }
@@ -1081,19 +1082,19 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
   if (stage) {
     if (outputs.length === 0) {
       set(false)
-      ctx.toast('warn', 'No stage screen. Add one in Settings → Outputs.')
+      ctx.toast('warn', tr('No stage screen. Add one in Settings → Outputs.'))
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled)) {
       set(false)
-      ctx.toast('warn', 'All stage screens are off. Turn one on in Settings → Outputs.')
+      ctx.toast('warn', tr('All stage screens are off. Turn one on in Settings → Outputs.'))
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled && openable(o))) {
       set(false)
-      ctx.toast('warn', 'No stage display is connected. Check Settings → Outputs.')
+      ctx.toast('warn', tr('No stage display is connected. Check Settings → Outputs.'))
       publish()
       return
     }
@@ -1102,7 +1103,7 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
       syncOutputs()
     } catch (err) {
       set(false)
-      ctx.toast('error', `Could not open the stage screen: ${errorText(err)}`)
+      ctx.toast('error', tr('Could not open the stage screen: {reason}', { reason: errorText(err) }))
     }
     publish()
     return
@@ -1120,19 +1121,19 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
   if (!browserDisplayOn()) {
     if (outputs.length === 0) {
       set(false)
-      ctx.toast('warn', 'No audience screen. Add one in Settings → Outputs.')
+      ctx.toast('warn', tr('No audience screen. Add one in Settings → Outputs.'))
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled)) {
       set(false)
-      ctx.toast('warn', 'All audience screens are off. Turn one on in Settings → Outputs.')
+      ctx.toast('warn', tr('All audience screens are off. Turn one on in Settings → Outputs.'))
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled && openable(o))) {
       set(false)
-      ctx.toast('warn', 'No audience display is connected. Check Settings → Outputs.')
+      ctx.toast('warn', tr('No audience display is connected. Check Settings → Outputs.'))
       publish()
       return
     }
@@ -1142,7 +1143,7 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
     syncOutputs()
   } catch (err) {
     set(false)
-    ctx.toast('error', `Could not open the audience output: ${errorText(err)}`)
+    ctx.toast('error', tr('Could not open the audience output: {reason}', { reason: errorText(err) }))
   }
   publish()
 }
@@ -1192,7 +1193,7 @@ const relocate = async (): Promise<void> => {
   if (displays().length === 0) {
     state.live = false
     state.stageLive = false
-    ctx?.toast('error', 'No display is available for audience output.')
+    ctx?.toast('error', tr('No display is available for audience output.'))
     publish()
     return
   }
@@ -1201,7 +1202,7 @@ const relocate = async (): Promise<void> => {
   } catch (err) {
     state.live = false
     state.stageLive = false
-    ctx?.toast('error', `Could not move the audience output: ${errorText(err)}`)
+    ctx?.toast('error', tr('Could not move the audience output: {reason}', { reason: errorText(err) }))
   }
   publish()
 }
@@ -1254,7 +1255,7 @@ const onDisplaysChanged = (): void => {
   try {
     syncOutputs()
   } catch (err) {
-    ctx.toast('error', `Could not open the audience output: ${errorText(err)}`)
+    ctx.toast('error', tr('Could not open the audience output: {reason}', { reason: errorText(err) }))
   }
 
   if (lost.length > 0) {
@@ -1262,12 +1263,12 @@ const onDisplaysChanged = (): void => {
     ctx.toast(
       'warn',
       lost.length === 1
-        ? `${names} lost its display. Check the display connection.`
-        : `${names} lost their displays. Check the display connections.`
+        ? tr('{names} lost its display. Check the display connection.', { names })
+        : tr('{names} lost their displays. Check the display connections.', { names })
     )
   }
   const back = state.outputs.filter((o) => before.get(o.id)?.showing === false && showing(o, connected))
-  if (back.length > 0) ctx.toast('info', `${back.map((o) => o.name).join(', ')} reconnected.`)
+  if (back.length > 0) ctx.toast('info', tr('{names} reconnected.', { names: back.map((o) => o.name).join(', ') }))
   publish()
 }
 
@@ -1448,7 +1449,7 @@ const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
    * next unrelated publish blanked it mid-service.
    */
   if (!showable(content)) {
-    throw new Error('That is not something the audience display can show.')
+    throw new Error(tr('That is not something the audience display can show.'))
   }
 
   /*
@@ -1658,7 +1659,7 @@ const runCapture = (target: 'stream' | 'recording', op: 'start' | 'stop'): void 
   if (!ctx) return
   // The recorder says itself what it could not start.
   if (target === 'recording') void ctx.invoke(op === 'start' ? 'recorder:start' : 'recorder:stop').catch((err: unknown) => ctx?.toast('warn', err instanceof Error ? err.message : String(err)))
-  else void ctx.invoke(op === 'start' ? 'stream:start' : 'stream:stop').catch(actionFailed(op === 'start' ? 'Could not start the stream' : 'Could not end the stream'))
+  else void ctx.invoke(op === 'start' ? 'stream:start' : 'stream:stop').catch(actionFailed(op === 'start' ? tr('Could not start the stream') : tr('Could not end the stream')))
 }
 
 /** The presses still being made: an ATEM answers each, and a macro's reach it in their order. */
@@ -1674,7 +1675,7 @@ const runSwitcher = (call: SwitcherCall): boolean => {
   const press = switcher ? switcherPress(call, switcher) : null
   if (!ctx || press === null) return false
   const { invoke } = ctx
-  if (press !== 'done') pressing = pressing.then(() => invoke('stream:command', press)).then(() => undefined, actionFailed('Could not work the switcher'))
+  if (press !== 'done') pressing = pressing.then(() => invoke('stream:command', press)).then(() => undefined, actionFailed(tr('Could not work the switcher')))
   return true
 }
 
@@ -1685,7 +1686,7 @@ const runSwitcher = (call: SwitcherCall): boolean => {
  */
 const triggerMacro = (id: unknown): number => {
   const macro = typeof id === 'string' && id ? ctx?.services.library?.getMacro(id) : undefined
-  if (!macro) throw new Error('That macro is no longer in the library.')
+  if (!macro) throw new Error(tr('That macro is no longer in the library.'))
   return runAsMacro(macro)
 }
 
@@ -1948,7 +1949,7 @@ const clearing = (): Transition => ({ ...DEFAULT_TRANSITION })
 const showMedia = (raw: unknown): void => {
   const media = readMedia(raw)
   if (raw !== null && !media) {
-    throw new Error('That is not something the media layer can show.')
+    throw new Error(tr('That is not something the media layer can show.'))
   }
   // A clip sent without a sound of its own (the dock, a slide's media action) has the one the controls were last set to.
   if (media?.type === 'video' && media.muted === undefined) {
@@ -2115,7 +2116,7 @@ const clearMedia = (): void => {
 /** A video input on the layer beneath the media; the same one again keeps its time. */
 const showVideoInput = (inputId: unknown): void => {
   const input = typeof inputId === 'string' ? (ctx?.settings().inputs?.video ?? []).find((i) => i.id === inputId) : undefined
-  if (!input) throw new Error('That video input is not in Settings → Inputs.')
+  if (!input) throw new Error(tr('That video input is not in Settings → Inputs.'))
   if (state.videoInput?.inputId !== input.id) state.videoInput = { inputId: input.id, at: Date.now() }
   publish()
 }
@@ -2136,7 +2137,7 @@ const audioAsset = (id: unknown): MediaAsset | undefined => {
 /** Plays a track on the audio layer, from the start; `queue` is the order Next and Previous follow. */
 const playAudio = (assetId: unknown, queue?: unknown): void => {
   const asset = audioAsset(assetId)
-  if (!asset) throw new Error('That is not an audio file in the media library.')
+  if (!asset) throw new Error(tr('That is not an audio file in the media library.'))
   const order = (Array.isArray(queue) ? queue : []).filter((id): id is string => typeof id === 'string' && !!audioAsset(id))
   state.audio = {
     assetId: asset.id,
@@ -2371,7 +2372,7 @@ const mod: ServiceModule = {
     /** The saved prop, or a readable refusal: the renderer names one by id. */
     const propById = (id: unknown): Prop => {
       const prop = typeof id === 'string' && id ? context.services.library?.getProp(id) : undefined
-      if (!prop) throw new Error('That prop is no longer in the library.')
+      if (!prop) throw new Error(tr('That prop is no longer in the library.'))
       return prop
     }
 
@@ -2404,9 +2405,9 @@ const mod: ServiceModule = {
     const messageById = (id: unknown): { message: Message; theme: MessageTheme } => {
       const library = context.services.library
       const message = typeof id === 'string' && id ? library?.getMessage(id) : undefined
-      if (!message) throw new Error('That message is no longer in the library.')
+      if (!message) throw new Error(tr('That message is no longer in the library.'))
       const theme = library?.messageThemeFor(message)
-      if (!theme) throw new Error('No message themes. Add one in Settings → Themes.')
+      if (!theme) throw new Error(tr('No message themes. Add one in Settings → Themes.'))
       return { message, theme }
     }
 
@@ -2427,9 +2428,9 @@ const mod: ServiceModule = {
         }
       }
       const given = typed ? values : { ...message.values }
-      if (!message.text.trim()) throw new Error('That message has no words.')
+      if (!message.text.trim()) throw new Error(tr('That message has no words.'))
       const missing = missingFields(message.text, given)
-      if (missing.length > 0) throw new Error(`Fill in ${missing.join(', ')}.`)
+      if (missing.length > 0) throw new Error(tr('Fill in {fields}.', { fields: missing.join(', ') }))
       if (typed) context.services.library?.rememberMessageValues(message.id, values)
       return given
     }
@@ -2531,7 +2532,7 @@ const mod: ServiceModule = {
       async (name: string, displayId: number | null, options?: { windowed?: boolean; id?: string; size?: SlideCanvas; target?: ScreenTarget | null }) => {
       const outputs = ensureOutputs()
       const windowed = options?.windowed === true
-      const output = newOutput(name?.trim() || `Screen ${outputs.length + 1}`, windowed ? null : (displayId ?? null), windowed)
+      const output = newOutput(name?.trim() || tr('Screen {number}', { number: outputs.length + 1 }), windowed ? null : (displayId ?? null), windowed)
       const size = keptSize(readSize(options?.size))
       /*
        * On a monitor other screens use parts of, it takes the part asked for,
@@ -2542,7 +2543,7 @@ const mod: ServiceModule = {
       if (display) {
         const used = outputs.filter((o) => !o.windowed && o.displayId === display.id).map((o) => o.target)
         const target = readTarget(options?.target) ?? freePart(used, display.size)
-        if (used.some((t) => partsOverlap(t, target, display.size))) throw new Error('Another output already uses that part of the display.')
+        if (used.some((t) => partsOverlap(t, target, display.size))) throw new Error(tr('Another output already uses that part of the display.'))
         if (target) output.target = target
         output.monitor = memoryOf(display)
       } else {
@@ -2648,7 +2649,7 @@ const mod: ServiceModule = {
     /* Looks: what every audience screen shows, saved and switched to in one go (shared/looks.ts). */
     context.handle('program:looks', async () => looksNow())
     context.handle('program:applyLook', async (id: string) => {
-      if (!applyLookById(id)) throw new Error('That look is no longer saved.')
+      if (!applyLookById(id)) throw new Error(tr('That look is no longer saved.'))
       return looksNow()
     })
     context.handle('program:saveLook', async (look: unknown) => saveLook(look))
@@ -2663,7 +2664,7 @@ const mod: ServiceModule = {
       // Existence first: an id that is not here at all deserves the accurate
       // answer, not a complaint about the one output that does exist.
       const target = outputs.find((o) => o.id === id)
-      if (!target) throw new Error('That output no longer exists.')
+      if (!target) throw new Error(tr('That output no longer exists.'))
       /*
        * A connected monitor cannot be removed, only switched off.
        *
@@ -2676,7 +2677,7 @@ const mod: ServiceModule = {
       // One of several on a monitor can go: the monitor still has the others.
       const shared = outputs.some((o) => o.id !== id && !o.windowed && o.displayId === target.displayId)
       if (!target.windowed && connectedNow && !shared) {
-        throw new Error('A connected display cannot be removed. Switch it off instead.')
+        throw new Error(tr('A connected display cannot be removed. Switch it off instead.'))
       }
       state.outputs = outputs.filter((o) => o.id !== id)
       closeProjectionWindow(id)
@@ -2690,7 +2691,7 @@ const mod: ServiceModule = {
     context.handle('program:updateOutput', async (id: string, patch: Partial<Output>) => {
       const outputs = ensureOutputs()
       const current = outputs.find((o) => o.id === id)
-      if (!current) throw new Error('That output no longer exists.')
+      if (!current) throw new Error(tr('That output no longer exists.'))
 
       // The id is the output's identity; a patch may not reassign it.
       const { id: _ignored, ...rest } = patch
@@ -2800,7 +2801,7 @@ const mod: ServiceModule = {
         try {
           await context.patchSettings({ display: { web: { outputId: null } } })
         } catch (err) {
-          context.toast('warn', `Could not update the web display's screen: ${errorText(err)}`)
+          context.toast('warn', tr("Could not update the web display's screen: {reason}", { reason: errorText(err) }))
         }
       }
       publish()
@@ -2812,7 +2813,7 @@ const mod: ServiceModule = {
       try {
         await context.patchSettings({ display: { displayId } })
       } catch (err) {
-        context.toast('warn', `Could not save the output display: ${errorText(err)}`)
+        context.toast('warn', tr('Could not save the output display: {reason}', { reason: errorText(err) }))
       }
 
       /*
@@ -2875,8 +2876,8 @@ const mod: ServiceModule = {
             displayId: d.id,
             number: i + 1,
             color: displayColor(i),
-            title: names.join(', ') || 'Not used',
-            sub: `${d.label === `Display ${i + 1}` ? d.label : `Display ${i + 1} · ${d.label}`} · ${sizeText(d.size)}`
+            title: names.join(', ') || tr('Not used'),
+            sub: `${d.label === tr('Display {number}', { number: i + 1 }) ? d.label : `${tr('Display {number}', { number: i + 1 })} · ${d.label}`} · ${sizeText(d.size)}`
           }
         })
       )

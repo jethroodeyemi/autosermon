@@ -16,6 +16,7 @@
  * paragraph is handed over again every time it grows, and a name read twice
  * would switch twice.
  */
+import { tr } from '../../../shared/i18n'
 import { spokenForms } from './requests/grammar'
 import type { ServiceContext } from '../../context'
 import type { BibleTranslation } from '../../../shared/types'
@@ -196,7 +197,7 @@ export const createVersionFollower = (ctx: ServiceContext): VersionFollower => (
 
     void ctx.patchSettings({ bible: { defaultTranslation: found.id } })
     ctx.emit({ type: 'transcription:version', id: found.id, said: found.said, at: Date.now() })
-    ctx.toast('info', `Switched to ${found.id}.`)
+    ctx.toast('info', tr('Switched to {id}.', { id: found.id }))
     return found
   }
 })

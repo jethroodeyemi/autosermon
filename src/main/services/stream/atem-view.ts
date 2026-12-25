@@ -9,6 +9,7 @@
  * over here and nowhere else. Everything comes from what the switcher
  * reports about itself, so the panel fits whichever model and firmware it is.
  */
+import { tr } from '../../../shared/i18n'
 import type { AtemState } from 'atem-connection'
 // The enums alone: the package root loads a native font library the app does not need to start.
 import * as Enums from 'atem-connection/dist/enums'
@@ -120,7 +121,7 @@ export const modelName = (state: AtemState): string => {
   const own = state.info.productIdentifier?.trim()
   if (own) return own
   const known = MODEL_NAMES[state.info.model]
-  return known ? `ATEM ${known}` : 'ATEM switcher'
+  return known ? `ATEM ${known}` : tr('ATEM switcher')
 }
 
 /** The firmware the protocol version belongs to: V8_1_1 → "8.1.1". */
@@ -567,8 +568,8 @@ const dskView = (d: AtemState['video']['downstreamKeyers'][number], fps: number)
 /* -------------------------------------------- players and super source */
 
 const poolView = (state: AtemState): Array<{ id: string; name: string }> => [
-  ...state.media.stillPool.flatMap((s, i) => (s?.isUsed ? [{ id: `still:${i}`, name: s.fileName || `Still ${i + 1}` }] : [])),
-  ...state.media.clipPool.flatMap((c, i) => (c?.isUsed ? [{ id: `clip:${i}`, name: c.name || `Clip ${i + 1}` }] : []))
+  ...state.media.stillPool.flatMap((s, i) => (s?.isUsed ? [{ id: `still:${i}`, name: s.fileName || tr('Still {number}', { number: i + 1 }) }] : [])),
+  ...state.media.clipPool.flatMap((c, i) => (c?.isUsed ? [{ id: `clip:${i}`, name: c.name || tr('Clip {number}', { number: i + 1 }) }] : []))
 ]
 
 /** A place in the media pool, by the page's id for it. */
@@ -634,15 +635,15 @@ const SOCKETS: Record<number, string> = { 1001: 'XLR', 1101: 'AES/EBU', 1201: 'R
 const sound = (state: AtemState, id: number): Pick<AudioChannel, 'name' | 'source'> => {
   if (id < 1000) {
     const input = state.inputs[id]
-    return { name: input?.shortName || `Input ${id}`, source: input ? atemKey(id) : null }
+    return { name: input?.shortName || tr('Input {number}', { number: id }), source: input ? atemKey(id) : null }
   }
   if (id > 2000 && id < 2100) {
     const fill = 3000 + (id - 2000) * 10
     return { name: state.inputs[fill]?.shortName || `MP${id - 2000}`, source: state.inputs[fill] ? atemKey(fill) : null }
   }
-  if (id > 1300 && id < 1400) return { name: `Mic ${id - 1300}`, source: null }
+  if (id > 1300 && id < 1400) return { name: tr('Mic {number}', { number: id - 1300 }), source: null }
   if (id > 1500 && id < 1600) return { name: `MADI ${id - 1500}`, source: null }
-  return { name: SOCKETS[id] ?? `Audio ${id}`, source: null }
+  return { name: SOCKETS[id] ?? tr('Audio {number}', { number: id }), source: null }
 }
 
 /** The first of an input's sources is the input as a whole, as the panel's fader is. */
@@ -720,12 +721,12 @@ const streamingView = (state: AtemState): SwitcherView['streaming'] => {
 }
 
 const RECORDING_ERRORS: Partial<Record<Enums.RecordingError, string>> = {
-  [Enums.RecordingError.NoMedia]: 'No drive',
-  [Enums.RecordingError.MediaFull]: 'The drive is full',
-  [Enums.RecordingError.MediaError]: 'The drive has an error',
-  [Enums.RecordingError.MediaUnformatted]: 'The drive is not formatted',
-  [Enums.RecordingError.DroppingFrames]: 'Dropping frames',
-  [Enums.RecordingError.Unknown]: 'Recording error'
+  [Enums.RecordingError.NoMedia]: tr('No drive'),
+  [Enums.RecordingError.MediaFull]: tr('The drive is full'),
+  [Enums.RecordingError.MediaError]: tr('The drive has an error'),
+  [Enums.RecordingError.MediaUnformatted]: tr('The drive is not formatted'),
+  [Enums.RecordingError.DroppingFrames]: tr('Dropping frames'),
+  [Enums.RecordingError.Unknown]: tr('Recording error')
 }
 
 const recordingView = (state: AtemState): SwitcherView['recording'] => {
@@ -758,7 +759,7 @@ export const atemView = (state: AtemState, address: string, cameras: Record<Stre
   const pool = poolView(state)
   const all = inputs(state)
   const auxNames = all.filter((i) => i.internalPortType === Enums.InternalPortType.Auxiliary)
-  const macroName = (i: number): string => state.macro.macroProperties[i]?.name || `Macro ${i + 1}`
+  const macroName = (i: number): string => state.macro.macroProperties[i]?.name || tr('Macro {number}', { number: i + 1 })
   return {
     ...off,
     model: modelName(state),
@@ -789,7 +790,7 @@ export const atemView = (state: AtemState, address: string, cameras: Record<Stre
     cameras,
     outs: state.video.auxilliaries.map((source, i) => ({
       id: String(i),
-      name: auxNames[i]?.longName || `Output ${i + 1}`,
+      name: auxNames[i]?.longName || tr('Output {number}', { number: i + 1 }),
       source: source === undefined ? null : atemKey(source)
     })),
     outSources: outputSources(state),

@@ -18,6 +18,7 @@
  *
  * Hidden slides are left out, as PowerPoint leaves them out of a slide show.
  */
+import { tr, trn } from '../../../shared/i18n'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
@@ -1443,9 +1444,9 @@ export const importPresentation = async (
   onSlide?: (done: number, total: number) => void
 ): Promise<PresentationImport> => {
   const name = basename(path)
-  const deckName = basename(path, extname(path)).trim() || 'Presentation'
+  const deckName = basename(path, extname(path)).trim() || tr('Presentation')
   const store = mediaStore()
-  if (!store) return { item: null, warnings: [`${name}: the media library is not ready yet.`], drawnBy: null }
+  if (!store) return { item: null, warnings: [`${name}: ${tr('the media library is not ready yet.')}`], drawnBy: null }
 
   /*
    * An old .ppt is not XML at all. PowerPoint can read it, and saves a .pptx
@@ -1467,7 +1468,7 @@ export const importPresentation = async (
     if (copy && !drawn && !(as !== 'images' && (await saveAsPptx(path, copy)))) {
       return {
         item: null,
-        warnings: [`${name}: this PowerPoint format cannot be opened. Save it as .pptx and import it again.`],
+        warnings: [`${name}: ${tr('this PowerPoint format cannot be opened. Save it as .pptx and import it again.')}`],
         drawnBy: null
       }
     }
@@ -1476,7 +1477,7 @@ export const importPresentation = async (
     if ('problem' in read) return { item: null, warnings: [`${name}: ${read.problem}`], drawnBy: null }
     const deck = read
     if (deck.slides.length === 0) {
-      return { item: null, warnings: [`${name}: the presentation has no slides.`], drawnBy: null }
+      return { item: null, warnings: [`${name}: ${tr('the presentation has no slides.')}`], drawnBy: null }
     }
     // PowerPoint and the file must agree on the slides, or the pictures cannot be trusted to line up.
     const pictures = drawn && drawn.images.length === deck.slides.length ? drawn : null
@@ -1486,10 +1487,10 @@ export const importPresentation = async (
     const isHidden = (i: number): boolean => Boolean(deck.slides[i]?.hidden || pictures?.hidden[i])
     const wordless = deck.slides.filter((s, i) => !isHidden(i) && !(as === 'text' ? saidOn(i, s).words : saidOn(i, s).notes)).length
     if (wordless && as === 'text') {
-      warnings.push(`${name}: ${count(wordless, 'slide')} with no text ${wordless === 1 ? 'was' : 'were'} left out.`)
+      warnings.push(`${name}: ${trn(wordless, '{n} slide with no text was left out.', '{n} slides with no text were left out.')}`)
     } else if (wordless) {
       warnings.push(
-        `${name}: ${wordless} slide${wordless === 1 ? ' has' : 's have'} no text to follow. Add notes in the slide editor.`
+        `${name}: ${trn(wordless, '{n} slide has no text to follow. Add notes in the slide editor.', '{n} slides have no text to follow. Add notes in the slide editor.')}`
       )
     }
     const page = pageFor(deck)
@@ -1544,20 +1545,28 @@ export const importPresentation = async (
       }
     }
 
-    if (hidden) warnings.push(`${name}: ${hidden} hidden slide${hidden === 1 ? ' was' : 's were'} left out.`)
-    const lost = [charts ? count(charts, 'chart') : '', builder.unseen.size ? count(builder.unseen.size, 'picture') : ''].filter(Boolean)
-    if (lost.length) {
-      const one = charts + builder.unseen.size === 1
-      const how = as === 'images' ? '' : ` Import as images to include ${one ? 'it' : 'them'}.`
-      warnings.push(`${name}: ${lost.join(' and ')} ${one ? 'was' : 'were'} left out.${how}`)
+    if (hidden) warnings.push(`${name}: ${trn(hidden, '{n} hidden slide was left out.', '{n} hidden slides were left out.')}`)
+    const unseen = builder.unseen.size
+    if (charts || unseen) {
+      const lost =
+        charts && unseen
+          ? tr('{charts} and {pictures} were left out.', {
+              charts: trn(charts, '{n} chart', '{n} charts'),
+              pictures: trn(unseen, '{n} picture', '{n} pictures')
+            })
+          : charts
+            ? trn(charts, '{n} chart was left out.', '{n} charts were left out.')
+            : trn(unseen, '{n} picture was left out.', '{n} pictures were left out.')
+      const how = as === 'images' ? '' : ` ${trn(charts + unseen, 'Import as images to include it.', 'Import as images to include them.')}`
+      warnings.push(`${name}: ${lost}${how}`)
     }
     if (as === 'images' && !pictures) {
       warnings.push(
         problem?.fix
-          ? `${name}: PowerPoint could not draw the slides. ${problem.fix}, then import it again.`
+          ? `${name}: ${problem.fix}`
           : problem
-            ? `${name}: PowerPoint could not draw the slides. Check fonts and pictures before the service.`
-            : `${name}: imported without PowerPoint. Check fonts and pictures before the service.`
+            ? `${name}: ${tr('PowerPoint could not draw the slides. Check fonts and pictures before the service.')}`
+            : `${name}: ${tr('imported without PowerPoint. Check fonts and pictures before the service.')}`
       )
     }
     if (slides.length === 0) return { item: null, warnings, drawnBy: null }

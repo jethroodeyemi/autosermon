@@ -6,6 +6,7 @@
  * schema shape as OpenAI. Embeddings come from `/api/embed` (older builds only
  * have the single-prompt `/api/embeddings`).
  */
+import { tr } from '../../../shared/i18n'
 import type { AiCompletionResponse, AiMessage, AiModelInfo, AiToolCall } from '@shared/types'
 import {
   AiError,
@@ -166,7 +167,7 @@ export const ollamaProvider: Provider = {
       signal
     })
 
-    if (res.error) throw new AiError('ollama', `Ollama could not run that model: ${res.error}`)
+    if (res.error) throw new AiError('ollama', tr('Ollama could not run that model: {reason}', { reason: res.error }))
 
     return {
       text: asString(res.message?.content).trim(),
@@ -194,7 +195,7 @@ export const ollamaProvider: Provider = {
     if (!model) {
       throw new AiError(
         'ollama',
-        `Ollama has no embedding model installed. Run "ollama pull ${OLLAMA_EMBED_MODEL}" and try again.`
+        tr('Ollama has no embedding model installed. Run "ollama pull {model}" and try again.', { model: OLLAMA_EMBED_MODEL })
       )
     }
 

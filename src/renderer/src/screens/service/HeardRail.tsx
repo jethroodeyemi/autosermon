@@ -7,6 +7,7 @@
  * refused, or carried out. In suggest mode — which is the default — nothing
  * reaches the screens and every line is an offer waiting for a click.
  */
+import { tr, trx } from '@shared/i18n'
 import React from 'react'
 import type { HeardRequest, ServiceItem } from '@shared/types'
 import { useStore } from '@/store'
@@ -15,9 +16,9 @@ import { songForRequest } from '@/lib/songRequest'
 import s from './service.module.css'
 
 const LABEL: Record<HeardRequest['decision'], string> = {
-  acted: 'Did',
-  offered: 'Offer',
-  declined: 'No'
+  acted: tr('Did'),
+  offered: tr('Offer'),
+  declined: tr('No')
 }
 
 /** "show" -> "Show", "next slide" -> "Next slide": the button's own label. */
@@ -25,7 +26,7 @@ const cap = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) :
 
 const line = (request: HeardRequest): string => {
   const what = [request.action, request.target].filter(Boolean).join(' ')
-  if (request.decision === 'declined') return request.why ?? 'nothing to do'
+  if (request.decision === 'declined') return request.why ?? tr('nothing to do')
   return what || request.action
 }
 
@@ -97,9 +98,9 @@ export const HeardRail: React.FC = React.memo(function HeardRail() {
   const accept = async (request: HeardRequest): Promise<void> => {
     try {
       const done = await window.autosermon['transcribe:requestAccept'](request.id)
-      if (!done) push('warn', 'Could not do that now.')
+      if (!done) push('warn', tr('Could not do that now.'))
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'Could not do that now.')
+      push('error', err instanceof Error ? err.message : tr('Could not do that now.'))
     } finally {
       setDismissed((was) => [...was, request.id])
     }
@@ -108,16 +109,16 @@ export const HeardRail: React.FC = React.memo(function HeardRail() {
   const undo = async (request: HeardRequest): Promise<void> => {
     try {
       const done = await window.autosermon['transcribe:requestUndo'](request.id)
-      push(done ? 'info' : 'warn', done ? 'Undone.' : 'That can no longer be undone.')
+      push(done ? 'info' : 'warn', done ? tr('Undone.') : tr('That can no longer be undone.'))
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'That can no longer be undone.')
+      push('error', err instanceof Error ? err.message : tr('That can no longer be undone.'))
     } finally {
       setDismissed((was) => [...was, request.id])
     }
   }
 
   return (
-    <div className={s.heardRail} aria-label="Requests heard">
+    <div className={s.heardRail} aria-label={tr('Requests heard')}>
       {showing.map((request) => {
         const isSong = request.action === 'song'
         const song = songs.get(request.id) ?? null
@@ -128,30 +129,30 @@ export const HeardRail: React.FC = React.memo(function HeardRail() {
               <span className={s.heardSaid}>“{request.heard.slice(-70)}”</span>{' '}
               {isSong && request.decision === 'offered'
                 ? song
-                  ? `song ${song.name}`
-                  : `song ${request.target} · not in the library`
+                  ? tr('song {name}', { name: song.name })
+                  : tr('song {name} · not in the library', { name: request.target })
                 : line(request)}
             </span>
             {request.decision === 'offered' && !isSong && (
-              <Button size="xs" onClick={() => void accept(request)} title="Do this now">
+              <Button size="xs" onClick={() => void accept(request)} title={tr('Do this now')}>
                 {cap(request.action)}
               </Button>
             )}
             {song && (
-              <Button size="xs" onClick={() => openSong(request, song.id)} title={`Open ${song.name}`}>
-                Open
+              <Button size="xs" onClick={() => openSong(request, song.id)} title={tr('Open {name}', { name: song.name })}>
+                {trx('verb', 'Open')}
               </Button>
             )}
             {request.decision === 'acted' && request.undoUntil && request.undoUntil > now && (
               <Button size="xs" variant="ghost" onClick={() => void undo(request)}>
-                Undo
+                {tr('Undo')}
               </Button>
             )}
             <button
               type="button"
               className={s.iconX}
-              title="Dismiss"
-              aria-label="Dismiss this request"
+              title={tr('Dismiss')}
+              aria-label={tr('Dismiss this request')}
               onClick={() => setDismissed((was) => [...was, request.id])}
             >
               ×

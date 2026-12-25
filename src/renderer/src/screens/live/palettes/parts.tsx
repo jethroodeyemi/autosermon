@@ -1,4 +1,5 @@
 /** What several palettes are made of: a hole cut by brightness, a pattern, a box, and which sources can go where. */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import {
   WIPE_PATTERNS,
@@ -14,6 +15,7 @@ import {
 import { ColorField } from '@/components/ui'
 import { IconChoice, Line, Slider, SourceSelect, Switch, percent } from '../controls'
 import { PatternIcon } from '../icons'
+import { inName } from '../live'
 import css from '../live.module.css'
 
 /** What can fill a key: any source, and here any of the app's screens. */
@@ -43,16 +45,16 @@ export const LumaRows: React.FC<{
   return (
     <>
       {!luma.preMultiplied && holes.length > 0 && (
-        <Line label="Key source">
-          <SourceSelect name={`${name} key source`} value={hole} sources={holes} none="Fill source" onChange={onHole} />
+        <Line label={tr('Key source')}>
+          <SourceSelect name={tr('{name} key source', { name })} value={hole} sources={holes} none={tr('Fill source')} onChange={onHole} />
         </Line>
       )}
-      <Switch label="Pre-multiplied" name={`${name} pre-multiplied`} on={luma.preMultiplied} onChange={(preMultiplied) => onLuma({ preMultiplied })} />
+      <Switch label={tr('Pre-multiplied')} name={tr('{name} pre-multiplied', { name })} on={luma.preMultiplied} onChange={(preMultiplied) => onLuma({ preMultiplied })} />
       {!luma.preMultiplied && (
         <>
-          <Slider label="Clip" name={`${name} clip`} value={luma.clip} reset={0.1} onChange={(clip) => onLuma({ clip })} />
-          <Slider label="Gain" name={`${name} gain`} value={luma.gain} reset={0.7} onChange={(gain) => onLuma({ gain })} />
-          <Switch label="Invert" name={`${name} invert`} on={luma.invert} onChange={(invert) => onLuma({ invert })} />
+          <Slider label={tr('Clip')} name={tr('{name} clip', { name })} value={luma.clip} reset={0.1} onChange={(clip) => onLuma({ clip })} />
+          <Slider label={tr('Gain')} name={tr('{name} gain', { name })} value={luma.gain} reset={0.7} onChange={(gain) => onLuma({ gain })} />
+          <Switch label={tr('Invert')} name={tr('{name} invert', { name })} on={luma.invert} onChange={(invert) => onLuma({ invert })} />
         </>
       )}
     </>
@@ -67,39 +69,39 @@ export const PatternChoice: React.FC<{ name: string; value: WipePattern; onChang
 export const PatternPoint: React.FC<{ name: string; pattern: WipePattern; x: number; y: number; onChange: (at: { x?: number; y?: number }) => void }> = ({ name, pattern, x, y, onChange }) =>
   isIris(pattern) ? (
     <>
-      <Slider label="Position X" name={`${name} position X`} value={x} reset={0.5} onChange={(v) => onChange({ x: v })} />
-      <Slider label="Position Y" name={`${name} position Y`} value={y} reset={0.5} onChange={(v) => onChange({ y: v })} />
+      <Slider label={tr('Position X')} name={tr('{name} position X', { name })} value={x} reset={0.5} onChange={(v) => onChange({ x: v })} />
+      <Slider label={tr('Position Y')} name={tr('{name} position Y', { name })} value={y} reset={0.5} onChange={(v) => onChange({ y: v })} />
     </>
   ) : null
 
 export const PatternRows: React.FC<{ name: string; pattern: PatternKey; onChange: (set: Partial<PatternKey>) => void }> = ({ name, pattern: p, onChange }) => (
   <>
-    <PatternChoice name={`${name} pattern`} value={p.pattern} onChange={(pattern) => onChange({ pattern })} />
-    <Slider label="Size" name={`${name} size`} value={p.size} reset={0.5} onChange={(size) => onChange({ size })} />
-    <Slider label="Softness" name={`${name} softness`} value={p.softness} max={0.5} reset={0} show={(v) => percent(v * 2)} onChange={(softness) => onChange({ softness })} />
+    <PatternChoice name={tr('{name} pattern', { name })} value={p.pattern} onChange={(pattern) => onChange({ pattern })} />
+    <Slider label={tr('Size')} name={tr('{name} size', { name })} value={p.size} reset={0.5} onChange={(size) => onChange({ size })} />
+    <Slider label={tr('Softness')} name={tr('{name} softness', { name })} value={p.softness} max={0.5} reset={0} show={(v) => percent(v * 2)} onChange={(softness) => onChange({ softness })} />
     <PatternPoint name={name} pattern={p.pattern} x={p.x} y={p.y} onChange={onChange} />
-    <Switch label="Invert" name={`${name} invert`} on={p.invert} onChange={(invert) => onChange({ invert })} />
+    <Switch label={tr('Invert')} name={tr('{name} invert', { name })} on={p.invert} onChange={(invert) => onChange({ invert })} />
   </>
 )
 
 const SIDES = [
-  ['left', 'Crop left'],
-  ['right', 'Crop right'],
-  ['top', 'Crop top'],
-  ['bottom', 'Crop bottom']
+  ['left', tr('Crop left')],
+  ['right', tr('Crop right')],
+  ['top', tr('Crop top')],
+  ['bottom', tr('Crop bottom')]
 ] as const
 
 /** A box's place, size and crop. */
 export const BoxRows: React.FC<{ name: string; box: BoxPlace; onChange: (set: Partial<BoxPlace>) => void }> = ({ name, box, onChange }) => (
   <>
-    <Slider label="Position X" name={`${name} position X`} value={box.x} step={0.005} reset={0.5} onChange={(x) => onChange({ x })} />
-    <Slider label="Position Y" name={`${name} position Y`} value={box.y} step={0.005} reset={0.5} onChange={(y) => onChange({ y })} />
-    <Slider label="Size" name={`${name} size`} value={box.size} min={0.05} step={0.005} reset={0.5} onChange={(size) => onChange({ size })} />
+    <Slider label={tr('Position X')} name={tr('{name} position X', { name })} value={box.x} step={0.005} reset={0.5} onChange={(x) => onChange({ x })} />
+    <Slider label={tr('Position Y')} name={tr('{name} position Y', { name })} value={box.y} step={0.005} reset={0.5} onChange={(y) => onChange({ y })} />
+    <Slider label={tr('Size')} name={tr('{name} size', { name })} value={box.size} min={0.05} step={0.005} reset={0.5} onChange={(size) => onChange({ size })} />
     {SIDES.map(([side, label]) => (
       <Slider
         key={side}
         label={label}
-        name={`${name} ${label.toLowerCase()}`}
+        name={`${name} ${inName(label)}`}
         value={box.crop[side]}
         max={0.5}
         step={0.005}
@@ -112,12 +114,12 @@ export const BoxRows: React.FC<{ name: string; box: BoxPlace; onChange: (set: Pa
 
 export const BorderRows: React.FC<{ name: string; border: BoxBorder; onChange: (set: Partial<BoxBorder>) => void }> = ({ name, border, onChange }) => (
   <>
-    <Switch label="Border" name={`${name} border`} on={border.on} onChange={(on) => onChange({ on })} />
+    <Switch label={tr('Border')} name={tr('{name} border', { name })} on={border.on} onChange={(on) => onChange({ on })} />
     {border.on && (
       <>
-        <Slider label="Border width" name={`${name} border width`} value={border.width} max={0.05} step={0.001} reset={0.003} show={(v) => `${(v * 100).toFixed(1)}%`} onChange={(width) => onChange({ width })} />
-        <Line label="Border color">
-          <ColorField value={border.color} title={`${name} border color`} width={84} onChange={(color) => onChange({ color })} />
+        <Slider label={tr('Border width')} name={tr('{name} border width', { name })} value={border.width} max={0.05} step={0.001} reset={0.003} show={(v) => `${(v * 100).toFixed(1)}%`} onChange={(width) => onChange({ width })} />
+        <Line label={tr('Border color')}>
+          <ColorField value={border.color} title={tr('{name} border color', { name })} width={84} onChange={(color) => onChange({ color })} />
         </Line>
       </>
     )}

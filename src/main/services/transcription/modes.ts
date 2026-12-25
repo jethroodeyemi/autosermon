@@ -9,6 +9,9 @@
  * driver funnels its results through a single `emitLine` callback so session
  * bookkeeping has one entry point.
  */
+import { tr } from '../../../shared/i18n'
+import { serverText } from '../../../shared/server-texts'
+import { plainWords } from '../../../shared/words'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { INSTALL_MS, renameWhenFree } from '../../rename'
@@ -24,6 +27,9 @@ import {
   fitsNvidia,
   installNvidiaModel,
   isNvidia as isNvidiaModel,
+  NVIDIA_MULTILINGUAL,
+  nvidiaHears,
+  nvidiaModel,
   modelBytes as nvidiaBytes,
   modelInstalled as nvidiaInstalled,
   nativeFor,
@@ -150,11 +156,7 @@ const bandCut = (pcm: Buffer, fromByte: number, toByte: number): number => {
  * fourteen-word one word for word.
  */
 export const isRepetitionLoop = (text: string): boolean => {
-  const words = text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
+  const words = plainWords(text)
   if (words.length < 24) return false
   for (let span = 1; span * 4 <= words.length && span <= 20; span += 1) {
     for (let start = 0; start + span * 4 <= words.length; start += 1) {
@@ -379,11 +381,11 @@ const requestFailure = (status: number, body: string): string => {
   const nested = error && typeof error === 'object' ? (error as Record<string, unknown>) : null
   const raw = typeof error === 'string' ? error : nested ? readString(nested, 'message') : parsed ? readString(parsed, 'message') : ''
   const said = raw.replace(/\s+/g, ' ').trim()
-  if (/^[A-Z]/.test(said) && said.length <= 200) return /[.!?]$/.test(said) ? said : `${said}.`
-  if (status === 401 || status === 403) return 'The API key was rejected. Check it in Settings → Transcription.'
-  if (status === 429) return 'Too many transcription requests. Try again in a moment.'
-  if (status >= 500) return 'The transcription service is unavailable right now.'
-  return 'The transcription service could not transcribe that audio.'
+  if (/^[A-Z]/.test(said) && said.length <= 200) return /[.!?]$/.test(said) ? serverText(said) : `${said}.`
+  if (status === 401 || status === 403) return tr('The API key was rejected. Check it in Settings → Transcription.')
+  if (status === 429) return tr('Too many transcription requests. Try again in a moment.')
+  if (status >= 500) return tr('The transcription service is unavailable right now.')
+  return tr('The transcription service could not transcribe that audio.')
 }
 
 /* ------------------------------------------------- reconnecting socket base */
@@ -474,7 +476,7 @@ abstract class SocketDriver implements TranscriptionDriver {
       if (!this.running) return
       if (!this.warnedDropped) {
         this.warnedDropped = true
-        this.host.ctx.toast('warn', 'Transcription connection dropped. Reconnecting…')
+        this.host.ctx.toast('warn', tr('Transcription connection dropped. Reconnecting…'))
       }
       this.scheduleRetry()
     })
@@ -687,7 +689,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
        */
       if (!this.warnedBacklog) {
         this.warnedBacklog = true
-        this.host.ctx.toast('warn', 'Transcription fell behind and skipped some audio.')
+        this.host.ctx.toast('warn', tr('Transcription fell behind and skipped some audio.'))
       }
       log.warn(`transcription: dropped a window at ${at.toFixed(1)}s (${this.dropped} so far)`)
       return
@@ -726,7 +728,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
         this.send(wavFromPcm16(pcm), guard.signal),
         new Promise<never>((_, reject) => {
           guard.signal.addEventListener('abort', () =>
-            reject(new Error('The transcription service did not respond in time.'))
+            reject(new Error(tr('The transcription service did not respond in time.')))
           )
         })
       ]).finally(() => clearTimeout(timer))
@@ -1061,7 +1063,7 @@ export const remoteWsUrl = (raw: string): string => {
 }
 
 /** What to say when the other computer answers but keeps its transcript back. */
-const DENIED = 'That computer needs its API token. Add ?token= and the token to the address.'
+const DENIED = tr('That computer needs its API token. Add ?token= and the token to the address.')
 
 /** The one thing to say when the other computer does not answer. */
 const unreachable = (url: string): string => {
@@ -1071,7 +1073,7 @@ const unreachable = (url: string): string => {
   } catch {
     /* say the URL as it is */
   }
-  return `No AutoSermon answered at ${where}. Turn on its local server in Settings → Network.`
+  return tr('No AutoSermon answered at {address}. Turn on its local server in Settings → Network.', { address: where })
 }
 
 /**
@@ -1083,7 +1085,7 @@ const unreachable = (url: string): string => {
  */
 export const testRemote = async (raw: string): Promise<{ ok: boolean; ms?: number; error?: string }> => {
   const url = remoteWsUrl(raw)
-  if (!url) return { ok: false, error: 'Enter the other computer’s address, for example 192.168.1.20:9876.' }
+  if (!url) return { ok: false, error: tr('Enter the other computer’s address, for example 192.168.1.20:9876.') }
   const started = Date.now()
   return new Promise((resolve) => {
     let ws: WebSocket
@@ -1251,7 +1253,7 @@ export const recommendedLocalModel = (
    * accurate whisper model straight away, before anything is timed.
    */
   accelerated = false,
-  /** The recognition language; NVIDIA's pair hears English only. */
+  /** The recognition language; NVIDIA's default pair hears English only. */
   language = 'en'
 ): string => {
   /*
@@ -1261,10 +1263,12 @@ export const recommendedLocalModel = (
    * found and one more, put verses up in a third of the time, settled text
    * seven times sooner, and needs no graphics chip. Whisper is recommended
    * only where the pair will not fit, because whisper's models scale down —
-   * and for any other language, because the pair was trained on English and
-   * writes English words for Spanish speech.
+   * and for a language neither pair hears: the default was trained on English
+   * and writes English words for Spanish speech.
    */
   if (isEnglish(language) && fitsNvidia()) return NVIDIA_DEFAULT
+  // The multilingual pair for a language it hears: the same engine, so a Mac has it too.
+  if (nvidiaHears(NVIDIA_MULTILINGUAL, baseLanguage(language)) && fitsNvidia(nvidiaModel(NVIDIA_MULTILINGUAL))) return NVIDIA_MULTILINGUAL
   /*
    * A measurement beats a guess.
    *
@@ -1370,21 +1374,40 @@ export const localModelBytes = (id: string): number => {
 }
 
 /**
+ * The NVIDIA pair to run for a language, given the one chosen and those
+ * installed; null when none of them hears it.
+ */
+export const pairFor = (chosen: string, language: string, installed: readonly string[]): string | null => {
+  // English on the pair measured for it, where both are here.
+  if (chosen === NVIDIA_MULTILINGUAL && language === 'en' && installed.includes(NVIDIA_DEFAULT)) return NVIDIA_DEFAULT
+  if (nvidiaHears(chosen, language)) return chosen
+  return nvidiaHears(NVIDIA_MULTILINGUAL, language) && installed.includes(NVIDIA_MULTILINGUAL) ? NVIDIA_MULTILINGUAL : null
+}
+
+/**
  * The model Local mode will actually run, which is not always the one chosen.
  *
  * NVIDIA's pair is the default and hears English only. A church that set
  * another language, in setup or in Settings, kept the default and got English
- * words for its Spanish sermon with nothing said. Now a Whisper model stands in
- * for any language but English, and Settings says so beside the choice. The
+ * words for its Spanish sermon with nothing said. Now one that hears the
+ * language stands in: NVIDIA's multilingual pair where it is installed, else a
+ * Whisper model, and Settings says so beside the choice. The
  * setting itself is left alone, so going back to English goes back to the pair.
  */
 export const localModelToRun = async (ctx: ServiceContext, accelerated = false): Promise<string> => {
   const t = ctx.settings().transcription
   const chosen = resolveModelId(t.localModel)
   // An older Mac has no engine for the pair, so it gets the same stand-in.
-  if (!isNvidiaModel(chosen) || (isEnglish(t.language) && nativeFor() !== null)) return chosen
+  const language = baseLanguage(t.language)
+  if (!isNvidiaModel(chosen)) return chosen
+  if (nativeFor() !== null) {
+    const installed = await Promise.all(NVIDIA_MODELS.map(async (def) => ((await nvidiaInstalled(ctx, def)) ? def.id : '')))
+    const pair = pairFor(chosen, language, installed.filter(Boolean))
+    if (pair) return pair
+  }
+  const whisper = await installedWhisper(ctx)
   return whisperStandIn(
-    await installedWhisper(ctx),
+    whisper,
     t.modelSpeed,
     recommendedLocalModel(t.modelSpeed, accelerated, t.language)
   )
@@ -1480,13 +1503,13 @@ export const removeLocalModel = async (
   const whisper = LOCAL_MODELS.find((m) => m.id === id)
   const nvidia = NVIDIA_MODELS.find((m) => m.id === id)
   const name = whisper?.name ?? nvidia?.name
-  if (!name) return { ok: false, error: `Unknown speech model "${id}".` }
+  if (!name) return { ok: false, error: tr('Unknown speech model "{id}".', { id }) }
   if (installing === id || installing === name) {
-    return { ok: false, error: `${name} is downloading. Remove it when the download finishes.` }
+    return { ok: false, error: tr('{name} is downloading. Remove it when the download finishes.', { name }) }
   }
   const t = ctx.settings().transcription
   if (id === resolveModelId(t.localModel) || id === (await localModelToRun(ctx)) || id === busy) {
-    return { ok: false, error: `${name} is in use. Choose another model first.` }
+    return { ok: false, error: tr('{name} is in use. Choose another model first.', { name }) }
   }
   try {
     if (whisper) {
@@ -1511,7 +1534,7 @@ export const removeLocalModel = async (
     return { ok: true }
   } catch (err) {
     log.warn(`transcription: could not remove ${id}`, err)
-    return { ok: false, error: `Could not remove ${name}. Restart AutoSermon and try again.` }
+    return { ok: false, error: tr('Could not remove {name}. Restart AutoSermon and try again.', { name }) }
   }
 }
 
@@ -1585,18 +1608,18 @@ export const benchmarkLocalModel = async (
   if (nvidia) {
     // The picker offers it, so "not one AutoSermon offers" would be false.
     return (await nvidiaEngineInstalled(ctx)) && (await nvidiaInstalled(ctx, nvidia))
-      ? { ok: false, error: `The speed check is not available for ${nvidia.name}.` }
-      : { ok: false, error: 'Install the model before checking its speed.' }
+      ? { ok: false, error: tr('The speed check is not available for {name}.', { name: nvidia.name }) }
+      : { ok: false, error: tr('Install the model before checking its speed.') }
   }
   const def = LOCAL_MODELS.find((m) => m.id === id)
-  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
+  if (!def) return { ok: false, error: tr('Unknown speech model "{id}".', { id }) }
   const model = modelPath(ctx, def)
   if (!sizeLooksComplete(await fileSize(model), def.size)) {
-    return { ok: false, error: 'Install the model before checking its speed.' }
+    return { ok: false, error: tr('Install the model before checking its speed.') }
   }
   const engine = await localEngine(ctx)
   if (!engine.path) {
-    return { ok: false, error: 'The speech engine is not installed.' }
+    return { ok: false, error: tr('The speech engine is not installed.') }
   }
   const threads = engineThreads()
 
@@ -1672,7 +1695,7 @@ export const benchmarkLocalModel = async (
       child.on('error', () => resolve(-1))
       child.on('exit', (value) => resolve(value ?? -1))
     }).finally(() => clearTimeout(watchdog))
-    if (code !== 0) return { ok: false, error: 'The speed check failed.' }
+    if (code !== 0) return { ok: false, error: tr('The speed check failed.') }
 
     const ms = Math.max(1, Date.now() - started)
     return {
@@ -1682,7 +1705,7 @@ export const benchmarkLocalModel = async (
   } catch (err) {
     // A file that is not a program throws a system code ("spawn UNKNOWN"), which tells an operator nothing.
     log.warn(`transcription: the speed check could not run the engine: ${err instanceof Error ? err.message : String(err)}`)
-    return { ok: false, error: 'The speed check failed.' }
+    return { ok: false, error: tr('The speed check failed.') }
   } finally {
     await fs.rm(file, { force: true }).catch(() => undefined)
   }
@@ -1707,10 +1730,10 @@ const downloadToFile = async (
 ): Promise<{ ok: boolean; error?: string }> => {
   const part = `${dest}.part`
   try {
-    if (!progress.quiet) ctx.toast('info', `Downloading ${what.label}…`)
+    if (!progress.quiet) ctx.toast('info', tr('Downloading {name}…', { name: what.label }))
     const res = await fetch(what.url)
     if (!res.ok || !res.body) {
-      const error = 'Download failed. Check the internet connection.'
+      const error = tr('Download failed. Check the internet connection.')
       return { ok: false, error }
     }
     const total = Number(res.headers.get('content-length') ?? 0) || what.expectedBytes
@@ -1741,7 +1764,7 @@ const downloadToFile = async (
       await fs.rm(part, { force: true })
       return {
         ok: false,
-        error: 'The download was incomplete. Check the internet connection and try again.'
+        error: tr('The download was incomplete. Check the internet connection and try again.')
       }
     }
     await renameWhenFree(part, dest, INSTALL_MS)
@@ -1759,7 +1782,7 @@ export const installLocalModel = async (
   progress: InstallProgress = {}
 ): Promise<{ ok: boolean; error?: string }> => {
   if (isNvidiaModel(id)) {
-    if (installing) return { ok: false, error: `Already downloading ${installing}.` }
+    if (installing) return { ok: false, error: tr('Already downloading {name}.', { name: installing }) }
     installing = id
     try {
       // Its own installer: the engine off npm, the weights off Hugging Face.
@@ -1769,9 +1792,9 @@ export const installLocalModel = async (
     }
   }
   const def = LOCAL_MODELS.find((m) => m.id === id)
-  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
+  if (!def) return { ok: false, error: tr('Unknown speech model "{id}".', { id }) }
   if (installing) {
-    return { ok: false, error: `Already downloading ${installing}.` }
+    return { ok: false, error: tr('Already downloading {name}.', { name: installing }) }
   }
 
   const target = modelPath(ctx, def)
@@ -1802,17 +1825,17 @@ export const installLocalModel = async (
       ? { ok: true }
       : await downloadToFile(ctx, { label: def.name, url: def.url, expectedBytes: def.size }, target, progress)
     if (!done.ok) {
-      if (!progress.quiet) ctx.toast('error', `Could not install ${def.name}: ${done.error ?? 'the download failed.'}`)
+      if (!progress.quiet) ctx.toast('error', tr('Could not install {name}: {message}', { name: def.name, message: done.error ?? tr('the download failed.') }))
       return done
     }
     if (!progress.quiet) {
-      ctx.toast('success', `${def.name} installed.`)
+      ctx.toast('success', tr('{name} installed.', { name: def.name }))
       if (engineNote) ctx.toast('warn', engineNote)
     }
     return { ok: true, error: engineNote }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    if (!progress.quiet) ctx.toast('error', `Could not install ${def.name}: ${message}`)
+    if (!progress.quiet) ctx.toast('error', tr('Could not install {name}: {message}', { name: def.name, message }))
     return { ok: false, error: message }
   } finally {
     installing = null
@@ -1998,18 +2021,18 @@ export const installLocalEngine = async (
       ok: false,
       error:
         process.platform === 'darwin'
-          ? 'No speech engine to download for macOS. Install one with “brew install whisper.cpp”.'
-          : 'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
+          ? tr('No speech engine to download for macOS. Install one with “brew install whisper.cpp”.')
+          : tr('No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.')
     }
   }
 
   const dir = engineDir(ctx)
   const staging = `${dir}.part`
   try {
-    if (!progress.quiet) ctx.toast('info', 'Downloading the speech engine…')
+    if (!progress.quiet) ctx.toast('info', tr('Downloading the speech engine…'))
     const listing = await fetch(ENGINE_RELEASE, { headers: { accept: 'application/vnd.github+json' } })
     if (!listing.ok) {
-      return { ok: false, error: 'Could not download the speech engine. Check the internet connection.' }
+      return { ok: false, error: tr('Could not download the speech engine. Check the internet connection.') }
     }
     const release = (await listing.json()) as {
       assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>
@@ -2018,7 +2041,7 @@ export const installLocalEngine = async (
     if (!asset?.browser_download_url) {
       return {
         ok: false,
-        error: 'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
+        error: tr('No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.')
       }
     }
 
@@ -2027,7 +2050,7 @@ export const installLocalEngine = async (
     const archive = path.join(staging, asset.name!)
     const got = await downloadToFile(
       ctx,
-      { label: 'Speech engine', url: asset.browser_download_url, expectedBytes: asset.size ?? 0 },
+      { label: tr('Speech engine'), url: asset.browser_download_url, expectedBytes: asset.size ?? 0 },
       archive,
       progress
     )
@@ -2048,7 +2071,7 @@ export const installLocalEngine = async (
         kept += 1
       }
       if (kept === 0) {
-        return { ok: false, error: 'The downloaded speech engine is incomplete. Try again.' }
+        return { ok: false, error: tr('The downloaded speech engine is incomplete. Try again.') }
       }
     } else {
       /*
@@ -2065,7 +2088,7 @@ export const installLocalEngine = async (
         child.on('close', (code) => {
           if (code === 0) return resolve()
           log.warn(`transcription: tar exited with ${String(code)} unpacking the engine`)
-          reject(new Error('The speech engine could not be unpacked. Try again.'))
+          reject(new Error(tr('The speech engine could not be unpacked. Try again.')))
         })
       })
     }
@@ -2082,20 +2105,20 @@ export const installLocalEngine = async (
      */
     const found = await liftBinary(staging)
     if (!found) {
-      return { ok: false, error: 'The downloaded speech engine is incomplete. Try again.' }
+      return { ok: false, error: tr('The downloaded speech engine is incomplete. Try again.') }
     }
     if (process.platform !== 'win32') await fs.chmod(found, 0o755).catch(() => undefined)
 
     if (!(await engineRuns(found))) {
       return {
         ok: false,
-        error: 'The downloaded speech engine does not run on this computer. Use “Locate engine” to choose another.'
+        error: tr('The downloaded speech engine does not run on this computer. Use “Locate engine” to choose another.')
       }
     }
 
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     await renameWhenFree(staging, dir, INSTALL_MS)
-    if (!progress.quiet) ctx.toast('success', 'Speech engine installed.')
+    if (!progress.quiet) ctx.toast('success', tr('Speech engine installed.'))
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -2953,7 +2976,7 @@ class LocalDriver implements TranscriptionDriver {
      * The same line over and over is the model's runaway, not the preacher's
      * emphasis — a preacher repeats a reference three times, not eight.
      */
-    const key = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+    const key = plainWords(text).join(' ')
     if (key && key === this.lastRepeat) {
       this.repeats += 1
       if (this.repeats >= 8) return
@@ -3012,7 +3035,7 @@ class LocalDriver implements TranscriptionDriver {
       this.server = null
       void server.stop()
       log.warn(`the speech engine would not stay up; using the command line tool${why ? `: ${why}` : ''}`)
-      this.host.ctx.toast('warn', 'The speech engine keeps stopping. Transcription may be slower.')
+      this.host.ctx.toast('warn', tr('The speech engine keeps stopping. Transcription may be slower.'))
       return null
     }
     log.warn(`restarting the speech engine (attempt ${this.restarts})${why ? `: ${why}` : ''}`)
@@ -3100,7 +3123,7 @@ class LocalDriver implements TranscriptionDriver {
       }).finally(() => clearTimeout(watchdog))
       if (code !== 0) {
         log.warn(`transcription: the local engine exited with ${code}: ${err.split(/\r?\n/).filter(Boolean).pop() ?? ''}`)
-        this.host.setState('error', 'Local transcription failed. Check the speech engine in Settings → Transcription.')
+        this.host.setState('error', tr('Local transcription failed. Check the speech engine in Settings → Transcription.'))
         return { text: '', words: [], segments: [] }
       }
       const text = out
@@ -3179,7 +3202,7 @@ const PROVIDER_SECRET: Record<string, SecretProvider> = {
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
-  autosermon: 'AutoSermon Cloud',
+  autosermon: tr('AutoSermon Cloud'),
   openai: 'OpenAI Whisper',
   groq: 'Groq Whisper',
   gemini: 'Google Gemini'
@@ -3194,7 +3217,7 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   if (provider === 'autosermon') {
     if (!CLOUD_TRANSCRIPTION_LIVE) {
       throw new DriverStartError(
-        'AutoSermon Cloud is not available yet. Choose another provider in Settings → Transcription.',
+        tr('AutoSermon Cloud is not available yet. Choose another provider in Settings → Transcription.'),
         true
       )
     }
@@ -3203,7 +3226,7 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
     const token = await ctx.services.account?.token()
     if (!token) {
       throw new DriverStartError(
-        'Sign in to use AutoSermon Cloud transcription.',
+        tr('Sign in to use AutoSermon Cloud transcription.'),
         true
       )
     }
@@ -3214,7 +3237,7 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   const key = await resolveApiKey(ctx, PROVIDER_SECRET[provider] ?? 'cloud')
   if (!key) {
     throw new DriverStartError(
-      `No API key for ${PROVIDER_LABEL[provider] ?? provider}. Add one in Settings → Transcription, or switch to Local.`,
+      tr('No API key for {provider}. Add one in Settings → Transcription, or switch to Local.', { provider: PROVIDER_LABEL[provider] ?? provider }),
       true
     )
   }
@@ -3261,7 +3284,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
     const def = NVIDIA_MODELS.find((m) => m.id === wantedModel)
     if (!def || !(await nvidiaEngineInstalled(ctx)) || !(await nvidiaInstalled(ctx, def))) {
       throw new DriverStartError(
-        `${def?.name ?? wantedModel} is not installed. Install it in Settings → Transcription.`,
+        tr('{name} is not installed. Install it in Settings → Transcription.', { name: def?.name ?? wantedModel }),
         true
       )
     }
@@ -3292,7 +3315,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
    */
   if (standIn && !modelReady) {
     throw new DriverStartError(
-      `${localModelName(chosenModel)} hears English only. Install ${def.name} in Settings → Transcription for this language.`,
+      tr('{chosen} hears English only. Install {name} in Settings → Transcription for this language.', { chosen: localModelName(chosenModel), name: def.name }),
       true
     )
   }
@@ -3310,16 +3333,15 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
        * the way in, and findLocalBinary finds it where brew puts it.
        */
       process.platform === 'darwin'
-        ? 'The speech engine is not installed. Run “brew install whisper.cpp”, or use “Locate engine” in Settings → Transcription.'
-        : 'The speech engine is not installed. ' +
-            'Use “Locate engine” in Settings → Transcription, or switch to Cloud.',
+        ? tr('The speech engine is not installed. Run “brew install whisper.cpp”, or use “Locate engine” in Settings → Transcription.')
+        : tr('The speech engine is not installed. Use “Locate engine” in Settings → Transcription, or switch to Cloud.'),
       true
     )
   }
 
   if (!modelReady) {
     throw new DriverStartError(
-      `${def.name} is not installed. Install it in Settings → Transcription, or switch to Cloud.`,
+      tr('{name} is not installed. Install it in Settings → Transcription, or switch to Cloud.', { name: def.name }),
       true
     )
   }
@@ -3331,7 +3353,7 @@ const createRemoteDriver = (host: DriverHost): TranscriptionDriver => {
   const url = remoteWsUrl(host.ctx.settings().transcription.remoteUrl)
   if (!url) {
     throw new DriverStartError(
-      'No remote AutoSermon address is set. Enter one in Settings → Transcription, for example 192.168.1.20:9876.'
+      tr('No remote AutoSermon address is set. Enter one in Settings → Transcription, for example 192.168.1.20:9876.')
     )
   }
   return new RemoteDriver(host, url)
@@ -3384,7 +3406,7 @@ export const createDriver = async (
         const driver = await driverFor(next, host)
         // Say so plainly: an operator must never wonder which engine is
         // running, especially when the answer changes what leaves the room.
-        host.ctx.toast('warn', `${err.message} Using ${MODE_LABEL[next]} transcription instead.`)
+        host.ctx.toast('warn', `${err.message} ${INSTEAD[next]}`)
         return driver
       } catch {
         // Try the next rung down.
@@ -3394,8 +3416,8 @@ export const createDriver = async (
   }
 }
 
-const MODE_LABEL: Record<TranscriptionMode, string> = {
-  cloud: 'cloud',
-  local: 'local',
-  remote: 'remote'
+const INSTEAD: Record<TranscriptionMode, string> = {
+  cloud: tr('Using cloud transcription instead.'),
+  local: tr('Using local transcription instead.'),
+  remote: tr('Using remote transcription instead.')
 }

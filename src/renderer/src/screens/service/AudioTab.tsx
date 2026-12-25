@@ -7,6 +7,7 @@
  * it is shown, so a filter is also a playlist. The sound comes out of this
  * computer, not the screens (components/ProgramSound.tsx).
  */
+import { appLocale, tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AudioTransport, MediaAsset } from '@shared/types'
@@ -38,14 +39,14 @@ const format = (a: MediaAsset): string => (a.file.split('.').pop() ?? '').toUppe
 const title = (a: MediaAsset): string => a.name.replace(/\.(mp3|m4a|aac|wav|ogg|oga|flac)$/i, '') || a.name
 
 /** Names in the order a person reads them: 2 before 10, capitals aside. One collator, not one per comparison. */
-const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const byName = new Intl.Collator(appLocale(), { numeric: true, sensitivity: 'base' })
 
 /** Sends a transport command, saying so when it fails. */
 const useAudioSend = (): ((command: AudioTransport) => void) => {
   const { push } = useToast()
   return useCallback(
     (command: AudioTransport): void => {
-      void window.autosermon['program:audioTransport'](command).catch((err: unknown) => push('error', `Could not do that. ${errorText(err)}`))
+      void window.autosermon['program:audioTransport'](command).catch((err: unknown) => push('error', tr('Could not do that. {reason}', { reason: errorText(err) })))
     },
     [push]
   )
@@ -77,7 +78,7 @@ const TrackRow = React.memo(function TrackRow({ track: a, up, paused, length, on
       className={cx(r.row, up && !paused && r.live, up && paused && r.held)}
       data-audio-track={a.id}
       data-audio-playing={(up && !paused) || undefined}
-      title={up ? (paused ? `${name} · paused` : `${name} · playing`) : name}
+      title={up ? (paused ? tr('{name} · paused', { name }) : tr('{name} · playing', { name })) : name}
       onClick={() => on.click(a)}
       onDoubleClick={() => on.play(a)}
       onContextMenu={(e) => on.menu(e, a)}
@@ -127,10 +128,10 @@ const AudioControls: React.FC<{ current: MediaAsset | undefined }> = ({ current 
   const volume = useSliderSend(Math.round((audio?.volume ?? 1) * 100), (level) => send({ action: 'volume', level: level / 100 }))
 
   return (
-    <div className={r.audioTransport} data-audio-transport="" aria-label="Audio controls">
+    <div className={r.audioTransport} data-audio-transport="" aria-label={tr('Audio controls')}>
       <div className={r.transportHead}>
         <span className={cx(r.transportName, !current && r.transportIdle)} data-audio-now="" title={current?.name}>
-          {current ? title(current) : 'Nothing playing'}
+          {current ? title(current) : tr('Nothing playing')}
         </span>
         {audio && (
           <span className={r.transportTime} data-audio-time="">
@@ -142,8 +143,8 @@ const AudioControls: React.FC<{ current: MediaAsset | undefined }> = ({ current 
       <input
         type="range"
         className={r.transportBar}
-        aria-label="Position"
-        title="Position"
+        aria-label={tr('Position')}
+        title={tr('Position')}
         min={0}
         max={length ? Math.max(0.1, length) : 1}
         step={0.1}
@@ -154,29 +155,29 @@ const AudioControls: React.FC<{ current: MediaAsset | undefined }> = ({ current 
         onKeyUp={commitDrag}
         onBlur={commitDrag}
       />
-      <div className={r.transportButtons} role="toolbar" aria-label="Playback">
-        <button type="button" className={r.transportBtn} title="Previous" aria-label="Previous" disabled={!audio} onClick={() => send({ action: 'previous' })}>
+      <div className={r.transportButtons} role="toolbar" aria-label={tr('Playback')}>
+        <button type="button" className={r.transportBtn} title={tr('Previous')} aria-label={tr('Previous')} disabled={!audio} onClick={() => send({ action: 'previous' })}>
           <PreviousIcon />
         </button>
         <button
           type="button"
           className={cx(r.transportBtn, r.transportPlay)}
-          title={playing ? 'Pause' : 'Play'}
-          aria-label={playing ? 'Pause' : 'Play'}
+          title={playing ? tr('Pause') : tr('Play')}
+          aria-label={playing ? tr('Pause') : tr('Play')}
           disabled={!audio}
           onClick={() => send({ action: playing ? 'pause' : 'play' })}
         >
           {playing ? <PauseIcon /> : <PlayIcon />}
         </button>
-        <button type="button" className={r.transportBtn} title="Next" aria-label="Next" disabled={!audio} onClick={() => send({ action: 'next' })}>
+        <button type="button" className={r.transportBtn} title={tr('Next')} aria-label={tr('Next')} disabled={!audio} onClick={() => send({ action: 'next' })}>
           <NextIcon />
         </button>
         <span className="spacer" />
         <button
           type="button"
           className={cx(r.transportBtn, audio?.repeat && r.transportOn)}
-          title="Repeat the list"
-          aria-label="Repeat"
+          title={tr('Repeat the list')}
+          aria-label={tr('Repeat')}
           aria-pressed={audio?.repeat ?? false}
           disabled={!audio}
           onClick={() => send({ action: 'repeat', on: !audio?.repeat })}
@@ -186,8 +187,8 @@ const AudioControls: React.FC<{ current: MediaAsset | undefined }> = ({ current 
         <input
           type="range"
           className={r.transportVolume}
-          aria-label="Volume"
-          title={`Volume ${volume.shown}%`}
+          aria-label={tr('Volume')}
+          title={tr('Volume {percent}%', { percent: volume.shown })}
           min={0}
           max={100}
           step={1}
@@ -231,11 +232,11 @@ export const AudioTab: React.FC = () => {
 
   const play = (a: MediaAsset): void => {
     void window.autosermon['program:playAudio'](a.id, shown.map((t) => t.id)).catch((err: unknown) =>
-      push('error', `Could not play “${title(a)}”. ${errorText(err)}`)
+      push('error', tr('Could not play “{name}”. {reason}', { name: title(a), reason: errorText(err) }))
     )
   }
   const clear = (): void => {
-    void clearAudio().catch((err: unknown) => push('error', `Could not clear the audio. ${errorText(err)}`))
+    void clearAudio().catch((err: unknown) => push('error', tr('Could not clear the audio. {reason}', { reason: errorText(err) })))
   }
   /** The one up pauses and plays again; any other starts. */
   const click = (a: MediaAsset): void => {
@@ -248,17 +249,17 @@ export const AudioTab: React.FC = () => {
     const added = await window.autosermon['media:import'](paths)
     const sound = added.filter((a) => a.kind === 'audio').length
     const other = added.length - sound
-    if (sound) push('success', `Added ${sound} audio ${sound === 1 ? 'file' : 'files'}.`)
+    if (sound) push('success', trn(sound, 'Added {n} audio file.', 'Added {n} audio files.'))
     // Pictures and video dropped here still land in the library, where the dock shows them.
-    if (other) push('info', `Added ${other} ${other === 1 ? 'file' : 'files'} to the media dock.`)
+    if (other) push('info', trn(other, 'Added {n} file to the media dock.', 'Added {n} files to the media dock.'))
   }
   const add = async (): Promise<void> => {
     try {
-      const chosen = await window.autosermon['doc:openDialog']([{ name: 'Audio', extensions: AUDIO_EXT }], true)
+      const chosen = await window.autosermon['doc:openDialog']([{ name: tr('Audio'), extensions: AUDIO_EXT }], true)
       if (chosen.canceled || chosen.paths.length === 0) return
       await importPaths(chosen.paths)
     } catch (err) {
-      push('error', `Could not add that audio. ${errorText(err)}`)
+      push('error', tr('Could not add that audio. {reason}', { reason: errorText(err) }))
     }
   }
   const carriesFiles = (e: React.DragEvent): boolean => Array.from(e.dataTransfer.types).includes('Files')
@@ -269,17 +270,17 @@ export const AudioTab: React.FC = () => {
     // A folder is passed over by the importer without a word, so it is named here.
     const { paths, folders } = droppedFiles(e.dataTransfer, (f) => window.autosermon.pathForFile(f))
     if (folders.length) push('warn', folderDropWarning(folders))
-    else if (paths.length === 0) push('warn', 'Could not read that file. Use Add audio instead.')
+    else if (paths.length === 0) push('warn', tr('Could not read that file. Use Add audio instead.'))
     if (paths.length === 0) return
-    void importPaths(paths).catch((err: unknown) => push('error', `Could not add that audio. ${errorText(err)}`))
+    void importPaths(paths).catch((err: unknown) => push('error', tr('Could not add that audio. {reason}', { reason: errorText(err) })))
   }
 
   const menuFor = (a: MediaAsset): MenuItemSpec[] => [
-    { label: current?.id === a.id ? 'Play from the start' : 'Play', onSelect: () => play(a) },
-    ...(current?.id === a.id ? [{ label: paused ? 'Resume' : 'Pause', onSelect: () => send({ action: paused ? 'play' : 'pause' }) }] : []),
-    { label: 'Rename', onSelect: () => setRenaming(a) },
+    { label: current?.id === a.id ? tr('Play from the start') : tr('Play'), onSelect: () => play(a) },
+    ...(current?.id === a.id ? [{ label: paused ? tr('Resume') : tr('Pause'), onSelect: () => send({ action: paused ? 'play' : 'pause' }) }] : []),
+    { label: tr('Rename'), onSelect: () => setRenaming(a) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDoomed([a]) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDoomed([a]) }
   ]
 
   // The rows' handlers: one object for the tab's life, so a memoised row never draws again for a new function.
@@ -294,17 +295,17 @@ export const AudioTab: React.FC = () => {
     []
   )
 
-  const clearTitle = clearKey?.enabled && clearKey.key ? `Clear audio (${keyLabel(clearKey.key)})` : 'Clear audio'
+  const clearTitle = clearKey?.enabled && clearKey.key ? `${tr('Clear audio')} (${keyLabel(clearKey.key)})` : tr('Clear audio')
 
   return (
     <>
       <div className={r.toolbar}>
-        <input className={r.filter} placeholder="Filter" aria-label="Filter audio" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <button type="button" className={r.iconBtn} title="Add audio" aria-label="Add audio" onClick={() => void add()}>
+        <input className={r.filter} placeholder={tr('Filter')} aria-label={tr('Filter audio')} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button type="button" className={r.iconBtn} title={tr('Add audio')} aria-label={tr('Add audio')} onClick={() => void add()}>
           +
         </button>
         <button type="button" className={r.iconBtn} title={clearTitle} disabled={audioId === null} onClick={clear}>
-          Clear
+          {tr('Clear')}
         </button>
       </div>
 
@@ -324,9 +325,9 @@ export const AudioTab: React.FC = () => {
         onDrop={onDrop}
       >
         {shown.length === 0 ? (
-          <p className={r.empty}>{tracks.length === 0 ? 'No audio yet. Press + or drop files here' : `No audio matches “${filter.trim()}”`}</p>
+          <p className={r.empty}>{tracks.length === 0 ? tr('No audio yet. Press + or drop files here') : tr('No audio matches “{text}”', { text: filter.trim() })}</p>
         ) : (
-          <div className={r.list} role="listbox" aria-label="Audio">
+          <div className={r.list} role="listbox" aria-label={tr('Audio')}>
             {shown.map((a) => {
               const up = current?.id === a.id
               return <TrackRow key={a.id} track={a} up={up} paused={up && paused} length={up ? length : 0} on={rowOn} />
@@ -341,15 +342,15 @@ export const AudioTab: React.FC = () => {
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename audio"
-        label="Name"
+        title={tr('Rename audio')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(name) => {
           const target = renaming
           if (!target || !name.trim()) return
           void window.autosermon['media:update'](target.id, { name: name.trim() }).catch((err: unknown) =>
-            push('error', `Could not rename “${target.name}”. ${errorText(err)}`)
+            push('error', tr('Could not rename “{name}”. {reason}', { name: target.name, reason: errorText(err) }))
           )
         }}
         onClose={() => setRenaming(null)}

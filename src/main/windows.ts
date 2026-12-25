@@ -5,6 +5,7 @@
  * media and recordings are served through a privileged custom scheme that is
  * jailed to two directories and supports byte ranges (video scrubbing).
  */
+import { tr } from '../shared/i18n'
 import { app, BrowserWindow, protocol, screen, session, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
@@ -502,7 +503,7 @@ export function createProjectionWindow(
     // name is what tells two of them apart there. A display-bound one is hidden
     // from both, so its title is never seen, but still names the screen for
     // anything that reads window titles (automation, a screen reader).
-    title: name ? `AutoSermon — ${name}` : 'AutoSermon Output',
+    title: name ? `AutoSermon — ${name}` : tr('AutoSermon Output'),
     ...windowIcon(),
     backgroundColor: '#000000',
     skipTaskbar: !windowed,
@@ -636,7 +637,7 @@ export function listDisplays(): DisplayInfo[] {
   }
   return screen.getAllDisplays().map((d, index) => ({
     id: d.id,
-    label: d.label && d.label.trim() ? d.label.trim() : `Display ${index + 1}`,
+    label: d.label && d.label.trim() ? d.label.trim() : tr('Display {number}', { number: index + 1 }),
     bounds: { x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height },
     size: pixelSize(d),
     primary: d.id === primaryId,
@@ -665,7 +666,7 @@ const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 /** The page Identify puts on a monitor: the mark, its number in its colour, and its name. */
-const identifyPage = (card: IdentifyCard): string => `<!doctype html><html><head><meta charset="utf-8"><title>Identify</title>
+const identifyPage = (card: IdentifyCard): string => `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(tr('Identify'))}</title>
 <style>
 html,body{margin:0;height:100%;background:#0b0b0d;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.5vh;box-sizing:border-box;border:1.2vh solid ${card.color}}
@@ -717,7 +718,7 @@ export function identifyDisplays(cards: IdentifyCard[], ms = 5000): number {
       movable: false,
       hasShadow: false,
       backgroundColor: '#0b0b0d',
-      title: `Identify ${card.number}`,
+      title: tr('Identify {number}', { number: card.number }),
       ...(isMac ? { enableLargerThanScreen: true } : {}),
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, spellcheck: false }
     })

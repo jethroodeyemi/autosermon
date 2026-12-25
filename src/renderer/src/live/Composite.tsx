@@ -8,6 +8,7 @@
  * ready, and a cut or a transition only restyles it: a camera is never
  * opened, nor a slide laid out, at the moment it goes to air.
  */
+import { tr } from '@shared/i18n'
 import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { Output, ProgramState, StreamSourceKey, Theme, VideoInput } from '@shared/types'
 import { MAX_INPUTS, type BoxBorder, type BoxPlace, type KeySettings, type PlayerView, type SuperSettings, type SwitcherView } from '@shared/switcher'
@@ -42,7 +43,7 @@ const CENTRED: React.CSSProperties = { ...FILL, display: 'grid', placeItems: 'ce
 
 /* -------------------------------------------------------------- sources */
 
-const failureText = (feed: Feed | undefined): string => (!feed || feed.status === 'opening' ? 'Opening…' : feed.status === 'failed' ? 'Cannot open' : 'Not connected')
+const failureText = (feed: Feed | undefined): string => (!feed || feed.status === 'opening' ? tr('Opening…') : feed.status === 'failed' ? tr('Cannot open') : tr('Not connected'))
 
 /** A camera, framed and corrected as its input says (Settings → Inputs, and the page's camera controls). */
 const CameraPicture: React.FC<{ source: StreamSourceKey; watched: boolean }> = ({ source, watched }) => {

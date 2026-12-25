@@ -19,6 +19,7 @@
  * Pure: types, defaults, reading back, and the geometry of the wipes and
  * boxes, which the pictures are drawn from and the tests read here.
  */
+import { tr, trx } from './i18n'
 import type { AudioInput, Id, StreamSourceKey, VideoInput } from './types'
 
 /* -------------------------------------------------------------- sources */
@@ -36,14 +37,14 @@ export interface SwitcherSource {
 
 /** This computer's own sources, after its cameras. */
 export const OWN_SOURCES: readonly SwitcherSource[] = [
-  { key: 'slides', short: 'Slides', long: 'Slides', kind: 'slides' },
-  { key: 'media:1', short: 'MP1', long: 'Media player 1', kind: 'media' },
-  { key: 'media:2', short: 'MP2', long: 'Media player 2', kind: 'media' },
-  { key: 'super', short: 'SSrc', long: 'Super source', kind: 'super' },
-  { key: 'color:1', short: 'Col1', long: 'Color 1', kind: 'color' },
-  { key: 'color:2', short: 'Col2', long: 'Color 2', kind: 'color' },
-  { key: 'bars', short: 'Bars', long: 'Color bars', kind: 'bars' },
-  { key: 'black', short: 'Blk', long: 'Black', kind: 'black' }
+  { key: 'slides', short: trx('key', 'Slides'), long: tr('Slides'), kind: 'slides' },
+  { key: 'media:1', short: 'MP1', long: tr('Media player 1'), kind: 'media' },
+  { key: 'media:2', short: 'MP2', long: tr('Media player 2'), kind: 'media' },
+  { key: 'super', short: 'SSrc', long: tr('Super source'), kind: 'super' },
+  { key: 'color:1', short: tr('Col1'), long: tr('Color 1'), kind: 'color' },
+  { key: 'color:2', short: tr('Col2'), long: tr('Color 2'), kind: 'color' },
+  { key: 'bars', short: tr('Bars'), long: tr('Color bars'), kind: 'bars' },
+  { key: 'black', short: tr('Blk'), long: tr('Black'), kind: 'black' }
 ]
 
 /** Cameras this computer's switcher takes: the first ones in Settings → Inputs. */
@@ -57,10 +58,10 @@ export const appSources = (video: readonly Pick<VideoInput, 'id' | 'name'>[]): S
 
 /** What a Live screen can show besides a source: this computer's own answer to an ATEM's outputs. */
 export const OUT_SOURCES: readonly SwitcherSource[] = [
-  { key: 'program', short: 'PGM', long: 'Program', kind: 'other' },
-  { key: 'preview', short: 'PVW', long: 'Preview', kind: 'other' },
-  { key: 'multiview', short: 'M/V', long: 'Multiview', kind: 'other' },
-  { key: 'clean', short: 'Clean', long: 'Clean feed', kind: 'other' }
+  { key: 'program', short: 'PGM', long: tr('Program'), kind: 'other' },
+  { key: 'preview', short: 'PVW', long: tr('Preview'), kind: 'other' },
+  { key: 'multiview', short: 'M/V', long: tr('Multiview'), kind: 'other' },
+  { key: 'clean', short: trx('feed', 'Clean'), long: tr('Clean feed'), kind: 'other' }
 ]
 
 /** What a Live screen can show: anything this computer's switcher has, and of an ATEM what a capture device brings in. */
@@ -71,11 +72,11 @@ export const liveScreenSources = (view: { kind: 'app' | 'atem'; outSources: read
 
 export type SwitcherStyle = 'mix' | 'dip' | 'wipe' | 'dve' | 'sting'
 export const SWITCHER_STYLES: ReadonlyArray<{ id: SwitcherStyle; label: string }> = [
-  { id: 'mix', label: 'Mix' },
-  { id: 'dip', label: 'Dip' },
-  { id: 'wipe', label: 'Wipe' },
+  { id: 'mix', label: tr('Mix') },
+  { id: 'dip', label: tr('Dip') },
+  { id: 'wipe', label: tr('Wipe') },
   { id: 'dve', label: 'DVE' },
-  { id: 'sting', label: 'Sting' }
+  { id: 'sting', label: tr('Sting') }
 ]
 
 export type WipePattern =
@@ -100,24 +101,24 @@ export type WipePattern =
 
 /** The ATEM's patterns, by its names and in its order: a pattern's place here is its number there. */
 export const WIPE_PATTERNS: ReadonlyArray<{ id: WipePattern; label: string }> = [
-  { id: 'leftToRight', label: 'Left to right' },
-  { id: 'topToBottom', label: 'Top to bottom' },
-  { id: 'horizontalBarnDoor', label: 'Horizontal barn door' },
-  { id: 'verticalBarnDoor', label: 'Vertical barn door' },
-  { id: 'cornersIn', label: 'Corners in' },
-  { id: 'rectangle', label: 'Rectangle iris' },
-  { id: 'diamond', label: 'Diamond iris' },
-  { id: 'circle', label: 'Circle iris' },
-  { id: 'topLeftBox', label: 'Top left box' },
-  { id: 'topRightBox', label: 'Top right box' },
-  { id: 'bottomRightBox', label: 'Bottom right box' },
-  { id: 'bottomLeftBox', label: 'Bottom left box' },
-  { id: 'topCenterBox', label: 'Top center box' },
-  { id: 'rightCenterBox', label: 'Right center box' },
-  { id: 'bottomCenterBox', label: 'Bottom center box' },
-  { id: 'leftCenterBox', label: 'Left center box' },
-  { id: 'topLeftDiagonal', label: 'Top left diagonal' },
-  { id: 'topRightDiagonal', label: 'Top right diagonal' }
+  { id: 'leftToRight', label: tr('Left to right') },
+  { id: 'topToBottom', label: tr('Top to bottom') },
+  { id: 'horizontalBarnDoor', label: tr('Horizontal barn door') },
+  { id: 'verticalBarnDoor', label: tr('Vertical barn door') },
+  { id: 'cornersIn', label: tr('Corners in') },
+  { id: 'rectangle', label: tr('Rectangle iris') },
+  { id: 'diamond', label: tr('Diamond iris') },
+  { id: 'circle', label: tr('Circle iris') },
+  { id: 'topLeftBox', label: tr('Top left box') },
+  { id: 'topRightBox', label: tr('Top right box') },
+  { id: 'bottomRightBox', label: tr('Bottom right box') },
+  { id: 'bottomLeftBox', label: tr('Bottom left box') },
+  { id: 'topCenterBox', label: tr('Top center box') },
+  { id: 'rightCenterBox', label: tr('Right center box') },
+  { id: 'bottomCenterBox', label: tr('Bottom center box') },
+  { id: 'leftCenterBox', label: tr('Left center box') },
+  { id: 'topLeftDiagonal', label: tr('Top left diagonal') },
+  { id: 'topRightDiagonal', label: tr('Top right diagonal') }
 ]
 
 /** Patterns that open from a point, which can be moved. */
@@ -126,14 +127,14 @@ export const isIris = (pattern: WipePattern): boolean => IRISES.has(pattern)
 
 export type DveMove = 'pushUp' | 'pushDown' | 'pushLeft' | 'pushRight' | 'squeezeUp' | 'squeezeDown' | 'squeezeLeft' | 'squeezeRight'
 export const DVE_MOVES: ReadonlyArray<{ id: DveMove; label: string }> = [
-  { id: 'pushUp', label: 'Push up' },
-  { id: 'pushDown', label: 'Push down' },
-  { id: 'pushLeft', label: 'Push left' },
-  { id: 'pushRight', label: 'Push right' },
-  { id: 'squeezeUp', label: 'Squeeze up' },
-  { id: 'squeezeDown', label: 'Squeeze down' },
-  { id: 'squeezeLeft', label: 'Squeeze left' },
-  { id: 'squeezeRight', label: 'Squeeze right' }
+  { id: 'pushUp', label: tr('Push up') },
+  { id: 'pushDown', label: tr('Push down') },
+  { id: 'pushLeft', label: tr('Push left') },
+  { id: 'pushRight', label: tr('Push right') },
+  { id: 'squeezeUp', label: tr('Squeeze up') },
+  { id: 'squeezeDown', label: tr('Squeeze down') },
+  { id: 'squeezeLeft', label: tr('Squeeze left') },
+  { id: 'squeezeRight', label: tr('Squeeze right') }
 ]
 
 export interface WipeSettings {
@@ -178,18 +179,18 @@ export interface EffectChoice {
   move?: DveMove
 }
 export const EFFECTS: readonly EffectChoice[] = [
-  { id: 'pushUp', label: 'Push up', style: 'dve', move: 'pushUp' },
-  { id: 'pushDown', label: 'Push down', style: 'dve', move: 'pushDown' },
-  { id: 'pushLeft', label: 'Push left', style: 'dve', move: 'pushLeft' },
-  { id: 'pushRight', label: 'Push right', style: 'dve', move: 'pushRight' },
-  { id: 'circle', label: 'Circle iris', style: 'wipe', pattern: 'circle' },
-  { id: 'rectangle', label: 'Rectangle iris', style: 'wipe', pattern: 'rectangle' },
-  { id: 'topLeftDiagonal', label: 'Top left diagonal', style: 'wipe', pattern: 'topLeftDiagonal' },
-  { id: 'topRightDiagonal', label: 'Top right diagonal', style: 'wipe', pattern: 'topRightDiagonal' },
-  { id: 'leftToRight', label: 'Left to right', style: 'wipe', pattern: 'leftToRight' },
-  { id: 'topToBottom', label: 'Top to bottom', style: 'wipe', pattern: 'topToBottom' },
-  { id: 'mix', label: 'Mix', style: 'mix' },
-  { id: 'dip', label: 'Dip', style: 'dip' }
+  { id: 'pushUp', label: tr('Push up'), style: 'dve', move: 'pushUp' },
+  { id: 'pushDown', label: tr('Push down'), style: 'dve', move: 'pushDown' },
+  { id: 'pushLeft', label: tr('Push left'), style: 'dve', move: 'pushLeft' },
+  { id: 'pushRight', label: tr('Push right'), style: 'dve', move: 'pushRight' },
+  { id: 'circle', label: tr('Circle iris'), style: 'wipe', pattern: 'circle' },
+  { id: 'rectangle', label: tr('Rectangle iris'), style: 'wipe', pattern: 'rectangle' },
+  { id: 'topLeftDiagonal', label: tr('Top left diagonal'), style: 'wipe', pattern: 'topLeftDiagonal' },
+  { id: 'topRightDiagonal', label: tr('Top right diagonal'), style: 'wipe', pattern: 'topRightDiagonal' },
+  { id: 'leftToRight', label: tr('Left to right'), style: 'wipe', pattern: 'leftToRight' },
+  { id: 'topToBottom', label: tr('Top to bottom'), style: 'wipe', pattern: 'topToBottom' },
+  { id: 'mix', label: tr('Mix'), style: 'mix' },
+  { id: 'dip', label: tr('Dip'), style: 'dip' }
 ]
 
 /** The panel's Duration buttons, in ms. */
@@ -200,9 +201,9 @@ export const RATE_MS = { min: 100, max: 10_000 }
 
 export type KeyType = 'luma' | 'chroma' | 'pattern' | 'dve'
 export const KEY_TYPES: ReadonlyArray<{ id: KeyType; label: string }> = [
-  { id: 'luma', label: 'Luma' },
-  { id: 'chroma', label: 'Chroma' },
-  { id: 'pattern', label: 'Pattern' },
+  { id: 'luma', label: tr('Luma') },
+  { id: 'chroma', label: tr('Chroma') },
+  { id: 'pattern', label: tr('Pattern') },
   { id: 'dve', label: 'DVE' }
 ]
 
@@ -280,12 +281,12 @@ const NEAR = 0.04 + SMALL / 2
 
 /** The panel's Picture in picture buttons: Key 1 as a box in one of these places. */
 export const PIP_POSITIONS: ReadonlyArray<{ id: PipPosition; label: string; place: BoxPlace }> = [
-  { id: 'topLeft', label: 'Top left', place: { x: NEAR, y: NEAR, size: SMALL, crop: NO_CROP } },
-  { id: 'topRight', label: 'Top right', place: { x: 1 - NEAR, y: NEAR, size: SMALL, crop: NO_CROP } },
-  { id: 'bottomLeft', label: 'Bottom left', place: { x: NEAR, y: 1 - NEAR, size: SMALL, crop: NO_CROP } },
-  { id: 'bottomRight', label: 'Bottom right', place: { x: 1 - NEAR, y: 1 - NEAR, size: SMALL, crop: NO_CROP } },
-  { id: 'leftHalf', label: 'Left half', place: { x: 0.25, y: 0.5, size: 1, crop: { left: 0.25, top: 0, right: 0.25, bottom: 0 } } },
-  { id: 'rightHalf', label: 'Right half', place: { x: 0.75, y: 0.5, size: 1, crop: { left: 0.25, top: 0, right: 0.25, bottom: 0 } } }
+  { id: 'topLeft', label: tr('Top left'), place: { x: NEAR, y: NEAR, size: SMALL, crop: NO_CROP } },
+  { id: 'topRight', label: tr('Top right'), place: { x: 1 - NEAR, y: NEAR, size: SMALL, crop: NO_CROP } },
+  { id: 'bottomLeft', label: tr('Bottom left'), place: { x: NEAR, y: 1 - NEAR, size: SMALL, crop: NO_CROP } },
+  { id: 'bottomRight', label: tr('Bottom right'), place: { x: 1 - NEAR, y: 1 - NEAR, size: SMALL, crop: NO_CROP } },
+  { id: 'leftHalf', label: tr('Left half'), place: { x: 0.25, y: 0.5, size: 1, crop: { left: 0.25, top: 0, right: 0.25, bottom: 0 } } },
+  { id: 'rightHalf', label: tr('Right half'), place: { x: 0.75, y: 0.5, size: 1, crop: { left: 0.25, top: 0, right: 0.25, bottom: 0 } } }
 ]
 
 const close = (a: number, b: number): boolean => Math.abs(a - b) < 0.006
@@ -326,11 +327,11 @@ const box = (x: number, y: number, size: number, crop: Partial<BoxPlace['crop']>
 
 /** Four boxes laid out the ways an ATEM's super source presets lay them. */
 export const SUPER_LAYOUTS: readonly SuperLayout[] = [
-  { id: 'sideBySide', label: 'Side by side', boxes: [box(0.255, 0.5, 0.47), box(0.745, 0.5, 0.47), null, null] },
-  { id: 'bigLeft', label: 'Big left', boxes: [box(0.36, 0.5, 0.66), box(0.85, 0.66, 0.26), null, null] },
-  { id: 'bigRight', label: 'Big right', boxes: [box(0.64, 0.5, 0.66), box(0.15, 0.66, 0.26), null, null] },
-  { id: 'three', label: 'One and two', boxes: [box(0.335, 0.5, 0.61), box(0.825, 0.335, 0.31), box(0.825, 0.665, 0.31), null] },
-  { id: 'four', label: 'Four', boxes: [box(0.255, 0.255, 0.47), box(0.745, 0.255, 0.47), box(0.255, 0.745, 0.47), box(0.745, 0.745, 0.47)] }
+  { id: 'sideBySide', label: tr('Side by side'), boxes: [box(0.255, 0.5, 0.47), box(0.745, 0.5, 0.47), null, null] },
+  { id: 'bigLeft', label: tr('Big left'), boxes: [box(0.36, 0.5, 0.66), box(0.85, 0.66, 0.26), null, null] },
+  { id: 'bigRight', label: tr('Big right'), boxes: [box(0.64, 0.5, 0.66), box(0.15, 0.66, 0.26), null, null] },
+  { id: 'three', label: tr('One and two'), boxes: [box(0.335, 0.5, 0.61), box(0.825, 0.335, 0.31), box(0.825, 0.665, 0.31), null] },
+  { id: 'four', label: tr('Four'), boxes: [box(0.255, 0.255, 0.47), box(0.745, 0.255, 0.47), box(0.255, 0.745, 0.47), box(0.745, 0.745, 0.47)] }
 ]
 
 /* ---------------------------------------------------------------- audio */
@@ -370,16 +371,16 @@ export interface SwitcherLevels {
 
 export type CameraControlId = 'gain' | 'black' | 'iris' | 'shutter' | 'focus' | 'zoom' | 'whiteBalance' | 'tint' | 'contrast' | 'saturation'
 export const CAMERA_CONTROLS: ReadonlyArray<{ id: CameraControlId; label: string }> = [
-  { id: 'gain', label: 'Gain' },
-  { id: 'black', label: 'Black level' },
-  { id: 'iris', label: 'Iris' },
-  { id: 'shutter', label: 'Shutter' },
-  { id: 'focus', label: 'Focus' },
-  { id: 'zoom', label: 'Zoom' },
-  { id: 'whiteBalance', label: 'White balance' },
-  { id: 'tint', label: 'Tint' },
-  { id: 'contrast', label: 'Contrast' },
-  { id: 'saturation', label: 'Saturation' }
+  { id: 'gain', label: tr('Gain') },
+  { id: 'black', label: tr('Black level') },
+  { id: 'iris', label: tr('Iris') },
+  { id: 'shutter', label: tr('Shutter') },
+  { id: 'focus', label: tr('Focus') },
+  { id: 'zoom', label: tr('Zoom') },
+  { id: 'whiteBalance', label: tr('White balance') },
+  { id: 'tint', label: tr('Tint') },
+  { id: 'contrast', label: tr('Contrast') },
+  { id: 'saturation', label: tr('Saturation') }
 ]
 
 /** One control a camera has: where it is from 0 to 1, what that is called, and whether the camera is setting it itself. */
@@ -683,9 +684,9 @@ export const appChannels = (
       const camera = cameras.find((v) => v.audioInputId === a.id)
       return channel(a.id, a.name, camera ? `cam:${camera.id}` : null)
     }),
-    channel(APP_SOUND, 'Slides', 'slides'),
-    channel('media:1', 'Media player 1', 'media:1'),
-    channel('media:2', 'Media player 2', 'media:2')
+    channel(APP_SOUND, tr('Slides'), 'slides'),
+    channel('media:1', tr('Media player 1'), 'media:1'),
+    channel('media:2', tr('Media player 2'), 'media:2')
   ]
 }
 

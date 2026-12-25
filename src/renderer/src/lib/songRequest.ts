@@ -7,15 +7,9 @@
  * the song in the library the title names, or nothing when none fits well.
  */
 import type { ServiceItem } from '@shared/types'
+import { plainWords } from '@shared/words'
 
-const words = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .replace(/[’']/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .split(' ')
-    .filter(Boolean)
+const words = (text: string): string[] => plainWords(text.replace(/[’']/g, ''))
 
 /** Whether `inner` appears in `outer` as a run of whole words. */
 const containsRun = (outer: string[], inner: string[]): boolean => {

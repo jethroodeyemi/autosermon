@@ -8,6 +8,7 @@
  * semantically. Tier 2 always runs off the hot path and is abandoned as soon as
  * a newer line arrives, so it can never delay a direct hit.
  */
+import { isCommonWord, isLatin, isNumberWord, isUnspaced, letters, lettersAndDigits, otherScriptWord, paired, pulpitWords, spaced } from '../../../shared/words'
 import { makeId } from '../../../shared/defaults'
 import { booksHeardAs, repairHeardBooks } from './books-heard'
 import { AMBIGUOUS_ALIASES, BOOKS, bookByIndex, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
@@ -1636,7 +1637,15 @@ const STOPWORDS = new Set([
   'unto','thee','thou','thy','ye','hath','doth','saith','also','into','upon','out','up','down','one','than','said'
 ])
 
+/** A word in the letters a to z, whatever quotation marks and dashes it is written with. */
+const ASCII_WORD = /^[\x00-\x7f\u2010-\u2027]*$/
+
 const stem = (word: string): string => {
+  if (!ASCII_WORD.test(word)) {
+    const own = letters(word)
+    if (!isLatin(own)) return own
+    word = own
+  }
   const w = word.toLowerCase().replace(/[^a-z']/g, '')
   if (w.length > 4 && w.endsWith('ing')) return w.slice(0, -3)
   if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2)
@@ -1658,6 +1667,9 @@ const stem = (word: string): string => {
  */
 export const comparable = (raw: string): string => {
   let word = stem(raw)
+  if (isCommonWord(word) || isNumberWord(word)) return ''
+  const other = otherScriptWord(word)
+  if (other !== null) return isCommonWord(other) ? '' : other
   if (word.length <= 2 || STOPWORDS.has(word)) return ''
   /*
    * Nor a number. In preaching they are ages, counts and dates, and the verses
@@ -1674,7 +1686,7 @@ export const comparable = (raw: string): string => {
 
 const contentTokens = (text: string): Set<string> => {
   const out = new Set<string>()
-  for (const raw of text.split(/\s+/)) {
+  for (const raw of paired(spaced(text).split(/\s+/))) {
     const word = comparable(raw)
     if (word) out.add(word)
   }
@@ -1745,14 +1757,30 @@ const TELLING_WORDS = 2
  * God said, Let ye be light" on s12, and "God said, let Fear belight" on s16,
  * where "God said let" is the run.
  */
+/** The same words in the language the service is in, folded as `comparable` folds them. */
+let pulpitFrom: ReadonlySet<string> | null = null
+let servicePulpit: ReadonlySet<string> = new Set()
+const inServicePulpit = (word: string): boolean => {
+  const now = pulpitWords()
+  if (now !== pulpitFrom) {
+    pulpitFrom = now
+    servicePulpit = new Set([...now].map(comparable).filter(Boolean))
+  }
+  return servicePulpit.has(word)
+}
+const isPulpitWord = (word: string): boolean => PULPIT_WORDS.has(word) || inServicePulpit(word)
+/** Characters to a word, in Chinese and Japanese. */
+const perWord = (text: string): number => (isUnspaced(text) ? 2 : 1)
+/** Pairs of characters to a word that says something: a Chinese name is two or three of them; Japanese has kana between, and about one. */
+const pairsPerWord = (text: string): number => (isUnspaced(text) && !/\p{Script=Hiragana}/u.test(text) ? 2 : 1)
 const FORMULA_WORDS = new Set(['let'].map(comparable))
 const FORMULA_RUN = 3
 const tells = (chunk: string, verseText: string): boolean => {
   const verse = contentTokens(verseText)
   const telling = new Set<string>()
-  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) telling.add(token)
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !isPulpitWord(token)) telling.add(token)
   const own = [...telling].filter((token) => !FORMULA_WORDS.has(token)).length
-  if (own >= TELLING_WORDS) return true
+  if (own >= TELLING_WORDS * pairsPerWord(chunk)) return true
   if (own === 1 && telling.size > own) return quotedRun(chunk, verseText, telling) >= FORMULA_RUN
   return telling.size === 1 && quotedRun(chunk, verseText, telling) >= QUOTED_RUN
 }
@@ -1769,11 +1797,9 @@ const SPOKEN_FORM: Record<string, string> = {
   thy: 'your', thine: 'your', thee: 'you', thou: 'you', ye: 'you', hath: 'has', doth: 'does', art: 'are', shalt: 'shall', saith: 'says', unto: 'to'
 }
 /** Every word, small ones too, folded as `comparable` folds the ones it keeps, with the word as `comparable` reads it. */
+const NOT_A_WORD = /[^\p{L}\p{M}']+/u
 const runWords = (text: string): Array<{ word: string; content: string }> =>
-  text
-    .toLowerCase()
-    .split(/[^a-z']+/)
-    .filter(Boolean)
+  paired(spaced(text).toLowerCase().split(NOT_A_WORD).filter(Boolean))
     .map((raw) => {
       let word = stem(SPOKEN_FORM[raw] ?? raw)
       if (word.length > 5 && (word.endsWith('eth') || word.endsWith('est'))) word = word.slice(0, -3)
@@ -1835,7 +1861,7 @@ const QUOTED_SCORE = 90
 const quotedScore = (chunk: string, verseText: string): number => {
   const verse = contentTokens(verseText)
   const telling = new Set<string>()
-  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) telling.add(token)
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !isPulpitWord(token)) telling.add(token)
   if (telling.size < QUOTED_TELLING) return 0
   const said = runWords(chunk)
   const written = runWords(verseText)
@@ -1897,14 +1923,13 @@ export const overlapScore = (chunk: string, verseText: string): number => {
    * arrived in the verse's order. "same yesterday" is a quotation; "every" and
    * "mountain" landing in the same paragraph is not.
    */
-  if (shared < 3 && !sharesPhrase(chunk, verseText)) return 0
+  if (shared < 3 * pairsPerWord(chunk) && (isUnspaced(chunk) || !sharesPhrase(chunk, verseText))) return 0
   return ratio
 }
 
 /** Content words in the order they were said, for the phrase test above. */
 const contentSequence = (text: string): string[] =>
-  text
-    .split(/\s+/)
+  paired(spaced(text).split(/\s+/))
     .map(comparable)
     .filter(Boolean)
 
@@ -1979,8 +2004,11 @@ const PRIOR_LINES = 3
  * next line superseded it.
  */
 export const quoteChunks = (words: string[], from = 0): string[] => {
-  const sizes = [...QUOTE_WINDOWS].sort((a, b) => b - a)
-  if (words.length < QUOTE_MIN_WORDS) return []
+  // Characters, in Chinese and Japanese: about two to a word.
+  const each = perWord(words.join(' '))
+  const least = QUOTE_MIN_WORDS * each
+  const sizes = QUOTE_WINDOWS.map((size) => size * each).sort((a, b) => b - a)
+  if (words.length < least) return []
   /*
    * Citations are taken out of the whole window and of the lines before it
    * separately, so the two word counts can disagree. Clamped here rather than
@@ -1990,7 +2018,7 @@ export const quoteChunks = (words: string[], from = 0): string[] => {
   const newest = Math.min(Math.max(0, from), Math.max(0, words.length - 1))
   const out = new Set<string>()
   for (const size of sizes) {
-    for (const [start, end] of chunkRanges(words.length, QUOTE_MIN_WORDS, size)) {
+    for (const [start, end] of chunkRanges(words.length, least, size)) {
       if (end <= newest) continue
       out.add(words.slice(start, end).join(' '))
     }
@@ -2292,7 +2320,7 @@ const RANGE_END_WORDS = new Set(['to', 'through', 'thru', 'till', 'until'])
 const endsCitedRange = (before: string): boolean => {
   const words = before
     .split(/\s+/)
-    .map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .map(lettersAndDigits)
     .filter(Boolean)
   let k = words.length - 1
   if (!RANGE_END_WORDS.has(words[k] ?? '')) return false
@@ -3381,7 +3409,7 @@ export const createDetector = (
     {
       const words = `${lead} ${normalised.slice(0, match.index)}`.split(/\s+/).filter(Boolean)
       const last = words[words.length - 1] ?? ''
-      const plain = (w: string): string => w.toLowerCase().replace(/[^a-z0-9]/g, '')
+      const plain = lettersAndDigits
       const before = plain(words[words.length - 2] ?? '')
       if (!/[.!?;:]/.test(last) && NUMBER_WORD.test(plain(last)) && !CUE_WORDS.has(before) && !JOIN_WORDS.has(before)) {
         return []
@@ -4383,7 +4411,7 @@ export const createDetector = (
          * And a digit after "Psalm one": on 8 Dec "Psalm one three" went up as
          * Psalm 1:3 half a second before "six" made it Psalm 136.
          */
-        const [third, second, first] = words.slice(-3).map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+        const [third, second, first] = words.slice(-3).map(lettersAndDigits)
         const psalm = second === 'chapter' ? third : second
         if (units >= 1 && units <= 9 && (first === 'one' || first === '1') && /^(?:psalms?|ps)$/.test(psalm ?? '')) return units
         const afterTens = TENS[(words.pop() ?? '').toLowerCase()] !== undefined

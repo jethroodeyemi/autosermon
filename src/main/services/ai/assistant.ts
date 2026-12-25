@@ -15,6 +15,7 @@
  *  - what only the window can do (devices, recording, navigation) is handed
  *    to it and its answer fed back, and the loop carries on.
  */
+import { APP_LANGUAGES, tr, trx, appLanguage } from '../../../shared/i18n'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -35,6 +36,7 @@ import { themesByCategory } from '@shared/theme-categories'
 import type { ServiceContext } from '../../context'
 import { NO_PROVIDER, asArray, asRecord, asString, cancelSignal, errorMessage, isCancelled } from './providers'
 import { attachmentLine, intakeAttachments } from './actions/attach'
+import { CARD_TITLES } from './actions/cards'
 import { ALIASES, actionNamed, catalogIndex, describeAction, overview, resolveAlias, scopeIndex } from './actions/catalog'
 import { MAIN_SCOPES, RENDERER_SCOPES, readScope, type ReadParams } from './actions/reads'
 import { checkArgs } from './actions/schema'
@@ -270,7 +272,9 @@ const stringify = (value: unknown): string => {
   }
 }
 
-const SETTINGS_PAGE_LABEL: Record<SecretFound['page'], string> = { ai: 'AI providers', network: 'Network', account: 'Account' }
+/** The page as the model is told it, and as the operator reads it. */
+const SETTINGS_PAGE_NAME: Record<SecretFound['page'], string> = { ai: 'AI providers', network: 'Network', account: 'Account' }
+const SETTINGS_PAGE_LABEL: Record<SecretFound['page'], string> = { ai: tr('AI providers'), network: tr('Network'), account: tr('Account') }
 
 /**
  * Whether the operator's own words ask for something on the screens.
@@ -491,6 +495,12 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '',
       'Stay on AutoSermon. You help with this app and with running a service in it: slides, songs, scripture, screens, props, messages, timers, schedules, recording, streaming, settings and the account. Anything else — general knowledge, maths, coding, homework, writing that is not for a slide or the service, opinions, small talk — decline in one short sentence ("I can only help with AutoSermon.") and offer one thing you can do in the app instead. Do not answer it first, not even a little. Working something out for a job in the app (a countdown’s length, a schedule’s times, the words of a slide they asked for) is part of the app.',
       '',
+      ...(appLanguage() === 'en'
+        ? []
+        : [
+            `The app is in ${APP_LANGUAGES.find((l) => l.value === appLanguage())?.label ?? appLanguage()}. Always reply in that language, whatever language these instructions and the results are in. Tool names, action names, ids and enum values in tool arguments stay exactly as they are.`,
+            ''
+          ]),
       'Tools: read(scope, …) looks at anything; describe(action) gives an action’s exact arguments and the shapes of slides, layers and styles; act(action, args, explicit) does one thing; app_overview() lists everything.',
       '',
       'How to work',
@@ -569,11 +579,11 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       if (err instanceof ActionError && message.startsWith('SECRET:')) {
         const page = /page: "([a-z]+)"/.exec(message)?.[1] ?? 'account'
         conv.turn.effects.push({ name: 'open_settings', args: { page } })
-        logEntry(conv, { action: 'open_settings', summary: 'Opened Settings for you to type it there', ok: true, risk: 'read', link: { label: 'Open', target: { kind: 'settings', page } } })
+        logEntry(conv, { action: 'open_settings', summary: tr('Opened Settings for you to type it there'), ok: true, risk: 'read', link: { label: trx('verb', 'Open'), target: { kind: 'settings', page } } })
         return { ok: false, error: message.slice(7).trim(), settingsOpened: page }
       }
       if (!(err instanceof ActionError)) {
-        logEntry(conv, { action: spec.name, summary: `Could not ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1).replace(/\.$/, '')}: ${message}`, ok: false, risk: spec.risk })
+        logEntry(conv, { action: spec.name, summary: tr('Failed: {reason}', { reason: message }), ok: false, risk: spec.risk })
       }
       return { ok: false, error: message, hint: `describe("${spec.name}") lists its arguments.` }
     }
@@ -622,7 +632,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     const risk = losses.length ? 'destructive' : (spec.riskFor?.(args) ?? spec.risk)
     const needsYes = risk === 'destructive' || spec.confirm === true || (risk === 'live' && !explicit && !askedForScreens(conv.lastQuestion))
     if (needsYes) {
-      let summary = spec.summary.replace(/\.$/, '')
+      let summary = CARD_TITLES[spec.name] ?? spec.summary.replace(/\.$/, '')
       try {
         if (losses.length) summary = losses.join('; ')
         else if (spec.describeCall) summary = await spec.describeCall(args, env)
@@ -643,7 +653,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
         const scope = asString(args.scope)
         if (RENDERER_SCOPES[scope]) return { kind: 'ui', pending: { call, name: `read:${scope}`, action: `read:${scope}`, risk: 'read' }, args }
         try {
-          emit(conv.id, '', false, `Reading ${scope.replace(/_/g, ' ')}`)
+          emit(conv.id, '', false, tr('Reading…'))
           return { kind: 'result', value: await readScope(args as unknown as ReadParams, envFor(conv)) }
         } catch (err) {
           return { kind: 'result', value: { ok: false, error: errorMessage(err) } }
@@ -698,13 +708,13 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
   const run = async (conversationId: string, conv: Conversation): Promise<AssistantReply> => {
     const chosen = deps.defaults()
     for (;;) {
-      if (conv.turn.stopped) return drain(conv, 'Stopped.')
+      if (conv.turn.stopped) return drain(conv, tr('Stopped.'))
       if (conv.turn.rounds >= MAX_ROUNDS || Date.now() - conv.turn.startedAt > TIME_BUDGET_MS) {
         return drain(
           conv,
           conv.turn.lastText
-            ? `${conv.turn.lastText}\n\nThat took more steps than I can take in one go; ask me to carry on.`
-            : 'That took more steps than I can take in one go. Ask me to carry on, or for one part at a time.'
+            ? `${conv.turn.lastText}\n\n${tr('That took more steps than I can take in one go; ask me to carry on.')}`
+            : tr('That took more steps than I can take in one go. Ask me to carry on, or for one part at a time.')
         )
       }
       conv.turn.rounds += 1
@@ -718,7 +728,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
         messages: [systemMessage(conv.context), ...compact(conv.messages)],
         signalId: `assistant:${conversationId}`
       })
-      if (conv.turn.stopped) return drain(conv, 'Stopped.')
+      if (conv.turn.stopped) return drain(conv, tr('Stopped.'))
 
       const calls = uniqueCalls(conv, res.toolCalls)
       conv.messages.push({
@@ -729,7 +739,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       })
       conv.updatedAt = Date.now()
 
-      if (!calls.length) return drain(conv, res.text || conv.turn.lastText || 'Done.')
+      if (!calls.length) return drain(conv, res.text || conv.turn.lastText || tr('Done.'))
       if (res.text) {
         conv.turn.lastText = res.text
         emit(conversationId, res.text, false)
@@ -765,11 +775,11 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     } catch (error) {
       if (isCancelled(error) || conv.turn.stopped) return stopped(conv)
       const message = errorMessage(error)
-      ctx.toast('error', `Assistant: ${message}`)
+      ctx.toast('error', tr('Assistant: {reason}', { reason: message }))
       // Close every call still open so the next request starts from history a provider accepts.
       settleOpen(conv, 'Not done: the request failed.')
       conv.messages = trimHistory(conv.messages)
-      return drain(conv, `I could not finish that. ${message}`)
+      return drain(conv, tr('I could not finish that. {reason}', { reason: message }))
     } finally {
       emit(conversationId, '', true)
     }
@@ -778,7 +788,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
   /** Stopped mid-round: the calls it did not get to are answered as not done, and nothing more runs. */
   const stopped = (conv: Conversation): AssistantReply => {
     settleOpen(conv, 'Stopped by the operator.')
-    return drain(conv, 'Stopped.')
+    return drain(conv, tr('Stopped.'))
   }
 
   /** Gives every call still waiting an answer, so the history stays one a provider accepts. */
@@ -832,7 +842,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
   const ask = async (prompt: string, context: Record<string, unknown>, conversationId: string): Promise<AssistantReply> => {
     const id = typeof conversationId === 'string' && conversationId ? conversationId : 'default'
     const question = typeof prompt === 'string' ? prompt.trim() : ''
-    if (!question) return { text: 'What would you like me to do?', actions: [] }
+    if (!question) return { text: tr('What would you like me to do?'), actions: [] }
 
     // A secret never reaches the model or the history, connected or not.
     const kept = redactSecrets(question)
@@ -860,9 +870,9 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     if (fresh.length) content += `\n\n[Attached with this message: ${fresh.map(attachmentLine).join('; ')}]`
     if (kept.found.length) {
       const first = kept.found[0]
-      content += `\n\n[AutoSermon: the operator typed ${first.what} into the chat. It was removed and not kept. Settings › ${SETTINGS_PAGE_LABEL[first.page]} has been opened for them; tell them to enter it there, and never ask for it in the chat.]`
+      content += `\n\n[AutoSermon: the operator typed ${first.what} into the chat. It was removed and not kept. Settings › ${SETTINGS_PAGE_NAME[first.page]} has been opened for them; tell them to enter it there, and never ask for it in the chat.]`
       conv.turn.effects.push({ name: 'open_settings', args: { page: first.page } })
-      conv.turn.log.push({ action: 'open_settings', summary: `Opened Settings → ${SETTINGS_PAGE_LABEL[first.page]}`, ok: true, risk: 'read', link: { label: 'Open', target: { kind: 'settings', page: first.page } } })
+      conv.turn.log.push({ action: 'open_settings', summary: tr('Opened Settings → {page}', { page: SETTINGS_PAGE_LABEL[first.page] }), ok: true, risk: 'read', link: { label: trx('verb', 'Open'), target: { kind: 'settings', page: first.page } } })
     }
     conv.lastQuestion = kept.text
     // What they said is what a decision must be found in; an answer to an action's question decides as it stands.
@@ -878,7 +888,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
 
   const submitResults = async (conversationId: string, results: AiToolResult[]): Promise<AssistantReply> => {
     const conv = conversations.get(conversationId || 'default')
-    if (!conv) return { text: 'That conversation has closed. Ask again.', actions: [] }
+    if (!conv) return { text: tr('That conversation has closed. Ask again.'), actions: [] }
     if (!deps.configured()) return notConnected()
     const pending = conv.pendingUi
     conv.pendingUi = []
@@ -899,7 +909,11 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
         undo.end(summary || p.action)
       }
       if (p.risk !== 'read' && (summary || !ok)) {
-        conv.turn.log.push({ action: p.action, summary: summary || `Could not ${p.action.replace(/_/g, ' ')}${match?.error ? `: ${asString(match.error)}` : ''}`, ok, risk: p.risk })
+        conv.turn.log.push({ action: p.action, summary:
+            summary ||
+            (match?.error
+              ? tr('Failed: {reason}', { reason: asString(match.error) })
+              : tr('Failed')), ok, risk: p.risk })
       }
       if (summary) emit(conversationId, '', false, summary)
       const { undo: _u, ...forModel } = result
@@ -922,7 +936,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
 
   const confirm = async (conversationId: string, confirmationId: string, accepted: boolean): Promise<AssistantReply> => {
     const conv = conversations.get(typeof conversationId === 'string' && conversationId ? conversationId : 'default')
-    if (!conv || !conv.held || conv.held.id !== confirmationId) return { text: 'Nothing is waiting for an answer.', actions: [] }
+    if (!conv || !conv.held || conv.held.id !== confirmationId) return { text: tr('Nothing is waiting for an answer.'), actions: [] }
     if (!deps.configured()) return notConnected()
     const held = conv.held.calls
     conv.held = null
@@ -933,7 +947,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       // A Stop pressed while the first of them runs keeps the rest from running; stopped() answers them.
       if (conv.turn.stopped) break
       if (accepted !== true) {
-        conv.turn.log.push({ action: h.spec.name, summary: `Cancelled: ${h.summary}`, ok: false, risk: h.spec.risk })
+        conv.turn.log.push({ action: h.spec.name, summary: tr('Cancelled: {summary}', { summary: h.summary }), ok: false, risk: h.spec.risk })
         conv.messages.push(toolMessage(h.call, { ok: false, cancelled: true, error: 'The operator cancelled this. Do not do it again unless they ask.' }))
         continue
       }

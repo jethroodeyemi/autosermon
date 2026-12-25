@@ -4,6 +4,8 @@
  * array, the eye really removes the layer from the render, and the padlock
  * keeps it where it is on the canvas (no move, resize, rotate or Delete key).
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useState } from 'react'
 import type { Layer, LayerKind } from '@shared/types'
 import { CameraIcon, LockIcon, cx } from '@/components/ui'
@@ -26,15 +28,15 @@ export const LAYER_GLYPH: Record<LayerKind, React.ReactNode> = {
 
 /** A layer's kind in words: "video input", not its stored name. */
 export const LAYER_KIND_NAME: Record<LayerKind, string> = {
-  text: 'text',
-  timer: 'timer',
+  text: tr('text'),
+  timer: tr('timer'),
   html: 'html',
-  icon: 'icon',
-  shape: 'shape',
-  image: 'image',
-  video: 'video',
-  videoInput: 'video input',
-  qr: 'QR code'
+  icon: tr('icon'),
+  shape: tr('shape'),
+  image: tr('image'),
+  video: tr('video'),
+  videoInput: tr('video input'),
+  qr: tr('QR code')
 }
 
 export interface LayerListProps {
@@ -76,13 +78,13 @@ export const LayerList: React.FC<LayerListProps> = ({
   return (
     <div className={s.layersWrap} data-editor-layers>
       <div className={s.sectionHead}>
-        <span className={s.secLabel}>Layers ({layers.length})</span>
-        <span style={{ fontSize: 10, color: 'var(--fg-ghost)' }}>back → front</span>
+        <span className={s.secLabel}>{tr('Layers ({count})', { count: layers.length })}</span>
+        <span style={{ fontSize: 10, color: 'var(--fg-ghost)' }}>{tr('back → front')}</span>
       </div>
       <div className={s.layersScroll} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
         {layers.length === 0 ? (
           <p className={s.note} style={{ padding: '4px 4px 0' }}>
-            No layers
+            {tr('No layers')}
           </p>
         ) : (
           layers.map((l, i) => (
@@ -122,8 +124,8 @@ export const LayerList: React.FC<LayerListProps> = ({
               <button
                 type="button"
                 className={s.eyeBtn}
-                title={l.visible ? 'Hide layer' : 'Show layer'}
-                aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`}
+                title={l.visible ? tr('Hide layer') : tr('Show layer')}
+                aria-label={l.visible ? tr('Hide {name}', { name: shownName(l.name) }) : tr('Show {name}', { name: shownName(l.name) })}
                 aria-pressed={!l.visible}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -135,17 +137,17 @@ export const LayerList: React.FC<LayerListProps> = ({
               <button
                 type="button"
                 className={s.layerMain}
-                title={l.name}
+                title={shownName(l.name)}
                 onClick={(e) => onSelect(l.id, pickHow(e))}
               >
                 <span className={s.layerGlyph}>{LAYER_GLYPH[l.kind]}</span>
-                <span className={s.layerName}>{l.name}</span>
+                <span className={s.layerName}>{shownName(l.name)}</span>
               </button>
               <button
                 type="button"
                 className={cx(s.lockBtn, l.locked && s.lockBtnOn)}
-                title={l.locked ? 'Unlock' : 'Lock'}
-                aria-label={l.locked ? `Unlock ${l.name}` : `Lock ${l.name}`}
+                title={l.locked ? tr('Unlock') : tr('Lock')}
+                aria-label={l.locked ? tr('Unlock {name}', { name: shownName(l.name) }) : tr('Lock {name}', { name: shownName(l.name) })}
                 aria-pressed={l.locked}
                 onClick={(e) => {
                   e.stopPropagation()

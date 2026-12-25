@@ -5,6 +5,8 @@
  * use plus anything starred, and every card can go straight to the program
  * output so a comparison can be preached from.
  */
+import { tr } from '@shared/i18n'
+import { shownRef, verseRefShown } from '@shared/book-name'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
 import { useStore } from '@/store'
@@ -12,7 +14,7 @@ import { Button, Modal, Spinner, cx, useToast } from '@/components/ui'
 import s from './overlays.module.css'
 
 const plain = (id: string, verses: Verse[]): string =>
-  `${verses[0]?.ref ?? ''} (${id})\n${verses.map((v) => `${v.verse} ${v.text}`).join('\n')}`
+  `${verses[0] ? verseRefShown(verses[0]) : ''} (${id})\n${verses.map((v) => `${v.verse} ${v.text}`).join('\n')}`
 
 export const CompareModal: React.FC = () => {
   const compare = useStore((st) => st.compareOpen)
@@ -105,7 +107,7 @@ export const CompareModal: React.FC = () => {
       .join('\n\n')
     if (!body) return
     void window.autosermon['system:clipboardWrite'](body)
-    push('success', 'Copied all translations.')
+    push('success', tr('Copied all translations.'))
   }, [cards, push])
 
   return (
@@ -113,14 +115,14 @@ export const CompareModal: React.FC = () => {
       open={open}
       onClose={close}
       width={780}
-      title={ref || 'Compare translations'}
+      title={shownRef(ref, data[chosen[0] ?? '']) || tr('Compare translations')}
       footer={
         <>
           <Button disabled={!cards.some((c) => c.verses.length)} onClick={copyAll}>
-            Copy all
+            {tr('Copy all')}
           </Button>
-          <Button onClick={close} title="Close (Esc)">
-            Close
+          <Button onClick={close} title={tr('Close (Esc)')}>
+            {tr('Close')}
           </Button>
         </>
       }
@@ -128,13 +130,13 @@ export const CompareModal: React.FC = () => {
       <div className={s.stack}>
         {installed.length === 0 ? (
           <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-            No translations installed.{' '}
+            {tr('No translations installed.')}{' '}
             <button
               type="button"
               className={s.linkButton}
               onClick={() => setOverlay({ translationsModal: true })}
             >
-              Install one
+              {tr('Install one')}
             </button>
           </div>
         ) : (
@@ -162,22 +164,22 @@ export const CompareModal: React.FC = () => {
 
             {chosen.length === 0 && (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                Pick a translation above
+                {tr('Pick a translation above')}
               </div>
             )}
 
             {loading && (
               <div className={s.busyRow}>
                 <Spinner />
-                Loading {ref}…
+                {tr('Loading {ref}…', { ref })}
               </div>
             )}
 
             {error && (
               <div className={s.errorBox}>
-                <span style={{ flex: 1 }}>Could not load {ref}. {error}</span>
+                <span style={{ flex: 1 }}>{tr('Could not load {ref}. {reason}', { ref, reason: error })}</span>
                 <Button size="xs" onClick={() => setReload((n) => n + 1)}>
-                  Retry
+                  {tr('Retry')}
                 </Button>
               </div>
             )}
@@ -193,14 +195,14 @@ export const CompareModal: React.FC = () => {
                       </span>
                       <Button
                         size="xs"
-                        title={`Copy ${card.id}`}
+                        title={tr('Copy {translation}', { translation: card.id })}
                         disabled={!card.verses.length}
                         onClick={() => {
                           void window.autosermon['system:clipboardWrite'](plain(card.id, card.verses))
-                          push('success', `Copied ${card.id}.`)
+                          push('success', tr('Copied {translation}.', { translation: card.id }))
                         }}
                       >
-                        Copy
+                        {tr('Copy')}
                       </Button>
                       <Button
                         size="xs"
@@ -215,7 +217,7 @@ export const CompareModal: React.FC = () => {
                           })
                         }
                       >
-                        Go live
+                        {tr('Go live')}
                       </Button>
                     </div>
                     <div className={s.cmpBody}>
@@ -228,7 +230,7 @@ export const CompareModal: React.FC = () => {
                         ))
                       ) : (
                         <span style={{ color: 'var(--fg-subtle)', fontSize: 13 }}>
-                          No text for this reference
+                          {tr('No text for this reference')}
                         </span>
                       )}
                     </div>

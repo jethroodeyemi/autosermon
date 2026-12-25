@@ -20,6 +20,7 @@
  * Nothing here is on the audio path: it downloads files, and the driver that
  * reads them is made exactly as before.
  */
+import { tr } from '../../../shared/i18n'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ServiceContext } from '../../context'
@@ -90,9 +91,10 @@ export const wantsAutoInstall = (facts: {
   (facts.record === null || facts.record.state === 'started')
 
 /** Said where the Whisper engine cannot be downloaded, once the model is in place. */
-export const MAC_ENGINE_ADVICE = 'Install the speech engine from Homebrew: run “brew install whisper.cpp” in Terminal.'
-export const NO_ENGINE_ADVICE =
+export const MAC_ENGINE_ADVICE = tr('Install the speech engine from Homebrew: run “brew install whisper.cpp” in Terminal.')
+export const NO_ENGINE_ADVICE = tr(
   'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
+)
 
 /**
  * What the operator still has to do after the model is in place, or null.
@@ -119,12 +121,14 @@ export const engineAdvice = (facts: {
  * "ENOSPC: no space left on device" on a full disk. Neither says what to do.
  */
 export const setupFailure = (raw: string): string => {
-  if (/^Already downloading/i.test(raw)) return raw
-  if (/ENOSPC|no space|disk (is )?full/i.test(raw)) return 'Not enough disk space for the speech model. Free up space and try again.'
+  // The installer's own words (modes.ts), in whichever language the app is in, around the model's name.
+  const already = tr('Already downloading {name}.', { name: '\n' }).split('\n')
+  if (already.every((part) => raw.includes(part.trim()))) return raw
+  if (/ENOSPC|no space|disk (is )?full/i.test(raw)) return tr('Not enough disk space for the speech model. Free up space and try again.')
   if (/EACCES|EPERM|EROFS|permission/i.test(raw)) {
-    return 'Could not save the speech model. Check that AutoSermon can write to its data folder.'
+    return tr('Could not save the speech model. Check that AutoSermon can write to its data folder.')
   }
-  return 'Could not download the speech model. Check the internet connection.'
+  return tr('Could not download the speech model. Check the internet connection.')
 }
 
 /** The whisper.cpp processor build is about eight megabytes; a guess for the bar until its size is known. */
@@ -251,7 +255,7 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     } else {
       show(null)
       // Not for Check again finding a model that was already there.
-      if (seen > 0) ctx.toast('success', `${name} installed.`)
+      if (seen > 0) ctx.toast('success', tr('{name} installed.', { name }))
     }
     return true
   }

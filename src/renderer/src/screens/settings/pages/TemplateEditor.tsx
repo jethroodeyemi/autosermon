@@ -6,6 +6,7 @@
  * it hands the draft to `doc:importText`, so what you see is exactly what an
  * import would produce, and running it changes nothing in the library.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AiModelInfo,
@@ -39,13 +40,13 @@ import { useAutosave } from '@/overlays/editor/useAutosave'
 import c from '../settings.module.css'
 
 export const PROCESSING: Array<{ value: TemplateProcessing; label: string }> = [
-  { value: 'simple', label: 'Simple' },
-  { value: 'regex', label: 'Regex' },
+  { value: 'simple', label: tr('Simple') },
+  { value: 'regex', label: tr('Regex') },
   { value: 'javascript', label: 'JavaScript' },
-  { value: 'ai', label: 'AI' }
+  { value: 'ai', label: tr('AI') }
 ]
 
-const LAYOUT_NAMES = ['One', 'Two', 'Three', 'Four', 'Five', 'Six']
+const LAYOUT_NAMES = [tr('One'), tr('Two'), tr('Three'), tr('Four'), tr('Five'), tr('Six')]
 
 const PROVIDER_NAMES: Record<AiProviderId, string> = {
   cloud: 'AutoSermon Cloud',
@@ -58,46 +59,52 @@ const PROVIDER_NAMES: Record<AiProviderId, string> = {
 
 /** Glyph, name, category — the design's icon library, verbatim. */
 const ICON_LIB: Array<[string, string, string]> = [
-  ['▤', 'Document', 'Files'],
-  ['W', 'Word file', 'Files'],
+  ['▤', tr('Document'), 'Files'],
+  ['W', tr('Word file'), 'Files'],
   ['P', 'PDF', 'Files'],
-  ['▣', 'Image file', 'Files'],
-  ['▶', 'Video file', 'Files'],
-  ['♪', 'Audio file', 'Files'],
-  ['⧉', 'Archive', 'Files'],
-  ['</>', 'Code file', 'Files'],
-  ['▥', 'Book', 'Worship'],
-  ['✝', 'Cross', 'Worship'],
-  ['⌂', 'Church', 'Worship'],
-  ['♬', 'Music', 'Worship'],
-  ['🎙', 'Microphone', 'Worship'],
-  ['☺', 'Person', 'Worship'],
-  ['☻', 'Group', 'Worship'],
-  ['❝', 'Quote', 'Text'],
-  ['≡', 'Align left', 'Text'],
-  ['≣', 'Align center', 'Text'],
-  ['☰', 'List', 'Text'],
-  ['⒈', 'Numbered list', 'Text'],
-  ['?', 'Question', 'Symbols'],
-  ['!', 'Exclamation', 'Symbols'],
-  ['i', 'Info', 'Symbols'],
-  ['★', 'Star', 'Symbols'],
-  ['♥', 'Heart', 'Symbols'],
-  ['✦', 'Spark', 'Symbols'],
-  ['◉', 'Target', 'Symbols'],
-  ['☁', 'Cloud', 'Symbols'],
-  ['⚑', 'Flag', 'Symbols'],
-  ['⚙', 'Settings', 'Symbols'],
-  ['✉', 'Mail', 'Symbols'],
-  ['☼', 'Sun', 'Symbols']
+  ['▣', tr('Image file'), 'Files'],
+  ['▶', tr('Video file'), 'Files'],
+  ['♪', tr('Audio file'), 'Files'],
+  ['⧉', tr('Archive'), 'Files'],
+  ['</>', tr('Code file'), 'Files'],
+  ['▥', tr('Book'), 'Worship'],
+  ['✝', tr('Cross'), 'Worship'],
+  ['⌂', tr('Church'), 'Worship'],
+  ['♬', tr('Music'), 'Worship'],
+  ['🎙', tr('Microphone'), 'Worship'],
+  ['☺', tr('Person'), 'Worship'],
+  ['☻', tr('Group'), 'Worship'],
+  ['❝', tr('Quote'), 'Text'],
+  ['≡', tr('Align left'), 'Text'],
+  ['≣', tr('Align center'), 'Text'],
+  ['☰', tr('List'), 'Text'],
+  ['⒈', tr('Numbered list'), 'Text'],
+  ['?', tr('Question'), 'Symbols'],
+  ['!', tr('Exclamation'), 'Symbols'],
+  ['i', tr('Info'), 'Symbols'],
+  ['★', tr('Star'), 'Symbols'],
+  ['♥', tr('Heart'), 'Symbols'],
+  ['✦', tr('Spark'), 'Symbols'],
+  ['◉', tr('Target'), 'Symbols'],
+  ['☁', tr('Cloud'), 'Symbols'],
+  ['⚑', tr('Flag'), 'Symbols'],
+  ['⚙', tr('Settings'), 'Symbols'],
+  ['✉', tr('Mail'), 'Symbols'],
+  ['☼', tr('Sun'), 'Symbols']
 ]
 
-const ICON_CATS = ['All', 'Files', 'Worship', 'Text', 'Symbols']
+const ICON_CATS: Array<{ id: string; label: string }> = [
+  { id: 'All', label: tr('All') },
+  { id: 'Files', label: tr('Files') },
+  { id: 'Worship', label: tr('Worship') },
+  { id: 'Text', label: tr('Text') },
+  { id: 'Symbols', label: tr('Symbols') }
+]
 
 const SAMPLE_TEXT =
-  'Welcome to Grace Church.\n\nOur Christmas Eve service is on 24 December at 6pm in the main hall. Bring a friend and arrive early for coffee.\n\nWe will read John 3:16 together before the message.'
+  tr('Welcome to Grace Church.\n\nOur Christmas Eve service is on 24 December at 6pm in the main hall. Bring a friend and arrive early for coffee.\n\nWe will read John 3:16 together before the message.')
 
-const nameOf = (t: TextTemplate): string => t.name.trim() || 'Untitled template'
+const nameOf = (t: TextTemplate): string => t.name.trim() || tr('Untitled template')
 
 /** A template as it would be saved, but for when: two that read the same are the same. */
 const asSaved = (t: TextTemplate): string => JSON.stringify({ ...t, name: nameOf(t), updatedAt: 0 })
@@ -154,7 +161,7 @@ export const TemplateEditor: React.FC<{
       new RegExp(draft.regex)
       return null
     } catch (err) {
-      return err instanceof Error ? err.message : 'Invalid regular expression'
+      return err instanceof Error ? err.message : tr('Invalid regular expression')
     }
   }, [draft.processing, draft.regex])
 
@@ -201,7 +208,7 @@ export const TemplateEditor: React.FC<{
       const res = await window.autosermon['ai:models'](effectiveProvider)
       setModels((m) => ({ ...m, [effectiveProvider]: res.models }))
     } catch (err) {
-      push('error', `Could not load models. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not load models. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setModelsBusy(false)
     }
@@ -222,20 +229,20 @@ export const TemplateEditor: React.FC<{
   return (
     <div>
       <div className={c.editorHead}>
-        <Button variant="subtle" onClick={() => leave(onClose)} title="Back to templates">
-          ← Back
+        <Button variant="subtle" onClick={() => leave(onClose)} title={tr('Back to templates')}>
+          {tr('← Back')}
         </Button>
-        <h1 className={c.editorTitle}>Edit template</h1>
+        <h1 className={c.editorTitle}>{tr('Edit template')}</h1>
         <span className={c.editorName}>· {draft.name}</span>
         <span style={{ flex: 1 }} />
         <SaveStatus unsaved={dirty} asYouWork={!regexError} autosave={autosave} />
       </div>
 
       <div className={c.stack}>
-        <Card title="Title & icon">
+        <Card title={tr('Title & icon')}>
           <CardBody style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <label className={c.field}>
-              Name
+              {tr('Name')}
               <Input
                 size="md"
                 value={draft.name}
@@ -244,37 +251,37 @@ export const TemplateEditor: React.FC<{
             </label>
             <div className={c.fieldRow}>
               <span className={c.field}>
-                Icon
+                {tr('Icon')}
                 <button
                   type="button"
                   className={c.tplTileLg}
                   style={{ background: draft.color }}
-                  title="Choose icon"
+                  title={tr('Choose icon')}
                   onClick={() => setIconOpen(true)}
                 >
                   {draft.glyph || draft.initials}
                 </button>
               </span>
               <label className={c.field}>
-                Initials
+                {tr('Initials')}
                 <Input
                   mono
                   size="md"
                   maxLength={2}
                   value={draft.initials}
-                  title="Shown when no icon is chosen"
+                  title={tr('Shown when no icon is chosen')}
                   onChange={(e) => set('initials', e.target.value)}
                   style={{ width: 64 }}
                 />
               </label>
               <span className={c.field}>
-                Color
+                {tr('Color')}
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <input
                     type="color"
                     value={draft.color}
-                    title="Pick a color"
-                    aria-label="Template color"
+                    title={tr('Pick a color')}
+                    aria-label={tr('Template color')}
                     onChange={(e) => set('color', e.target.value)}
                     style={{
                       width: 34,
@@ -290,26 +297,26 @@ export const TemplateEditor: React.FC<{
                     mono
                     size="md"
                     value={draft.color}
-                    title="Hex color"
+                    title={tr('Hex color')}
                     onChange={(e) => set('color', e.target.value)}
                     style={{ width: 110 }}
                   />
                 </span>
               </span>
               {draft.glyph ? (
-                <Button variant="subtle" onClick={() => set('glyph', undefined)} title="Use the initials instead">
-                  Clear icon
+                <Button variant="subtle" onClick={() => set('glyph', undefined)} title={tr('Use the initials instead')}>
+                  {tr('Clear icon')}
                 </Button>
               ) : null}
             </div>
           </CardBody>
         </Card>
 
-        <Card title="Configuration">
+        <Card title={tr('Configuration')}>
           <CardBody style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Processing type</span>
-              <div className={c.radioRow} role="radiogroup" aria-label="Processing type">
+              <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{tr('Processing type')}</span>
+              <div className={c.radioRow} role="radiogroup" aria-label={tr('Processing type')}>
                 {PROCESSING.map((p) => (
                   <button
                     key={p.value}
@@ -330,26 +337,26 @@ export const TemplateEditor: React.FC<{
 
             {draft.processing === 'simple' ? (
               <label className={c.field}>
-                Simple split
+                {tr('Simple split')}
                 <Select
                   size="md"
                   value={draft.simpleSplit}
                   onChange={(e) => set('simpleSplit', e.target.value as TextTemplate['simpleSplit'])}
                   options={[
-                    { value: 'line', label: 'By line break' },
-                    { value: 'paragraph', label: 'By blank line (paragraph)' },
-                    { value: 'sentence', label: 'By sentence' },
-                    { value: 'everyN', label: 'Every N lines' }
+                    { value: 'line', label: tr('By line break') },
+                    { value: 'paragraph', label: tr('By blank line (paragraph)') },
+                    { value: 'sentence', label: tr('By sentence') },
+                    { value: 'everyN', label: tr('Every N lines') }
                   ]}
                 />
                 {draft.simpleSplit === 'everyN' ? (
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                    <span className={c.fieldHint}>Lines per slide</span>
+                    <span className={c.fieldHint}>{tr('Lines per slide')}</span>
                     <Input
                       mono
                       inputMode="numeric"
                       value={String(draft.everyN)}
-                      title="Lines per slide"
+                      title={tr('Lines per slide')}
                       onChange={(e) => set('everyN', Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
                       style={{ width: 72, height: 30, textAlign: 'right' }}
                     />
@@ -360,7 +367,7 @@ export const TemplateEditor: React.FC<{
 
             {draft.processing === 'regex' ? (
               <label className={c.field}>
-                Split pattern
+                {tr('Split pattern')}
                 <Input
                   mono
                   size="md"
@@ -370,26 +377,26 @@ export const TemplateEditor: React.FC<{
                 {regexError ? (
                   <span className={c.fieldError}>{regexError}</span>
                 ) : (
-                  <span className={c.fieldHint}>A new slide starts at each match</span>
+                  <span className={c.fieldHint}>{tr('A new slide starts at each match')}</span>
                 )}
               </label>
             ) : null}
 
             {draft.processing === 'javascript' ? (
               <label className={c.field}>
-                Transform function
+                {tr('Transform function')}
                 <Textarea
                   value={draft.javascript}
                   onChange={(e) => set('javascript', e.target.value)}
                   style={{ height: 120, fontFamily: 'var(--font-mono)', fontSize: 11, background: 'var(--sunken)' }}
                 />
-                <span className={c.fieldHint}>Takes the text and returns an array of slide strings</span>
+                <span className={c.fieldHint}>{tr('Takes the text and returns an array of slide strings')}</span>
               </label>
             ) : null}
 
             {draft.processing === 'ai' ? (
               <label className={c.field}>
-                AI prompt
+                {tr('AI prompt')}
                 <Textarea
                   value={draft.aiPrompt}
                   onChange={(e) => set('aiPrompt', e.target.value)}
@@ -399,14 +406,14 @@ export const TemplateEditor: React.FC<{
             ) : null}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Available layouts</span>
+              <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{tr('Available layouts')}</span>
               <div className={c.radioRow}>
                 {LAYOUT_NAMES.map((label, i) => {
                   const n = i + 1
                   const on = draft.layouts.includes(n)
                   return (
                     <button
-                      key={label}
+                      key={n}
                       type="button"
                       aria-pressed={on}
                       className={cx(c.pill, on && c.pillSolid)}
@@ -423,18 +430,18 @@ export const TemplateEditor: React.FC<{
                 })}
               </div>
               {draft.layouts.length === 0 ? (
-                <span className={c.fieldError}>Pick at least one layout</span>
+                <span className={c.fieldError}>{tr('Pick at least one layout')}</span>
               ) : null}
             </div>
           </CardBody>
         </Card>
 
         {draft.processing === 'ai' ? (
-          <Card title="AI">
+          <Card title={tr('AI')}>
             <CardBody>
               <div className={c.grid2}>
                 <label className={c.field}>
-                  AI provider
+                  {tr('AI provider')}
                   <Select
                     size="md"
                     value={draft.aiProvider}
@@ -446,7 +453,7 @@ export const TemplateEditor: React.FC<{
                       // Empty follows whatever the operator set as their
                       // default, so a template does not go stale when they
                       // switch providers.
-                      { value: '', label: 'Default provider' },
+                      { value: '', label: tr('Default provider') },
                       // Not AutoSermon Cloud: a template pinned to it would
                       // spend credits whatever the default says, and old
                       // templates pinned it without anyone choosing (see
@@ -458,21 +465,21 @@ export const TemplateEditor: React.FC<{
                   />
                 </label>
                 <label className={c.field}>
-                  AI model
+                  {tr('AI model')}
                   <Select
                     size="md"
                     value={draft.aiModel}
                     disabled={providerModels.length === 0}
                     onChange={(e) => set('aiModel', e.target.value)}
                     options={[
-                      { value: '', label: 'Provider default' },
+                      { value: '', label: tr('Provider default') },
                       ...providerModels.map((m) => ({ value: m.id, label: m.name }))
                     ]}
                   />
                 </label>
                 {noProvider ? (
                   <div style={{ gridColumn: '1/-1' }}>
-                    <AiProviderNeeded message="This template needs an AI provider" />
+                    <AiProviderNeeded message={tr('This template needs an AI provider')} />
                   </div>
                 ) : providerModels.length === 0 ? (
                   <div
@@ -485,9 +492,10 @@ export const TemplateEditor: React.FC<{
                       color: 'var(--warning)'
                     }}
                   >
-                    Could not load {PROVIDER_NAMES[effectiveProvider]} models.
+                    {tr('Could not load {name} models.', { name: PROVIDER_NAMES[effectiveProvider] })}
                     <Button size="xs" disabled={modelsBusy} onClick={() => void loadModels()}>
-                      {modelsBusy ? <Spinner /> : null}↻ Retry
+                      {modelsBusy ? <Spinner /> : null}
+                      {tr('↻ Retry')}
                     </Button>
                   </div>
                 ) : null}
@@ -504,7 +512,7 @@ export const TemplateEditor: React.FC<{
             onClick={() => setScriptureOpen((v) => !v)}
           >
             <span className={c.collapseChevron}>{scriptureOpen ? '⌄' : '›'}</span>
-            Scripture
+            {tr('Scripture')}
           </button>
           {scriptureOpen ? (
             <div style={{ borderTop: '1px solid var(--border)' }}>
@@ -512,18 +520,18 @@ export const TemplateEditor: React.FC<{
                 type="button"
                 className={c.tplRow}
                 style={{ width: '100%', background: 'transparent', border: 0, color: 'var(--fg)', textAlign: 'left', cursor: 'pointer' }}
-                title="Insert verse text for detected references"
+                title={tr('Insert verse text for detected references')}
                 onClick={() => set('scripture', { ...draft.scripture, autoLoad: !draft.scripture.autoLoad })}
               >
                 <span style={{ flex: 1 }}>
-                  Auto-load Bible verses
+                  {tr('Auto-load Bible verses')}
                 </span>
                 <span className={cx(c.switch, draft.scripture.autoLoad && c.switchOn)} aria-hidden>
                   <span className={cx(c.knob, draft.scripture.autoLoad && c.knobOn)} />
                 </span>
               </button>
               <div className={c.tplRow}>
-                <span style={{ flex: 1 }}>Default translation</span>
+                <span style={{ flex: 1 }}>{tr('Default translation')}</span>
                 <Select
                   value={draft.scripture.translation}
                   onChange={(e) => set('scripture', { ...draft.scripture, translation: e.target.value })}
@@ -535,13 +543,13 @@ export const TemplateEditor: React.FC<{
                 />
               </div>
               <div className={c.tplRow}>
-                <span style={{ flex: 1 }}>Verse numbers</span>
+                <span style={{ flex: 1 }}>{tr('Verse numbers')}</span>
                 <Segmented
                   value={draft.scripture.verseNumbers}
                   options={[
-                    { value: 'superscript' as const, label: 'Superscript' },
-                    { value: 'inline' as const, label: 'Inline' },
-                    { value: 'hidden' as const, label: 'Hidden' }
+                    { value: 'superscript' as const, label: tr('Superscript') },
+                    { value: 'inline' as const, label: tr('Inline') },
+                    { value: 'hidden' as const, label: tr('Hidden') }
                   ]}
                   onChange={(verseNumbers) => set('scripture', { ...draft.scripture, verseNumbers })}
                 />
@@ -551,17 +559,17 @@ export const TemplateEditor: React.FC<{
         </Card>
 
         <Card
-          title="Preview"
+          title={tr('Preview')}
           actions={
-            <Button variant="primary" onClick={() => void runPreview()} disabled={previewBusy} title="Run the sample text without saving">
+            <Button variant="primary" onClick={() => void runPreview()} disabled={previewBusy} title={tr('Run the sample text without saving')}>
               {previewBusy ? <Spinner /> : null}
-              Run preview
+              {tr('Run preview')}
             </Button>
           }
         >
           <CardBody style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <label className={c.field}>
-              Sample text
+              {tr('Sample text')}
               <Textarea
                 value={sample}
                 onChange={(e) => setSample(e.target.value)}
@@ -570,15 +578,15 @@ export const TemplateEditor: React.FC<{
             </label>
             {previewWarning ? <span className={c.fieldError}>{previewWarning}</span> : null}
             {previewError ? (
-              <span className={c.fieldError}>Preview failed. {previewError}</span>
+              <span className={c.fieldError}>{tr('Preview failed. {reason}', { reason: previewError })}</span>
             ) : preview === null ? (
-              <Empty dashed>Run a preview to see the slides</Empty>
+              <Empty dashed>{tr('Run a preview to see the slides')}</Empty>
             ) : preview.length === 0 ? (
-              <Empty dashed>No slides from this sample</Empty>
+              <Empty dashed>{tr('No slides from this sample')}</Empty>
             ) : (
               <>
                 <span className={c.fieldHint}>
-                  {preview.length} slide{preview.length === 1 ? '' : 's'}
+                  {trn(preview.length, '{n} slide', '{n} slides')}
                 </span>
                 <div className={c.previewStrip}>
                   {preview.map((slide, i) => (
@@ -606,10 +614,10 @@ export const TemplateEditor: React.FC<{
 
       <ConfirmDialog
         open={discardOpen}
-        title="Discard changes?"
+        title={tr('Discard changes?')}
         danger
-        confirmLabel="Discard"
-        message={regexError ? 'The split pattern is not valid' : 'The changes could not be saved'}
+        confirmLabel={tr('Discard')}
+        message={regexError ? tr('The split pattern is not valid') : tr('The changes could not be saved')}
         onConfirm={() => {
           autosave.letGo()
           if (switchTo) onSwitch?.(true)
@@ -645,11 +653,11 @@ const IconLibrary: React.FC<{
     <Modal
       open={open}
       onClose={onClose}
-      title="Select an icon"
+      title={tr('Select an icon')}
       width={720}
       footer={
-        <Button onClick={onClose} title="Cancel (Esc)">
-          Cancel
+        <Button onClick={onClose} title={tr('Cancel (Esc)')}>
+          {tr('Cancel')}
         </Button>
       }
       beforeBody={
@@ -657,19 +665,19 @@ const IconLibrary: React.FC<{
           <Input
             size="md"
             value={query}
-            placeholder="Search icons"
+            placeholder={tr('Search icons')}
             onChange={(e) => setQuery(e.target.value)}
           />
           <div className={c.iconCats}>
-            {ICON_CATS.map((k) => (
+            {ICON_CATS.map(({ id, label }) => (
               <button
-                key={k}
+                key={id}
                 type="button"
-                className={cx(c.pill, cat === k && c.pillOn)}
-                aria-pressed={cat === k}
-                onClick={() => setCat(k)}
+                className={cx(c.pill, cat === id && c.pillOn)}
+                aria-pressed={cat === id}
+                onClick={() => setCat(id)}
               >
-                {k}
+                {label}
               </button>
             ))}
           </div>
@@ -677,12 +685,12 @@ const IconLibrary: React.FC<{
       }
     >
       {icons.length === 0 ? (
-        <Empty dashed>No icons match “{query}”.</Empty>
+        <Empty dashed>{tr('No icons match “{query}”.', { query })}</Empty>
       ) : (
         <div className={c.iconGrid}>
           {icons.map(([glyph, name]) => (
             <button
-              key={name}
+              key={glyph}
               type="button"
               className={cx(c.iconCell, current === glyph && c.iconCellOn)}
               title={name}

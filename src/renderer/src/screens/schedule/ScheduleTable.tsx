@@ -6,14 +6,25 @@
  * Move up / Move down / Delete). The session running has what its timer reads
  * beside its length.
  */
+import { tr } from '@shared/i18n'
 import React, { useState } from 'react'
 import type { Id, Session } from '@shared/types'
-import { AUTO_LIVE_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
+import { AUTO_LIVE_KINDS, SEGMENT_KIND_NAMES, segmentKind, type AutoLiveKind } from '@shared/types'
 import { cx, useMenu } from '@/components/ui'
 import { minutes, pad, timeRange, timerDisplay } from '@/lib/format'
 import { useAppTimers } from '@/lib/timers'
 import css from './schedule.module.css'
 import { isMac } from '@/lib/chord'
+
+/** The kinds of AUTO_LIVE_KINDS inside a sentence. */
+const AUTO_LIVE_WORDS: Record<AutoLiveKind, string> = {
+  song: tr('slides'),
+  verse: tr('verses'),
+  point: tr('points'),
+  application: tr('applications'),
+  quote: tr('quotes'),
+  summary: tr('summaries')
+}
 
 export interface ScheduleTableProps {
   sessions: Session[]
@@ -69,26 +80,26 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
 
   const rowMenu = (e: React.MouseEvent, session: Session, i: number): void =>
     openAt(e, [
-      { label: 'Start', onSelect: () => onStart(session) },
-      { label: 'Edit', onSelect: () => onEdit(session) },
-      { label: 'Duplicate', onSelect: () => onDuplicate(session) },
+      { label: tr('Start'), onSelect: () => onStart(session) },
+      { label: tr('Edit'), onSelect: () => onEdit(session) },
+      { label: tr('Duplicate'), onSelect: () => onDuplicate(session) },
       { sep: true },
-      { label: 'Move up', disabled: i === 0, onSelect: () => move(i, i - 1) },
-      { label: 'Move down', disabled: i === sessions.length - 1, onSelect: () => move(i, i + 1) },
+      { label: tr('Move up'), disabled: i === 0, onSelect: () => move(i, i - 1) },
+      { label: tr('Move down'), disabled: i === sessions.length - 1, onSelect: () => move(i, i + 1) },
       { sep: true },
-      { label: 'Delete', danger: true, onSelect: () => onDelete(session) }
+      { label: tr('Delete'), danger: true, onSelect: () => onDelete(session) }
     ])
 
   return (
-    <div role="table" aria-label="Service schedule">
+    <div role="table" aria-label={tr('Service schedule')}>
       <div className={css.thead} role="row">
-        <span role="columnheader" aria-label="Position" />
-        <span role="columnheader">Session</span>
-        <span role="columnheader">Time</span>
-        <span role="columnheader">Duration</span>
-        <span role="columnheader">Minister</span>
+        <span role="columnheader" aria-label={tr('Position')} />
+        <span role="columnheader">{tr('Session')}</span>
+        <span role="columnheader">{tr('Time')}</span>
+        <span role="columnheader">{tr('Duration')}</span>
+        <span role="columnheader">{tr('Minister')}</span>
         <span role="columnheader" className={css.theadRight}>
-          Actions
+          {tr('Actions')}
         </span>
       </div>
 
@@ -103,7 +114,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
             role="row"
             tabIndex={0}
             draggable={editing !== s.id}
-            title={`Drag or ${isMac ? '⌥' : 'Alt+'}↑/↓ to reorder`}
+            title={tr('Drag or {keys} to reorder', { keys: `${isMac ? '⌥' : 'Alt+'}↑/↓` })}
             className={cx(
               css.row,
               current && css.rowCurrent,
@@ -158,7 +169,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                 * makes from the name is sometimes wrong in a way only the
                 * operator can see.
                 */}
-              <span className={css.kindTag} title="Session type">
+              <span className={css.kindTag} title={tr('Session type')}>
                 {SEGMENT_KIND_NAMES[s.kind ?? segmentKind(s.name)]}
               </span>
               {/*
@@ -174,11 +185,13 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   className={cx(css.kindTag, s.autoLive.length === 0 && css.kindTagQuiet)}
                   title={
                     s.autoLive.length === 0
-                      ? 'Nothing goes live automatically'
-                      : `Only ${AUTO_LIVE_KINDS.filter((k) => s.autoLive?.includes(k.kind)).map((k) => k.label.toLowerCase()).join(', ')} go live automatically`
+                      ? tr('Nothing goes live automatically')
+                      : tr('Only {kinds} go live automatically', {
+                          kinds: AUTO_LIVE_KINDS.filter((k) => s.autoLive?.includes(k.kind)).map((k) => AUTO_LIVE_WORDS[k.kind]).join(', ')
+                        })
                   }
                 >
-                  {s.autoLive.length === 0 ? 'Auto: none' : `Auto: ${s.autoLive.length}`}
+                  {s.autoLive.length === 0 ? tr('Auto: none') : tr('Auto: {count}', { count: s.autoLive.length })}
                 </span>
               )}
               {s.triggerItemId && (
@@ -186,16 +199,16 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   className={cx(css.trigger, !armed && css.triggerSpent)}
                   title={
                     armed
-                      ? 'Slide trigger armed'
-                      : 'Slide trigger already used'
+                      ? tr('Slide trigger armed')
+                      : tr('Slide trigger already used')
                   }
                 >
-                  ◈ trigger
+                  {tr('◈ trigger')}
                 </span>
               )}
             </span>
 
-            <span role="cell" className={css.cellMono} title={s.start ? undefined : 'No fixed start time'}>
+            <span role="cell" className={css.cellMono} title={s.start ? undefined : tr('No fixed start time')}>
               {s.start ? timeRange(s.start, s.duration) : '—'}
             </span>
 
@@ -210,7 +223,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   className={css.ministerInput}
                   autoFocus
                   value={ministerDraft}
-                  aria-label={`Minister for ${s.name}`}
+                  aria-label={tr('Minister for {name}', { name: s.name })}
                   onChange={(e) => setMinisterDraft(e.target.value)}
                   onBlur={() => commitMinister(s)}
                   onKeyDown={(e) => {
@@ -227,29 +240,29 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                 <button
                   type="button"
                   className={cx(css.minister, !s.minister && css.ministerEmpty)}
-                  title="Edit minister"
+                  title={tr('Edit minister')}
                   onClick={() => {
                     setMinisterDraft(s.minister ?? '')
                     setEditing(s.id)
                   }}
                 >
-                  {s.minister || 'Add minister'}
+                  {s.minister || tr('Add minister')}
                 </button>
               )}
             </span>
 
             <span role="cell" className={css.rowActions}>
               <button type="button" className={css.rowBtn} onClick={() => onStart(s)}>
-                Start
+                {tr('Start')}
               </button>
               <button type="button" className={css.rowBtnMuted} onClick={() => onEdit(s)}>
-                Edit
+                {tr('Edit')}
               </button>
               <button
                 type="button"
                 className={css.rowDel}
-                title="Delete session"
-                aria-label={`Delete ${s.name}`}
+                title={tr('Delete session')}
+                aria-label={tr('Delete {name}', { name: s.name })}
                 onClick={() => onDelete(s)}
               >
                 ×

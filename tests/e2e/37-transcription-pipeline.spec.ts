@@ -1015,7 +1015,7 @@ test.describe('the removed browser mode cannot come back', () => {
     await invoke(h.page, 'settings:patch', { transcription: { mode: before.mode, cloudProvider: before.cloudProvider } })
   })
 
-  test('NVIDIA’s pair is English only: another language runs Whisper, and Settings says so', async () => {
+  test('NVIDIA’s default pair is English only: another language runs the multilingual pair, and Settings says so', async () => {
     type Saved = { transcription: { mode: string; localModel: string; language: string } }
     const before = (await invoke<Saved>(h.page, 'settings:get')).transcription
     await invoke(h.page, 'transcribe:stop').catch(() => undefined)
@@ -1030,9 +1030,7 @@ test.describe('the removed browser mode cannot come back', () => {
       const pair = models.find((m) => m.id === 'nvidia-nemotron-parakeet')!
       expect(pair.active, 'the pair is not what runs for Spanish').toBe(false)
       expect(pair.recommended, 'nor is it recommended for Spanish').toBe(false)
-      expect(models.filter((m) => m.active).map((m) => m.id), 'a Whisper model runs instead').toEqual([
-        expect.stringMatching(/^whisper-/)
-      ])
+      expect(models.filter((m) => m.active).map((m) => m.id), 'the multilingual pair runs instead').toEqual(['nvidia-nemotron-multilingual'])
 
       await h.page.evaluate(() => {
         const store = (
@@ -1041,17 +1039,17 @@ test.describe('the removed browser mode cannot come back', () => {
         store.getState().setSettingsPage('transcription')
       })
       await expect(
-        h.page.getByText(/^NVIDIA Nemotron \+ Parakeet is English only; (install (Small|Base)|(Small|Base) is used) for Spanish$/)
+        h.page.getByText(/^NVIDIA Nemotron \+ Parakeet is English only; (install NVIDIA Nemotron 3\.5 \+ Parakeet|NVIDIA Nemotron 3\.5 \+ Parakeet is used) for Spanish$/)
       ).toBeVisible({ timeout: 8000 })
 
-      // Nothing is installed on this profile, so Local cannot start, and says why in terms of the language.
+      // Nothing is installed on this profile, so Local cannot start, and names the pair to install.
       await takeToasts(h.page)
       let refused = ''
       await invoke(h.page, 'transcribe:start', 'local').catch((err: Error) => {
         refused = err.message
       })
       const said = [refused, ...(await takeToasts(h.page))].join(' | ')
-      expect(said).toMatch(/hears English only\. Install (Small|Base) in Settings → Transcription for this language/)
+      expect(said).toMatch(/NVIDIA Nemotron 3\.5 \+ Parakeet is not installed\. Install it in Settings → Transcription/)
       expect(said, 'it never started the English model on Spanish speech').not.toMatch(/NVIDIA Nemotron \+ Parakeet is not installed/)
     } finally {
       await invoke(h.page, 'transcribe:stop').catch(() => undefined)

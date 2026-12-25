@@ -12,6 +12,7 @@
  * shortcut, the phone page, a slide action from when there was one timer)
  * comes here too, and goes to the schedule's timer.
  */
+import { tr, trn } from '../../shared/i18n'
 import { mkdir, readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
@@ -168,7 +169,7 @@ const writeState = async (): Promise<void> => {
     await writeJsonAtomic(file, payload)
   } catch (err) {
     // The service may have stopped while the file was written (the app quitting).
-    ctx?.toast('warn', `Could not save the schedule’s settings: ${errorText(err)}`)
+    ctx?.toast('warn', tr('Could not save the schedule’s settings: {reason}', { reason: errorText(err) }))
   }
 }
 
@@ -272,7 +273,7 @@ const saveBack = (what: 'triggers' | 'times'): void => {
   })
   if (!changed) return
   void library.saveSchedule({ ...stored, sessions }).catch((err) => {
-    ctx?.toast('warn', `Could not save the running order: ${errorText(err)}`)
+    ctx?.toast('warn', tr('Could not save the running order: {reason}', { reason: errorText(err) }))
   })
 }
 
@@ -313,7 +314,7 @@ const fireTrigger = (session: Session, auto = false): void => {
   if (!ctx || !session.triggerItemId) return
   const item = ctx.services.library?.getItem(session.triggerItemId)
   if (!item) {
-    ctx.toast('warn', `The presentation for “${session.name}” no longer exists.`)
+    ctx.toast('warn', tr('The presentation for “{name}” no longer exists.', { name: session.name }))
     return
   }
   const order =
@@ -428,7 +429,9 @@ export const adjustForStart = (
     const count = list.length - index
     return {
       sessions,
-      message: `Shifted ${count} session${count === 1 ? '' : 's'} by ${delta > 0 ? '+' : ''}${delta} min.`
+      message: trn(count, 'Shifted {n} session by {minutes} min.', 'Shifted {n} sessions by {minutes} min.', {
+        minutes: `${delta > 0 ? '+' : ''}${delta}`
+      })
     }
   }
 
@@ -449,7 +452,12 @@ export const adjustForStart = (
   })
   return {
     sessions,
-    message: `Compressed ${rest.length} remaining session${rest.length === 1 ? '' : 's'} to absorb ${delta} min.`
+    message: trn(
+      rest.length,
+      'Compressed {n} remaining session to absorb {minutes} min.',
+      'Compressed {n} remaining sessions to absorb {minutes} min.',
+      { minutes: delta }
+    )
   }
 }
 
@@ -508,7 +516,7 @@ const startSession = (sessionId: Id, timing: SessionBegan = {}, options: Session
   const index = list.findIndex((s) => s.id === sessionId)
   const session = list[index]
   if (!session) {
-    ctx?.toast('warn', 'That session is no longer in the schedule.')
+    ctx?.toast('warn', tr('That session is no longer in the schedule.'))
     return
   }
   const wasTriggered = session.triggered
@@ -587,7 +595,7 @@ const advance = (options: SessionStart = {}): void => {
   current = null
   publish()
   persist()
-  ctx?.toast('info', 'End of the schedule.')
+  ctx?.toast('info', tr('End of the schedule.'))
 }
 
 /**
@@ -652,7 +660,7 @@ const setSchedule = (next: Schedule): void => {
 const drive = (op: 'start' | 'pause' | 'reset'): void => {
   const timer = mainTimer()
   if (timer) ctx?.services.timers?.[op](timer.id)
-  else ctx?.toast('info', 'There are no timers. Add one in the Timer tab.')
+  else ctx?.toast('info', tr('There are no timers. Add one in the Timer tab.'))
 }
 
 /**
@@ -720,7 +728,7 @@ const getFromPeer = (target: URL): Promise<PeerAnswer> =>
         res.on('data', (chunk: Buffer) => {
           size += chunk.length
           if (size > PEER_MAX_BYTES) {
-            req.destroy(new Error('the answer was too large to be a schedule'))
+            req.destroy(new Error(tr('the answer was too large to be a schedule')))
             return
           }
           chunks.push(chunk)
@@ -735,7 +743,7 @@ const getFromPeer = (target: URL): Promise<PeerAnswer> =>
         res.on('error', reject)
       }
     )
-    req.on('timeout', () => req.destroy(new Error('no answer')))
+    req.on('timeout', () => req.destroy(new Error(tr('no answer'))))
     req.on('error', reject)
     req.end()
   })
@@ -761,10 +769,10 @@ const scheduleFromPeer = async (
   try {
     base = new URL(String(url))
   } catch {
-    return { schedule: null, error: 'That computer’s address is not valid. Scan the network again.' }
+    return { schedule: null, error: tr('That computer’s address is not valid. Scan the network again.') }
   }
   if (base.protocol !== 'http:' && base.protocol !== 'https:') {
-    return { schedule: null, error: 'That computer’s address is not valid. Scan the network again.' }
+    return { schedule: null, error: tr('That computer’s address is not valid. Scan the network again.') }
   }
   const label = typeof name === 'string' && name.trim() ? name.trim() : base.host
 
@@ -774,7 +782,7 @@ const scheduleFromPeer = async (
   } catch {
     return {
       schedule: null,
-      error: `${label} did not answer. Turn on its local server in Settings → Network.`
+      error: tr('{name} did not answer. Turn on its local server in Settings → Network.', { name: label })
     }
   }
 
@@ -784,28 +792,36 @@ const scheduleFromPeer = async (
    * here: the other desk has not said this one may read its running order.
    */
   if (answer.status === 401 || answer.status === 403 || answer.status === 404) {
-    const self = answer.localAddress ? `this computer (${answer.localAddress})` : 'this computer'
+
     return {
       schedule: null,
-      error: `${label} does not share its schedule with this computer. On ${label}, add ${self} in Settings → Network → Network sync → Peers.`
+      error: answer.localAddress
+        ? tr(
+            '{name} does not share its schedule with this computer. On {name}, add this computer ({address}) in Settings → Network → Network sync → Peers.',
+            { name: label, address: answer.localAddress }
+          )
+        : tr(
+            '{name} does not share its schedule with this computer. On {name}, add this computer in Settings → Network → Network sync → Peers.',
+            { name: label }
+          )
     }
   }
   if (answer.status < 200 || answer.status >= 300) {
-    return { schedule: null, error: `${label} could not send its schedule. Try again.` }
+    return { schedule: null, error: tr('{name} could not send its schedule. Try again.', { name: label }) }
   }
 
   let body: unknown
   try {
     body = JSON.parse(answer.body)
   } catch {
-    return { schedule: null, error: `${label} did not send a schedule. Update AutoSermon on both computers.` }
+    return { schedule: null, error: tr('{name} did not send a schedule. Update AutoSermon on both computers.', { name: label }) }
   }
   const raw = body && typeof body === 'object' ? (body as Record<string, unknown>).schedule : null
   // Nothing loaded over there is an answer, not a failure: the screen says so.
   if (raw === null || raw === undefined) return { schedule: null, error: null }
   const schedule = coerceSchedule(raw)
   if (!schedule) {
-    return { schedule: null, error: `${label} did not send a schedule. Update AutoSermon on both computers.` }
+    return { schedule: null, error: tr('{name} did not send a schedule. Update AutoSermon on both computers.', { name: label }) }
   }
   return { schedule, error: null }
 }

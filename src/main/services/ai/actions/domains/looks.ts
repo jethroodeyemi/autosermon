@@ -5,6 +5,7 @@
  * with their objects (the stage layout editor), plus the stage message and
  * the stage layout each stage screen is on.
  */
+import { tr, trn } from '../../../../../shared/i18n'
 import { CANVAS, DEFAULT_TEXT_RECT, defaultTextStyle, makeId, stageTextStyle } from '@shared/defaults'
 import { copyName } from '@shared/copy-name'
 import { resizeStageLayout, resizeTextRect, resizeTheme, sameSize, scaleStyle, sizeFactor, sizeOf, sizeText, withSize } from '@shared/sizes'
@@ -21,7 +22,7 @@ import type { LookScreen, NoteBoxes, Output, SlideCanvas, StageLayout, StageObje
 import { coerceStageLayout, coerceTheme } from '../../../formats'
 import { buildBackground, buildLayer, buildSize, mergeStyle, placeRect, timerFor } from '../build'
 import { paintedBox } from '@shared/box-fill'
-import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
+import { codeWord, clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, bool, id, list, nullable, num, object, oneOf, opt, pageSize, str, objectOrText } from '../schema'
 import { ActionError, type ActionEnv, type ActionOutcome, type ActionSpec } from '../types'
@@ -214,7 +215,7 @@ const filed = (theme: Theme, categoryId: string | null | undefined): Theme => {
   return next
 }
 
-const themesLink = link('Themes', { kind: 'settings', page: 'themes' })
+const themesLink = link(tr('Themes'), { kind: 'settings', page: 'themes' })
 
 /** A theme with update_theme's changes. */
 const themeAfter = (a: Record<string, unknown>, env: ActionEnv, before: Theme): Theme => {
@@ -249,8 +250,8 @@ interface VersePart {
 }
 
 const PARTS: Record<'scripture' | 'notes', VersePart> = {
-  scripture: { target: 'scripture', words: 'verse', beside: 'reference', wordsArg: 'verseBox', besideArg: 'referenceBox', what: 'Verses', themeOf: scriptureThemeOf },
-  notes: { target: 'notes', words: 'note', beside: 'label', wordsArg: 'noteBox', besideArg: 'labelBox', what: 'AI notes', themeOf: notesThemeOf }
+  scripture: { target: 'scripture', words: 'verse', beside: 'reference', wordsArg: 'verseBox', besideArg: 'referenceBox', what: tr('Verses'), themeOf: scriptureThemeOf },
+  notes: { target: 'notes', words: 'note', beside: 'label', wordsArg: 'noteBox', besideArg: 'labelBox', what: tr('AI notes'), themeOf: notesThemeOf }
 }
 
 type Boxes = Record<string, string | null>
@@ -315,8 +316,12 @@ const mapped = (part: VersePart, theme: Theme, boxes: Boxes | null): Record<stri
 const mappedWords = (part: VersePart, boxes: Record<string, string | null>): string => {
   const words = boxes[part.wordsArg]
   const beside = boxes[part.besideArg]
-  return `the ${part.words} in ${words}, ${beside === null ? `no ${part.beside}` : beside === 'under the verse' ? 'the reference under it' : `the ${part.beside} in ${beside}`}`
+  const main = part.words === 'verse' ? tr('the verse in {box}', { box: String(words) }) : tr('the note in {box}', { box: String(words) })
+  if (part.beside === 'label') return `${main}, ${beside === null ? tr('no label') : tr('the label in {box}', { box: String(beside) })}`
+  return `${main}, ${beside === null ? tr('no reference') : beside === 'under the verse' ? tr('the reference under it') : tr('the reference in {box}', { box: String(beside) })}`
 }
+
+const themeWords = (theme: Theme, own: string | null | undefined): string => (own ? q(theme.name) : tr('{name} (the default)', { name: q(theme.name) }))
 
 /** set_scripture_theme and set_notes_theme: the default, a screen, or a screen in a saved look. */
 const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: ActionEnv): Promise<ActionOutcome> => {
@@ -325,7 +330,7 @@ const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: Ac
   const all = await R.themes(env)
   const chosen = a.themeId === undefined ? undefined : a.themeId === null ? null : (await R.verseTheme(env, a.themeId, part.target)).id
   const mapsBoxes = a[part.wordsArg] !== undefined || a[part.besideArg] !== undefined
-  const editor = (theme: Theme) => link('Open in editor', { kind: 'theme', id: theme.id })
+  const editor = (theme: Theme) => link(tr('Open in editor'), { kind: 'theme', id: theme.id })
 
   if (a.outputId === undefined || a.outputId === null) {
     if (a.lookId !== undefined) throw new ActionError('Give outputId: the screen to change in that look.')
@@ -335,7 +340,7 @@ const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: Ac
     remember(env, 'settings', `display.${key}`, { display: { [key]: fallback } })
     await env.ctx.invoke('settings:patch', { display: { [key]: chosen } })
     const theme = part.themeOf(all, chosen)
-    return { summary: `${part.what} are now set in ${q(theme.name)} on every screen without a theme of its own`, data: { themeId: theme.id }, link: editor(theme) }
+    return { summary: tr('{what} are now set in {name} on every screen without a theme of its own', { what: part.what, name: q(theme.name) }), data: { themeId: theme.id }, link: editor(theme) }
   }
 
   const output = await R.output(env, a.outputId)
@@ -353,7 +358,7 @@ const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: Ac
     const saved = await env.ctx.invoke('program:saveLook', { ...look, screens: { ...look.screens, [output.id]: withPart(part, screen, own, boxes) } })
     const where = mapped(part, theme, boxes)
     return {
-      summary: `${part.what} on ${q(output.name)} in the look ${q(saved.name)} are set in ${q(theme.name)}${own ? '' : ' (the default)'}: ${mappedWords(part, where)}`,
+      summary: tr('{what} on {screen} in the look {look} are set in {theme}: {boxes}', { what: part.what, screen: q(output.name), look: q(saved.name), theme: themeWords(theme, own), boxes: mappedWords(part, where) }),
       data: { lookId: saved.id, outputId: output.id, themeId: theme.id, ...where },
       link: editor(theme)
     }
@@ -369,7 +374,7 @@ const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: Ac
   const saved = await env.ctx.invoke('program:updateOutput', output.id, patch)
   const where = mapped(part, theme, boxes)
   return {
-    summary: `${part.what} on ${q(saved.name)} are set in ${q(theme.name)}${own ? '' : ' (the default)'}: ${mappedWords(part, where)}`,
+    summary: tr('{what} on {screen} are set in {theme}: {boxes}', { what: part.what, screen: q(saved.name), theme: themeWords(theme, own), boxes: mappedWords(part, where) }),
     data: { outputId: saved.id, themeId: theme.id, ...where },
     link: editor(theme)
   }
@@ -469,7 +474,7 @@ export const lookActions: ActionSpec[] = [
       const clean = coerceTheme(filed(await withNext(a, env, withBoxes(a, withWords(a, withSize(base, page)))), categoryId))
       if (!clean) throw new ActionError('That theme could not be made.')
       const saved = await saveTheme(env, clean, null)
-      return { summary: `Made the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
+      return { summary: tr('Made the theme {name}', { name: q(saved.name) }), data: { themeId: saved.id }, link: link(tr('Open in editor'), { kind: 'theme', id: saved.id }) }
     }
   },
   {
@@ -493,22 +498,32 @@ export const lookActions: ActionSpec[] = [
       // Against the theme as it would be at the new size: a size is one change, not one to every box.
       const before = resizeTheme(was, sizeOf(next))
       const changes = [
-        ...(sameSize(sizeOf(was), sizeOf(next)) ? [] : [`size ${sizeText(sizeOf(was))} → ${sizeText(sizeOf(next))}`]),
+        ...(sameSize(sizeOf(was), sizeOf(next)) ? [] : [tr('size {before} → {after}', { before: sizeText(sizeOf(was)), after: sizeText(sizeOf(next)) })]),
         ...fieldChanges({ background: before.background, textRect: before.textRect ?? null }, { background: next.background, textRect: next.textRect ?? null }),
         ...fieldChanges(before.textStyle as unknown as Record<string, unknown>, next.textStyle as unknown as Record<string, unknown>),
-        ...(next.textRemoved && !before.textRemoved ? [`the text box ${mainName(before)} removed`] : []),
-        ...(next.textHidden && !before.textHidden ? [`the text box ${mainName(before)} hidden`] : []),
+        ...(next.textRemoved && !before.textRemoved ? [tr('the text box {name} removed', { name: mainName(before) })] : []),
+        ...(next.textHidden && !before.textHidden ? [tr('the text box {name} hidden', { name: mainName(before) })] : []),
         ...(stableJson(before.textSlots ?? []) !== stableJson(next.textSlots ?? [])
-          ? [`text boxes ${(before.textSlots ?? []).map((s) => s.name).join(', ') || 'none'} → ${(next.textSlots ?? []).map((s) => s.name).join(', ') || 'none'}`]
+          ? [
+              tr('text boxes {before} → {after}', {
+                before: (before.textSlots ?? []).map((s) => s.name).join(', ') || tr('none'),
+                after: (next.textSlots ?? []).map((s) => s.name).join(', ') || tr('none')
+              })
+            ]
           : [])
       ]
-      return changes.length ? [`Restyle the theme ${q(before.name)} (screens wearing it change at once, items when it is applied again): ${changes.join(', ')}`] : []
+      return changes.length ? [
+            tr('Restyle the theme {name} (screens wearing it change at once, items when it is applied again): {changes}', {
+              name: q(before.name),
+              changes: changes.join(', ')
+            })
+          ] : []
     },
     async run(a, env) {
       const before = await R.theme(env, a.themeId)
       const next = filed(await withNext(a, env, themeAfter(a, env, before)), await categoryArg(a, env))
       const saved = await saveTheme(env, next, before)
-      return { summary: `Updated the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
+      return { summary: tr('Updated the theme {name}', { name: q(saved.name) }), data: { themeId: saved.id }, link: link(tr('Open in editor'), { kind: 'theme', id: saved.id }) }
     }
   },
   {
@@ -528,7 +543,7 @@ export const lookActions: ActionSpec[] = [
         categoryId
       )
       const saved = await saveTheme(env, copy, null)
-      return { summary: `Copied ${q(source.name)} as ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
+      return { summary: tr('Copied {name} as {name2}', { name: q(source.name), name2: q(saved.name) }), data: { themeId: saved.id }, link: link(tr('Open in editor'), { kind: 'theme', id: saved.id }) }
     }
   },
   {
@@ -541,7 +556,7 @@ export const lookActions: ActionSpec[] = [
     args: object({ themeId: id('Theme') }),
     async describeCall(a, env) {
       const theme = await R.theme(env, a.themeId)
-      return `Delete the theme ${q(theme.name)} (in ${R.categoryName(theme, await R.themeCategories(env))})`
+      return tr('Delete the theme {name} (in {category})', { name: q(theme.name), category: R.categoryName(theme, await R.themeCategories(env)) })
     },
     async run(a, env) {
       const theme = await R.theme(env, a.themeId)
@@ -552,7 +567,7 @@ export const lookActions: ActionSpec[] = [
       if (display.scriptureLayoutId === theme.id) remember(env, 'settings', 'display.scriptureLayoutId', { display: { scriptureLayoutId: theme.id } })
       if (display.notesLayoutId === theme.id) remember(env, 'settings', 'display.notesLayoutId', { display: { notesLayoutId: theme.id } })
       await env.ctx.invoke('library:deleteTheme', theme.id)
-      return { summary: `Deleted the theme ${q(theme.name)}` }
+      return { summary: tr('Deleted the theme {name}', { name: q(theme.name) }) }
     }
   },
   {
@@ -569,13 +584,20 @@ export const lookActions: ActionSpec[] = [
       const item = await R.item(env, a.itemId)
       const theme = await R.theme(env, a.themeId, 'slides')
       const restyled = themedItem(item, theme).slides.filter((s, i) => stableJson(s) !== stableJson(item.slides[i])).length
-      return restyled ? [`Restyle ${restyled} of the ${item.slides.length} slides of ${q(item.name)} in ${q(theme.name)}: their own backgrounds, text styles and theme layers are replaced`] : []
+      return restyled ? [
+            tr('Restyle {count} of the {total} slides of {name} in {theme}: their own backgrounds, text styles and theme layers are replaced', {
+              count: restyled,
+              total: item.slides.length,
+              name: q(item.name),
+              theme: q(theme.name)
+            })
+          ] : []
     },
     async run(a, env) {
       const item = await R.item(env, a.itemId)
       const theme = await R.theme(env, a.themeId, 'slides')
       const saved = await saveItem(env, themedItem(item, theme), item)
-      return { summary: `Put ${q(theme.name)} on ${q(saved.name)}`, data: { itemId: saved.id, themeId: theme.id }, link: openItem(saved.id) }
+      return { summary: tr('Put {name} on {name2}', { name: q(theme.name), name2: q(saved.name) }), data: { itemId: saved.id, themeId: theme.id }, link: openItem(saved.id) }
     }
   },
   {
@@ -590,7 +612,7 @@ export const lookActions: ActionSpec[] = [
       const theme = a.themeId ? await R.theme(env, a.themeId, 'slides') : null
       remember(env, 'settings', 'ui.defaultThemeId', { ui: { defaultThemeId: env.ctx.settings().ui.defaultThemeId } })
       await env.ctx.invoke('settings:patch', { ui: { defaultThemeId: theme?.id ?? null } })
-      return { summary: theme ? `New items now start in ${q(theme.name)}` : 'New items now start with no theme' }
+      return { summary: theme ? tr('New items now start in {name}', { name: q(theme.name) }) : tr('New items now start with no theme') }
     }
   },
 
@@ -610,7 +632,7 @@ export const lookActions: ActionSpec[] = [
       const now = Date.now()
       const saved = await env.ctx.invoke('library:saveThemeCategory', { id: makeId(), name, createdAt: now, updatedAt: now })
       remember(env, 'themeCategory', saved.id, null)
-      return { summary: `Made the theme category ${q(saved.name)}`, data: { categoryId: saved.id }, link: themesLink }
+      return { summary: tr('Made the theme category {name}', { name: q(saved.name) }), data: { categoryId: saved.id }, link: themesLink }
     }
   },
   {
@@ -628,7 +650,7 @@ export const lookActions: ActionSpec[] = [
       remember(env, 'themeCategory', before.id, before)
       const next: ThemeCategory = { ...before, name }
       const saved = await env.ctx.invoke('library:saveThemeCategory', next)
-      return { summary: `Renamed the theme category ${q(before.name)} to ${q(saved.name)}`, data: { categoryId: saved.id }, link: themesLink }
+      return { summary: tr('Renamed the theme category {name} to {name2}', { name: q(before.name), name2: q(saved.name) }), data: { categoryId: saved.id }, link: themesLink }
     }
   },
   {
@@ -642,8 +664,13 @@ export const lookActions: ActionSpec[] = [
     async describeCall(a, env) {
       const category = await R.themeCategory(env, a.categoryId)
       const held = (await R.themes(env)).filter((t) => t.categoryId === category.id).length
-      const back = held === 1 ? 'its theme goes' : `its ${held} themes go`
-      return `Delete the theme category ${q(category.name)}${held ? ` (${back} back to System or My themes)` : ''}`
+      if (!held) return tr('Delete the theme category {name}', { name: q(category.name) })
+      return trn(
+        held,
+        'Delete the theme category {name} (its theme goes back to System or My themes)',
+        'Delete the theme category {name} (its {n} themes go back to System or My themes)',
+        { name: q(category.name) }
+      )
     },
     async run(a, env) {
       const category = await R.themeCategory(env, a.categoryId)
@@ -652,7 +679,7 @@ export const lookActions: ActionSpec[] = [
       for (const theme of (await R.themes(env)).filter((t) => t.categoryId === category.id)) remember(env, 'theme', theme.id, theme)
       remember(env, 'themeCategory', category.id, category)
       await env.ctx.invoke('library:deleteThemeCategory', category.id)
-      return { summary: `Deleted the theme category ${q(category.name)}`, link: themesLink }
+      return { summary: tr('Deleted the theme category {name}', { name: q(category.name) }), link: themesLink }
     }
   },
 
@@ -714,7 +741,7 @@ export const lookActions: ActionSpec[] = [
       if (typeof a.background === 'string') layout.background = a.background
       ;((a.objects as unknown[] | undefined) ?? []).forEach((spec, i) => layout.objects.push(buildStageObject(spec, env, null, `objects[${i}]`, sizeOf(layout))))
       const saved = await saveStage(env, layout, null)
-      return { summary: `Made the stage layout ${q(saved.name)}`, data: { layoutId: saved.id, objects: saved.objects.map((o) => ({ id: o.id, kind: o.kind })) }, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
+      return { summary: tr('Made the stage layout {name}', { name: q(saved.name) }), data: { layoutId: saved.id, objects: saved.objects.map((o) => ({ id: o.id, kind: o.kind })) }, link: link(tr('Open in editor'), { kind: 'stageLayout', id: saved.id }) }
     }
   },
   {
@@ -729,9 +756,9 @@ export const lookActions: ActionSpec[] = [
       const before = await R.stageLayout(env, a.layoutId)
       const size = a.size === undefined ? sizeOf(before) : buildSize(a.size)
       return [
-        ...(sameSize(size, sizeOf(before)) ? [] : [`Change the size of the stage layout ${q(before.name)} from ${sizeText(sizeOf(before))} to ${sizeText(size)}`]),
+        ...(sameSize(size, sizeOf(before)) ? [] : [tr('Change the size of the stage layout {name} from {before} to {after}', { name: q(before.name), before: sizeText(sizeOf(before)), after: sizeText(size) })]),
         ...(typeof a.background === 'string' && a.background !== before.background
-          ? [`Change the background of the stage layout ${q(before.name)} from ${before.background} to ${a.background}`]
+          ? [tr('Change the background of the stage layout {name} from {before} to {after}', { name: q(before.name), before: before.background, after: a.background })]
           : [])
       ]
     },
@@ -741,7 +768,7 @@ export const lookActions: ActionSpec[] = [
       if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
       if (typeof a.background === 'string') next.background = a.background
       const saved = await saveStage(env, next, before)
-      return { summary: `Updated the stage layout ${q(saved.name)}`, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
+      return { summary: tr('Updated the stage layout {name}', { name: q(saved.name) }), link: link(tr('Open in editor'), { kind: 'stageLayout', id: saved.id }) }
     }
   },
   {
@@ -758,9 +785,9 @@ export const lookActions: ActionSpec[] = [
       const saved = await saveStage(env, { ...clone(before), objects: [...before.objects, made] }, before)
       const users = await outputsUsing(env, saved.id)
       return {
-        summary: `Added a ${made.kind} object to ${q(saved.name)}`,
+        summary: tr('Added a {kind} object to {name}', { kind: codeWord(made.kind), name: q(saved.name) }),
         data: { objectId: made.id, rect: made.rect, usedBy: users },
-        link: link('Open in editor', { kind: 'stageLayout', id: saved.id })
+        link: link(tr('Open in editor'), { kind: 'stageLayout', id: saved.id })
       }
     }
   },
@@ -782,7 +809,7 @@ export const lookActions: ActionSpec[] = [
         return { ...rest, ...(rect as Record<string, unknown>), ...((style as Record<string, unknown> | undefined) ?? {}) }
       }
       const changes = fieldChanges(flat(current), flat(changed))
-      return changes.length ? [`Change the ${current.kind} object of the stage layout ${q(before.name)}: ${changes.join(', ')}`] : []
+      return changes.length ? [tr('Change the {kind} object of the stage layout {name}: {changes}', { kind: codeWord(current.kind), name: q(before.name), changes: changes.join(', ') })] : []
     },
     async run(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
@@ -790,7 +817,7 @@ export const lookActions: ActionSpec[] = [
       if (!current) throw new ActionError(`${q(before.name)} has no object ${String(a.objectId)}. Its objects: ${before.objects.map((o) => `${o.kind} (${o.id})`).join(', ')}.`)
       const changed = buildStageObject(a.changes, env, current, 'changes', sizeOf(before))
       const saved = await saveStage(env, { ...clone(before), objects: before.objects.map((o) => (o.id === current.id ? changed : o)) }, before)
-      return { summary: `Changed the ${changed.kind} object on ${q(saved.name)}`, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
+      return { summary: tr('Changed the {kind} object on {name}', { kind: codeWord(changed.kind), name: q(saved.name) }), link: link(tr('Open in editor'), { kind: 'stageLayout', id: saved.id }) }
     }
   },
   {
@@ -804,14 +831,20 @@ export const lookActions: ActionSpec[] = [
     async loses(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
       const current = before.objects.find((o) => o.id === a.objectId)
-      return current ? [`Remove the ${current.kind} object${current.text ? ` “${gist(current.text)}”` : ''} from the stage layout ${q(before.name)}`] : []
+      if (!current) return []
+      const said = { kind: codeWord(current.kind), name: q(before.name) }
+      return [
+        current.text
+          ? tr('Remove the {kind} object “{text}” from the stage layout {name}', { ...said, text: gist(current.text) })
+          : tr('Remove the {kind} object from the stage layout {name}', said)
+      ]
     },
     async run(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
       const current = before.objects.find((o) => o.id === a.objectId)
       if (!current) throw new ActionError(`${q(before.name)} has no object ${String(a.objectId)}.`)
       const saved = await saveStage(env, { ...clone(before), objects: before.objects.filter((o) => o.id !== current.id) }, before)
-      return { summary: `Removed the ${current.kind} object from ${q(saved.name)}` }
+      return { summary: tr('Removed the {kind} object from {name}', { kind: codeWord(current.kind), name: q(saved.name) }) }
     }
   },
   {
@@ -826,7 +859,7 @@ export const lookActions: ActionSpec[] = [
       const source = await R.stageLayout(env, a.layoutId)
       const copy = await env.ctx.invoke('library:duplicateStageLayout', source.id)
       remember(env, 'stageLayout', copy.id, null)
-      return { summary: `Copied ${q(source.name)} as ${q(copy.name)}`, data: { layoutId: copy.id }, link: link('Open in editor', { kind: 'stageLayout', id: copy.id }) }
+      return { summary: tr('Copied {name} as {name2}', { name: q(source.name), name2: q(copy.name) }), data: { layoutId: copy.id }, link: link(tr('Open in editor'), { kind: 'stageLayout', id: copy.id }) }
     }
   },
   {
@@ -838,14 +871,14 @@ export const lookActions: ActionSpec[] = [
     ipc: ['library:deleteStageLayout'],
     args: object({ layoutId: id('Stage layout') }),
     async describeCall(a, env) {
-      return `Delete the stage layout ${q((await R.stageLayout(env, a.layoutId)).name)}`
+      return tr('Delete the stage layout {name}', { name: q((await R.stageLayout(env, a.layoutId)).name) })
     },
     async run(a, env) {
       const layout = await R.stageLayout(env, a.layoutId)
       if ((await R.stageLayouts(env)).length <= 1) throw new ActionError(`${q(layout.name)} is the only stage layout: a stage screen needs one. Make another first.`)
       remember(env, 'stageLayout', layout.id, layout)
       await env.ctx.invoke('library:deleteStageLayout', layout.id)
-      return { summary: `Deleted the stage layout ${q(layout.name)}` }
+      return { summary: tr('Deleted the stage layout {name}', { name: q(layout.name) }) }
     }
   },
   {
@@ -863,7 +896,7 @@ export const lookActions: ActionSpec[] = [
       const before = await R.outputs(env)
       for (const o of before.filter((o) => o.role === 'stage' && (!target || o.id === target.id))) remember(env, 'output', o.id, o)
       await env.ctx.invoke('program:stageLayout', target?.id ?? null, layout.id)
-      return { summary: `${target ? q(target.name) : 'Every stage screen'} now shows ${q(layout.name)}`, link: link('Open in editor', { kind: 'stageLayout', id: layout.id, outputId: target?.id ?? null }) }
+      return { summary: target ? tr('{screen} now shows {layout}', { screen: q(target.name), layout: q(layout.name) }) : tr('Every stage screen now shows {layout}', { layout: q(layout.name) }), link: link(tr('Open in editor'), { kind: 'stageLayout', id: layout.id, outputId: target?.id ?? null }) }
     }
   },
   {
@@ -882,7 +915,7 @@ export const lookActions: ActionSpec[] = [
       const stage = (await R.outputs(env)).filter((o) => o.role === 'stage')
       const withBox = stage.filter((o) => layouts.find((l) => l.id === (o.stageLayoutId ?? layouts[0]?.id))?.objects.some((x) => x.kind === 'message'))
       return {
-        summary: `Showed ${q(text)} on the stage screens`,
+        summary: tr('Showed {text} on the stage screens', { text: q(text) }),
         data: { stageScreens: stage.map((o) => o.name), showingIt: withBox.map((o) => o.name), ...(stage.length === 0 ? { note: 'There are no stage screens yet.' } : {}) }
       }
     }
@@ -897,7 +930,7 @@ export const lookActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('program:stageMessage', null)
-      return { summary: 'Took the stage message down' }
+      return { summary: tr('Took the stage message down') }
     }
   }
 ]

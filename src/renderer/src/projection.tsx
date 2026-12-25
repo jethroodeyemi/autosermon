@@ -5,6 +5,8 @@
  * paints the program through the same ProgramView the operator previews, so
  * there is exactly one definition of what the congregation sees.
  */
+import './i18n'
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
@@ -217,8 +219,8 @@ const Projection: React.FC = () => {
     <button
       type="button"
       onClick={() => void exitOutput()}
-      title="Switch this screen off (Esc)"
-      aria-label="Switch this screen off"
+      title={tr('Switch this screen off (Esc)')}
+      aria-label={tr('Switch this screen off')}
       style={{
         position: 'fixed',
         top: 16,

@@ -15,6 +15,7 @@
  *
  * Pure: both processes read it, and the tests.
  */
+import { tr } from './i18n'
 import type {
   DisplayLayout,
   Id,
@@ -39,12 +40,13 @@ export const DEFAULT_NOTES_THEME_ID = 'layout-notes'
 export const DEFAULT_VERSE_FORMAT: Readonly<VerseFormat> = { numbers: 'superscript', translation: true }
 
 /** The words a scripture theme shows in the editor and its thumbnails. */
-export const SAMPLE_VERSE =
+export const SAMPLE_VERSE = tr(
   '¹⁶ For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.'
-export const SAMPLE_REFERENCE = 'John 3:16 (KJV)'
+)
+export const SAMPLE_REFERENCE = tr('John 3:16 (KJV)')
 /** And an AI notes theme. */
-export const SAMPLE_NOTE = 'Grace is not earned. It is received.'
-export const SAMPLE_NOTE_LABEL = 'Key point'
+export const SAMPLE_NOTE = tr('Grace is not earned. It is received.')
+export const SAMPLE_NOTE_LABEL = tr('Key point')
 
 /*
  * A region with no size of its own was fitted from a share of the screen's

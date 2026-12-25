@@ -12,6 +12,7 @@
  * alternative, and it would have left the church without its Bible the first
  * time it started the app offline.
  */
+import { tr } from '../../../shared/i18n'
 import { safeStorage } from 'electron'
 import { keychainAvailable } from '../../keychain'
 
@@ -22,7 +23,7 @@ const MAGIC = Buffer.from('ASLIC1\n', 'utf8')
 export const SEALED_EXT = '.aslic'
 
 export const SEAL_UNAVAILABLE =
-  'Licensed translations need the system keyring; set one up and try again.'
+  tr('Licensed translations need the system keyring; set one up and try again.')
 
 export const canSeal = (): boolean => {
   try {
@@ -40,7 +41,7 @@ export const seal = (text: string): Buffer => {
 /** The text back, or throws when the file is not ours or belongs to another computer. */
 export const unseal = (bytes: Buffer): string => {
   if (bytes.length <= MAGIC.length || !bytes.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new Error('not a sealed translation')
+    throw new Error(tr('not a sealed translation'))
   }
   if (!canSeal()) throw new Error(SEAL_UNAVAILABLE)
   return safeStorage.decryptString(bytes.subarray(MAGIC.length))

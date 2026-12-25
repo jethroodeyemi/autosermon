@@ -17,6 +17,7 @@
  * stills are excellent and its motion catalogue is documentary and amateur
  * footage rather than worship loops — see the note the dock shows.
  */
+import { tr } from '../../shared/i18n'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { rm, writeFile } from 'node:fs/promises'
@@ -75,7 +76,7 @@ const plain = (raw: unknown): string =>
 
 const meta = (info: ImageInfo, key: string): string => plain(info.extmetadata?.[key]?.value)
 
-const BUSY = 'Wikimedia Commons is busy. Try again in a minute.'
+const BUSY = tr('Wikimedia Commons is busy. Try again in a minute.')
 
 /**
  * How long to wait before asking again, in ms, each time Commons is too busy.
@@ -88,7 +89,7 @@ const AGAIN_MS = [500, 1000, 2000]
 async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
   for (let asked = 0; ; asked++) {
     const res = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal })
-    if (!res.ok) throw new Error('Could not reach Wikimedia Commons.')
+    if (!res.ok) throw new Error(tr('Could not reach Wikimedia Commons.'))
     const body = (await res.json()) as { error?: { code?: unknown } }
     // MediaWiki refuses with a 200 and the reason inside: a search it was too busy to run read as one that found nothing.
     if (!body?.error) return body
@@ -252,7 +253,7 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
       query?: { pages?: Record<string, { imageinfo?: ImageInfo[] }> }
     }
     const info = Object.values(body.query?.pages ?? {})[0]?.imageinfo?.[0]
-    if (!info?.url) throw new Error('That file is no longer on Commons.')
+    if (!info?.url) throw new Error(tr('That file is no longer on Commons.'))
     // The Commons title usually carries the suffix, but not always; the URL
     // it resolved to always does.
     return {
@@ -293,7 +294,7 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
     .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]
   const original = video?.url && PLAYABLE.has(extensionOf(video.url, '')) ? video.url : undefined
   const url = best?.src ?? original
-  if (!url) throw new Error('That clip is not in a supported format.')
+  if (!url) throw new Error(tr('That clip is not in a supported format.'))
   return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${extensionOf(url, 'webm')}` }
 }
 
@@ -312,10 +313,10 @@ const mod: ServiceModule = {
         log.info(`stock: search failed — ${err instanceof Error ? err.message : String(err)}`)
         throw new Error(
           err instanceof Error && err.name === 'AbortError'
-            ? 'Wikimedia Commons did not answer in time.'
+            ? tr('Wikimedia Commons did not answer in time.')
             : err instanceof Error && err.message === BUSY
               ? BUSY
-              : 'Could not reach Wikimedia Commons. Check the connection.'
+              : tr('Could not reach Wikimedia Commons. Check the connection.')
         )
       } finally {
         clearTimeout(timer)
@@ -335,11 +336,11 @@ const mod: ServiceModule = {
       try {
         const { url, name } = await downloadUrl(result, controller.signal)
         const res = await fetch(url, { headers: { 'user-agent': AGENT }, signal: controller.signal })
-        if (!res.ok) throw new Error('Could not download that file from Wikimedia Commons.')
+        if (!res.ok) throw new Error(tr('Could not download that file from Wikimedia Commons.'))
         const bytes = Buffer.from(await res.arrayBuffer())
 
         const media = context.services.media
-        if (!media) throw new Error('The media library is not ready.')
+        if (!media) throw new Error(tr('The media library is not ready.'))
 
         /*
          * Through a temp file and the ordinary importer, so a stock download
@@ -351,7 +352,7 @@ const mod: ServiceModule = {
         try {
           await writeFile(staging, bytes)
           const [imported] = await media.importPaths([staging])
-          if (!imported) throw new Error('That file type is not supported.')
+          if (!imported) throw new Error(tr('That file type is not supported.'))
           asset = imported
         } finally {
           await rm(staging, { force: true }).catch(() => undefined)
@@ -365,7 +366,7 @@ const mod: ServiceModule = {
          * it came from — so it is stored on the asset rather than shown once
          * and lost.
          */
-        const credit = [result.author, result.licence, 'via Wikimedia Commons']
+        const credit = [result.author, result.licence, tr('via Wikimedia Commons')]
           .map((p) => p.trim())
           .filter(Boolean)
           .join(' · ')

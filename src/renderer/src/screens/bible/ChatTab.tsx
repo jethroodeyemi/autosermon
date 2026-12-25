@@ -6,6 +6,8 @@
  * "@NKJV", "/KJV", a trailing "John 3:16 NLT", and "Pro 4:20 NLT/MSG", which
  * opens the compare view instead of searching.
  */
+import { tr, trn } from '@shared/i18n'
+import { rich } from '@/lib/rich'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, SearchResult, Verse } from '@shared/types'
 import { Button, Segmented, Spinner, cx, useMenu, useToast } from '@/components/ui'
@@ -88,7 +90,7 @@ const FALLBACK_ABBRS = [
   'NASB', 'RSV', 'NRSV', 'GNT', 'CEV', 'YLT', 'DARBY', 'DRA', 'OEB-CW', 'OEB-US'
 ]
 
-const SUGGESTIONS = ['John 3:16', 'in the beginning', 'Psalm 23', 'love your enemies']
+const SUGGESTIONS = ['John 3:16', tr('in the beginning'), 'Psalm 23', tr('love your enemies')]
 
 export interface InlineQuery {
   /** The query with any translation tokens removed. */
@@ -264,7 +266,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
 
     if (parsed.compare && parsed.compare.length > 1) {
       if (!parsed.text) {
-        push('warn', 'Add a reference to compare, e.g. Pro 4:20 NLT/MSG.')
+        push('warn', tr('Add a reference to compare, e.g. Pro 4:20 NLT/MSG.'))
         return
       }
       // Compare is a one-off view, not a translation switch: it used to call
@@ -273,19 +275,19 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
       // default plus whatever was starred — so "NLT/MSG" could silently
       // become the service's translation while never actually showing MSG.
       actions.compare(parsed.text, parsed.compare)
-      push('info', `Comparing ${parsed.compare.join(' and ')}.`)
+      push('info', tr('Comparing {translations}.', { translations: parsed.compare.reduce((first, second) => tr('{first} and {second}', { first, second })) }))
       return
     }
 
     if (parsed.translation && parsed.translation !== translation) {
       if (known.length > 0 && !known.includes(parsed.translation)) {
-        push('warn', `${parsed.translation} is not installed.`)
+        push('warn', tr('{translation} is not installed.', { translation: parsed.translation }))
         setOverlay({ translationsModal: true })
         return
       }
       await setTranslation(parsed.translation)
       if (!parsed.text) {
-        push('success', `Translation switched to ${parsed.translation}.`)
+        push('success', tr('Translation switched to {translation}.', { translation: parsed.translation }))
         return
       }
     }
@@ -314,7 +316,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
     <>
       <div ref={bodyRef} className={cx(s.chatBody, 'scroll')}>
         <div className={s.historyHead}>
-          <span className="label">Search history</span>
+          <span className="label">{tr('Search history')}</span>
           <span style={{ flex: 1 }} />
           {entries.length > 0 && (
             <Button
@@ -326,7 +328,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
                 useStore.setState({ selectedChatVerse: null })
               }}
             >
-              Clear
+              {tr('Clear')}
             </Button>
           )}
         </div>
@@ -335,14 +337,14 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           <div className={s.chatEmpty}>
             {noTranslations ? (
               <>
-                <p className={s.emptyCopy}>No translations installed</p>
+                <p className={s.emptyCopy}>{tr('No translations installed')}</p>
                 <Button variant="primary" size="md" onClick={() => setOverlay({ translationsModal: true })}>
-                  Install translations
+                  {tr('Install translations')}
                 </Button>
               </>
             ) : (
               <>
-                <p className={s.emptyCopy}>Search by reference or phrase</p>
+                <p className={s.emptyCopy}>{tr('Search by reference or phrase')}</p>
                 <div className={s.suggestRow}>
                   {SUGGESTIONS.map((q) => (
                     <Button key={q} size="xs" onClick={() => void search(q)}>
@@ -366,7 +368,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
               <button
                 type="button"
                 className={s.queryPill}
-                title={`Search “${entry.query}” again`}
+                title={tr('Search “{text}” again', { text: entry.query })}
                 onClick={() => void search(entry.query)}
               >
                 {entry.query}
@@ -376,41 +378,41 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             {entry.loading && (
               <div className={s.stateRow}>
                 <Spinner />
-                Searching {translation} for “{entry.query}”…
+                {tr('Searching {translation} for “{text}”…', { translation, text: entry.query })}
               </div>
             )}
 
             {!entry.loading && entry.error && (
               <div className={cx(s.stateRow, s.errorRow)}>
-                <span className={s.errorTitle}>Search failed.</span>
+                <span className={s.errorTitle}>{tr('Search failed.')}</span>
                 <span style={{ flex: 1 }}>{entry.error}</span>
                 <Button size="xs" onClick={() => void search(entry.query)}>
-                  Try again
+                  {tr('Try again')}
                 </Button>
               </div>
             )}
 
             {!entry.loading && !entry.error && (
               <div className={s.foundLine}>
-                Found {entry.results.length} {entry.results.length === 1 ? 'verse' : 'verses'}
+                {trn(entry.results.length, 'Found {n} verse', 'Found {n} verses')}
               </div>
             )}
 
             {!entry.loading && !entry.error && entry.results.length === 0 && (
               <div className={s.stateRow}>
                 <span style={{ flex: 1 }}>
-                  No matches in {translation}. Try a lower threshold or online search.
+                  {tr('No matches in {translation}. Try a lower threshold or online search.', { translation })}
                 </span>
                 <Button
                   size="xs"
-                  title={smartSearch.allowed ? 'Search again, matching by meaning' : smartSearch.message}
+                  title={smartSearch.allowed ? tr('Search again, matching by meaning') : smartSearch.message}
                   disabled={!bibleSearchLocal || !smartSearch.allowed}
                   // This one retry, not the default: it used to call
                   // setBibleSearchLocal(false), which saved Online as the
                   // search mode for every search after, not just this one.
                   onClick={() => void search(entry.query, true)}
                 >
-                  Try online
+                  {tr('Try online')}
                 </Button>
               </div>
             )}
@@ -436,8 +438,8 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
         <form className={s.composerForm} onSubmit={submit}>
           <input
             className={s.composerInput}
-            aria-label="Bible search"
-            placeholder="Bible reference or phrase"
+            aria-label={tr('Bible search')}
+            placeholder={tr('Bible reference or phrase')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -446,16 +448,18 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             type="submit"
             className={s.searchBtn}
             disabled={busy || !query.trim() || noTranslations}
-            title={noTranslations ? 'Install a translation before searching' : 'Search (Enter)'}
+            title={noTranslations ? tr('Install a translation before searching') : tr('Search (Enter)')}
           >
-            {busy ? <Spinner /> : 'Search'}
+            {busy ? <Spinner /> : tr('Search')}
           </Button>
         </form>
 
         <div className={s.hintRow}>
           <span>
-            <span className={s.hintCode}>@NKJV</span> switches translation ·{' '}
-            <span className={s.hintCode}>Pro 4:20 NLT/MSG</span> compares
+            {rich('{version} switches translation · {versions} compares', {
+              version: <span className={s.hintCode}>@NKJV</span>,
+              versions: <span className={s.hintCode}>Pro 4:20 NLT/MSG</span>
+            })}
           </span>
           <span style={{ flex: 1 }} />
           <Segmented
@@ -477,23 +481,23 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
               */
               {
                 value: 'offline',
-                label: 'Offline',
-                title: 'Match words and references'
+                label: tr('Offline'),
+                title: tr('Match words and references')
               },
               {
                 value: 'online',
-                label: 'Online',
-                title: smartSearch.allowed ? 'Also match by meaning with AI (uses credits)' : smartSearch.message
+                label: tr('Online'),
+                title: smartSearch.allowed ? tr('Also match by meaning with AI (uses credits)') : smartSearch.message
               }
             ]}
           />
           {/* Only Online search asks the provider anything. */}
           <OfflineFallback when={!bibleSearchLocal} />
-          <label className={s.threshold} title="Minimum match score">
-            Threshold
+          <label className={s.threshold} title={tr('Minimum match score')}>
+            {tr('Threshold')}
             <PercentField
               value={threshold}
-              aria-label="Match threshold, percent"
+              aria-label={tr('Match threshold, percent')}
               onCommit={(v) => void patchSettings({ bible: { threshold: v } })}
             />
             <span className={s.thresholdPct}>%</span>

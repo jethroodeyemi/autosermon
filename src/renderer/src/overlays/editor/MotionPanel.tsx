@@ -11,6 +11,8 @@
  * fixed pace) shows it here as the step it plays, and is written as a step
  * of its own the first time it is changed.
  */
+import { tr, trx } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React from 'react'
 import type {
   Layer,
@@ -46,49 +48,49 @@ import { NumberInput } from './NumberInput'
 import s from './editor.module.css'
 
 export const EFFECT_LABEL: Record<MotionEffect, string> = {
-  fade: 'Fade',
-  rise: 'Rise',
-  drop: 'Drop',
-  slide: 'Slide',
-  wipe: 'Wipe',
-  grow: 'Grow',
-  zoom: 'Zoom',
-  scale: 'Scale',
-  pop: 'Pop',
-  turn: 'Turn',
-  blur: 'Blur',
-  flicker: 'Flicker'
+  fade: tr('Fade'),
+  rise: tr('Rise'),
+  drop: tr('Drop'),
+  slide: trx('motion', 'Slide'),
+  wipe: tr('Wipe'),
+  grow: tr('Grow'),
+  zoom: tr('Zoom'),
+  scale: tr('Scale'),
+  pop: tr('Pop'),
+  turn: tr('Turn'),
+  blur: tr('Blur'),
+  flicker: tr('Flicker')
 }
 
 const SIDE_LABEL: Record<MotionSide, string> = {
-  left: 'Left',
-  right: 'Right',
-  top: 'Top',
-  bottom: 'Bottom',
-  center: 'Center',
-  'top-left': 'Top left',
-  'top-right': 'Top right',
-  'bottom-left': 'Bottom left',
-  'bottom-right': 'Bottom right'
+  left: tr('Left'),
+  right: tr('Right'),
+  top: tr('Top'),
+  bottom: tr('Bottom'),
+  center: tr('Center'),
+  'top-left': tr('Top left'),
+  'top-right': tr('Top right'),
+  'bottom-left': tr('Bottom left'),
+  'bottom-right': tr('Bottom right')
 }
 
-const PIECES_LABEL: Record<MotionPieces, string> = { box: 'All at once', line: 'By line', word: 'By word', letter: 'By letter' }
+const PIECES_LABEL: Record<MotionPieces, string> = { box: tr('All at once'), line: tr('By line'), word: tr('By word'), letter: tr('By letter') }
 
-const ORDER_LABEL: Record<MotionOrder, string> = { forward: 'In order', backward: 'From the end', random: 'Random', middle: 'From the middle' }
+const ORDER_LABEL: Record<MotionOrder, string> = { forward: tr('In order'), backward: tr('From the end'), random: tr('Random'), middle: tr('From the middle') }
 
 const EASE_LABEL: Record<MotionEase, string> = {
-  smooth: 'Smooth',
-  snappy: 'Snappy',
-  gentle: 'Gentle',
-  swift: 'Swift',
-  bounce: 'Bounce',
-  linear: 'Linear',
-  custom: 'Custom'
+  smooth: tr('Smooth'),
+  snappy: tr('Snappy'),
+  gentle: tr('Gentle'),
+  swift: tr('Swift'),
+  bounce: tr('Bounce'),
+  linear: tr('Linear'),
+  custom: tr('Custom')
 }
 
-const LOOP_LABEL: Record<MotionLoopEffect, string> = { pulse: 'Pulse', float: 'Float', spin: 'Spin', breathe: 'Breathe', shine: 'Shine' }
+const LOOP_LABEL: Record<MotionLoopEffect, string> = { pulse: tr('Pulse'), float: tr('Float'), spin: tr('Spin'), breathe: tr('Breathe'), shine: tr('Shine') }
 
-const CHANGE_LABEL: Record<MotionChange, string> = { cut: 'Cut', fade: 'Cross-fade', again: 'Exit, then entrance' }
+const CHANGE_LABEL: Record<MotionChange, string> = { cut: trx('transition', 'Cut'), fade: tr('Cross-fade'), again: tr('Exit, then entrance') }
 
 /** The steps a layer's entrance plays now: its own, or its older kind at the fixed pace. */
 export const shownEntrance = (layer: Layer, order: number): MotionStep[] => {
@@ -102,8 +104,8 @@ export const motionSummary = (layer: Layer, order: number): string => {
   const names = (steps: readonly MotionStep[]): string => steps.map((st) => EFFECT_LABEL[st.effect]).join(' + ')
   const enter = shownEntrance(layer, order)
   const exit = layer.motion?.out ?? []
-  const parts = [enter.length ? `${names(enter)} in` : '', exit.length ? `${names(exit)} out` : '', layer.motion?.loop ? LOOP_LABEL[layer.motion.loop.effect] : '']
-  return parts.filter(Boolean).join(' · ') || 'None'
+  const parts = [enter.length ? tr('{effects} in', { effects: names(enter) }) : '', exit.length ? tr('{effects} out', { effects: names(exit) }) : '', layer.motion?.loop ? LOOP_LABEL[layer.motion.loop.effect] : '']
+  return parts.filter(Boolean).join(' · ') || tr('None')
 }
 
 /** The layer with its motion changed; the older entrance goes once a step stands for it, and an empty motion goes altogether. */
@@ -162,7 +164,7 @@ const CurveFields: React.FC<{ label: string; curve: readonly number[]; onChange:
       <Num
         key={name}
         label={name}
-        aria={`${label} curve ${name}`}
+        aria={tr('{label} curve {name}', { label, name })}
         value={curve[i]}
         min={i % 2 === 0 ? 0 : -2}
         max={i % 2 === 0 ? 1 : 3}
@@ -210,8 +212,8 @@ const StepFields: React.FC<{
         <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
           <Select
             value={step?.effect ?? 'none'}
-            aria-label={`${label} effect`}
-            title={`${label} for ${layerName}`}
+            aria-label={tr('{label} effect', { label })}
+            title={tr('{label} for {layer}', { label, layer: layerName })}
             style={WIDE}
             onChange={(e) => {
               const v = e.target.value
@@ -219,10 +221,10 @@ const StepFields: React.FC<{
               const effect = v as MotionEffect
               onChange(step ? withEffect(step, effect) : { ...defaultStep(effect, which === 'out'), delay: firstDelay })
             }}
-            options={[...(removable ? [] : [{ value: 'none', label: 'None' }]), ...Object.entries(EFFECT_LABEL).map(([value, l]) => ({ value, label: l }))]}
+            options={[...(removable ? [] : [{ value: 'none', label: tr('None') }]), ...Object.entries(EFFECT_LABEL).map(([value, l]) => ({ value, label: l }))]}
           />
           {removable && (
-            <button type="button" className={s.miniBtn} aria-label={`Remove ${label}`} title="Remove" onClick={() => onChange(null)}>
+            <button type="button" className={s.miniBtn} aria-label={tr('Remove {label}', { label })} title={tr('Remove')} onClick={() => onChange(null)}>
               ×
             </button>
           )}
@@ -231,10 +233,10 @@ const StepFields: React.FC<{
       {step && (
         <>
           {sides && (
-            <Row label={about ? 'About' : which === 'in' ? 'From' : 'To'}>
+            <Row label={about ? tr('About') : which === 'in' ? tr('From') : tr('To')}>
               <Select
                 value={sideOf(step)}
-                aria-label={`${label} ${about ? 'about' : which === 'in' ? 'from' : 'to'}`}
+                aria-label={about ? tr('{label} about', { label }) : which === 'in' ? tr('{label} from', { label }) : tr('{label} to', { label })}
                 style={WIDE}
                 onChange={(e) => set({ side: e.target.value as MotionSide })}
                 options={sides.map((v) => ({ value: v, label: SIDE_LABEL[v] }))}
@@ -242,10 +244,10 @@ const StepFields: React.FC<{
             </Row>
           )}
           {isText && (
-            <Row label="Text">
+            <Row label={tr('Text')}>
               <Select
                 value={pieces}
-                aria-label={`${label} text`}
+                aria-label={tr('{label} text', { label })}
                 style={WIDE}
                 onChange={(e) => {
                   const v = e.target.value as MotionPieces
@@ -262,10 +264,10 @@ const StepFields: React.FC<{
             </Row>
           )}
           {isText && pieces !== 'box' && (
-            <Row label="Order">
+            <Row label={tr('Order')}>
               <Select
                 value={step.order ?? 'forward'}
-                aria-label={`${label} order`}
+                aria-label={tr('{label} order', { label })}
                 style={WIDE}
                 onChange={(e) => {
                   const v = e.target.value as MotionOrder
@@ -277,13 +279,13 @@ const StepFields: React.FC<{
             </Row>
           )}
           <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-            <Num label="Delay (ms)" aria={`${label} delay`} value={step.delay} min={0} max={60_000} onCommit={(n) => set({ delay: n ?? 0 })} />
-            <Num label="Duration (ms)" aria={`${label} duration`} value={step.duration} min={1} max={60_000} onCommit={(n) => set({ duration: Math.max(1, n ?? 1) })} />
+            <Num label={tr('Delay (ms)')} aria={tr('{label} delay', { label })} value={step.delay} min={0} max={60_000} onCommit={(n) => set({ delay: n ?? 0 })} />
+            <Num label={tr('Duration (ms)')} aria={tr('{label} duration', { label })} value={step.duration} min={1} max={60_000} onCommit={(n) => set({ duration: Math.max(1, n ?? 1) })} />
             <label className={s.fieldLabel}>
-              Ease
+              {tr('Ease')}
               <Select
                 value={step.ease}
-                aria-label={`${label} ease`}
+                aria-label={tr('{label} ease', { label })}
                 style={{ height: 28 }}
                 onChange={(e) => {
                   const ease = e.target.value as MotionEase
@@ -300,22 +302,22 @@ const StepFields: React.FC<{
           </div>
           {step.ease === 'custom' && <CurveFields label={label} curve={step.curve ?? DEFAULT_CURVE} onChange={(curve) => set({ curve })} />}
           {(step.effect === 'slide' || step.effect === 'rise' || step.effect === 'drop') && (
-            <Row label="Distance">
+            <Row label={tr('Distance')}>
               <NumberInput
                 className={s.numInput}
                 style={{ width: 130 }}
                 value={step.distance ?? (step.effect === 'slide' ? null : MOTION_TRAVEL)}
-                placeholder={step.effect === 'slide' ? 'Its own size' : undefined}
+                placeholder={step.effect === 'slide' ? tr('Its own size') : undefined}
                 min={0}
                 max={20_000}
                 decimals={0}
-                aria-label={`${label} distance`}
+                aria-label={tr('{label} distance', { label })}
                 onCommit={(n) => (n === null ? without('distance') : set({ distance: n }))}
               />
             </Row>
           )}
           {(step.effect === 'zoom' || step.effect === 'scale' || step.effect === 'pop') && (
-            <Row label={which === 'in' ? 'From size (%)' : 'To size (%)'}>
+            <Row label={which === 'in' ? tr('From size (%)') : tr('To size (%)')}>
               <NumberInput
                 className={s.numInput}
                 style={{ width: 130 }}
@@ -323,13 +325,13 @@ const StepFields: React.FC<{
                 min={0}
                 max={1000}
                 decimals={0}
-                aria-label={`${label} size`}
+                aria-label={tr('{label} size', { label })}
                 onCommit={(n) => (n === null ? without('size') : set({ size: n / 100 }))}
               />
             </Row>
           )}
           {step.effect === 'turn' && (
-            <Row label={which === 'in' ? 'From angle (°)' : 'To angle (°)'}>
+            <Row label={which === 'in' ? tr('From angle (°)') : tr('To angle (°)')}>
               <NumberInput
                 className={s.numInput}
                 style={{ width: 130 }}
@@ -337,7 +339,7 @@ const StepFields: React.FC<{
                 min={-1080}
                 max={1080}
                 decimals={0}
-                aria-label={`${label} angle`}
+                aria-label={tr('{label} angle', { label })}
                 onCommit={(n) => (n === null ? without('angle') : set({ angle: n }))}
               />
             </Row>
@@ -345,20 +347,20 @@ const StepFields: React.FC<{
           {step.effect === 'wipe' && (
             <>
               <label className={s.check}>
-                <input type="checkbox" checked={step.soft === true} aria-label={`${label} soft edge`} onChange={(e) => (e.target.checked ? set({ soft: true }) : without('soft'))} />
-                Soft edge
+                <input type="checkbox" checked={step.soft === true} aria-label={tr('{label} soft edge', { label })} onChange={(e) => (e.target.checked ? set({ soft: true }) : without('soft'))} />
+                {tr('Soft edge')}
               </label>
               {sideOf(step) !== 'center' && (
-                <Row label="Tail (ms)" title="Delay before the trailing edge">
+                <Row label={tr('Tail (ms)')} title={tr('Delay before the trailing edge')}>
                   <NumberInput
                     className={s.numInput}
                     style={{ width: 130 }}
                     value={step.trail ?? null}
-                    placeholder="None"
+                    placeholder={tr('None')}
                     min={0}
                     max={60_000}
                     decimals={0}
-                    aria-label={`${label} tail`}
+                    aria-label={tr('{label} tail', { label })}
                     onCommit={(n) => (n ? set({ trail: n }) : without('trail'))}
                   />
                 </Row>
@@ -367,17 +369,17 @@ const StepFields: React.FC<{
           )}
           {isText && pieces !== 'box' && (
             <Num
-              label="Between pieces (ms)"
-              aria={`${label} between pieces`}
+              label={tr('Between pieces (ms)')}
+              aria={tr('{label} between pieces', { label })}
               value={step.stagger ?? PIECE_STAGGER[pieces]}
               min={0}
               max={5000}
               onCommit={(n) => set({ stagger: n ?? PIECE_STAGGER[pieces] })}
             />
           )}
-          <label className={s.check} title="Clipped to its own box">
-            <input type="checkbox" checked={step.clip === true} aria-label={`${label} inside its box`} onChange={(e) => (e.target.checked ? set({ clip: true }) : without('clip'))} />
-            Inside its box
+          <label className={s.check} title={tr('Clipped to its own box')}>
+            <input type="checkbox" checked={step.clip === true} aria-label={tr('{label} inside its box', { label })} onChange={(e) => (e.target.checked ? set({ clip: true }) : without('clip'))} />
+            {tr('Inside its box')}
           </label>
         </>
       )}
@@ -428,7 +430,7 @@ const Steps: React.FC<{
             onChange([...steps, { ...defaultStep('fade', which === 'out'), delay: first.delay, duration: first.duration, ease: first.ease, ...(first.curve ? { curve: first.curve } : {}) }])
           }}
         >
-          + Add {which === 'in' ? 'entrance' : 'exit'} effect
+          {which === 'in' ? tr('+ Add entrance effect') : tr('+ Add exit effect')}
         </button>
       )}
     </div>
@@ -445,7 +447,7 @@ const Timeline: React.FC<{
   const spans = layers.map((l, i) => shownEntrance(l, i).map((st) => ({ start: Math.max(0, st.delay), end: stepSpan(st, l) })))
   const total = Math.max(1000, ...spans.flat().map((b) => b.end))
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 170, overflow: 'auto' }} role="listbox" aria-label="Layers">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 170, overflow: 'auto' }} role="listbox" aria-label={tr('Layers')}>
       {layers.map((l, i) => (
         <button
           key={l.id}
@@ -467,7 +469,7 @@ const Timeline: React.FC<{
         >
           <span className={s.layerGlyph}>{glyph(l)}</span>
           <span className="truncate" style={{ minWidth: 0 }}>
-            {l.name}
+            {shownName(l.name)}
             <span className={s.mono} style={{ fontSize: 10, marginLeft: 6, color: 'var(--fg-muted)' }}>
               {motionSummary(l, i)}
             </span>
@@ -511,7 +513,7 @@ export const MotionPanel: React.FC<{
   /** In a theme: how the layers it shares with another look move into their places in this one. */
   look?: { move: LookMove | null; onChange: (move: LookMove | null) => void }
 }> = ({ layers, selectedId, onSelect, onChange, onReplay, glyph, look }) => {
-  if (layers.length === 0) return <p className={s.note}>No layers</p>
+  if (layers.length === 0) return <p className={s.note}>{tr('No layers')}</p>
   const index = Math.max(0, layers.findIndex((l) => l.id === selectedId))
   const layer = layers[index]
   const isText = layer.kind === 'text'
@@ -526,30 +528,30 @@ export const MotionPanel: React.FC<{
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-motion-panel="">
       <Timeline layers={layers} selectedId={layer.id} onSelect={onSelect} glyph={glyph} />
       <Steps
-        label="Entrance"
+        label={tr('Entrance')}
         which="in"
         steps={shownEntrance(layer, index)}
         isText={isText}
         firstDelay={index * ENTRANCE_STAGGER_MS}
-        layerName={layer.name}
+        layerName={shownName(layer.name)}
         onChange={(steps) => set({ in: steps })}
       />
-      <Steps label="Exit" which="out" steps={layer.motion?.out ?? []} isText={isText} firstDelay={0} layerName={layer.name} onChange={(steps) => set({ out: steps })} />
+      <Steps label={trx('motion', 'Exit')} which="out" steps={layer.motion?.out ?? []} isText={isText} firstDelay={0} layerName={shownName(layer.name)} onChange={(steps) => set({ out: steps })} />
       <div className={s.rowBetween}>
-        <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>While up</span>
+        <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{tr('While up')}</span>
         <Select
           value={loop?.effect ?? 'none'}
-          aria-label="While up"
+          aria-label={tr('While up')}
           style={WIDE}
           onChange={(e) => {
             const v = e.target.value
             set({ loop: v === 'none' ? undefined : { effect: v as MotionLoopEffect, period: LOOP_PERIOD[v as MotionLoopEffect] } })
           }}
-          options={[{ value: 'none', label: 'Still' }, ...(Object.keys(LOOP_LABEL) as MotionLoopEffect[]).map((v) => ({ value: v, label: LOOP_LABEL[v] }))]}
+          options={[{ value: 'none', label: tr('Still') }, ...(Object.keys(LOOP_LABEL) as MotionLoopEffect[]).map((v) => ({ value: v, label: LOOP_LABEL[v] }))]}
         />
       </div>
       {loop && (
-        <Row label="Every (s)">
+        <Row label={tr('Every (s)')}>
           <NumberInput
             className={s.numInput}
             style={{ width: 130 }}
@@ -557,19 +559,19 @@ export const MotionPanel: React.FC<{
             min={0.2}
             max={60}
             decimals={1}
-            aria-label="While up every seconds"
+            aria-label={tr('While up every seconds')}
             onCommit={(n) => set({ loop: { ...loop, period: Math.round((n ?? LOOP_PERIOD[loop.effect] / 1000) * 1000) } })}
           />
         </Row>
       )}
       {isText && (
         <div className={s.rowBetween}>
-          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }} title="When only the text changes">
-            New words
+          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }} title={tr('When only the text changes')}>
+            {tr('New words')}
           </span>
           <Select
             value={layer.motion?.change ?? 'cut'}
-            aria-label="New words"
+            aria-label={tr('New words')}
             style={{ height: 26, width: 150 }}
             onChange={(e) => set({ change: e.target.value as MotionChange })}
             options={(Object.keys(CHANGE_LABEL) as MotionChange[]).map((v) => ({ value: v, label: CHANGE_LABEL[v] }))}
@@ -577,27 +579,27 @@ export const MotionPanel: React.FC<{
         </div>
       )}
       <label className={s.check}>
-        <input type="checkbox" checked={layer.motion?.again === true} aria-label="Build again on each slide" onChange={(e) => set({ again: e.target.checked || undefined })} />
-        Build again on each slide
+        <input type="checkbox" checked={layer.motion?.again === true} aria-label={tr('Build again on each slide')} onChange={(e) => set({ again: e.target.checked || undefined })} />
+        {tr('Build again on each slide')}
       </label>
       {look && (
         <div data-look-move="" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Look change</span>
-          <p className={s.note}>Moves layers with the same name</p>
+          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{tr('Look change')}</span>
+          <p className={s.note}>{tr('Moves layers with the same name')}</p>
           <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr' }}>
             <Num
-              label="Duration (ms)"
-              aria="Look change duration"
+              label={tr('Duration (ms)')}
+              aria={tr('Look change duration')}
               value={shownMove.duration}
               min={0}
               max={10_000}
               onCommit={(n) => look.onChange({ ...shownMove, duration: n ?? LOOK_MOVE.duration })}
             />
             <label className={s.fieldLabel}>
-              Ease
+              {tr('Ease')}
               <Select
                 value={shownMove.ease}
-                aria-label="Look change ease"
+                aria-label={tr('Look change ease')}
                 style={{ height: 28 }}
                 onChange={(e) => {
                   const ease = e.target.value as MotionEase
@@ -607,7 +609,7 @@ export const MotionPanel: React.FC<{
               />
             </label>
           </div>
-          {shownMove.ease === 'custom' && <CurveFields label="Look change" curve={shownMove.curve ?? DEFAULT_CURVE} onChange={(curve) => look.onChange({ ...shownMove, curve })} />}
+          {shownMove.ease === 'custom' && <CurveFields label={tr('Look change')} curve={shownMove.curve ?? DEFAULT_CURVE} onChange={(curve) => look.onChange({ ...shownMove, curve })} />}
         </div>
       )}
     </div>

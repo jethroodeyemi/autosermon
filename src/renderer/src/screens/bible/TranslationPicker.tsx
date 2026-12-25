@@ -2,6 +2,7 @@
  * Translation picker popover: search installed translations, pick one, and
  * star up to five so they get a quick button on the tab row.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useMemo, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
 import { MAX_STARRED } from '@shared/bible-search'
@@ -44,7 +45,7 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
   const toggleStar = (id: string): void => {
     const on = starred.includes(id)
     if (!on && starred.length >= MAX_STARRED) {
-      push('warn', `You can star up to ${MAX_STARRED} translations. Unstar one first.`)
+      push('warn', trn(MAX_STARRED, 'You can star up to {n} translation. Unstar one first.', 'You can star up to {n} translations. Unstar one first.'))
       return
     }
     void patchSettings({ bible: { starred: on ? starred.filter((x) => x !== id) : [...starred, id] } })
@@ -54,15 +55,15 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
     <Popover open={open} onClose={onClose} className={s.transPop} style={{ right: 20, top: 38, width: 320 }}>
       <input
         className={s.popInput}
-        placeholder="Search translations"
-        aria-label="Search translations"
+        placeholder={tr('Search translations')}
+        aria-label={tr('Search translations')}
         value={query}
         autoFocus
         onChange={(e) => setQuery(e.target.value)}
       />
 
       <div className={s.transHint}>
-        Star translations to add quick buttons
+        {tr('Star translations to add quick buttons')}
         <span className={s.transCount}>
           {starred.length}/{MAX_STARRED}
         </span>
@@ -70,7 +71,7 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
 
       {loading && (
         <p className={s.popNote}>
-          <Spinner /> Loading translations…
+          <Spinner /> {tr('Loading translations…')}
         </p>
       )}
 
@@ -78,21 +79,21 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
         <div className={s.popError}>
           <span>{error}</span>
           <Button size="xs" onClick={onReload}>
-            Retry
+            {tr('Retry')}
           </Button>
         </div>
       )}
 
       {!loading && !error && installed.length === 0 && (
-        <p className={s.popNote}>No translations installed</p>
+        <p className={s.popNote}>{tr('No translations installed')}</p>
       )}
 
       {!loading && !error && installed.length > 0 && shown.length === 0 && (
-        <p className={s.popNote}>No translation matches “{query.trim()}”</p>
+        <p className={s.popNote}>{tr('No translation matches “{text}”', { text: query.trim() })}</p>
       )}
 
       {shown.length > 0 && (
-        <div className={cx(s.transList, 'scroll')} role="group" aria-label="Installed translations">
+        <div className={cx(s.transList, 'scroll')} role="group" aria-label={tr('Installed translations')}>
           {shown.map((t) => {
             const on = starred.includes(t.id)
             const current = t.id === translation
@@ -102,7 +103,7 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
                   type="button"
                   aria-current={current}
                   className={s.transPick}
-                  title={t.copyright ? `${t.name} — ${t.copyright}` : `Use ${t.name}`}
+                  title={t.copyright ? `${t.name} — ${t.copyright}` : tr('Use {name}', { name: t.name })}
                   onClick={() => {
                     void setTranslation(t.id)
                     onClose()
@@ -114,8 +115,8 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
                 <button
                   type="button"
                   className={cx(s.starBtn, on && s.starOn)}
-                  title={on ? `Remove the ${t.id} quick button` : `Add a ${t.id} quick button`}
-                  aria-label={on ? `Unstar ${t.id}` : `Star ${t.id}`}
+                  title={on ? tr('Remove the {translation} quick button', { translation: t.id }) : tr('Add a {translation} quick button', { translation: t.id })}
+                  aria-label={on ? tr('Unstar {name}', { name: t.id }) : tr('Star {name}', { name: t.id })}
                   aria-pressed={on}
                   onClick={() => toggleStar(t.id)}
                 >
@@ -135,7 +136,7 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
           onClose()
         }}
       >
-        Get more translations
+        {tr('Get more translations')}
       </Button>
     </Popover>
   )

@@ -14,6 +14,7 @@
  * songs. Of its 28 other presentations with words one did, 55 slides that sing
  * half their lines again; of 33 sermon decks one did, by the sections it names.
  */
+import { sectionInEnglish } from './section-names'
 import type { Folder, Id, ItemKind, Slide } from './types'
 
 /** A slide as the rule reads it. */
@@ -59,10 +60,10 @@ const read = (slides: readonly SlideWords[]): Reading => {
   let filled = 0
   const lines: string[] = []
   for (const slide of slides) {
-    if (slide.group && SONG_SECTION.test(slide.group.trim())) sections += 1
+    if (slide.group && SONG_SECTION.test(sectionInEnglish(`[${slide.group.trim()}]`).slice(1))) sections += 1
     const before = lines.length
     for (const raw of slide.text.split('\n')) {
-      const line = raw.trim()
+      const line = sectionInEnglish(raw.trim())
       if (!line) continue
       if (SECTION_LINE.test(line)) {
         if (SONG_SECTION.test(line.replace(/^[[(]\s*/, ''))) sections += 1
@@ -136,7 +137,8 @@ export const slideWords = (slide: Slide): SlideWords => ({
   ...(slide.group ? { group: slide.group } : {})
 })
 
-const SONG_FOLDER = /\b(songs?|hymns?|hymnals?|lyrics|chorus(es)?|psalter)\b/i
+const SONG_FOLDER =
+  /\b(songs?|hymns?|hymnals?|lyrics|chorus(es)?|psalter)\b|(?<!\p{L})(canciones|cantos|himnos|alabanzas|coros|louvores|hinos|músicas|cânticos|chants|cantiques|lieder|liederen|canti|inni|pieśni|cântece|cântări|imnuri|песни|гимны|bài hát|thánh ca|lagu|pujian|awit|nyimbo|tenzi)(?!\p{L})|찬양|찬송|诗歌|詩歌|赞美|讚美|賛美/iu
 
 /** Whether a folder, or one it is in, is named for songs. */
 export const inSongFolder = (folderId: Id | null | undefined, folders: readonly Folder[]): boolean => {

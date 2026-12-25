@@ -5,6 +5,7 @@
  * a message, `max_tokens` is mandatory, tools use `input_schema`, and the
  * reply is a block array of `text` / `tool_use` rather than one string.
  */
+import { tr } from '../../../shared/i18n'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -298,7 +299,7 @@ export const anthropicProvider: Provider = {
     const base = trimBase(baseUrl, DEFAULT_BASE_URLS.anthropic)
     const payload = toAnthropicMessages(req.messages)
     if (!payload.messages.length) {
-      throw new AiError('anthropic', 'Anthropic needs at least one user message.')
+      throw new AiError('anthropic', tr('{provider} needs at least one user message.', { provider: 'Anthropic' }))
     }
 
     const res = await httpJson<WireResponse>({

@@ -3,6 +3,7 @@
  * theme, or the layers a theme stamps onto every slide. Each is saved
  * through its own handler, with what it was remembered for undo.
  */
+import { tr } from '../../../../shared/i18n'
 import type { AssistantLink, Layer, Slide } from '@shared/types'
 import { sizeOf, withSize } from '@shared/sizes'
 import { clone, editItem, link, q, remember, saveItem } from './helpers'
@@ -13,6 +14,8 @@ import { ActionError, type ActionEnv } from './types'
 export interface SlideTarget {
   /** “Amazing Grace” slide 3, the prop “Logo”. */
   label: string
+  /** The same as `label`, as the operator's card names it. */
+  shown: string
   slide: Slide
   save: (next: Slide) => Promise<void>
   link: AssistantLink
@@ -48,6 +51,7 @@ export const resolveTarget = async (args: Record<string, unknown>, env: ActionEn
     const index = R.slideIndex(item, args.slide)
     return {
       label: `${q(item.name)} slide ${index + 1}`,
+      shown: tr('{item} slide {number}', { item: q(item.name), number: index + 1 }),
       slide: clone(item.slides[index]),
       async save(next) {
         const fresh = await R.item(env, item.id)
@@ -62,18 +66,20 @@ export const resolveTarget = async (args: Record<string, unknown>, env: ActionEn
     const prop = await R.prop(env, args.propId)
     return {
       label: `the prop ${q(prop.name)}`,
+      shown: tr('the prop {name}', { name: q(prop.name) }),
       slide: clone(prop.slide),
       async save(next) {
         remember(env, 'prop', prop.id, prop)
         await env.ctx.invoke('props:save', { ...prop, slide: next, updatedAt: Date.now() })
       },
-      link: link('Open in editor', { kind: 'prop', id: prop.id })
+      link: link(tr('Open in editor'), { kind: 'prop', id: prop.id })
     }
   }
   if (args.messageThemeId) {
     const theme = await R.messageTheme(env, args.messageThemeId)
     return {
       label: `the message theme ${q(theme.name)}`,
+      shown: tr('the message theme {name}', { name: q(theme.name) }),
       slide: clone(theme.slide),
       async save(next) {
         remember(env, 'messageTheme', theme.id, theme)
@@ -81,19 +87,20 @@ export const resolveTarget = async (args: Record<string, unknown>, env: ActionEn
         const textLayerId = next.layers.some((l) => l.id === theme.textLayerId) ? theme.textLayerId : null
         await env.ctx.invoke('messages:saveTheme', { ...theme, slide: next, textLayerId, updatedAt: Date.now() })
       },
-      link: link('Open in editor', { kind: 'messageTheme', id: theme.id })
+      link: link(tr('Open in editor'), { kind: 'messageTheme', id: theme.id })
     }
   }
   const theme = await R.theme(env, args.themeId)
   return {
     label: `the theme ${q(theme.name)}`,
+    shown: tr('the theme {name}', { name: q(theme.name) }),
     // A theme has no slide: its own layers stand in for one.
     slide: withSize<Slide>({ id: `${theme.id}-layers`, kind: 'text', background: clone(theme.background), layers: clone(theme.layers), transition: { kind: 'fade', duration: 220 } }, sizeOf(theme)),
     async save(next) {
       remember(env, 'theme', theme.id, theme)
       await env.ctx.invoke('library:saveTheme', { ...theme, layers: next.layers as Layer[], updatedAt: Date.now() })
     },
-    link: link('Open in editor', { kind: 'theme', id: theme.id })
+    link: link(tr('Open in editor'), { kind: 'theme', id: theme.id })
   }
 }
 

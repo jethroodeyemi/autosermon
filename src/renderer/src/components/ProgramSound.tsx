@@ -17,6 +17,7 @@
  * would come out of the speakers once per screen, a beat apart. Mounted above
  * the pages, so it plays on whichever one is showing.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { AudioTransport } from '@shared/types'
@@ -150,12 +151,18 @@ const AudioLayer: React.FC = () => {
         // Read when it is needed: the media list changes with every import, and the player has no other use for it.
         const media = useStore.getState().media
         const asset = media.find((a) => a.id === audio.assetId)
-        if (failed.current.size === 0) push('error', `Could not play “${asset ? title(asset.name) : 'that track'}”. Convert it to MP3.`)
+        if (failed.current.size === 0)
+          push(
+            'error',
+            asset
+              ? tr('Could not play “{name}”. Convert it to MP3.', { name: title(asset.name) })
+              : tr('Could not play “that track”. Convert it to MP3.')
+          )
         failed.current.add(audio.assetId)
         // A track deleted since the queue was made is passed over, like one that would not play.
         const left = audio.queue.filter((id) => !failed.current.has(id) && media.some((a) => a.id === id))
         if (left.length > 0) return transport({ action: 'ended' })
-        if (failed.current.size > 1) push('error', `Could not play ${failed.current.size} tracks. Convert them to MP3.`)
+        if (failed.current.size > 1) push('error', trn(failed.current.size, 'Could not play {n} track. Convert it to MP3.', 'Could not play {n} tracks. Convert them to MP3.'))
         void window.autosermon['program:clearAudio']().catch(() => undefined)
       }}
       style={{ display: 'none' }}

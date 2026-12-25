@@ -15,6 +15,7 @@
  * Editing the live look changes the screens at once; editing another changes
  * only that look until it is used.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { Look, LookScreen, Output, OutputLayers, Theme } from '@shared/types'
 import { copyName } from '@shared/copy-name'
@@ -30,11 +31,11 @@ import { BoxSelect, ThemeSelect } from '@/components/ThemePicker'
 import { NoteRow, useSettings } from '../SettingsScreen'
 
 const ROWS: Array<[keyof OutputLayers, string]> = [
-  ['messages', 'Messages'],
-  ['props', 'Props'],
-  ['slides', 'Slides'],
-  ['media', 'Media'],
-  ['videoInput', 'Video input']
+  ['messages', tr('Messages')],
+  ['props', tr('Props')],
+  ['slides', tr('Slides')],
+  ['media', tr('Media')],
+  ['videoInput', tr('Video input')]
 ]
 
 const cell: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', borderTop: '1px solid var(--border)' }
@@ -76,8 +77,8 @@ export const LooksCard: React.FC = () => {
   const look = looks.find((l) => l.id === shownId) ?? looks.find((l) => l.id === liveLookId) ?? looks[0] ?? null
   const live = look !== null && look.id === liveLookId
 
-  const fail = (what: string) => (err: unknown): void =>
-    push('error', `Could not ${what}. ${err instanceof Error ? err.message : ''}`.trim())
+  const fail = (say: (reason: string) => string) => (err: unknown): void =>
+    push('error', say(err instanceof Error ? err.message : '').trim())
 
   const screenOf = (o: Output): LookScreen => screenIn(look, o)
 
@@ -112,11 +113,11 @@ export const LooksCard: React.FC = () => {
     queue.current = run.catch(() => undefined).finally(() => {
       if (--pending.current === 0) chained.current = null
     })
-    void run.catch(fail(`change ${name}`))
+    void run.catch(fail((reason) => tr('Could not change {name}. {reason}', { name, reason })))
   }
 
   const use = (id: string): void => {
-    void window.autosermon['program:applyLook'](id).catch(fail('switch looks'))
+    void window.autosermon['program:applyLook'](id).catch(fail((reason) => tr('Could not switch looks. {reason}', { reason })))
   }
 
   /*
@@ -128,8 +129,8 @@ export const LooksCard: React.FC = () => {
     <ThemeSelect
       value={screenOf(o)[key]}
       none={none}
-      title={`${label} on ${o.name}`}
-      aria-label={`${label} on ${o.name}`}
+      title={tr('{label} on {name}', { label, name: o.name })}
+      aria-label={tr('{label} on {name}', { label, name: o.name })}
       data-look-theme={key}
       data-screen={o.id}
       style={PICKER}
@@ -151,7 +152,7 @@ export const LooksCard: React.FC = () => {
   const noteThemeOf = (o: Output): Theme => notesThemeOf(themes, screenOf(o).notesLayoutId, settings?.display.notesLayoutId)
 
   type BoxKey = 'verse' | 'reference' | 'note' | 'label'
-  const BOX_LABEL: Record<BoxKey, string> = { verse: 'Verse', reference: 'Reference', note: 'Note', label: 'Label' }
+  const BOX_LABEL: Record<BoxKey, string> = { verse: tr('Verse'), reference: tr('Reference'), note: tr('Note'), label: tr('Label') }
   /*
    * One of the theme's text boxes, shown on a picture of it. A reference
    * with no box of its own goes under the verse, in the verse's box, so
@@ -160,8 +161,8 @@ export const LooksCard: React.FC = () => {
   const boxSelect = (o: Output, key: BoxKey): React.ReactNode => {
     const screen = screenOf(o)
     const common = {
-      title: `${BOX_LABEL[key]} on ${o.name}`,
-      'aria-label': `${BOX_LABEL[key]} on ${o.name}`,
+      title: tr('{label} on {name}', { label: BOX_LABEL[key], name: o.name }),
+      'aria-label': tr('{label} on {name}', { label: BOX_LABEL[key], name: o.name }),
       'data-look-box': key,
       'data-screen': o.id,
       style: PICKER
@@ -215,7 +216,7 @@ export const LooksCard: React.FC = () => {
       </th>
       {outputs.map((o) =>
         !isAudienceOutput(o) ? (
-          <td key={o.id} style={{ ...(sub ? subCell : cell), color: 'var(--fg-faint)' }} title={isStageOutput(o) ? 'Stage screen' : 'Live screen'}>
+          <td key={o.id} style={{ ...(sub ? subCell : cell), color: 'var(--fg-faint)' }} title={isStageOutput(o) ? tr('Stage screen') : tr('Live screen')}>
             {sub ? '' : '–'}
           </td>
         ) : (
@@ -229,44 +230,44 @@ export const LooksCard: React.FC = () => {
 
   return (
     <Card
-      title="Looks"
+      title={tr('Looks')}
       actions={
         <>
           <Button size="sm" onClick={() => setNaming({ mode: 'new', look: null })}>
-            New look
+            {tr('New look')}
           </Button>
         </>
       }
     >
       {outputs.length === 0 || !look ? (
-        <NoteRow>Setting up the first output…</NoteRow>
+        <NoteRow>{tr('Setting up the first output…')}</NoteRow>
       ) : (
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px 0', flexWrap: 'wrap' }}>
             <Select
               value={look.id}
-              title="Look"
-              aria-label="Look"
+              title={tr('Look')}
+              aria-label={tr('Look')}
               data-look-picker=""
               onChange={(e) => setShownId(e.target.value)}
-              options={looks.map((l) => ({ value: l.id, label: l.id === liveLookId ? `${l.name} (live)` : l.name }))}
+              options={looks.map((l) => ({ value: l.id, label: l.id === liveLookId ? tr('{name} (live)', { name: l.name }) : l.name }))}
               style={{ maxWidth: 240 }}
             />
             {/* The live one says so in the list itself: "(live)". */}
             {!live && (
               <Button size="sm" variant="primary" onClick={() => use(look.id)}>
-                Use this look
+                {tr('Use this look')}
               </Button>
             )}
             <span style={{ flex: 1 }} />
             <Button size="sm" onClick={() => setNaming({ mode: 'rename', look })}>
-              Rename
+              {tr('Rename')}
             </Button>
             <Button size="sm" onClick={() => setNaming({ mode: 'duplicate', look })}>
-              Duplicate
+              {tr('Duplicate')}
             </Button>
-            <Button size="sm" disabled={looks.length < 2} title={looks.length < 2 ? 'At least one look is required' : undefined} onClick={() => setRemoving(look)}>
-              Remove
+            <Button size="sm" disabled={looks.length < 2} title={looks.length < 2 ? tr('At least one look is required') : undefined} onClick={() => setRemoving(look)}>
+              {tr('Remove')}
             </Button>
           </div>
           <div style={{ overflowX: 'auto', padding: '4px 14px 12px' }}>
@@ -290,7 +291,7 @@ export const LooksCard: React.FC = () => {
                     {outputs.map((o) =>
                       // A stage screen paints its stage layout and a Live screen the switcher's picture, not the program's layers.
                       !isAudienceOutput(o) ? (
-                        <td key={o.id} style={{ ...cell, color: 'var(--fg-faint)' }} title={isStageOutput(o) ? 'Stage screen' : 'Live screen'}>
+                        <td key={o.id} style={{ ...cell, color: 'var(--fg-faint)' }} title={isStageOutput(o) ? tr('Stage screen') : tr('Live screen')}>
                           –
                         </td>
                       ) : (
@@ -298,7 +299,7 @@ export const LooksCard: React.FC = () => {
                           <input
                             type="checkbox"
                             checked={screenOf(o).layers[layer]}
-                            aria-label={`${label} on ${o.name}`}
+                            aria-label={tr('{label} on {name}', { label, name: o.name })}
                             data-layer={layer}
                             data-screen={o.id}
                             onChange={(e) => {
@@ -311,13 +312,13 @@ export const LooksCard: React.FC = () => {
                     )}
                   </tr>
                 ))}
-                {matrixRow('themeId', 'Theme', false, (o) => themeSelect(o, 'themeId', 'Theme', 'As designed'))}
-                {matrixRow('scriptureLayoutId', 'Scripture theme', false, (o) => themeSelect(o, 'scriptureLayoutId', 'Scripture theme', 'Default'))}
-                {matrixRow('verse', 'Verse', true, (o) => boxSelect(o, 'verse'))}
-                {matrixRow('reference', 'Reference', true, (o) => boxSelect(o, 'reference'))}
-                {matrixRow('notesLayoutId', 'AI notes theme', false, (o) => themeSelect(o, 'notesLayoutId', 'AI notes theme', 'Default'))}
-                {matrixRow('note', 'Note', true, (o) => boxSelect(o, 'note'))}
-                {matrixRow('label', 'Label', true, (o) => boxSelect(o, 'label'))}
+                {matrixRow('themeId', tr('Theme'), false, (o) => themeSelect(o, 'themeId', tr('Theme'), tr('As designed')))}
+                {matrixRow('scriptureLayoutId', tr('Scripture theme'), false, (o) => themeSelect(o, 'scriptureLayoutId', tr('Scripture theme'), tr('Default')))}
+                {matrixRow('verse', BOX_LABEL.verse, true, (o) => boxSelect(o, 'verse'))}
+                {matrixRow('reference', BOX_LABEL.reference, true, (o) => boxSelect(o, 'reference'))}
+                {matrixRow('notesLayoutId', tr('AI notes theme'), false, (o) => themeSelect(o, 'notesLayoutId', tr('AI notes theme'), tr('Default')))}
+                {matrixRow('note', BOX_LABEL.note, true, (o) => boxSelect(o, 'note'))}
+                {matrixRow('label', BOX_LABEL.label, true, (o) => boxSelect(o, 'label'))}
               </tbody>
             </table>
           </div>
@@ -326,17 +327,17 @@ export const LooksCard: React.FC = () => {
 
       <PromptDialog
         open={naming !== null}
-        title={naming?.mode === 'rename' ? 'Rename look' : naming?.mode === 'duplicate' ? 'Duplicate look' : 'New look'}
-        label="Name"
-        defaultValue={naming?.mode === 'rename' ? (naming.look?.name ?? '') : naming?.mode === 'duplicate' ? copyName(naming.look?.name ?? 'Look', looks.map((l) => l.name)) : ''}
-        placeholder="Worship"
-        confirmLabel={naming?.mode === 'rename' ? 'Rename' : 'Create'}
+        title={naming?.mode === 'rename' ? tr('Rename look') : naming?.mode === 'duplicate' ? tr('Duplicate look') : tr('New look')}
+        label={tr('Name')}
+        defaultValue={naming?.mode === 'rename' ? (naming.look?.name ?? '') : naming?.mode === 'duplicate' ? copyName(naming.look?.name ?? tr('Look'), looks.map((l) => l.name)) : ''}
+        placeholder={tr('Worship')}
+        confirmLabel={naming?.mode === 'rename' ? tr('Rename') : tr('Create')}
         onClose={() => setNaming(null)}
         onSubmit={(name) => {
           const n = naming
           if (!n) return
           if (n.mode === 'rename' && n.look) {
-            void window.autosermon['program:saveLook']({ ...n.look, name }).catch(fail('rename the look'))
+            void window.autosermon['program:saveLook']({ ...n.look, name }).catch(fail((reason) => tr('Could not rename the look. {reason}', { reason })))
             return
           }
           // A new look starts from the screens as they are; a duplicate from the look it copies.
@@ -344,14 +345,14 @@ export const LooksCard: React.FC = () => {
             n.mode === 'duplicate' && n.look
               ? window.autosermon['program:saveLook']({ ...n.look, id: makeId(), name })
               : window.autosermon['program:newLook'](name)
-          void made.then((l) => setShownId(l.id)).catch(fail('make the look'))
+          void made.then((l) => setShownId(l.id)).catch(fail((reason) => tr('Could not make the look. {reason}', { reason })))
         }}
       />
       <ConfirmDialog
         open={removing !== null}
-        title={`Remove “${removing?.name ?? ''}”?`}
-        message={removing?.id === liveLookId ? 'This look is live' : undefined}
-        confirmLabel="Remove"
+        title={tr('Remove “{name}”?', { name: removing?.name ?? '' })}
+        message={removing?.id === liveLookId ? tr('This look is live') : undefined}
+        confirmLabel={tr('Remove')}
         danger
         onClose={() => setRemoving(null)}
         onConfirm={() => {
@@ -359,7 +360,7 @@ export const LooksCard: React.FC = () => {
           if (!r) return
           void window.autosermon['program:removeLook'](r.id)
             .then(() => setShownId(null))
-            .catch(fail('remove the look'))
+            .catch(fail((reason) => tr('Could not remove the look. {reason}', { reason })))
         }}
       />
     </Card>

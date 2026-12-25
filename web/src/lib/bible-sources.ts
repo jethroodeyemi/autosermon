@@ -40,7 +40,25 @@ export const OFFICIAL_TRANSLATIONS: readonly OfficialTranslation[] = [
   { id: 'WBS', name: "Webster's Bible (1833)" },
   { id: 'BBE', name: 'Bible in Basic English' },
   { id: 'GNV', name: 'Geneva Bible (1599)' },
-  { id: 'JPS', name: 'Jewish Publication Society (1917)' }
+  { id: 'JPS', name: 'Jewish Publication Society (1917)' },
+  { id: 'RV1909', name: 'Reina-Valera (1909)' },
+  { id: 'RV1865', name: 'Reina-Valera (1865)' },
+  { id: 'BLIVRE', name: 'Bíblia Livre' },
+  { id: 'LSG', name: 'Louis Segond (1910)' },
+  { id: 'ELB1905', name: 'Elberfelder (1905)' },
+  { id: 'LUT1545', name: 'Luther (1545)' },
+  { id: 'RIV1927', name: 'Riveduta (1927)' },
+  { id: 'SVV', name: 'Statenvertaling' },
+  { id: 'BG1881', name: 'Biblia Gdańska (1881)' },
+  { id: 'VDC1924', name: 'Cornilescu (1924)' },
+  { id: 'SYNOD', name: 'Синодальный перевод (1876)' },
+  { id: 'KRV', name: '개역한글' },
+  { id: 'CUVS', name: '和合本（简体）' },
+  { id: 'CUVT', name: '和合本（繁體）' },
+  { id: 'KOUGO', name: '口語訳聖書 (1955)' },
+  { id: 'BUNGO', name: '文語訳聖書' },
+  { id: 'VI1934', name: 'Kinh Thánh (1934)' },
+  { id: 'ADB1905', name: 'Ang Dating Biblia (1905)' }
 ]
 
 export interface BibleSource {

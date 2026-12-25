@@ -9,6 +9,7 @@
  * the message is up, stays in sight above them. One that is up is marked the
  * way a live slide is.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AppTimer, Id, Message } from '@shared/types'
@@ -60,7 +61,7 @@ interface OpenMessage {
 const summary = (m: Message): string => {
   const words = m.text.trim().split(/\s+/).join(' ')
   const when = m.dismiss === 'manual' ? '' : ` · ${m.dismiss}s`
-  return (words || 'No text') + when
+  return (words || tr('No text')) + when
 }
 
 export const MessagesTab: React.FC = () => {
@@ -101,7 +102,7 @@ export const MessagesTab: React.FC = () => {
     : messages
   const up = useMemo(() => new Set(upIds), [upIds])
   const onWall = programLive && !programBlackout
-  const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
+  const heldWhy = programBlackout ? tr('hidden while blacked out') : tr('hidden while the audience screens are off')
 
   const open = useRef<OpenMessage | null>(null)
 
@@ -112,7 +113,7 @@ export const MessagesTab: React.FC = () => {
     const theme = still.find((t) => t.id === message?.themeId) ?? still[0] ?? blankMessageTheme()
     return {
       slide: theme.slide,
-      message: { layerId: messageTextLayerId(theme.slide, theme.textLayerId), text: message?.text.trim() || 'Message', values: message?.values ?? {} }
+      message: { layerId: messageTextLayerId(theme.slide, theme.textLayerId), text: message?.text.trim() || tr('Message'), values: message?.values ?? {} }
     }
   }, [messages, messageThemes, selectedId])
   const someMove = useMemo(() => messageThemes.some((t) => overlayMotion(t.slide).own), [messageThemes])
@@ -145,7 +146,7 @@ export const MessagesTab: React.FC = () => {
     try {
       await window.autosermon['program:toggleMessage'](message.id)
     } catch (err) {
-      push('error', `Could not show “${message.name}”. ${errorText(err)}`)
+      push('error', tr('Could not show “{name}”. {reason}', { name: message.name, reason: errorText(err) }))
     }
   }
 
@@ -154,28 +155,28 @@ export const MessagesTab: React.FC = () => {
       const saved = await saveMessage(blankMessage(messageThemes[0]?.id ?? null))
       setSelectedId(saved.id)
     } catch (err) {
-      push('error', `Could not create a message. ${errorText(err)}`)
+      push('error', tr('Could not create a message. {reason}', { reason: errorText(err) }))
     }
   }
 
   const menuFor = (message: Message): MenuItemSpec[] => [
-    { label: up.has(message.id) ? 'Hide' : 'Show', onSelect: () => void toggle(message) },
-    { label: 'Edit', onSelect: () => setSelectedId(message.id) },
+    { label: up.has(message.id) ? tr('Hide') : tr('Show'), onSelect: () => void toggle(message) },
+    { label: tr('Edit'), onSelect: () => setSelectedId(message.id) },
     (() => {
       // Straight into the editor of the theme this message wears.
       const theme = messageThemes.find((t) => t.id === message.themeId)
-      return { label: 'Edit theme', disabled: !theme, onSelect: () => theme && openOverlayEditor('messageTheme', theme.id) }
+      return { label: tr('Edit theme'), disabled: !theme, onSelect: () => theme && openOverlayEditor('messageTheme', theme.id) }
     })(),
     {
-      label: 'Duplicate',
+      label: tr('Duplicate'),
       onSelect: () =>
         void saveMessage(copyMessage(message, messages)).catch((err: unknown) =>
-          push('error', `Could not duplicate. ${errorText(err)}`)
+          push('error', tr('Could not duplicate. {reason}', { reason: errorText(err) }))
         )
     },
-    { label: 'Rename', onSelect: () => setRenaming(message) },
+    { label: tr('Rename'), onSelect: () => setRenaming(message) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(message) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDeleting(message) }
   ]
 
   return (
@@ -183,30 +184,30 @@ export const MessagesTab: React.FC = () => {
       <div className={r.toolbar}>
         <input
           className={r.filter}
-          placeholder="Filter"
-          aria-label="Filter messages"
+          placeholder={tr('Filter')}
+          aria-label={tr('Filter messages')}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <button type="button" className={r.iconBtn} title="New message" aria-label="New message" onClick={() => void create()}>
+        <button type="button" className={r.iconBtn} title={tr('New message')} aria-label={tr('New message')} onClick={() => void create()}>
           +
         </button>
         <button
           type="button"
           className={r.iconBtn}
-          title="Clear messages"
+          title={tr('Clear messages')}
           disabled={up.size === 0}
           onClick={() =>
-            void clearMessages().catch((err: unknown) => push('error', `Could not clear the messages. ${errorText(err)}`))
+            void clearMessages().catch((err: unknown) => push('error', tr('Could not clear the messages. {reason}', { reason: errorText(err) })))
           }
         >
-          Clear
+          {tr('Clear')}
         </button>
       </div>
 
       <div className={r.body}>
         {shown.length === 0 ? (
-          <p className={r.empty}>{messages.length === 0 ? 'No messages yet' : `No messages match “${filter.trim()}”`}</p>
+          <p className={r.empty}>{messages.length === 0 ? tr('No messages yet') : tr('No messages match “{text}”', { text: filter.trim() })}</p>
         ) : (
           <div className={r.list}>
             {shown.map((message) => {
@@ -227,7 +228,7 @@ export const MessagesTab: React.FC = () => {
                       type="button"
                       className={r.messageName}
                       aria-expanded={isOpen}
-                      title={held ? `${message.name} · hidden while ${heldWhy}` : message.name}
+                      title={held ? `${message.name} · ${heldWhy}` : message.name}
                       onClick={(e) => {
                         // The second click of a double-click leaves it open.
                         if (e.detail < 2) setSelectedId(isOpen ? null : message.id)
@@ -239,8 +240,8 @@ export const MessagesTab: React.FC = () => {
                         <span className={r.rowSub}>{summary(message)}</span>
                       </span>
                     </button>
-                    <Button size="xs" aria-label={`${isUp ? 'Hide' : 'Show'} ${message.name}`} onClick={() => void toggle(message)}>
-                      {isUp ? 'Hide' : 'Show'}
+                    <Button size="xs" aria-label={isUp ? tr('Hide {name}', { name: message.name }) : tr('Show {name}', { name: message.name })} onClick={() => void toggle(message)}>
+                      {isUp ? tr('Hide') : tr('Show')}
                     </Button>
                   </div>
                   {isOpen && (
@@ -263,7 +264,7 @@ export const MessagesTab: React.FC = () => {
         <TransitionButton
           layer="messages"
           sample={sample}
-          note={someMove ? 'Themes with animations use their own' : undefined}
+          note={someMove ? tr('Themes with animations use their own') : undefined}
         />
       </div>
 
@@ -271,32 +272,32 @@ export const MessagesTab: React.FC = () => {
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename message"
-        label="Name"
+        title={tr('Rename message')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(name) => {
           const target = renaming
           if (!target || !name.trim()) return
           // Over the latest copy, so words typed in the open message and not yet saved are not lost.
           const latest = useStore.getState().messages.find((m) => m.id === target.id) ?? target
           void saveMessage({ ...latest, name: name.trim() }).catch((err: unknown) =>
-            push('error', `Could not rename “${target.name}”. ${errorText(err)}`)
+            push('error', tr('Could not rename “{name}”. {reason}', { name: target.name, reason: errorText(err) }))
           )
         }}
         onClose={() => setRenaming(null)}
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (!deleting) return
           const gone = deleting
           if (selectedId === gone.id) setSelectedId(null)
           void deleteMessage(gone.id).catch((err: unknown) =>
-            push('error', `Could not delete “${gone.name}”. ${errorText(err)}`)
+            push('error', tr('Could not delete “{name}”. {reason}', { name: gone.name, reason: errorText(err) }))
           )
         }}
         onClose={() => setDeleting(null)}
@@ -405,7 +406,7 @@ const MessageDetail: React.FC<{
     return run
   }
   const save = (patch: Partial<Message>): void => {
-    void persist(patch).catch((err: unknown) => push('error', `Could not save. ${errorText(err)}`))
+    void persist(patch).catch((err: unknown) => push('error', tr('Could not save. {reason}', { reason: errorText(err) })))
   }
 
   // Asked for by Show on a message that cannot go up yet: land on what it needs.
@@ -437,7 +438,7 @@ const MessageDetail: React.FC<{
       try {
         await persist({ text })
       } catch (err) {
-        push('error', `Could not save. ${errorText(err)}`)
+        push('error', tr('Could not save. {reason}', { reason: errorText(err) }))
         return
       }
     }
@@ -445,7 +446,7 @@ const MessageDetail: React.FC<{
       sent.current = { ...values }
       await window.autosermon['program:showMessage'](message.id, values)
     } catch (err) {
-      push('error', `Could not show “${message.name}”. ${errorText(err)}`)
+      push('error', tr('Could not show “{name}”. {reason}', { name: message.name, reason: errorText(err) }))
     }
   }
 
@@ -490,17 +491,17 @@ const MessageDetail: React.FC<{
       {typedOver && (
         <span className={r.messageUpdate}>
           <Button size="xs" variant="primary" onClick={() => void show()}>
-            Update
+            {tr('Update')}
           </Button>
         </span>
       )}
 
       <label className={r.messageField}>
-        <span>Name</span>
+        <span>{tr('Name')}</span>
         <input
           className={r.filter}
           value={name}
-          aria-label="Message name"
+          aria-label={tr('Message name')}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => {
             const next = name.trim()
@@ -513,7 +514,7 @@ const MessageDetail: React.FC<{
       {/* A div, not a label: a label wrapping the Add token button labels the button, and a click on the caption opened the menu. */}
       <div className={r.field}>
         <span className={r.inline} style={{ justifyContent: 'space-between' }}>
-          <label htmlFor={textId}>Text</label>
+          <label htmlFor={textId}>{tr('Text')}</label>
           <button
             type="button"
             className={r.iconBtn}
@@ -525,17 +526,17 @@ const MessageDetail: React.FC<{
                   // {Timer} is the Session timer, under whatever name it has now.
                   ...timers.map((t) => ({
                     label: t.name,
-                    right: 'Timer',
+                    right: tr('Timer'),
                     onSelect: () => insert(timerToken(t.id === SESSION_TIMER_ID ? undefined : t.name))
                   })),
-                  { label: 'Clock', onSelect: () => insert('{Clock}') },
-                  { label: 'Fill-in…', onSelect: () => setAskingField(true) }
+                  { label: tr('Clock'), onSelect: () => insert('{Clock}') },
+                  { label: tr('Fill-in…'), onSelect: () => setAskingField(true) }
                 ],
                 180
               )
             }
           >
-            Add token
+            {tr('Add token')}
           </button>
         </span>
         <textarea
@@ -543,8 +544,8 @@ const MessageDetail: React.FC<{
           id={textId}
           className={r.textarea}
           value={text}
-          aria-label="Message text"
-          placeholder="What the message says"
+          aria-label={tr('Message text')}
+          placeholder={tr('What the message says')}
           maxLength={TEXT_MAX}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => {
@@ -559,7 +560,7 @@ const MessageDetail: React.FC<{
       ))}
 
       <label className={r.messageField}>
-        <span>Theme</span>
+        <span>{tr('Theme')}</span>
         <span className={r.inline}>
           {theme && (
             <span className={r.messageTheme} data-message-theme={theme.id}>
@@ -573,20 +574,20 @@ const MessageDetail: React.FC<{
           )}
           <Select
             value={theme?.id ?? ''}
-            aria-label="Theme"
+            aria-label={tr('Theme')}
             disabled={messageThemes.length === 0}
             onChange={(e) => save({ themeId: e.target.value || null })}
             options={
               messageThemes.length
                 ? messageThemes.map((t) => ({ value: t.id, label: t.name }))
-                : [{ value: '', label: 'No message themes' }]
+                : [{ value: '', label: tr('No message themes') }]
             }
           />
         </span>
       </label>
 
       <div className={r.messageField}>
-        <span>Dismiss</span>
+        <span>{tr('Dismiss')}</span>
         <span className={r.inline}>
           <Segmented
             size="xs"
@@ -600,14 +601,14 @@ const MessageDetail: React.FC<{
               })
             }
             options={[
-              { value: 'manual', label: 'Manually' },
-              { value: 'timed', label: 'After' }
+              { value: 'manual', label: tr('Manually') },
+              { value: 'timed', label: tr('After') }
             ]}
           />
           <input
             className={r.seconds}
             inputMode="numeric"
-            aria-label="Seconds"
+            aria-label={tr('Seconds')}
             disabled={message.dismiss === 'manual'}
             value={seconds}
             onChange={(e) => setSeconds(e.target.value.replace(/[^0-9]/g, ''))}
@@ -622,14 +623,14 @@ const MessageDetail: React.FC<{
 
       {/* Listed at /messages on the LAN, behind the remote PIN, for the nursery or the welcome desk. */}
       <div className={r.messageField}>
-        <span>Phone page</span>
+        <span>{tr('Phone page')}</span>
         <span className={r.inline}>
           <Toggle
             checked={message.phonePage === true}
-            aria-label="Phone page"
+            aria-label={tr('Phone page')}
             onChange={(on) => save({ phonePage: on })}
           />
-          <span className={r.hint}>Show from a phone</span>
+          <span className={r.hint}>{tr('Show from a phone')}</span>
         </span>
       </div>
 
@@ -637,15 +638,15 @@ const MessageDetail: React.FC<{
 
       <PromptDialog
         open={askingField}
-        title="Add a fill-in"
-        label="Name"
-        placeholder="Child"
-        confirmLabel="Add"
+        title={tr('Add a fill-in')}
+        label={tr('Name')}
+        placeholder={tr('Child')}
+        confirmLabel={tr('Add')}
         onSubmit={(value) => {
           // What a fill-in may be called: see the tokeniser in shared/messages.ts.
           const clean = value
-            .replace(/[^A-Za-z0-9 _-]/g, '')
-            .replace(/^[^A-Za-z0-9]+/, '')
+            .replace(/[^\p{L}\p{M}\p{N} _-]/gu, '')
+            .replace(/^[^\p{L}\p{N}]+/u, '')
             .trim()
             .slice(0, 32)
           if (clean) insert(`{${clean}}`)

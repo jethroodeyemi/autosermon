@@ -65,8 +65,19 @@ const extractJson = (raw: string): Record<string, unknown> | null => {
  */
 const LABEL = /^\s*(?:point|application|quote|summary|note|key point|takeaway)\s*[:–-]\s+/i
 
+/** The sermon's language by its English name, for the prompt; null for English, which the prompt is written for. */
+const otherLanguage = (code: string | undefined): string | null => {
+  const base = (code?.trim().split('-')[0] || 'en').toLowerCase()
+  if (base === 'en') return null
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(base) ?? null
+  } catch {
+    return null
+  }
+}
+
 /** Marks that already end a sentence; a closing quote or bracket may follow. */
-const ENDS_SENTENCE = /[.!?…][)"'”’\]]*$/
+const ENDS_SENTENCE = /[.!?…。！？][)"'”’\]」』]*$/
 
 /**
  * A note as a sentence: a capital at the front, a stop at the back.
@@ -256,6 +267,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
       const already = memory.length
         ? `\n\nAlready captured (do not repeat these):\n- ${memory.slice(-6).join('\n- ')}`
         : ''
+      const language = otherLanguage(ctx.settings().transcription.language)
       const defaults = ai.defaults()
       const res = await ai.complete({
         provider: defaults.provider,
@@ -273,7 +285,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
               'what the preacher meant.\n\n' +
               'Every note is READ OFF A SCREEN BY A CONGREGATION, so write it, do not cut it out. A note ' +
               'must be a complete, grammatical sentence that stands on its own without the transcript ' +
-              'beside it, in your own plain English, correctly spelled and punctuated. Never copy a run of ' +
+              `beside it, in your own plain ${language ?? 'English'}, correctly spelled and punctuated. Never copy a run of ` +
               'words from the transcript as a note, never begin mid-clause, and never end mid-thought. If ' +
               'what was said is too garbled or too unfinished to state as a sentence, leave it out.\n\n' +
               'Return between 0 and 4 notes, at most 20 words each. Classify each one with "type": "point" ' +
@@ -284,6 +296,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
               '"Point:", "Application:" or any other label. Every note begins with a capital letter and ends with a full stop, question mark or exclamation mark. Do not mention the preacher or the transcript — ' +
               'write what was taught, not that somebody taught it. If nothing is worth capturing, return an ' +
               'empty list.\n' +
+              (language ? `The sermon is in ${language}: write every note in ${language}.\n` : '') +
               'Reply with strict JSON only: {"notes":[{"text":"...","type":"point"}]}.' +
               already
           },

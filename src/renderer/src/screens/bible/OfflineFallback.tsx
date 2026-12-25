@@ -10,6 +10,7 @@
  * Only for search. Live paraphrase detection never asks a provider, so it
  * has nothing to fall back from, and the chip beside it said it had.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import { useStore } from '@/store'
 import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
@@ -33,7 +34,7 @@ export const OfflineFallback: React.FC<OfflineFallbackProps> = ({ when }) => {
       <button
         type="button"
         className={s.fallbackChip}
-        title="Online search needs an AI provider"
+        title={tr('Online search needs an AI provider')}
         onClick={() => setSettingsPage('ai')}
       >
         {AI_PROVIDER_NEEDED}
@@ -47,10 +48,10 @@ export const OfflineFallback: React.FC<OfflineFallbackProps> = ({ when }) => {
     <button
       type="button"
       className={s.fallbackChip}
-      title={reach.message ?? 'The AI provider did not answer'}
+      title={reach.message ?? tr('The AI provider did not answer')}
       onClick={() => setSettingsPage('ai')}
     >
-      Offline results
+      {tr('Offline results')}
     </button>
   )
 }

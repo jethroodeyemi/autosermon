@@ -8,6 +8,7 @@
  * all run against those units and hand finished layers back to the editor,
  * which owns undo.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Layer, Rect, Slide, SlideCanvas } from '@shared/types'
 import { playSpan, transitionClass } from './MotionPreview'
@@ -589,9 +590,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       {!slide ? (
         <div className={s.emptyStage}>
           <span style={{ fontSize: 28, opacity: 0.4 }}>▢</span>
-          <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>No slides yet</strong>
+          <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>{tr('No slides yet')}</strong>
           <button type="button" className={s.textBtn} onClick={onAddSlide}>
-            Add slide
+            {tr('Add slide')}
           </button>
         </div>
       ) : (
@@ -811,7 +812,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     <span
                       data-editor-rotate
                       className={s.rotHandle}
-                      title="Rotate (Shift for 15° steps)"
+                      title={tr('Rotate (Shift for 15° steps)')}
                       onPointerDown={startRotate(single)}
                     />
                     {HANDLES.map((h) => (

@@ -16,6 +16,7 @@
  *
  * Pure: both processes and the tests read it here.
  */
+import { tr } from './i18n'
 import { CANVAS } from './defaults'
 import type {
   Layer,
@@ -360,9 +361,9 @@ export const pageInTheme = (slide: Slide, theme: Theme, screen?: SlideCanvas | n
 
 /** How a monitor can be cut up between outputs, and what each part is called. */
 export const SCREEN_SPLITS: ReadonlyArray<{ split: ScreenSplit; label: string; columns: number; rows: number; parts: readonly string[] }> = [
-  { split: '2x1', label: '2 × 1', columns: 2, rows: 1, parts: ['Left', 'Right'] },
-  { split: '3x1', label: '3 × 1', columns: 3, rows: 1, parts: ['Left', 'Center', 'Right'] },
-  { split: '2x2', label: '2 × 2', columns: 2, rows: 2, parts: ['Top left', 'Top right', 'Bottom left', 'Bottom right'] }
+  { split: '2x1', label: '2 × 1', columns: 2, rows: 1, parts: [tr('Left'), tr('Right')] },
+  { split: '3x1', label: '3 × 1', columns: 3, rows: 1, parts: [tr('Left'), tr('Center'), tr('Right')] },
+  { split: '2x2', label: '2 × 2', columns: 2, rows: 2, parts: [tr('Top left'), tr('Top right'), tr('Bottom left'), tr('Bottom right')] }
 ]
 
 /** A part as stored or asked for, or null for the whole monitor. */
@@ -425,8 +426,8 @@ export const freePart = (used: ReadonlyArray<ScreenTarget | null | undefined>, m
 
 /** A part in words: "2 × 1, Left". */
 export const targetText = (target: ScreenTarget | null | undefined): string => {
-  if (!target) return 'Full'
-  if (target.split === 'custom') return 'Custom'
+  if (!target) return tr('Full')
+  if (target.split === 'custom') return tr('Custom')
   const split = SCREEN_SPLITS.find((s) => s.split === target.split)
-  return split ? `${split.label}, ${split.parts[target.part]}` : 'Full'
+  return split ? `${split.label}, ${split.parts[target.part]}` : tr('Full')
 }

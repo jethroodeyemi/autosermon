@@ -2,7 +2,9 @@
  * The 48px application header: brand, primary nav, command palette trigger,
  * the Audience and Stage switches, upgrade and the account menu.
  */
+import { tr, trx } from '@shared/i18n'
 import React from 'react'
+import { APP_STORE } from '@/lib/appStore'
 import { AutoService } from '@/components/AutoService'
 import { UpdateButton } from '@/components/UpdateButton'
 import { ThemesButton } from '@/components/ThemesButton'
@@ -15,11 +17,11 @@ import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 import styles from './appheader.module.css'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
-  { id: 'verses', label: 'Bible', tip: 'Scripture search and detected verses' },
-  { id: 'service', label: 'Presentation', tip: 'Playlists and slides' },
-  { id: 'timer', label: 'Schedule', tip: 'Order of service and session times' },
-  { id: 'live', label: 'Live', tip: 'Switcher, stream and recording' },
-  { id: 'assistant', label: 'Assistant', tip: 'AI assistant' }
+  { id: 'verses', label: tr('Bible'), tip: tr('Scripture search and detected verses') },
+  { id: 'service', label: tr('Presentation'), tip: tr('Playlists and slides') },
+  { id: 'timer', label: tr('Schedule'), tip: tr('Order of service and session times') },
+  { id: 'live', label: trx('page', 'Live'), tip: tr('Switcher, stream and recording') },
+  { id: 'assistant', label: tr('Assistant'), tip: tr('AI assistant') }
 ]
 
 /*
@@ -105,7 +107,7 @@ export const AppHeader: React.FC = () => {
       const next = await window.autosermon['account:signOut']()
       useStore.setState({ account: next })
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'Could not sign out.')
+      push('error', err instanceof Error ? err.message : tr('Could not sign out.'))
     }
   }
 
@@ -121,7 +123,7 @@ export const AppHeader: React.FC = () => {
     try {
       await window.autosermon['program:blackout'](false)
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'Could not end the blackout.')
+      push('error', err instanceof Error ? err.message : tr('Could not end the blackout.'))
     }
   }
   const accountLabel = email?.[0]?.toUpperCase() ?? '?'
@@ -224,7 +226,7 @@ export const AppHeader: React.FC = () => {
         type="button"
         className={`no-drag ${styles.search}`}
         data-tour="search"
-        title={withKey('Search library', searchKey)}
+        title={withKey(tr('Search library'), searchKey)}
         onClick={() => setOverlay({ searchOpen: true })}
         style={{
           height: 32,
@@ -242,7 +244,7 @@ export const AppHeader: React.FC = () => {
       >
         <SearchIcon />
         <span className={`truncate ${styles.searchText}`} style={{ flex: 1, textAlign: 'left' }}>
-          Search songs, verses, slides…
+          {tr('Search songs, verses, slides…')}
         </span>
         {searchKey && <Kbd className={styles.searchKey}>{searchKey}</Kbd>}
       </button>
@@ -257,7 +259,7 @@ export const AppHeader: React.FC = () => {
           type="button"
           className="no-drag"
           data-blackout-chip=""
-          title="End blackout"
+          title={tr('End blackout')}
           onClick={() => void endBlackout()}
           style={{
             height: 32,
@@ -273,7 +275,7 @@ export const AppHeader: React.FC = () => {
             cursor: 'pointer'
           }}
         >
-          Blacked out
+          {tr('Blacked out')}
         </button>
       )}
 
@@ -287,20 +289,20 @@ export const AppHeader: React.FC = () => {
       */}
       <ScreensSwitch
         tour="audience"
-        label="Audience"
+        label={tr('Audience')}
         on={live}
-        title={live ? 'Turn the audience screens off' : 'Turn the audience screens on'}
+        title={live ? tr('Turn the audience screens off') : tr('Turn the audience screens on')}
         onToggle={() => void setAudience(!live)}
       />
       <ScreensSwitch
         tour="stage"
-        label="Stage"
+        label={tr('Stage')}
         on={stageLive}
-        title={stageLive ? 'Turn the stage screens off' : 'Turn the stage screens on'}
+        title={stageLive ? tr('Turn the stage screens off') : tr('Turn the stage screens on')}
         onToggle={() => void setStage(!stageLive)}
       />
 
-      {planId === 'free' && (
+      {planId === 'free' && !APP_STORE && (
         <Button
           className="no-drag"
           data-tour="upgrade"
@@ -308,7 +310,7 @@ export const AppHeader: React.FC = () => {
           style={{ height: 32, fontSize: 13 }}
           onClick={() => setSettingsPage('account')}
         >
-          Upgrade
+          {tr('Upgrade')}
         </Button>
       )}
 
@@ -316,26 +318,26 @@ export const AppHeader: React.FC = () => {
         type="button"
         className="no-drag"
         data-tour="account"
-        title="Account & settings"
+        title={tr('Account & settings')}
         onClick={(e) =>
           openUnder(e, [
-            { label: email ?? 'Not signed in', header: true, plain: true },
-            { label: `${planName} plan`, header: true },
+            { label: email ?? tr('Not signed in'), header: true, plain: true },
+            { label: tr('{plan} plan', { plan: planName }), header: true },
             signedIn
-              ? { label: 'Sign out', onSelect: () => void signOut() }
-              : { label: 'Sign in', onSelect: () => setSettingsPage('account') },
-            { label: 'Settings', right: settingsKey ?? undefined, onSelect: () => setSettingsPage('account') },
+              ? { label: tr('Sign out'), onSelect: () => void signOut() }
+              : { label: tr('Sign in'), onSelect: () => setSettingsPage('account') },
+            { label: tr('Settings'), right: settingsKey ?? undefined, onSelect: () => setSettingsPage('account') },
             { sep: true },
-            { label: 'Keyboard shortcuts', right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },
-            { label: 'Run setup again', onSelect: () => setOverlay({ onboardingOpen: true }) },
-            { label: 'Interactive tour', onSelect: () => setOverlay({ tourOpen: true }) },
-            { label: 'Report issue', onSelect: () => void window.autosermon['app:openExternal']('https://autosermon.app/contact') },
+            { label: tr('Keyboard shortcuts'), right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },
+            { label: tr('Run setup again'), onSelect: () => setOverlay({ onboardingOpen: true }) },
+            { label: tr('Interactive tour'), onSelect: () => setOverlay({ tourOpen: true }) },
+            { label: tr('Report issue'), onSelect: () => void window.autosermon['app:openExternal']('https://autosermon.app/contact') },
             { sep: true },
             {
-              label: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
+              label: theme === 'dark' ? tr('Switch to light mode') : tr('Switch to dark mode'),
               onSelect: () =>
                 void patchSettings({ ui: { theme: theme === 'dark' ? 'light' : 'dark' } }).catch(
-                  (err) => push('error', err instanceof Error ? err.message : 'Could not change the theme.')
+                  (err) => push('error', err instanceof Error ? err.message : tr('Could not change the theme.'))
                 )
             }
           ])

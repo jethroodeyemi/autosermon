@@ -101,7 +101,7 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Bible',
-          p: 'Pick the translation detected verses appear in. A translation marked ↓ downloads when you pick it. Sermon language sets the language transcription listens for; the default speech model hears English only (see Speech models).'
+          p: 'Pick the translation detected verses appear in. A translation marked ↓ downloads when you pick it. Sermon language sets the language transcription listens for (see Speech models).'
         },
         {
           h: 'Output',
@@ -122,7 +122,8 @@ export const GETTING_STARTED: DocGroup = {
           p: 'Default theme sets the look new presentations start with; change it later in Settings → Themes. Ready lists your choices. Open AutoSermon closes setup and starts a short tour of the main screen.',
           list: [
             'Skip setup, or Esc, closes setup without the tour.',
-            'Run setup again and Interactive tour are in the account menu (the round button at the right of the header). Settings → General has them too, as Setup → Open and Tour → Start.'
+            'Run setup again and Interactive tour are in the account menu (the round button at the right of the header). Settings → General has them too, as Setup → Open and Tour → Start.',
+            'AutoSermon opens in the computer’s language. To use another, choose it in Settings → General → Language and restart.'
           ]
         }
       ]
@@ -225,7 +226,7 @@ export const GETTING_STARTED: DocGroup = {
         {
           h: 'What else affects accuracy',
           list: [
-            'Language, in Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, hears English only. For another language, install Small or Base; the page says which.',
+            'Language, in Settings → Transcription. NVIDIA Nemotron + Parakeet hears English only. For another language, install NVIDIA Nemotron 3.5 + Parakeet; the page says which.',
             'Speed. Check speed says whether Small or Base keeps up on this computer. A model that falls behind loses words.',
             'Other programs. Streaming or video software running at the same time can slow transcription.'
           ]

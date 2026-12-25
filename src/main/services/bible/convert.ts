@@ -12,9 +12,11 @@
  * translation's books); CSV, tab/|-separated and written-out verse lines
  * (bible/import.ts); and any of those inside a .zip.
  */
+import { tr } from '../../../shared/i18n'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname } from 'node:path'
 import { unzipSync } from 'fflate'
+import { languageOfText } from './names'
 import { rowsFromBibleXml, rowsFromOsis, rowsFromText, rowsFromUsfm, sniffFormat, usfmSetName } from './import'
 import { buildDocument, rowsFromUnknown, type StoredTranslation, type VerseRow } from './kjv'
 import { BOOKS } from './books'
@@ -90,7 +92,7 @@ export function parseTranslationText(
   text: string,
   ext: string,
   fallbackId: string,
-  label = 'The file',
+  label = tr('The file'),
   fallbackName = ''
 ): ParsedTranslation {
   let rows: VerseRow[] = []
@@ -101,7 +103,7 @@ export function parseTranslationText(
     try {
       raw = JSON.parse(text) as unknown
     } catch {
-      throw new DocumentError(`“${label}” is not valid JSON.`)
+      throw new DocumentError(tr('“{label}” is not valid JSON.', { label }))
     }
     rows = rowsFromUnknown(raw)
     if (isRec(raw) && isRec(raw.translation)) {
@@ -116,21 +118,21 @@ export function parseTranslationText(
       header = {
         id: toId(osis.id ?? '') || fallbackId,
         name: osis.name || toId(osis.id ?? '') || fallbackId,
-        language: osis.language || 'en',
+        language: osis.language || '',
         copyright: ''
       }
     } else if (format === 'zefania' || format === 'opensong') {
       const xml = rowsFromBibleXml(text, format)
       rows = xml.rows
       // Named by the file (fallbackId) unless it names itself; its own biblename codes are no one's abbreviation.
-      header = { id: fallbackId, name: xml.name || fallbackName || fallbackId, language: xml.language || 'en', copyright: '' }
+      header = { id: fallbackId, name: xml.name || fallbackName || fallbackId, language: xml.language || '', copyright: '' }
     } else if (format === 'usfm') {
       rows = rowsFromUsfm(text).rows
     } else {
       rows = rowsFromText(text, ext)
     }
   }
-  if (rows.length === 0) throw new DocumentError('no readable verses.')
+  if (rows.length === 0) throw new DocumentError(tr('no readable verses.'))
 
   const id = (header ? toId(header.id) : '') || fallbackId
   const doc = buildDocument(id, rows, {
@@ -160,7 +162,7 @@ export function documentFromUsfm(files: Array<{ file: string; text: string }>): 
   const names = files.map(({ file }) => basename(file, extname(file)))
   const folder = basename(dirname(files[0]?.file ?? ''))
   const id = toId(usfmSetName(names, codes)) || toId(folder) || toId(names[0] ?? '') || 'BIBLE'
-  if (rows.length === 0) throw new DocumentError('no readable verses.')
+  if (rows.length === 0) throw new DocumentError(tr('no readable verses.'))
   return { id, doc: buildDocument(id, rows, { name: id, language: 'en', source: 'import', copyright: '' }) }
 }
 
@@ -169,7 +171,7 @@ export async function documentFromAsbible(file: string): Promise<ParsedTranslati
   const fallbackId = toId(basename(file, extname(file))) || 'BIBLE'
   const result = await readDocument(file)
   if (result.body.kind !== 'bible') {
-    throw new DocumentError(`“${basename(file)}” is an AutoSermon file, but not a translation.`)
+    throw new DocumentError(tr('“{file}” is an AutoSermon file, but not a translation.', { file: basename(file) }))
   }
   const incoming = result.body.bible
   const id = toId(incoming.translation.id) || fallbackId
@@ -226,8 +228,8 @@ export const decodeTranslation = (bytes: Uint8Array): string => {
 /** A file's text, after the checks every import makes. */
 export async function readTranslationText(file: string): Promise<string> {
   const info = await stat(file)
-  if (!info.isFile()) throw new DocumentError('That path is not a file.')
-  if (info.size > MAX_TRANSLATION_BYTES) throw new DocumentError('That file is too large to import.')
+  if (!info.isFile()) throw new DocumentError(tr('That path is not a file.'))
+  if (info.size > MAX_TRANSLATION_BYTES) throw new DocumentError(tr('That file is too large to import.'))
   return decodeTranslation(new Uint8Array(await readFile(file)))
 }
 
@@ -245,8 +247,8 @@ const READABLE = new Set(['json', 'usfm', 'sfm', 'xml', 'xmm', 'osis', 'csv', 't
  */
 export async function filesFromZip(file: string): Promise<Array<{ name: string; text: string }>> {
   const info = await stat(file)
-  if (!info.isFile()) throw new DocumentError('That path is not a file.')
-  if (info.size > MAX_TRANSLATION_BYTES) throw new DocumentError('That file is too large to import.')
+  if (!info.isFile()) throw new DocumentError(tr('That path is not a file.'))
+  if (info.size > MAX_TRANSLATION_BYTES) throw new DocumentError(tr('That file is too large to import.'))
   let entries: Record<string, Uint8Array>
   try {
     entries = unzipSync(new Uint8Array(await readFile(file)), {
@@ -257,7 +259,7 @@ export async function filesFromZip(file: string): Promise<Array<{ name: string; 
         f.originalSize <= MAX_TRANSLATION_BYTES
     })
   } catch {
-    throw new DocumentError('it is not a .zip that can be opened.')
+    throw new DocumentError(tr('it is not a .zip that can be opened.'))
   }
   return Object.entries(entries).map(([name, bytes]) => ({ name, text: decodeTranslation(bytes) }))
 }

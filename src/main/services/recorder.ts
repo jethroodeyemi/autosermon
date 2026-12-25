@@ -15,6 +15,7 @@
  * Takes are numbered: a piece that arrives late belongs to its own take, not
  * to the one after it.
  */
+import { tr } from '../../shared/i18n'
 import { once } from 'node:events'
 import { createWriteStream, type WriteStream } from 'node:fs'
 import { access, mkdir, rm, statfs } from 'node:fs/promises'
@@ -199,7 +200,7 @@ const emitStatus = async (): Promise<RecorderStatus> => {
   ctx?.emit({ type: 'recorder:status', status: now })
   if (!lowDiskWarned && take && now.diskFree > 0 && now.diskFree < LOW_DISK_BYTES) {
     lowDiskWarned = true
-    ctx?.toast('warn', 'Less than 2 GB of disk space left. The recording may stop early.')
+    ctx?.toast('warn', tr('Less than 2 GB of disk space left. The recording may stop early.'))
   }
   return now
 }
@@ -219,7 +220,7 @@ const openFile = (t: Take, part: Part, path: string): void => {
   file.stream!.on('error', (err) => {
     file.stream = null
     if (take !== t) return
-    ctx?.toast('error', `The recording stopped: ${errorText(err)}`)
+    ctx?.toast('error', tr('The recording stopped: {reason}', { reason: errorText(err) }))
     void stop()
   })
   t.files[part] = file
@@ -251,11 +252,11 @@ const finish = async (t: Take): Promise<void> => {
     const file = t.files[part]
     if (!file) continue
     await closeFile(file)
-    if (file.bytes > 0) ctx?.toast('success', `Saved ${part} recording: ${file.path}`)
+    if (file.bytes > 0) ctx?.toast('success', part === 'video' ? tr('Saved video recording: {file}', { file: file.path }) : tr('Saved audio recording: {file}', { file: file.path }))
     else {
       // An empty file left behind makes the recordings folder look like it holds something it does not.
       await rm(file.path, { force: true }).catch(() => undefined)
-      ctx?.toast('warn', `The ${part} recording is empty.`)
+      ctx?.toast('warn', part === 'video' ? tr('The video recording is empty.') : tr('The audio recording is empty.'))
     }
   }
 }
@@ -270,7 +271,7 @@ const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
 const start = (): Promise<RecorderStatus> =>
   inTurn(async () => {
     const stream = ctx?.services.stream
-    if (!ctx || !stream) throw new Error('The recorder is not running yet.')
+    if (!ctx || !stream) throw new Error(tr('The recorder is not running yet.'))
     if (onAtem()) {
       await stream.command({ kind: 'recording', on: true })
       return emitStatus()
@@ -294,7 +295,7 @@ const start = (): Promise<RecorderStatus> =>
         await rm(file.path, { force: true }).catch(() => undefined)
       }
       await emitStatus()
-      throw new Error(`Could not start the recording: ${errorText(err)}`)
+      throw new Error(tr('Could not start the recording: {reason}', { reason: errorText(err) }))
     }
     syncTicker()
     return emitStatus()
@@ -351,7 +352,7 @@ const windowLost = (): void => {
       if (!ended) return
       await start()
       if (paused) await pause()
-      ctx?.toast('warn', 'The recording was interrupted. It continues in a new file.')
+      ctx?.toast('warn', tr('The recording was interrupted. It continues in a new file.'))
     })
     .catch((err: unknown) => ctx?.toast('error', errorText(err)))
 }
@@ -383,7 +384,7 @@ const writeChunk = async (id: number, part: Part, chunk: unknown): Promise<void>
       await rm(empty, { force: true }).catch(() => undefined)
       file.path = await nextFreePath(part, actual)
       file.stream = createWriteStream(file.path)
-      file.stream.on('error', (err) => ctx?.toast('error', `The recording stopped: ${errorText(err)}`))
+      file.stream.on('error', (err) => ctx?.toast('error', tr('The recording stopped: {reason}', { reason: errorText(err) })))
       void emitStatus()
     }
   }
@@ -415,9 +416,9 @@ const mod: ServiceModule = {
       try {
         await mkdir(dir, { recursive: true })
         const err = await shell.openPath(explorerPath(dir))
-        if (err) context.toast('error', `Could not open the recordings folder: ${err}`)
+        if (err) context.toast('error', tr('Could not open the recordings folder: {reason}', { reason: err }))
       } catch (err) {
-        context.toast('error', `Could not open the recordings folder: ${errorText(err)}`)
+        context.toast('error', tr('Could not open the recordings folder: {reason}', { reason: errorText(err) }))
       }
     })
   },

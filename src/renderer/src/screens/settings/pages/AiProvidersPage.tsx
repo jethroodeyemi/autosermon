@@ -12,9 +12,11 @@
  * `pickAiProvider`). While Cloud AI is not live (`CLOUD_AI_LIVE`) its card is
  * a "Coming soon" badge and nothing else.
  */
+import { appLocale, tr, trn } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { AiModelInfo, AiProviderId, Settings } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
+import type { Period } from '@shared/entitlements'
 import { CLOUD_AI_LIVE, CLOUD_SOON } from '@shared/cloud'
 import { useStore } from '@/store'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
@@ -54,14 +56,14 @@ const PROVIDERS: ProviderMeta[] = [
   {
     id: 'ollama',
     name: 'Ollama',
-    blurb: 'Models on your computer or network',
+    blurb: tr('Models on your computer or network'),
     placeholder: 'http://127.0.0.1:11434',
     keyUrl: 'https://ollama.com/download'
   },
   {
     id: 'cloud',
     name: 'AutoSermon Cloud',
-    blurb: CLOUD_AI_LIVE ? 'Uses your plan’s AI credits' : undefined,
+    blurb: CLOUD_AI_LIVE ? tr('Uses your plan’s AI credits') : undefined,
     placeholder: ''
   }
 ]
@@ -76,6 +78,14 @@ const CARDS: ProviderMeta[] = CLOUD_AI_LIVE
 
 /** Whether a provider can be picked at all. Cloud cannot until Cloud AI is live. */
 const choosable = (id: AiProviderId): boolean => id !== 'cloud' || CLOUD_AI_LIVE
+
+/** What is left of the plan's credits, for each length a plan counts them over. */
+const creditsLeft = (period: Period, left: string, cap: string): string =>
+  period === 'week'
+    ? tr('{left} of {cap} left this week', { left, cap })
+    : period === 'month'
+      ? tr('{left} of {cap} left this month', { left, cap })
+      : tr('{left} of {cap} left this lifetime', { left, cap })
 
 interface TestResult {
   ok: boolean
@@ -153,8 +163,8 @@ export const AiProvidersPage: React.FC = () => {
         [id]: {
           ok: res.ok,
           text: res.ok
-            ? `Responded in ${ms} ms · ${res.models} model${res.models === 1 ? '' : 's'}`
-            : res.error ?? 'The provider did not accept the request.'
+            ? trn(res.models, 'Responded in {ms} ms · {n} model', 'Responded in {ms} ms · {n} models', { ms })
+            : res.error ?? tr('The provider did not accept the request.')
         }
       }))
     } catch (err) {
@@ -170,7 +180,7 @@ export const AiProvidersPage: React.FC = () => {
     try {
       const res = await window.autosermon['ai:models'](id)
       setModels((m) => ({ ...m, [id]: res.models }))
-      if (res.models.length === 0) push('warn', `${res.name} returned no models.`)
+      if (res.models.length === 0) push('warn', tr('{name} returned no models.', { name: res.name }))
     } catch (err) {
       setResults((r) => ({ ...r, [id]: { ok: false, text: err instanceof Error ? err.message : String(err) } }))
     } finally {
@@ -191,14 +201,14 @@ export const AiProvidersPage: React.FC = () => {
     <>
       <PageHead id="ai" />
       <Stack>
-        <Card title="Defaults">
-          {noneConnected ? <NoteRow tone="warn">No AI provider connected</NoteRow> : null}
+        <Card title={tr('Defaults')}>
+          {noneConnected ? <NoteRow tone="warn">{tr('No AI provider connected')}</NoteRow> : null}
           <SelectRow
-            label="Default provider"
-            desc={settings.ai.defaultProvider === '' && inUse ? `Using ${inUse.name}` : undefined}
+            label={tr('Default provider')}
+            desc={settings.ai.defaultProvider === '' && inUse ? tr('Using {name}', { name: inUse.name }) : undefined}
             value={settings.ai.defaultProvider}
             options={[
-              { value: '', label: inUse ? 'First connected' : 'None' },
+              { value: '', label: inUse ? tr('First connected') : tr('None') },
               ...PROVIDERS.map((p) => ({
                 value: p.id,
                 label: choosable(p.id) ? p.name : `${p.name} (${CLOUD_SOON})`,
@@ -208,7 +218,7 @@ export const AiProvidersPage: React.FC = () => {
             onChange={(id) => void patchSettings({ ai: { defaultProvider: id as AiProviderId | '' } })}
           />
           <SwitchRow
-            label="AI assistant"
+            label={tr('AI assistant')}
             checked={settings.ai.assistantEnabled}
             onChange={(assistantEnabled) => void patchSettings({ ai: { assistantEnabled } })}
           />
@@ -235,7 +245,7 @@ export const AiProvidersPage: React.FC = () => {
           const cfg = settings.ai.providers[p.id]
           const modelOf = cfg?.defaultModel ?? ''
           const tone: StatusTone = result ? (result.ok ? 'ok' : 'bad') : state.configured ? 'warn' : 'idle'
-          const status = result ? (result.ok ? 'Connected' : 'Failed') : state.configured ? 'Configured' : 'Not configured'
+          const status = result ? (result.ok ? tr('Connected') : tr('Failed')) : state.configured ? tr('Configured') : tr('Not configured')
 
           if (p.id === 'cloud') {
             return (
@@ -244,7 +254,7 @@ export const AiProvidersPage: React.FC = () => {
                 title={
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {p.name}
-                    {isDefault ? <Badge>Default</Badge> : null}
+                    {isDefault ? <Badge>{tr('Default')}</Badge> : null}
                   </span>
                 }
                 desc={p.blurb}
@@ -252,26 +262,26 @@ export const AiProvidersPage: React.FC = () => {
                 {account.signedIn ? (
                   <>
                     <InfoRow
-                      label="AI credits"
+                      label={tr('AI credits')}
                       value={
                         <span className="mono" data-testid="cloud-credits">
-                          {credits.left.toLocaleString()} of {credits.cap.toLocaleString()} left this {plan.limits.creditPeriod}
+                          {creditsLeft(plan.limits.creditPeriod, credits.left.toLocaleString(appLocale()), credits.cap.toLocaleString(appLocale()))}
                         </span>
                       }
                     />
-                    {!account.active ? <NoteRow tone="warn">Subscription inactive</NoteRow> : null}
+                    {!account.active ? <NoteRow tone="warn">{tr('Subscription inactive')}</NoteRow> : null}
                     <StatusRow
-                      label="Connection"
+                      label={tr('Connection')}
                       desc={result?.text ?? state.error}
                       status={status}
                       tone={tone}
-                      button="Test"
+                      button={tr('Test')}
                       busy={busy === p.id}
                       onClick={() => void test(p.id)}
                     />
                   </>
                 ) : (
-                  <ActionRow label="Account" desc="Not signed in" button="Sign in" onClick={() => setSettingsPage('account')} />
+                  <ActionRow label={tr('Account')} desc={tr('Not signed in')} button={tr('Sign in')} onClick={() => setSettingsPage('account')} />
                 )}
               </Card>
             )
@@ -283,14 +293,14 @@ export const AiProvidersPage: React.FC = () => {
               title={
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   {p.name}
-                  {isDefault ? <Badge>Default</Badge> : null}
+                  {isDefault ? <Badge>{tr('Default')}</Badge> : null}
                 </span>
               }
               desc={p.blurb}
             >
               {p.id === 'ollama' ? (
                 <TextRow
-                  label="Base URL"
+                  label={tr('Base URL')}
                   value={cfg?.baseUrl ?? 'http://127.0.0.1:11434'}
                   type="url"
                   placeholder={p.placeholder}
@@ -298,7 +308,7 @@ export const AiProvidersPage: React.FC = () => {
                 />
               ) : (
                 <SecretRow
-                  label="API key"
+                  label={tr('API key')}
                   provider={p.id}
                   hasKey={cfg?.hasKey ?? false}
                   placeholder={p.placeholder}
@@ -306,20 +316,20 @@ export const AiProvidersPage: React.FC = () => {
               )}
 
               <StatusRow
-                label="Connection"
+                label={tr('Connection')}
                 desc={result?.text ?? state.error}
                 status={status}
                 tone={tone}
-                button="Test"
+                button={tr('Test')}
                 busy={busy === p.id}
                 onClick={() => void test(p.id)}
               />
 
               {state.models.length > 0 ? (
                 <SelectRow
-                  label="Model"
+                  label={tr('Model')}
                   value={modelOf}
-                  options={[{ value: '', label: 'Provider default' }, ...withCurrent(state.models, modelOf)]}
+                  options={[{ value: '', label: tr('Provider default') }, ...withCurrent(state.models, modelOf)]}
                   onChange={(defaultModel) => void patchProvider(p.id, { defaultModel })}
                 />
               ) : state.configured ? (
@@ -327,18 +337,19 @@ export const AiProvidersPage: React.FC = () => {
                   tone="warn"
                   right={
                     <Button size="sm" disabled={busy === p.id} onClick={() => void loadModels(p.id)}>
-                      {busy === p.id ? <Spinner /> : null}↻ Retry
+                      {busy === p.id ? <Spinner /> : null}
+                      {tr('↻ Retry')}
                     </Button>
                   }
                 >
-                  Could not load {p.name} models
+                  {tr('Could not load {name} models', { name: p.name })}
                 </NoteRow>
               ) : null}
 
               {p.keyUrl ? (
                 <Row style={{ justifyContent: 'flex-end' }}>
                   <Button variant="ghost" onClick={() => void window.autosermon['app:openExternal'](p.keyUrl as string)}>
-                    {p.id === 'ollama' ? 'Download Ollama' : 'Get a key'}
+                    {p.id === 'ollama' ? tr('Download Ollama') : tr('Get a key')}
                   </Button>
                 </Row>
               ) : null}

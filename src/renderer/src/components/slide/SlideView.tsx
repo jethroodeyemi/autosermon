@@ -8,6 +8,7 @@
  * CSS transform, which keeps text metrics identical at every size — the reason a
  * 240px thumbnail and a 4K projector agree.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, SlideBoxFit, SlideCanvas, TextLayer, TimerLayer } from '@shared/types'
 import { shownLayers } from '@shared/visibility'
@@ -1308,7 +1309,7 @@ const LayerView: React.FC<{
               color: '#a1a1a1'
             }}
           >
-            {layer.kind === 'image' ? 'image' : 'video'}
+            {layer.kind === 'image' ? tr('image') : tr('video')}
           </div>
         )
       }
@@ -1368,7 +1369,7 @@ const QrView: React.FC<{ layer: QrLayer }> = ({ layer }) => {
   if (!qr) {
     return (
       <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', border: '1px dashed rgba(255,255,255,.5)', color: '#a1a1a1', fontSize: 12 }}>
-        QR code
+        {tr('QR code')}
       </div>
     )
   }

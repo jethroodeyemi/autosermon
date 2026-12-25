@@ -10,10 +10,12 @@
  * Anything expensive (fetching a KJV, building 31,000 vectors) is scheduled
  * from `ready` and reports through toasts.
  */
+import { tr } from '../../../shared/i18n'
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { refuseSales } from '../../app-store'
 import { parseReferences, parseTypedReference } from './parser'
 import { BibleStore, normaliseId } from './store'
 import {
@@ -150,7 +152,7 @@ const applyStoreAnswer = async (
       ctx,
       active,
       id,
-      reason === 'refunded' ? `${id} was refunded and has been removed.` : `${id} is no longer licensed and has been removed.`
+      reason === 'refunded' ? tr('{id} was refunded and has been removed.', { id }) : tr('{id} is no longer licensed and has been removed.', { id })
     )
   }
   if (verdict.refresh.length > 0) translationsChanged(ctx)
@@ -191,7 +193,7 @@ const mod: ServiceModule = {
       opened = true
     } catch (err) {
       log.error('bible: the translation folder could not be opened', err)
-      ctx.toast('error', 'Could not open the Bible folder.')
+      ctx.toast('error', tr('Could not open the Bible folder.'))
     }
     // Stars left on translations removed before removing took them off; never with the folder unread.
     if (opened) await dropStaleStars(ctx, active).catch((err) => log.warn('bible: stale stars were not cleared', err))
@@ -201,6 +203,16 @@ const mod: ServiceModule = {
       const key = normaliseId(id)
       dropTextIndex(key)
       dropIndex(key)
+    }
+
+    if (opened) {
+      void active
+        .repairDownloads()
+        .then((ids) => {
+          for (const id of ids) forget(id)
+          if (ids.length > 0) translationsChanged(ctx)
+        })
+        .catch((err) => log.warn('bible: a translation was not repaired', err))
     }
 
     /* ------------------------------------------------------ translations */
@@ -224,7 +236,7 @@ const mod: ServiceModule = {
         // A named source failing is the operator's problem to see; the built-in
         // list failing is ours, so fall back to what is already installed.
         if (sourceUrl && sourceUrl.trim()) throw err instanceof Error ? err : new Error(String(err))
-        ctx.toast('error', 'Could not load the translation list. Check the internet connection.')
+        ctx.toast('error', tr('Could not load the translation list. Check the internet connection.'))
         return active.installed()
       }
     })
@@ -237,7 +249,10 @@ const mod: ServiceModule = {
     })
 
     /* Checkout opens in the browser; the purchase arrives through the store's next answer. */
-    ctx.handle('bible:buy', async (id: string): Promise<BibleBuyResult> => active.buy(id))
+    ctx.handle('bible:buy', async (id: string): Promise<BibleBuyResult> => {
+      refuseSales()
+      return active.buy(id)
+    })
 
     /*
      * One rule, and Settings and the translations window both follow it: any
@@ -250,7 +265,7 @@ const mod: ServiceModule = {
     ctx.handle('bible:uninstall', async (id: string): Promise<void> => {
       const installed = active.installed()
       if (installed.length <= 1 && installed.some((t) => normaliseId(t.id) === normaliseId(id))) {
-        ctx.toast('warn', 'Install another translation first.')
+        ctx.toast('warn', tr('Install another translation first.'))
         return
       }
 
@@ -305,7 +320,7 @@ const mod: ServiceModule = {
         return await runSearch(embedDeps, q, semanticSearch)
       } catch (err) {
         log.error('bible: search failed', err)
-        ctx.toast('error', 'That search could not be completed.')
+        ctx.toast('error', tr('That search could not be completed.'))
         return []
       }
     })
@@ -332,13 +347,13 @@ const mod: ServiceModule = {
     ctx.handle('bible:buildIndex', async (translation: string): Promise<{ ok: boolean; vectors: number }> => {
       const id = active.resolve(translation)
       if (!id || !active.has(id)) {
-        ctx.toast('warn', 'That translation is not installed.')
+        ctx.toast('warn', tr('That translation is not installed.'))
         return { ok: false, vectors: 0 }
       }
       const result = await buildIndex(embedDeps, id, (percent, message) => {
         ctx.toast(percent >= 100 ? 'success' : 'info', message)
       })
-      if (!result.ok) ctx.toast('error', 'Could not prepare verse matching.')
+      if (!result.ok) ctx.toast('error', tr('Could not prepare verse matching.'))
       return result
     })
 
@@ -351,9 +366,9 @@ const mod: ServiceModule = {
      */
     ctx.handle('bible:exportDetections', async (text: string): Promise<SaveDialogResult> => {
       const options = {
-        title: 'Export detected verses',
+        title: tr('Export detected verses'),
         defaultPath: 'detected-verses.txt',
-        filters: [{ name: 'Text', extensions: ['txt'] }]
+        filters: [{ name: tr('Text'), extensions: ['txt'] }]
       }
       let target: string
       if (process.env.AUTOSERMON_E2E === '1') {
@@ -368,10 +383,10 @@ const mod: ServiceModule = {
       }
       try {
         await fs.writeFile(target, text, 'utf8')
-        ctx.toast('success', `Exported to ${path.basename(target)}.`)
+        ctx.toast('success', tr('Exported to {file}.', { file: path.basename(target) }))
         return { canceled: false, path: target }
       } catch (err) {
-        ctx.toast('error', `Export failed: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('error', tr('Export failed: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
         return { canceled: true, path: null }
       }
     })
@@ -512,7 +527,7 @@ const mod: ServiceModule = {
     unsubscribeRevoked =
       ctx.services.account?.onRevoked(() => {
         for (const t of active.licensedInstalled()) {
-          void removeLicensed(ctx, active, t.id, `${t.id} was removed because this computer was signed out.`)
+          void removeLicensed(ctx, active, t.id, tr('{id} was removed because this computer was signed out.', { id: t.id }))
         }
       }) ?? null
   },

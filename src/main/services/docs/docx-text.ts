@@ -6,6 +6,7 @@
  * empty ones. A song sheet is separated by blank lines, and a reader that
  * discards them turns nine songs into one.
  */
+import { tr } from '../../../shared/i18n'
 import { unzipSync } from 'fflate'
 import { findAll, parseXml, type XmlNode } from '../importers'
 
@@ -42,7 +43,7 @@ export interface DocxText {
 export const docxText = (bytes: Uint8Array): DocxText => {
   const entries = unzipSync(bytes)
   const part = entries['word/document.xml']
-  if (!part) throw new Error('That file is not a Word document.')
+  if (!part) throw new Error(tr('That file is not a Word document.'))
 
   const root = parseXml(Buffer.from(part).toString('utf8'))
   const paragraphs: string[] = []

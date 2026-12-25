@@ -25,6 +25,7 @@
  */
 const { existsSync, readFileSync, readdirSync, statSync } = require('node:fs')
 const { join, relative, sep } = require('node:path')
+const { execFileSync } = require('node:child_process')
 const asar = require('@electron/asar')
 const { installLauncher } = require('./linux-launcher.cjs')
 const { adhocSign } = require('./mac-adhoc-sign.cjs')
@@ -52,13 +53,33 @@ const walk = (dir) =>
     return entry.isDirectory() ? walk(path) : [path]
   })
 
+/** The App Store's copy is packed under a platform name of its own, "mas". */
+const platformOf = (context) => (context.electronPlatformName === 'mas' ? 'darwin' : context.electronPlatformName)
+
 const resourcesDir = (context) =>
-  context.electronPlatformName === 'darwin'
+  platformOf(context) === 'darwin'
     ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : join(context.appOutDir, 'resources')
 
+/**
+ * What the App Store's copy says of itself that the website's does not.
+ * electron-builder writes a `mas` package's Info.plist from the `mac` options
+ * and leaves the ones under `mas` out. Apple takes an Apple silicon only app
+ * from macOS 12 on; the speech engine is built for 14.
+ */
+const APP_STORE_PLIST = [
+  ['-replace', 'LSMinimumSystemVersion', '-string', '14.0'],
+  ['-replace', 'ITSAppUsesNonExemptEncryption', '-bool', 'NO'],
+  // PowerPoint is not asked for anything from inside the sandbox.
+  ['-remove', 'NSAppleEventsUsageDescription']
+]
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName === 'linux') installLauncher(context)
+  if (context.electronPlatformName === 'mas') {
+    const plist = join(resourcesDir(context), '..', 'Info.plist')
+    for (const args of APP_STORE_PLIST) execFileSync('plutil', [...args, plist], { stdio: 'inherit' })
+  }
   const resources = resourcesDir(context)
   const archive = join(resources, 'app.asar')
   if (!existsSync(archive)) throw new Error(`after-pack: no app.asar at ${archive}`)
@@ -79,7 +100,7 @@ exports.default = async function afterPack(context) {
   // A native library built for another platform: on a Mac it would be signed and notarized as the Mac's.
   for (const path of beside) {
     const built = /(?:^|\/)prebuilds\/[^/]*?(darwin|linux|win32)[^/]*\//.exec(path)
-    if (built && built[1] !== context.electronPlatformName) problems.push(`${path} is built for ${built[1]}`)
+    if (built && built[1] !== platformOf(context)) problems.push(`${path} is built for ${built[1]}`)
   }
   for (const path of [...inArchive, ...beside]) {
     if (SECRET.test(path)) problems.push(`${path} is secrets or cache`)

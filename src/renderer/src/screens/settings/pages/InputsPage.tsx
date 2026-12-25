@@ -9,6 +9,7 @@
  * keeps the person in the middle as they move (shared/framing.ts). The live
  * preview shows the shot as the screens will.
  */
+import { tr } from '@shared/i18n'
 import React, { useMemo } from 'react'
 import type { AudioInput, VideoInput, VideoInputFraming, VideoInputResolution } from '@shared/types'
 import { makeId } from '@shared/defaults'
@@ -25,7 +26,7 @@ import { NoteRow, PageBusy, PageHead, PageTabs, Stack, useHeldSetting, useSettin
 const TABS = ['Video', 'Audio']
 
 const RESOLUTIONS: Array<{ value: VideoInputResolution; label: string }> = [
-  { value: 'auto', label: 'Auto' },
+  { value: 'auto', label: tr('Auto') },
   { value: '720', label: '720p' },
   { value: '1080', label: '1080p' },
   { value: '2160', label: '4K' }
@@ -97,18 +98,18 @@ const VideoCard: React.FC<{
   const free = freeDevice(cameras, video)
   return (
     <Card
-      title="Video inputs"
+      title={tr('Video inputs')}
       actions={
         <Button
           size="sm"
           disabled={cameras.length === 0}
-          title={cameras.length === 0 ? 'No camera or capture card found' : undefined}
+          title={cameras.length === 0 ? tr('No camera or capture card found') : undefined}
           onClick={() =>
             void onChange([
               ...video,
               {
                 id: makeId(),
-                name: `Video input ${video.length + 1}`,
+                name: tr('Video input {number}', { number: video.length + 1 }),
                 ...free,
                 resolution: 'auto',
                 frameRate: 30,
@@ -118,12 +119,12 @@ const VideoCard: React.FC<{
             ])
           }
         >
-          Add video input
+          {tr('Add video input')}
         </Button>
       }
     >
       <AccessRow kind="camera" />
-      {video.length === 0 && <NoteRow>No video inputs yet</NoteRow>}
+      {video.length === 0 && <NoteRow>{tr('No video inputs yet')}</NoteRow>}
       {video.map((v) => (
         <VideoRow
           key={v.id}
@@ -140,9 +141,9 @@ const VideoCard: React.FC<{
 }
 
 const FOLLOW_TEXT: Record<FollowStatus['state'], string> = {
-  starting: 'Starting',
-  looking: 'Looking for a person',
-  following: 'Following',
+  starting: tr('Starting'),
+  looking: tr('Looking for a person'),
+  following: tr('Following'),
   error: ''
 }
 
@@ -169,7 +170,7 @@ const VideoRow: React.FC<{
     [video, v.id, shown]
   )
   const status = useFollowStatus(v.id)
-  const slider = (label: string, value: number, min: number, max: number, step: number, onChange: (n: number) => void, readout: string): React.ReactNode => (
+  const slider = (label: string, spoken: string, value: number, min: number, max: number, step: number, onChange: (n: number) => void, readout: string): React.ReactNode => (
     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
       {label}
       <input
@@ -178,7 +179,7 @@ const VideoRow: React.FC<{
         max={max}
         step={step}
         value={value}
-        aria-label={`${v.name} ${label.toLowerCase()}`}
+        aria-label={spoken}
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={framing.flush}
         onKeyUp={framing.flush}
@@ -203,67 +204,67 @@ const VideoRow: React.FC<{
         <div style={{ display: 'flex', gap: 8 }}>
           <Input
             defaultValue={v.name}
-            aria-label="Video input name"
+            aria-label={tr('Video input name')}
             onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== v.name && void set({ name: e.target.value.trim() })}
             style={{ width: 170, height: 26 }}
           />
-          <DeviceSelect list={cameras} value={v} label={`${v.name} device`} onChange={(device) => void set(device)} style={{ flex: 1, minWidth: 0 }} />
+          <DeviceSelect list={cameras} value={v} label={tr('{name} device', { name: v.name })} onChange={(device) => void set(device)} style={{ flex: 1, minWidth: 0 }} />
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Select
             value={v.resolution}
-            aria-label={`${v.name} resolution`}
-            title="Resolution"
+            aria-label={tr('{name} resolution', { name: v.name })}
+            title={tr('Resolution')}
             options={RESOLUTIONS}
             onChange={(e) => void set({ resolution: e.target.value as VideoInputResolution })}
           />
           <Select
             value={String(v.frameRate)}
-            aria-label={`${v.name} frame rate`}
-            title="Frame rate"
+            aria-label={tr('{name} frame rate', { name: v.name })}
+            title={tr('Frame rate')}
             options={[
-              { value: '30', label: '30 fps' },
-              { value: '60', label: '60 fps' }
+              { value: '30', label: tr('30 fps') },
+              { value: '60', label: tr('60 fps') }
             ]}
             onChange={(e) => void set({ frameRate: e.target.value === '60' ? 60 : 30 })}
           />
           <Select
             value={v.audioInputId ?? ''}
-            aria-label={`${v.name} sound`}
-            title="Sound"
-            options={[{ value: '', label: 'No sound' }, ...audio.map((a) => ({ value: a.id, label: `Sound: ${a.name}` }))]}
+            aria-label={tr('{name} sound', { name: v.name })}
+            title={tr('Sound')}
+            options={[{ value: '', label: tr('No sound') }, ...audio.map((a) => ({ value: a.id, label: tr('Sound: {name}', { name: a.name }) }))]}
             onChange={(e) => void set({ audioInputId: e.target.value || null })}
           />
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-            <Toggle checked={v.mirror} onChange={(mirror) => void set({ mirror })} aria-label={`${v.name} mirror`} />
-            Mirror
+            <Toggle checked={v.mirror} onChange={(mirror) => void set({ mirror })} aria-label={tr('{name} mirror', { name: v.name })} />
+            {tr('Mirror')}
           </label>
         </div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }} data-video-input-framing={v.id}>
-          {slider('Zoom', shown.zoom, 1, FRAMING_ZOOM_MAX, 0.1, (zoom) => reframe({ zoom }), `${shown.zoom.toFixed(1)}×`)}
-          {slider('Pan', pan, -100, 100, 1, (n) => reframe({ x: 0.5 + n / 200 }), String(pan))}
-          {slider('Tilt', tilt, -100, 100, 1, (n) => reframe({ y: 0.5 - n / 200 }), String(tilt))}
+          {slider(tr('Zoom'), tr('{name} zoom', { name: v.name }), shown.zoom, 1, FRAMING_ZOOM_MAX, 0.1, (zoom) => reframe({ zoom }), `${shown.zoom.toFixed(1)}×`)}
+          {slider(tr('Pan'), tr('{name} pan', { name: v.name }), pan, -100, 100, 1, (n) => reframe({ x: 0.5 + n / 200 }), String(pan))}
+          {slider(tr('Tilt'), tr('{name} tilt', { name: v.name }), tilt, -100, 100, 1, (n) => reframe({ y: 0.5 - n / 200 }), String(tilt))}
           {(shown.zoom !== 1 || shown.x !== 0.5 || shown.y !== 0.5) && (
             <Button size="sm" onClick={() => reframeNow({ zoom: 1, x: 0.5, y: 0.5 })}>
-              Reset
+              {tr('Reset')}
             </Button>
           )}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }} title="Keeps the person centered">
-            <Toggle checked={shown.follow} onChange={(follow) => reframeNow({ follow })} aria-label={`${v.name} auto framing`} />
-            Auto framing
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }} title={tr('Keeps the person centered')}>
+            <Toggle checked={shown.follow} onChange={(follow) => reframeNow({ follow })} aria-label={tr('{name} auto framing', { name: v.name })} />
+            {tr('Auto framing')}
           </label>
           {shown.follow && (
             <span style={{ color: status?.state === 'error' ? 'var(--danger)' : 'var(--fg-muted)' }} data-auto-framing-status={status?.state ?? ''}>
               {status ? (status.state === 'error' ? status.message : FOLLOW_TEXT[status.state]) : ''}
-              {shown.zoom === 1 && status?.state !== 'error' ? `${status ? ' · ' : ''}Zoom in to use it` : ''}
+              {shown.zoom === 1 && status?.state !== 'error' ? `${status ? ' · ' : ''}${tr('Zoom in to use it')}` : ''}
             </span>
           )}
         </div>
       </div>
       <Button size="sm" onClick={onRemove}>
-        Remove
+        {tr('Remove')}
       </Button>
     </div>
   )
@@ -277,31 +278,31 @@ const AudioCard: React.FC<{
   const set = (id: string, change: Partial<AudioInput>): void => onChange(audio.map((a) => (a.id === id ? { ...a, ...change } : a)))
   return (
     <Card
-      title="Audio inputs"
+      title={tr('Audio inputs')}
       actions={
         <Button
           size="sm"
           disabled={sound.length === 0}
-          title={sound.length === 0 ? 'No audio input found' : undefined}
-          onClick={() => onChange([...audio, { id: makeId(), name: `Audio input ${audio.length + 1}`, ...freeDevice(sound, audio) }])}
+          title={sound.length === 0 ? tr('No audio input found') : undefined}
+          onClick={() => onChange([...audio, { id: makeId(), name: tr('Audio input {number}', { number: audio.length + 1 }), ...freeDevice(sound, audio) }])}
         >
-          Add audio input
+          {tr('Add audio input')}
         </Button>
       }
     >
       <AccessRow kind="microphone" />
-      {audio.length === 0 && <NoteRow>No audio inputs yet</NoteRow>}
+      {audio.length === 0 && <NoteRow>{tr('No audio inputs yet')}</NoteRow>}
       {audio.map((a) => (
         <div key={a.id} data-audio-input-row={a.id} style={row}>
           <Input
             defaultValue={a.name}
-            aria-label="Audio input name"
+            aria-label={tr('Audio input name')}
             onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== a.name && set(a.id, { name: e.target.value.trim() })}
             style={{ width: 170, height: 26 }}
           />
-          <DeviceSelect list={sound} value={a} label={`${a.name} device`} onChange={(device) => set(a.id, device)} style={{ flex: 1, maxWidth: 360 }} />
+          <DeviceSelect list={sound} value={a} label={tr('{name} device', { name: a.name })} onChange={(device) => set(a.id, device)} style={{ flex: 1, maxWidth: 360 }} />
           <Button size="sm" onClick={() => onChange(audio.filter((x) => x.id !== a.id))}>
-            Remove
+            {tr('Remove')}
           </Button>
         </div>
       ))}

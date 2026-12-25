@@ -83,8 +83,8 @@ describe('the seeded tiers agree with the desktop app’s bundled table', () => 
   it.each(IDS)('%s name, blurb and price match', (id) => {
     const text = block(id)
     const tier = seed(id)
-    expect(text.match(/name: '([^']*)'/)![1]).toBe(tier.name)
-    expect(text.match(/blurb: '([^']*)'/)![1]).toBe(tier.blurb)
+    expect(text.match(/name: (?:tr\()?'([^']*)'/)![1]).toBe(tier.name)
+    expect(text.match(/blurb: (?:tr\()?'([^']*)'/)![1]).toBe(tier.blurb)
     // The desktop prices in whole dollars a month; the seed in cents.
     expect(Number(text.match(/price: (\d+)/)![1]) * 100).toBe(tier.priceMonthly)
   })
