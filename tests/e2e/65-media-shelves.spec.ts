@@ -152,7 +152,10 @@ test('a stock tile says it downloads, rather than looking like every other tile'
   // Type into the shelf's own search and submit it, as the operator would.
   await h.page.fill('input[aria-label="Search stock media"]', 'sunrise')
   await h.page.press('input[aria-label="Search stock media"]', 'Enter')
-  await expect(h.page.locator('[class*="stockGet"]').first()).toBeVisible({ timeout: 25_000 })
+  // Commons can answer the search above and refuse this one (see 56-stock-shelf).
+  const again = h.page.locator('[data-stock-grid] button', { hasText: 'Try again' })
+  await expect(h.page.locator('[class*="stockGet"]').first().or(again)).toBeVisible({ timeout: 25_000 })
+  test.skip(await again.isVisible(), 'Wikimedia Commons is not reachable from here')
 
   // The badge is the affordance; the tooltip has to agree with it.
   const hint = await h.page.locator('[class*="dockCell"]').first().getAttribute('title')
