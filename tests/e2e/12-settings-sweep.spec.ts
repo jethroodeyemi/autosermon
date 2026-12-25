@@ -84,19 +84,22 @@ const CHOICES: Record<string, readonly number[]> = {
   'stream.fps': [30, 60]
 }
 
-/** A different valid value for a leaf, or null when we cannot invent one. */
-function flip(value: unknown, path: string[]): unknown {
-  if (typeof value === 'boolean') return !value
-  if (typeof value === 'number') {
-    const choices = CHOICES[path.join('.')]
-    if (choices) return choices.find((c) => c !== value) ?? null
-    // Nudge rather than substitute: the settings service clamps each numeric
-    // field to its own valid band, so an arbitrary constant would be clamped
-    // and read as a round-trip failure when the clamp is working correctly.
-    return Number.isInteger(value) ? value + 1 : value + 0.5
-  }
-  if (typeof value === 'string') return null // handled by targeted enum tests
-  return null
+/**
+ * Different values for a leaf, the likeliest to be allowed first: none when we cannot invent one.
+ *
+ * A number is nudged rather than substituted: the settings service clamps
+ * each one to its own band, so an arbitrary constant would be clamped and
+ * read as a round-trip failure when the clamp is working correctly. One at
+ * the top of its band is nudged down, and one that is a share of something,
+ * 0 to 1, by a hundredth: each is as good a test of the round trip.
+ */
+function others(value: unknown, path: string[]): unknown[] {
+  if (typeof value === 'boolean') return [!value]
+  if (typeof value !== 'number') return [] // strings are handled by targeted enum tests
+  const choices = CHOICES[path.join('.')]
+  if (choices) return choices.filter((c) => c !== value).slice(0, 1)
+  const step = Number.isInteger(value) ? 1 : 0.5
+  return [value + step, value - step, value + 0.01]
 }
 
 test.describe('every setting round-trips', () => {
@@ -115,24 +118,13 @@ test.describe('every setting round-trips', () => {
 
     const failures: string[] = []
     for (const { path, value } of testable) {
-      const next = flip(value, path)
-      if (next === null) continue
-
-      let target = next
-      let written = await patch(nest(path, target))
-      let got = read(written, path)
-
-      /*
-       * A field already sitting at the top of its band cannot be nudged up.
-       * Nudging down is just as good a test of the round trip, and telling the
-       * two cases apart is what keeps this from reporting a working clamp as a
-       * broken setting.
-       */
-      if (got !== target && typeof value === 'number' && typeof target === 'number' && !CHOICES[path.join('.')]) {
-        target = Number.isInteger(value) ? value - 1 : value - 0.5
-        written = await patch(nest(path, target))
-        got = read(written, path)
+      let target: unknown
+      let got: unknown
+      for (target of others(value, path)) {
+        got = read(await patch(nest(path, target)), path)
+        if (got === target) break
       }
+      if (target === undefined) continue
 
       if (got !== target) {
         failures.push(
@@ -140,11 +132,10 @@ test.describe('every setting round-trips', () => {
         )
         continue
       }
-      const next2 = target
 
       // Read back through a fresh get, which is what the UI does on mount.
       const reread = read(await get(), path)
-      if (reread !== next2) {
+      if (reread !== target) {
         failures.push(`${path.join('.')}: did not survive a re-read (${JSON.stringify(reread)})`)
       }
 

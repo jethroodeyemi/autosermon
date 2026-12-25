@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { CANVAS, defaultTextStyle } from '../../src/shared/defaults'
+import { placePage } from '../../src/shared/sizes'
 import type {
   Layer,
   Output,
@@ -765,22 +766,24 @@ test.describe('the scripture theme drives the output', () => {
   const VERSE_BOX = '[data-program-content] [data-slide-layer^="scripture:text:"]'
 
   /**
-   * Where the verse's box sits, as a fraction of the canvas.
+   * Where the verse's box sits, as a fraction of the page.
    *
-   * The projector letterboxes the 16:9 canvas inside whatever the display
-   * actually is — here a 1920x1032 window, so the canvas is 1834px wide and
-   * offset 43px from the left. Absolute pixels would only be asserting the
-   * screen this ran on; fractions assert the theme.
+   * The page is whole in the middle of the screen, which can be any shape: a
+   * machine's 1024 x 768 has a sixth of it above and below. Absolute pixels
+   * would only be asserting the screen this ran on; fractions of the page
+   * assert the theme.
    */
   async function boxFraction(): Promise<{ x: number; y: number; w: number }> {
-    return out.evaluate((sel) => {
+    const at = await out.evaluate((sel) => {
       const frame = document.querySelector('[data-program-content]')?.parentElement
       const hit = document.querySelector(sel)
-      if (!frame || !hit) return { x: -1, y: -1, w: -1 }
-      const f = frame.getBoundingClientRect()
-      const r = hit.getBoundingClientRect()
-      return { x: (r.x - f.x) / f.width, y: (r.y - f.y) / f.height, w: r.width / f.width }
+      if (!frame || !hit) return null
+      const [f, r] = [frame.getBoundingClientRect(), hit.getBoundingClientRect()]
+      return { screen: { width: f.width, height: f.height }, x: r.x - f.x, y: r.y - f.y, w: r.width }
     }, VERSE_BOX)
+    if (!at) return { x: -1, y: -1, w: -1 }
+    const page = placePage(CANVAS, at.screen)
+    return { x: (at.x - page.x) / page.w, y: (at.y - page.y) / page.h, w: at.w / page.w }
   }
 
   /** A share of the screen, in the canvas units a theme's boxes use. */

@@ -13,6 +13,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, st
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NO_AI_KEYS, invoke, launch, type Harness } from './helpers'
+import { mediaAccess } from './settings-kit'
 import { findEncoder, installEncoder } from '../../src/main/services/stream/encoder'
 import type { RecorderStatus, Settings, StreamState } from '../../src/shared/types'
 import type { SwitcherCommand, SwitcherView } from '../../src/shared/switcher'
@@ -66,6 +67,8 @@ export async function launchLive(options: { env?: Record<string, string>; args?:
     args: ['--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${clip}`, ...(options.args ?? [])],
     env: { ...NO_AI_KEYS, ...options.env }
   })
+  // The clip needs no permission, but the page says when the system has the camera switched off, as GitHub's Windows machine has.
+  await mediaAccess(h, 'granted')
   const [cam, mic] = await h.page.evaluate(async () => {
     await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
     const all = await navigator.mediaDevices.enumerateDevices()

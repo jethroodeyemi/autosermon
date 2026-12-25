@@ -203,6 +203,8 @@ test.describe('Microphone', () => {
   test('Microphone access is asked for only while the system has not given it', async () => {
     test.skip(process.platform === 'linux', NO_ACCESS_ON_LINUX)
     await mediaAccess(h, 'granted')
+    // Read as the page opens: it is the one the test before left open.
+    await openPage(h, 'version')
     await openPage(h, 'transcription')
     await expect(h.page.getByText('Microphone access', { exact: true })).toHaveCount(0)
     await mediaAccess(h, 'denied')
