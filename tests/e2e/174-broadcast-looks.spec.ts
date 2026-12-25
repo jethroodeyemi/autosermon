@@ -284,17 +284,22 @@ test('verses set in a slide theme move beside the camera after a while, the same
 
   await invoke(h.page, 'program:show', verse(1, 1, 'In the beginning was the test'))
   // In the full theme: the words in its Text box, the reference in its Reference box, its panel over the whole screen.
-  // Looked for often: the words are in the theme it moves to as well, and a poll backing off to a second can miss the first.
-  await expect.poll(() => present(`${P}-full-panel`), { timeout: 5000, intervals: [40] }).toBe(true)
-  await expect.poll(() => text(WORDS), { timeout: 5000, intervals: [40] }).toContain('In the beginning was the test')
-  expect(await text(REF)).toContain('Test 1:1')
-  const frame = (await rectOf(`[data-slide-layer="${P}-full-panel"]`))!
-  expect(frame, 'the full theme’s panel is not up').not.toBeNull()
+  // All read in the one frame they are first up in: it moves on after three seconds, and a slow machine takes as long over several looks.
+  const up = await screen.waitForFunction(
+    ([panel, words, reference, said]) => {
+      const [p, w, r] = [panel, words, reference].map((s) => document.querySelector<HTMLElement & { __174?: boolean }>(s))
+      if (!p || !w || !r || !(w.textContent ?? '').includes(said)) return null
+      p.__174 = true
+      return { frame: { x: p.getBoundingClientRect().x, w: p.getBoundingClientRect().width }, words: w.getBoundingClientRect().x, reference: r.textContent ?? '' }
+    },
+    [`[data-slide-layer="${P}-full-panel"]`, WORDS, REF, 'In the beginning was the test'],
+    { polling: 'raf', timeout: 5000 }
+  )
+  const first = (await up.jsonValue())!
+  expect(first.reference).toContain('Test 1:1')
+  const frame = first.frame
   const unit = frame.w / 1920
-  near((await rectOf(WORDS))!.x, frame.x + 160 * unit, 2, 'the words are not where the full theme puts them')
-  await screen.evaluate((id) => {
-    ;(document.querySelector(`[data-slide-layer="${id}"]`) as HTMLElement & { __174?: boolean }).__174 = true
-  }, `${P}-full-panel`)
+  near(first.words, frame.x + 160 * unit, 2, 'the words are not where the full theme puts them')
 
   // After three seconds, the reading moves beside the camera: the same panel, moved there.
   await expect.poll(() => present(`${P}-beside-panel`), { timeout: 6000, intervals: [40] }).toBe(true)

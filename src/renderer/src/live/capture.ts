@@ -33,6 +33,8 @@ const STREAM_PIECE_MS = 250
 const TAKE_PIECE_MS = 1000
 const STREAM_KEY_FRAME_MS = 2000
 const TAKE_KEY_FRAME_MS = 1000
+/** How long an encoder has to hand over the last of what it makes. */
+const LAST_PIECE_MS = 10_000
 const STREAM_AUDIO = 128_000
 const TAKE_AUDIO = 192_000
 
@@ -100,7 +102,7 @@ class Maker {
     this.stopping = true
     if (this.recorder.state !== 'inactive') {
       this.recorder.stop()
-      await this.ended
+      await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, LAST_PIECE_MS))])
     }
     await this.sending
   }

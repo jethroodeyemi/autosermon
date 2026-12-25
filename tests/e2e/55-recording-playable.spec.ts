@@ -300,6 +300,33 @@ test('when the stream window crashes, what was recorded is kept and the recordin
   expect(near(left, LEFT), `the camera did not come back: ${JSON.stringify(left)}`).toBe(true)
 })
 
+/*
+ * 25 Dec 2026. A page that hangs tells nobody, and a crash can be told of
+ * minutes late: Linux may write the whole of it to disk first. The app went on
+ * saying it recorded, and Stop waited for that window for good.
+ */
+test('when the stream window hangs, the recording goes on in a new one, and Stop does not wait for one that does', async () => {
+  test.setTimeout(150_000)
+  const before = takes(root, 'video').length
+  const hang = (): Promise<void> => h.app.evaluate(({ webContents }) => void webContents.getAllWebContents().find((w) => w.getURL().includes('stream.html'))!.executeJavaScript('for (;;);'))
+  await recordKey(h.page, 'Rec').click()
+  await expect.poll(state).toBe('recording')
+  const first = (await recording(h)).video.file!
+  await wait(3500)
+  await hang()
+  await expect(toast('The recording was interrupted. It continues in a new file.')).toBeVisible({ timeout: 40_000 })
+  await expect.poll(state).toBe('recording')
+  const second = (await recording(h)).video.file!
+  expect(second).not.toBe(first)
+  await wait(3500)
+  // Stop is pressed before anything has noticed.
+  await hang()
+  await recordKey(h.page, 'Stop').click()
+  await expect.poll(state, { timeout: 40_000 }).toBe('idle')
+  expect(takes(root, 'video')).toHaveLength(before + 2)
+  for (const file of [first, second]) expect(await played(h.page, file, 'video'), basename(file)).toBeGreaterThan(1.5)
+})
+
 test('with no camera at all it still records', async () => {
   test.setTimeout(60_000)
   await invoke(h.page, 'settings:patch', { inputs: { audio: [], video: [] } })

@@ -211,6 +211,43 @@ describe('a recording', () => {
     expect([...readFileSync(first)]).toEqual(MP4)
     expect((await status()).video.state).toBe('recording')
   })
+
+  it('stays paused when the stream window is lost while it is', async () => {
+    const first = (await call<RecorderStatus>('recorder:start')).video.file!
+    await write(takeId, 'video', MP4)
+    await call('recorder:pause')
+    ;(services.recorder as { windowLost: () => void }).windowLost()
+    await vi.waitFor(() => expect(toasts).toContain('The recording was interrupted. It continues in a new file.'))
+    expect((await status()).video).toMatchObject({ state: 'paused' })
+    expect((await status()).video.file).not.toBe(first)
+    expect(capture.pause).toHaveBeenLastCalledWith(takeId, true)
+  })
+
+  it('that is stopping as the stream window is lost ends with what it had', async () => {
+    const file = (await call<RecorderStatus>('recorder:start')).video.file!
+    await write(takeId, 'video', MP4)
+    capture.stop.mockImplementationOnce(async () => {
+      ;(services.recorder as { windowLost: () => void }).windowLost()
+      throw new Error('The stream window stopped responding.')
+    })
+    expect((await call<RecorderStatus>('recorder:stop')).video.state).toBe('idle')
+    expect([...readFileSync(file)]).toEqual(MP4)
+    // And it is not begun again.
+    await call('recorder:status')
+    expect(capture.prepare).toHaveBeenCalledTimes(1)
+    expect(toasts).toEqual([`Saved video recording: ${file}`])
+  })
+
+  it('that is starting as the stream window is lost fails, and leaves nothing behind', async () => {
+    capture.start.mockImplementationOnce(async () => {
+      ;(services.recorder as { windowLost: () => void }).windowLost()
+      throw new Error('The stream window stopped responding.')
+    })
+    await expect(call('recorder:start')).rejects.toThrow('Could not start the recording: The stream window stopped responding.')
+    expect(files('video')).toEqual([])
+    expect((await status()).video.state).toBe('idle')
+    expect(capture.prepare).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('an ATEM recording to its own disk', () => {

@@ -32,7 +32,7 @@ declare module '../context' {
     recorder?: {
       start: () => Promise<RecorderStatus>
       stop: () => Promise<RecorderStatus>
-      /** The stream window has crashed, and is being loaded again. */
+      /** The stream window has crashed or hangs, and is being opened again. */
       windowLost: () => void
       /** Told when an ATEM's own recording changes. */
       refresh: () => void
@@ -331,13 +331,15 @@ const pause = (): Promise<RecorderStatus> =>
   })
 
 /**
- * The stream window crashed. What it had sent is kept as a finished file,
- * which a page loaded again cannot carry on, and the recording goes on in a
- * new one as soon as the window is back.
+ * The stream window crashed, or was closed because it hung. What it had sent
+ * is kept as a finished file, which another page cannot carry on, and the
+ * recording goes on in a new one as soon as the window is back, paused if it
+ * was. A start or a stop under way is told by the window's own calls.
  */
 const windowLost = (): void => {
   const t = take
-  if (!t || t.state === 'stopping') return
+  if (!t || t.state === 'starting' || t.state === 'stopping') return
+  const paused = t.state === 'paused'
   void inTurn(async () => {
     if (take !== t) return false
     await finish(t)
@@ -348,6 +350,7 @@ const windowLost = (): void => {
     .then(async (ended) => {
       if (!ended) return
       await start()
+      if (paused) await pause()
       ctx?.toast('warn', 'The recording was interrupted. It continues in a new file.')
     })
     .catch((err: unknown) => ctx?.toast('error', errorText(err)))

@@ -72,6 +72,10 @@ const LOG_MAX = 12
 const SAVE_PANEL_MS = 500
 /** How long the stream window has to load before what waits on it gives up. */
 const ENGINE_WAIT_MS = 15_000
+/** How often the stream window is asked whether it is still there. */
+const ASK_MS = 5000
+/** How many times in a row it may leave that unanswered before it is opened again. */
+const UNANSWERED_MAX = 2
 
 let ctx: ServiceContext | null = null
 let atem: AtemController | null = null
@@ -82,6 +86,11 @@ let encoderStderr = ''
 let encoderCopies = true
 let tickTimer: ReturnType<typeof setInterval> | null = null
 let retryTimer: ReturnType<typeof setTimeout> | null = null
+let askTimer: ReturnType<typeof setInterval> | null = null
+/** Times in a row the stream window has been asked and has not answered. */
+let unanswered = 0
+/** What waits for an answer from the stream window: each is told when the window has gone. */
+const waiting = new Set<(err: Error) => void>()
 /** This computer's switcher as last set, waiting to be saved. */
 let panelToSave: SwitcherPanel | null = null
 let panelTimer: ReturnType<typeof setTimeout> | null = null
@@ -676,11 +685,24 @@ const needEngine = (): boolean => {
   return isAtem() && s.auto.mode !== 'off' && atemStatus === 'connected' && !!s.atem.multiviewDevice
 }
 
-/** Calls the stream window as a user's gesture: a page may capture itself only on one. */
+/**
+ * Calls the stream window as a user's gesture: a page may capture itself only on one.
+ *
+ * Electron never answers a call whose window has gone, so whoever waits for
+ * one is told of that here. A Stop would otherwise wait for good, and every
+ * Start behind it.
+ */
 const callEngine = async (call: string): Promise<unknown> => {
   const win = getStreamWindow()
   if (!win) throw new Error('The stream window is not open.')
-  return win.webContents.executeJavaScript(`window.__live && window.__live.${call}`, true)
+  let end: (err: Error) => void = () => undefined
+  const gone = new Promise<never>((_resolve, reject) => (end = reject))
+  waiting.add(end)
+  try {
+    return await Promise.race([win.webContents.executeJavaScript(`!window.__live ? Promise.reject(new Error('The stream window is not ready.')) : window.__live.${call}`, true), gone])
+  } finally {
+    waiting.delete(end)
+  }
 }
 
 /** Starts the stream window recording the current run. */
@@ -727,25 +749,62 @@ const capture: StreamCapture = {
 }
 
 /**
- * The stream window crashed (windows.ts loads it again). Its recording went with
- * it, and a new one cannot carry on the old file mid-stream, so a run on air
- * reconnects from a clean start once the reloaded page is ready.
+ * The stream window crashed (windows.ts loads it again) or hangs (askEngine). Its
+ * recording went with it, and a new one cannot carry on the old file mid-stream,
+ * so a run on air reconnects from a clean start once the new page is ready.
  */
 const engineGone = (): void => {
   state.engine = noEngine()
+  unanswered = 0
   encoder?.kill()
   ctx?.services.recorder?.windowLost()
+  for (const end of waiting) end(new Error('The stream window stopped responding.'))
   publish()
 }
 const watched = new WeakSet<object>()
+
+/**
+ * Asks the stream window whether it is still there. A page that hangs says
+ * nothing of it, and a crash is not always told of in time (Linux may first
+ * write the whole of it to disk): the app would go on saying it records. One
+ * that does not answer is closed and opened again.
+ */
+const askEngine = (): void => {
+  const win = getStreamWindow()
+  if (!win) {
+    if (askTimer) clearInterval(askTimer)
+    askTimer = null
+    return
+  }
+  // Still loading: it is waited for elsewhere.
+  if (!state.engine.ready) return
+  if (unanswered >= UNANSWERED_MAX) {
+    log.error('stream: the stream window does not answer; it is opened again')
+    closeStreamWindow()
+    engineGone()
+    syncEngine()
+    return
+  }
+  unanswered += 1
+  win.webContents.executeJavaScript('0').then(
+    () => {
+      if (getStreamWindow() === win) unanswered = 0
+    },
+    () => undefined
+  )
+}
 
 const syncEngine = (): void => {
   const s = settings()
   // On air or recording, the window stays the size it started at: what is made of it would change size midway.
   const { width, height } = state.run ?? held ?? RESOLUTIONS[s.resolution]
   if (needEngine()) {
-    if (!getStreamWindow()) state.engine = noEngine()
+    if (!getStreamWindow()) {
+      state.engine = noEngine()
+      unanswered = 0
+    }
     const win = openStreamWindow(width, height)
+    askTimer ??= setInterval(askEngine, ASK_MS)
     if (!watched.has(win)) {
       watched.add(win)
       win.webContents.on('render-process-gone', (_e, details) => {
@@ -1197,7 +1256,8 @@ const mod: ServiceModule = {
     wantLive = false
     if (tickTimer) clearInterval(tickTimer)
     if (retryTimer) clearTimeout(retryTimer)
-    tickTimer = retryTimer = null
+    if (askTimer) clearInterval(askTimer)
+    tickTimer = retryTimer = askTimer = null
     flushPanel()
     unsubscribe?.()
     unsubscribe = null

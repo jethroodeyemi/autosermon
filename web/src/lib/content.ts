@@ -383,6 +383,7 @@ export const RELEASES: Release[] = [
       { kind: 'CHANGE', text: 'Deleting media asks what to delete: Delete cue removes it from the dock, and Move to Recycle Bin removes the file everywhere.' },
       { kind: 'CHANGE', text: 'A click on a message opens it. Show puts it up, and Hide takes it down.' },
       { kind: 'CHANGE', text: 'The settings of Recorder and Stream are in Settings → Live, as you had them.' },
+      { kind: 'CHANGE', text: 'A recording or a stream that stops responding starts again by itself. What was recorded is kept.' },
       { kind: 'CHANGE', text: 'The Layers section of the editors is taller. Drag its divider to change the height.' },
       { kind: 'CHANGE', text: 'Dialogs, settings and messages have less text.' },
       { kind: 'FIX', text: 'Animated HTML layers no longer play in thumbnails, where they slowed the computer down.' },
