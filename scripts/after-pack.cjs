@@ -14,19 +14,30 @@
  *     copied beside it
  *   - no recording (audio or video) anywhere in either
  *   - the archive stays under MAX_ASAR_MB
- *   - the bundled KJV is beside it (resources/bibles/KJV.json): it is git-ignored,
- *     so a fresh clone builds without it unless `npm run bible` ran, and the app
- *     would then need the internet for its first scripture
+ *   - the bundled KJV is beside it (resources/bibles/KJV.json) and is the right
+ *     text, whole (kjv-text.cjs): it is git-ignored, so a fresh clone builds
+ *     without it unless `npm run bible` ran, and the app would then need the
+ *     internet for its first scripture
  *
  * On Linux it first puts the sandbox-checking launcher in front of the program
  * (scripts/linux-launcher.cjs); on a Mac, once the checks pass, it signs the
  * app ad hoc (scripts/mac-adhoc-sign.cjs).
  */
-const { existsSync, readdirSync, statSync } = require('node:fs')
+const { existsSync, readFileSync, readdirSync, statSync } = require('node:fs')
 const { join, relative, sep } = require('node:path')
 const asar = require('@electron/asar')
 const { installLauncher } = require('./linux-launcher.cjs')
 const { adhocSign } = require('./mac-adhoc-sign.cjs')
+const { KJV_SHA256, textHash } = require('./kjv-text.cjs')
+
+/** Whether a file is the KJV the app carries, all of it. */
+const isKjv = (file) => {
+  try {
+    return textHash(JSON.parse(readFileSync(file, 'utf8')).verses) === KJV_SHA256
+  } catch {
+    return false
+  }
+}
 
 /** The whole app is a few tens of MB; models and engines are downloaded after install. */
 const MAX_ASAR_MB = 300
@@ -64,6 +75,7 @@ exports.default = async function afterPack(context) {
     .filter((file) => file !== archive)
     .map((file) => relative(resources, file).split(sep).join('/'))
   if (!beside.includes(BIBLE)) problems.push(`no bundled Bible at ${BIBLE}: run npm run bible`)
+  else if (!isKjv(join(resources, BIBLE))) problems.push(`${BIBLE} is not the text the app carries: run npm run bible`)
   // A native library built for another platform: on a Mac it would be signed and notarized as the Mac's.
   for (const path of beside) {
     const built = /(?:^|\/)prebuilds\/[^/]*?(darwin|linux|win32)[^/]*\//.exec(path)

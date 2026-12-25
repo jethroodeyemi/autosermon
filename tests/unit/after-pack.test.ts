@@ -14,6 +14,12 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const asar = require('@electron/asar') as { createPackage: (src: string, dest: string) => Promise<void> }
+
+/** A Bible of one verse, and its hash in the place of the real one's: the real file is not in the repository. */
+const bible = (t: string): string => JSON.stringify({ verses: [{ b: 1, c: 1, v: 1, t }] })
+const kjv = require('../../scripts/kjv-text.cjs') as { KJV_SHA256: string; textHash: (verses: unknown) => string }
+kjv.KJV_SHA256 = kjv.textHash(JSON.parse(bible('In the beginning')).verses)
+
 const { default: afterPack } = require('../../scripts/after-pack.cjs') as {
   default: (context: unknown) => Promise<void>
 }
@@ -46,7 +52,7 @@ const app = { 'package.json': '{}', 'out/main/index.js': '', 'node_modules/ws/in
 
 describe('the packaged app', () => {
   it('passes when it is the app', async () => {
-    await expect(afterPack(await packed(app, { 'resources/bibles/KJV.json': '{}' }))).resolves.toBeUndefined()
+    await expect(afterPack(await packed(app, { 'resources/bibles/KJV.json': bible('In the beginning') }))).resolves.toBeUndefined()
   })
 
   it('is refused with anything else at the top of the archive', async () => {
@@ -62,6 +68,14 @@ describe('the packaged app', () => {
 
   it('is refused without the bundled Bible', async () => {
     await expect(afterPack(await packed(app))).rejects.toThrow('no bundled Bible')
+  })
+
+  it.each([
+    ['another text', bible('At the start')],
+    ['nothing in it', '{}'],
+    ['half a file', bible('In the beginning').slice(0, 20)]
+  ])('is refused with %s in its Bible', async (_name, body) => {
+    await expect(afterPack(await packed(app, { 'resources/bibles/KJV.json': body }))).rejects.toThrow('KJV.json is not the text the app carries')
   })
 
   it('checks what is copied beside the archive too', async () => {

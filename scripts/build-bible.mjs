@@ -1,12 +1,16 @@
 /**
  * Vendors a Bible translation into resources/bibles as a BibleDocument.
  *
- * Run it once, commit the result, and every installed copy of AutoSermon has
- * real scripture on first launch with no download and no native module. The
- * app falls back to fetching a KJV at runtime, but a vendored file is what
- * makes the very first Sunday work on a church laptop with no internet.
+ * Every build runs it, and every installed copy of AutoSermon has real
+ * scripture on first launch with no download and no native module. The app
+ * falls back to fetching a KJV at runtime, but a vendored file is what makes
+ * the very first Sunday work on a church laptop with no internet.
  *
- *   node scripts/build-bible.mjs                       # KJV, per-book source
+ * The KJV is one text and no other (kjv-text.cjs): from one commit, asked for
+ * from two hosts until every book has come, and compared with its hash. When
+ * it is not that text, nothing is written and the build stops.
+ *
+ *   node scripts/build-bible.mjs                       # the KJV the app carries
  *   node scripts/build-bible.mjs --source <url|file>   # any supported layout
  *   node scripts/build-bible.mjs --id ASV --name "American Standard Version" \
  *        --source https://example.org/ASV.json
@@ -19,9 +23,12 @@
  *   --source <url|path> single JSON file to convert
  *   --out <dir>        output directory                   (default resources/bibles)
  *   --pretty           write indented JSON (much larger)
- *   --if-missing       do nothing when the file is already there: what a build
- *                      runs, so a fresh clone or a CI machine has the Bible the
- *                      installer must carry (it is git-ignored, 5 MB)
+ *   --if-missing       do nothing when the file is already there and, for the
+ *                      KJV, is the right text: what a build runs, so a fresh
+ *                      clone or a CI machine has the Bible the installer must
+ *                      carry (it is git-ignored, 5 MB)
+ *   --hosts <urls>     where the KJV's 66 book files are, separated by commas
+ *   --wait <ms>        how long before a book is asked for again (default 500, longer each time)
  *
  * Supported source layouts: {books:[{name,chapters:[{chapter,verses:[{verse,text}]}]}]},
  * one aruljohn book file, a flat array of {book,chapter,verse,text}, an existing
@@ -33,13 +40,19 @@
 import { readFile, rename, stat, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import kjvText from './kjv-text.cjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BOOKS_FILE = join(ROOT, 'src', 'main', 'services', 'bible', 'books.ts')
 
-const ARULJOHN_BASE = 'https://raw.githubusercontent.com/aruljohn/Bible-kjv/master'
-const SCROLLMAPPER_KJV =
-  'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/KJV.json'
+const { KJV_COMMIT, KJV_SHA256, textHash } = kjvText
+const KJV_HOSTS = [
+  `https://raw.githubusercontent.com/aruljohn/Bible-kjv/${KJV_COMMIT}`,
+  `https://cdn.jsdelivr.net/gh/aruljohn/Bible-kjv@${KJV_COMMIT}`
+]
+/** How many times a book is asked for, one host after the other. */
+const KJV_TRIES = 10
+const LONGEST_WAIT_MS = 10_000
 
 const KJV_TOTAL_VERSES = 31_102
 const FETCH_TIMEOUT_MS = 60_000
@@ -191,14 +204,19 @@ async function readJsonSource(source) {
   return JSON.parse(await readFile(file, 'utf8'))
 }
 
+/** Nothing more is started once one has failed. */
 async function pooled(items, limit, work) {
   const out = new Array(items.length)
   let next = 0
   const worker = async () => {
-    for (;;) {
+    while (next < items.length) {
       const i = next++
-      if (i >= items.length) return
-      out[i] = await work(items[i], i)
+      try {
+        out[i] = await work(items[i], i)
+      } catch (err) {
+        next = items.length
+        throw err
+      }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
@@ -308,20 +326,24 @@ function rowsFromUnknown(raw, aliases) {
 
 /* ------------------------------------------------------------- pipeline */
 
-async function downloadKjvPerBook(books, aliases) {
-  console.log(`Downloading 66 book files from ${ARULJOHN_BASE}`)
+/** Every book, or an error: a KJV with a book missing is not one. */
+async function downloadKjvPerBook(books, aliases, hosts, wait) {
+  console.log(`Downloading 66 book files from ${hosts.join(' and ')}`)
   const parts = await pooled(books, CONCURRENCY, async (book) => {
     const file = `${book.name.replace(/\s+/g, '')}.json`
-    try {
-      const raw = await fetchJson(`${ARULJOHN_BASE}/${file}`)
-      const rows = []
-      rowsFromBook(raw, aliases, rows, book.index)
-      if (rows.length === 0) console.warn(`  ! ${file} contained no verses`)
-      return rows
-    } catch (err) {
-      console.warn(`  ! ${file}: ${err.message}`)
-      return []
+    let last = ''
+    for (let attempt = 0; attempt < KJV_TRIES; attempt++) {
+      if (attempt > 0) await new Promise((r) => setTimeout(r, Math.min(LONGEST_WAIT_MS, wait * 2 ** (attempt - 1))))
+      try {
+        const rows = []
+        rowsFromBook(JSON.parse(await fetchText(`${hosts[attempt % hosts.length]}/${file}`)), aliases, rows, book.index)
+        if (rows.length > 0) return rows
+        last = 'it has no verses'
+      } catch (err) {
+        last = err.message
+      }
     }
+    throw new Error(`${file} could not be downloaded (${last})`)
   })
   return parts.flat()
 }
@@ -400,8 +422,12 @@ async function main() {
     const existing = join(resolve(ROOT, args.out ?? join('resources', 'bibles')), `${id}.json`)
     const found = await stat(existing).catch(() => null)
     if (found && found.size > 0) {
-      console.log(`${id} is already at ${existing}`)
-      return
+      const right = id !== 'KJV' || (await readFile(existing, 'utf8').then((text) => textHash(JSON.parse(text).verses) === KJV_SHA256, () => false))
+      if (right) {
+        console.log(`${id} is already at ${existing}`)
+        return
+      }
+      console.warn(`${existing} is not the text the app carries. It is downloaded again.`)
     }
   }
   const books = await loadCanon()
@@ -412,11 +438,8 @@ async function main() {
     console.log(`Reading ${args.source}`)
     rows = rowsFromUnknown(await readJsonSource(args.source), aliases)
   } else if (id === 'KJV') {
-    rows = await downloadKjvPerBook(books, aliases)
-    if (rows.length < 30_000) {
-      console.warn('Per-book download came up short; falling back to the single-file source.')
-      rows = rowsFromUnknown(await fetchJson(SCROLLMAPPER_KJV), aliases)
-    }
+    const hosts = args.hosts ? String(args.hosts).split(',') : KJV_HOSTS
+    rows = await downloadKjvPerBook(books, aliases, hosts, args.wait === undefined ? 500 : Number(args.wait))
   } else {
     throw new Error(`--source is required for ${id} (only the KJV has a built-in source)`)
   }
@@ -424,6 +447,9 @@ async function main() {
   const { rows: verses, dropped } = normaliseRows(rows, books)
   if (dropped > 0) console.warn(`  ! dropped ${dropped} row(s) outside the canon or duplicated`)
   if (verses.length === 0) throw new Error('the source produced no verses')
+  if (id === 'KJV' && !args.source && textHash(verses) !== KJV_SHA256) {
+    throw new Error(`the KJV downloaded is not the text the app carries (${verses.length.toLocaleString()} verses)`)
+  }
 
   const complete = report(verses, books, id)
 

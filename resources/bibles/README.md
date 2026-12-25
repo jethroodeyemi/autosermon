@@ -39,21 +39,24 @@ translation.
 ## Regenerating
 
 ```sh
-node scripts/build-bible.mjs                 # KJV, from the per-book source
+node scripts/build-bible.mjs                 # the KJV the app carries
 node scripts/build-bible.mjs --id ASV \
   --name "American Standard Version (1901)" \
   --source https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/ASV.json
 ```
 
 The script downloads, converts, checks the result against the canon (66 books,
-every chapter complete, 31,102 verses for a KJV) and writes the file atomically.
-It reads the canon out of `books.ts`, so the vendored data can never disagree
-with the app. Run `node scripts/build-bible.mjs --help` for the full options.
+every chapter complete) and writes the file atomically. It reads the canon out
+of `books.ts`, so the vendored data can never disagree with the app. The KJV
+must also be one text, known by its hash (`scripts/kjv-text.cjs`): if it is not,
+nothing is written and the build stops. Run `node scripts/build-bible.mjs --help`
+for the full options.
 
 ## What ships here, and why only the KJV
 
-Only `KJV.json` is committed: it is ~4.8 MB, and a second translation would add
-the same again to every download for every church, most of which never open it.
+Only `KJV.json`, downloaded for each build and not committed: it is ~4.8 MB, and
+a second translation would add the same again to every download for every church,
+most of which never open it.
 Everything else is a click away in **Settings › Bible › Translations**, which
 downloads from the same public-domain sources at runtime and stores the result
 in `<userData>/bibles/`.
