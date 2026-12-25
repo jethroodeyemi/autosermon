@@ -72,11 +72,9 @@ test('a video in a slide thumbnail holds still, and plays on the program', async
   expect(videos.every((v) => !v.autoplay), 'a thumbnail must not autoplay').toBe(true)
   expect(videos.every((v) => v.paused)).toBe(true)
 
-  // The program preview is the live picture: there, it plays as authored.
+  // The program preview is the live picture: there, it plays as authored. Of several screens, one tile plays.
   await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: slides[0] })
-  const live = h.page.locator('[data-right-rail] video').first()
-  await expect(live).toBeAttached({ timeout: 10_000 })
-  expect(await live.evaluate((v: HTMLVideoElement) => v.autoplay)).toBe(true)
+  await expect(h.page.locator('[data-right-rail] video[autoplay]')).toHaveCount(1, { timeout: 10_000 })
   await invoke(h.page, 'program:clear')
   await invoke(h.page, 'library:saveItem', item)
   await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
