@@ -96,7 +96,7 @@ const modelRow = (name: string) => row(new RegExp(`^${name}`))
 
 /** Leaves the Transcription page and comes back, so every list is read afresh. */
 async function reopen(): Promise<void> {
-  await openPage(h, 'recorder')
+  await openPage(h, 'live')
   await openPage(h, 'transcription')
   await expect(h.page.getByRole('tab', { name: 'Local', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(engineRow()).toBeVisible()
@@ -127,11 +127,11 @@ test.describe('the engine row', () => {
   test('is not there for the default NVIDIA model, which brings its own, unless an engine is installed', async () => {
     test.skip(process.platform === 'darwin', 'the NVIDIA models are not offered on a Mac')
     await invoke(h.page, 'settings:patch', { transcription: { localModel: 'nvidia-nemotron-parakeet' } })
-    await openPage(h, 'recorder')
+    await openPage(h, 'live')
     await openPage(h, 'transcription')
     await expect(modelRow('Small')).toBeVisible()
     await expect(engineRow()).toHaveCount(0)
-    await expect(h.page.getByText(/Without an engine, Local uses Cloud/)).toHaveCount(0)
+    await expect(h.page.getByText(/No speech engine installed|choose Locate engine|Use Locate engine/)).toHaveCount(0)
 
     // One that is there can still be changed.
     fakeEngine(join(models(), 'bin'))
@@ -140,17 +140,15 @@ test.describe('the engine row', () => {
     await expect(engineRow().getByText('Needed')).toHaveCount(0)
   })
 
-  test('with a Whisper model and no engine it says Needed, and what happens without one', async () => {
+  test('with a Whisper model and no engine it says Needed, and how to get one', async () => {
     await expect(engineRow().getByText('Needed')).toBeVisible()
-    const note = h.page.getByText(/Without an engine, Local uses Cloud if a key is saved/)
-    await expect(note).toBeVisible()
     if (await installable()) {
-      await expect(note).toHaveText('Without an engine, Local uses Cloud if a key is saved')
+      await expect(h.page.getByText('No speech engine installed')).toBeVisible()
       await expect(button(engineRow(), /^Get engine/)).toBeVisible()
     } else if (process.platform === 'darwin') {
-      await expect(note).toContainText('brew install whisper.cpp')
+      await expect(h.page.getByText('Run “brew install whisper.cpp”, then choose Locate engine')).toBeVisible()
     } else {
-      await expect(note).toContainText('Use Locate engine to choose one.')
+      await expect(h.page.getByText('Use Locate engine to choose one')).toBeVisible()
     }
     await expect(button(engineRow(), 'Locate engine')).toBeVisible()
   })
@@ -335,7 +333,7 @@ test.describe('Locate engine', () => {
     await expect(engineRow().getByText(/^Ready/)).toBeVisible()
     await expect(button(engineRow(), 'Change engine')).toBeVisible()
     await expect(button(engineRow(), 'Clear')).toBeVisible()
-    await expect(h.page.getByText(/Without an engine, Local uses Cloud/)).toHaveCount(0)
+    await expect(h.page.getByText(/No speech engine installed|choose Locate engine|Use Locate engine/)).toHaveCount(0)
     expect(await setting(h, 'transcription.localBinary')).toBe(mine)
     expect((await engineOn()).source).toBe('chosen')
     // One that is not an update of the app's own is the operator's, so no Update engine for it.
@@ -500,7 +498,7 @@ test.describe('the model list', () => {
 
   test('a list that cannot be read says so and Retry reads it again', async () => {
     haveModel('ggml-base.bin', BASE_BYTES)
-    await openPage(h, 'recorder')
+    await openPage(h, 'live')
     await failIpc(h, 'transcribe:localModels', 1)
     await openPage(h, 'transcription')
 
@@ -557,14 +555,13 @@ test.describe('Check speed with a real engine', () => {
 
     await button(modelRow('Small'), 'Check speed').click()
     await expect(button(modelRow('Small'), 'Timing…')).toBeDisabled()
-    await expect(toastText(/\d+ ms for 10 seconds of audio\./)).toBeVisible({ timeout: 60_000 })
-    await expect(toastText(/Runs comfortably here|Keeps up here|Only just keeps up here|Too slow here/)).toBeVisible()
+    await expect(toastText(/(Fast|Fast enough|Barely fast enough|Too slow) on this computer/)).toBeVisible({ timeout: 60_000 })
 
     const saved = await setting<Record<string, { ms: number; seconds?: number; ratio: number }>>(h, 'transcription.modelSpeed')
     expect(saved['whisper-small'].seconds).toBe(10)
     expect(saved['whisper-small'].ms).toBeGreaterThan(0)
     // The verdict stays on the row, and Check speed is offered again.
-    await expect(modelRow('Small')).toContainText(/Runs comfortably here|Keeps up here|Only just keeps up here|Too slow here/)
+    await expect(modelRow('Small')).toContainText(/(Fast|Fast enough|Barely fast enough|Too slow) on this computer/)
     await expect(button(modelRow('Small'), 'Check speed')).toBeEnabled()
     expect(readdirSync(models()).includes('ggml-small.bin')).toBe(true)
   })

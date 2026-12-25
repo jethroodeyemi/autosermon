@@ -104,7 +104,7 @@ test.describe('deck keys', () => {
     await card(2).click({ modifiers: ['ControlOrMeta'] })
 
     await deckKey({ key: 'Delete' })
-    const dialog = h.page.getByRole('dialog', { name: 'Delete slides' })
+    const dialog = h.page.getByRole('dialog', { name: 'Delete 2 slides?' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Delete' }).click()
 
@@ -194,7 +194,7 @@ test.describe('media dock', () => {
 
     await h.page.locator(`[data-shelf-id="${shelf.id}"]`).click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-    await h.page.getByRole('dialog', { name: 'Delete shelf' }).getByRole('button', { name: 'Delete' }).click()
+    await h.page.getByRole('dialog', { name: /^Delete shelf “.+”\?$/ }).getByRole('button', { name: 'Delete' }).click()
     await expect(h.page.locator(`[data-shelf-id="${shelf.id}"]`)).toHaveCount(0)
   })
 

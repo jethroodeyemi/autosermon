@@ -207,7 +207,7 @@ describe('a backup with a file the disk has lost', () => {
     unlinkSync(store().absPath(pic))
     const file = await backup(root)
     expect(toasts.find((t) => t.kind === 'warn')?.text).toBe(
-      'A media file could not be read and was left out: Sunrise.png. Add it to Media again, then export again.'
+      'A media file could not be read and was left out: Sunrise.png.'
     )
     const second = fresh()
     await start(second)
@@ -215,7 +215,7 @@ describe('a backup with a file the disk has lost', () => {
     expect(store().list().map((asset) => asset.id)).toEqual([long.id])
     // Its slide still names it: the restore says it is not here.
     expect(toasts.filter((t) => t.kind === 'warn').at(-1)?.text).toBe(
-      'A media file this backup uses is not on this computer: Sunrise.png. Add the same file to Media to bring it back.'
+      '1 media file is missing: Sunrise.png. Add it to Media.'
     )
   }, 30_000)
 })
@@ -270,7 +270,7 @@ describe('a backup without its media files', () => {
     expect(restored.ok).toBe(true)
     // The long song is in no item: only the picture the song uses is missed.
     expect(toasts.filter((t) => t.kind === 'warn').map((t) => t.text)).toEqual([
-      'A media file this backup uses is not on this computer: Sunrise.png. Add the same file to Media to bring it back.'
+      '1 media file is missing: Sunrise.png. Add it to Media.'
     ])
     const again = await store().importBuffer('Copied over.png', Buffer.concat([PNG, Buffer.from('sunrise')]))
     expect(again.id).toBe(pic.id)

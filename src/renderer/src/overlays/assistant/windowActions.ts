@@ -3,11 +3,10 @@
  *
  * Most of the assistant's actions run in the main process through the same
  * handlers the screens use. These are the ones only this window can do: see
- * the microphones and cameras, record (the encoder lives here), move between
- * screens and open editors, act on what only the store holds (detected
- * verses, notes, Auto live), and keep the Schedule screen in step with a
- * schedule the main process saved. Each call answers with what happened, which
- * goes back to the model.
+ * the microphones and cameras, move between screens and open editors, act on
+ * what only the store holds (detected verses, notes, Auto live), and keep the
+ * Schedule screen in step with a schedule the main process saved. Each call
+ * answers with what happened, which goes back to the model.
  */
 import type { AssistantTarget, AssistantUiCall, Id, Schedule } from '@shared/types'
 import { BUNDLED_FONTS } from '@shared/fonts'
@@ -15,7 +14,6 @@ import { RAIL_TABS, assistantWindowFacts, useStore, type RailTab, type Screen } 
 import { saveUnsavedWork } from '@/hooks/useUnsavedWork'
 import { readInstalledFonts } from '@/lib/fonts'
 import { deckEntry } from '@/lib/runningOrder'
-import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 export interface UiOutcome {
   ok: boolean
@@ -29,7 +27,7 @@ const done = (summary: string, extra: Record<string, unknown> = {}): UiOutcome =
 const fail = (error: string): UiOutcome => ({ ok: false, error })
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Schedule', recorder: 'Recorder', stream: 'Stream', settings: 'Settings' }
+const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Schedule', live: 'Live', settings: 'Settings' }
 
 /* ------------------------------------------------------------- devices */
 
@@ -77,20 +75,14 @@ const pickDevice = (list: Array<{ id: string; label: string }>, ref: string, nou
   throw new Error(named.length > 1 ? `More than one ${noun} matches "${ref}": ${listed}.` : `There is no ${noun} "${ref}". This computer has: ${listed || 'none'}.`)
 }
 
-const setDevice = async (
-  section: 'transcription' | 'recorder',
-  key: 'microphoneId' | 'cameraId' | 'videoAudioId' | 'audioId',
-  device: { id: string; label: string },
-  what: string
-): Promise<UiOutcome> => {
+const setMicrophone = async (device: { id: string; label: string }): Promise<UiOutcome> => {
   const st = useStore.getState()
-  const settings = st.settings
-  if (!settings) return fail('Settings are not loaded yet.')
-  const before = (settings[section] as unknown as Record<string, unknown>)[key]
-  await st.patchSettings({ [section]: { [key]: device.id } })
-  return done(`${what} is now ${device.label}`, {
+  if (!st.settings) return fail('Settings are not loaded yet.')
+  const before = st.settings.transcription.microphoneId
+  await st.patchSettings({ transcription: { microphoneId: device.id } })
+  return done(`The transcription microphone is now ${device.label}`, {
     deviceId: device.id,
-    undo: { path: `${section}.${key}`, before: { [section]: { [key]: before } } }
+    undo: { path: 'transcription.microphoneId', before: { transcription: { microphoneId: before } } }
   })
 }
 
@@ -139,9 +131,7 @@ const read = async (scope: string): Promise<UiOutcome> => {
         result: {
           ...devices,
           ...(midi ? { midi } : {}),
-          chosen: s
-            ? { transcriptionMicrophone: s.transcription.microphoneId, camera: s.recorder.cameraId, videoSound: s.recorder.videoAudioId, audioOnlyMicrophone: s.recorder.audioId, midiInput: s.midi.inputId }
-            : null,
+          chosen: s ? { transcriptionMicrophone: s.transcription.microphoneId, midiInput: s.midi.inputId } : null,
           ...(devices.microphones.every((m) => /^Microphone \d+$/.test(m.label)) && devices.microphones.length
             ? { note: 'Names are hidden until microphone permission is given (request_permission).' }
             : {})
@@ -168,43 +158,6 @@ const read = async (scope: string): Promise<UiOutcome> => {
     default:
       return fail(`The window cannot read "${scope}".`)
   }
-}
-
-/* ------------------------------------------------------------ recording */
-
-const startRecording = async (what: 'video' | 'audio' | 'both'): Promise<UiOutcome> => {
-  const st = useStore.getState()
-  const kinds = what === 'both' ? (['video', 'audio'] as const) : ([what] as const)
-  const running = kinds.filter((k) => st.recorder[k].state !== 'idle')
-  if (running.length === kinds.length) return done(`Already recording ${what}`)
-  await api()['recorder:start'](what, { ...(what !== 'audio' ? { video: pickMimeType('video') } : {}), ...(what !== 'video' ? { audio: pickMimeType('audio') } : {}) })
-  /*
-   * The capture follows the take: it opens the device and starts the
-   * encoder, or closes the take again when the device cannot be opened. So
-   * the take is watched for a moment after it starts, and an answer of
-   * "recording" is only given for one that stayed up.
-   */
-  for (let i = 0; i < 15 && !kinds.every((k) => useStore.getState().recorder[k].state === 'recording'); i++) await wait(200)
-  await wait(2000)
-  const now = useStore.getState().recorder
-  const stopped = kinds.filter((k) => now[k].state === 'idle')
-  if (stopped.length) {
-    return fail(`The ${stopped.map((k) => (k === 'video' ? 'camera' : 'microphone')).join(' and ')} could not be opened, so nothing is being recorded.`)
-  }
-  return done(`Started recording ${what === 'both' ? 'video and audio' : what === 'audio' ? 'audio only' : 'video'}`, { files: kinds.map((k) => now[k].file) })
-}
-
-const stopRecording = async (what?: string): Promise<UiOutcome> => {
-  const st = useStore.getState()
-  const kinds = (['video', 'audio'] as const).filter((k) => st.recorder[k].state !== 'idle' && (!what || what === 'both' || what === k))
-  if (!kinds.length) return done('Nothing was recording')
-  const files = kinds.map((k) => st.recorder[k].file).filter((f): f is string => Boolean(f))
-  await stopTakes([...kinds])
-  for (let i = 0; i < 40; i++) {
-    if (kinds.every((k) => useStore.getState().recorder[k].state === 'idle')) break
-    await wait(150)
-  }
-  return done(`Stopped recording and saved ${files.length ? files.map((f) => f.split(/[\\/]/).pop()).join(', ') : 'the file'}`, { files })
 }
 
 /* ------------------------------------------------------------- the rest */
@@ -473,23 +426,9 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         await st.newTranscriptSession()
         return done('Started a new transcript')
 
-      /* devices and recording */
-      case 'set_microphone': {
-        const device = pickDevice((await listDevices()).microphones, str(a.deviceId), 'microphone')
-        return await setDevice('transcription', 'microphoneId', device, 'The transcription microphone')
-      }
-      case 'set_camera': {
-        const device = pickDevice((await listDevices()).cameras, str(a.deviceId), 'camera')
-        return await setDevice('recorder', 'cameraId', device, 'The camera')
-      }
-      case 'set_recording_microphone': {
-        const device = pickDevice((await listDevices()).microphones, str(a.deviceId), 'microphone')
-        return await setDevice('recorder', a.for === 'audio' ? 'audioId' : 'videoAudioId', device, a.for === 'audio' ? 'The audio-only microphone' : 'The video’s sound')
-      }
-      case 'start_recording':
-        return await startRecording(a.what === 'video' || a.what === 'audio' ? a.what : 'both')
-      case 'stop_recording':
-        return await stopRecording(typeof a.what === 'string' ? a.what : undefined)
+      /* devices */
+      case 'set_microphone':
+        return await setMicrophone(pickDevice((await listDevices()).microphones, str(a.deviceId), 'microphone'))
 
       /* imports */
       case 'import_propresenter': {

@@ -272,7 +272,7 @@ test('Back asks before dropping edits that could not be saved; Cancel stays, Dis
   await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '← Back' }).click()
   const dialog = page.getByRole('dialog', { name: 'Discard changes?' })
-  await expect(dialog).toContainText('The changes could not be saved.')
+  await expect(dialog).toContainText('The changes could not be saved')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Changed my mind')
 
@@ -452,7 +452,7 @@ test('Split pattern splits the sample, and a bad one is not saved', async () => 
   await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '← Back' }).click()
   const ask = page.getByRole('dialog', { name: 'Discard changes?' })
-  await expect(ask).toContainText('The split pattern is not valid, so the changes cannot be saved.')
+  await expect(ask).toContainText('The split pattern is not valid')
   await ask.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('heading', { name: 'Edit template' })).toBeVisible()
   expect((await byName('Regex editor'))!.regex, 'a broken pattern was saved').toBe('^---$')

@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ActionEnv, ActionOutcome, ConversationScope } from '../../src/main/services/ai/actions/types'
 import type { ServerStatus } from '../../src/shared/ipc'
-import type { Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Session, Settings, StreamCamera, Theme } from '../../src/shared/types'
+import type { Folder, Message, Output, Playlist, Prop, Schedule, ServiceItem, Session, Settings, StageLayout, Theme } from '../../src/shared/types'
 
 vi.mock('electron', () => {
   const display = {
@@ -37,7 +37,13 @@ vi.mock('electron', () => {
   return {
     app: { getPath: () => tmpdir(), getVersion: () => '0.0.0', isPackaged: false, getName: () => 'AutoSermon' },
     dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
-    shell: { showItemInFolder: () => undefined, openExternal: async () => undefined, openPath: async () => '' },
+    shell: {
+      showItemInFolder: () => undefined,
+      openExternal: async () => undefined,
+      openPath: async () => '',
+      // The Recycle Bin: what goes in it is gone from the folder.
+      trashItem: async (path: string) => (await import('node:fs')).rmSync(path, { recursive: true })
+    },
     nativeImage: {
       createFromBuffer: () => ({
         isEmpty: () => false,
@@ -366,7 +372,7 @@ describe('screens and stage', () => {
     await expect(act('update_output', { outputId: 'Livestream', layers: { lyrics: false } })).rejects.toThrow(/media, slides, props, messages/)
   })
 
-  it('will not put a screen on a monitor another screen drives, and says which; adds placeholders only', async () => {
+  it('will not put a screen on a monitor another screen drives, and says which; adds placeholders', async () => {
     const driven = (await app.call<Output[]>('program:outputs')).find((o) => !o.windowed && o.displayId !== null) as Output
     expect(driven, 'the one monitor has its own screen').toBeTruthy()
     // As Settings offers only free monitors: taking another screen's was settled off it again, onto none.
@@ -378,7 +384,67 @@ describe('screens and stage', () => {
     // A screen made here is a placeholder, as Settings makes one: it can be removed, and undone.
     const made = await act('add_output', { name: 'Foyer TV' })
     expect((await app.call<Output[]>('program:outputs')).find((o) => o.id === made.data?.outputId)).toMatchObject({ windowed: true, name: 'Foyer TV' })
-    expect(checkArgs(actionNamed('add_output')!.args, { name: 'x', displayId: 1 }).ok).toBe(false)
+    await expect(act('add_output', { name: 'x', displayId: driven.displayId })).rejects.toThrow(new RegExp(`already the monitor of the screen “${driven.name}”`))
+  })
+
+  it('gives a placeholder a size, and a monitor a screen for each part of it', async () => {
+    const outputs = (): Promise<Output[]> => app.call<Output[]>('program:outputs')
+    const wall = (await act('add_output', { name: 'LED wall', size: '3840x1080' })).data?.outputId as string
+    expect((await outputs()).find((o) => o.id === wall)).toMatchObject({ windowed: true, size: { width: 3840, height: 1080 } })
+    await act('update_output', { outputId: wall, size: { width: 1920, height: 1080 } })
+    expect((await outputs()).find((o) => o.id === wall)?.size).toBeUndefined()
+    await expect(act('update_output', { outputId: wall, size: { width: 4, height: 1080 } })).rejects.toThrow(/from 16 to 16384/)
+    await expect(act('update_output', { outputId: wall, target: { split: '2x1', part: 0 } })).rejects.toThrow(/is a placeholder/)
+
+    const driven = (await outputs()).find((o) => !o.windowed && o.displayId !== null) as Output
+    const whole = (await outputs()).find((o) => o.id === driven.id)?.size ?? { width: 1920, height: 1080 }
+    await expect(act('update_output', { outputId: driven.id, size: { width: 800, height: 600 } })).rejects.toThrow(/has its monitor’s size/)
+    await act('update_output', { outputId: driven.id, target: { split: '2x1', part: 0 } })
+    const right = await act('add_output', { name: 'Right half', displayId: driven.displayId })
+    expect(right.data?.target).toEqual({ split: '2x1', part: 1 })
+    const halves = (await outputs()).filter((o) => o.displayId === driven.displayId && !o.windowed)
+    expect(halves.map((o) => o.size)).toEqual([
+      { width: whole.width / 2, height: whole.height },
+      { width: whole.width / 2, height: whole.height }
+    ])
+    // Both parts are taken now, and neither is taken from the screen that has it.
+    await expect(act('add_output', { name: 'Third', displayId: driven.displayId })).rejects.toThrow(/already/)
+    await expect(act('update_output', { outputId: driven.id, target: null })).rejects.toThrow(/already used by the screen “Right half”|already the monitor/)
+    await act('remove_output', { outputId: right.data?.outputId })
+    await act('update_output', { outputId: driven.id, target: null })
+    expect((await outputs()).find((o) => o.id === driven.id)?.target ?? null).toBeNull()
+  })
+
+  it('makes and changes things of another size, laid out for it', async () => {
+    const wide = { width: 3840, height: 1080 }
+    const made = await act('create_item', { name: 'Wide welcome', size: wide, slides: ['Welcome', { layers: [{ kind: 'shape', fill: '#ff0000', position: 'bottom-right', size: 'small' }] }] })
+    const item = async (): Promise<ServiceItem> => (await items()).find((i) => i.id === made.data?.itemId) as ServiceItem
+    expect((await item()).size).toEqual(wide)
+    expect((await item()).slides.map((s) => s.size)).toEqual([wide, wide])
+    // At the far corner of the wide slide, as large as on a usual one: it is no taller.
+    expect((await item()).slides[1].layers[0].rect).toMatchObject({ x: 3840 - 48 - 240, w: 240 })
+    await act('add_slides', { itemId: made.data?.itemId, slides: ['And again'] })
+    expect((await item()).slides[2].size).toEqual(wide)
+    const words = (await item()).slides[2].layers[0]
+    expect(words.rect.w).toBeGreaterThan(3000)
+
+    // Back to the usual size: the slides as a usual one's are.
+    await act('update_item', { itemId: made.data?.itemId, size: '1920x1080' })
+    expect((await item()).size).toBeUndefined()
+    expect((await item()).slides.every((s) => s.size === undefined)).toBe(true)
+    expect((await item()).slides[1].layers[0].rect.w).toBe(240)
+
+    const theme = (await act('create_theme', { name: 'Wall', size: wide, textPosition: 'full' })).data?.themeId as string
+    const themes = async (): Promise<Theme> => ((await parts('themes')) as Theme[]).find((t) => t.id === theme) as Theme
+    expect(await themes()).toMatchObject({ size: wide, textRect: { x: 0, y: 0, w: 3840, h: 1080 } })
+    await act('update_theme', { themeId: theme, size: { width: 1920, height: 1080 } })
+    expect((await themes()).textRect).toEqual({ x: 0, y: 0, w: 1920, h: 1080 })
+    expect((await themes()).size).toBeUndefined()
+
+    const stage = (await act('create_stage_layout', { name: 'Upright', size: { width: 1080, height: 1920 }, objects: [{ kind: 'clock' }] })).data?.layoutId as string
+    const layout = ((await parts('stageLayouts')) as StageLayout[]).find((l) => l.id === stage) as StageLayout
+    expect(layout.size).toEqual({ width: 1080, height: 1920 })
+    expect(layout.objects[0].rect.x + layout.objects[0].rect.w).toBeLessThanOrEqual(1080)
   })
 
   it('makes a countdown stage layout with the message, puts the stage screen on it, and shows a stage message', async () => {
@@ -393,7 +459,7 @@ describe('screens and stage', () => {
     await act('set_stage_layout', { layoutId, outputId: 'Stage' })
     const stage = (await app.call<Output[]>('program:outputs')).find((o) => o.name === 'Stage') as Output
     expect(stage.stageLayoutId).toBe(layoutId)
-    await expect(act('set_stage_layout', { layoutId, outputId: 'Livestream' })).rejects.toThrow(/audience screen/)
+    await expect(act('set_stage_layout', { layoutId, outputId: 'Livestream' })).rejects.toThrow(/is not a stage screen/)
     const shown = await act('show_stage_message', { text: 'Wrap up in 5 minutes' })
     expect(shown.data?.showingIt).toContain('Stage')
     expect((await app.call<{ stageMessage: { text: string } | null }>('program:state')).stageMessage?.text).toBe('Wrap up in 5 minutes')
@@ -624,57 +690,25 @@ describe('settings', () => {
 /* ------------------------------------------- two devices with one name */
 
 describe('two identical devices', () => {
-  it('sets which of the inputs with a name the stream sends, and another input is the first of its name', async () => {
-    await act('set_setting', { path: 'stream.audioDevice', value: 'Desk feed' })
-    await act('set_setting', { path: 'stream.audioDeviceIndex', value: '1' })
-    expect(app.settings.stream).toMatchObject({ audioDevice: 'Desk feed', audioDeviceIndex: 1 })
+  it('sets which of the capture devices with a name the multiview is, and another device is the first of its name', async () => {
+    const atem = (): Settings['stream']['atem'] => app.settings.stream.atem
+    await act('set_setting', { path: 'stream.atem.multiviewDevice', value: 'Cam Link 4K' })
+    await act('set_setting', { path: 'stream.atem.multiviewDeviceIndex', value: '1' })
+    expect(atem()).toMatchObject({ multiviewDevice: 'Cam Link 4K', multiviewDeviceIndex: 1 })
     await act('undo_last')
-    expect(app.settings.stream.audioDeviceIndex ?? 0).toBe(0)
-    await act('set_setting', { path: 'stream.audioDeviceIndex', value: 1 })
-    // Choosing the same input again keeps which of them it is.
-    await act('set_setting', { path: 'stream.audioDevice', value: 'Desk feed' })
-    expect(app.settings.stream.audioDeviceIndex).toBe(1)
-    await act('set_setting', { path: 'stream.audioDevice', value: 'Room mic' })
-    expect(app.settings.stream).toMatchObject({ audioDevice: 'Room mic' })
-    expect(app.settings.stream.audioDeviceIndex ?? 0).toBe(0)
+    expect(atem().multiviewDeviceIndex ?? 0).toBe(0)
+    await act('set_setting', { path: 'stream.atem.multiviewDeviceIndex', value: 1 })
+    // Choosing the same device again keeps which of them it is.
+    await act('set_setting', { path: 'stream.atem.multiviewDevice', value: 'Cam Link 4K' })
+    expect(atem().multiviewDeviceIndex).toBe(1)
+    await act('set_setting', { path: 'stream.atem.multiviewDevice', value: 'Blackmagic Design' })
+    expect(atem()).toMatchObject({ multiviewDevice: 'Blackmagic Design' })
+    expect(atem().multiviewDeviceIndex ?? 0).toBe(0)
     await act('undo_last')
-    expect(app.settings.stream).toMatchObject({ audioDevice: 'Desk feed', audioDeviceIndex: 1 })
+    expect(atem()).toMatchObject({ multiviewDevice: 'Cam Link 4K', multiviewDeviceIndex: 1 })
     await expect(act('set_setting', { path: 'stream.atem.programDeviceIndex', value: 1 })).rejects.toThrow(/Choose stream\.atem\.programDevice first/)
-    await expect(act('set_setting', { path: 'stream.audioDeviceIndex', value: 1.5 })).rejects.toThrow(/whole number: 0 for the first device called “Desk feed”/)
-    await act('set_setting', { path: 'stream.audioDevice', value: '' })
-  })
-
-  it('adds the second of two identical cameras to the stream, and reads its state under the name the stream window gives it', async () => {
-    const added = await act('add_stream_camera', { device: 'Webcam C1', deviceIndex: 1, name: 'Choir' })
-    const cam = (): StreamCamera | undefined => app.settings.stream.cameras.find((c) => `cam:${c.id}` === added.data?.key)
-    expect(cam()).toMatchObject({ name: 'Choir', device: 'Webcam C1', deviceIndex: 1 })
-    app.ctx.handle('stream:state', async () =>
-      ({
-        status: 'idle',
-        health: null,
-        ffmpeg: { state: 'idle' },
-        sources: [],
-        program: null,
-        preview: null,
-        overlay: false,
-        engine: { ready: true, devices: { 'Webcam C1': 'missing', 'Webcam C1 (2)': 'ok' }, error: null, h264: true, recording: null },
-        auto: { signals: {}, suggestion: null },
-        atem: {}
-      }) as never
-    )
-    const read = (await readScope({ scope: 'stream' }, env())) as { cameras: Array<{ name: string; deviceIndex?: number; state: unknown }> }
-    expect(read.cameras.find((c) => c.name === 'Choir')).toMatchObject({ deviceIndex: 1, state: 'ok' })
-
-    await act('update_stream_camera', { camera: 'Choir', name: 'Choir left' })
-    expect(cam()).toMatchObject({ name: 'Choir left', device: 'Webcam C1', deviceIndex: 1 })
-    // Another device is the first of its name, unless the call says which.
-    await act('update_stream_camera', { camera: 'Choir left', device: 'Capture card' })
-    expect(cam()).toEqual({ id: expect.any(String), name: 'Choir left', device: 'Capture card' })
-    await act('update_stream_camera', { camera: 'Choir left', deviceIndex: 2 })
-    expect(cam()?.deviceIndex).toBe(2)
-    await act('update_stream_camera', { camera: 'Choir left', deviceIndex: 0 })
-    expect(cam()).not.toHaveProperty('deviceIndex')
-    await act('remove_stream_camera', { camera: 'Choir left' })
+    await expect(act('set_setting', { path: 'stream.atem.multiviewDeviceIndex', value: 1.5 })).rejects.toThrow(/whole number: 0 for the first device called “Cam Link 4K”/)
+    await act('set_setting', { path: 'stream.atem.multiviewDevice', value: '' })
   })
 })
 
@@ -688,11 +722,15 @@ describe('media on the screens', () => {
     writeFileSync(spare, pngBytes('spare', 64, 36))
     const [a, b] = await app.call<Array<{ id: string }>>('media:import', [up, spare])
     await app.call('program:showMedia', { type: 'image', value: '', assetId: a!.id })
-    await expect(act('delete_media', { assetIds: [a!.id, b!.id] })).rejects.toThrow(/“up\.png” is on the screens or playing\. Nothing was deleted/)
+    await expect(act('delete_media', { assetIds: [a!.id, b!.id], how: 'file' })).rejects.toThrow(/“up\.png” is on the screens or playing\. Nothing was deleted/)
     const listed = await app.call<Array<{ id: string }>>('media:list')
     expect(listed.filter((m) => m.id === a!.id || m.id === b!.id)).toHaveLength(2)
+    // Off the dock alone, it may go while it is up.
+    await act('delete_media', { assetIds: [a!.id], how: 'cue' })
+    expect((await app.call<Array<{ id: string }>>('media:list')).some((m) => m.id === a!.id)).toBe(false)
+    expect((await app.call<{ media: { assetId?: string } | null }>('program:state')).media?.assetId).toBe(a!.id)
     await app.call('program:clearMedia')
-    await act('delete_media', { assetIds: [a!.id, b!.id] })
+    await act('delete_media', { assetIds: [b!.id], how: 'file' })
   })
 
   it('gives the drawer a large picture’s thumbnail, made after the import', async () => {

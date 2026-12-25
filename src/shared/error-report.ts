@@ -74,11 +74,17 @@ export const MAX_ENTRIES = 50
  */
 const OWN_NAME = /^(?:[a-z][\w-]*|[A-Za-z][\w-]*(?::[A-Za-z][\w-]*)+)$/
 
+/** A picture's, clip's, song's or document's file name standing in a message without quotes. The app's own files are .json. */
+const FILE_NAME =
+  /[^\s"'“”‘’<>:|?*\\/]+\.(?:png|jpe?g|gif|webp|bmp|heic|svg|tiff?|mp4|m4v|mov|mkv|webm|avi|mp3|m4a|wav|aac|flac|ogg|pdf|pptx?|key|docx?|txt|rtf|csv|xlsx?|xml|pro[56]?|zip|as(?:bak|bible|item|layout|lic|sched|svc|theme|tpl))\b/gi
+
 /**
  * The message with everything that could be the church's own replaced.
  *
  * Paths, URLs, email addresses, quoted text other than the app's own names,
- * and numbers of five or more digits (ids, sizes that identify a file) go.
+ * file names, and numbers of five or more digits (ids, sizes that identify a
+ * file) go. A name with a space in it is cut whole only in quotes, so a
+ * message that names something quotes it.
  */
 export function scrubMessage(raw: string): string {
   let text = raw.split(/\r?\n/)[0] ?? ''
@@ -90,6 +96,7 @@ export function scrubMessage(raw: string): string {
     )
     .replace(/(?:\b[A-Za-z]:)?(?:[\\/][^\\/\s"'`<>:|?*]+){2,}[\\/]?/g, '<path>')
     .replace(/\b[A-Za-z]:\\[^\s"'`]*/g, '<path>')
+    .replace(FILE_NAME, '<file>')
     .replace(/\b\d{5,}\b/g, '<n>')
     .replace(/\s+/g, ' ')
     .trim()

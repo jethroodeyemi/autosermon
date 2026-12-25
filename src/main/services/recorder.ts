@@ -1,14 +1,19 @@
 /**
- * Recorder.
+ * The recording made on this computer.
  *
- * The renderer captures with `MediaRecorder` and streams the encoded blobs
- * through `recorder:writeChunk`; the main process owns the files, the clock and
- * the disk accounting.
+ * It is made in the stream window, beside the stream and from the same
+ * picture and sound (renderer/src/live): the program with everything on it.
+ * The window sends the encoded file through `recorder:writeChunk` a piece at
+ * a time; this owns the files, the clock and the disk space. With an ATEM
+ * recording to its own disk, a start and a stop are passed on to it, and its
+ * clock is shown here.
  *
- * The container is whatever the renderer's encoder settled on — MP4/H.264
- * where the build supports it, WebM otherwise — and the extension follows it
- * exactly. There is no remux here, so a file is never labelled as something
- * it is not.
+ * The container is whatever the window's encoder makes — MP4/H.264 where the
+ * build supports it, WebM otherwise — and the extension follows it exactly.
+ * There is no remux here, so a file is never labelled as something it is not.
+ *
+ * Takes are numbered: a piece that arrives late belongs to its own take, not
+ * to the one after it.
  */
 import { once } from 'node:events'
 import { createWriteStream, type WriteStream } from 'node:fs'
@@ -21,27 +26,36 @@ import { explorerPath } from '../paths'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { RecorderStatus } from '../../shared/types'
 import { recordingBaseName, sanitizeRecordingName } from '../../shared/recording-name'
-import type { DeviceInfo } from '../../shared/ipc'
 
-type TrackKind = 'video' | 'audio'
-type TrackState = 'idle' | 'recording' | 'paused'
+declare module '../context' {
+  interface Services {
+    recorder?: {
+      start: () => Promise<RecorderStatus>
+      stop: () => Promise<RecorderStatus>
+      /** The stream window has crashed, and is being loaded again. */
+      windowLost: () => void
+      /** Told when an ATEM's own recording changes. */
+      refresh: () => void
+    }
+  }
+}
 
-interface Track {
-  state: TrackState
-  file: string | null
+type Part = 'video' | 'audio'
+
+interface TakeFile {
+  path: string
   stream: WriteStream | null
+  bytes: number
+}
+
+interface Take {
+  id: number
+  state: 'starting' | 'recording' | 'paused' | 'stopping'
+  files: Partial<Record<Part, TakeFile>>
   /** Seconds banked from finished run segments. */
   accumulated: number
-  /** Wall-clock ms the current run segment started. */
-  segmentStart: number
-  bytes: number
-  /**
-   * The extension the renderer said it would produce, used only if the first
-   * chunk's own bytes are not recognisable.
-   */
-  hintedExtension: string | null
-  /** True while the file is being opened, so two chunks cannot both open it. */
-  opening: boolean
+  /** Wall-clock ms the current run segment started; 0 while it is not running. */
+  since: number
 }
 
 const DISK_TTL_MS = 5000
@@ -50,19 +64,11 @@ const LOW_DISK_BYTES = 2 * 1024 * 1024 * 1024
 let ctx: ServiceContext | null = null
 let statusTimer: ReturnType<typeof setInterval> | null = null
 let lowDiskWarned = false
-
-const newTrack = (): Track => ({
-  state: 'idle',
-  file: null,
-  stream: null,
-  hintedExtension: null,
-  opening: false,
-  accumulated: 0,
-  segmentStart: 0,
-  bytes: 0
-})
-
-const tracks: Record<TrackKind, Track> = { video: newTrack(), audio: newTrack() }
+let leaveCheckAdded = false
+let take: Take | null = null
+let takes = 0
+/** A start or a stop under way: the next waits for it. */
+let turn: Promise<unknown> = Promise.resolve()
 
 let disk = { free: 0, total: 0, at: 0, dir: '' }
 
@@ -92,12 +98,7 @@ const readDisk = async (): Promise<{ free: number; total: number }> => {
   for (;;) {
     try {
       const stats = await statfs(probe)
-      disk = {
-        free: Number(stats.bavail) * Number(stats.bsize),
-        total: Number(stats.blocks) * Number(stats.bsize),
-        at: now,
-        dir
-      }
+      disk = { free: Number(stats.bavail) * Number(stats.bsize), total: Number(stats.blocks) * Number(stats.bsize), at: now, dir }
       break
     } catch {
       // Not there yet, or statfs is unavailable on this file system: try the
@@ -112,25 +113,16 @@ const readDisk = async (): Promise<{ free: number; total: number }> => {
 
 /* --------------------------------------------------------------- naming */
 
-const sanitize = sanitizeRecordingName
-
 /**
- * What was happening when the take started.
- *
- * The schedule item first, so files sort by what was happening. It used to
- * read the TRANSCRIPT session's title instead, which is a different thing
- * entirely and defaults to "Service" — so every recording a church ever made
- * was called Service, whether the schedule said Welcome, Worship or Sermon,
- * and whether anything was running at all.
+ * What was happening when the take started: the session under way, so files
+ * sort by what was happening, then the transcript's title.
  */
 const sessionName = (): string => {
   const scheduled = ctx?.services.timer?.currentSessionName()
-  if (scheduled && scheduled.trim()) return sanitize(scheduled)
+  if (scheduled && scheduled.trim()) return sanitizeRecordingName(scheduled)
   const title = ctx?.services.transcription?.currentSession()?.title
-  return sanitize(title && title.trim().length > 0 ? title : 'Service')
+  return sanitizeRecordingName(title && title.trim().length > 0 ? title : 'Service')
 }
-
-const baseName = (): string => recordingBaseName(sessionName())
 
 const exists = async (path: string): Promise<boolean> => {
   try {
@@ -142,41 +134,33 @@ const exists = async (path: string): Promise<boolean> => {
 }
 
 /**
- * The file extension for a container, from the mime type the encoder chose.
+ * The container the first piece actually is, from its magic bytes.
  *
- * Naming an MP4 `.webm` is enough on its own to make a file unplayable on
- * Windows, so this is derived rather than assumed.
- */
-/**
- * The container the first chunk actually is, from its magic bytes.
- *
- * The renderer names the mime type it chose, but not every caller can — the
- * Shift+R hotkey starts a recording straight from the main process — and a
- * hint is a promise while the bytes are the fact. An MP4 named `.webm` is
- * refused by every player before it reads anything, which is exactly what
- * "it saved but it will not play" looks like.
+ * The window names the type it asked its encoder for, but that is a promise
+ * while the bytes are the fact: a Chromium on Linux says it records MP4 audio
+ * and hands over WebM. An MP4 named `.webm` is refused by every player before
+ * it reads anything, which is exactly what "it saved but it will not play"
+ * looks like.
  */
 const sniffExtension = (head: Buffer): string | null => {
   if (head.length >= 12 && head.subarray(4, 8).toString('latin1') === 'ftyp') return 'mp4'
-  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) {
-    return 'webm'
-  }
+  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return 'webm'
   if (head.length >= 4 && head.subarray(0, 4).toString('latin1') === 'OggS') return 'ogg'
   return null
 }
 
-const extensionFor = (mimeType: string | undefined): string => {
-  const container = (mimeType ?? '').split(';')[0].split('/')[1]?.toLowerCase()
+const extensionFor = (mimeType: string): string => {
+  const container = mimeType.split(';')[0].split('/')[1]?.toLowerCase()
   if (container === 'mp4' || container === 'x-m4a') return 'mp4'
   if (container === 'ogg') return 'ogg'
   return 'webm'
 }
 
-/** Resolve a free path under `<output>/<kind>/`, adding -2, -3 … on collision. */
-const nextFreePath = async (kind: TrackKind, ext: string): Promise<string> => {
-  const dir = join(outputRoot(), kind === 'video' ? 'video' : 'audio')
+/** Resolve a free path under `<output>/<part>/`, adding -2, -3 … on collision. */
+const nextFreePath = async (part: Part, ext: string): Promise<string> => {
+  const dir = join(outputRoot(), part)
   await mkdir(dir, { recursive: true })
-  const base = baseName()
+  const base = recordingBaseName(sessionName())
   let candidate = join(dir, `${base}.${ext}`)
   let n = 2
   while (await exists(candidate)) {
@@ -188,122 +172,67 @@ const nextFreePath = async (kind: TrackKind, ext: string): Promise<string> => {
 
 /* --------------------------------------------------------------- status */
 
-const elapsedOf = (t: Track): number => {
-  const live = t.state === 'recording' ? (Date.now() - t.segmentStart) / 1000 : 0
-  return Math.max(0, Math.floor(t.accumulated + live))
+/** Whether an ATEM records to its own disk: the switcher in use, and chosen to. */
+const onAtem = (): boolean => {
+  const s = ctx?.settings()
+  return s?.stream.switcher === 'atem' && s.recorder.where === 'atem'
 }
 
-const buildStatus = (free: number, total: number): RecorderStatus => ({
-  video: { state: tracks.video.state, elapsed: elapsedOf(tracks.video), file: tracks.video.file },
-  audio: { state: tracks.audio.state, elapsed: elapsedOf(tracks.audio), file: tracks.audio.file },
-  diskFree: free,
-  diskTotal: total
-})
+const elapsedOf = (t: Take): number => Math.max(0, Math.floor(t.accumulated + (t.since ? (Date.now() - t.since) / 1000 : 0)))
 
-let leaveCheckAdded = false
-
-const anyActive = (): boolean => tracks.video.state !== 'idle' || tracks.audio.state !== 'idle'
-
-const emitStatus = async (): Promise<void> => {
-  if (!ctx) return
+const status = async (): Promise<RecorderStatus> => {
   const { free, total } = await readDisk()
-  const status = buildStatus(free, total)
-  ctx.emit({ type: 'recorder:status', status })
-  if (!lowDiskWarned && anyActive() && free > 0 && free < LOW_DISK_BYTES) {
-    lowDiskWarned = true
-    ctx.toast('warn', 'Less than 2 GB of disk space left. The recording may stop early.')
+  const idle = { state: 'idle' as const, elapsed: 0, file: null }
+  if (onAtem()) {
+    const r = ctx?.services.stream?.state().switcher.recording
+    return { video: r && r.state !== 'idle' ? { state: 'recording', elapsed: r.seconds, file: null } : idle, audio: idle, diskFree: free, diskTotal: total }
   }
+  const of = (part: Part): RecorderStatus['video'] => {
+    const file = take?.files[part]
+    return take && file && take.state !== 'starting' ? { state: take.state === 'paused' ? 'paused' : 'recording', elapsed: elapsedOf(take), file: file.path } : idle
+  }
+  return { video: of('video'), audio: of('audio'), diskFree: free, diskTotal: total }
+}
+
+const emitStatus = async (): Promise<RecorderStatus> => {
+  const now = await status()
+  ctx?.emit({ type: 'recorder:status', status: now })
+  if (!lowDiskWarned && take && now.diskFree > 0 && now.diskFree < LOW_DISK_BYTES) {
+    lowDiskWarned = true
+    ctx?.toast('warn', 'Less than 2 GB of disk space left. The recording may stop early.')
+  }
+  return now
 }
 
 const syncTicker = (): void => {
-  if (anyActive() && !statusTimer) {
-    statusTimer = setInterval(() => void emitStatus(), 1000)
-  } else if (!anyActive() && statusTimer) {
+  if (take && !statusTimer) statusTimer = setInterval(() => void emitStatus(), 1000)
+  else if (!take && statusTimer) {
     clearInterval(statusTimer)
     statusTimer = null
   }
 }
 
-/* --------------------------------------------------------- start / stop */
+/* --------------------------------------------------------------- a take */
 
-/**
- * The tracks a request actually covers.
- *
- * "both" means "everything that is switched on", not "everything there is".
- * The separate audio-only recording is off by default, so nothing in the
- * renderer captures for it — and starting it anyway produced a 0-byte file and
- * a "check the selected device" warning on every single take, which taught
- * operators to distrust a recorder that was working perfectly well.
- *
- * Asking for a track by name still starts it: that is an explicit instruction,
- * not a blanket one.
- */
-const targets = (what: 'video' | 'audio' | 'both'): TrackKind[] => {
-  if (what !== 'both') return [what]
-  const audioOnly = ctx?.settings().recorder.audioOnlyEnabled ?? false
-  return audioOnly ? ['video', 'audio'] : ['video']
-}
-
-/**
- * Opens the file for a track, named for the container it will hold.
- *
- * Deferred until the first chunk is in hand, because that is the first moment
- * the container is known for certain. The renderer names the mime type it
- * chose, but not every caller can — the Shift+R hotkey starts a recording
- * straight from the main process — and an MP4 named `.webm` is refused by
- * every player before it reads a byte, which is exactly what "it saved but it
- * will not play" looks like.
- */
-const openTrackFile = (kind: TrackKind): void => {
-  const track = tracks[kind]
-  if (track.stream || !track.file) return
-  const stream = createWriteStream(track.file)
-  stream.on('error', (err) => {
-    ctx?.toast('error', `${kind === 'video' ? 'Video' : 'Audio'} recording failed: ${errorText(err)}`)
-    track.stream = null
-    track.state = 'idle'
-    syncTicker()
-    void emitStatus()
+const openFile = (t: Take, part: Part, path: string): void => {
+  const file: TakeFile = { path, stream: createWriteStream(path), bytes: 0 }
+  file.stream!.on('error', (err) => {
+    file.stream = null
+    if (take !== t) return
+    ctx?.toast('error', `The recording stopped: ${errorText(err)}`)
+    void stop()
   })
-  track.stream = stream
+  t.files[part] = file
 }
 
-const startTrack = async (kind: TrackKind, mimeType?: string): Promise<void> => {
-  if (!ctx) return
-  const track = tracks[kind]
-  if (track.state !== 'idle') return
-  track.stream = null
-  track.bytes = 0
-  track.accumulated = 0
-  track.segmentStart = Date.now()
-  track.state = 'recording'
-  /*
-   * A name now, the right name before anything is written.
-   *
-   * The status line and the "Saved …" toast both read `file`, so a take with
-   * no name until its first chunk would look like a recording going nowhere.
-   * The path is reserved from the container the renderer said it would
-   * produce; nothing is created yet, so if the first chunk turns out to be
-   * something else the reservation is simply recomputed — no rename, no open
-   * handle to fight with.
-   */
-  track.hintedExtension = mimeType ? extensionFor(mimeType) : null
-  track.opening = false
-  track.file = await nextFreePath(kind, track.hintedExtension ?? 'webm')
-  openTrackFile(kind)
-}
-
-const closeStream = async (track: Track): Promise<void> => {
-  const stream = track.stream
-  track.stream = null
+const closeFile = async (file: TakeFile): Promise<void> => {
+  const stream = file.stream
+  file.stream = null
   if (!stream) return
   await new Promise<void>((resolve) => {
-    let settled = false
-    const guard = setTimeout(() => finish(), 5000)
+    const guard = setTimeout(resolve, 5000)
     guard.unref()
-    function finish(): void {
-      if (settled) return
-      settled = true
+    const finish = (): void => {
       clearTimeout(guard)
       resolve()
     }
@@ -313,63 +242,152 @@ const closeStream = async (track: Track): Promise<void> => {
   })
 }
 
-const stopTrack = async (kind: TrackKind): Promise<void> => {
-  const track = tracks[kind]
-  if (track.state === 'idle' && !track.stream) return
-  if (track.state === 'recording') track.accumulated += (Date.now() - track.segmentStart) / 1000
-  track.state = 'idle'
-  const file = track.file
-  const bytes = track.bytes
-  await closeStream(track)
-  if (file && bytes > 0) {
-    ctx?.toast('success', `Saved ${kind} recording: ${file}`)
-  } else if (file) {
-    // An empty take is a failure, and leaving the file behind makes the
-    // recordings folder look like it holds something it does not.
-    await rm(file, { force: true }).catch(() => undefined)
-    ctx?.toast('warn', `The ${kind} recording is empty. Check the selected device.`)
+/** Closes a take's files, and says where they are, or that one came to nothing. */
+const finish = async (t: Take): Promise<void> => {
+  t.state = 'stopping'
+  if (t.since) t.accumulated += (Date.now() - t.since) / 1000
+  t.since = 0
+  for (const part of ['video', 'audio'] as const) {
+    const file = t.files[part]
+    if (!file) continue
+    await closeFile(file)
+    if (file.bytes > 0) ctx?.toast('success', `Saved ${part} recording: ${file.path}`)
+    else {
+      // An empty file left behind makes the recordings folder look like it holds something it does not.
+      await rm(file.path, { force: true }).catch(() => undefined)
+      ctx?.toast('warn', `The ${part} recording is empty.`)
+    }
   }
 }
 
-/** Operator windows already watched, by their page, so each is watched once. */
-const watchedPages = new WeakSet<object>()
+/** One after another: a stop pressed while a start is under way ends what it started. */
+const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
+  const next = turn.then(run, run)
+  turn = next.catch(() => undefined)
+  return next
+}
+
+const start = (): Promise<RecorderStatus> =>
+  inTurn(async () => {
+    const stream = ctx?.services.stream
+    if (!ctx || !stream) throw new Error('The recorder is not running yet.')
+    if (onAtem()) {
+      await stream.command({ kind: 'recording', on: true })
+      return emitStatus()
+    }
+    if (take) return emitStatus()
+    lowDiskWarned = false
+    const t: Take = { id: ++takes, state: 'starting', files: {}, accumulated: 0, since: 0 }
+    take = t
+    try {
+      const kinds = await stream.capture.prepare(t.id, { videoKbps: Math.round(ctx.settings().recorder.videoBitrate / 1000), audioOnly: ctx.settings().recorder.audioOnlyEnabled })
+      openFile(t, 'video', await nextFreePath('video', extensionFor(kinds.video)))
+      if (kinds.audio) openFile(t, 'audio', await nextFreePath('audio', extensionFor(kinds.audio)))
+      await stream.capture.start(t.id)
+      t.state = 'recording'
+      t.since = Date.now()
+    } catch (err) {
+      take = null
+      stream.capture.release()
+      for (const file of Object.values(t.files)) {
+        await closeFile(file)
+        await rm(file.path, { force: true }).catch(() => undefined)
+      }
+      await emitStatus()
+      throw new Error(`Could not start the recording: ${errorText(err)}`)
+    }
+    syncTicker()
+    return emitStatus()
+  })
+
+const stop = (): Promise<RecorderStatus> =>
+  inTurn(async () => {
+    const stream = ctx?.services.stream
+    if (onAtem() && !take) {
+      await stream?.command({ kind: 'recording', on: false })
+      return emitStatus()
+    }
+    const t = take
+    if (!t) return emitStatus()
+    // Its last piece is written before the window says it has stopped.
+    await stream?.capture.stop(t.id).catch((err: unknown) => log.warn(`recorder: the take did not stop cleanly: ${errorText(err)}`))
+    await finish(t)
+    take = null
+    stream?.capture.release()
+    syncTicker()
+    return emitStatus()
+  })
+
+const pause = (): Promise<RecorderStatus> =>
+  inTurn(async () => {
+    const t = take
+    if (!t || (t.state !== 'recording' && t.state !== 'paused')) return emitStatus()
+    const pausing = t.state === 'recording'
+    await ctx?.services.stream?.capture.pause(t.id, pausing)
+    if (pausing) t.accumulated += (Date.now() - t.since) / 1000
+    t.since = pausing ? 0 : Date.now()
+    t.state = pausing ? 'paused' : 'recording'
+    return emitStatus()
+  })
 
 /**
- * The encoder lives in the operator's window. When that window closes (a Mac
- * keeps the app running) or its page crashes and is loaded again, nothing
- * writes to the take any more, and a reloaded page cannot carry on the same
- * file mid-stream. What arrived is kept as a finished recording.
+ * The stream window crashed. What it had sent is kept as a finished file,
+ * which a page loaded again cannot carry on, and the recording goes on in a
+ * new one as soon as the window is back.
  */
-const watchCaptureWindow = (): void => {
-  const win = ctx?.mainWindow()
-  if (!win || win.isDestroyed() || watchedPages.has(win.webContents)) return
-  watchedPages.add(win.webContents)
-  win.webContents.on('render-process-gone', (_event, details) => {
-    if (details.reason !== 'clean-exit') void captureGone(true)
+const windowLost = (): void => {
+  const t = take
+  if (!t || t.state === 'stopping') return
+  void inTurn(async () => {
+    if (take !== t) return false
+    await finish(t)
+    take = null
+    syncTicker()
+    return true
   })
-  win.webContents.once('destroyed', () => void captureGone(false))
+    .then(async (ended) => {
+      if (!ended) return
+      await start()
+      ctx?.toast('warn', 'The recording was interrupted. It continues in a new file.')
+    })
+    .catch((err: unknown) => ctx?.toast('error', errorText(err)))
 }
 
-/** Said to the page that loads after a crash ended a take: a toast sent while it was gone reached nobody. */
-let pendingNotice: string | null = null
+/** Copy the incoming piece; `Buffer.from(ArrayBuffer)` would alias renderer memory. */
+const toBuffer = (chunk: unknown): Buffer | null =>
+  ArrayBuffer.isView(chunk)
+    ? Buffer.from(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength))
+    : chunk instanceof ArrayBuffer
+      ? Buffer.from(new Uint8Array(chunk))
+      : null
 
-const captureGone = async (crashed: boolean): Promise<void> => {
-  const active = (['video', 'audio'] as TrackKind[]).filter((kind) => tracks[kind].state !== 'idle')
-  if (active.length === 0) return
-  if (crashed) pendingNotice = 'Recording stopped: the window reloaded. What was recorded is saved.'
-  for (const kind of active) await stopTrack(kind)
-  syncTicker()
-  await emitStatus()
-}
-
-/** Copy the incoming chunk; `Buffer.from(ArrayBuffer)` would alias renderer memory. */
-const toBuffer = (chunk: ArrayBuffer): Buffer => {
-  const value: unknown = chunk
-  if (ArrayBuffer.isView(value)) {
-    const view = value as ArrayBufferView
-    return Buffer.from(new Uint8Array(view.buffer, view.byteOffset, view.byteLength))
+const writeChunk = async (id: number, part: Part, chunk: unknown): Promise<void> => {
+  const t = take
+  const file = part === 'video' || part === 'audio' ? t?.files[part] : undefined
+  const buf = toBuffer(chunk)
+  if (!t || t.id !== id || !file || !buf || buf.length === 0) return
+  if (file.bytes === 0) {
+    /*
+     * The label checked against the bytes, once, while nothing is written
+     * yet: a .mp4 holding WebM is refused by players that trust the name.
+     */
+    const actual = sniffExtension(buf)
+    const named = file.path.split('.').pop()?.toLowerCase()
+    if (actual && actual !== named) {
+      log.warn(`recorder: the ${part} take is ${actual} but was named .${named}; renamed before writing`)
+      const empty = file.path
+      await closeFile(file)
+      await rm(empty, { force: true }).catch(() => undefined)
+      file.path = await nextFreePath(part, actual)
+      file.stream = createWriteStream(file.path)
+      file.stream.on('error', (err) => ctx?.toast('error', `The recording stopped: ${errorText(err)}`))
+      void emitStatus()
+    }
   }
-  return Buffer.from(new Uint8Array(chunk))
+  const target = file.stream
+  if (!target || target.destroyed) return
+  file.bytes += buf.length
+  if (!target.write(buf)) await once(target, 'drain')
 }
 
 const mod: ServiceModule = {
@@ -377,110 +395,18 @@ const mod: ServiceModule = {
 
   register(context: ServiceContext): void {
     ctx = context
+    take = null
     if (!leaveCheckAdded) {
       leaveCheckAdded = true
-      // The encoder is the operator's window's, so closing that window stops a take even where the app stays.
-      addLeaveCheck(() => (anyActive() ? 'the recording' : null), { stopsWithWindow: true })
+      addLeaveCheck(() => (take ? 'the recording' : null))
     }
+    context.services.recorder = { start, stop, windowLost, refresh: () => void emitStatus() }
 
-    context.handle('recorder:start', async (what, mimeTypes) => {
-      lowDiskWarned = false
-      for (const kind of targets(what)) {
-        try {
-          watchCaptureWindow()
-          await startTrack(kind, mimeTypes?.[kind])
-        } catch (err) {
-          context.toast('error', `Could not start the ${kind} recording: ${errorText(err)}`)
-        }
-      }
-      syncTicker()
-      await emitStatus()
-    })
-
-    context.handle('recorder:stop', async (what) => {
-      for (const kind of targets(what)) {
-        try {
-          await stopTrack(kind)
-        } catch (err) {
-          context.toast('error', `Could not close the ${kind} recording: ${errorText(err)}`)
-        }
-      }
-      syncTicker()
-      await emitStatus()
-    })
-
-    context.handle('recorder:pause', async (what) => {
-      const track = tracks[what]
-      if (track.state === 'recording') {
-        track.accumulated += (Date.now() - track.segmentStart) / 1000
-        track.state = 'paused'
-      } else if (track.state === 'paused') {
-        track.segmentStart = Date.now()
-        track.state = 'recording'
-      }
-      await emitStatus()
-    })
-
-    context.handle('recorder:writeChunk', async (what, chunk) => {
-      const track = tracks[what]
-      if (track.state !== 'recording' && track.state !== 'paused') return
-      const buf = toBuffer(chunk)
-      if (buf.length === 0) return
-
-      // The first chunk is what names the file: its own bytes say what
-      // container it is, whatever the caller did or did not claim.
-      /*
-       * Check the label against the bytes, once.
-       *
-       * The file is opened when the take starts, named from the container the
-       * caller said it would send — both the Recorder screen and the Shift+R
-       * hotkey read it from the encoder, so it is right. This is the guard
-       * against a caller that gets it wrong: an MP4 named `.webm` is refused
-       * by every player before it reads a byte, and silence about that is
-       * exactly what "it saved but it will not play" feels like.
-       */
-      if (track.bytes === 0) {
-        const actual = sniffExtension(buf)
-        const named = track.file?.split('.').pop()?.toLowerCase()
-        if (actual && named && actual !== named) {
-          /*
-           * Renamed for what the bytes are, while nothing is written yet: a
-           * Chromium on Linux says it records MP4 audio and hands over WebM,
-           * and a .mp4 holding WebM is refused by players that trust the name.
-           */
-          log.warn(`recorder: ${what} take is ${actual} but was named .${named}; renamed before writing`)
-          const empty = track.file
-          await closeStream(track)
-          if (empty) await rm(empty, { force: true }).catch(() => undefined)
-          track.file = await nextFreePath(what, actual)
-          openTrackFile(what)
-          void emitStatus()
-        }
-      }
-
-      const target = track.stream
-      if (!target || target.destroyed) return
-      track.bytes += buf.length
-      try {
-        if (!target.write(buf)) await once(target, 'drain')
-      } catch (err) {
-        context.toast('error', `Could not save the ${what} recording: ${errorText(err)}`)
-        track.state = 'idle'
-        await closeStream(track)
-        syncTicker()
-      }
-    })
-
-    context.handle('recorder:status', async () => {
-      const { free, total } = await readDisk()
-      const status = buildStatus(free, total)
-      if (pendingNotice) {
-        status.notice = pendingNotice
-        pendingNotice = null
-      }
-      return status
-    })
-
+    context.handle('recorder:start', start)
+    context.handle('recorder:stop', stop)
+    context.handle('recorder:pause', pause)
+    context.handle('recorder:writeChunk', writeChunk)
+    context.handle('recorder:status', status)
     context.handle('recorder:openFolder', async () => {
       const dir = outputRoot()
       try {
@@ -491,21 +417,13 @@ const mod: ServiceModule = {
         context.toast('error', `Could not open the recordings folder: ${errorText(err)}`)
       }
     })
-
-    // Device enumeration lives in the renderer (navigator.mediaDevices); this
-    // exists so callers get an empty list instead of an exception.
-    context.handle('recorder:devices', async (): Promise<DeviceInfo[]> => [])
   },
 
   async dispose(): Promise<void> {
-    if (statusTimer) clearInterval(statusTimer)
-    statusTimer = null
-    for (const kind of ['video', 'audio'] as TrackKind[]) {
-      const track = tracks[kind]
-      if (track.state === 'recording') track.accumulated += (Date.now() - track.segmentStart) / 1000
-      track.state = 'idle'
-      await closeStream(track)
-    }
+    const t = take
+    take = null
+    syncTicker()
+    if (t) for (const file of Object.values(t.files)) await closeFile(file)
     ctx = null
   }
 }

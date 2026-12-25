@@ -74,7 +74,7 @@ test('deleting the loaded schedule warns, removes it, and empties the Schedule p
   await h.page.getByRole('button', { name: 'Delete Second Service' }).click()
   await h.page.waitForTimeout(400)
   await expect(
-    h.page.getByRole('dialog').getByText('It is the schedule loaded now'),
+    h.page.getByRole('dialog').getByText('Currently loaded'),
     'the dialog did not warn that this is the loaded one'
   ).toBeVisible()
   await h.page.getByRole('button', { name: 'Delete', exact: true }).click()

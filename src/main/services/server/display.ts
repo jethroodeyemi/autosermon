@@ -13,13 +13,15 @@
  * also feeds other desks, and a desk that kept a themed copy as its slide
  * would show it themed again on its own screens.
  */
-import type { NoteBoxes, ProgramContent, Slide, Theme, VerseBoxes, VerseFormat } from '../../../shared/types'
+import type { NoteBoxes, OverlayTransition, ProgramContent, ProgramState, Slide, SlideCanvas, Theme, VerseBoxes, VerseFormat } from '../../../shared/types'
+import { overlayMotion, overlayStyle, transitionMs } from '../../../shared/overlay-transition'
 import { slideInTheme } from '../../../shared/slide-box'
 import { themeSlots } from '../../../shared/text-slots'
 import { noteSlide, verseSlide } from '../../../shared/verse-slide'
 
 /** A slide in a screen's theme, as the app's own screens paint it (renderer/src/lib/theme.ts applyThemeToSlide). */
-export const themedSlide = (slide: Slide, theme: Theme | null | undefined): Slide => (theme ? slideInTheme(slide, theme) : slide)
+export const themedSlide = (slide: Slide, theme: Theme | null | undefined, screen?: SlideCanvas | null): Slide =>
+  theme ? slideInTheme(slide, theme, screen) : slide
 
 /** The themes the mirrored screen sets verses and AI notes in, with the boxes its look maps them to. */
 export interface DisplayWords {
@@ -45,11 +47,12 @@ export const contentKeyOf = (content: ProgramContent | null | undefined): string
 export const themedForDisplay = (
   content: ProgramContent | null | undefined,
   theme: Theme | null | undefined,
-  words: DisplayWords = {}
+  words: DisplayWords = {},
+  screen?: SlideCanvas | null
 ): { slide: Slide; slideFor: string } | null => {
   const slideFor = contentKeyOf(content)
   if (!slideFor) return null
-  if (content?.type === 'slide') return theme && content.slide ? { slide: themedSlide(content.slide, theme), slideFor } : null
+  if (content?.type === 'slide') return theme && content.slide ? { slide: themedSlide(content.slide, theme, screen), slideFor } : null
   if (content?.type === 'scripture' && words.scripture) {
     const { theme: set, boxes, format } = words.scripture
     return { slide: themedSlide(verseSlide(content, set, { boxes, format }), set), slideFor }
@@ -59,6 +62,32 @@ export const themedForDisplay = (
     return { slide: themedSlide(noteSlide(content.note, set, boxes), set), slideFor }
   }
   return null
+}
+
+/** How the page brings a prop or a message up and takes it away: what to set on its element each way, and how long it takes. */
+export interface OverlayMoves {
+  up: string
+  away: string
+  ms: number
+}
+
+/**
+ * How each prop and message that is up came up and will go, by its id and
+ * when it went up. The page fades one whose layers move by themselves: it
+ * draws their entrances, not their exits.
+ */
+export const overlayMoves = (state: ProgramState | null | undefined): Record<string, OverlayMoves> => {
+  const moves: Record<string, OverlayMoves> = {}
+  const add = (entries: ReadonlyArray<{ id: string; at: number; slide: Slide }> | undefined, chosen: OverlayTransition | undefined): void => {
+    for (const { id, at, slide } of entries ?? []) {
+      if (!chosen) continue
+      const t: OverlayTransition = chosen.kind !== 'none' && overlayMotion(slide).own ? { ...chosen, kind: 'fade' } : chosen
+      moves[`${id}:${at}`] = { up: overlayStyle(t, slide, false), away: overlayStyle(t, slide, true), ms: transitionMs(t) }
+    }
+  }
+  add(state?.props, state?.propsTransition)
+  add(state?.messages, state?.messagesTransition)
+  return moves
 }
 
 /**

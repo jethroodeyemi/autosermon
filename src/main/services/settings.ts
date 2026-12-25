@@ -18,6 +18,7 @@ import { POWERPOINT_IMPORTS } from '../../shared/import-files'
 import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
 import { coerceInputs } from '../../shared/inputs'
+import { OVERLAY_TRANSITIONS, TRANSITION_MAX_MS, TRANSITION_SIDES } from '../../shared/overlay-transition'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
 import type { AppPaths, ServiceContext, ServiceModule } from '../context'
@@ -48,7 +49,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 7
+const SETTINGS_VERSION = 9
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -301,6 +302,103 @@ const migrations: Record<number, Migration> = {
       }
     }
     return data
+  },
+  7: (data) => {
+    // One length of fade was all there was to choose, for both. Each has a transition of its own now, and starts out with that.
+    const props = isRecord(data.props) ? data.props : null
+    if (!props || typeof props.fadeMs !== 'number' || !Number.isFinite(props.fadeMs)) return data
+    const transition = props.fadeMs > 0 ? { kind: 'fade', duration: props.fadeMs } : { kind: 'none' }
+    data.props = { transition }
+    data.messages = { transition: { ...transition } }
+    return data
+  },
+  8: (data) => {
+    /*
+     * The Recorder and Stream pages became one, Live (24 Dec), and its
+     * switcher takes its cameras and sound from Settings → Inputs, where the
+     * screens already had theirs. The stream's own list joins that one, first
+     * in it, so each camera keeps its button: one that was on both is the one
+     * already there, and the lead camera, the media feed and the rules name
+     * it. The screen over the cameras is downstream key 1.
+     */
+    const stream = isRecord(data.stream) ? data.stream : {}
+    const inputs = isRecord(data.inputs) ? data.inputs : {}
+    const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isRecord) : [])
+    const device = (v: Record<string, unknown>, name = 'device'): string =>
+      `${typeof v[name] === 'string' ? v[name] : ''}#${typeof v[`${name}Index`] === 'number' ? v[`${name}Index`] : 0}`
+    const video = list(inputs.video)
+    const audio = list(inputs.audio)
+
+    const renamed = new Map<string, string>()
+    const first: Array<Record<string, unknown>> = []
+    for (const camera of list(stream.cameras)) {
+      if (typeof camera.id !== 'string' || typeof camera.device !== 'string' || !camera.device) continue
+      const there = video.find((v) => device(v) === device(camera))
+      if (there) {
+        renamed.set(`cam:${camera.id}`, `cam:${String(there.id)}`)
+        if (!first.includes(there)) first.push(there)
+        continue
+      }
+      const id = video.some((v) => v.id === camera.id) ? `${camera.id}-live` : camera.id
+      renamed.set(`cam:${camera.id}`, `cam:${id}`)
+      first.push({ ...camera, id, resolution: 'auto', frameRate: 30, audioInputId: null, mirror: false })
+    }
+
+    const channels: Record<string, unknown> = {}
+    for (const a of audio) if (typeof a.id === 'string') channels[a.id] = { mix: 'off', gainDb: 0, delayMs: 0 }
+    if (typeof stream.audioDevice === 'string' && stream.audioDevice) {
+      let sound = audio.find((a) => device(a) === device(stream, 'audioDevice'))
+      if (!sound) {
+        sound = {
+          id: audio.some((a) => a.id === 'live-sound') ? 'live-sound-2' : 'live-sound',
+          name: stream.audioDevice,
+          device: stream.audioDevice,
+          ...(typeof stream.audioDeviceIndex === 'number' ? { deviceIndex: stream.audioDeviceIndex } : {})
+        }
+        audio.push(sound)
+      }
+      channels[String(sound.id)] = { mix: 'on', gainDb: 0, delayMs: 0 }
+      // It went with the ATEM's program too, when this computer sent that.
+      stream.atem = { ...(isRecord(stream.atem) ? stream.atem : {}), programAudio: sound.id }
+    }
+
+    const named = (v: unknown): unknown => (typeof v === 'string' ? (renamed.get(v) ?? v) : v)
+    const auto = isRecord(stream.auto) ? stream.auto : null
+    if (auto) {
+      auto.lead = named(auto.lead)
+      auto.media = named(auto.media)
+      for (const rule of list(auto.rules)) {
+        for (const field of ['watch', 'to']) if (field in rule) rule[field] = named(rule[field])
+        if (Array.isArray(rule.sources)) rule.sources = rule.sources.map(named)
+      }
+    }
+
+    const was = isRecord(stream.transition) ? stream.transition : {}
+    const { cameras: _cameras, audioDevice: _sound, audioDeviceIndex: _index, overlayOutputId, transition: _transition, ...kept } = stream
+    // A file that said nothing of either still says nothing: the defaults are what it means.
+    if (isRecord(data.inputs) || first.length + audio.length > 0) data.inputs = { ...inputs, video: [...first, ...video.filter((v) => !first.includes(v))], audio }
+    if (isRecord(data.stream) || isRecord(data.inputs)) {
+      data.stream = {
+        ...kept,
+        inputsAdded: first.length + video.length > 0,
+        panel: {
+          ...(isRecord(stream.panel) ? stream.panel : {}),
+          ...(typeof was.durationMs === 'number' ? { rates: { mix: was.durationMs } } : {}),
+          ...(typeof overlayOutputId === 'string' && overlayOutputId ? { dsks: [{ fill: `screen:${overlayOutputId}`, onAir: true }] } : {}),
+          audio: { ...(isRecord(stream.panel) && isRecord(stream.panel.audio) ? stream.panel.audio : {}), channels }
+        }
+      }
+    }
+    // The camera and microphones the Recorder had were kept by ids only its page could read.
+    const recorder = isRecord(data.recorder) ? data.recorder : null
+    if (recorder) for (const key of ['cameraId', 'videoAudioId', 'audioId']) delete recorder[key]
+    const features = isRecord(data.features) ? data.features : null
+    if (features) {
+      features.live = features.recorder !== false || features.stream !== false
+      delete features.recorder
+      delete features.stream
+    }
+    return data
   }
 }
 
@@ -443,9 +541,14 @@ function alignEncryptionMode(): boolean {
   return available
 }
 
+/** One write at a time: two at once share the temp file, and one of the keys was not saved. */
+let writingSecrets: Promise<void> = Promise.resolve()
+
 async function persistSecrets(): Promise<void> {
   try {
-    await writeJsonAtomic(secretsPath, secrets)
+    const write = writingSecrets.then(() => writeJsonAtomic(secretsPath, secrets))
+    writingSecrets = write.catch(() => undefined)
+    await write
   } catch (err) {
     log.error('settings: could not write secrets.json', err)
     ctxRef?.toast('error', 'Could not save the API key to disk.')
@@ -609,7 +712,8 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   // or an import store a negative value, which behaved as "never clears".
   { path: ['display', 'autoClearSeconds'], lo: 0, hi: 3600 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
-  { path: ['props', 'fadeMs'], lo: 0, hi: 5000 },
+  { path: ['props', 'transition', 'duration'], lo: 0, hi: TRANSITION_MAX_MS },
+  { path: ['messages', 'transition', 'duration'], lo: 0, hi: TRANSITION_MAX_MS },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
   // Up to the Size slider's right end, which saves one slide across (DECK_SIZES.fill).
   { path: ['ui', 'thumbWidth'], lo: 120, hi: DECK_SIZES.fill },
@@ -624,6 +728,10 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
   { path: ['ui', 'powerPointImport'], values: POWERPOINT_IMPORTS },
+  ...['props', 'messages'].flatMap((layer) => [
+    { path: [layer, 'transition', 'kind'], values: OVERLAY_TRANSITIONS.map((t) => t.kind) },
+    { path: [layer, 'transition', 'side'], values: TRANSITION_SIDES }
+  ]),
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   // An unknown request mode used to behave as 'act', the one that changes the screens.
   { path: ['voice', 'requests', 'mode'], values: ['off', 'suggest', 'act'] },

@@ -168,7 +168,7 @@ test('#35/#36: URL Copy and Open use the real address, not a guess', async () =>
   await expect.poll(() => shellCalls(h).then((c) => c.external)).toContain(url)
 })
 
-test('#37: Mirrors changes which screen the browser follows', async () => {
+test('#37: Screen changes which screen the browser follows', async () => {
   const a = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror A`, null, { windowed: true })
   const b = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror B`, null, { windowed: true })
   await invoke(h.page, 'program:updateOutput', a.id, { background: '#ff0000', enabled: true })
@@ -176,15 +176,15 @@ test('#37: Mirrors changes which screen the browser follows', async () => {
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:setStageLive', true)
 
-  const sel = selectRow(h.page, 'Mirrors')
+  const sel = selectRow(h.page, 'Screen')
   await sel.selectOption(a.id)
   await display.goto(`http://127.0.0.1:${PORT}/display`)
   const bg = () => display.evaluate(() => getComputedStyle(document.body).backgroundColor)
-  await until(bg, (c) => c === 'rgb(255, 0, 0)', 'Mirrors never pointed the browser at screen A')
+  await until(bg, (c) => c === 'rgb(255, 0, 0)', 'the browser never followed screen A')
 
   await sel.selectOption(b.id)
   await display.reload()
-  await until(bg, (c) => c === 'rgb(0, 0, 255)', 'Mirrors never followed the change to screen B')
+  await until(bg, (c) => c === 'rgb(0, 0, 255)', 'the browser never followed the change to screen B')
 
   await invoke(h.page, 'program:setLive', false)
   await invoke(h.page, 'program:setStageLive', false)
@@ -193,14 +193,14 @@ test('#37: Mirrors changes which screen the browser follows', async () => {
   await sel.selectOption('')
 })
 
-test('B5: a mirrored screen turned into a stage screen lets go of Mirrors instead of leaving a stale, silently-ignored choice', async () => {
+test('B5: a mirrored screen turned into a stage screen is let go of instead of leaving a stale, silently-ignored choice', async () => {
   const out = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror D`, null, { windowed: true, enabled: true })
   await invoke(h.page, 'settings:patch', { display: { web: { outputId: out.id } } })
-  await until(() => settingsOf().then((s) => s.display.web.outputId), (v) => v === out.id, 'Mirrors never picked the new screen')
+  await until(() => settingsOf().then((s) => s.display.web.outputId), (v) => v === out.id, 'the new screen was never picked')
 
   await invoke(h.page, 'program:updateOutput', out.id, { role: 'stage' })
-  await until(() => settingsOf().then((s) => s.display.web.outputId), (v) => v === null, 'turning the mirrored screen into a stage screen never let Mirrors go')
-  await expect(selectRow(h.page, 'Mirrors')).toHaveValue('')
+  await until(() => settingsOf().then((s) => s.display.web.outputId), (v) => v === null, 'the screen turned into a stage screen was never let go')
+  await expect(selectRow(h.page, 'Screen')).toHaveValue('')
 
   await invoke(h.page, 'program:removeOutput', out.id)
 })
@@ -214,7 +214,7 @@ test('with the server stopped elsewhere the card says so, and Start server bring
   await invoke(h.page, 'server:stop')
   await openPage(h, 'network')
   await openPage(h, 'display', 'Web display')
-  await expect(web.getByText('The local server is stopped')).toBeVisible()
+  await expect(web.getByText('Local server is stopped')).toBeVisible()
   await expect(web.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
 
   await web.getByRole('button', { name: 'Start server' }).click()

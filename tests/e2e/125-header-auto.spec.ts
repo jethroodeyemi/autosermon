@@ -107,7 +107,7 @@ test.describe('Audience and Stage', () => {
     const stage = h.page.locator('[data-tour="stage"]')
     await expect(stage).toHaveText('Stage')
     await stage.click()
-    await expect(h.page.getByText('There is no stage screen. Add one in Settings → Outputs.')).toBeVisible()
+    await expect(h.page.getByText('No stage screen. Add one in Settings → Outputs.')).toBeVisible()
     expect((await program()).stageLive).toBe(false)
     await expect(stage).toHaveAttribute('aria-pressed', 'false')
   })

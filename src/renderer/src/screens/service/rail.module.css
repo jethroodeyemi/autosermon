@@ -150,12 +150,14 @@
 
 /* The same marks as a slide card: solid when on the wall, dashed when up but not showing. */
 .live .thumb,
-.live.row {
+.live.row,
+.live.messageCard {
   border-color: var(--danger);
   box-shadow: 0 0 0 1px var(--danger);
 }
 .held .thumb,
-.held.row {
+.held.row,
+.held.messageCard {
   border-style: dashed;
   border-color: var(--danger);
 }
@@ -191,9 +193,6 @@
 }
 .row:hover {
   background: var(--hover);
-}
-.rowSelected {
-  border-color: var(--fg-muted);
 }
 .rowThumb {
   flex: none;
@@ -257,6 +256,74 @@
   min-width: 30px;
 }
 
+/* The Transition popover: the types, and beside them what the one chosen looks like. */
+.transition {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 12px;
+  width: 352px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+}
+.transitionTypes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.transitionType {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.transitionType:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.transitionTypeOn,
+.transitionTypeOn:hover {
+  background: var(--inverted);
+  color: var(--inverted-fg);
+}
+.transitionOptions {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.transitionPreview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  line-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: linear-gradient(160deg, #3a4150, #14171d);
+}
+.transitionField {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.transitionField input[type='range'] {
+  min-width: 0;
+}
+.transitionNote {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fg-subtle);
+}
+
 .empty {
   padding: 18px 4px;
   text-align: center;
@@ -264,16 +331,90 @@
   color: var(--fg-subtle);
 }
 
-/* ------------------------------------------------------ message detail */
+/* ------------------------------------------------------------ messages */
 
-.detail {
+.messageCard {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+/* In sight while what is under it is scrolled, with Show or Hide in it. */
+.messageHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+  border-radius: calc(var(--r-md) - 1px);
+  background: var(--bg);
+}
+.messageName {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0 7px 8px;
+  border: 0;
+  border-radius: calc(var(--r-md) - 1px);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.messageHead:hover {
+  background: var(--hover);
+}
+.messageArrow {
   flex: none;
+  color: var(--fg-subtle);
+}
+.messageArrowOpen {
+  transform: rotate(90deg);
+}
+.messageFields {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px;
   border-top: 1px solid var(--border);
 }
+.messageField {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.messageField > :first-child {
+  overflow-wrap: anywhere;
+}
+.messageField > .inline {
+  min-width: 0;
+}
+.messageField select {
+  flex: 1;
+  min-width: 0;
+}
+.messageUpdate {
+  display: flex;
+  justify-content: flex-end;
+}
+.messageTheme {
+  flex: none;
+  width: 64px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  line-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: #000;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -302,15 +443,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.preview {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  line-height: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  background: #000;
 }
 .seconds {
   width: 56px;
@@ -351,6 +483,9 @@
 }
 .stageThumb {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   line-height: 0;
@@ -570,8 +705,10 @@
   background: var(--surface);
   border-color: var(--border-strong);
 }
+/* The one part of the row that can be shorter: in a narrow column, so the buttons after it stay in. */
 .transportVolume {
   width: 64px;
+  min-width: 32px;
   margin: 0;
   accent-color: var(--fg);
 }

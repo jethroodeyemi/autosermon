@@ -609,7 +609,7 @@ export const TemplateEditor: React.FC<{
         title="Discard changes?"
         danger
         confirmLabel="Discard"
-        message={regexError ? 'The split pattern is not valid, so the changes cannot be saved.' : 'The changes could not be saved.'}
+        message={regexError ? 'The split pattern is not valid' : 'The changes could not be saved'}
         onConfirm={() => {
           autosave.letGo()
           if (switchTo) onSwitch?.(true)

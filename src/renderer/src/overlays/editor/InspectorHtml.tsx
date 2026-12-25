@@ -38,7 +38,7 @@ const LayerPreview: React.FC<{ layer: HtmlLayer }> = ({ layer }) => {
   const h = Math.max(1, layer.rect.h)
   return (
     <div ref={box} className={s.htmlPreview} style={{ aspectRatio: `${w} / ${h}` }} data-html-preview="">
-      {width > 0 && <HtmlLayerView html={layer.html} css={layer.css} width={w} height={h} scale={width / w} />}
+      {width > 0 && <HtmlLayerView html={layer.html} css={layer.css} width={w} height={h} scale={width / w} zoom={layer.zoom} />}
     </div>
   )
 }

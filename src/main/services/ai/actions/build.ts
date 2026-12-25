@@ -12,6 +12,7 @@ import { ENTRANCE_MS, LAYER_ENTRANCES, isLayerEntrance } from '@shared/entrance'
 import { coerceMotion } from '@shared/motion'
 import { coerceShowWhen } from '@shared/visibility'
 import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
+import { SIDE_MAX, SIDE_MIN, readSize, resizeSlide, scaleStyle, sizeFactor } from '@shared/sizes'
 import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
 import { MEDIA_FITS } from '@shared/media-fit'
 import { assetSrc } from '@shared/media'
@@ -24,6 +25,7 @@ import type {
   Rect,
   Slide,
   SlideAction,
+  SlideCanvas,
   TextScroll,
   TextStyle
 } from '@shared/types'
@@ -31,10 +33,17 @@ import { coerceBackground, coerceLayer, coerceSlide, coerceTextStyle } from '../
 import * as R from './resolve'
 import { ActionError, type ActionEnv } from './types'
 
-const W = CANVAS.width
-const H = CANVAS.height
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/* ---------------------------------------------------------------- sizes */
+
+/** A page's or a screen's size from a call: {width, height} in pixels, or "3840x1080". */
+export const buildSize = (v: unknown, path = 'size'): SlideCanvas => {
+  const said = typeof v === 'string' ? /^\s*(\d+)\s*[x×*]\s*(\d+)\s*$/i.exec(v) : null
+  const size = readSize(said ? { width: Number(said[1]), height: Number(said[2]) } : v)
+  if (!size) throw new ActionError(`${path} must be {width, height} in pixels, each from ${SIDE_MIN} to ${SIDE_MAX}.`)
+  return size
+}
 
 /* -------------------------------------------------------------- placing */
 
@@ -98,11 +107,11 @@ export interface Placement {
 const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
 
 const readRect = (v: unknown, path: string): Rect => {
-  if (!isRecord(v)) throw new ActionError(`${path} must be {x, y, w, h} in pixels on the 1920×1080 canvas.`)
+  if (!isRecord(v)) throw new ActionError(`${path} must be {x, y, w, h} in the slide’s pixels.`)
   const out: Partial<Rect> = {}
   for (const key of ['x', 'y', 'w', 'h'] as const) {
     const n = finite(v[key])
-    if (n === null) throw new ActionError(`${path}.${key} must be a number (pixels on the 1920×1080 canvas).`)
+    if (n === null) throw new ActionError(`${path}.${key} must be a number, in the slide’s pixels.`)
     out[key] = Math.round(n)
   }
   if ((out.w as number) <= 0 || (out.h as number) <= 0) throw new ActionError(`${path} must have a width and height above 0.`)
@@ -112,14 +121,18 @@ const readRect = (v: unknown, path: string): Rect => {
 /**
  * Where a box goes: an explicit rect wins; otherwise a size word or {w, h}
  * (or a width as a fraction of the screen) at a position word with a margin.
- * `natural` is the picture's own size, so its height follows its width.
+ * `natural` is the picture's own size, so its height follows its width. The
+ * words are as large on a page of another size as on the usual one.
  */
 export const placeRect = (
   spec: Placement,
   what: 'media' | 'text',
   fallback: Rect,
-  natural?: { width?: number; height?: number }
+  natural?: { width?: number; height?: number },
+  page: SlideCanvas = CANVAS
 ): Rect => {
+  const { width: W, height: H } = page
+  const k = sizeFactor(CANVAS, page)
   if (spec.rect !== undefined) return readRect(spec.rect, 'rect')
   const position = spec.position === undefined ? null : toPosition(spec.position)
   if (spec.position !== undefined && !position) {
@@ -134,8 +147,8 @@ export const placeRect = (
   const size = spec.size
   if (typeof size === 'string' && (SIZES as readonly string[]).includes(size.trim().toLowerCase())) {
     const word = size.trim().toLowerCase() as (typeof SIZES)[number]
-    w = SIZE_WIDTH[what][word]
-    h = what === 'text' ? TEXT_HEIGHT[word] : Math.round(w * (aspect ?? fallback.h / fallback.w))
+    w = SIZE_WIDTH[what][word] * k
+    h = what === 'text' ? TEXT_HEIGHT[word] * k : Math.round(w * (aspect ?? fallback.h / fallback.w))
   } else if (isRecord(size)) {
     const sw = finite(size.w ?? size.width)
     const sh = finite(size.h ?? size.height)
@@ -155,7 +168,7 @@ export const placeRect = (
   w = Math.max(8, Math.min(W, Math.round(w)))
   h = Math.max(8, Math.min(H, Math.round(h)))
 
-  const margin = finite(spec.margin) ?? 48
+  const margin = finite(spec.margin) ?? 48 * k
   const at = position ?? 'center'
   const left = margin
   const right = W - margin - w
@@ -297,14 +310,16 @@ const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
   qr: ['text', 'color', 'background', 'qrMargin']
 }
 
-const centred = (w: number, h: number): Rect => ({ x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h })
+const centredOn = (page: SlideCanvas, w: number, h: number): Rect => ({ x: Math.round((page.width - w) / 2), y: Math.round((page.height - h) / 2), w: Math.round(w), h: Math.round(h) })
 
-/** What the editor's "add" buttons make, by kind: the starting point a spec is laid over. */
-const starter = (kind: (typeof LAYER_KINDS)[number]): Record<string, unknown> => {
+/** What the editor's "add" buttons make on a page of that size, by kind: the starting point a spec is laid over. */
+const starter = (kind: (typeof LAYER_KINDS)[number], page: SlideCanvas): Record<string, unknown> => {
+  const k = sizeFactor(CANVAS, page)
+  const centred = (w: number, h: number): Rect => centredOn(page, w * k, h * k)
   const base = { id: makeId(), kind, rotation: 0, opacity: 1, visible: true, locked: false }
   switch (kind) {
     case 'text':
-      return { ...base, name: 'Text', rect: centred(1200, 300), text: '', style: defaultTextStyle({ fontSize: 96, autofit: 'shrink' }), highlights: [], linkedKey: null }
+      return { ...base, name: 'Text', rect: centred(1200, 300), text: '', style: scaleStyle(defaultTextStyle({ fontSize: 96, autofit: 'shrink' }), k), highlights: [], linkedKey: null }
     case 'timer':
       return {
         ...base,
@@ -315,7 +330,7 @@ const starter = (kind: (typeof LAYER_KINDS)[number]): Record<string, unknown> =>
         hideWhenInactive: false,
         onEnd: 'zero',
         onOverrun: 'color',
-        style: defaultTextStyle({ fontFamily: 'Geist Mono', fontSize: 220 })
+        style: scaleStyle(defaultTextStyle({ fontFamily: 'Geist Mono', fontSize: 220 }), k)
       }
     case 'shape':
       return { ...base, name: 'Shape', rect: centred(600, 400), shape: 'rectangle', fill: 'rgba(255,255,255,.12)', stroke: null, radius: 0 }
@@ -358,9 +373,9 @@ const scrollFrom = (value: unknown, current: TextScroll | null | undefined, path
  *
  * `spec` takes the stored fields of its kind (see `describe`), plus `position`
  * / `size` / `margin` instead of `rect`, a partial `style`, and `scroll: true`
- * for a ticker.
+ * for a ticker. `page` is the size of the slide it goes on.
  */
-export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path = 'layer'): Layer => {
+export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path = 'layer', page: SlideCanvas = CANVAS): Layer => {
   if (!isRecord(spec)) throw new ActionError(`${path} must be an object describing the layer.`)
   const kind = (existing?.kind ?? spec.kind) as (typeof LAYER_KINDS)[number]
   if (!existing && !(LAYER_KINDS as readonly unknown[]).includes(kind)) {
@@ -375,7 +390,7 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     throw new ActionError(`${path} has ${unknown.join(', ')}, which a ${kind} layer does not have. It takes: ${allowed.filter((k) => k !== 'id').join(', ')}.`)
   }
 
-  const base: Record<string, unknown> = existing ? structuredClone(existing) as unknown as Record<string, unknown> : starter(kind)
+  const base: Record<string, unknown> = existing ? structuredClone(existing) as unknown as Record<string, unknown> : starter(kind, page)
   const next: Record<string, unknown> = { ...base }
 
   for (const key of ['name', 'rotation', 'opacity', 'visible', 'locked', 'text', 'highlights', 'linkedKey', 'url', 'crop', 'radius', 'loop', 'autoplay', 'muted', 'shape', 'fill', 'stroke', 'format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'glyph', 'color', 'html', 'css', 'background']) {
@@ -476,14 +491,15 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     else delete next.scroll
   }
 
-  const currentRect = (base.rect as Rect) ?? centred(960, 540)
+  const currentRect = (base.rect as Rect) ?? centredOn(page, 960, 540)
   if (spec.rect !== undefined || spec.position !== undefined || spec.size !== undefined) {
     // A new size keeps the box where it was unless a position says otherwise.
     const sized = placeRect(
       { rect: spec.rect, position: spec.position, size: spec.size, margin: spec.margin },
       kind === 'text' || kind === 'timer' ? 'text' : 'media',
       currentRect,
-      natural
+      natural,
+      page
     )
     next.rect =
       spec.rect === undefined && spec.position === undefined && existing
@@ -493,7 +509,7 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
     // A picture with no size given keeps its proportions in the starter box.
     const box = currentRect
     const scale = Math.min(box.w / natural.width, box.h / natural.height)
-    next.rect = centred(Math.round(natural.width * scale), Math.round(natural.height * scale))
+    next.rect = centredOn(page, natural.width * scale, natural.height * scale)
   }
 
   if (spec.id !== undefined && !existing && typeof spec.id === 'string' && spec.id.trim()) next.id = spec.id.trim()
@@ -508,9 +524,10 @@ const SLIDE_KEYS = ['text', 'title', 'group', 'notes', 'background', 'layers', '
 
 /**
  * A slide from a description. Words alone make the app's own text slide (the
- * one New slide makes); `layers` adds or replaces what is on it.
+ * one New slide makes); `layers` adds or replaces what is on it. `page` is
+ * the size of the presentation it goes in.
  */
-export const buildSlide = (spec: unknown, env: ActionEnv, path = 'slide'): Slide => {
+export const buildSlide = (spec: unknown, env: ActionEnv, path = 'slide', page: SlideCanvas = CANVAS): Slide => {
   if (typeof spec === 'string') spec = { text: spec }
   if (!isRecord(spec)) throw new ActionError(`${path} must be an object (or just the words of the slide).`)
   const unknown = Object.keys(spec).filter((k) => !SLIDE_KEYS.includes(k))
@@ -520,12 +537,15 @@ export const buildSlide = (spec: unknown, env: ActionEnv, path = 'slide'): Slide
   const layers = Array.isArray(spec.layers) ? spec.layers : spec.layers === undefined ? [] : null
   if (layers === null) throw new ActionError(`${path}.layers must be a list of layers.`)
 
-  const slide: Slide = text || layers.length === 0 ? textSlide(text) : { id: makeId(), kind: 'text', background: { type: 'none', value: '' }, transition: { kind: 'fade', duration: 220 }, layers: [] }
+  const slide = resizeSlide(
+    text || layers.length === 0 ? textSlide(text) : { id: makeId(), kind: 'text', background: { type: 'none', value: '' }, transition: { kind: 'fade', duration: 220 }, layers: [] },
+    page
+  )
   if (text && spec.textStyle !== undefined) {
     const primary = slide.layers[0]
     if (primary?.kind === 'text') primary.style = mergeStyle(primary.style, spec.textStyle, `${path}.textStyle`)
   }
-  layers.forEach((layer, i) => slide.layers.push(buildLayer(layer, env, undefined, `${path}.layers[${i}]`)))
+  layers.forEach((layer, i) => slide.layers.push(buildLayer(layer, env, undefined, `${path}.layers[${i}]`, page)))
   if (spec.background !== undefined) slide.background = buildBackground(spec.background, env, `${path}.background`)
   if (typeof spec.title === 'string') slide.title = spec.title
   if (typeof spec.group === 'string' && spec.group.trim()) slide.group = spec.group.trim()
@@ -591,7 +611,9 @@ export const SLIDE_ACTION_SHAPES =
   'clear {target: all|slide|media|props|messages|videoInput|audio}; media {assetId}; prop {propId, show}; message {messageId, show}; ' +
   'timer {op: start|pause|reset, timerId (left out: the timer of the session running), or op: next (the next session), or op: start with sessionId (that session of the loaded schedule)}; stage-layout {layoutId, outputId (null: every stage screen)}; ' +
   'stage-message {text, null to take it down}; look {lookId}; audio {assetId: an audio file}; video-input {inputId}; macro {macroId}; ' +
-  'capture {target: stream|recording, op: start|stop}; switcher {op: cut, source} | {op: macro, index: an ATEM macro} | {op: black, on}.'
+  'capture {target: stream|recording, op: start|stop}; switcher {op: cut|preview, source} | {op: auto} (Preview to Program with the transition) | {op: style, style: mix|dip|wipe|dve|sting} | {op: key|dsk, index: from 0, on} | ' +
+  '{op: pip, position: topLeft|topRight|bottomLeft|bottomRight|leftHalf|rightHalf, null for off} | {op: super, layout: sideBySide|bigLeft|bigRight|three|four} | ' +
+  '{op: player, index: from 0, do: play|pause|restart} | {op: audio, channel, mix: on|afv|off} | {op: macro, index: an ATEM macro} | {op: black, on: the switcher’s fade to black}.'
 
 /** A slide action from a description, with what it points at checked against the library. */
 /** Names for what slide actions point at, as the window's menus show them, for the model to read. */
@@ -602,7 +624,7 @@ export const actionNamesFor = async (env: ActionEnv): Promise<ActionNames> => {
     ctx.invoke('program:looks').then((l) => l.looks, () => []),
     ctx.invoke('program:outputs').catch(() => [])
   ])
-  const sources = ctx.services.stream?.state().sources ?? []
+  const switcher = ctx.services.stream?.state().switcher
   return {
     asset: (id) => ctx.services.media?.get(id)?.name,
     prop: (id) => library?.getProp(id)?.name,
@@ -615,7 +637,9 @@ export const actionNamesFor = async (env: ActionEnv): Promise<ActionNames> => {
     look: (id) => looks.find((l) => l.id === id)?.name,
     macro: (id) => library?.getMacro(id)?.name,
     videoInput: (id) => ctx.settings().inputs?.video.find((v) => v.id === id)?.name,
-    source: (key) => sources.find((s) => s.key === key)?.name
+    source: (key) => switcher?.sources.find((s) => s.key === key)?.long,
+    channel: (id) => switcher?.audio?.channels.find((c) => c.id === id)?.name,
+    atemMacro: (index) => (switcher?.kind === 'atem' ? switcher.macros.find((m) => m.id === String(index))?.name : undefined)
   }
 }
 
@@ -686,12 +710,22 @@ export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action')
       break
     }
     case 'switcher': {
-      if (raw.op === 'cut') {
+      const switcher = env.ctx.services.stream?.state().switcher
+      if (raw.op === 'cut' || raw.op === 'preview') {
         const ref = String(raw.source ?? '')
-        const sources = env.ctx.services.stream?.state().sources ?? []
-        const source = sources.find((s) => s.key === ref) ?? sources.find((s) => s.name.toLowerCase() === ref.toLowerCase())
-        if (!source) throw new ActionError(`${path}.source: the switcher has no source "${ref}". read scope "stream" lists them.`)
+        const sources = switcher?.sources ?? []
+        const source = sources.find((s) => s.key === ref) ?? sources.find((s) => s.long.toLowerCase() === ref.toLowerCase() || s.short.toLowerCase() === ref.toLowerCase())
+        if (!source) throw new ActionError(`${path}.source: the switcher has no source "${ref}". read scope "live" lists them.`)
         raw.source = source.key
+      } else if (raw.op === 'audio') {
+        const ref = String(raw.channel ?? '')
+        const channels = switcher?.audio?.channels ?? []
+        const channel = channels.find((c) => c.id === ref) ?? channels.find((c) => c.name.toLowerCase() === ref.toLowerCase())
+        if (!channel) throw new ActionError(`${path}.channel: the switcher has no sound "${ref}". read scope "live" lists them.`)
+        raw.channel = channel.id
+      } else if (raw.op === 'key' || raw.op === 'dsk' || raw.op === 'player') {
+        const has = (raw.op === 'key' ? switcher?.keys : raw.op === 'dsk' ? switcher?.dsks : switcher?.players)?.length ?? 0
+        if (typeof raw.index === 'number' && raw.index >= has) throw new ActionError(`${path}.index: the switcher has ${has}, counted from 0.`)
       }
       break
     }

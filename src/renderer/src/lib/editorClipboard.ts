@@ -14,12 +14,14 @@
  * clock, the current slide), have nothing to be on the other side, so they
  * stay with their own kind of editor.
  */
-import type { Layer, StageObject } from '@shared/types'
-import { makeId, textSlide } from '@shared/defaults'
+import type { Layer, SlideCanvas, StageObject } from '@shared/types'
+import { CANVAS, makeId, textSlide } from '@shared/defaults'
 import { newStageObject } from '@shared/stage'
 import { boxFill } from '@shared/box-fill'
+import { resizeLayers, resizeObjects } from '@shared/sizes'
 
-type Clip = { kind: 'layers'; items: Layer[]; from: string | null } | { kind: 'stage'; items: StageObject[]; from: string | null }
+/** `page` is the size of the slide or the layout they were copied from: pasted on one of another size, they take to it as its own do. */
+type Clip = { from: string | null; page: SlideCanvas } & ({ kind: 'layers'; items: Layer[] } | { kind: 'stage'; items: StageObject[] })
 
 let clip: Clip | null = null
 /** What the slide editors' Ctrl+V pastes: layers, or the slide copied last. */
@@ -28,16 +30,16 @@ let last: 'layers' | 'slide' = 'slide'
 const clone = <T>(v: T): T => structuredClone(v)
 
 /** Layers copied in a slide, theme, prop or message theme editor; `from` is the slide they were on. */
-export const copyLayers = (items: readonly Layer[], from: string | null): void => {
+export const copyLayers = (items: readonly Layer[], from: string | null, page: SlideCanvas = CANVAS): void => {
   if (items.length === 0) return
-  clip = { kind: 'layers', items: clone([...items]), from }
+  clip = { kind: 'layers', items: clone([...items]), from, page }
   last = 'layers'
 }
 
 /** Objects copied in the stage layout editor; `from` is the layout. */
-export const copyStageObjects = (items: readonly StageObject[], from: string | null): void => {
+export const copyStageObjects = (items: readonly StageObject[], from: string | null, page: SlideCanvas = CANVAS): void => {
   if (items.length === 0) return
-  clip = { kind: 'stage', items: clone([...items]), from }
+  clip = { kind: 'stage', items: clone([...items]), from, page }
   last = 'layers'
 }
 
@@ -88,18 +90,18 @@ const objectFromLayer = (l: Layer): StageObject | null => {
   return null
 }
 
-/** The clipboard as slide layers, or null when nothing on it can be one. */
-export const clipLayers = (): Layer[] | null => {
+/** The clipboard as layers of a slide of `page`'s size, or null when nothing on it can be one. */
+export const clipLayers = (page: SlideCanvas = CANVAS): Layer[] | null => {
   if (!clip) return null
   const items = clip.kind === 'layers' ? clone(clip.items) : clip.items.map(layerFromObject).filter((l): l is Layer => l !== null)
-  return items.length ? items : null
+  return items.length ? resizeLayers(items, clip.page, page) : null
 }
 
-/** The clipboard as stage objects, or null when nothing on it can be one. */
-export const clipStageObjects = (): StageObject[] | null => {
+/** The clipboard as objects of a stage layout of `page`'s size, or null when nothing on it can be one. */
+export const clipStageObjects = (page: SlideCanvas = CANVAS): StageObject[] | null => {
   if (!clip) return null
   const items = clip.kind === 'stage' ? clone(clip.items) : clip.items.map(objectFromLayer).filter((o): o is StageObject => o !== null)
-  return items.length ? items : null
+  return items.length ? resizeObjects(items, clip.page, page) : null
 }
 
 /** For tests: an empty clipboard. */

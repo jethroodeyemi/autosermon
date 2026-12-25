@@ -78,10 +78,10 @@ describe('cannotRun', () => {
 
   it('says which thing is missing, in words an operator can act on', () => {
     expect(cannotRun(null, good, 12)).toMatch(/playlist/i)
-    expect(cannotRun(pl, null, 12)).toMatch(/no order of service/i)
+    expect(cannotRun(pl, null, 12)).toMatch(/no schedule/i)
     // The one that actually happened: a schedule with no segment kinds runs
     // silently and does nothing.
-    expect(cannotRun(pl, unclassified, 12)).toMatch(/which part of the service/i)
+    expect(cannotRun(pl, unclassified, 12)).toMatch(/the type of each session/i)
     expect(cannotRun(pl, good, 0)).toMatch(/no songs/i)
   })
 

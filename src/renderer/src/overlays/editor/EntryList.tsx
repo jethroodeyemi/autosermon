@@ -10,6 +10,7 @@
  */
 import React, { useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
 import { useAssetResolver } from '@/lib/assets'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { cx, Spinner } from '@/components/ui'
@@ -119,7 +120,7 @@ const EntryRowView: React.FC<EntryRowProps> = ({
     </span>
     {/* The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit). */}
     <span className={cx(s.thumb, s.entryThumb, on && s.thumbOn)} data-fit-cell="">
-      <RailThumb slide={slide} near={near} resolveAsset={resolveAsset} />
+      <RailThumb slide={slide} frame={CANVAS} near={near} resolveAsset={resolveAsset} />
     </span>
   </button>
 )

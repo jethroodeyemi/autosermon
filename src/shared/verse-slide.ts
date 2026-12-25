@@ -31,8 +31,9 @@ import type {
   VerseFormat,
   VerseNumberStyle
 } from './types'
-import { DEFAULT_TEXT_RECT, defaultTextStyle } from './defaults'
-import { MAIN_SLOT_ID, TEXT_NAMES, normalName, roleOf, themeSlots } from './text-slots'
+import { CANVAS, DEFAULT_TEXT_RECT, defaultTextStyle } from './defaults'
+import { resizeTextRect, sizeOf, withSize } from './sizes'
+import { MAIN_SLOT_ID, TEXT_NAMES, mainSlot, normalName, roleOf, themeSlots } from './text-slots'
 
 type Scripture = Extract<ProgramContent, { type: 'scripture' }>
 
@@ -62,11 +63,12 @@ export const verseWords = (verses: Scripture['verses'], numbers: VerseNumberStyl
 export const referenceWords = (content: Pick<Scripture, 'ref' | 'translation' | 'licensed'>, showTranslation: boolean): string =>
   `${content.ref}${showTranslation || content.licensed ? ` (${content.translation})` : ''}`
 
-const box = (id: string, name: string, text: string, rect: Layer['rect']): TextLayer => ({
+/** A box of words for the theme to set, on a slide of the theme's own size. */
+const boxIn = (theme: Theme) => (id: string, name: string, text: string, rect: Layer['rect']): TextLayer => ({
   id,
   kind: 'text',
   name,
-  rect: { ...rect },
+  rect: resizeTextRect(rect, CANVAS, sizeOf(theme)),
   rotation: 0,
   opacity: 1,
   visible: true,
@@ -98,7 +100,7 @@ export function verseBoxesIn(
   boxes?: VerseBoxes | null
 ): { verse: ThemeTextSlot; reference: ThemeTextSlot | null | undefined } {
   const slots = themeSlots(theme)
-  const verse = slotById(slots, boxes?.verse) ?? slots[0]!
+  const verse = slotById(slots, boxes?.verse) ?? slots[0] ?? mainSlot(theme)
   const reference =
     boxes?.reference === null ? null : (slotById(slots, boxes?.reference) ?? namedFor(slots, TEXT_NAMES.reference, 'reference'))
   return { verse, reference }
@@ -107,13 +109,13 @@ export function verseBoxesIn(
 /** Which of a theme's boxes an AI note goes in, and its label; `label` is null for none. */
 export function noteBoxesIn(theme: Theme, boxes?: NoteBoxes | null): { note: ThemeTextSlot; label: ThemeTextSlot | null } {
   const slots = themeSlots(theme)
-  const note = slotById(slots, boxes?.note) ?? slots[0]!
+  const note = slotById(slots, boxes?.note) ?? slots[0] ?? mainSlot(theme)
   const label = boxes?.label === null ? null : (slotById(slots, boxes?.label) ?? namedFor(slots, TEXT_NAMES.title, 'title') ?? null)
   return { note, label: label && label.id !== note.id ? label : null }
 }
 
 /** Whether a box is seen: one at no opacity is there to map, not to show (a layout's hidden region, shared/scripture-themes.ts). */
-const seen = (slot: ThemeTextSlot): boolean => slot.opacity !== 0
+const seen = (slot: ThemeTextSlot): boolean => slot.opacity !== 0 && !slot.hidden
 
 /** How a screen sets a verse: which of its theme's boxes, and how verses read. */
 export interface VerseOptions {
@@ -138,6 +140,7 @@ export function verseSlide(content: Scripture, theme: Theme, options: VerseOptio
   const words = verseWords(content.verses, format.numbers)
   const reference = referenceWords(content, format.translation)
   const into = verseBoxesIn(theme, options.boxes)
+  const box = boxIn(theme)
   const textBox = box(`scripture:text:${key}`, into.verse.name, words, DEFAULT_TEXT_RECT)
   const own = into.reference && into.reference.id !== into.verse.id ? into.reference : undefined
   let layers: Layer[]
@@ -155,14 +158,17 @@ export function verseSlide(content: Scripture, theme: Theme, options: VerseOptio
   } else {
     layers = [{ ...textBox, text: `${words}\n— ${reference}` }]
   }
-  return {
-    id: `scripture:${key}`,
-    kind: 'scripture',
-    background: { type: 'none', value: '' },
-    transition: { kind: 'none', duration: 0 },
-    layers,
-    scripture: { ref: content.ref, translation: content.translation }
-  }
+  return withSize<Slide>(
+    {
+      id: `scripture:${key}`,
+      kind: 'scripture',
+      background: { type: 'none', value: '' },
+      transition: { kind: 'none', duration: 0 },
+      layers,
+      scripture: { ref: content.ref, translation: content.translation }
+    },
+    theme.size
+  )
 }
 
 /** What an AI note is, as a theme's Title box shows it over the note: "Key point". */
@@ -181,6 +187,7 @@ export const NOTE_LABEL: Record<AiNote['type'], string> = {
  */
 export function noteSlide(note: AiNote, theme: Theme, boxes?: NoteBoxes | null): Slide {
   const into = noteBoxesIn(theme, boxes)
+  const box = boxIn(theme)
   const textBox = box(`note:text:${note.id}`, into.note.name, note.text, DEFAULT_TEXT_RECT)
   const label = into.label
     ? box(`note:label:${note.type}`, into.label.name, NOTE_LABEL[note.type] ?? note.type, {
@@ -190,13 +197,16 @@ export function noteSlide(note: AiNote, theme: Theme, boxes?: NoteBoxes | null):
         h: 90
       })
     : null
-  return {
-    id: `note:${note.id}`,
-    kind: 'text',
-    background: { type: 'none', value: '' },
-    transition: { kind: 'none', duration: 0 },
-    layers: label ? [label, textBox] : [textBox]
-  }
+  return withSize<Slide>(
+    {
+      id: `note:${note.id}`,
+      kind: 'text',
+      background: { type: 'none', value: '' },
+      transition: { kind: 'none', duration: 0 },
+      layers: label ? [label, textBox] : [textBox]
+    },
+    theme.size
+  )
 }
 
 /**

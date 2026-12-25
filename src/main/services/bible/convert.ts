@@ -101,7 +101,7 @@ export function parseTranslationText(
     try {
       raw = JSON.parse(text) as unknown
     } catch {
-      throw new DocumentError(`${label} is not valid JSON.`)
+      throw new DocumentError(`“${label}” is not valid JSON.`)
     }
     rows = rowsFromUnknown(raw)
     if (isRec(raw) && isRec(raw.translation)) {
@@ -169,7 +169,7 @@ export async function documentFromAsbible(file: string): Promise<ParsedTranslati
   const fallbackId = toId(basename(file, extname(file))) || 'BIBLE'
   const result = await readDocument(file)
   if (result.body.kind !== 'bible') {
-    throw new DocumentError(`${basename(file)} is an AutoSermon file, but not a translation.`)
+    throw new DocumentError(`“${basename(file)}” is an AutoSermon file, but not a translation.`)
   }
   const incoming = result.body.bible
   const id = toId(incoming.translation.id) || fallbackId

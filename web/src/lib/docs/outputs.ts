@@ -15,7 +15,8 @@ export const OUTPUTS: DocGroup = {
           list: [
             'Enabled: whether this screen shows the program when you go live.',
             'Display: the monitor it fills. Pick automatically takes a free monitor, and No free display shows when there is none. Movable window turns the output into a placeholder.',
-            'Type: Audience shows the program to the congregation. Stage shows a stage layout to the people on the platform, chosen under Stage layout (see Stage screens).',
+            'Output target: Full, or a part of the monitor, for a video wall processor or a splitter that feeds several screens from one cable (see Several screens on one output).',
+            'Type: Audience shows the program to the congregation. Stage shows a stage layout to the people on the platform, chosen under Stage layout (see Stage screens). Live shows the picture of the Live page, chosen under Source (see Video out, in The Live page).',
             'Background: the color behind everything on an audience screen, black until you choose one. Clear puts it back to black. A video switcher can key out a green one.'
           ],
           note: 'With two or more monitors connected, the output on the screen AutoSermon runs on starts switched off each time the app opens. Switch it on under Enabled to show the program there too.'
@@ -38,8 +39,17 @@ export const OUTPUTS: DocGroup = {
           ]
         },
         {
+          h: 'Several screens on one output',
+          p: 'One cable can carry two, three or four screens side by side, each with its own look.',
+          steps: [
+            'Under the monitor’s output, set Output target to 2 × 1, 3 × 1 or 2 × 2. For a part of any other size, choose Custom and type its position and size.',
+            'Under Alignment, choose the part this output fills.',
+            'Click Add output at the top of the Display card. The new output takes the next free part.'
+          ]
+        },
+        {
           h: 'Placeholders',
-          p: 'Add placeholder creates an output in a window with no monitor behind it. Move and resize it like any window.',
+          p: 'Add placeholder creates an output in a window with no monitor behind it. Move and resize it like any window, and choose its shape under Size.',
           list: [
             'Ask the assistant to set up sample screens for four placeholders: Stage and Confidence monitor are stage screens on the Current & next layout, Livestream has the Lower third themes on a green background for keying, and Audience has the Clean theme with the Upper half scripture and AI notes themes. Asking again updates those four, found by name, rather than adding more.',
             'A placeholder is removed with Remove beside its name. A monitor’s output can only be switched off, or removed once its monitor is unplugged (see Plugging and unplugging monitors).'
@@ -120,7 +130,7 @@ export const OUTPUTS: DocGroup = {
             'Choose the sound that plays with it: No sound, or one of the audio inputs below.',
             'Turn on Mirror for a camera facing the speaker, to flip it left to right.'
           ],
-          note: 'A device that is unplugged keeps its place and says not plugged in. Plug it back in and it is used again.'
+          note: 'A device that is unplugged keeps its place and shows as not connected. Plug it back in and it is used again.'
         },
         {
           h: 'Framing and Auto framing',
@@ -273,7 +283,7 @@ export const OUTPUTS: DocGroup = {
             'A red outline means it is on the screens. A dashed outline means it is up but the output is off.',
             'Right-click a prop to show or hide, edit, duplicate, rename or delete it. + makes a new prop and opens the Props editor.',
             'Filter finds a prop by name. The buttons beside it switch between a grid and a list, and Clear takes every prop down.',
-            'Transition, under the props, sets how long props and messages take to fade in and out: 0.6 seconds by default.',
+            'Transition, under the props, sets how they come up and go: None, Fade, Slide, Wipe, Zoom or Blur, how long it takes and, for Slide and Wipe, the side it comes from. A preview plays the one chosen. A prop with its own animations uses those instead.',
             'New libraries start with Announcement ticker, Lower third, Corner tag, Countdown, Website and Title card.'
           ],
           note: 'Props stay up when slides change and when the screens clear by themselves. Click the prop, or use Clear, Clear props (F4) or Clear all, to take it down. A slide action can take one down too.'
@@ -303,18 +313,19 @@ export const OUTPUTS: DocGroup = {
           h: 'Messages',
           p: 'A message is a line shown over everything else: a car with its lights on, a parent wanted in the nursery. Messages are in the Messages tab, beside Props.',
           list: [
-            'Click a message to show it, and again to take it down. Several can be up at once, above the props.',
-            'The pencil opens the message below the list: name, text, theme, a field for each fill-in, and Dismiss. Hide takes it down.',
+            'Show puts a message up, and Hide takes it down. Several can be up at once, above the props.',
+            'Click a message to open it: name, text, theme, a field for each fill-in, and Dismiss. Opening one does not put it up.',
             'Add token puts a fill-in in the text: any of your timers, Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
             '{Timer} is the Session timer. A message with it shows the timer under its text, with Reset and Start, and its type and time under the arrow. Set it there, for example Countdown to time 10:00 for “The service begins in {Timer}”. {Timer: Name} shows the timer of that name.',
             'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
             'Update shows new values on a message that is already up.',
+            'Transition, under the messages, sets how they come up and go. It has the same choices as the one under the props, and is set separately.',
             'Right-click a message to show or hide, edit, edit its theme, duplicate, rename or delete it. + makes a new one, Filter finds one by name or text, and Clear takes every message down.',
             'New libraries start with Announcement, Nursery call and Starting soon.',
             'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box that holds the words. New libraries start with Bottom ticker, Top banner, Corner notice and Alert.',
             'Phone page lists the message on the messages page for phones (see Web display and phone pages).'
           ],
-          note: 'A message set to Manually stays up until you click it or press Hide, or use Clear, Clear messages (F6) or Clear all. A slide action can take one down too.'
+          note: 'A message set to Manually stays up until you press Hide, or use Clear, Clear messages (F6) or Clear all. A slide action can take one down too.'
         }
       ]
     },
@@ -404,7 +415,7 @@ export const OUTPUTS: DocGroup = {
           h: 'What it shows',
           p: 'The web display follows the program: slides, verses, AI notes, the media layer, props and messages. It stays black while Audience is off, with a note in the corner saying why.',
           list: [
-            'Mirrors picks the screen whose layers and themes it follows: the theme slides take, and the themes verses and AI notes are set in, in the text boxes its look chooses. First active screen by default.',
+            'Screen sets whose layers and themes it follows: the theme slides take, and the themes verses and AI notes are set in, in the text boxes its look chooses. First active screen by default.',
             'Verse numbers and the translation follow Settings → Bible & AI → General. A reading stays in its first theme here: Then move to applies on the screens only.'
           ]
         },
@@ -433,7 +444,7 @@ export const OUTPUTS: DocGroup = {
           p: 'Nursery or welcome staff can put a message up from a phone. The page lists only messages with Phone page on, and uses the remote PIN.',
           steps: [
             'Set a PIN in Settings → Network → Remote control, if there is none.',
-            'In the Messages tab, open a message with the pencil and turn on Phone page.',
+            'In the Messages tab, click the message to open it and turn on Phone page.',
             'Copy the Messages page address from Settings → Network → Remote control. On the phone, open it and enter the PIN.'
           ],
           list: [

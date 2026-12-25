@@ -293,7 +293,7 @@ test.describe('the window and its editors', () => {
 
     await d.exercise('open_window', { window: 'recovered_changes' })
     expect(await ui<boolean>('draftRecoveryOpen')).toBe(true)
-    await expect(h.page.getByRole('dialog', { name: 'Recovered changes' })).toContainText('No unsaved changes were kept.')
+    await expect(h.page.getByRole('dialog', { name: 'Recovered changes' })).toContainText('No unsaved changes')
     await close()
   })
 
@@ -559,7 +559,7 @@ test.describe('what the screens show', () => {
     expect((await settings()).inputs).toMatchObject({ audio: [], video: [{ name: 'Ex pulpit camera', audioInputId: null }] })
     await d.exercise('remove_input', { input: 'Ex pulpit camera' })
     expect((await settings()).inputs.video).toEqual([])
-    await invoke(h.page, 'media:delete', added.id)
+    await invoke(h.page, 'media:delete', added.id, 'permanently')
   })
 
   test('clear, remove_output, and the output off again', async () => {

@@ -1,6 +1,6 @@
 /**
  * Microphone or camera access, on the page of the devices it keeps away
- * (Transcription, Inputs, Recorder). Drawn only while the system has not
+ * (Transcription, Inputs). Drawn only while the system has not
  * given it: with access there is nothing to do, so there is nothing to see.
  *
  * The answer is given outside the app, in the system's own prompt or its

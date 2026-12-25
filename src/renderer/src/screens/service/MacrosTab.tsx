@@ -19,6 +19,7 @@ import {
   withMacroMoved
 } from '@shared/macros'
 import { actionKey, newAction, summariseSlideActions, type ActionDraft } from '@shared/slide-actions'
+import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
 import { useStore } from '@/store'
 import { ConfirmDialog, PromptDialog, Select, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -114,7 +115,7 @@ export const MacrosTab: React.FC = () => {
     const { macro, cut } = clip
     // A cut macro comes back as itself, so the slides and macros that run it still do.
     const back = cut && !useStore.getState().macros.some((x) => x.id === macro.id)
-    const next = back ? macro : copyOfMacro(macro, nextMacroName(macros, macro.name))
+    const next = back ? macro : copyOfMacro(macro, copyName(macro.name, macros.map((x) => x.name)))
     try {
       await saveMacro(next, current?.id)
       if (back) clip = { macro, cut: false }
@@ -201,7 +202,7 @@ export const MacrosTab: React.FC = () => {
       },
       { label: 'Copy', onSelect: () => (clip = { macro, cut: false }) },
       { label: 'Paste', disabled: !clip, onSelect: () => void paste() },
-      { label: 'Duplicate', onSelect: () => void saveMacro(copyOfMacro(macro, nextMacroName(macros, macro.name)), current?.id).catch(fail('Could not duplicate')) },
+      { label: 'Duplicate', onSelect: () => void saveMacro(copyOfMacro(macro, copyName(macro.name, macros.map((x) => x.name))), current?.id).catch(fail('Could not duplicate')) },
       { sep: true },
       { label: 'Delete', danger: true, onSelect: () => setDeleting(macro) }
     ]
@@ -219,7 +220,7 @@ export const MacrosTab: React.FC = () => {
       label: 'Delete collection',
       danger: true,
       disabled: collections.length < 2,
-      title: collections.length < 2 ? 'There is always one collection' : undefined,
+      title: collections.length < 2 ? 'At least one collection is required' : undefined,
       onSelect: () => setDeletingCollection(true)
     }
   ]
@@ -398,7 +399,6 @@ export const MacrosTab: React.FC = () => {
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="Slides and macros that run it will skip it"
         confirmLabel="Delete"
         danger
         onConfirm={() => {
@@ -437,8 +437,7 @@ export const MacrosTab: React.FC = () => {
       />
       <ConfirmDialog
         open={deletingCollection}
-        title={`Delete “${current?.name ?? ''}”?`}
-        message="Its macros stay in your other collections"
+        title={`Delete collection “${current?.name ?? ''}”?`}
         confirmLabel="Delete"
         danger
         onConfirm={() => {

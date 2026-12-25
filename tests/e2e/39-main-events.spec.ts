@@ -38,6 +38,7 @@ import type {
   MainEvent,
   RecorderStatus,
   Settings,
+  StreamState,
   TimerState,
   TranscriptLine,
   TranscriptionStatus,
@@ -307,8 +308,8 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'settings:changed',
   'server:status',
   'recorder:status',
-  'recorder:command',
   'stream:state',
+  'stream:levels',
   'update:status',
   'account:changed',
   'account:signInResult',
@@ -600,28 +601,28 @@ test.describe('server:status', () => {
 /* ================================================================ recorder */
 
 test.describe('recorder:status', () => {
-  test('starting an audio recording pushes the track state and the disk figures', async () => {
+  test('starting a recording pushes its state and the disk figures', async () => {
     await clearEvents(h.page)
-    await invoke(h.page, 'recorder:start', 'audio')
+    await invoke(h.page, 'recorder:start')
 
-    const event = await waitFor(h.page, 'recorder:status', (e) => e.status.audio.state === 'recording')
-    expect(event.status.audio.file, 'a recording knows the file it is writing').toBeTruthy()
-    expect(event.status.video.state).toBe('idle')
+    const event = await waitFor(h.page, 'recorder:status', (e) => e.status.video.state === 'recording')
+    expect(event.status.video.file, 'a recording knows the file it is writing').toBeTruthy()
+    expect(event.status.audio.state).toBe('idle')
     expect(event.status.diskTotal, 'the disk gauge needs a real total').toBeGreaterThan(0)
 
     await expect
-      .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).audio.state)
+      .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).video.state)
       .toBe('recording')
 
     await clearEvents(h.page)
-    await invoke(h.page, 'recorder:stop', 'audio')
-    await waitFor(h.page, 'recorder:status', (e) => e.status.audio.state === 'idle')
+    await invoke(h.page, 'recorder:stop')
+    await waitFor(h.page, 'recorder:status', (e) => e.status.video.state === 'idle')
     await expect
-      .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).audio.state)
+      .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).video.state)
       .toBe('idle')
   })
 
-  test('a Capture action asks the operator window to record, and to stop, and the recorder does', async () => {
+  test('a Capture action starts the recording, and stops it', async () => {
     const now = Date.now()
     const macro = (id: string, op: 'start' | 'stop') => ({
       id,
@@ -638,16 +639,14 @@ test.describe('recorder:status', () => {
 
     await clearEvents(h.page)
     await invoke(h.page, 'program:triggerMacro', 'spec39-rec-start')
-    const asked = await waitFor(h.page, 'recorder:command', (e) => e.op === 'start')
-    expect(asked.op).toBe('start')
-    // As the Record key does: a take of the program video, and of the audio too when Audio only is on.
+    await waitFor(h.page, 'recorder:status', (e) => e.status.video.state === 'recording')
     await expect
       .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).video.state, { timeout: 20_000 })
       .toBe('recording')
 
     await clearEvents(h.page)
     await invoke(h.page, 'program:triggerMacro', 'spec39-rec-stop')
-    await waitFor(h.page, 'recorder:command', (e) => e.op === 'stop')
+    await waitFor(h.page, 'recorder:status', (e) => e.status.video.state === 'idle')
     await expect
       .poll(async () => {
         const rec = await storeState<RecorderStatus>(h.page, 'recorder')
@@ -664,16 +663,29 @@ test.describe('recorder:status', () => {
 
 test.describe('stream:state', () => {
   test('a change on the switcher reaches the window and its store', async () => {
-    await clearEvents(h.page)
-    await invoke(h.page, 'stream:setOverlay', false)
-    const event = await waitFor(h.page, 'stream:state', (e) => e.state.overlay === false)
-    expect(event.state.status).toBe('idle')
-    await expect.poll(async () => (await storeState<{ overlay: boolean }>(h.page, 'stream')).overlay).toBe(false)
+    const preview = async (): Promise<string | null> => (await storeState<StreamState>(h.page, 'stream')).switcher.preview
+    for (const source of ['bars', 'color:1']) {
+      await clearEvents(h.page)
+      await invoke(h.page, 'stream:preview', source)
+      const event = await waitFor(h.page, 'stream:state', (e) => e.state.switcher.preview === source)
+      expect(event.state.status).toBe('idle')
+      await expect.poll(preview).toBe(source)
+    }
+  })
+})
 
+test.describe('stream:levels', () => {
+  test('the meters are sent while the Live page is open, and stop when it closes', async () => {
     await clearEvents(h.page)
-    await invoke(h.page, 'stream:setOverlay', true)
-    await waitFor(h.page, 'stream:state', (e) => e.state.overlay === true)
-    await expect.poll(async () => (await storeState<{ overlay: boolean }>(h.page, 'stream')).overlay).toBe(true)
+    await invoke(h.page, 'stream:watch', true)
+    const event = await waitFor(h.page, 'stream:levels', undefined, 30_000)
+    expect(event.levels.master).toHaveLength(2)
+
+    await invoke(h.page, 'stream:watch', false)
+    await h.page.waitForTimeout(500)
+    await clearEvents(h.page)
+    await h.page.waitForTimeout(1000)
+    expect(await seen(h.page, 'stream:levels')).toHaveLength(0)
   })
 })
 

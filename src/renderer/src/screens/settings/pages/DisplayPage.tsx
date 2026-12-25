@@ -13,6 +13,7 @@ import { useStore } from '@/store'
 import { Badge, Button, Card, Empty, Row, useToast } from '@/components/ui'
 import { ThemeSelect } from '@/components/ThemePicker'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
+import { isAudienceOutput } from '@shared/stage'
 import { OutputsCard } from './OutputsCard'
 import { LooksCard } from './LooksCard'
 import {
@@ -70,7 +71,6 @@ const ScreensTab: React.FC = () => {
       <Card title="Output">
         <SwitchRow
           label="Screens on at launch"
-          desc="When a screen is on another monitor or is a placeholder"
           checked={settings.display.outputOnLaunch !== false}
           onChange={(outputOnLaunch) => void patchSettings({ display: { outputOnLaunch } })}
         />
@@ -78,7 +78,7 @@ const ScreensTab: React.FC = () => {
       <Card title="Automatic slides">
         <NumberRow
           label="Clear after"
-          desc="Clears auto-shown slides left unchanged; 0 turns it off"
+          desc="0 is off"
           value={seconds}
           min={0}
           max={3600}
@@ -95,7 +95,6 @@ const ScreensTab: React.FC = () => {
       <Card title="Video">
         <SelectRow
           label="Playback size"
-          desc="Large videos and pictures show from a lighter copy"
           value={settings.display.videoPlayback ?? 'auto'}
           options={[
             { value: 'auto', label: '1080p' },
@@ -228,7 +227,7 @@ const WebTab: React.FC = () => {
         {!webGate.allowed && <LockNote gate={webGate} />}
         <SwitchRow
           label="Web display"
-          desc="Show the audience screen in a browser on your network"
+          desc="Shows the audience screen in a browser"
           checked={web.enabled}
           disabled={busy || !webGate.allowed}
           onChange={(next) => void toggle(next)}
@@ -263,17 +262,16 @@ const WebTab: React.FC = () => {
               </Button>
             }
           >
-            The local server is stopped
+            Local server is stopped
           </NoteRow>
         ) : null}
         <SelectRow
-          label="Mirrors"
-          desc="Screen whose theme it follows"
+          label="Screen"
           value={web.outputId ?? ''}
           options={[
             { value: '', label: 'First active screen' },
             // Audience screens: the browser paints the program, not a stage layout.
-            ...outputs.filter((o) => o.role !== 'stage' || o.id === web.outputId).map((o) => ({ value: o.id, label: o.name }))
+            ...outputs.filter((o) => isAudienceOutput(o) || o.id === web.outputId).map((o) => ({ value: o.id, label: o.name }))
           ]}
           onChange={(outputId) => void patchSettings({ display: { web: { outputId: outputId || null } } })}
         />

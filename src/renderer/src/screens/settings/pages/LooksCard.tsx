@@ -17,10 +17,11 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import type { Look, LookScreen, Output, OutputLayers, Theme } from '@shared/types'
+import { copyName } from '@shared/copy-name'
 import { lookScreenOf } from '@shared/looks'
 import { coerceOutputLayers } from '@shared/props'
 import { makeId } from '@shared/defaults'
-import { isStageOutput } from '@shared/stage'
+import { isAudienceOutput, isStageOutput } from '@shared/stage'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { noteBoxesIn, verseBoxesIn } from '@shared/verse-slide'
 import { useStore } from '@/store'
@@ -206,15 +207,15 @@ export const LooksCard: React.FC = () => {
     )
   }
 
-  /** A row of the matrix: a cell per screen, a dash on a stage screen, which paints its stage layout. */
+  /** A row of the matrix: a cell per screen, a dash on one that paints its stage layout or the switcher's picture. */
   const matrixRow = (key: string, label: string, sub: boolean, body: (o: Output) => React.ReactNode): React.ReactNode => (
     <tr key={key}>
       <th scope="row" style={sub ? subHead : rowHead}>
         {label}
       </th>
       {outputs.map((o) =>
-        isStageOutput(o) ? (
-          <td key={o.id} style={{ ...(sub ? subCell : cell), color: 'var(--fg-faint)' }} title="Stage screen">
+        !isAudienceOutput(o) ? (
+          <td key={o.id} style={{ ...(sub ? subCell : cell), color: 'var(--fg-faint)' }} title={isStageOutput(o) ? 'Stage screen' : 'Live screen'}>
             {sub ? '' : '–'}
           </td>
         ) : (
@@ -229,7 +230,6 @@ export const LooksCard: React.FC = () => {
   return (
     <Card
       title="Looks"
-      desc="Slides include scripture and AI notes"
       actions={
         <>
           <Button size="sm" onClick={() => setNaming({ mode: 'new', look: null })}>
@@ -265,7 +265,7 @@ export const LooksCard: React.FC = () => {
             <Button size="sm" onClick={() => setNaming({ mode: 'duplicate', look })}>
               Duplicate
             </Button>
-            <Button size="sm" disabled={looks.length < 2} title={looks.length < 2 ? 'The screens need one look' : undefined} onClick={() => setRemoving(look)}>
+            <Button size="sm" disabled={looks.length < 2} title={looks.length < 2 ? 'At least one look is required' : undefined} onClick={() => setRemoving(look)}>
               Remove
             </Button>
           </div>
@@ -288,9 +288,9 @@ export const LooksCard: React.FC = () => {
                       {label}
                     </th>
                     {outputs.map((o) =>
-                      // A stage screen paints its stage layout, not the program's layers.
-                      isStageOutput(o) ? (
-                        <td key={o.id} style={{ ...cell, color: 'var(--fg-faint)' }} title="Stage screen">
+                      // A stage screen paints its stage layout and a Live screen the switcher's picture, not the program's layers.
+                      !isAudienceOutput(o) ? (
+                        <td key={o.id} style={{ ...cell, color: 'var(--fg-faint)' }} title={isStageOutput(o) ? 'Stage screen' : 'Live screen'}>
                           –
                         </td>
                       ) : (
@@ -328,7 +328,7 @@ export const LooksCard: React.FC = () => {
         open={naming !== null}
         title={naming?.mode === 'rename' ? 'Rename look' : naming?.mode === 'duplicate' ? 'Duplicate look' : 'New look'}
         label="Name"
-        defaultValue={naming?.mode === 'rename' ? (naming.look?.name ?? '') : naming?.mode === 'duplicate' ? `${naming.look?.name ?? 'Look'} copy` : ''}
+        defaultValue={naming?.mode === 'rename' ? (naming.look?.name ?? '') : naming?.mode === 'duplicate' ? copyName(naming.look?.name ?? 'Look', looks.map((l) => l.name)) : ''}
         placeholder="Worship"
         confirmLabel={naming?.mode === 'rename' ? 'Rename' : 'Create'}
         onClose={() => setNaming(null)}
@@ -350,7 +350,7 @@ export const LooksCard: React.FC = () => {
       <ConfirmDialog
         open={removing !== null}
         title={`Remove “${removing?.name ?? ''}”?`}
-        message={removing?.id === liveLookId ? 'The screens switch to the first look left.' : undefined}
+        message={removing?.id === liveLookId ? 'This look is live' : undefined}
         confirmLabel="Remove"
         danger
         onClose={() => setRemoving(null)}

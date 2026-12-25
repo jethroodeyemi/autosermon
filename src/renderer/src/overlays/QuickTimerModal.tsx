@@ -129,7 +129,7 @@ export const QuickTimerModal: React.FC = () => {
             <TimerSelect size="md" value={timerId} onChange={(id) => setTimerId(timerIdOf(id))} />
           </label>
         )}
-        {running && <p className={s.quickTimerNote}>Replaces the timer that is running</p>}
+        {running && <p className={s.quickTimerNote}>Replaces the running timer</p>}
       </div>
     </Modal>
   )

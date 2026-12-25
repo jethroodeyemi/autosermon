@@ -43,7 +43,7 @@ const settingAt = (root: unknown, path: string): unknown => {
   return value === undefined && INDEX_KEYS.has(path) ? 0 : value
 }
 
-const SETTINGS_PAGES = ['account', 'version', 'transcription', 'bible', 'ai', 'display', 'inputs', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'network', 'midi', 'hotkeys'] as const
+const SETTINGS_PAGES = ['account', 'version', 'transcription', 'bible', 'ai', 'display', 'inputs', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'live', 'network', 'midi', 'hotkeys'] as const
 
 /** A refusal that sends the operator to type a secret where it belongs. */
 const secretRefusal = (page: string, what: string): ActionError =>
@@ -161,7 +161,7 @@ const askWhereItGoes = async (env: ActionEnv, action: string, a: Record<string, 
 
 const MIDI_ACTIONS: MidiAction[] = ['nextSlide', 'prevSlide', 'clearOutput', 'clearSlideLayer', 'clearMediaLayer', 'clearPropsLayer', 'clearMessagesLayer', 'clearVideoInputLayer', 'clearAudioLayer', 'timerStart', 'timerPause', 'timerReset', 'stageGoNext', 'toggleTranscription']
 
-const SCREENS = ['service', 'verses', 'timer', 'recorder', 'stream', 'settings'] as const
+const SCREENS = ['service', 'verses', 'timer', 'live', 'settings'] as const
 
 export const systemActions: ActionSpec[] = [
   /* ------------------------------------------------------------ settings */
@@ -191,7 +191,12 @@ export const systemActions: ActionSpec[] = [
       return {
         summary: `Set ${path} to ${JSON.stringify(after)}`,
         data: { path, value: after, was: before },
-        link: link('Settings', { kind: 'settings', page: SETTINGS_PAGES.includes(page as never) ? page : 'account' })
+        link:
+          page === 'rail:props'
+            ? link('Props', { kind: 'rail', tab: 'props' })
+            : page === 'rail:messages'
+              ? link('Messages', { kind: 'rail', tab: 'messages' })
+              : link('Settings', { kind: 'settings', page: SETTINGS_PAGES.includes(page as never) ? page : 'account' })
       }
     }
   },
@@ -940,7 +945,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_screen',
     domain: 'ui',
-    summary: 'Open a main screen: service (Presentation), verses (Bible), timer (Schedule), recorder, stream, settings.',
+    summary: 'Open a main screen: service (Presentation), verses (Bible), timer (Schedule), live, settings.',
     risk: 'read',
     runs: 'renderer',
     store: ['setScreen', 'showPlaylist'],
@@ -953,7 +958,7 @@ export const systemActions: ActionSpec[] = [
     risk: 'read',
     runs: 'renderer',
     store: ['setSettingsPage'],
-    notes: 'Pages: account, version (named General: the pages shown, setup, updates), transcription (speech, microphone, requests from the room, how long transcripts are kept), bible (tabs Detection, AI notes, General, Translations), ai, display (named Outputs: Screens, Web display), inputs (Video, Audio), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), recorder, stream (Stream, Switcher, Automatic switching), network, midi, hotkeys.',
+    notes: 'Pages: account, version (named General: the pages shown, setup, updates), transcription (speech, microphone, requests from the room, how long transcripts are kept), bible (tabs Detection, AI notes, General, Translations), ai, display (named Outputs: Screens, Web display), inputs (Video, Audio), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), live (Switcher, Recording, Streaming, Automatic switching), network, midi, hotkeys.',
     args: object({ page: oneOf(SETTINGS_PAGES, 'Which page.'), tab: opt(str('Tab on that page.')) })
   },
   {

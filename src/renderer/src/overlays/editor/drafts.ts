@@ -17,11 +17,14 @@
  *
  * Pure, so the rules are tested without React (tests/unit/editor-drafts.test.ts).
  */
-import type { Id, ServiceItem, Slide } from '@shared/types'
+import type { Id, ServiceItem, Slide, SlideCanvas } from '@shared/types'
+import { resizeSlide, sameSize, sizeOf, withSize } from '@shared/sizes'
 
 /** Everything the editor may change before Save. */
 export interface EditorDoc {
   slides: Slide[]
+  /** A presentation's size, every slide's; absent is the usual, and a theme's or a prop's is its one slide's. */
+  size?: SlideCanvas
   /** Item name, or the theme name when a theme is being edited. */
   name: string
   artist: string
@@ -34,6 +37,16 @@ export interface EditorDoc {
 }
 
 export const HISTORY_LIMIT = 50
+
+/** What the document's slides measure. */
+export const docSize = (doc: EditorDoc): SlideCanvas => doc.size ?? sizeOf(doc.slides[0])
+
+/** The document in another size, its design with it. An item keeps its size; a theme or a prop has it on its slide. */
+export const docInSize = (doc: EditorDoc, size: SlideCanvas, ofItem: boolean): EditorDoc => {
+  if (sameSize(docSize(doc), size)) return doc
+  const resized = { ...doc, slides: doc.slides.map((sl) => resizeSlide(sl, size)) }
+  return ofItem ? withSize(resized, size) : resized
+}
 
 /** One document's undo stack. */
 export interface History {
@@ -173,8 +186,9 @@ export const reverted = (d: Drafts): Drafts => withCurrent(d, (h) => committed(h
 export const itemChanges = (
   was: EditorDoc,
   now: EditorDoc
-): Partial<Pick<ServiceItem, 'slides' | 'name' | 'artist' | 'copyright' | 'ccli'>> => ({
+): Partial<Pick<ServiceItem, 'slides' | 'size' | 'name' | 'artist' | 'copyright' | 'ccli'>> => ({
   ...(now.slides !== was.slides ? { slides: now.slides } : {}),
+  ...(sameSize(docSize(now), docSize(was)) ? {} : { size: now.size }),
   // A name cleared out is no name to save.
   ...(now.name !== was.name && now.name.trim() ? { name: now.name.trim() } : {}),
   ...(now.artist !== was.artist ? { artist: now.artist } : {}),
@@ -219,6 +233,7 @@ export const renamed = (d: Drafts, key: string, name: string): Drafts => {
   // A draft whose only change was its name has none left: the library has that name now.
   const same =
     present.slides === saved.slides &&
+    present.size === saved.size &&
     present.artist === saved.artist &&
     present.copyright === saved.copyright &&
     present.ccli === saved.ccli &&

@@ -250,7 +250,7 @@ const mod: ServiceModule = {
     ctx.handle('bible:uninstall', async (id: string): Promise<void> => {
       const installed = active.installed()
       if (installed.length <= 1 && installed.some((t) => normaliseId(t.id) === normaliseId(id))) {
-        ctx.toast('warn', 'That is your only Bible translation. Install another before removing this one.')
+        ctx.toast('warn', 'Install another translation first.')
         return
       }
 

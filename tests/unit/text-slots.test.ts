@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { builtInThemes, defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import { matchSlots, normalName, roleOf, themeTextLayers, freeName, MAIN_SLOT } from '../../src/shared/text-slots'
 import { slideThemeId, themeItemSlide, themeSampleSlide } from '../../src/shared/theming'
+import { verseSlide } from '../../src/shared/verse-slide'
 import { applyThemeToSlide } from '../../src/renderer/src/lib/theme'
 import { coerceTheme } from '../../src/main/services/formats'
 import { nameTextBoxes } from '../../src/main/services/library'
@@ -255,5 +256,47 @@ describe('the order of a theme’s pieces and a slide’s', () => {
     const read = coerceTheme({ ...theme({ layers: [banner] }), stack: ['layer:banner', 'text:main', 'text:main', 42, 'nonsense'] })!
     expect(read.stack).toEqual(['layer:banner', 'text:main'])
     expect(coerceTheme({ ...theme(), stack: 'layer:banner' })!.stack).toBeUndefined()
+  })
+})
+
+describe('a theme’s text boxes changed like any layer', () => {
+  const slide = (): Slide => ({ ...textSlide('x'), layers: [box('a', 'Title', 'T'), box('b', 'Text', 'W')] })
+  const shown = (s: Slide): Array<[string, boolean]> => s.layers.map((l) => [l.id, l.visible])
+
+  it('keeps the name, hidden, locked and deleted through a save', () => {
+    const kept = coerceTheme(JSON.parse(JSON.stringify(theme({ textName: 'Lyrics', textHidden: true, textLocked: true, textRemoved: true, textSlots: [{ ...theme().textSlots![0]!, hidden: true, locked: true }] }))))!
+    expect(kept).toMatchObject({ textName: 'Lyrics', textHidden: true, textLocked: true, textRemoved: true })
+    expect(kept.textSlots![0]).toMatchObject({ hidden: true, locked: true })
+  })
+
+  it('hides slides’ words of a hidden box, and the next theme shows them again', () => {
+    const hidden = themeItemSlide(slide(), theme({ textHidden: true }))
+    expect(shown(hidden)).toEqual([['a', true], ['b', false]])
+    expect(shown(applyThemeToSlide(slide(), theme({ textHidden: true })))).toEqual([['a', true], ['b', false]])
+    expect(shown(themeItemSlide(hidden, theme()))).toEqual([['a', true], ['b', true]])
+  })
+
+  it('leaves words hidden by hand hidden', () => {
+    const s = slide()
+    s.layers[1] = { ...s.layers[1]!, visible: false }
+    expect(shown(themeItemSlide(themeItemSlide(s, theme({ textHidden: true })), theme()))).toEqual([['a', true], ['b', false]])
+  })
+
+  it('a renamed main box still takes what matches no other, and its own name', () => {
+    const t = theme({ textName: 'Lyrics' })
+    const m = matchSlots([box('a', 'Lyrics'), box('b', 'Line 1')], t)
+    expect(m.get('a')!.slot.name).toBe('Lyrics')
+    expect(m.get('b')!.slot.id).toBe('main')
+    expect(themeSampleSlide(t).layers[0]!.name).toBe('Lyrics')
+  })
+
+  it('with the main box deleted, words take the first box left; with none, they keep their own look', () => {
+    expect(matchSlots(slide().layers, theme({ textRemoved: true })).get('b')!.slot.name).toBe('Title')
+    const bare = theme({ textRemoved: true, textSlots: undefined })
+    const out = themeItemSlide(slide(), bare).layers as TextLayer[]
+    expect(out.map((l) => l.style.color)).toEqual(['#123456', '#123456'])
+    expect(themeSampleSlide(bare).layers).toEqual([])
+    const verse = verseSlide({ type: 'scripture', ref: 'John 1:1', translation: 'KJV', verses: [{ book: 'John', bookIndex: 42, chapter: 1, verse: 1, text: 'In' }] } as never, bare)
+    expect(verse.layers).toHaveLength(1)
   })
 })

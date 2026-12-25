@@ -175,7 +175,7 @@ test.describe('media library', () => {
 
     await invoke(h.page, 'media:reveal', imported[0].id).catch(() => undefined)
 
-    await invoke(h.page, 'media:delete', imported[0].id)
+    await invoke(h.page, 'media:delete', imported[0].id, 'permanently')
     const cleaned = await invoke<MediaAsset[]>(h.page, 'media:list')
     expect(cleaned.some((m) => m.id === imported[0].id)).toBe(false)
   })

@@ -14,12 +14,14 @@
  * seconds.
  *
  * Its picture is framed as the input says (Settings → Inputs → Framing):
- * zoomed, panned and tilted, or following the person in it.
+ * zoomed, panned and tilted, or following the person in it. Its levels and
+ * its focus, shutter and white balance are those set on the Live page.
  */
-import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MediaCrop, VideoInput } from '@shared/types'
-import { resolutionSize } from '@shared/inputs'
+import { pictureFilter, resolutionSize } from '@shared/inputs'
 import { useFramedPicture } from '@/framing/useFramedPicture'
+import { applyOwn } from '@/live/ownControls'
 import { closeStream, deviceFailure, listDevices, openCamera, type DeviceFailure } from '@/stream/devices'
 import { CameraIcon } from '@/components/ui'
 
@@ -73,6 +75,14 @@ export const LiveInput: React.FC<{
   const index = input?.deviceIndex ?? 0
   const resolution = input?.resolution ?? 'auto'
   const frameRate = input?.frameRate ?? 30
+  // The camera's own controls, set as it opens and as they are changed.
+  const track = useRef<MediaStreamTrack | null>(null)
+  const own = useRef(input?.camera)
+  own.current = input?.camera
+  const ownKey = JSON.stringify(input?.camera ?? null)
+  useEffect(() => {
+    if (track.current) void applyOwn(track.current, own.current)
+  }, [ownKey])
   useFramedPicture(video, input, Boolean(live && input && !holed), fit, crop)
   /*
    * A layout effect, so a page kept hidden (App's Freeze) lets go of the
@@ -118,7 +128,9 @@ export const LiveInput: React.FC<{
         }
         stream = opened
         open = true
-        const id = opened.getVideoTracks()[0]?.getSettings().deviceId
+        track.current = opened.getVideoTracks()[0] ?? null
+        if (track.current) void applyOwn(track.current, own.current)
+        const id = track.current?.getSettings().deviceId
         if (id && !mine) home.current = { key, id }
         opened.getVideoTracks().forEach((t) => t.addEventListener('ended', ended))
         setFailure(null)
@@ -136,6 +148,7 @@ export const LiveInput: React.FC<{
       navigator.mediaDevices.removeEventListener('devicechange', changed)
       stream?.getVideoTracks().forEach((t) => t.removeEventListener('ended', ended))
       if (video.current) video.current.srcObject = null
+      track.current = null
       closeStream(stream)
     }
   }, [live, device, index, resolution, frameRate, attempt])
@@ -164,11 +177,11 @@ export const LiveInput: React.FC<{
         muted
         playsInline
         // Its transform is the framing's (useFramedPicture): turned round first, then framed, then zoomed in its box, so a mirrored camera still moves the way the operator drags it.
-        style={{ ...FILL, objectFit: fit }}
+        style={{ ...FILL, objectFit: fit, filter: pictureFilter(input.picture) || undefined }}
       />
       {failure && device && showMissing && (
         <div style={{ ...FILL, display: 'grid', placeContent: 'center', gap: 2, padding: 6, textAlign: 'center', color: '#a1a1aa', fontSize: 12 }} data-video-input-failure={failure}>
-          <span>{failure === 'missing' ? `${input.name} is not plugged in` : `Could not open ${input.name}`}</span>
+          <span>{failure === 'missing' ? `${input.name} is not connected` : `Could not open ${input.name}`}</span>
           {failure !== 'missing' && <span style={{ fontSize: 11, color: '#71717a' }}>{failure === 'denied' ? 'Allow the camera in Settings → Inputs' : 'Close other apps using it'}</span>}
         </div>
       )}

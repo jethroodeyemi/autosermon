@@ -69,7 +69,7 @@ test('Remove: enabled above one translation, refused at the last, and the bundle
   await expect(kjvRow.getByRole('button', { name: 'Remove' })).toBeEnabled()
 
   await webRow.getByRole('button', { name: 'Remove' }).click()
-  await expect(h.page.getByRole('dialog')).toContainText('Remove World English Bible?')
+  await expect(h.page.getByRole('dialog')).toContainText('Remove “World English Bible”?')
   await h.page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
   await expect(rows).toHaveCount(1)
   await expect(kjvRow.getByRole('button', { name: 'Remove' })).toBeDisabled()

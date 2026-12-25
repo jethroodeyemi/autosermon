@@ -501,7 +501,7 @@ describe('who is refused, and why', () => {
     const token = device('org-pro', 'PRO')
     spend('org-pro', 'pro', 40_000)
     const body = await (await chat(request(token, hello))).json()
-    expect(body.error).toBe('This month’s AI credits are used up; add an AI provider key to keep going.')
+    expect(body.error).toBe('This month’s AI credits are used up; add an AI provider key.')
   })
 
   it('lets the last credit be spent', async () => {
@@ -516,7 +516,7 @@ describe('who is refused, and why', () => {
     expect(res.status).toBe(403)
     expect(await res.json()).toMatchObject({
       code: 'inactive',
-      error: 'Your AutoSermon subscription is inactive; update billing in the workspace.'
+      error: 'Your subscription is inactive. Update your billing details.'
     })
     expect(upstream).not.toHaveBeenCalled()
   })
@@ -605,7 +605,7 @@ describe('with Pro switched off', () => {
     const token = device('org-std', 'STANDARD')
     spend('org-std', 'standard', 15_000)
     const body = await (await chat(request(token, hello))).json()
-    expect(body.error).toBe('This month’s AI credits are used up; add an AI provider key to keep going.')
+    expect(body.error).toBe('This month’s AI credits are used up; add an AI provider key.')
   })
 })
 

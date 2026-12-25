@@ -151,7 +151,7 @@ test('Escape in a confirm closes the confirm, and the window it was asked from s
   await media.locator('button[aria-pressed]', { hasText: picture.name }).first().click()
   await media.getByRole('button', { name: 'Delete', exact: true }).click()
 
-  const ask = h.page.getByRole('dialog', { name: 'Delete this media file?' })
+  const ask = h.page.getByRole('dialog', { name: `Delete “${picture.name}”?` })
   await expect(ask).toBeVisible()
   // A deletion waits on Cancel, so Enter never deletes.
   await expect(ask.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()

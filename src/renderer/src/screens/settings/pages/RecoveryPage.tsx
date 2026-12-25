@@ -27,12 +27,6 @@ const contents = (d: DeletedEntry): string => {
  * and a folder holding only folders read "and its 0 slides"; it goes with
  * everything in it, so it says that.
  */
-const purgeMessage = (d: DeletedEntry): string => {
-  if (d.kind === 'playlist' || d.kind === 'schedule') return `“${d.name}” cannot be recovered after this.`
-  if (d.kind === 'folder') return `“${d.name}” and everything in it cannot be recovered after this.`
-  return `“${d.name}” and its ${plural(d.slides, 'slide')} cannot be recovered after this.`
-}
-
 export const RecoveryPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
@@ -145,10 +139,9 @@ export const RecoveryPage: React.FC = () => {
 
       <ConfirmDialog
         open={purging !== null}
-        title="Delete permanently"
+        title={`Permanently delete “${purging?.name ?? ''}”${purging?.kind === 'folder' ? ' and its contents' : ''}?`}
         danger
         confirmLabel="Delete"
-        message={purging ? purgeMessage(purging) : undefined}
         onConfirm={() => {
           if (purging) void purge(purging.id)
         }}
@@ -157,10 +150,9 @@ export const RecoveryPage: React.FC = () => {
 
       <ConfirmDialog
         open={emptyOpen}
-        title="Empty recovery"
+        title={`Permanently delete ${plural(deleted.length, 'item')}?`}
         danger
-        confirmLabel="Empty recovery"
-        message={`${deleted.length} deleted item${deleted.length === 1 ? '' : 's'} will be removed for good.`}
+        confirmLabel="Delete"
         onConfirm={() => void purge()}
         onClose={() => setEmptyOpen(false)}
       />

@@ -13,7 +13,8 @@ import type { AudioTransport, MediaAsset } from '@shared/types'
 import { browsableMedia } from '@shared/media'
 import { useStore } from '@/store'
 import { keyLabel } from '@/lib/chord'
-import { ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { DeleteMediaDialog } from '@/components/media/DeleteMedia'
 import { AUDIO_EXT } from '@/components/media/shared'
 import { droppedFiles, folderDropWarning } from '@/lib/mediaBin'
 import { useTrackLength, wantedAt } from '@/components/ProgramSound'
@@ -220,7 +221,7 @@ export const AudioTab: React.FC = () => {
   const { menu, openAt } = useMenu()
   const [filter, setFilter] = useState('')
   const [renaming, setRenaming] = useState<MediaAsset | null>(null)
-  const [deleting, setDeleting] = useState<MediaAsset | null>(null)
+  const [doomed, setDoomed] = useState<MediaAsset[] | null>(null)
   const [fileOver, setFileOver] = useState(false)
 
   const tracks = useMemo(() => [...audioFiles].sort((a, b) => byName.compare(a.name, b.name)), [audioFiles])
@@ -249,8 +250,7 @@ export const AudioTab: React.FC = () => {
     const other = added.length - sound
     if (sound) push('success', `Added ${sound} audio ${sound === 1 ? 'file' : 'files'}.`)
     // Pictures and video dropped here still land in the library, where the dock shows them.
-    if (other === 1) push('info', '1 file is not audio. It is in the media dock.')
-    else if (other) push('info', `${other} files are not audio. They are in the media dock.`)
+    if (other) push('info', `Added ${other} ${other === 1 ? 'file' : 'files'} to the media dock.`)
   }
   const add = async (): Promise<void> => {
     try {
@@ -279,7 +279,7 @@ export const AudioTab: React.FC = () => {
     ...(current?.id === a.id ? [{ label: paused ? 'Resume' : 'Pause', onSelect: () => send({ action: paused ? 'play' : 'pause' }) }] : []),
     { label: 'Rename', onSelect: () => setRenaming(a) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(a) }
+    { label: 'Delete', danger: true, onSelect: () => setDoomed([a]) }
   ]
 
   // The rows' handlers: one object for the tab's life, so a memoised row never draws again for a new function.
@@ -354,25 +354,13 @@ export const AudioTab: React.FC = () => {
         }}
         onClose={() => setRenaming(null)}
       />
-      <ConfirmDialog
-        open={deleting !== null}
-        title="Delete this audio file?"
-        danger
-        confirmLabel="Delete"
-        message={`${deleting?.name ?? ''} is removed from the media library.`}
-        onConfirm={() => {
-          const target = deleting
-          if (!target) return
-          void (async () => {
-            try {
-              if (current?.id === target.id) await clearAudio()
-              await window.autosermon['media:delete'](target.id)
-            } catch (err) {
-              push('error', `Could not delete that file. ${errorText(err)}`)
-            }
-          })()
+      <DeleteMediaDialog
+        assets={doomed}
+        // A file that is playing cannot go, so the track stops first.
+        before={async (list) => {
+          if (list.some((a) => a.id === current?.id)) await clearAudio()
         }}
-        onClose={() => setDeleting(null)}
+        onClose={() => setDoomed(null)}
       />
     </>
   )

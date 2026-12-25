@@ -181,7 +181,7 @@ export const NetworkPage: React.FC = () => {
                 </Button>
               }
             >
-              Still on port {server.port} until the server restarts
+              Restart the server to use the new port
             </NoteRow>
           ) : null}
           <SwitchRow
@@ -208,7 +208,7 @@ export const NetworkPage: React.FC = () => {
             onCommit={(raw) => patchSettings({ network: { remote: { pin: pinOf(raw) } } })}
           />
           {!net.remote.pin ? (
-            <NoteRow tone="warn">Locked until a PIN is set</NoteRow>
+            <NoteRow tone="warn">Set a PIN to use remote control</NoteRow>
           ) : server.running && server.remoteUrl ? (
             <>
               <InfoRow
@@ -232,14 +232,14 @@ export const NetworkPage: React.FC = () => {
               />
             </>
           ) : (
-            <NoteRow tone="warn">Start the local server to reach this page</NoteRow>
+            <NoteRow tone="warn">Local server is stopped</NoteRow>
           )}
         </Card>
 
         <Card title="Remote media">
           <SwitchRow
             label="Upload page"
-            desc="Devices on your network can upload images and videos"
+            desc="Upload media from a phone or computer"
             checked={net.remoteMedia.enabled}
             onChange={(enabled) => void patchSettings({ network: { remoteMedia: { enabled } } })}
           />
@@ -265,7 +265,7 @@ export const NetworkPage: React.FC = () => {
             />
           ) : null}
           {net.remoteMedia.enabled && !server.running ? (
-            <NoteRow tone="warn">Start the local server to reach this page</NoteRow>
+            <NoteRow tone="warn">Local server is stopped</NoteRow>
           ) : null}
         </Card>
 
@@ -286,7 +286,7 @@ export const NetworkPage: React.FC = () => {
             none of this does anything at all — and the card said nothing.
           */}
           {net.syncMode !== 'off' && !server.running && (
-            <NoteRow tone="warn">Start the local server to sync</NoteRow>
+            <NoteRow tone="warn">Local server is stopped</NoteRow>
           )}
           {/*
             Peers show whatever the mode. The list is also who may load this
@@ -323,7 +323,6 @@ export const NetworkPage: React.FC = () => {
               )}
               <ActionRow
                 label="Peers"
-                desc="Can also load this computer’s schedule"
                 button="Add peer"
                 onClick={() => setAddPeer(true)}
               />
@@ -368,7 +367,7 @@ export const NetworkPage: React.FC = () => {
         <Card title="HTTP API">
           <SwitchRow
             label="Enable API"
-            desc="Let other apps control AutoSermon over HTTP"
+            desc="Control AutoSermon from other apps"
             checked={net.api.enabled}
             onChange={(enabled) => void patchSettings({ network: { api: { enabled } } })}
           />
@@ -400,7 +399,7 @@ export const NetworkPage: React.FC = () => {
             }
           />
           {net.api.enabled && !net.api.token ? (
-            <NoteRow tone="warn">Generate a token to authorise requests</NoteRow>
+            <NoteRow tone="warn">Generate a token to use the API</NoteRow>
           ) : null}
           <ActionRow
             label="Documentation"
@@ -429,12 +428,10 @@ export const NetworkPage: React.FC = () => {
 
       <ConfirmDialog
         open={regenOpen}
-        title={net.api.token ? 'Regenerate API token' : 'Generate API token'}
+        title={net.api.token ? 'Regenerate API token?' : 'Generate API token?'}
         confirmLabel={net.api.token ? 'Regenerate' : 'Generate'}
         danger={Boolean(net.api.token)}
-        message={
-          net.api.token ? 'Apps using the old token will stop working.' : 'Create a token for the HTTP API?'
-        }
+        message={net.api.token ? 'Apps using the current token will lose access' : undefined}
         onConfirm={() => {
           void patchSettings({ network: { api: { token: newApiToken() } } }).then(
             () => push('success', 'API token generated.'),

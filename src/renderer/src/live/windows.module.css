@@ -1,0 +1,122 @@
+/* ============================================================
+   A switcher's multiview: Preview and Program over its sources,
+   on the Live page and on a Live screen. Dark in both themes.
+   ============================================================ */
+
+.fill {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.windows {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+
+.monitors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.tiles {
+  display: grid;
+}
+
+.monitor,
+.tile {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  overflow: hidden;
+  user-select: none;
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+/* The tally is drawn over the picture's edge, so it takes none of it away and moves nothing. */
+.monitor::after,
+.tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  border: 1px solid #2c2c30;
+  pointer-events: none;
+}
+
+.monitor.onProgram::after,
+.tile.onProgram::after {
+  border: 2px solid #e5484d;
+}
+
+.monitor.onPreview::after,
+.tile.onPreview::after {
+  border: 2px solid #46a758;
+}
+
+.picture {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.label {
+  position: absolute;
+  z-index: 11;
+  left: 50%;
+  bottom: 5%;
+  transform: translateX(-50%);
+  max-width: 84%;
+  padding: 1px 8px 2px;
+  border-radius: 3px;
+  background: rgba(20, 20, 22, 0.78);
+  color: #f2f2f4;
+  /* As big on a wall as on the page: by the width of the whole. */
+  font-size: clamp(11px, 0.85cqi, 48px);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tile .label {
+  max-width: 96%;
+  padding: 1px 5px 2px;
+  font-size: clamp(10.5px, 0.8cqi, 44px);
+}
+
+.monitor .label {
+  font-size: clamp(12px, 1cqi, 56px);
+  bottom: 3%;
+}
+
+.onProgram .label {
+  background: rgba(201, 48, 54, 0.92);
+}
+
+.onPreview .label {
+  background: rgba(47, 129, 66, 0.92);
+}
+
+.said {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  font-size: clamp(12px, 0.9cqi, 48px);
+  color: #8b8b93;
+}
+
+.tile .said {
+  padding: 2px 10px;
+  font-size: clamp(11px, 0.8cqi, 44px);
+  line-height: 1.2;
+}

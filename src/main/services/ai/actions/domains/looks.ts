@@ -5,23 +5,25 @@
  * with their objects (the stage layout editor), plus the stage message and
  * the stage layout each stage screen is on.
  */
-import { CANVAS, defaultTextStyle, makeId, stageTextStyle } from '@shared/defaults'
+import { CANVAS, DEFAULT_TEXT_RECT, defaultTextStyle, makeId, stageTextStyle } from '@shared/defaults'
+import { copyName } from '@shared/copy-name'
+import { resizeStageLayout, resizeTextRect, resizeTheme, sameSize, scaleStyle, sizeFactor, sizeOf, sizeText, withSize } from '@shared/sizes'
 import { themedItem } from '@shared/theming'
-import { MAIN_SLOT, MAIN_SLOT_ID, normalName, themeSlots } from '@shared/text-slots'
+import { MAIN_SLOT_ID, mainName, normalName, themeSlots } from '@shared/text-slots'
 import { coerceLookMove, coerceMotion } from '@shared/motion'
 import { LOOK_MOVE_GUIDE, MOTION_GUIDE } from '../guide'
 import { NEXT_THEME_MAX_S, noteBoxesIn, verseBoxesIn } from '@shared/verse-slide'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { cleanCategoryName, isFixedCategory } from '@shared/theme-categories'
 import { lookScreenOf } from '@shared/looks'
-import { STAGE_OBJECT_KINDS, newStageObject } from '@shared/stage'
-import type { LookScreen, NoteBoxes, Output, StageLayout, StageObject, StageObjectKind, Theme, ThemeCategory, ThemeTextSlot, VerseBoxes } from '@shared/types'
+import { STAGE_OBJECT_KINDS, isAudienceOutput, newStageObject } from '@shared/stage'
+import type { LookScreen, NoteBoxes, Output, SlideCanvas, StageLayout, StageObject, StageObjectKind, Theme, ThemeCategory, ThemeTextSlot, VerseBoxes } from '@shared/types'
 import { coerceStageLayout, coerceTheme } from '../../../formats'
-import { buildBackground, buildLayer, mergeStyle, placeRect, timerFor } from '../build'
+import { buildBackground, buildLayer, buildSize, mergeStyle, placeRect, timerFor } from '../build'
 import { paintedBox } from '@shared/box-fill'
 import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, bool, id, list, nullable, num, object, oneOf, opt, str, objectOrText } from '../schema'
+import { anyObject, bool, id, list, nullable, num, object, oneOf, opt, pageSize, str, objectOrText } from '../schema'
 import { ActionError, type ActionEnv, type ActionOutcome, type ActionSpec } from '../types'
 import { savedLook } from './output'
 
@@ -34,17 +36,18 @@ const saveTheme = async (env: ActionEnv, next: Theme, before: Theme | null): Pro
   return env.ctx.invoke('library:saveTheme', { ...next, updatedAt: Date.now() })
 }
 
-/** Where a theme puts the words: a rect, a place word, or null (where each slide has them). */
-const textRectFrom = (a: Record<string, unknown>, current: Theme['textRect']): Theme['textRect'] => {
+/** Where a theme of that size puts the words: a rect, a place word, or null (where each slide has them). */
+const textRectFrom = (a: Record<string, unknown>, current: Theme['textRect'], page: SlideCanvas): Theme['textRect'] => {
   if (a.textRect === null) return null
   if (a.textRect !== undefined || a.textPosition !== undefined || a.textSize !== undefined) {
-    const fallback = current ?? { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 }
-    return placeRect({ rect: a.textRect, position: a.textPosition, size: a.textSize }, 'text', fallback)
+    const fallback = current ?? resizeTextRect(DEFAULT_TEXT_RECT, CANVAS, page)
+    return placeRect({ rect: a.textRect, position: a.textPosition, size: a.textSize }, 'text', fallback, undefined, page)
   }
   return current
 }
 
 const THEME_FIELDS = {
+  size: pageSize('The size it is laid out for: that of the slides or the screen it is for,'),
   background: opt(objectOrText('A colour, a CSS gradient, "none" (the media shows through), or {assetId, fit, dim}.')),
   textStyle: opt(anyObject('Text style fields for the words (merged into the current style).')),
   textRect: opt(nullable(anyObject('Where the words go, {x,y,w,h} in pixels; null leaves them where each slide has them.'))),
@@ -61,15 +64,18 @@ const THEME_FIELDS = {
       )
     )
   ),
+  textName: opt(str('A new name for the theme’s main text box (Text until renamed).')),
+  textHidden: opt(bool('Hide the main text box: slides’ words that take it are not shown.')),
+  textLocked: opt(bool('Lock the main text box in the editor.')),
   textBoxes: opt(
     list(
       anyObject(
-        'A named text box: {name, textStyle?, rect? or position + size?, opacity?, rotation?, entrance?, motion? (as textMotion), sampleText?}. A slide’s text box of that name, or one whose name says it is the same kind (title, subtitle, reference), takes its style and place. Changes the box of that name, or adds it; rect null leaves each slide’s box where it is.'
+        'A named text box: {name, textStyle?, rect? or position + size?, opacity?, rotation?, entrance?, motion? (as textMotion), hidden?, locked?, sampleText?}. A slide’s text box of that name, or one whose name says it is the same kind (title, subtitle, reference), takes its style and place. Changes the box of that name, or adds it; rect null leaves each slide’s box where it is.'
       ),
       'The theme’s named text boxes beside its main one, Text (which textStyle, textRect and the text fields change).'
     )
   ),
-  removeTextBoxes: opt(list(str('A named text box.'), 'Named text boxes to take off the theme.')),
+  removeTextBoxes: opt(list(str('A text box’s name.'), 'Text boxes to take off the theme, its main one included.')),
   move: opt(nullable(anyObject(LOOK_MOVE_GUIDE))),
   active: opt(bool('Shown in the theme menus.')),
   thenThemeId: opt(
@@ -100,9 +106,15 @@ const withNext = async (a: Record<string, unknown>, env: ActionEnv, theme: Theme
 /** The theme's named text boxes with these arguments: added or changed by name, or taken off. */
 const withBoxes = (a: Record<string, unknown>, theme: Theme): Theme => {
   let slots: ThemeTextSlot[] = clone(theme.textSlots ?? [])
+  let removed = theme.textRemoved === true
+  const isMain = (name: string): boolean => !removed && normalName(name) === normalName(mainName(theme))
   if (Array.isArray(a.removeTextBoxes)) {
     for (const name of a.removeTextBoxes) {
       const key = normalName(String(name))
+      if (isMain(String(name))) {
+        removed = true
+        continue
+      }
       if (!slots.some((s) => normalName(s.name) === key)) throw new ActionError(`${q(theme.name)} has no text box called ${q(String(name))}.`)
       slots = slots.filter((s) => normalName(s.name) !== key)
     }
@@ -112,8 +124,8 @@ const withBoxes = (a: Record<string, unknown>, theme: Theme): Theme => {
       const path = `textBoxes[${i}]`
       if (!isRecord(spec) || typeof spec.name !== 'string' || !spec.name.trim()) throw new ActionError(`${path} needs a name.`)
       const name = spec.name.trim().slice(0, 60)
-      if (normalName(name) === normalName(MAIN_SLOT)) {
-        throw new ActionError('Text is the theme’s main text box: change it with textStyle, textRect and the text fields.')
+      if (isMain(name)) {
+        throw new ActionError(`${name} is the theme’s main text box: change it with textStyle, textRect and the text fields.`)
       }
       const at = slots.findIndex((s) => normalName(s.name) === normalName(name))
       const current: ThemeTextSlot = at >= 0 ? slots[at] : { id: makeId(), name, style: { ...theme.textStyle }, rect: null, sampleText: name }
@@ -121,8 +133,9 @@ const withBoxes = (a: Record<string, unknown>, theme: Theme): Theme => {
       if (spec.textStyle !== undefined) next.style = mergeStyle(current.style, spec.textStyle, `${path}.textStyle`)
       if (spec.rect === null) next.rect = null
       else if (spec.rect !== undefined || spec.position !== undefined || spec.size !== undefined) {
-        const fallback = current.rect ?? { x: 96, y: 60, w: CANVAS.width - 192, h: 160 }
-        next.rect = placeRect({ rect: spec.rect, position: spec.position, size: spec.size }, 'text', fallback)
+        const page = sizeOf(theme)
+        const fallback = current.rect ?? resizeTextRect({ x: 96, y: 60, w: CANVAS.width - 192, h: 160 }, CANVAS, page)
+        next.rect = placeRect({ rect: spec.rect, position: spec.position, size: spec.size }, 'text', fallback, undefined, page)
       }
       if (spec.opacity === null) delete next.opacity
       else if (typeof spec.opacity === 'number') {
@@ -141,18 +154,28 @@ const withBoxes = (a: Record<string, unknown>, theme: Theme): Theme => {
         next.motion = motion
       }
       if (typeof spec.sampleText === 'string') next.sampleText = spec.sampleText
+      if (typeof spec.hidden === 'boolean') next.hidden = spec.hidden || undefined
+      if (typeof spec.locked === 'boolean') next.locked = spec.locked || undefined
       if (at >= 0) slots[at] = next
       else slots.push(next)
     })
   }
   const out: Theme = { ...theme, textSlots: slots }
   if (slots.length === 0) delete out.textSlots
+  if (removed) out.textRemoved = true
   return out
 }
 
 /** The words' opacity, turn and entrance with these arguments: null (or none) takes one away, so each slide keeps its own. */
 const withWords = (a: Record<string, unknown>, theme: Theme): Theme => {
   const next = { ...theme }
+  if (typeof a.textName === 'string' && a.textName.trim()) {
+    const name = a.textName.trim().slice(0, 60)
+    if ((theme.textSlots ?? []).some((s) => normalName(s.name) === normalName(name))) throw new ActionError(`${q(theme.name)} already has a text box called ${q(name)}.`)
+    next.textName = name
+  }
+  if (typeof a.textHidden === 'boolean') next.textHidden = a.textHidden || undefined
+  if (typeof a.textLocked === 'boolean') next.textLocked = a.textLocked || undefined
   if (a.textOpacity === null) delete next.textOpacity
   else if (typeof a.textOpacity === 'number') {
     if (a.textOpacity < 0 || a.textOpacity > 1) throw new ActionError('textOpacity goes from 0 to 1.')
@@ -195,11 +218,11 @@ const themesLink = link('Themes', { kind: 'settings', page: 'themes' })
 
 /** A theme with update_theme's changes. */
 const themeAfter = (a: Record<string, unknown>, env: ActionEnv, before: Theme): Theme => {
-  const next = clone(before)
+  const next = clone(a.size === undefined ? before : resizeTheme(before, buildSize(a.size)))
   if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
   if (a.background !== undefined) next.background = buildBackground(a.background, env)
-  if (a.textStyle !== undefined) next.textStyle = mergeStyle(before.textStyle, a.textStyle, 'textStyle')
-  next.textRect = textRectFrom(a, before.textRect ?? null)
+  if (a.textStyle !== undefined) next.textStyle = mergeStyle(next.textStyle, a.textStyle, 'textStyle')
+  next.textRect = textRectFrom(a, next.textRect ?? null, sizeOf(next))
   if (typeof a.sampleText === 'string') next.sampleText = a.sampleText
   if (typeof a.active === 'boolean') next.active = a.active
   return withBoxes(a, withWords(a, next))
@@ -316,7 +339,7 @@ const setPartTheme = async (part: VersePart, a: Record<string, unknown>, env: Ac
   }
 
   const output = await R.output(env, a.outputId)
-  if ((output.role ?? 'audience') === 'stage') throw new ActionError(`${q(output.name)} is a stage screen: it shows a stage layout, not verses in a theme.`)
+  if (!isAudienceOutput(output)) throw new ActionError(`${q(output.name)} is a ${output.role} screen: it shows ${output.role === 'stage' ? 'a stage layout' : 'the switcher'}, not verses in a theme.`)
   if (chosen === undefined && !mapsBoxes) throw new ActionError(`Nothing to change: give themeId, ${part.wordsArg} or ${part.besideArg}.`)
 
   if (a.lookId !== undefined) {
@@ -368,17 +391,17 @@ const saveStage = async (env: ActionEnv, next: StageLayout, before: StageLayout 
 
 const STAGE_KEYS = ['kind', 'rect', 'position', 'size', 'margin', 'style', 'text', 'outputId', 'caption', 'visible', 'rotation', 'opacity', 'border', 'boxShadow', 'radius', 'showWhen', 'clock', 'timer', 'flash', 'id']
 
-/** A stage object from a description, or an existing one with changes. */
-const buildStageObject = (spec: unknown, env: ActionEnv, existing: StageObject | null, path: string): StageObject => {
+/** A stage object from a description, or an existing one with changes, on a layout of that size. */
+const buildStageObject = (spec: unknown, env: ActionEnv, existing: StageObject | null, path: string, page: SlideCanvas): StageObject => {
   if (!isRecord(spec)) throw new ActionError(`${path} must be an object.`)
   const unknown = Object.keys(spec).filter((k) => !STAGE_KEYS.includes(k))
   if (unknown.length) throw new ActionError(`${path} has ${unknown.join(', ')}; a stage object takes: ${STAGE_KEYS.filter((k) => k !== 'id').join(', ')}.`)
   const kind = (existing?.kind ?? spec.kind) as StageObjectKind
   if (!existing && !STAGE_OBJECT_KINDS.includes(kind)) throw new ActionError(`${path}.kind must be one of ${STAGE_OBJECT_KINDS.join(', ')}.`)
-  const base = existing ? clone(existing) : newStageObject(kind)
+  const base = existing ? clone(existing) : newStageObject(kind, page)
   const next: StageObject = { ...base }
   if (spec.rect !== undefined || spec.position !== undefined || spec.size !== undefined) {
-    next.rect = placeRect({ rect: spec.rect, position: spec.position, size: spec.size, margin: spec.margin }, 'text', base.rect)
+    next.rect = placeRect({ rect: spec.rect, position: spec.position, size: spec.size, margin: spec.margin }, 'text', base.rect, undefined, page)
   }
   if (spec.style !== undefined) next.style = paintedBox(mergeStyle(base.style ?? stageTextStyle(), spec.style, `${path}.style`), isRecord(spec.style) ? spec.style : {})
   for (const key of ['text', 'outputId', 'caption', 'visible', 'rotation', 'opacity', 'border', 'boxShadow', 'radius', 'showWhen', 'clock', 'timer', 'flash'] as const) {
@@ -428,21 +451,22 @@ export const lookActions: ActionSpec[] = [
     async run(a, env) {
       const categoryId = await categoryArg(a, env)
       const now = Date.now()
+      const page = a.size === undefined ? CANVAS : buildSize(a.size)
       const base: Theme = {
         id: makeId(),
         name: String(a.name).trim() || 'New theme',
         system: false,
         active: a.active !== false,
         background: a.background !== undefined ? buildBackground(a.background, env) : { type: 'none', value: '' },
-        textStyle: mergeStyle(defaultTextStyle(), a.textStyle, 'textStyle'),
+        textStyle: mergeStyle(scaleStyle(defaultTextStyle(), sizeFactor(CANVAS, page)), a.textStyle, 'textStyle'),
         textRect: null,
-        layers: ((a.layers as unknown[] | undefined) ?? []).map((spec, i) => buildLayer(spec, env, undefined, `layers[${i}]`)),
+        layers: ((a.layers as unknown[] | undefined) ?? []).map((spec, i) => buildLayer(spec, env, undefined, `layers[${i}]`, page)),
         sampleText: typeof a.sampleText === 'string' ? a.sampleText : 'Amazing grace, how sweet the sound',
         createdAt: now,
         updatedAt: now
       }
-      base.textRect = textRectFrom(a, null)
-      const clean = coerceTheme(filed(await withNext(a, env, withBoxes(a, withWords(a, base))), categoryId))
+      base.textRect = textRectFrom(a, null, page)
+      const clean = coerceTheme(filed(await withNext(a, env, withBoxes(a, withWords(a, withSize(base, page)))), categoryId))
       if (!clean) throw new ActionError('That theme could not be made.')
       const saved = await saveTheme(env, clean, null)
       return { summary: `Made the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }
@@ -451,7 +475,7 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'update_theme',
     domain: 'themes',
-    summary: 'Change a theme’s name, category, background, text style, text position, named text boxes or visibility in menus.',
+    summary: 'Change a theme’s name, category, size, background, text style, text position, named text boxes or visibility in menus.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveTheme'],
@@ -464,11 +488,16 @@ export const lookActions: ActionSpec[] = [
     }),
     // Its name, category and whether menus offer it are labels; its background, words and their place are the theme.
     async loses(a, env) {
-      const before = await R.theme(env, a.themeId)
-      const next = themeAfter(a, env, before)
+      const was = await R.theme(env, a.themeId)
+      const next = themeAfter(a, env, was)
+      // Against the theme as it would be at the new size: a size is one change, not one to every box.
+      const before = resizeTheme(was, sizeOf(next))
       const changes = [
+        ...(sameSize(sizeOf(was), sizeOf(next)) ? [] : [`size ${sizeText(sizeOf(was))} → ${sizeText(sizeOf(next))}`]),
         ...fieldChanges({ background: before.background, textRect: before.textRect ?? null }, { background: next.background, textRect: next.textRect ?? null }),
         ...fieldChanges(before.textStyle as unknown as Record<string, unknown>, next.textStyle as unknown as Record<string, unknown>),
+        ...(next.textRemoved && !before.textRemoved ? [`the text box ${mainName(before)} removed`] : []),
+        ...(next.textHidden && !before.textHidden ? [`the text box ${mainName(before)} hidden`] : []),
         ...(stableJson(before.textSlots ?? []) !== stableJson(next.textSlots ?? [])
           ? [`text boxes ${(before.textSlots ?? []).map((s) => s.name).join(', ') || 'none'} → ${(next.textSlots ?? []).map((s) => s.name).join(', ') || 'none'}`]
           : [])
@@ -495,7 +524,7 @@ export const lookActions: ActionSpec[] = [
       const categoryId = await categoryArg(a, env)
       const now = Date.now()
       const copy: Theme = filed(
-        { ...clone(source), id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy`, system: false, createdAt: now, updatedAt: now },
+        { ...clone(source), id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : copyName(source.name, (await R.themes(env)).map((t) => t.name)), system: false, createdAt: now, updatedAt: now },
         categoryId
       )
       const saved = await saveTheme(env, copy, null)
@@ -672,17 +701,18 @@ export const lookActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['library:saveStageLayout'],
     notes: 'objects: stage object descriptions (see describe). from copies a layout first.',
-    args: object({ name: str('Name.'), from: opt(id('Stage layout to copy')), background: opt(str('CSS colour behind everything.')), objects: opt(list(anyObject('A stage object.'), 'Objects, back to front.')) }),
+    args: object({ name: str('Name.'), from: opt(id('Stage layout to copy')), size: pageSize('The size it is laid out for: that of its screen,'), background: opt(str('CSS colour behind everything.')), objects: opt(list(anyObject('A stage object.'), 'Objects, back to front.')) }),
     async run(a, env) {
       const from = a.from ? await R.stageLayout(env, a.from) : null
       const now = Date.now()
-      const layout: StageLayout = from
+      const start: StageLayout = from
         ? { ...clone(from), id: makeId(), objects: from.objects.map((o) => ({ ...clone(o), id: makeId() })), createdAt: now, updatedAt: now }
         : { id: makeId(), name: '', background: '#000000', objects: [], createdAt: now, updatedAt: now }
+      const layout = a.size === undefined ? start : resizeStageLayout(start, buildSize(a.size))
       delete layout.system
       layout.name = String(a.name).trim() || 'New layout'
       if (typeof a.background === 'string') layout.background = a.background
-      ;((a.objects as unknown[] | undefined) ?? []).forEach((spec, i) => layout.objects.push(buildStageObject(spec, env, null, `objects[${i}]`)))
+      ;((a.objects as unknown[] | undefined) ?? []).forEach((spec, i) => layout.objects.push(buildStageObject(spec, env, null, `objects[${i}]`, sizeOf(layout))))
       const saved = await saveStage(env, layout, null)
       return { summary: `Made the stage layout ${q(saved.name)}`, data: { layoutId: saved.id, objects: saved.objects.map((o) => ({ id: o.id, kind: o.kind })) }, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
     }
@@ -690,20 +720,24 @@ export const lookActions: ActionSpec[] = [
   {
     name: 'update_stage_layout',
     domain: 'stage',
-    summary: 'Rename a stage layout or change its background colour.',
+    summary: 'Rename a stage layout, or change its size or its background colour.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveStageLayout'],
-    args: object({ layoutId: id('Stage layout'), name: opt(str('New name.')), background: opt(str('CSS colour.')) }),
+    args: object({ layoutId: id('Stage layout'), name: opt(str('New name.')), size: pageSize('The size it is laid out for: that of its screen,'), background: opt(str('CSS colour.')) }),
     async loses(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
-      return typeof a.background === 'string' && a.background !== before.background
-        ? [`Change the background of the stage layout ${q(before.name)} from ${before.background} to ${a.background}`]
-        : []
+      const size = a.size === undefined ? sizeOf(before) : buildSize(a.size)
+      return [
+        ...(sameSize(size, sizeOf(before)) ? [] : [`Change the size of the stage layout ${q(before.name)} from ${sizeText(sizeOf(before))} to ${sizeText(size)}`]),
+        ...(typeof a.background === 'string' && a.background !== before.background
+          ? [`Change the background of the stage layout ${q(before.name)} from ${before.background} to ${a.background}`]
+          : [])
+      ]
     },
     async run(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
-      const next = clone(before)
+      const next = clone(a.size === undefined ? before : resizeStageLayout(before, buildSize(a.size)))
       if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
       if (typeof a.background === 'string') next.background = a.background
       const saved = await saveStage(env, next, before)
@@ -720,7 +754,7 @@ export const lookActions: ActionSpec[] = [
     args: object({ layoutId: id('Stage layout'), object: anyObject('The stage object.') }),
     async run(a, env) {
       const before = await R.stageLayout(env, a.layoutId)
-      const made = buildStageObject(a.object, env, null, 'object')
+      const made = buildStageObject(a.object, env, null, 'object', sizeOf(before))
       const saved = await saveStage(env, { ...clone(before), objects: [...before.objects, made] }, before)
       const users = await outputsUsing(env, saved.id)
       return {
@@ -742,7 +776,7 @@ export const lookActions: ActionSpec[] = [
       const before = await R.stageLayout(env, a.layoutId)
       const current = before.objects.find((o) => o.id === a.objectId)
       if (!current) return []
-      const changed = buildStageObject(a.changes, env, current, 'changes')
+      const changed = buildStageObject(a.changes, env, current, 'changes', sizeOf(before))
       const flat = (o: StageObject): Record<string, unknown> => {
         const { style, rect, ...rest } = o as unknown as Record<string, unknown>
         return { ...rest, ...(rect as Record<string, unknown>), ...((style as Record<string, unknown> | undefined) ?? {}) }
@@ -754,7 +788,7 @@ export const lookActions: ActionSpec[] = [
       const before = await R.stageLayout(env, a.layoutId)
       const current = before.objects.find((o) => o.id === a.objectId)
       if (!current) throw new ActionError(`${q(before.name)} has no object ${String(a.objectId)}. Its objects: ${before.objects.map((o) => `${o.kind} (${o.id})`).join(', ')}.`)
-      const changed = buildStageObject(a.changes, env, current, 'changes')
+      const changed = buildStageObject(a.changes, env, current, 'changes', sizeOf(before))
       const saved = await saveStage(env, { ...clone(before), objects: before.objects.map((o) => (o.id === current.id ? changed : o)) }, before)
       return { summary: `Changed the ${changed.kind} object on ${q(saved.name)}`, link: link('Open in editor', { kind: 'stageLayout', id: saved.id }) }
     }
@@ -825,7 +859,7 @@ export const lookActions: ActionSpec[] = [
     async run(a, env) {
       const layout = await R.stageLayout(env, a.layoutId)
       const target = a.outputId ? await R.output(env, a.outputId) : null
-      if (target && target.role !== 'stage') throw new ActionError(`${q(target.name)} is an audience screen. Make it a stage screen first (update_output role "stage").`)
+      if (target && target.role !== 'stage') throw new ActionError(`${q(target.name)} is not a stage screen. Make it one first (update_output role "stage").`)
       const before = await R.outputs(env)
       for (const o of before.filter((o) => o.role === 'stage' && (!target || o.id === target.id))) remember(env, 'output', o.id, o)
       await env.ctx.invoke('program:stageLayout', target?.id ?? null, layout.id)

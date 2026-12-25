@@ -41,7 +41,11 @@ vi.mock('electron', () => ({
       toJPEG: () => Buffer.from('thumb')
     })
   },
-  shell: { showItemInFolder: () => undefined }
+  shell: {
+    showItemInFolder: () => undefined,
+    // The Recycle Bin: what goes in it is gone from the folder.
+    trashItem: async (path: string) => (await import('node:fs')).rmSync(path, { recursive: true })
+  }
 }))
 
 /** Every write of an index, with a way to hold the next ones on the disk for a while. */
@@ -236,7 +240,7 @@ describe('thumbnails as files', () => {
     await register()
     const pic = await store().importBuffer('Sunrise.png', bytesFor('sunrise'))
     expect(existsSync(thumbs(`${pic.id}.jpg`))).toBe(true)
-    await call('media:delete', pic.id)
+    await call('media:delete', pic.id, 'file')
     expect(existsSync(thumbs(`${pic.id}.jpg`))).toBe(false)
     expect(existsSync(join(dir, pic.file))).toBe(false)
   })

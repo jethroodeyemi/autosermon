@@ -3,7 +3,7 @@
  *
  * Closing the window, Exit in the File menu and another overlay's Escape each
  * dropped the editor's edits without a word once. Each saves them now, and
- * nothing asks: "Discard unsaved changes?" is for edits the library could not
+ * nothing asks: "Discard changes?" is for edits the library could not
  * take. Each is driven here the way an operator reaches it.
  *
  * Every test starts its own copy of the app, because leaving ends it.
@@ -69,7 +69,7 @@ async function start(refused = false): Promise<{ h: Harness; scope: Locator }> {
   return { h, scope }
 }
 
-const question = (h: Harness): Locator => h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+const question = (h: Harness): Locator => h.page.getByRole('dialog', { name: 'Discard changes?' })
 
 const closeWindow = (h: Harness): Promise<void> =>
   h.page

@@ -30,6 +30,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
 import { themeSampleSlide } from '@shared/theming'
 import { NOTES_CATEGORY_ID, SCRIPTURE_CATEGORY_ID, categoryOf } from '@shared/theme-categories'
 import { SCRIPTURE_THEME_IDS } from '@shared/scripture-themes'
@@ -307,7 +308,7 @@ const PlanStep: React.FC = () => {
         </svg>
       </button>
 
-      {account.offlineReason && <p className={s.hint}>Showing last known plan — {account.offlineReason}</p>}
+      {account.offlineReason && <p className={s.hint}>{account.offlineReason}</p>}
     </>
   )
 }
@@ -874,7 +875,7 @@ export const OnboardingModal: React.FC = () => {
                 <div className={s.list}>
                   {[
                     ['microphone', 'M', 'Microphone', 'Live transcription and verse detection'] as const,
-                    ['camera', 'C', 'Camera', 'Video recording'] as const,
+                    ['camera', 'C', 'Camera', 'Recording and streaming'] as const,
                     ['network', 'N', 'Network', 'Web display, AI providers and updates'] as const
                   ].map(([key, glyph, name, desc]) => {
                     const state = perms?.[key] ?? 'unknown'
@@ -913,7 +914,7 @@ export const OnboardingModal: React.FC = () => {
                     )
                   })}
                 </div>
-                <p className={s.hint}>Denied by mistake? Allow it in system privacy settings</p>
+                <p className={s.hint}>Allow it in system privacy settings</p>
               </>
             )}
 
@@ -931,7 +932,7 @@ export const OnboardingModal: React.FC = () => {
                       onClick={() => void patchSettings({ ui: { defaultThemeId: t.id } })}
                     >
                       <span className={s.themePreview}>
-                        <SlideViewAuto transparency still slide={samples.get(t.id)!} resolveAsset={resolveAsset} />
+                        <SlideViewAuto transparency still frame={CANVAS} slide={samples.get(t.id)!} resolveAsset={resolveAsset} />
                       </span>
                       <span className={s.themeFoot}>
                         {t.name}

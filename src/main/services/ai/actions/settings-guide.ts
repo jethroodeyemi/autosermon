@@ -11,9 +11,10 @@
  * `set_setting` points there instead.
  */
 import { REFLOW_SIZES } from '@shared/defaults'
+import { OVERLAY_TRANSITIONS, TRANSITION_MAX_MS, TRANSITION_SIDES } from '@shared/overlay-transition'
 
 export interface SettingGuide {
-  /** Settings page id, for opening it. */
+  /** Settings page id, for opening it; or `rail:` and a tab of the panel under the program, for what is set there. */
   page: string
   desc: string
   /** Allowed string values. */
@@ -45,8 +46,8 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.paraphrase.threshold': g('bible', 'How sure a paraphrase must be to show, 0–100.', { min: 0, max: 100 }),
   'bible.aiNotes.enabled': g('bible', 'Write AI notes (points, quotes, applications) from the sermon.'),
   'bible.aiNotes.guidance': g('bible', 'Guidance for how AI notes are written.'),
-  'bible.general.followNamedVersion': g('bible', 'Switch to a version the preacher names, if installed.'),
-  'bible.general.followReading': g('bible', 'Show a passage one verse at a time and follow the reader through it (with Auto live on).'),
+  'bible.general.followNamedVersion': g('bible', 'Switch translation when named: move to the version the preacher names, if installed.'),
+  'bible.general.followReading': g('bible', 'Follow passages verse by verse: show a passage one verse at a time and follow the reader through it (with Auto live on).'),
   'bible.general.autoLiveThreshold': g('bible', 'How sure a paraphrase must be before Auto live sends it, 0–100.', { min: 0, max: 100 }),
   'bible.general.autoLiveKinds': g('bible', 'What Auto live may put on the screens by itself besides the slides linked to a session, which always go up while it is on (remove "verse" to stop verses going up by themselves).', { items: ['verse', 'point', 'application', 'quote', 'summary'] }),
   'bible.general.verseNumbers': g('bible', 'Verse numbers before each verse on the screens, whatever theme it is set in: small and raised, in line, or none.', { values: ['superscript', 'inline', 'hidden'] }),
@@ -75,8 +76,13 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'songs.hotkeysEnabled': g('songs', 'Section hotkeys (V, C, B…) jump to an open song’s sections.'),
   'songs.groups': g('songs', 'Song sections: [{name, color, key, enabled}].'),
 
-  /* Props */
-  'props.fadeMs': g('themes', 'How long props and messages fade in and out, ms.', { min: 0, max: 5000 }),
+  /* Props and messages */
+  'props.transition.kind': g('rail:props', 'How props come up and go: none (a cut), fade, slide, wipe, zoom or blur. A prop whose layers have animations of their own plays those instead.', { values: OVERLAY_TRANSITIONS.map((t) => t.kind) }),
+  'props.transition.duration': g('rail:props', 'How long that takes, ms.', { min: 0, max: TRANSITION_MAX_MS }),
+  'props.transition.side': g('rail:props', 'The side a slide or a wipe comes from.', { values: TRANSITION_SIDES }),
+  'messages.transition.kind': g('rail:messages', 'How messages come up and go: none (a cut), fade, slide, wipe, zoom or blur. A message whose theme has animations of its own plays those instead.', { values: OVERLAY_TRANSITIONS.map((t) => t.kind) }),
+  'messages.transition.duration': g('rail:messages', 'How long that takes, ms.', { min: 0, max: TRANSITION_MAX_MS }),
+  'messages.transition.side': g('rail:messages', 'The side a slide or a wipe comes from.', { values: TRANSITION_SIDES }),
 
   /* Requests from the room */
   'voice.requests.mode': g('transcription', 'Requests from the room ("media, give us John 3"): off, suggest (writes what it would do) or act.', { values: ['off', 'suggest', 'act'] }),
@@ -87,11 +93,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   /* Integrations */
   'integrations.proPresenter': g('integrations', 'Send AutoSermon’s text to ProPresenter.'),
   'integrations.proPresenterFolder': g('integrations', 'Folder ProPresenter watches for that text.'),
-
-  /* Recorder */
-  'recorder.outputFolder': g('recorder', 'Recordings folder ("" for the default).'),
-  'recorder.videoBitrate': g('recorder', 'Video bitrate in bits per second (6000000 is 6 Mbps).', { min: 500_000, max: 50_000_000 }),
-  'recorder.audioOnlyEnabled': g('recorder', 'Keep the audio-only recorder ready.'),
 
   /* Network */
   'network.port': g('network', 'Local server port.', { min: 1024, max: 65535 }),
@@ -105,33 +106,33 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'features.slides': g('version', 'The Presentation tab.'),
   'features.timer': g('version', 'The Schedule tab.'),
   'features.bible': g('version', 'The Bible tab.'),
-  'features.recorder': g('version', 'The Recorder tab.'),
-  'features.stream': g('version', 'The Stream tab.'),
+  'features.live': g('version', 'The Live tab.'),
 
-  /* Stream */
-  'stream.switcher': g('stream', 'Who makes the picture: app (this computer, from its cameras) or atem.', { values: ['app', 'atem'] }),
-  'stream.sender': g('stream', 'Who sends the stream: app (this computer) or atem (its own streaming, Mini Pro and up).', { values: ['app', 'atem'] }),
-  'stream.service': g('stream', 'Where it goes: youtube, or custom (serverUrl).', { values: ['youtube', 'custom'] }),
-  'stream.serverUrl': g('stream', 'The RTMP or RTMPS server of a custom service.'),
-  'stream.resolution': g('stream', 'Picture size when this computer sends.', { values: ['720p', '1080p'] }),
-  'stream.fps': g('stream', 'Frames a second when this computer sends: 30 or 60.', { min: 30, max: 60 }),
-  'stream.videoKbps': g('stream', 'Video bitrate in kbit/s when this computer sends.', { min: 500, max: 20000 }),
-  'stream.audioDevice': g('stream', 'The sound input sent with the stream, by its system name (read scope "devices"); "" for none. For the second of two with that name, also set stream.audioDeviceIndex to 1.'),
-  'stream.overlayOutputId': g('stream', 'The screen (an output id) whose lyrics, scripture and props go over the cameras; null for none.'),
-  'stream.transition.style': g('stream', 'This computer’s transition: cut or mix.', { values: ['cut', 'mix'] }),
-  'stream.transition.durationMs': g('stream', 'How long a mix takes, ms.', { min: 100, max: 5000 }),
-  'stream.atem.address': g('stream', 'The ATEM’s IP address.'),
-  'stream.atem.multiviewDevice': g('stream', 'The capture device showing the ATEM’s multiview, by system name. For the second of two with that name, also set stream.atem.multiviewDeviceIndex to 1.'),
-  'stream.atem.programDevice': g('stream', 'The capture device carrying the ATEM’s program, for sending it from this computer; on the graphics screen a camera from it is drawn as a hole the key shows the ATEM’s own picture through, never the screen inside itself. For the second of two with that name, also set stream.atem.programDeviceIndex to 1.'),
-  'stream.atem.graphicsOutputId': g('stream', 'The screen (an output id) plugged into the ATEM for its graphics, keyed there on its background colour; null for none.'),
-  'stream.atem.graphicsInput': g('stream', 'The ATEM input that screen comes in on (an input number); null until chosen.'),
-  'stream.atem.cutToGraphics': g('stream', 'While a look fills the graphics screen edge to edge (a verse full screen, a title, a verse beside a camera box), cut the ATEM’s program to its input and back as it goes. Only while the ATEM keys that input on air.'),
-  'stream.auto.vision': g('stream', 'How automatic switching sees: offline (on this computer) or online (an AI model).', { values: ['offline', 'online'] }),
-  'stream.auto.lead': g('stream', 'The lead camera, by source key (read scope "stream"); null for none.'),
-  'stream.auto.media': g('stream', 'The media feed (the slides), by source key; null for none.'),
-  'stream.auto.minShotSeconds': g('stream', 'Seconds a shot stays up at least.', { min: 1, max: 120 }),
-  'stream.auto.manualHoldSeconds': g('stream', 'Seconds automatic switching waits after a cut by hand.', { min: 0, max: 600 }),
-  'stream.auto.transition': g('stream', 'In Auto: a cut, or the transition (auto).', { values: ['cut', 'auto'] }),
+  /* Live */
+  'stream.service': g('live', 'Where the stream goes: youtube, or custom (serverUrl).', { values: ['youtube', 'custom'] }),
+  'stream.serverUrl': g('live', 'The RTMP or RTMPS server of a custom service.'),
+  'stream.resolution': g('live', 'Picture size of the stream and the recording this computer makes.', { values: ['720p', '1080p'] }),
+  'stream.fps': g('live', 'Frames a second of the stream and the recording this computer makes: 30 or 60.', { min: 30, max: 60 }),
+  'stream.videoKbps': g('live', 'The stream’s video bitrate in kbit/s when this computer sends it.', { min: 500, max: 20000 }),
+  'recorder.where': g('live', 'Who records: app (this computer) or atem (its own disk).', { values: ['app', 'atem'] }),
+  'recorder.outputFolder': g('live', 'Recordings folder on this computer ("" for the default).'),
+  'recorder.videoBitrate': g('live', 'The recording’s video bitrate in bits per second (6000000 is 6 Mbps).', { min: 500_000, max: 50_000_000 }),
+  'recorder.audioOnlyEnabled': g('live', 'Record an audio-only file beside the video.'),
+  'stream.switcher': g('live', 'The switcher: app (this computer, from its cameras) or atem.', { values: ['app', 'atem'] }),
+  'stream.sender': g('live', 'Who sends the stream: app (this computer) or atem (its own streaming, Mini Pro and up).', { values: ['app', 'atem'] }),
+  'stream.atem.address': g('live', 'The ATEM’s IP address.'),
+  'stream.atem.multiviewDevice': g('live', 'The capture device showing the ATEM’s multiview, by system name. For the second of two with that name, also set stream.atem.multiviewDeviceIndex to 1.'),
+  'stream.atem.programDevice': g('live', 'The capture device carrying the ATEM’s program, for streaming or recording it on this computer; on the graphics screen a camera from it is drawn as a hole the key shows the ATEM’s own picture through, never the screen inside itself. For the second of two with that name, also set stream.atem.programDeviceIndex to 1.'),
+  'stream.atem.programAudio': g('live', 'The audio input (an id from read scope "inputs") that goes with the ATEM’s program when this computer streams or records it; null for none.'),
+  'stream.atem.graphicsOutputId': g('live', 'The screen (an output id) plugged into the ATEM for its graphics, keyed there on its background colour; null for none.'),
+  'stream.atem.graphicsInput': g('live', 'The ATEM input that screen comes in on (an input number); null until chosen.'),
+  'stream.atem.cutToGraphics': g('live', 'While a look fills the graphics screen edge to edge (a verse full screen, a title, a verse beside a camera box), cut the ATEM’s program to its input and back as it goes. Only while the ATEM keys that input on air.'),
+  'stream.auto.vision': g('live', 'How automatic switching sees: offline (on this computer) or online (an AI model).', { values: ['offline', 'online'] }),
+  'stream.auto.lead': g('live', 'The lead camera, by source key (read scope "live"); null for none.'),
+  'stream.auto.media': g('live', 'The media feed (the slides), by source key; null for none.'),
+  'stream.auto.minShotSeconds': g('live', 'Seconds a shot stays up at least.', { min: 1, max: 120 }),
+  'stream.auto.manualHoldSeconds': g('live', 'Seconds automatic switching waits after a cut by hand.', { min: 0, max: 600 }),
+  'stream.auto.transition': g('live', 'In Auto: a cut, or the transition (auto).', { values: ['cut', 'auto'] }),
 
   /* MIDI */
   'midi.inputId': g('midi', 'MIDI input listened to ("" for every input).'),
@@ -153,7 +154,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
  * defaults, so it has no guide line of its own.
  */
 export const DEVICE_INDEXES: Record<string, string> = {
-  'stream.audioDevice': 'stream.audioDeviceIndex',
   'stream.atem.multiviewDevice': 'stream.atem.multiviewDeviceIndex',
   'stream.atem.programDevice': 'stream.atem.programDeviceIndex'
 }
@@ -169,10 +169,7 @@ export const SETTINGS_BY_ACTION: Record<string, string> = {
   'display.scriptureLayoutId': 'set_scripture_theme',
   'display.notesLayoutId': 'set_notes_theme',
   'display.outputs': 'update_output / add_output / remove_output',
-  'recorder.cameraId': 'set_camera',
-  'recorder.videoAudioId': 'set_recording_microphone',
-  'recorder.audioId': 'set_recording_microphone',
-  'stream.cameras': 'add_stream_camera / update_stream_camera / remove_stream_camera',
+  'stream.panel': 'switcher_transition / switcher_key / switcher_dsk / super_source / switcher_media_player / switcher_color / live_audio',
   'stream.auto.rules': 'add_switch_rule / update_switch_rule / move_switch_rule / remove_switch_rule',
   'stream.auto.mode': 'set_auto_switching',
   inputs: 'add_input / update_input / remove_input',
@@ -187,14 +184,14 @@ export const SECRET_SETTINGS: Array<{ pattern: RegExp; page: string; what: strin
   { pattern: /^network\.remote\.pin$/, page: 'network', what: 'the phone remote PIN' },
   { pattern: /^network\.remoteMedia\.pin$/, page: 'network', what: 'the media upload PIN' },
   { pattern: /^network\.api\.token$/, page: 'network', what: 'the LAN API token' },
-  { pattern: /^stream\.(hasKey|key|streamKey)$/, page: 'stream', what: 'the stream key' },
+  { pattern: /^stream\.(hasKey|key|streamKey)$/, page: 'live', what: 'the stream key' },
   { pattern: /^ai\.providers\.[a-z]+\.(key|apiKey|hasKey|secret|token)$/i, page: 'ai', what: 'an AI provider key' },
   { pattern: /^ai\.providers\.[a-z]+\.baseUrl$/, page: 'ai', what: 'where an AI provider key is sent' },
   { pattern: /(^|\.)(pin|password|token|secret|apiKey|api_key)$/i, page: 'account', what: 'a secret' }
 ]
 
 /** Never set by anyone but the app. */
-export const INTERNAL_SETTINGS: RegExp[] = [/^version$/, /^panels\b/, /^account\.deviceId$/, /^transcription\.modelSpeed\b/, /^bible\.lastChapter$/, /^ui\.(onboardingDone|tourDone|programWatching)$/, /^ui\.lastOpen\b/, /^display\.stageMessage\.text$/]
+export const INTERNAL_SETTINGS: RegExp[] = [/^version$/, /^panels\b/, /^account\.deviceId$/, /^transcription\.modelSpeed\b/, /^bible\.lastChapter$/, /^ui\.(onboardingDone|tourDone|programWatching)$/, /^ui\.lastOpen\b/, /^display\.stageMessage\.text$/, /^stream\.inputsAdded$/]
 
 /** Strips what must never reach the model from a settings object (a copy). */
 export const redactSettings = (settings: unknown): unknown => {

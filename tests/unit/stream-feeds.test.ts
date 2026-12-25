@@ -5,7 +5,8 @@
  * as a video input layer does; and two identical cameras are opened apart.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FeedKeeper, REOPEN_MS, feedKey, type Feed, type WantedFeed } from '@/stream/feeds'
+import type { VideoInput } from '@shared/types'
+import { FeedKeeper, REOPEN_MS, cameraFeeds, feedKey, microphone, type Feed, type WantedFeed } from '@/stream/feeds'
 
 const SIZE = { width: 1920, height: 1080, fps: 30 }
 
@@ -17,16 +18,18 @@ interface FakeTrack {
 
 /** A pretend system: its cameras by id and name, what each open asked for, and the tracks it handed out. */
 const system = () => {
-  let devices: Array<{ deviceId: string; label: string }> = []
+  let devices: Array<{ deviceId: string; label: string; kind?: 'audioinput' }> = []
   const asked: string[] = []
+  const constraints: MediaStreamConstraints[] = []
   const tracks: FakeTrack[] = []
   const refuse = new Set<string>()
   const listeners = new Set<() => void>()
   vi.stubGlobal('navigator', {
     mediaDevices: {
-      enumerateDevices: async () => devices.map((d) => ({ ...d, kind: 'videoinput', groupId: '', toJSON: () => ({}) })),
+      enumerateDevices: async () => devices.map((d) => ({ kind: 'videoinput', ...d, groupId: '', toJSON: () => ({}) })),
       getUserMedia: async (c: MediaStreamConstraints) => {
-        const id = ((c.video as MediaTrackConstraints).deviceId as { exact: string }).exact
+        const id = (((c.video || c.audio) as MediaTrackConstraints).deviceId as { exact: string }).exact
+        constraints.push(c)
         asked.push(id)
         if (refuse.has(id)) throw Object.assign(new Error('busy'), { name: 'NotReadableError' })
         const ended = new Set<() => void>()
@@ -37,13 +40,13 @@ const system = () => {
         }
         tracks.push(track)
         const media = {
-          getVideoTracks: () => [
+          getTracks: () => [
             {
               getSettings: () => ({ deviceId: id }),
-              addEventListener: (_: string, f: () => void) => ended.add(f)
+              addEventListener: (_: string, f: () => void) => ended.add(f),
+              stop: () => (track.stopped = true)
             }
-          ],
-          getTracks: () => [{ stop: () => (track.stopped = true) }]
+          ]
         }
         return media as unknown as MediaStream
       },
@@ -53,10 +56,11 @@ const system = () => {
   })
   return {
     asked,
+    constraints,
     tracks,
     refuse,
-    plug: (list: Array<[string, string]>) => {
-      devices = list.map(([deviceId, label]) => ({ deviceId, label }))
+    plug: (list: Array<[string, string] | [string, string, 'audioinput']>) => {
+      devices = list.map(([deviceId, label, kind]) => ({ deviceId, label, ...(kind ? { kind } : {}) }))
     },
     /** The system says its devices changed. */
     changed: () => listeners.forEach((f) => f()),
@@ -75,7 +79,7 @@ const settle = async (ms = 0): Promise<void> => {
   await vi.advanceTimersByTimeAsync(ms)
 }
 
-const cam = (key: string, label: string, index = 0): WantedFeed => ({ key, label, index })
+const cam = (key: string, label: string, index = 0, size = SIZE): WantedFeed => ({ key, label, index, size: { ...size } })
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -94,12 +98,12 @@ describe('the cameras wanted change', () => {
       ['b', 'Choir cam']
     ])
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'Pulpit cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam')])
     await settle()
     const onAir = feeds().get('cam:1')?.stream
     expect(onAir).toBeTruthy()
 
-    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')])
     await settle()
     expect(feeds().get('cam:1')?.stream).toBe(onAir)
     expect(feeds().get('cam:2')?.status).toBe('ok')
@@ -116,17 +120,17 @@ describe('the cameras wanted change', () => {
       ['c', 'Wide cam']
     ])
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')])
     await settle()
     const pulpit = feeds().get('cam:1')?.stream
 
-    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Wide cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Wide cam')])
     await settle()
     expect(feeds().get('cam:1')?.stream).toBe(pulpit)
     expect(sys.asked).toEqual(['a', 'b', 'c'])
     expect(sys.tracks[1].stopped).toBe(true)
 
-    k.set([cam('cam:1', 'Pulpit cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam')])
     await settle()
     expect([...feeds().keys()]).toEqual(['cam:1'])
     expect(sys.tracks[2].stopped).toBe(true)
@@ -138,12 +142,12 @@ describe('the cameras wanted change', () => {
     const sys = system()
     sys.plug([['a', 'Pulpit cam']])
     const { k } = keep()
-    k.set([cam('cam:1', 'Pulpit cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam')])
     await settle()
-    k.set([cam('cam:1', 'Pulpit cam')], { ...SIZE })
+    k.set([cam('cam:1', 'Pulpit cam')])
     await settle()
     expect(sys.asked).toEqual(['a'])
-    k.set([cam('cam:1', 'Pulpit cam')], { width: 1280, height: 720, fps: 30 })
+    k.set([cam('cam:1', 'Pulpit cam', 0, { width: 1280, height: 720, fps: 30 })])
     await settle()
     expect(sys.asked).toEqual(['a', 'a'])
     expect(sys.tracks[0].stopped).toBe(true)
@@ -157,7 +161,7 @@ describe('the cameras wanted change', () => {
       ['b', 'Choir cam']
     ])
     const { k } = keep()
-    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')])
     await settle()
     expect(sys.listening()).toBe(1)
     k.close()
@@ -174,7 +178,7 @@ describe('a camera that drops out', () => {
       ['b', 'Choir cam']
     ])
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')])
     await settle()
     const choir = feeds().get('cam:2')?.stream
 
@@ -208,7 +212,7 @@ describe('a camera that drops out', () => {
     const sys = system()
     sys.plug([['a', 'Capture card']])
     const { k, feeds } = keep()
-    k.set([cam('program', 'Capture card')], SIZE)
+    k.set([cam('program', 'Capture card')])
     await settle()
     sys.tracks[0].end()
     expect(feeds().get('program')?.status).toBe('missing')
@@ -223,7 +227,7 @@ describe('a camera that drops out', () => {
     sys.plug([['a', 'Pulpit cam']])
     sys.refuse.add('a')
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'Pulpit cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam')])
     await settle()
     expect(feeds().get('cam:1')?.status).toBe('failed')
     await settle(REOPEN_MS)
@@ -242,7 +246,7 @@ describe('a camera that drops out', () => {
     sys.refuse.add('a')
     let told = 0
     const k = new FeedKeeper(() => (told += 1))
-    k.set([cam('cam:1', 'Pulpit cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam')])
     await settle()
     // Once for the camera wanted, once for its first failure.
     expect(told).toBe(2)
@@ -262,7 +266,7 @@ describe('a camera that drops out', () => {
       ['b', 'Choir cam']
     ])
     const { k } = keep()
-    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')], SIZE)
+    k.set([cam('cam:1', 'Pulpit cam'), cam('cam:2', 'Choir cam')])
     await settle()
     sys.changed()
     await settle()
@@ -279,7 +283,7 @@ describe('two identical cameras', () => {
       ['two', 'USB Video']
     ])
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'USB Video', 0), cam('cam:2', 'USB Video', 1)], SIZE)
+    k.set([cam('cam:1', 'USB Video', 0), cam('cam:2', 'USB Video', 1)])
     await settle()
     expect(sys.asked).toEqual(['one', 'two'])
     expect(feeds().get('cam:1')?.status).toBe('ok')
@@ -294,7 +298,7 @@ describe('two identical cameras', () => {
       ['two', 'USB Video']
     ])
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'USB Video', 0), cam('cam:2', 'USB Video', 1)], SIZE)
+    k.set([cam('cam:1', 'USB Video', 0), cam('cam:2', 'USB Video', 1)])
     await settle()
 
     sys.plug([['two', 'USB Video']])
@@ -320,7 +324,7 @@ describe('two identical cameras', () => {
     const sys = system()
     sys.plug([['one', 'USB Video']])
     const { k, feeds } = keep()
-    k.set([cam('cam:1', 'USB Video'), cam('cam:2', 'USB Video')], SIZE)
+    k.set([cam('cam:1', 'USB Video'), cam('cam:2', 'USB Video')])
     await settle()
     expect(feeds().get('cam:1')?.status).toBe('ok')
     expect(feeds().get('cam:2')?.status).toBe('ok')
@@ -330,5 +334,33 @@ describe('two identical cameras', () => {
   it('share a key between the windows by name and index', () => {
     expect(feedKey('USB Video')).toBe('USB Video#0')
     expect(feedKey('USB Video', 1)).not.toBe(feedKey('USB Video'))
+  })
+})
+
+describe('what a device is asked for', () => {
+  it('a camera, its own size in Settings → Inputs, at the faster of its rate and the stream’s', async () => {
+    const input = (over: Partial<VideoInput>): VideoInput => ({ id: 'v1', name: 'Pulpit', device: 'Pulpit cam', resolution: 'auto', frameRate: 30, audioInputId: null, mirror: false, ...over })
+    expect(cameraFeeds([input({})], 30)).toEqual([{ key: 'cam:v1', label: 'Pulpit cam', index: 0, size: { width: 1920, height: 1080, fps: 30 } }])
+    expect(cameraFeeds([input({ resolution: '720', deviceIndex: 1 })], 60)[0]).toMatchObject({ index: 1, size: { width: 1280, height: 720, fps: 60 } })
+    expect(cameraFeeds([input({ frameRate: 60 })], 30)[0].size?.fps).toBe(60)
+    // The switcher's eight, however many inputs there are.
+    expect(cameraFeeds(Array.from({ length: 12 }, (_, i) => input({ id: `v${i}` })), 30)).toHaveLength(8)
+  })
+
+  it('a microphone, its sound as it comes, opened again when it is plugged back in', async () => {
+    const sys = system()
+    sys.plug([['m', 'Desk feed', 'audioinput']])
+    let last: ReadonlyMap<string, Feed> = new Map()
+    const k = new FeedKeeper((now) => (last = now), microphone)
+    k.set([{ key: 'mic', label: 'Desk feed', index: 0 }])
+    await settle()
+    expect(last.get('mic')?.status).toBe('ok')
+    expect(sys.constraints[0]).toMatchObject({ video: false, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+    sys.tracks[0].end()
+    await settle()
+    expect(last.get('mic')?.status).toBe('missing')
+    await settle(REOPEN_MS + 10)
+    expect(last.get('mic')?.status).toBe('ok')
+    k.close()
   })
 })

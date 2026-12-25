@@ -9,12 +9,14 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { Prop } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
 import { useStore } from '@/store'
 import { ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { SlideViewAuto } from '@/components/slide/SlideView'
 import { blankProp, copyProp } from '@/lib/overlays'
+import { overlayMotion } from '@shared/overlay-transition'
 import { useAssetResolver } from './SlideCard'
-import { TransitionSlider } from './TransitionSlider'
+import { TransitionButton, type TransitionSample } from './TransitionButton'
 import { isNumberIn, isOneOf, usePref } from './railPrefs'
 import r from './rail.module.css'
 
@@ -49,7 +51,7 @@ interface PropTileProps {
 const PropTileView: React.FC<PropTileProps> = ({ prop, list, up, live, held, heldWhy, resolveAsset, on }) => {
   const thumb = (
     <span className={r.thumb}>
-      <SlideViewAuto transparency still slide={prop.slide} resolveAsset={resolveAsset} />
+      <SlideViewAuto transparency still frame={CANVAS} slide={prop.slide} resolveAsset={resolveAsset} />
     </span>
   )
   return (
@@ -107,6 +109,12 @@ export const PropsTab: React.FC = () => {
   const [deleting, setDeleting] = useState<Prop | null>(null)
 
   const up = useMemo(() => new Set(upIds), [upIds])
+  /** What the Transition preview plays: the first prop with no animations of its own. */
+  const sample = useMemo(
+    (): TransitionSample => ({ slide: (props.find((p) => !overlayMotion(p.slide).own) ?? blankProp()).slide }),
+    [props]
+  )
+  const someMove = useMemo(() => props.some((p) => overlayMotion(p.slide).own), [props])
   // Held rather than live: up, but nobody can see it. The slide grid's rule.
   const onWall = programLive && !programBlackout
   const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
@@ -154,7 +162,7 @@ export const PropsTab: React.FC = () => {
     {
       label: 'Duplicate',
       onSelect: () =>
-        void saveProp(copyProp(prop)).catch((err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`))
+        void saveProp(copyProp(prop, props)).catch((err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`))
     },
     { label: 'Rename', onSelect: () => setRenaming(prop) },
     { sep: true },
@@ -249,7 +257,12 @@ export const PropsTab: React.FC = () => {
       </div>
 
       <div className={r.footer}>
-        <TransitionSlider />
+        <TransitionButton
+          layer="props"
+          sample={sample}
+          note={someMove ? 'Props with animations use their own' : undefined}
+        />
+        <span style={{ flex: 1 }} />
         {view === 'grid' && (
           <input
             type="range"

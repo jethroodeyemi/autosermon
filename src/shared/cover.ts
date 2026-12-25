@@ -5,7 +5,7 @@
  * is drawn, and the key lets the camera through there. A look with no key
  * colour left anywhere (a verse full screen, a title, the verse beside a
  * camera box) can go to air as the switcher's own input instead, the picture
- * straight rather than through the key (Settings › Stream › Graphics).
+ * straight rather than through the key (Settings → Live → Switcher).
  *
  * Told from what the screen paints, not from its pixels, so it is known the
  * moment the content changes, before anything has moved: the switcher is
@@ -16,6 +16,8 @@
  */
 import type { Background, Layer, Rect, Slide, SlideCanvas } from './types'
 import { CANVAS } from './defaults'
+import { rectOnScreen, sizeOf } from './sizes'
+import { drawnRect } from './slide-box'
 import { shownLayers } from './visibility'
 
 /** Something solid on the screen: a box nothing shows through. */
@@ -72,14 +74,23 @@ export const solidBackground = (bg: Background | null | undefined): boolean => {
   return bg.type === 'video'
 }
 
-/** A background that fills the frame, as a part. */
-export const backgroundPart = (bg: Background, scope: string): SolidPart => ({
+/** All of a page or a screen. */
+export const wholeOf = (size: SlideCanvas): Rect => ({ x: 0, y: 0, w: size.width, h: size.height })
+
+/** A background that fills `rect`, as a part. */
+export const backgroundPart = (bg: Background, scope: string, rect: Rect = wholeOf(CANVAS)): SolidPart => ({
   key: `${scope}|${bg.type}|${bg.value}|${bg.assetId ?? ''}|${bg.fit ?? ''}`,
-  rect: { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }
+  rect
 })
 
+/** Straight, opaque, and not cut round by the corners of a slide box it is drawn in. */
 const flat = (layer: Layer): boolean =>
-  layer.visible !== false && (layer.opacity ?? 1) >= 1 && !(layer.rotation ?? 0) && layer.rect.w > 0 && layer.rect.h > 0
+  layer.visible !== false &&
+  (layer.opacity ?? 1) >= 1 &&
+  !(layer.rotation ?? 0) &&
+  layer.rect.w > 0 &&
+  layer.rect.h > 0 &&
+  !((layer.inBox?.radius ?? 0) > 0)
 
 /**
  * Whether a camera's box is solid on this screen: one that is there is
@@ -104,12 +115,14 @@ export const solidLayers = (slide: Slide, camera: CameraSolid = () => true): Lay
 
 const rectKey = (r: Rect): string => `${Math.round(r.x * 10) / 10},${Math.round(r.y * 10) / 10},${Math.round(r.w * 10) / 10},${Math.round(r.h * 10) / 10}`
 
-/** A slide's solid parts, keyed under `scope` (the slide layer, a prop) so two slides' boxes never share a key. */
-export const slideParts = (slide: Slide | null, scope: string, camera?: CameraSolid): SolidPart[] => {
+/** A slide's solid parts on a screen of `screen`'s size, keyed under `scope` (the slide layer, a prop) so two slides' boxes never share a key. */
+export const slideParts = (slide: Slide | null, scope: string, camera?: CameraSolid, screen: SlideCanvas = CANVAS): SolidPart[] => {
   if (!slide) return []
+  const page = sizeOf(slide)
   const parts: SolidPart[] = []
-  if (solidBackground(slide.background)) parts.push(backgroundPart(slide.background, `${scope}|bg`))
+  if (solidBackground(slide.background)) parts.push(backgroundPart(slide.background, `${scope}|bg`, rectOnScreen(wholeOf(page), page, screen)))
   for (const layer of solidLayers(slide, camera)) {
+    const rect = rectOnScreen(drawnRect(layer), page, screen)
     const fill =
       layer.kind === 'shape'
         ? layer.fill
@@ -118,10 +131,13 @@ export const slideParts = (slide: Slide | null, scope: string, camera?: CameraSo
           : layer.kind === 'image' || layer.kind === 'video'
             ? (layer.assetId ?? layer.url ?? '')
             : ''
-    parts.push({ key: `${scope}|${layer.id}|${layer.kind}|${fill}|${rectKey(layer.rect)}`, rect: layer.rect })
+    parts.push({ key: `${scope}|${layer.id}|${layer.kind}|${fill}|${rectKey(rect)}`, rect })
   }
   return parts
 }
+
+/** Thinner than a pixel of any screen: two edges that meet, rounded apart. */
+const HAIR = 0.05
 
 /**
  * The parts that fill the frame, as one key, or null when the key colour
@@ -138,8 +154,10 @@ export const coverKey = (parts: readonly SolidPart[], canvas: SlideCanvas = CANV
   const xs = cuts(0, W, inside.flatMap((p) => [p.rect.x, p.rect.x + p.rect.w]))
   const ys = cuts(0, H, inside.flatMap((p) => [p.rect.y, p.rect.y + p.rect.h]))
   for (let i = 0; i + 1 < xs.length; i++) {
+    if (xs[i + 1] - xs[i] < HAIR) continue
     const cx = (xs[i] + xs[i + 1]) / 2
     for (let j = 0; j + 1 < ys.length; j++) {
+      if (ys[j + 1] - ys[j] < HAIR) continue
       const cy = (ys[j] + ys[j + 1]) / 2
       const covered = inside.some((p) => cx >= p.rect.x && cx <= p.rect.x + p.rect.w && cy >= p.rect.y && cy <= p.rect.y + p.rect.h)
       if (!covered) return null

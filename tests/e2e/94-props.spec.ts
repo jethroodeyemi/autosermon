@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { doneButton, saveNow } from './saving'
 import { defaultTextStyle } from '../../src/shared/defaults'
-import type { MediaAsset, Output, ProgramState, Prop, TextLayer } from '../../src/shared/types'
+import type { HtmlLayer, MediaAsset, Output, ProgramState, Prop, TextLayer } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -363,6 +363,64 @@ test('each screen paints only the layers it is given', async () => {
   await invoke(h.page, 'program:updateOutput', B.id, { layers: { slides: true } })
   await invoke(h.page, 'program:clear')
   await goTo(h.page, 'service')
+})
+
+test('an animated HTML layer stands still in its card, as it looks once it has come in, and moves on the screens', async () => {
+  const win = await awaitWindow(A.id)
+  const id = `${P}-badge`
+  // It comes in after a second, and a dot goes across it every two.
+  const badge: HtmlLayer = {
+    id: `${id}-layer`,
+    kind: 'html',
+    name: 'Badge',
+    rect: { x: 100, y: 100, w: 600, h: 300 },
+    rotation: 0,
+    opacity: 1,
+    visible: true,
+    locked: false,
+    html: '<div class="badge"></div><b class="dot"></b>',
+    css: `.badge{width:100%;height:100%;background:#c01030;animation:come .5s linear 1s 1 both}
+      .dot{position:absolute;left:0;top:0;width:40px;height:40px;background:#fff;animation:go 2s linear infinite}
+      @keyframes come{from{opacity:0}to{opacity:1}}
+      @keyframes go{from{transform:translateX(0)}to{transform:translateX(500px)}}`
+  }
+  const base = slowTicker()
+  await invoke(h.page, 'props:save', { ...base, id, name: `${P} Badge`, slide: { ...base.slide, id: `${id}-slide`, layers: [badge] } })
+  await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
+  const tile = h.page.locator(`[data-prop-tile="${id}"]:visible`)
+  await expect(tile).toBeVisible()
+  const look = (page: Page, within: string): Promise<{ playing: number; opacity: string; x: number } | null> =>
+    page.evaluate((sel) => {
+      const root = Array.from(document.querySelectorAll(`${sel} [data-html-layer]`)).find((el) => el.getClientRects().length > 0)?.shadowRoot
+      if (!root) return null
+      return {
+        playing: root.getAnimations().filter((a) => a.playState === 'running').length,
+        opacity: getComputedStyle(root.querySelector('.badge')!).opacity,
+        x: Math.round(new DOMMatrix(getComputedStyle(root.querySelector('.dot')!).transform).e)
+      }
+    }, within)
+  // Come in (1.5 s), and nine tenths of a second on: the dot is a fifth of the way across its second round.
+  const still = { playing: 0, opacity: '1', x: 100 }
+  const card = `[data-prop-tile="${id}"]`
+  await expect.poll(() => look(h.page, card)).toEqual(still)
+  await h.page.waitForTimeout(700)
+  expect(await look(h.page, card)).toEqual(still)
+  // Shown again after another tab, its animations start over: held again.
+  const rail = h.page.getByRole('tablist', { name: 'Rail' }).filter({ visible: true }).first()
+  await rail.getByRole('tab', { name: 'Stage', exact: true }).click()
+  await expect(tile).toHaveCount(0)
+  await rail.getByRole('tab', { name: 'Props', exact: true }).click()
+  await expect.poll(() => look(h.page, card)).toEqual(still)
+
+  await invoke(h.page, 'program:showProp', id)
+  const up = `[data-program-prop="${id}"]:not([data-leaving])`
+  await expect.poll(async () => (await look(win, up))?.opacity, { timeout: 10_000 }).toBe('1')
+  const first = (await look(win, up))!.x
+  await expect.poll(async () => (await look(win, up))!.x, { message: 'the layer stands still on the screen' }).not.toBe(first)
+  expect((await look(h.page, card))!.playing).toBe(0)
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'props:delete', id)
+  await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
 })
 
 test('scrolling text moves on the screens, in step on every one', async () => {

@@ -223,8 +223,7 @@ test.describe('paid allowances', () => {
 
       const m = gate(spent, 'cloudTranscription', 'minutes')
       expect(m.reason, `${plan} spent minutes`).toBe('quota')
-      expect(m.message).toContain('cloud transcription minute')
-      expect(m.message).toContain(PLANS[plan].name)
+      expect(m.message).toBe('No cloud transcription minutes left.')
 
       // Quota is about the meter that is drawn from, not the account: work
       // that spends nothing still starts.
@@ -442,7 +441,7 @@ const SURFACES: Surface[] = [
     async locked(page) {
       await openSettings('display', 'Web display')
       // A locked row is still a button, but a disabled one.
-      return (await page.getByRole('button', { name: /Show the audience screen in a browser on your network/, disabled: false }).count()) === 0
+      return (await page.getByRole('button', { name: /Shows the audience screen in a browser/, disabled: false }).count()) === 0
     }
   },
   {
@@ -450,7 +449,7 @@ const SURFACES: Surface[] = [
     name: 'Settings → Integrations → ProPresenter',
     async locked(page) {
       await openSettings('integrations')
-      return (await page.getByRole('button', { name: /Writes what is on screen to text files/, disabled: false }).count()) === 0
+      return (await page.getByRole('button', { name: /Writes live text to files/, disabled: false }).count()) === 0
     }
   }
 ]
@@ -506,15 +505,15 @@ test.describe('what the paid tiers actually unlock in the app', () => {
 
     await asPlan('standard')
     await openSettings('integrations')
-    await h.page.getByRole('button', { name: /Writes what is on screen to text files/ }).click()
+    await h.page.getByRole('button', { name: /Writes live text to files/ }).click()
     // The effect, not the affordance: the setting the output actually reads.
     await expect.poll(() => storeState<boolean>(h.page, 'settings.integrations.proPresenter')).toBe(true)
 
     await invoke(h.page, 'settings:patch', { integrations: { proPresenter: false } })
     await asPlan('pro', { active: false })
     await openSettings('integrations')
-    await expect(h.page.getByRole('button', { name: /Writes what is on screen to text files/ })).toBeDisabled()
-    await h.page.getByRole('button', { name: /Writes what is on screen to text files/ }).click({ force: true })
+    await expect(h.page.getByRole('button', { name: /Writes live text to files/ })).toBeDisabled()
+    await h.page.getByRole('button', { name: /Writes live text to files/ }).click({ force: true })
     expect(await storeState<boolean>(h.page, 'settings.integrations.proPresenter')).toBe(false)
   })
 
@@ -724,7 +723,7 @@ test.describe('main enforces the plan it actually holds', () => {
     )
     try {
       const asr = await cloudTranscribeError(seeded.page)
-      expect(asr).toContain('You have used every cloud transcription minute on Standard.')
+      expect(asr).toContain('No cloud transcription minutes left.')
     } finally {
       await seeded.close()
     }
@@ -862,7 +861,7 @@ test.describe('AutoSermon Cloud AI on the paid plans', () => {
   test('a spent Pro account is offered no upgrade, only its own key', async () => {
     await setPlan('pro', PAID_LIMITS.pro.credits)
     const { error } = await complete()
-    expect(error).toContain('This month’s AI credits are used up; add an AI provider key to keep going.')
+    expect(error).toContain('This month’s AI credits are used up; add an AI provider key.')
     expect(error).not.toMatch(/Scale/)
   })
 

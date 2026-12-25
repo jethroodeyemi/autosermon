@@ -342,7 +342,7 @@ describe('the media store keeps a file’s fit', () => {
       onSettingsChanged: () => () => undefined,
       services: {
         library: {
-          assetHolders: () => ({ items: [], themes: [], layouts: [], props: [], messageThemes: [] }),
+          assetHolders: () => ({ items: [], themes: [], props: [], messageThemes: [], macros: [], timers: [] }),
           intact: () => true,
           takePurgedAssets: () => [],
           snapshot: async () => ({ folders: [] })
@@ -481,7 +481,7 @@ describe('the browser display paints the same fits', () => {
 
   it('starts the backdrop painter wherever a scene, an overlay or the media layer is drawn', () => {
     expect(script).toContain('startBlurs(scenes[back])')
-    expect(script).toMatch(/el\.innerHTML=slideHtml\(e\.slide,fill\);\s*startBlurs\(el\);/)
+    expect(script).toMatch(/el\.innerHTML=pageHtml\(e\.slide,fill\);\s*startBlurs\(el\);/)
     expect(lift(script, 'applyMedia')).toContain('startBlurs(el)')
   })
 })

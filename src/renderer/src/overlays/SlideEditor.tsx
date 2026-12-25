@@ -29,6 +29,7 @@ import type {
   ShapeLayer,
   ShapeName,
   Slide,
+  SlideCanvas,
   TextLayer,
   TextStyle,
   Theme,
@@ -38,6 +39,7 @@ import type {
   EditorDraftRecord
 } from '@shared/types'
 import { CANVAS, HIGHLIGHT_COLOR, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
+import { resizeLayers, resizeSlide, sizeFactor, sizeOf, slidesInSize, withSize } from '@shared/sizes'
 import { MAIN_SLOT, TEXT_NAMES, freeName, isPlainStack, normalName, roleOf } from '@shared/text-slots'
 import { withSlideBox } from '@shared/slide-box'
 import { withActions } from '@shared/slide-actions'
@@ -61,8 +63,8 @@ import {
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
-import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
-import { boundsOf as canvasBoundsOf, EditorCanvas, KEEP_ON_PAGE, PAGE, SURFACE, type ZoomMode } from './editor/EditorCanvas'
+import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import { boundsOf as canvasBoundsOf, EditorCanvas, KEEP_ON_PAGE, type ZoomMode } from './editor/EditorCanvas'
 import { MotionPanel } from './editor/MotionPanel'
 import { MotionPreview, type MotionPlay, type PlayMode } from './editor/MotionPreview'
 import { withPatch } from './editor/InspectorLayer'
@@ -79,11 +81,11 @@ import { InspectorLayer, InspectorLayers } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
-import { itemChanges, sameDoc } from './editor/drafts'
+import { docInSize, docSize, itemChanges, sameDoc } from './editor/drafts'
 import { ownWrites } from './editor/ownWrites'
 import { SaveStatus } from './editor/SaveStatus'
 import { saveError, useAutosave } from './editor/useAutosave'
-import { THEME_TEXT_RECT, buildDoc, docOf, isSampleLayer, isSlotLayer, isThemeBox, overlayDoc, slotIdOf, slotLayerId, stackKeyOf, themeToSlide } from './editor/docs'
+import { buildDoc, docOf, isSampleLayer, isSlotLayer, isThemeBox, mainLayerId, overlayDoc, slotIdOf, slotLayerId, stackKeyOf, themeTextRect, themeToSlide } from './editor/docs'
 import { discardAndLeave } from './editor/leave'
 import { titleBarKey } from './editor/titleBarKey'
 import { topEscapeLayer } from '@/components/ui/escape'
@@ -92,6 +94,7 @@ import { receiveEditorMedia, type EditorMediaPick, type PickOutcome } from './ed
 import { copiedLayerId, newSlideTheme, themeById, themeNewSlides } from '@/lib/theme'
 import { clipLayers, copyLayers, noteSlideCopied, pastesLayers } from '@/lib/editorClipboard'
 import { blankMessageTheme, blankProp, copyMessageTheme, copyProp } from '@/lib/overlays'
+import { copyName } from '@shared/copy-name'
 import { newTheme } from '@/screens/settings/pages/ThemesPage'
 import s from './editor/editor.module.css'
 import { NOTES_MAX_HEIGHT, NOTES_MIN_HEIGHT, SlideNotes } from './editor/SlideNotes'
@@ -141,6 +144,12 @@ const DEFAULT_HTML =
   'text-align:center;font-size:48px;font-weight:600;">Edit HTML in the inspector</div>'
 
 const PANEL_IDS = ['slides', 'inspector']
+/** The left column's own two: the list on top takes what the layers leave. */
+const LEFT_PANELS: PanelSpec[] = [
+  { id: 'rail', flex: true, minSize: 140 },
+  { id: 'layers', defaultSize: 360, minSize: 110, maxSize: 1600 }
+]
+const LEFT_IDS = ['layers']
 
 const panelForKind = (kind: Layer['kind']): Panel =>
   kind === 'html' ? 'html' : kind === 'text' || kind === 'timer' ? 'text' : 'layer'
@@ -211,6 +220,8 @@ const slotsFrom = (layers: readonly Layer[]): ThemeTextSlot[] | undefined => {
       rotation: l.rotation,
       ...(l.entrance ? { entrance: l.entrance } : {}),
       ...(l.motion ? { motion: l.motion } : {}),
+      ...(l.visible ? {} : { hidden: true }),
+      ...(l.locked ? { locked: true } : {}),
       sampleText: l.text
     })
   )
@@ -218,11 +229,10 @@ const slotsFrom = (layers: readonly Layer[]): ThemeTextSlot[] | undefined => {
 }
 
 /**
- * A theme keeps its text boxes' words, style, place, opacity, turn and
- * entrance, its background and its extra layers, and nothing else: no
- * transition, and no text box of its can be hidden, locked, linked,
- * highlighted, scrolled or given a Visibility (nor its main one, Text,
- * renamed). An edit to those
+ * A theme keeps its text boxes' names, words, style, place, opacity, turn and
+ * entrance, whether each is hidden or locked, its background and its extra
+ * layers, and nothing else: no transition, and no text box of its can be
+ * linked, highlighted, scrolled or given a Visibility. An edit to those
  * was shown, marked unsaved, "saved" and gone on reopening, so a theme
  * document is held to what a theme can store after every edit.
  */
@@ -233,9 +243,7 @@ const settledTheme = (doc: EditorDoc): EditorDoc => {
       if (!isThemeBox(l)) return l
       const main = isSampleLayer(l)
       const whole =
-        (!main || l.name === MAIN_SLOT) &&
-        l.visible &&
-        !l.locked &&
+        !(main && !l.name.trim()) &&
         l.linkedKey === null &&
         l.highlights.length === 0 &&
         !l.scroll &&
@@ -243,7 +251,7 @@ const settledTheme = (doc: EditorDoc): EditorDoc => {
       if (whole) return l
       changed = true
       const { scroll: _scroll, showWhen: _showWhen, ...rest } = l
-      return { ...rest, ...(main ? { name: MAIN_SLOT } : {}), visible: true, locked: false, linkedKey: null, highlights: [] } as Layer
+      return { ...rest, ...(main ? { name: l.name.trim() || MAIN_SLOT } : {}), linkedKey: null, highlights: [] } as Layer
     })
     const fade = sl.transition.kind === 'fade' && sl.transition.duration === 220
     if (!fade) changed = true
@@ -261,8 +269,8 @@ const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
    * moved to; one that leaves them where each slide has them goes on doing
    * so, until its sample words are moved, which places them.
    */
-  const placed = primary && (base.textRect || !sameRect(primary.rect, THEME_TEXT_RECT))
-  return {
+  const placed = primary && (base.textRect || !sameRect(primary.rect, themeTextRect(sizeOf(slide))))
+  const made: Theme = {
     ...base,
     name: doc.name.trim() || base.name,
     background: slide?.background ?? base.background,
@@ -275,12 +283,21 @@ const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
      * slide its own.
      */
     ...wordsFrom(base, primary),
+    ...(primary
+      ? {
+          textName: primary.name.trim() && primary.name.trim() !== MAIN_SLOT ? primary.name.trim() : undefined,
+          textHidden: primary.visible ? undefined : true,
+          textLocked: primary.locked ? true : undefined,
+          textRemoved: undefined
+        }
+      : { textRemoved: true }),
     textSlots: slotsFrom(slide?.layers ?? []),
     layers: (slide?.layers ?? []).filter((l) => !isThemeBox(l)),
     // The order as the layer list has it, kept only where a layer is in front of a text box (Theme.stack).
     stack: stackFrom(slide?.layers ?? []),
     updatedAt: Date.now()
   }
+  return withSize(made, slide?.size)
 }
 
 /** The theme's stack from the editor's layers: none when every layer is under every text box, as a theme is without one. */
@@ -289,7 +306,9 @@ const stackFrom = (layers: readonly Layer[]): string[] | undefined => {
   return isPlainStack(stack) ? undefined : stack
 }
 
-const sameRect = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+/** The same place, to less than anyone could move a box: a size changed and changed back rounds each side. */
+const sameRect = (a: Rect, b: Rect): boolean =>
+  (['x', 'y', 'w', 'h'] as const).every((side) => Math.abs(a[side] - b[side]) < 0.1)
 
 /** The theme's word fields from its sample: set where the sample shows one, or the theme already had one. */
 const wordsFrom = (base: Theme, sample: TextLayer | undefined): Partial<Theme> => {
@@ -304,12 +323,20 @@ const wordsFrom = (base: Theme, sample: TextLayer | undefined): Partial<Theme> =
 
 /* --------------------------------------------------- layer factories */
 
-const centred = (w: number, h: number): Rect => ({
-  x: Math.round((CANVAS.width - w) / 2),
-  y: Math.round((CANVAS.height - h) / 2),
+const centred = (w: number, h: number, page: SlideCanvas = CANVAS): Rect => ({
+  x: Math.round((page.width - w) / 2),
+  y: Math.round((page.height - h) / 2),
   w,
   h
 })
+
+/** A new layer, made for 1920 × 1080, in the middle of a slide of another size and as large on it. */
+const onPage = (layer: Layer, page: SlideCanvas): Layer => {
+  const k = sizeFactor(CANVAS, page)
+  if (page.width === CANVAS.width && page.height === CANVAS.height) return layer
+  const [made] = resizeLayers([layer], CANVAS, page)
+  return { ...made, rect: centred(Math.round(layer.rect.w * k), Math.round(layer.rect.h * k), page) } as Layer
+}
 
 const makeText = (): TextLayer => ({
   id: newId(),
@@ -452,11 +479,12 @@ const makeQr = (): QrLayer => ({
 /** What a pick from the media window is for; see the round-trip in the editor. */
 type MediaPurpose = 'layer' | 'layerFile' | 'background'
 
-const cloneLayer = (l: Layer): Layer =>
+/** A copy of a layer for the same slide, whose layers are called `names`. */
+const cloneLayer = (l: Layer, names: readonly string[]): Layer =>
   ({
     ...l,
     id: newId(),
-    name: `${l.name} copy`,
+    name: copyName(l.name, names),
     rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 },
     // A copy on the same slide is a second box, not the linked one: two boxes sharing a key would overwrite each other across the deck.
     ...(l.kind === 'text' ? { linkedKey: null } : {})
@@ -723,6 +751,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
    */
   const slide: Slide | null = slides[slideIndex] ?? null
   const layers = slide?.layers ?? []
+  /** What every slide of the document measures: the units its layers are laid out in. */
+  const { width: pageW, height: pageH } = docSize(doc)
+  const page = useMemo((): SlideCanvas => ({ width: pageW, height: pageH }), [pageW, pageH])
+  /** Slides made here: in the presentation's size, and its theme. */
+  const newSlides = useCallback((made: Slide[]): Slide[] => themeNewSlides(slidesInSize(made, page), itemTheme), [itemTheme, page])
 
   /**
    * A new text box. On a slide, named Text (Text 2 beside another) so a theme
@@ -730,11 +763,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
    * Reference while it has none, in the theme's own style.
    */
   const newTextBox = (): TextLayer => {
-    const base = makeText()
+    const base = onPage(makeText(), page) as TextLayer
     if (themeMode && theme) {
-      const name = nextBoxName(layers)
       const main = layers.find(isSampleLayer)
-      return { ...base, id: slotLayerId(theme.id, newId()), name, text: name, style: main ? { ...main.style } : base.style }
+      // The main box deleted: a new text box takes its place.
+      if (!main) {
+        const text = freeName(TEXT_NAMES.text, layers.filter(isThemeBox).map((l) => l.name))
+        return { ...base, id: mainLayerId(theme.id), name: text, style: { ...theme.textStyle } }
+      }
+      const name = nextBoxName(layers)
+      return { ...base, id: slotLayerId(theme.id, newId()), name, text: name, style: { ...main.style } }
     }
     return { ...base, name: freeName(TEXT_NAMES.text, layers.map((l) => l.name)) }
   }
@@ -742,14 +780,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /** A theme's text box made one of its named boxes (slides' boxes of its name take its look), or words shown on every slide. */
   const setThemeBox = (id: string, on: boolean): void => {
     const target = layers.find((l) => l.id === id)
-    // The main box is always one; a box already as asked is left.
-    const main = layers.some((l) => l.id === id && isSampleLayer(l))
-    const already = layers.some((l) => l.id === id && isSlotLayer(l)) === on
-    if (!theme || !target || target.kind !== 'text' || main || already) return
+    if (!theme || !target || target.kind !== 'text' || isThemeBox(target) === on) return
     const others = layers.filter((l) => l.id !== id)
     const taken = others.some((o) => isThemeBox(o) && normalName(o.name) === normalName(target.name))
     const name = on && (taken || !target.name.trim()) ? nextBoxName(others) : target.name
-    const nextId = on ? slotLayerId(theme.id, newId()) : newId()
+    // With no main box, the one ticked is it.
+    const nextId = !on ? newId() : others.some(isSampleLayer) ? slotLayerId(theme.id, newId()) : mainLayerId(theme.id)
     setLayers(layers.map((l) => (l.id === id ? ({ ...l, id: nextId, name } as Layer) : l)))
     setSelection([nextId])
   }
@@ -803,7 +839,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!dirty) {
       history.reset(buildDoc(item, null))
     } else {
-      push('warn', 'This presentation changed elsewhere. Your edits here replace those changes.')
+      push('warn', 'Changed elsewhere. Your edits will replace those changes.')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, saveSettled])
@@ -1014,7 +1050,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     (layer: Layer) => {
       const target = slides.length === 0 ? 0 : Math.min(slideIndex, slides.length - 1)
       commitSlides((list) => {
-        const next = list.length === 0 ? themeNewSlides([textSlide('')], itemTheme) : list.slice()
+        const next = list.length === 0 ? newSlides([textSlide('')]) : list.slice()
         next[target] = { ...next[target], layers: [...next[target].layers, layer] }
         return next
       })
@@ -1025,8 +1061,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       setPop(null)
       // eslint-disable-next-line react-hooks/exhaustive-deps
     },
-    [commitSlides, itemTheme, slideIndex, slides.length]
+    [commitSlides, newSlides, slideIndex, slides.length]
   )
+  /** A layer as the factories above make it, put on this slide as large as it is on a usual one. */
+  const insertNew = (layer: Layer): void => insertLayer(onPage(layer, page))
 
   // Renewed every render, so a pick lands on the slide and layer selected now.
   takePick.current = (pick: EditorMediaPick): PickOutcome => {
@@ -1060,7 +1098,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       )
       return 'replaced'
     }
-    insertLayer(
+    insertNew(
       pick.embed ? pick.layer : makeMedia(pick.kind, pick.assetId ?? null, pick.assetId ? null : (pick.url ?? null))
     )
     return 'added'
@@ -1071,18 +1109,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     commitSlides((list) => [
       ...list,
       // In the item's theme; the preset shows only in an item without one.
-      ...themeNewSlides(
-        [
-          textSlide('New slide', {
-            background: { type: 'gradient', value: PRESET_BACKGROUNDS[list.length % PRESET_BACKGROUNDS.length] }
-          })
-        ],
-        itemTheme
-      )
+      ...newSlides([
+        textSlide('New slide', {
+          background: { type: 'gradient', value: PRESET_BACKGROUNDS[list.length % PRESET_BACKGROUNDS.length] }
+        })
+      ])
     ])
     setSlideIndex(at)
     setSelection([])
-  }, [commitSlides, itemTheme, slides.length])
+  }, [commitSlides, newSlides, slides.length])
 
   const removeSlide = useCallback(
     (index: number) => {
@@ -1148,24 +1183,19 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     [commitSlides]
   )
 
-  /** The layers a theme's document holds fixed: its sample words stay, and take no hide, rename or delete. */
-  const heldIds = themeMode ? layers.filter(isSampleLayer).map((l) => l.id) : []
-  /** A theme's text boxes, which are always shown and never locked: their eye and padlock are off. */
-  const boxIds = themeMode ? layers.filter(isThemeBox).map((l) => l.id) : []
-
   const deleteLayers = useCallback(
     (ids: string[]) => {
-      // A locked layer stays, as on the canvas; a theme's own words stay whatever is picked.
+      // A locked layer stays, as on the canvas.
       const going = ids.filter((id) => {
         const l = layers.find((x) => x.id === id)
-        return !!l && !l.locked && !(themeMode && isSampleLayer(l))
+        return !!l && !l.locked
       })
       if (going.length === 0) return
       setLayers(layers.filter((l) => !going.includes(l.id)))
       setSelection([])
       setEditingLayerId(null)
     },
-    [layers, setLayers, themeMode]
+    [layers, setLayers]
   )
 
   const deleteSelection = useCallback(() => deleteLayers(selection), [deleteLayers, selection])
@@ -1173,7 +1203,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /** Copies of these layers on top of the stack, picked: what Ctrl+D and the layer menu's Duplicate both do. */
   const duplicateLayers = useCallback(
     (ids: string[]) => {
-      const copies = layers.filter((l) => ids.includes(l.id)).map(cloneLayer)
+      const copies: Layer[] = []
+      for (const l of layers) if (ids.includes(l.id)) copies.push(cloneLayer(l, [...layers, ...copies].map((x) => x.name)))
       if (copies.length === 0) return
       setLayers([...layers, ...copies])
       setSelection(copies.map((c) => c.id))
@@ -1191,7 +1222,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // As far as the slide's edge and no further: a layer off the slide cannot be clicked to bring it back.
       const box = canvasBoundsOf(moving)
       if (box) {
-        const kept = keepOnPage({ ...box, x: box.x + dx, y: box.y + dy }, PAGE, KEEP_ON_PAGE)
+        const kept = keepOnPage({ ...box, x: box.x + dx, y: box.y + dy }, { w: page.width, h: page.height }, KEEP_ON_PAGE)
         dx += kept.dx
         dy += kept.dy
         if (dx === 0 && dy === 0) return
@@ -1205,7 +1236,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         `nudge:${selection.join(',')}`
       )
     },
-    [layers, selection, setLayers]
+    [layers, page, selection, setLayers]
   )
 
   const reorderLayer = useCallback(
@@ -1233,9 +1264,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const copySelection = useCallback((): Layer[] => {
     const picked = layers.filter((l) => selection.includes(l.id))
     if (picked.length === 0) return picked
-    copyLayers(picked, slide?.id ?? null)
+    copyLayers(picked, slide?.id ?? null, page)
     return picked
-  }, [layers, selection])
+  }, [layers, page, selection])
 
   /**
    * Ctrl+V after Ctrl+C or Ctrl+X on layers: copies of them on this slide,
@@ -1259,7 +1290,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         }) as Layer
     )
     commitSlides((list) => {
-      const next = list.length === 0 ? themeNewSlides([textSlide('')], itemTheme) : list.slice()
+      const next = list.length === 0 ? newSlides([textSlide('')]) : list.slice()
       next[target] = { ...next[target], layers: [...next[target].layers, ...copies] }
       return next
     })
@@ -1267,13 +1298,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     setSelection(copies.map((c) => c.id))
     setEditingLayerId(null)
     setPanel(copies.length === 1 ? panelForKind(copies[0].kind) : 'layer')
-  }, [commitSlides, itemTheme, slideIndex, slides])
-  const pasteLayers = useCallback(() => placeLayers(clipLayers()), [placeLayers])
+  }, [commitSlides, newSlides, slideIndex, slides])
+  const pasteLayers = useCallback(() => placeLayers(clipLayers(page)), [page, placeLayers])
 
   /** Ctrl+V after a slide was copied whole: a copy of it after this one, opened. A prop or a theme is one slide. */
   const pasteSlide = (): void => {
-    const src = copiedSlide
-    if (!src || single) return
+    if (!copiedSlide || single) return
+    // In this presentation's size, whatever the one it came from has.
+    const src = resizeSlide(copiedSlide, page)
     commitSlides((list) => {
       const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) })) }
       const next = list.slice()
@@ -1366,11 +1398,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
    * dragged from the layer list onto an entry in the rail. They keep their
    * place, as a paste into another entry does; the entry left keeps its draft.
    */
-  const carried = useRef<Layer[] | null>(null)
+  const carried = useRef<{ layers: Layer[]; page: SlideCanvas } | null>(null)
   const copyLayersTo = (target: string, ids: readonly string[]): void => {
     const picked = layers.filter((l) => ids.includes(l.id))
     if (!kind || picked.length === 0 || target === entryId || !seedOf(target)) return
-    carried.current = structuredClone(picked)
+    carried.current = { layers: structuredClone(picked), page }
     switchEntry(target)
   }
   // Once the editor is on the entry they were carried to, they go down there, selected.
@@ -1378,7 +1410,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const src = carried.current
     if (!src) return
     carried.current = null
-    placeLayers(src)
+    placeLayers(resizeLayers(src.layers, src.page, page))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId])
 
@@ -1461,7 +1493,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const rec = st.props.find((p) => p.id === id)
         if (!rec) return
         const src = d?.slides[0] ? { ...rec, name: name || rec.name, slide: d.slides[0] } : rec
-        const saved = await saveProp(copyProp(src))
+        const saved = await saveProp(copyProp(src, st.props))
         switchEntry(saved.id, overlayDoc(saved) ?? undefined)
       } else if (kind === 'messageTheme') {
         const rec = st.messageThemes.find((t) => t.id === id)
@@ -1469,7 +1501,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const src = d?.slides[0]
           ? { ...rec, name: name || rec.name, slide: d.slides[0], textLayerId: d.messageTextLayerId ?? null }
           : rec
-        const saved = await saveMessageTheme(copyMessageTheme(src))
+        const saved = await saveMessageTheme(copyMessageTheme(src, st.messageThemes))
         switchEntry(saved.id, overlayDoc(saved) ?? undefined)
       } else {
         const rec = st.themes.find((t) => t.id === id)
@@ -1479,7 +1511,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const copy = newTheme({
           ...src,
           id: newId(),
-          name: `${src.name} copy`,
+          name: copyName(src.name, st.themes.map((t) => t.name)),
           system: false,
           createdAt: Date.now(),
           updatedAt: Date.now()
@@ -1591,12 +1623,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /** What the delete prompt says, as the same prompt says it in Settings › Themes. */
   const deleteNote = ((): string | undefined => {
     if (!entryDelete || !kind) return undefined
-    if (kind === 'prop') return 'If it is up, it comes off the screens.'
-    if (kind === 'messageTheme') {
-      const usedBy = messages.filter((m) => m.themeId === entryDelete.id).length
-      if (usedBy > 0) return `${usedBy} message${usedBy === 1 ? '' : 's'} will use the first theme left.`
-    }
-    return 'This cannot be undone.'
+    if (kind !== 'messageTheme') return undefined
+    const usedBy = messages.filter((m) => m.themeId === entryDelete.id).length
+    return usedBy > 0 ? `Used by ${usedBy} message${usedBy === 1 ? '' : 's'}` : undefined
   })()
 
   /* ------------------------------------------------------------ save */
@@ -1722,7 +1751,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         updatedAt: now
       }
       try {
-        await saveTheme(next)
+        await saveTheme(withSize(next, src?.size))
         push('success', `Created theme “${name}”`)
       } catch (err) {
         push('error', `Could not save the theme. ${err instanceof Error ? err.message : String(err)}`)
@@ -2089,25 +2118,22 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const ids = selection.includes(id) ? selection : [id]
     const picked = layers.filter((x) => ids.includes(x.id))
     const stack = (how: Restack): (() => void) => () => setLayers(restacked(layers, ids, how))
-    // Why an entry cannot be chosen, on hover: a theme's Text box styles slides' words, and a locked layer stays.
-    const HELD = 'Every theme has a Text box: slides’ words take their style from it.'
-    const boxes = picked.every((x) => boxIds.includes(x.id))
     return [
       {
         label: 'Rename',
-        disabled: picked.length > 1 || heldIds.includes(id),
-        title: heldIds.includes(id) ? HELD : picked.length > 1 ? 'Rename one layer at a time.' : undefined,
+        disabled: picked.length > 1,
+        title: picked.length > 1 ? 'Rename one layer at a time' : undefined,
         onSelect: () => setRenaming({ id, name: l.name })
       },
       {
         label: 'Copy',
         right: keyLabel('Mod+C'),
         onSelect: () => {
-          copyLayers(picked, slide?.id ?? null)
+          copyLayers(picked, slide?.id ?? null, page)
           push('info', picked.length === 1 ? 'Layer copied' : `${picked.length} layers copied`)
         }
       },
-      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(), onSelect: () => pasteLayers() },
+      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(page), onSelect: () => pasteLayers() },
       { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateLayers(ids) },
       {
         label: 'Bring forward',
@@ -2138,12 +2164,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const hide = picked.every((x) => x.visible)
         return {
           label: hide ? 'Hide' : 'Show',
-          disabled: boxes,
-          title: boxes ? 'A theme’s text boxes are always shown.' : undefined,
           onSelect: () =>
             setLayers(
               layers.map((x) =>
-                ids.includes(x.id) && !boxIds.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x
+                ids.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x
               )
             )
         }
@@ -2153,12 +2177,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const unlock = picked.every((x) => x.locked)
         return {
           label: unlock ? 'Unlock' : 'Lock',
-          disabled: boxes,
-          title: boxes ? 'A theme’s text boxes are never locked.' : undefined,
           onSelect: () =>
             setLayers(
               layers.map((x) =>
-                ids.includes(x.id) && !boxIds.includes(x.id) && x.locked === unlock ? ({ ...x, locked: !unlock } as Layer) : x
+                ids.includes(x.id) && x.locked === unlock ? ({ ...x, locked: !unlock } as Layer) : x
               )
             )
         }
@@ -2168,12 +2190,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         label: 'Delete',
         danger: true,
         right: '⌫',
-        disabled: picked.every((x) => heldIds.includes(x.id) || x.locked),
-        title: picked.every((x) => heldIds.includes(x.id) || x.locked)
-          ? picked.some((x) => heldIds.includes(x.id))
-            ? HELD
-            : 'Locked. Unlock it to delete it.'
-          : undefined,
+        disabled: picked.every((x) => x.locked),
+        title: picked.every((x) => x.locked) ? 'Unlock it first' : undefined,
         onSelect: () => deleteLayers(ids)
       }
     ]
@@ -2184,12 +2202,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const canvasMenuItems = (): MenuItemSpec[] => [
     { label: 'Add text box', right: 'T', onSelect: () => insertLayer(newTextBox()) },
-    { label: 'Add timer', onSelect: () => insertLayer(makeTimer()) },
-    { label: 'Add HTML layer', onSelect: () => insertLayer(makeHtml()) },
-    { label: 'Add video input', onSelect: () => insertLayer(makeVideoInput(firstInput)) },
-    { label: 'Add QR code', onSelect: () => insertLayer(makeQr()) },
+    { label: 'Add timer', onSelect: () => insertNew(makeTimer()) },
+    { label: 'Add HTML layer', onSelect: () => insertNew(makeHtml()) },
+    { label: 'Add video input', onSelect: () => insertNew(makeVideoInput(firstInput)) },
+    { label: 'Add QR code', onSelect: () => insertNew(makeQr()) },
     { sep: true },
-    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(), onSelect: () => pasteLayers() },
+    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipLayers(page), onSelect: () => pasteLayers() },
     {
       label: 'Paste slide',
       right: keyLabel('Mod+V'),
@@ -2223,8 +2241,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /* ---------------------------------------------------------- panels */
 
   const { initialSizes, onSizes } = useLocalPanelSizes('editor', settings?.panels, savePanelSizes, PANEL_IDS)
+  const leftSizes = useLocalPanelSizes('editorLeft', settings?.panels, savePanelSizes, LEFT_IDS)
 
-  const surface = SURFACE
   // What is on the wall, not what this window last sent: see lib/live.ts. Only the index, so the rest of the program changing draws nothing here.
   // Found by id among the draft's slides: played through an arrangement, the program's index is the place in the arrangement.
   const liveIndex = useStore((st) => liveSlideIndex(st.program, itemId, slides))
@@ -2242,14 +2260,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const tools: Array<{ glyph: React.ReactNode; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
     { glyph: 'T', title: 'Text box', onClick: () => insertLayer(newTextBox()) },
-    { glyph: '◷', title: 'Timer', onClick: () => insertLayer(makeTimer()) },
+    { glyph: '◷', title: 'Timer', onClick: () => insertNew(makeTimer()) },
     // A picture or a video as a layer on this slide, not a slide of its own: one Media layer, as ProPresenter's, whichever file is picked.
     { glyph: '▣', title: 'Media', onClick: () => pickMedia('media', 'layer') },
     { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
     { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
-    { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) },
-    { glyph: <CameraIcon size={14} />, title: 'Video input', onClick: () => insertLayer(makeVideoInput(firstInput)) },
-    { glyph: '▦', title: 'QR code', onClick: () => insertLayer(makeQr()) }
+    { glyph: '</>', title: 'HTML layer', onClick: () => insertNew(makeHtml()) },
+    { glyph: <CameraIcon size={14} />, title: 'Video input', onClick: () => insertNew(makeVideoInput(firstInput)) },
+    { glyph: '▦', title: 'QR code', onClick: () => insertNew(makeQr()) }
   ]
 
   const iconMatches = ICONS.filter(([, name]) => name.includes(iconQuery.trim().toLowerCase()))
@@ -2326,7 +2344,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           onCss={(css) => primaryLayer && updateLayer(primaryLayer.id, (l) => ({ ...l, css } as Layer), `css:${primaryLayer.id}`)}
           onDuplicate={duplicateSelection}
           onDelete={deleteSelection}
-          onAddHtml={() => insertLayer(makeHtml())}
+          onAddHtml={() => insertNew(makeHtml())}
         />
       )
     if (panel === 'layer' && selectedLayers.length > 1)
@@ -2334,8 +2352,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <InspectorLayers
           layers={selectedLayers}
           onAlign={(edge) => {
-            // The slide's own size: layers are placed in it whatever surface the canvas is drawn for.
-            const next = aligned(layers, selection, edge, { w: CANVAS.width, h: CANVAS.height })
+            const next = aligned(layers, selection, edge, { w: page.width, h: page.height })
             if (next !== layers) setLayers(next)
           }}
           onOpacity={(opacity) =>
@@ -2362,7 +2379,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             themeMode && primaryLayer?.kind === 'text'
               ? {
                   on: isThemeBox(primaryLayer),
-                  main: isSampleLayer(primaryLayer),
                   onChange: (on) => setThemeBox(primaryLayer.id, on)
                 }
               : undefined
@@ -2484,6 +2500,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       )
     return (
       <InspectorCanvas
+        size={page}
+        onSize={(size) => commit((d) => docInSize(d, size, !kind))}
         safeArea={prefs.safeArea}
         snap={prefs.snap}
         guides={prefs.guides}
@@ -2561,7 +2579,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                   className={s.iconCell}
                   title={`Insert ${name}`}
                   aria-label={`Insert ${name}`}
-                  onClick={() => insertLayer(makeIcon(glyph, name))}
+                  onClick={() => insertNew(makeIcon(glyph, name))}
                 >
                   {glyph}
                 </button>
@@ -2587,7 +2605,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                   key={sh.name}
                   type="button"
                   className={s.shapeBtn}
-                  onClick={() => insertLayer(makeShape(sh))}
+                  onClick={() => insertNew(makeShape(sh))}
                 >
                   <span className={s.shapeSwatch} style={{ borderRadius: sh.radius }} />
                   {sh.name}
@@ -2737,7 +2755,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       {offer && !noTarget && (
         <div className={s.recoverBar} role="note" data-editor-recover>
           <span className={s.recoverText}>
-            Unsaved changes from {new Date(offer.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} were kept
+            Unsaved changes from {new Date(offer.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
           </span>
           <Button
             size="sm"
@@ -2786,57 +2804,58 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           onSizes={onSizes}
         >
           <aside className={s.leftPane}>
-            {kind && entryId ? (
-              // Every prop, message theme or slide theme, so the editor moves between them.
-              <EntryList
-                heading={ENTRY_COPY[kind].heading}
-                entries={railEntries}
-                currentId={entryId}
-                addLabel={ENTRY_COPY[kind].add}
-                adding={adding}
-                onSelect={railSelectEntry}
-                onContextMenu={railEntryMenu}
-                onAdd={railAddEntry}
-                onDropLayers={railDropLayers}
+            <PanelGroup id="editorLeft" direction="vertical" panels={LEFT_PANELS} initialSizes={leftSizes.initialSizes} onSizes={leftSizes.onSizes}>
+              {kind && entryId ? (
+                // Every prop, message theme or slide theme, so the editor moves between them.
+                <EntryList
+                  heading={ENTRY_COPY[kind].heading}
+                  entries={railEntries}
+                  currentId={entryId}
+                  addLabel={ENTRY_COPY[kind].add}
+                  adding={adding}
+                  onSelect={railSelectEntry}
+                  onContextMenu={railEntryMenu}
+                  onAdd={railAddEntry}
+                  onDropLayers={railDropLayers}
+                />
+              ) : (
+                <SlideList
+                  slides={slides}
+                  index={slideIndex}
+                  liveIndex={liveIndex}
+                  themeMode={single}
+                  resolveAsset={resolveAsset}
+                  exporting={exporting}
+                  onSelect={selectSlideAt}
+                  onReorder={moveSlide}
+                  onContextMenu={railSlideMenu}
+                  onRename={setSlideRename}
+                  onAdd={addSlide}
+                  onExport={railExport}
+                />
+              )}
+              <LayerList
+                layers={layers}
+                selection={selection}
+                onSelect={(id, how) => {
+                  selectLayer(pickLayers(layers.map((l) => l.id), selection, pickAnchor.current, id, how))
+                  if (how !== 'range') pickAnchor.current = id
+                }}
+                onToggleVisible={(id) => updateLayer(id, (l) => ({ ...l, visible: !l.visible } as Layer))}
+                onToggleLock={(id) => updateLayer(id, (l) => ({ ...l, locked: !l.locked } as Layer))}
+                onReorder={reorderLayer}
+                onContextMenu={(id, e) => {
+                  if (!selection.includes(id)) selectLayer([id])
+                  openAt(e, layerMenuItems(id))
+                }}
               />
-            ) : (
-              <SlideList
-                slides={slides}
-                index={slideIndex}
-                liveIndex={liveIndex}
-                themeMode={single}
-                resolveAsset={resolveAsset}
-                exporting={exporting}
-                onSelect={selectSlideAt}
-                onReorder={moveSlide}
-                onContextMenu={railSlideMenu}
-                onRename={setSlideRename}
-                onAdd={addSlide}
-                onExport={railExport}
-              />
-            )}
-            <LayerList
-              layers={layers}
-              selection={selection}
-              onSelect={(id, how) => {
-                selectLayer(pickLayers(layers.map((l) => l.id), selection, pickAnchor.current, id, how))
-                if (how !== 'range') pickAnchor.current = id
-              }}
-              held={boxIds}
-              onToggleVisible={(id) => updateLayer(id, (l) => ({ ...l, visible: !l.visible } as Layer))}
-              onToggleLock={(id) => updateLayer(id, (l) => ({ ...l, locked: !l.locked } as Layer))}
-              onReorder={reorderLayer}
-              onContextMenu={(id, e) => {
-                if (!selection.includes(id)) selectLayer([id])
-                openAt(e, layerMenuItems(id))
-              }}
-            />
+            </PanelGroup>
           </aside>
 
           <section className={s.stage}>
             <EditorCanvas
               slide={slide}
-              surface={surface}
+              page={page}
               zoom={zoom}
               selection={selection}
               editingLayerId={editingLayerId}
@@ -2922,7 +2941,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 Hand
               </button>
               <span className={s.dims} title="Canvas size">
-                {surface.width}×{surface.height}
+                {page.width}×{page.height}
               </span>
             </div>
           </section>
@@ -2951,9 +2970,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <ConfirmDialog
         open={confirmClose}
-        title="Discard unsaved changes?"
+        title="Discard changes?"
         message={unsavedNote}
-        confirmLabel="Discard and close"
+        confirmLabel="Discard"
         danger
         onConfirm={() => {
           autosave.letGo()
@@ -2965,9 +2984,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
       <ConfirmDialog
         open={leaving !== null}
-        title="Discard unsaved changes?"
+        title="Discard changes?"
         message={unsavedNote}
-        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
+        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard'}
         danger
         onConfirm={() => {
           const quit = leaving?.quit ?? true
@@ -2983,7 +3002,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         open={confirmDiscard}
         title="Discard changes?"
         message={unsavedNote}
-        confirmLabel="Discard changes"
+        confirmLabel="Discard"
         danger
         onConfirm={() => {
           if (kind) {
@@ -3009,11 +3028,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         onSubmit={(name) => {
           if (!renaming) return
           const target = layers.find((l) => l.id === renaming.id)
-          // A theme's boxes are matched by name, so each name is one box's, and Text is the main one's.
-          if (themeMode && target && isSlotLayer(target)) {
+          // A theme's boxes are matched by name, so each name is one box's.
+          if (themeMode && target && isThemeBox(target)) {
             const clash = layers.find((o) => o.id !== target.id && isThemeBox(o) && normalName(o.name) === normalName(name))
             if (clash) {
-              push('error', `This theme already has a text box called “${clash.name}”.`)
+              push('error', `A text box named “${clash.name}” already exists.`)
               return
             }
           }

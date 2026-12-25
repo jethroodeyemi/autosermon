@@ -507,6 +507,17 @@ export const motionKeyframes = (): string => {
     '@keyframes mo-loop-shine{0%{-webkit-mask-position:110% 0;mask-position:110% 0}55%,100%{-webkit-mask-position:-10% 0;mask-position:-10% 0}}',
     // New words cross-fading with the old.
     k('mo-words-in', hidden),
+    // A prop or a message as a whole, coming up and going (overlay-transition.ts).
+    '@keyframes ov-fade-in{from{opacity:0}to{opacity:1}}',
+    '@keyframes ov-fade-out{from{opacity:1}to{opacity:0}}',
+    '@keyframes ov-slide-in{from{transform:var(--ov-away)}}',
+    '@keyframes ov-slide-out{to{transform:var(--ov-away)}}',
+    '@keyframes ov-wipe-in{0%{clip-path:var(--ov-none)}99%{clip-path:var(--ov-whole)}100%{clip-path:inset(0 0 0 0)}}',
+    '@keyframes ov-wipe-out{0%{clip-path:inset(0 0 0 0)}1%{clip-path:var(--ov-whole)}100%{clip-path:var(--ov-none)}}',
+    '@keyframes ov-zoom-in{from{opacity:0;transform:scale(.8)}}',
+    '@keyframes ov-zoom-out{to{opacity:0;transform:scale(.8)}}',
+    '@keyframes ov-blur-in{from{opacity:0;filter:blur(var(--ov-blur,24px))}}',
+    '@keyframes ov-blur-out{to{opacity:0;filter:blur(var(--ov-blur,24px))}}',
     // Words being fitted are measured at rest (renderer lib/fit.ts): important outranks an animation without restarting it.
     '[data-fitting] [data-motion-piece],[data-fitting] [data-timer-pulse]{transform:none!important}'
   ].join('\n')

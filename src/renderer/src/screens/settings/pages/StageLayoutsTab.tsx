@@ -7,6 +7,8 @@
  */
 import React, { useCallback, useState } from 'react'
 import type { StageLayout } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
+import { placePage, sizeOf } from '@shared/sizes'
 import { blankStageLayout, isStageOutput, newStageObject, stageLayoutFor } from '@shared/stage'
 import { useStore } from '@/store'
 import { Badge, Button, Card, ConfirmDialog, PromptDialog, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -50,6 +52,12 @@ const StagePreview = React.memo(function StagePreview({ layout }: { layout: Stag
     />
   )
 })
+
+/** A layout of any shape, whole in the middle of its 16:9 card. */
+const wholeInCard = (layout: StageLayout): React.CSSProperties => {
+  const at = placePage(sizeOf(layout), CANVAS)
+  return { position: 'absolute', left: `${(at.x / CANVAS.width) * 100}%`, top: `${(at.y / CANVAS.height) * 100}%`, width: `${(at.w / CANVAS.width) * 100}%` }
+}
 
 export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
   const stageLayouts = useStore((st) => st.stageLayouts)
@@ -103,7 +111,7 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
     { label: 'Rename', onSelect: () => setRenaming(l) },
     { sep: true },
     // One stays, for a stage screen to fall back to.
-    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'A stage screen needs a layout. Make another before deleting this one.' : undefined, onSelect: () => setDeleting(l) }
+    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'At least one layout is required' : undefined, onSelect: () => setDeleting(l) }
   ]
 
   return (
@@ -131,7 +139,9 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
                   onContextMenu={(e) => openAt(e, menuFor(l))}
                 >
                   <div style={{ position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', background: '#000' }}>
-                    <StagePreview layout={l} />
+                    <div style={wholeInCard(l)}>
+                      <StagePreview layout={l} />
+                    </div>
                     <div className={c.themeOverlay}>
                       <button
                         type="button"
@@ -181,7 +191,7 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="Stage screens on it go back to the first layout."
+        message={deleting && usedBy(deleting).length > 0 ? `Used by ${usedBy(deleting).join(', ')}` : undefined}
         confirmLabel="Delete"
         danger
         onConfirm={() => {

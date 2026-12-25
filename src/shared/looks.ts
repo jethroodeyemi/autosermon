@@ -21,7 +21,7 @@
  */
 import type { Id, Look, LookScreen, NoteBoxes, Output, VerseBoxes } from './types'
 import { coerceOutputLayers } from './props'
-import { isStageOutput } from './stage'
+import { isAudienceOutput } from './stage'
 import { makeId } from './defaults'
 
 /** The longest look name kept. */
@@ -80,7 +80,7 @@ const sameBoxes = (a: VerseBoxes | NoteBoxes | null | undefined, b: VerseBoxes |
 export const lookFromOutputs = (name: string, outputs: readonly Output[], id: Id = makeId()): Look => ({
   id,
   name: cleanName(name) || 'Look',
-  screens: Object.fromEntries(outputs.filter((o) => !isStageOutput(o)).map((o) => [o.id, lookScreenOf(o)]))
+  screens: Object.fromEntries(outputs.filter(isAudienceOutput).map((o) => [o.id, lookScreenOf(o)]))
 })
 
 const sameScreen = (a: LookScreen, b: LookScreen): boolean =>
@@ -98,15 +98,15 @@ const sameScreen = (a: LookScreen, b: LookScreen): boolean =>
 /**
  * The screens with a look written onto them.
  *
- * Each audience screen the look names takes its layers and themes; a stage
- * screen, or a screen the look was made before, keeps what it has. The very
+ * Each audience screen the look names takes its layers and themes; any other
+ * kind, or a screen the look was made before, keeps what it has. The very
  * same array comes back when nothing changes.
  */
 export const applyLook = (look: Look, outputs: readonly Output[]): Output[] => {
   let changed = false
   const next = outputs.map((o) => {
     const screen = look.screens[o.id]
-    if (!screen || isStageOutput(o) || sameScreen(lookScreenOf(o), screen)) return o
+    if (!screen || !isAudienceOutput(o) || sameScreen(lookScreenOf(o), screen)) return o
     changed = true
     return {
       ...o,
@@ -123,7 +123,7 @@ export const applyLook = (look: Look, outputs: readonly Output[]): Output[] => {
 
 /** The look with one screen as it is now: how a change made to a screen reaches the live look. */
 export const withScreen = (look: Look, output: Output): Look => {
-  if (isStageOutput(output)) return look
+  if (!isAudienceOutput(output)) return look
   const screen = lookScreenOf(output)
   const had = look.screens[output.id]
   if (had && sameScreen(had, screen)) return look
@@ -143,7 +143,7 @@ export const withoutScreen = (looks: readonly Look[], outputId: Id): Look[] =>
 export const lookIsShowing = (look: Look, outputs: readonly Output[]): boolean =>
   outputs.every((o) => {
     const screen = look.screens[o.id]
-    return !screen || isStageOutput(o) || sameScreen(lookScreenOf(o), screen)
+    return !screen || !isAudienceOutput(o) || sameScreen(lookScreenOf(o), screen)
   })
 
 const cleanName = (raw: unknown): string =>

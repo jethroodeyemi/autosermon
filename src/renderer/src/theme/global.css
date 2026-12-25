@@ -342,32 +342,14 @@ input[type='radio'] {
   }
 }
 
-/* Props and messages fading in and out over the slides. */
-@keyframes overlayIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes overlayOut {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
 /*
  * The operator's own motion setting is theirs, not the congregation's: a
  * ticker has to scroll on the wall whatever the desk machine prefers, so
- * scrolling text and the prop and message fades are left out.
+ * scrolling text and the props' and messages' transitions are left out, with
+ * the preview they are chosen by.
  */
 @media (prefers-reduced-motion: reduce) {
-  *:not([data-program-content]):not([data-scroll-track]):not([data-scroll-entrance]):not([data-program-prop]):not([data-program-message]):not([data-timer-blink]):not([data-stage-flash]),
+  *:not([data-program-content]):not([data-scroll-track]):not([data-scroll-entrance]):not([data-program-prop]):not([data-program-message]):not([data-transition-preview]):not([data-timer-blink]):not([data-stage-flash]),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

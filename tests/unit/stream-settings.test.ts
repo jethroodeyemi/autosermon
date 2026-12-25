@@ -4,7 +4,6 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_CAMERAS,
   SUGGESTED_KBPS,
   YOUTUBE_RTMPS,
   coerceServerUrl,
@@ -12,8 +11,10 @@ import {
   coerceStreamSettings,
   defaultStreamSettings,
   ingestUrl,
-  sourceName
+  sourceName,
+  switcherCameras
 } from '../../src/shared/stream'
+import { MAX_INPUTS, appSources, defaultPanel } from '../../src/shared/switcher'
 import { defaultSettings } from '../../src/shared/defaults'
 
 describe('a new desk', () => {
@@ -27,7 +28,8 @@ describe('a new desk', () => {
       ['event', false]
     ])
     expect(defaultSettings().stream).toEqual(s)
-    expect(defaultSettings().features.stream).toBe(true)
+    expect(s).toMatchObject({ panel: defaultPanel(), inputsAdded: false })
+    expect(defaultSettings().features.live).toBe(true)
   })
 
   it('reads its own defaults back unchanged', () => {
@@ -51,8 +53,9 @@ describe('reading stream settings', () => {
       resolution: '4k',
       fps: 24,
       videoKbps: 999_999,
-      transition: { style: 'wipe', durationMs: 1 },
-      atem: { address: '  192.168.1.240 ', multiviewDevice: 'Blackmagic Design' }
+      panel: { style: 'spin', rates: { mix: 1 } },
+      inputsAdded: 'yes',
+      atem: { address: '  192.168.1.240 ', multiviewDevice: 'Blackmagic Design', programAudio: 7 }
     })
     expect(s).toMatchObject({
       switcher: 'app',
@@ -62,30 +65,25 @@ describe('reading stream settings', () => {
       resolution: '1080p',
       fps: 30,
       videoKbps: 20_000,
-      transition: { style: 'mix', durationMs: 100 },
-      atem: { address: '192.168.1.240', multiviewDevice: 'Blackmagic Design', programDevice: '' }
+      inputsAdded: false,
+      atem: { address: '192.168.1.240', multiviewDevice: 'Blackmagic Design', programDevice: '', programAudio: null }
     })
+    expect(s.panel).toMatchObject({ style: 'mix', rates: { mix: 100 } })
+  })
+
+  it('drops what the cameras and the transition were kept in before they were the switcher’s own', () => {
+    const s = coerceStreamSettings({ cameras: [{ id: 'a', name: 'Pulpit', device: 'USB' }], audioDevice: 'USB Audio', overlayOutputId: 'o1', transition: { style: 'mix', durationMs: 400 } })
+    expect(s).toEqual(defaultStreamSettings())
   })
 
   it('a missing bitrate is YouTube’s suggestion for the resolution and frame rate', () => {
     expect(coerceStreamSettings({ resolution: '720p', fps: 60 }).videoKbps).toBe(SUGGESTED_KBPS['720p'][60])
   })
 
-  it('keeps whole cameras, once each, and no more than the cap', () => {
-    const cams = [
-      { id: 'a', name: 'Pulpit', device: 'USB Camera (046d:0825)' },
-      { id: 'a', name: 'Again', device: 'Other' },
-      { id: 'b', device: 'Elgato Cam Link 4K' },
-      { id: 'bad id!', name: 'x', device: 'y' },
-      { id: 'c', name: 'No device' },
-      ...Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, name: `N${i}`, device: `Dev ${i}` }))
-    ]
-    const s = coerceStreamSettings({ cameras: cams })
-    expect(s.cameras.slice(0, 2)).toEqual([
-      { id: 'a', name: 'Pulpit', device: 'USB Camera (046d:0825)' },
-      { id: 'b', name: 'Elgato Cam Link 4K', device: 'Elgato Cam Link 4K' }
-    ])
-    expect(s.cameras).toHaveLength(MAX_CAMERAS)
+  it('the first eight video inputs are the switcher’s cameras', () => {
+    const video = Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, name: `N${i}`, device: `Dev ${i}`, resolution: 'auto' as const, frameRate: 30 as const, audioInputId: null, mirror: false }))
+    expect(switcherCameras(video).map((v) => v.id)).toEqual(video.slice(0, MAX_INPUTS).map((v) => v.id))
+    expect(MAX_INPUTS).toBe(8)
   })
 
   it('keeps whole rules and drops the rest; lead and media name real sources only', () => {
@@ -113,16 +111,11 @@ describe('reading stream settings', () => {
     ])
   })
 
-  it('a source key is a camera, the slides, an ATEM input or a part', () => {
-    expect(['cam:abc-1', 'slides', 'atem:3010', '@lead', '@media', '@cameras'].map(coerceSourceKey)).toEqual([
-      'cam:abc-1',
-      'slides',
-      'atem:3010',
-      '@lead',
-      '@media',
-      '@cameras'
-    ])
-    expect(['cam:', 'atem:x', '@anything', 'javascript:alert(1)', 7].map(coerceSourceKey)).toEqual([null, null, null, null, null])
+  it('a source key is a camera, one of the switcher’s own, an ATEM input or a part', () => {
+    const keys = ['cam:abc-1', 'slides', 'media:1', 'super', 'color:2', 'bars', 'black', 'atem:3010', '@lead', '@media', '@cameras']
+    expect(keys.map(coerceSourceKey)).toEqual(keys)
+    // A screen fills a key; it is not a source to cut to.
+    expect(['cam:', 'atem:x', '@anything', 'javascript:alert(1)', 'screen:o1', 'media:9', 7].map(coerceSourceKey)).toEqual([null, null, null, null, null, null, null])
   })
 })
 
@@ -143,10 +136,10 @@ describe('where the stream goes', () => {
 
 describe('naming sources', () => {
   it('names cameras, inputs and parts as the operator knows them', () => {
-    const ctx = { cameras: [{ id: 'a', name: 'Pulpit', device: 'USB' }], atemInputs: [{ id: 2, name: 'Choir' }] }
-    expect(['cam:a', 'cam:z', 'atem:2', 'atem:7', 'slides', '@lead', '@media', '@cameras'].map((k) => sourceName(k, ctx))).toEqual([
-      'Pulpit',
-      'Camera (missing)',
+    const here = appSources([{ id: 'a', name: 'Pulpit', device: 'USB', resolution: 'auto', frameRate: 30, audioInputId: null, mirror: false }])
+    const atem = [{ key: 'atem:2', short: 'CH', long: 'Choir', kind: 'input' as const }]
+    expect(['cam:a', 'cam:z', 'slides'].map((k) => sourceName(k, here))).toEqual(['Pulpit', 'Camera (missing)', 'Slides'])
+    expect(['atem:2', 'atem:7', 'slides', '@lead', '@media', '@cameras'].map((k) => sourceName(k, atem))).toEqual([
       'Choir',
       'Input 7',
       'Slides',

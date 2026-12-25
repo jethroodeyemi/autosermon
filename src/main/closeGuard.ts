@@ -8,12 +8,11 @@
  * unsaved changes?".
  *
  * A recording or a stream on air is asked about the same way, with the
- * system's prompt, since leaving stops it. On a Mac, closing the window keeps
- * the app, so it names only what goes with the window: the recording, whose
- * encoder is the window's, and not the stream, which has a window of its own.
- * Only what the operator does is asked about: a quit that has already begun
- * (app.quit(): an update's restart, the test harness) goes through, so nothing
- * can hold the app open.
+ * system's prompt, since quitting stops it. On a Mac, closing the window keeps
+ * the app, and both go on: they are made in a window of their own. Only what
+ * the operator does is asked about: a quit that has already begun (app.quit():
+ * an update's restart, the test harness) goes through, so nothing can hold the
+ * app open.
  */
 import { app, dialog, type BrowserWindow } from 'electron'
 import type { MainEvent } from '../shared/types'
@@ -22,56 +21,43 @@ let unsaved = false
 let quitting = false
 let emit: ((event: MainEvent) => void) | null = null
 
-interface LeaveCheck {
-  /** What leaving would stop, as a phrase ("the recording"), or null while it is not running. */
-  what: () => string | null
-  /** Whether closing the operator's window stops it too, where that does not quit (a Mac). */
-  withWindow: boolean
-}
-const leaveChecks: LeaveCheck[] = []
+/** What quitting would stop, each as a phrase ("the recording"), or null while it is not running. */
+const leaveChecks: Array<() => string | null> = []
 /** Set once the operator agreed to quit, so the closes that follow go through. */
 let quitAgreed = false
-/** Windows the operator agreed to close (a Mac's, which does not quit), so that close goes through. */
-const closeAgreed = new WeakSet<BrowserWindow>()
 
-/** Registers something leaving would stop: a recording, a stream on air. */
-export function addLeaveCheck(what: () => string | null, options: { stopsWithWindow: boolean }): void {
-  leaveChecks.push({ what, withWindow: options.stopsWithWindow })
+/** Registers something quitting would stop: a recording, a stream on air. */
+export function addLeaveCheck(what: () => string | null): void {
+  leaveChecks.push(what)
 }
 
-/** What would stop: everything for a quit, only what goes with the window for a close that keeps the app. */
-const running = (quit: boolean): string[] =>
-  leaveChecks
-    .filter((check) => quit || check.withWindow)
-    .map((check) => check.what())
-    .filter((what): what is string => Boolean(what))
+const running = (): string[] => leaveChecks.map((what) => what()).filter((what): what is string => Boolean(what))
 
 /**
- * Asks with the system's own prompt before leaving stops what is running. Not
+ * Asks with the system's own prompt before quitting stops what is running. Not
  * modal to the main process, so a recording and a stream carry on while it waits.
  */
-async function agreeToStop(win: BrowserWindow | null, quit: boolean): Promise<boolean> {
-  const what = running(quit)
-  if ((quit && quitAgreed) || what.length === 0) return true
+async function agreeToStop(win: BrowserWindow | null): Promise<boolean> {
+  const what = running()
+  if (quitAgreed || what.length === 0) return true
   const list = what.length === 1 ? what[0]! : `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}`
   const options = {
     type: 'warning' as const,
-    buttons: [quit ? 'Quit' : 'Close', 'Cancel'],
+    buttons: ['Quit', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
     noLink: true,
-    message: quit ? 'Quit AutoSermon?' : 'Close the window?',
+    message: 'Quit AutoSermon?',
     detail: `${list.charAt(0).toUpperCase()}${list.slice(1)} will stop.`
   }
   const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
-  if (response !== 0) return false
-  if (quit) quitAgreed = true
-  return true
+  if (response === 0) quitAgreed = true
+  return quitAgreed
 }
 
 /** Quits, once the operator has agreed to stop a recording or stream that is running. */
 export function quitWhenAgreed(win: BrowserWindow | null): void {
-  void agreeToStop(win, true).then((go) => {
+  void agreeToStop(win).then((go) => {
     if (go) app.quit()
   })
 }
@@ -99,7 +85,10 @@ function askToLeave(win: BrowserWindow, quit: boolean): void {
   emit?.({ type: 'menu:action', action: quit || process.platform !== 'darwin' ? 'app:quitRequested' : 'window:closeRequested' })
 }
 
-/** Holds back the window's close until the editors have saved, or while a recording or stream runs. */
+/**
+ * Holds back the window's close until the editors have saved and, where that
+ * quits (Windows and Linux), until stopping what runs has been agreed to.
+ */
 export function guardClose(win: BrowserWindow): void {
   win.on('close', (event) => {
     if (quitting) return
@@ -108,14 +97,10 @@ export function guardClose(win: BrowserWindow): void {
       askToLeave(win, false)
       return
     }
-    // On Windows and Linux closing the window is quitting.
-    const quit = process.platform !== 'darwin'
-    if ((quit && quitAgreed) || closeAgreed.has(win) || running(quit).length === 0) return
+    if (process.platform === 'darwin' || quitAgreed || running().length === 0) return
     event.preventDefault()
-    void agreeToStop(win, quit).then((go) => {
-      if (!go || win.isDestroyed()) return
-      closeAgreed.add(win)
-      win.close()
+    void agreeToStop(win).then((go) => {
+      if (go && !win.isDestroyed()) win.close()
     })
   })
 }

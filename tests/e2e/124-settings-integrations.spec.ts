@@ -41,7 +41,7 @@ test.describe('Services', () => {
     await recordShell(h)
     await openPage(h, 'integrations', 'Services')
 
-    await expect(h.page.locator('button', { hasText: 'Writes what is on screen to text files' }), 'a locked row is a disabled button').toBeDisabled()
+    await expect(h.page.locator('button', { hasText: 'Writes live text to files' }), 'a locked row is a disabled button').toBeDisabled()
     await rowOf(h.page, 'ProPresenter').click({ force: true })
     expect(await setting<boolean>(h, 'integrations.proPresenter'), 'a locked switch changes nothing').toBe(false)
 
@@ -54,7 +54,7 @@ test.describe('Services', () => {
     await openPage(h, 'version')
     await openPage(h, 'integrations', 'Services')
 
-    await expect(h.page.locator('button', { hasText: 'Writes what is on screen to text files' })).toBeDisabled()
+    await expect(h.page.locator('button', { hasText: 'Writes live text to files' })).toBeDisabled()
     await rowOf(h.page, 'ProPresenter').click({ force: true })
     await expect(h.page.getByRole('note')).toContainText('ProPresenter output')
     expect(await setting<boolean>(h, 'integrations.proPresenter')).toBe(false)
@@ -72,7 +72,7 @@ test.describe('Services', () => {
     await expect.poll(() => setting<boolean>(h, 'integrations.proPresenter')).toBe(true)
     await expect(h.page.getByText('Output folder', { exact: true })).toBeVisible()
     await expect(h.page.getByText('Not set', { exact: true })).toBeVisible()
-    await expect(h.page.getByText('Nothing is written until a folder is set')).toBeVisible()
+    await expect(h.page.getByText('Choose an output folder')).toBeVisible()
     await expect(button(h.page, 'Open'), 'there is no folder to open yet').toHaveCount(0)
 
     await flip(h.page, 'ProPresenter')
@@ -176,7 +176,7 @@ test.describe('ProPresenter import', () => {
     await expect(h.page.getByRole('switch', { name: 'Import Announcements' })).toHaveAttribute('aria-checked', 'false')
     await expect(libraries.getByRole('button', { name: 'None', exact: true })).toBeDisabled()
     await expect(h.page.getByText('2 playlists, 4 items', { exact: true })).toBeVisible()
-    await expect(h.page.getByText('Playlists are skipped without a library')).toBeVisible()
+    await expect(h.page.getByText('Choose a library to import playlists')).toBeVisible()
 
     await libraries.getByRole('button', { name: 'All', exact: true }).click()
 

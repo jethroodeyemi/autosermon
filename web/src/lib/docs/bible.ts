@@ -59,7 +59,7 @@ export const BIBLE: DocGroup = {
           p: 'When the preacher names an installed version, such as “John 3:16 in the New Living Translation” or “the Amplified puts it this way”, it becomes the version in use. Verses found after that come in its words, and cards from the last two minutes change to it.',
           list: [
             'With Auto live on, the verse on the screens changes to the named version too. With Auto live off, the screens stay as they are.',
-            'Turn it off with Switch to a version the preacher names, in Settings → Bible & AI → Detection, under Versions.'
+            'Turn it off with Switch translation when named, in Settings → Bible & AI → Detection, under Versions.'
           ]
         },
         {
@@ -68,8 +68,8 @@ export const BIBLE: DocGroup = {
           list: [
             'Enable: the same as the Paraphrase switch in the Detected panel.',
             'Match threshold: the lowest score for a quoted passage to reach the panel, 75 by default. The same number as the percentage beside Paraphrase.',
-            'Switch to a version the preacher names, under Versions: on by default (see above).',
-            'Show a passage one verse at a time, under Reading: on by default (see Scripture on screen).'
+            'Switch translation when named, under Versions: on by default (see above).',
+            'Follow passages verse by verse, under Reading: on by default (see Scripture on screen).'
           ]
         },
         {
@@ -284,7 +284,7 @@ export const BIBLE: DocGroup = {
             'Press Go live on a translation in Compare translations.',
             'Turn on Auto live to let detected verses go up by themselves.'
           ],
-          note: 'A passage goes up a verse at a time, from its first verse, so the words stay large. To send a passage as one screen, turn off Show a passage one verse at a time in Settings → Bible & AI → Detection, under Reading; the text then shrinks to fit the scripture theme’s text box while its Size is auto.'
+          note: 'A passage goes up a verse at a time, from its first verse, so the words stay large. To send a passage as one screen, turn off Follow passages verse by verse in Settings → Bible & AI → Detection, under Reading; the text then shrinks to fit the scripture theme’s text box while its Size is auto.'
         },
         {
           h: 'Moving through a passage',

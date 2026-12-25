@@ -213,7 +213,7 @@ describe('soundOutputsOf', () => {
   const every = (id: string | null) => ({ media: id, slides: id, props: id, messages: id })
 
   it('one screen sounds: the first switched-on audience screen with a window open', () => {
-    const outputs = [screen('stage', { role: 'stage' }), screen('off', { enabled: false }), screen('main'), screen('foyer')]
+    const outputs = [screen('stage', { role: 'stage' }), screen('tv', { role: 'live' }), screen('off', { enabled: false }), screen('main'), screen('foyer')]
     expect(soundOutputsOf(outputs, all)).toEqual(every('main'))
     expect(soundOutputsOf(outputs, (id) => id !== 'main')).toEqual(every('foyer'))
   })

@@ -139,7 +139,7 @@ interface Persisted {
   plans?: { detail: WirePlan | null; catalog: StoredCatalog | null }
 }
 
-const save = async (): Promise<void> => {
+const writeState = async (): Promise<void> => {
   if (!ctxRef) return
   const { planDetail, catalog, ...account } = state
   const body: Persisted = {
@@ -156,6 +156,15 @@ const save = async (): Promise<void> => {
     log.warn('account: could not persist state', err)
   }
 }
+
+/**
+ * One write at a time. A launch hears of the account and of the plans
+ * together and each saves; two writes at once share the temp file, which left
+ * account.json with the end of one after the other, and the next launch
+ * signed out until it reached the site.
+ */
+let writing: Promise<void> = Promise.resolve()
+const save = (): Promise<void> => (writing = writing.then(writeState))
 
 const load = async (): Promise<void> => {
   try {
@@ -627,7 +636,7 @@ const requireClerk = (): ClerkSession => {
   if (!CLERK_FRONTEND_API) {
     throw new Error('In-app sign-in is not available. Use the browser instead.')
   }
-  if (!clerk) throw new Error('That sign-in is no longer open. Start again.')
+  if (!clerk) throw new Error('The sign-in expired. Start again.')
   return clerk
 }
 

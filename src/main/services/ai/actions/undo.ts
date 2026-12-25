@@ -421,10 +421,12 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
         return 'done'
       }
       const was = before as Output
-      const { id: _same, ...rest } = was
+      // A size or a part it did not have is taken off again.
+      const { id: _same, ...kept } = was
+      const rest: Partial<Output> = { ...kept, size: was.size, target: was.target ?? null }
       if (deleted) {
         // Under the id it had: the looks and slide actions that name it find it again.
-        const made = await ctx.invoke('program:addOutput', was.name, was.displayId, { windowed: was.windowed, id })
+        const made = await ctx.invoke('program:addOutput', was.name, was.displayId, { windowed: was.windowed, id, size: was.size, target: was.target })
         await ctx.invoke('program:updateOutput', made.id, rest)
       } else {
         await ctx.invoke('program:updateOutput', id, rest)
@@ -436,7 +438,7 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'don
         // Made by the assistant: it goes, unless a slide, a theme or a screen has come to use it.
         if (!ctx.services.media?.get(id)) return 'done'
         if (mediaInUse(ctx, id)) return 'kept'
-        await ctx.invoke('media:delete', id)
+        await ctx.invoke('media:delete', id, 'file')
         return 'done'
       }
       const saved = await ctx.invoke('media:update', id, before as Partial<MediaAsset>)

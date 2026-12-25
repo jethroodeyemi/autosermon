@@ -9,6 +9,7 @@
  * the layers a theme stamps on every slide (see targets.ts).
  */
 import { makeId } from '@shared/defaults'
+import { itemSize, sizeOf, withSize } from '@shared/sizes'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
 import { GO_TO_NEXT_MAX, goToNextLabel, goToNextSeconds, withGoToNext, withGoToNextLoop, withSlideGoToNext } from '@shared/go-to-next'
 import { assetSrc } from '@shared/media'
@@ -64,7 +65,8 @@ export const slideActions: ActionSpec[] = [
     }),
     async run(a, env) {
       const before = await R.item(env, a.itemId)
-      const made = (a.slides as unknown[]).map((spec, i) => buildSlide(spec, env, `slides[${i}]`))
+      const page = itemSize(before)
+      const made = (a.slides as unknown[]).map((spec, i) => buildSlide(spec, env, `slides[${i}]`, page))
       const theme = newSlideTheme(before.themeId, env.ctx.settings().ui.defaultThemeId, (id) => env.ctx.services.library?.getTheme(id))
       const slides = before.slides.slice()
       const at = typeof a.at === 'number' ? Math.min(a.at, slides.length) : slides.length
@@ -92,6 +94,7 @@ export const slideActions: ActionSpec[] = [
     }),
     async run(a, env) {
       const before = await R.item(env, a.itemId)
+      const page = itemSize(before)
       const made: Slide[] = []
       for (const [i, ref] of (a.assetIds as unknown[]).entries()) {
         const asset = await R.media(env, ref)
@@ -113,7 +116,8 @@ export const slideActions: ActionSpec[] = [
                 { kind: asset.kind, assetId: asset.id, position: 'full', fit: asset.fit ?? 'cover', ...(asset.crop ? { crop: asset.crop } : {}), ...video },
                 env,
                 undefined,
-                `assetIds[${i}]`
+                `assetIds[${i}]`,
+                page
               )
             ],
             transition: { kind: 'fade', duration: 220 }
@@ -138,7 +142,7 @@ export const slideActions: ActionSpec[] = [
       }
       const slides = before.slides.slice()
       const at = typeof a.at === 'number' ? Math.min(a.at, slides.length) : slides.length
-      slides.splice(at, 0, ...made)
+      slides.splice(at, 0, ...made.map((s) => withSize(s, page)))
       const saved = await saveItem(env, { ...before, slides }, before)
       return { summary: `Added ${made.length} media slide${made.length === 1 ? '' : 's'} to ${q(saved.name)}`, data: { itemId: saved.id, at }, link: editItem(saved.id, at) }
     }
@@ -342,7 +346,7 @@ export const slideActions: ActionSpec[] = [
     }),
     async run(a, env) {
       const target = await resolveTarget(a, env)
-      const layer = buildLayer(a.layer, env)
+      const layer = buildLayer(a.layer, env, undefined, 'layer', sizeOf(target.slide))
       const next = clone(target.slide)
       const at = typeof a.at === 'number' ? Math.min(a.at, next.layers.length) : next.layers.length
       next.layers.splice(at, 0, layer)
@@ -371,7 +375,7 @@ export const slideActions: ActionSpec[] = [
     async loses(a, env) {
       const target = await resolveTarget(a, env)
       const current = layerOf(target, a.layerId)
-      const layer = buildLayer(a.changes, env, current, 'changes')
+      const layer = buildLayer(a.changes, env, current, 'changes', sizeOf(target.slide))
       const out: string[] = []
       if (current.kind === 'text' && layer.kind === 'text' && current.text.trim() && current.text.trim() !== layer.text.trim()) {
         out.push(`Replace the words of ${q(current.name)} on ${target.label}: “${gist(current.text)}” → “${gist(layer.text)}”`)
@@ -385,7 +389,7 @@ export const slideActions: ActionSpec[] = [
     async run(a, env) {
       const target = await resolveTarget(a, env)
       const current = layerOf(target, a.layerId)
-      const layer = buildLayer(a.changes, env, current, 'changes')
+      const layer = buildLayer(a.changes, env, current, 'changes', sizeOf(target.slide))
       const next = clone(target.slide)
       next.layers = next.layers.map((l) => (l.id === current.id ? layer : l))
       if (layer.slideBox) next.layers = withSlideBox(next.layers, layer.id)

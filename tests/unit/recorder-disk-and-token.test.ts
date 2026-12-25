@@ -1,12 +1,12 @@
 /**
- * Two small readings on the recorder and network pages: which free space the
- * Recorder screen shows (the store's only while a take runs, the screen's own
+ * Two small readings on the Live and network pages: which free space the
+ * Live page shows (the store's only while a take runs, the page's own
  * reading of the folder set now the rest of the time), and the HTTP API token,
  * made from secure random bytes rather than ids.
  */
 import { describe, expect, it } from 'vitest'
 import type { RecorderStatus } from '../../src/shared/types'
-import { diskShown } from '../../src/renderer/src/screens/recorder/disk'
+import { diskShown } from '../../src/renderer/src/screens/live/disk'
 import { newApiToken } from '../../src/renderer/src/screens/settings/pages/apiToken'
 
 const status = (video: RecorderStatus['video']['state'], audio: RecorderStatus['audio']['state'], free: number, total: number): RecorderStatus => ({

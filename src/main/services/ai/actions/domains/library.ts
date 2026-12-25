@@ -3,15 +3,16 @@
  * text import templates — what the Library tab, the item menus and Settings ›
  * Text import templates do.
  */
-import { makeId, textSlide } from '@shared/defaults'
+import { CANVAS, makeId, textSlide } from '@shared/defaults'
+import { itemSize, resizeItem, resizeSlide, sameSize, sizeText, withSize } from '@shared/sizes'
 import { themeNewSlides } from '@shared/theming'
 import { nextPosition, placesAfterDrop } from '@shared/playlist-tree'
 import { entryAt } from '@shared/running-order'
 import type { Playlist, ServiceItem, TextTemplate } from '@shared/types'
-import { buildSlide } from '../build'
+import { buildSize, buildSlide } from '../build'
 import { andList, clone, defaultTheme, fieldChanges, gist, link, openItem, paragraphs, q, remember, saveItem } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, id, int, list, nullable, object, oneOf, opt, str, objectOrText } from '../schema'
+import { anyObject, id, int, list, nullable, object, oneOf, opt, pageSize, str, objectOrText } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
 /** A text import template's rules: what changing them changes about every import through it. */
@@ -84,6 +85,7 @@ export const libraryActions: ActionSpec[] = [
       folderId: opt(nullable(id('Folder'))),
       playlistId: opt(nullable(id('Playlist to add it to'))),
       themeId: opt(nullable(id('Theme'))),
+      size: pageSize('The size of its slides'),
       artist: opt(str('Song author.')),
       ccli: opt(str('CCLI song number.')),
       copyright: opt(str('Copyright line.'))
@@ -92,8 +94,9 @@ export const libraryActions: ActionSpec[] = [
       const theme = a.themeId !== undefined ? (a.themeId ? await R.theme(env, a.themeId, 'slides') : null) : defaultTheme(env)
       const folderId = a.folderId ? (await R.folder(env, a.folderId)).id : null
       const playlist = a.playlistId ? await R.playlist(env, a.playlistId) : null
-      const slides = ((a.slides as unknown[] | undefined) ?? []).map((spec, i) => buildSlide(spec, env, `slides[${i}]`))
-      if (typeof a.text === 'string') for (const words of paragraphs(a.text)) slides.push(textSlide(words))
+      const size = a.size === undefined ? CANVAS : buildSize(a.size)
+      const slides = ((a.slides as unknown[] | undefined) ?? []).map((spec, i) => buildSlide(spec, env, `slides[${i}]`, size))
+      if (typeof a.text === 'string') for (const words of paragraphs(a.text)) slides.push(resizeSlide(textSlide(words), size))
       const now = Date.now()
       const item: ServiceItem = {
         id: makeId(),
@@ -112,7 +115,7 @@ export const libraryActions: ActionSpec[] = [
         ...(typeof a.ccli === 'string' ? { ccli: a.ccli } : {}),
         ...(typeof a.copyright === 'string' ? { copyright: a.copyright } : {})
       }
-      const saved = await saveItem(env, item, null)
+      const saved = await saveItem(env, withSize(item, size), null)
       if (playlist) await savePlaylist(env, { ...playlist, itemIds: [...playlist.itemIds, saved.id] }, playlist)
       return {
         summary: `Created ${q(saved.name)} with ${saved.slides.length} slide${saved.slides.length === 1 ? '' : 's'}${playlist ? ` in ${q(playlist.name)}` : ''}`,
@@ -124,7 +127,7 @@ export const libraryActions: ActionSpec[] = [
   {
     name: 'update_item',
     domain: 'library',
-    summary: 'Rename an item, move it to another folder, or change its credits, tags or arrangement.',
+    summary: 'Rename an item, move it to another folder, or change its credits, tags, arrangement or the size of its slides.',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem'],
@@ -135,6 +138,7 @@ export const libraryActions: ActionSpec[] = [
       itemId: id('Item'),
       name: opt(str('New name.')),
       folderId: opt(nullable(id('Folder to move it to'))),
+      size: pageSize('The size of its slides'),
       artist: opt(str('Song author.')),
       ccli: opt(str('CCLI number.')),
       copyright: opt(str('Copyright line.')),
@@ -154,8 +158,9 @@ export const libraryActions: ActionSpec[] = [
     },
     async run(a, env) {
       const before = await R.item(env, a.itemId)
-      const next = clone(before)
-      const changed: string[] = []
+      const size = a.size === undefined ? itemSize(before) : buildSize(a.size)
+      const next = clone(resizeItem(before, size))
+      const changed: string[] = sameSize(size, itemSize(before)) ? [] : ['resized']
       if (typeof a.name === 'string' && a.name.trim()) {
         next.name = a.name.trim()
         changed.push('renamed')
@@ -178,7 +183,7 @@ export const libraryActions: ActionSpec[] = [
       const saved = await saveItem(env, next, before)
       const folder = a.folderId ? (await R.folders(env)).find((f) => f.id === saved.folderId)?.name : null
       return {
-        summary: `Updated ${q(saved.name)}${folder ? `, now in ${q(folder)}` : ''}`,
+        summary: `Updated ${q(saved.name)}${folder ? `, now in ${q(folder)}` : ''}${sameSize(size, itemSize(before)) ? '' : `, slides now ${sizeText(size)}`}`,
         data: { itemId: saved.id, name: saved.name, folderId: saved.folderId ?? null, changed },
         link: openItem(saved.id)
       }
@@ -304,6 +309,29 @@ export const libraryActions: ActionSpec[] = [
     }
   },
   {
+    name: 'duplicate_folder',
+    domain: 'library',
+    summary: 'Copy a library folder ("… copy") with copies of the folders and items in it.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:duplicateFolder'],
+    store: ['duplicateFolder'],
+    args: object({ folderId: id('Folder') }),
+    async run(a, env) {
+      const source = await R.folder(env, a.folderId)
+      const { folders, items } = await env.ctx.invoke('library:duplicateFolder', source.id)
+      // Undone newest first: the items, then the folders from the inside out.
+      for (const folder of folders) remember(env, 'folder', folder.id, null)
+      for (const one of items) remember(env, 'item', one, null)
+      const [copy] = folders
+      return {
+        summary: `Copied folder ${q(source.name)} as ${q(copy!.name)}, with ${items.length} item${items.length === 1 ? '' : 's'}`,
+        data: { folderId: copy!.id },
+        link: link('Open', { kind: 'folder', id: copy!.id })
+      }
+    }
+  },
+  {
     name: 'delete_folder',
     domain: 'library',
     summary: 'Delete a folder with everything in it: its items and folders go to Recovery as one entry, where they can be restored.',
@@ -366,6 +394,27 @@ export const libraryActions: ActionSpec[] = [
       remember(env, 'playlistFolder', folder.id, folder)
       const saved = await env.ctx.invoke('library:savePlaylistFolder', { ...folder, name: String(a.name).trim() || folder.name })
       return { summary: `Renamed ${q(folder.name)} to ${q(saved.name)}` }
+    }
+  },
+  {
+    name: 'duplicate_playlist_folder',
+    domain: 'library',
+    summary: 'Copy a playlist folder ("… copy") with copies of the folders and playlists in it; the items in them are not copied.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:duplicatePlaylistFolder'],
+    store: ['duplicatePlaylistFolder'],
+    args: object({ folderId: id('Playlist folder') }),
+    async run(a, env) {
+      const source = await R.playlistFolder(env, a.folderId)
+      const { folders, playlists } = await env.ctx.invoke('library:duplicatePlaylistFolder', source.id)
+      for (const folder of folders) remember(env, 'playlistFolder', folder.id, null)
+      for (const one of playlists) remember(env, 'playlist', one, null)
+      const [copy] = folders
+      return {
+        summary: `Copied the playlist folder ${q(source.name)} as ${q(copy!.name)}, with ${playlists.length} playlist${playlists.length === 1 ? '' : 's'}`,
+        data: { folderId: copy!.id }
+      }
     }
   },
   {

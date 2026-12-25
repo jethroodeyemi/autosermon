@@ -35,7 +35,7 @@ import { ProgramSound } from '@/components/ProgramSound'
 import { useMidi } from '@/hooks/useMidi'
 import { useMainEvents } from '@/hooks/useMainEvents'
 import { useUpdateAtLaunch } from '@/hooks/useUpdateAtLaunch'
-import { CaptureProvider } from '@/screens/recorder/CaptureProvider'
+import { useEncoderAwake } from '@/live/useEncoderAwake'
 import { Spinner, ToastProvider } from '@/components/ui'
 
 /*
@@ -47,11 +47,8 @@ import { Spinner, ToastProvider } from '@/components/ui'
 const ScheduleScreen = lazyWithPreload(async () => ({
   default: (await import('@/screens/schedule/ScheduleScreen')).ScheduleScreen as React.FC
 }))
-const RecorderScreen = lazyWithPreload(async () => ({
-  default: (await import('@/screens/recorder/RecorderScreen')).RecorderScreen as React.FC
-}))
-const StreamScreen = lazyWithPreload(async () => ({
-  default: (await import('@/screens/stream/StreamScreen')).StreamScreen as React.FC
+const LiveScreen = lazyWithPreload(async () => ({
+  default: (await import('@/screens/live/LiveScreen')).LiveScreen as React.FC
 }))
 const SettingsScreen = lazyWithPreload(async () => ({
   default: (await import('@/screens/settings/SettingsScreen')).SettingsScreen as React.FC
@@ -135,8 +132,7 @@ const ScreenBody: React.FC = () => {
     if (s.screen === 'service') return features.slides === false
     if (s.screen === 'verses') return features.bible === false
     if (s.screen === 'timer') return features.timer === false
-    if (s.screen === 'recorder') return features.recorder === false
-    if (s.screen === 'stream') return features.stream === false
+    if (s.screen === 'live') return features.live === false
     return false
   })
 
@@ -146,10 +142,8 @@ const ScreenBody: React.FC = () => {
         return off ? <Disabled name="Bible" /> : <BibleScreen />
       case 'timer':
         return off ? <Disabled name="Schedule" /> : <ScheduleScreen />
-      case 'recorder':
-        return off ? <Disabled name="Recorder" /> : <RecorderScreen />
-      case 'stream':
-        return off ? <Disabled name="Stream" /> : <StreamScreen />
+      case 'live':
+        return off ? <Disabled name="Live" /> : <LiveScreen />
       case 'settings':
         return <SettingsScreen />
       default:
@@ -173,7 +167,7 @@ const ScreenBody: React.FC = () => {
 }
 
 /** The pages other than Presentation, which is the one any other name opens. */
-const OTHER_SCREENS = new Set<string>(['verses', 'timer', 'recorder', 'stream', 'settings'])
+const OTHER_SCREENS = new Set<string>(['verses', 'timer', 'live', 'settings'])
 
 const Disabled: React.FC<{ name: string }> = ({ name }) => {
   const setSettingsPage = useStore((s) => s.setSettingsPage)
@@ -250,6 +244,7 @@ const AppInner: React.FC = () => {
   useHotkeys()
   useMidi()
   useUpdateAtLaunch()
+  useEncoderAwake()
 
   // Room for a Mac's window buttons in a window, none in full screen (lib/macLights).
   useEffect(() => {
@@ -354,16 +349,9 @@ const AppInner: React.FC = () => {
 
 export const App: React.FC = () => (
   <ToastProvider>
-    {/*
-      Capture sits above the screens so a take survives leaving the Recorder
-      tab — and so Shift+R, which works from anywhere, has a MediaRecorder to
-      attach to. Started from another screen it used to write an empty file.
-    */}
-    <CaptureProvider>
-      {/* The audio layer and a video input's sound play here, above the pages, on whichever is showing. */}
-      <ProgramSound>
-        <AppInner />
-      </ProgramSound>
-    </CaptureProvider>
+    {/* The audio layer and a video input's sound play here, above the pages, on whichever is showing. */}
+    <ProgramSound>
+      <AppInner />
+    </ProgramSound>
   </ToastProvider>
 )

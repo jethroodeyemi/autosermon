@@ -188,7 +188,7 @@ test('the API lists the messages, and shows, hides and clears them, with the tok
 test('Phone page in the message detail puts a message on the phone page', async () => {
   await goTo(h.page, 'service')
   await h.page.locator('[data-rail-pane] [role="tab"]', { hasText: 'Messages' }).click()
-  await h.page.locator('[data-message-row="msg-nursery"] button[aria-label^="Edit"]').click()
+  await h.page.locator('[data-message-row="msg-nursery"] button[aria-expanded]').first().click()
   const detail = h.page.locator('[data-message-detail="msg-nursery"]')
   const toggle = detail.getByRole('switch', { name: 'Phone page' })
   await expect(toggle, 'off until someone turns it on').toHaveAttribute('aria-checked', 'false')

@@ -8,7 +8,7 @@
  * backgrounds. One definition, used by the main process's listings and by
  * every renderer surface that lists media, so no two can disagree.
  */
-import type { Background, MediaAsset } from './types'
+import type { Background, MediaAsset, MediaUse } from './types'
 import { assetFit } from './media-fit'
 
 /** Where a window loads a media file from: the asset:// protocol the main process serves. */
@@ -50,6 +50,21 @@ export const assetBackground = (asset: Pick<MediaAsset, 'id' | 'kind' | 'file' |
   loop: true,
   autoplay: true
 })
+
+const useName = ({ kind, name }: MediaUse): string =>
+  kind === 'presentation' ? `“${name}”` : kind === 'recovery' ? `“${name}” (Recovery)` : `${kind} “${name}”`
+
+/** The first names of a list, in a line, and how many more there are. */
+export const namesText = (names: readonly string[], most = 2): string => {
+  // Never "and 1 more": there is room to name it.
+  const named = names.slice(0, names.length === most + 1 ? names.length : most)
+  const more = names.length - named.length
+  if (more > 0) return `${named.join(', ')} and ${more} more`
+  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : (named[0] ?? '')
+}
+
+/** What uses some media, in a line: “Welcome”, theme “Blue” and 3 more. */
+export const usersText = (by: readonly MediaUse[], most = 2): string => namesText(by.map(useName), most)
 
 /** False for a picture the app keeps for an item's slides; see MediaAsset.internal. */
 export const isBrowsable = (asset: Pick<MediaAsset, 'internal'>): boolean => asset.internal !== true

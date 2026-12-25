@@ -20,6 +20,8 @@ import {
   type ActionDraft,
   type ActionNames
 } from '@shared/slide-actions'
+import { AUDIO_MIXES, AUTO_LABEL, PLAYER_OPS, switcherOffers, type SwitcherOffers } from '@shared/switcher-actions'
+import { PIP_POSITIONS, SUPER_LAYOUTS, SWITCHER_STYLES, type SwitcherView } from '@shared/switcher'
 import { useStore } from '@/store'
 import { PromptDialog, cx, type MenuItemSpec } from '@/components/ui'
 import { awaitMediaPick } from '@/lib/mediaPick'
@@ -61,12 +63,23 @@ const unpack = (packed: string): Array<[Id, string]> =>
     : []
 
 /**
- * The switcher's sources and the ATEM's macros, packed as `useOutputNames`
- * packs the screens: the stream state is replaced many times a second while
- * it sends.
+ * What the switcher has that an action can name, the same object until that
+ * changes: the stream state is replaced many times a second while it sends,
+ * and every card with an action on it would be drawn again. Worked out once
+ * for each state, however many cards ask.
  */
-const useSourceNames = (): string => useStore((s) => (s.stream?.sources ?? []).map((x) => `${x.key}${SEP}${x.name}`).join(ROW))
-const useAtemMacroNames = (): string => useStore((s) => (s.stream?.atem.macros ?? []).map((m) => `${m.index}${SEP}${m.name}`).join(ROW))
+let offeredBy: SwitcherView | undefined
+let offers: SwitcherOffers = switcherOffers(undefined)
+let offersKey = JSON.stringify(offers)
+const offersOf = (view: SwitcherView | undefined): SwitcherOffers => {
+  if (view === offeredBy) return offers
+  offeredBy = view
+  const next = switcherOffers(view)
+  const key = JSON.stringify(next)
+  if (key !== offersKey) [offers, offersKey] = [next, key]
+  return offers
+}
+const useSwitcherOffers = (): SwitcherOffers => useStore((s) => offersOf(s.stream?.switcher))
 
 /** The names actions are described by, from the library as the store has it. */
 export function useActionNames(): ActionNames {
@@ -80,10 +93,9 @@ export function useActionNames(): ActionNames {
   const timers = useStore((s) => s.timers)
   const videoInputs = useStore((s) => s.settings?.inputs?.video)
   const outputNames = useOutputNames()
-  const sourceNames = useSourceNames()
-  const atemMacroNames = useAtemMacroNames()
+  const switcher = useSwitcherOffers()
   return useMemo(() => {
-    const atem = lookup(unpack(atemMacroNames))
+    const atem = lookup(switcher.macros)
     return {
       asset: lookup(media.map((a) => [a.id, a.name])),
       prop: lookup(props.map((p) => [p.id, p.name])),
@@ -95,10 +107,11 @@ export function useActionNames(): ActionNames {
       look: lookup((looks ?? []).map((l) => [l.id, l.name])),
       macro: lookup(macros.map((m) => [m.id, m.name])),
       videoInput: lookup((videoInputs ?? []).map((v) => [v.id, v.name])),
-      source: lookup(unpack(sourceNames)),
+      source: lookup(switcher.sources),
+      channel: lookup(switcher.channels),
       atemMacro: (index: number) => atem(String(index))
     }
-  }, [atemMacroNames, looks, macros, media, messages, outputNames, props, sessions, sourceNames, stageLayouts, timers, videoInputs])
+  }, [looks, macros, media, messages, outputNames, props, sessions, stageLayouts, switcher, timers, videoInputs])
 }
 
 /* ------------------------------------------------------------ badges */
@@ -243,6 +256,84 @@ export interface ActionChoiceHooks {
   macroId?: Id
 }
 
+/** The Switcher entry: what the Live page's own keys do, on the switcher as it is now. */
+const switcherItems = (has: SwitcherOffers, to: ActionChoiceHooks['to']): MenuItemSpec[] => {
+  const none = (label: string): MenuItemSpec[] => [{ label, disabled: true }]
+  const numbered = (n: number, item: (i: number) => MenuItemSpec): MenuItemSpec[] => Array.from({ length: n }, (_, i) => item(i))
+  const onOff = (label: string, op: 'key' | 'dsk', index: number): MenuItemSpec => ({
+    label,
+    items: [
+      { label: 'On', onSelect: to({ kind: 'switcher', op, index, on: true }) },
+      { label: 'Off', onSelect: to({ kind: 'switcher', op, index, on: false }) }
+    ]
+  })
+  const sources = (op: 'cut' | 'preview'): MenuItemSpec[] =>
+    has.sources.length === 0 ? none('No sources') : has.sources.map(([source, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op, source }) }))
+  return [
+    { label: 'Cut to', items: sources('cut') },
+    { label: 'Preview', items: sources('preview') },
+    { label: AUTO_LABEL, onSelect: to({ kind: 'switcher', op: 'auto' }) },
+    {
+      label: 'Transition',
+      items: SWITCHER_STYLES.filter((s) => has.styles.includes(s.id)).map((s) => ({ label: s.label, onSelect: to({ kind: 'switcher', op: 'style', style: s.id }) }))
+    },
+    {
+      label: 'Key',
+      items:
+        has.keys + has.dsks === 0
+          ? none('No keys')
+          : [...numbered(has.keys, (i) => onOff(`Key ${i + 1}`, 'key', i)), ...numbered(has.dsks, (i) => onOff(`DSK ${i + 1}`, 'dsk', i))]
+    },
+    ...(has.keys > 0
+      ? [
+          {
+            label: 'Picture in picture',
+            items: [
+              ...PIP_POSITIONS.map((p) => ({ label: p.label, onSelect: to({ kind: 'switcher', op: 'pip', position: p.id }) })),
+              { sep: true } as MenuItemSpec,
+              { label: 'Off', onSelect: to({ kind: 'switcher', op: 'pip', position: null }) }
+            ]
+          }
+        ]
+      : []),
+    ...(has.layouts
+      ? [{ label: 'Super source', items: SUPER_LAYOUTS.map((l) => ({ label: l.label, onSelect: to({ kind: 'switcher', op: 'super', layout: l.id }) })) }]
+      : []),
+    ...(has.players > 0
+      ? [
+          {
+            label: 'Media player',
+            items: numbered(has.players, (i) => ({
+              label: `Media player ${i + 1}`,
+              items: PLAYER_OPS.map((o) => ({ label: o.label, onSelect: to({ kind: 'switcher', op: 'player', index: i, do: o.id }) }))
+            }))
+          }
+        ]
+      : []),
+    ...(has.channels.length > 0
+      ? [
+          {
+            label: 'Audio',
+            items: has.channels.map(([channel, name]) => ({
+              label: name,
+              items: AUDIO_MIXES.map((m) => ({ label: m.label, onSelect: to({ kind: 'switcher', op: 'audio', channel, mix: m.id }) }))
+            }))
+          }
+        ]
+      : []),
+    ...(has.atem
+      ? [
+          {
+            label: 'ATEM macro',
+            items: has.macros.length === 0 ? none('No ATEM macros') : has.macros.map(([index, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'macro', index: Number(index) }) }))
+          }
+        ]
+      : []),
+    { label: 'Fade to black', onSelect: to({ kind: 'switcher', op: 'black', on: true }) },
+    { label: 'Up from black', onSelect: to({ kind: 'switcher', op: 'black', on: false }) }
+  ]
+}
+
 /**
  * The Add action menu, as ProPresenter orders it: Clear, Look, Stage, Timer,
  * the schedule, Props, Message, Media, Audio, Switcher, Video input, Macro and
@@ -259,8 +350,7 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
   const timers = useStore((s) => s.timers)
   const videoInputs = useStore((s) => s.settings?.inputs?.video)
   const stageNames = useOutputNames(true)
-  const sourceNames = useSourceNames()
-  const atemMacroNames = useAtemMacroNames()
+  const switcher = useSwitcherOffers()
   return useCallback(
     ({ to, pickMedia, askStageMessage, clearsSlide, macroId }: ActionChoiceHooks): MenuItemSpec[] => {
       const none = (label: string): MenuItemSpec[] => [{ label, disabled: true }]
@@ -293,8 +383,6 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
             )
 
       const audio = media.filter((a) => a.kind === 'audio')
-      const sources = unpack(sourceNames)
-      const atemMacros = unpack(atemMacroNames)
       const others = macros.filter((m) => m.id !== macroId)
       const drive = (timerId: Id): MenuItemSpec[] => [
         { label: 'Start', onSelect: to({ kind: 'timer', op: 'start', timerId }) },
@@ -366,24 +454,7 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
           label: 'Audio',
           items: audio.length === 0 ? none('No audio') : audio.map((a) => ({ label: a.name, onSelect: to({ kind: 'audio', assetId: a.id }) }))
         },
-        {
-          label: 'Switcher',
-          items: [
-            {
-              label: 'Cut to',
-              items: sources.length === 0 ? none('No sources') : sources.map(([key, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'cut', source: key }) }))
-            },
-            {
-              label: 'ATEM macro',
-              items:
-                atemMacros.length === 0
-                  ? none('No ATEM macros')
-                  : atemMacros.map(([index, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'macro', index: Number(index) }) }))
-            },
-            { label: 'Fade to black', onSelect: to({ kind: 'switcher', op: 'black', on: true }) },
-            { label: 'Up from black', onSelect: to({ kind: 'switcher', op: 'black', on: false }) }
-          ]
-        },
+        { label: 'Switcher', items: switcherItems(switcher, to) },
         {
           label: 'Video input',
           items:
@@ -407,7 +478,7 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
         }
       ]
     },
-    [atemMacroNames, looks, macros, media, messages, props, sessions, sourceNames, stageLayouts, stageNames, timers, videoInputs]
+    [looks, macros, media, messages, props, sessions, stageLayouts, stageNames, switcher, timers, videoInputs]
   )
 }
 

@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { StockKind, StockResult } from '../../shared/ipc'
 import { log } from '../log'
@@ -76,13 +77,24 @@ const meta = (info: ImageInfo, key: string): string => plain(info.extmetadata?.[
 
 const BUSY = 'Wikimedia Commons is busy. Try again in a minute.'
 
+/**
+ * How long to wait before asking again, in ms, each time Commons is too busy.
+ *
+ * A busy Commons refuses searches at random, at once: on 25 Dec 2026 about
+ * half of them, in 0.4 s each, whatever was asked, and the next one ran.
+ */
+const AGAIN_MS = [500, 1000, 2000]
+
 async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
-  const res = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal })
-  if (!res.ok) throw new Error('Could not reach Wikimedia Commons.')
-  const body = (await res.json()) as { error?: unknown }
-  // MediaWiki refuses with a 200 and the reason inside: a search it was too busy to run read as one that found nothing.
-  if (body?.error) throw new Error(BUSY)
-  return body
+  for (let asked = 0; ; asked++) {
+    const res = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal })
+    if (!res.ok) throw new Error('Could not reach Wikimedia Commons.')
+    const body = (await res.json()) as { error?: { code?: unknown } }
+    // MediaWiki refuses with a 200 and the reason inside: a search it was too busy to run read as one that found nothing.
+    if (!body?.error) return body
+    if (asked >= AGAIN_MS.length || !/too-busy|ratelimited|maxlag/.test(String(body.error.code))) throw new Error(BUSY)
+    await pause(AGAIN_MS[asked], undefined, { signal })
+  }
 }
 
 /**
@@ -281,7 +293,7 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
     .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]
   const original = video?.url && PLAYABLE.has(extensionOf(video.url, '')) ? video.url : undefined
   const url = best?.src ?? original
-  if (!url) throw new Error('That clip has no version AutoSermon can play.')
+  if (!url) throw new Error('That clip is not in a supported format.')
   return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${extensionOf(url, 'webm')}` }
 }
 

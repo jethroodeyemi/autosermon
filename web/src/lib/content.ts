@@ -89,14 +89,14 @@ export const FEATURES: Feature[] = [
     body: 'Current and next slide, notes, clock, timer and a stage message for the platform, in layouts you design.'
   },
   {
-    tag: 'STREAM',
-    title: 'Live stream',
-    body: 'Stream to YouTube from cameras plugged into the computer, with the lyrics and scripture over them, or control a Blackmagic ATEM switcher. Cameras switch by rules you set.'
+    tag: 'LIVE',
+    title: 'Switch, record and stream',
+    body: 'Cut between cameras, slides and videos on a switcher that works like an ATEM, then record the service and stream it to YouTube. Or connect a Blackmagic ATEM and work it from the same page.'
   },
   {
-    tag: 'RECORD',
-    title: 'Recorder and transcript history',
-    body: 'Record the service from a camera and microphone, with an optional audio-only file. Every transcript is kept with its verses and notes, and exports as text or subtitles.'
+    tag: 'HISTORY',
+    title: 'Transcript history',
+    body: 'Every transcript is kept with its verses and notes. Read it back after the service, or export it as text or subtitles.'
   },
   {
     tag: 'CONTROL',
@@ -198,17 +198,17 @@ export const FEATURE_ROWS: FeatureRow[] = [
     image: '/shots/settings-outputs.png'
   },
   {
-    tag: 'STREAM',
-    title: 'Stream the service',
-    body: 'Stream to YouTube or any RTMP server from the cameras plugged into the computer, with the lyrics and scripture over the picture. Or run a Blackmagic ATEM switcher from the same page.',
+    tag: 'LIVE',
+    title: 'Record and stream the service',
+    body: 'One page works like an ATEM switcher: up to eight cameras, the slides and two media players, with preview and program. Record the result, stream it to YouTube or any RTMP server, or do both.',
     points: [
-      'Preview and program, cut or mix, and an overlay from any audience screen',
+      'Mix, dip, wipe, DVE and sting transitions, a fader bar and fade to black',
+      'Two keys and two downstream keys, for lyrics over the cameras, green screen and picture in picture',
+      'A super source with four boxes, a sound mixer, camera controls and a multiview on any screen',
       'Automatic switching by rules: to the slides when the pulpit is empty, to a camera where something is happening, or when a verse, a song or a slide goes up',
-      'Assist suggests the next shot, Auto takes it, and a manual cut always wins',
-      'People and movement seen on the computer, offline, or by an AI model',
-      'An ATEM with its multiview and its full panel: keys, transitions, macros, audio and recording'
+      'The same page with a Blackmagic ATEM: its multiview, keys, macros, audio, recording and streaming'
     ],
-    shot: 'Stream page with cameras, program and preview',
+    shot: 'Live page with preview, program, sources and the switcher panel',
     image: '/shots/stream.png'
   },
   {
@@ -251,7 +251,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Can it stream the service?',
-    'Yes, on every plan. The Stream tab sends cameras plugged into the computer to YouTube or any RTMP server, with the lyrics and scripture over them. It can also control a Blackmagic ATEM switcher, and switch cameras by rules you set.'
+    'Yes, on every plan. The Live page sends cameras plugged into the computer to YouTube or any RTMP server, with the lyrics and scripture over them. It can also control a Blackmagic ATEM switcher, and switch cameras by rules you set.'
   ],
   [
     'Can OBS or vMix show AutoSermon?',
@@ -279,7 +279,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Can it record the service?',
-    'Yes, on every plan. The Recorder records a camera and microphone to video, with an optional audio-only file. Transcripts are kept and export as text or subtitles.'
+    'Yes, on every plan. The Live page records the program with its sound to a video file, and the sound to a file of its own if you want one. It can record and stream at the same time. Transcripts are kept and export as text or subtitles.'
   ]
 ]
 

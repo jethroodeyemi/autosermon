@@ -109,7 +109,7 @@ test.describe('Microphone', () => {
     const found = await devices()
     expect(found.length, 'the fake input device should be listed').toBeGreaterThan(0)
     // Names are shown once a microphone has been opened, so the description asking for a test has gone.
-    await expect(h.page.getByText('Run the test once to show device names')).toHaveCount(0)
+    await expect(h.page.getByText('Press Test to show device names')).toHaveCount(0)
     for (const label of await select.locator('option').allTextContents()) expect(label.trim()).not.toBe('')
   })
 
@@ -315,7 +315,7 @@ test.describe('transcript history on disk', () => {
 
   /** Keep transcripts: how long they stay, or Never. */
   const keep = () => selectRow(h.page, 'Keep transcripts')
-  const losing = () => h.page.getByRole('dialog', { name: 'Delete saved transcripts?' })
+  const losing = () => h.page.getByRole('dialog', { name: /^Delete \d+ saved transcripts?\?$/ })
 
   /** A profile that already holds transcripts, started with the app. */
   async function start(ages: Record<string, number>, env: Record<string, string> = {}): Promise<string> {
@@ -337,7 +337,7 @@ test.describe('transcript history on disk', () => {
     const dir = await start({ sermon: 2, prayer: 5 })
     await keep().selectOption({ label: 'Never' })
     await expect(losing()).toBeVisible()
-    await expect(losing().getByText('2 saved transcripts are deleted')).toBeVisible()
+    await expect(losing().getByText('Delete 2 saved transcripts?')).toBeVisible()
 
     await button(losing(), 'Cancel').click()
     await expect(losing()).toHaveCount(0)
@@ -349,7 +349,7 @@ test.describe('transcript history on disk', () => {
   test('Never deletes the saved transcripts at once', async () => {
     const dir = await start({ sermon: 2 })
     await keep().selectOption({ label: 'Never' })
-    await expect(losing().getByText('1 saved transcript is deleted')).toBeVisible()
+    await expect(losing().getByText('Delete 1 saved transcript?')).toBeVisible()
     await button(losing(), 'Delete').click()
 
     await expect(keep()).toHaveValue('0')
@@ -368,7 +368,7 @@ test.describe('transcript history on disk', () => {
     // The 200 day one went when the app started, under the 90 days it began with.
     expect(readdirSync(dir).sort()).toEqual(['older.json', 'recent.json'])
     await keep().selectOption({ label: '30 days' })
-    await expect(losing().getByText('1 saved transcript is deleted')).toBeVisible()
+    await expect(losing().getByText('Delete 1 saved transcript?')).toBeVisible()
     await button(losing(), 'Delete').click()
     await expect.poll(() => readdirSync(dir).sort()).toEqual(['recent.json'])
     expect(existsSync(join(dir, 'recent.json'))).toBe(true)

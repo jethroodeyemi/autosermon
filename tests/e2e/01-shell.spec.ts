@@ -28,7 +28,7 @@ test('boots into the Presentation screen with the seeded library', async () => {
 test('navigates between every workspace', async () => {
   const { page } = h
 
-  for (const screen of ['bible', 'timer', 'recorder', 'service'] as const) {
+  for (const screen of ['bible', 'timer', 'live', 'service'] as const) {
     await goTo(page, screen)
     expect(await storeState<string>(page, 'screen')).toBe(
       screen === 'bible' ? 'verses' : screen

@@ -5,6 +5,7 @@
  */
 import { inputActions } from './domains/inputs'
 import { libraryActions } from './domains/library'
+import { liveActions } from './domains/live'
 import { lookActions } from './domains/looks'
 import { macroActions } from './domains/macros'
 import { appTimerActions } from './domains/timers'
@@ -13,7 +14,6 @@ import { overlayActions } from './domains/overlays'
 import { scheduleActions } from './domains/schedule'
 import { slideActions } from './domains/slides'
 import { sourceActions } from './domains/sources'
-import { streamActions } from './domains/stream'
 import { systemActions } from './domains/system'
 import { guidesFor } from './guide'
 import { MAIN_SCOPES, RENDERER_SCOPES } from './reads'
@@ -31,7 +31,7 @@ export const ACTIONS: ActionSpec[] = [
   ...inputActions,
   ...scheduleActions,
   ...sourceActions,
-  ...streamActions,
+  ...liveActions,
   ...systemActions
 ]
 
@@ -71,7 +71,7 @@ export const resolveAlias = (name: string, args: Record<string, unknown>): { act
   return { action: alias.action, args: alias.args ? alias.args(args) : args }
 }
 
-const DOMAIN_ORDER: Domain[] = ['library', 'slides', 'props', 'messages', 'macros', 'themes', 'layouts', 'stage', 'output', 'timer', 'bible', 'transcription', 'recorder', 'stream', 'media', 'settings', 'data', 'network', 'midi', 'account', 'app', 'ui', 'assistant']
+const DOMAIN_ORDER: Domain[] = ['library', 'slides', 'props', 'messages', 'macros', 'themes', 'layouts', 'stage', 'output', 'timer', 'bible', 'transcription', 'live', 'media', 'settings', 'data', 'network', 'midi', 'account', 'app', 'ui', 'assistant']
 
 const mark = (a: ActionSpec): string => (a.risk === 'destructive' || a.confirm ? '!' : a.risk === 'live' ? '~' : a.loses ? '^' : '')
 

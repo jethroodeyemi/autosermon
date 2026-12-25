@@ -90,7 +90,7 @@ test.describe('mode', () => {
     await mode('Remote').click()
     await expect.poll(() => setting(h, 'transcription.mode')).toBe('remote')
 
-    await openPage(h, 'recorder')
+    await openPage(h, 'live')
     await open()
     await expect(mode('Remote')).toHaveAttribute('aria-selected', 'true')
     await expect(mode('Local')).toHaveAttribute('aria-selected', 'false')
@@ -99,8 +99,8 @@ test.describe('mode', () => {
     await expect.poll(() => setting(h, 'transcription.mode')).toBe('local')
   })
 
-  test('while transcription is starting, the page says changes apply at the next start', async () => {
-    const note = h.page.getByText('Changes apply the next time transcription starts')
+  test('while transcription is starting, the page says to restart it for changes', async () => {
+    const note = h.page.getByText('Restart transcription to apply changes')
     await open()
     await expect(note).toHaveCount(0)
 

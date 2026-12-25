@@ -173,7 +173,7 @@ test('X, Y, width and height move and size the layer, and a locked layer cannot 
   await rig.select(G2)
   for (const label of ['X', 'Y', 'Width', 'Height'] as const) {
     await expect(field(label)).toBeDisabled()
-    await expect(field(label)).toHaveAttribute('title', 'Unlock the layer to move or resize it')
+    await expect(field(label)).toHaveAttribute('title', 'Unlock the layer first')
   }
   await expect(field('X')).toHaveValue('1000')
 })

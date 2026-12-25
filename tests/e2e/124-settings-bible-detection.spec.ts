@@ -123,18 +123,18 @@ test.describe('Detection', () => {
     expect(await setting(h, 'bible.paraphrase.threshold')).toBe(0)
   })
 
-  test('Switch to a version the preacher names: on moves to it, off stays where it is', async () => {
+  test('Switch translation when named: on moves to it, off stays where it is', async () => {
     const translation = (): Promise<string> => storeState<string>(h.page, 'translation')
     expect(await translation()).toBe('KJV')
 
-    await flip(h.page, 'Switch to a version the preacher names')
+    await flip(h.page, 'Switch translation when named')
     expect(await setting(h, 'bible.general.followNamedVersion')).toBe(false)
     await fresh()
     say('Let us read it from the World English Bible.')
     await h.page.waitForTimeout(3000)
     expect(await translation(), 'the version changed with the setting off').toBe('KJV')
 
-    await flip(h.page, 'Switch to a version the preacher names')
+    await flip(h.page, 'Switch translation when named')
     expect(await setting(h, 'bible.general.followNamedVersion')).toBe(true)
     await fresh()
     say('Let us read it from the World English Bible.')

@@ -1,15 +1,16 @@
 import { useEffect } from 'react'
 import { useStore } from '@/store'
+import { useToast } from '@/components/ui'
 import { chordFromEvent, sameChord } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
 import { dialogOpen, fieldKeepsKey, inModalDialog, isTypingTarget } from '@/lib/typing'
-import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /**
  * Global keyboard shortcuts. Bindings come from settings so the Hotkeys page can
  * genuinely rebind them, and each can be disabled individually.
  */
 export function useHotkeys(): void {
+  const { push } = useToast()
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       /*
@@ -100,24 +101,10 @@ export function useHotkeys(): void {
         void s.toggleTranscription()
       } else if (matches('toggleRecording')) {
         e.preventDefault()
-        const running = s.recorder.video.state === 'recording' || s.recorder.audio.state === 'recording'
-        if (running) {
-          void stopTakes((['video', 'audio'] as const).filter((k) => s.recorder[k].state !== 'idle'))
-        } else {
-          /*
-           * Name the container the encoder will produce.
-           *
-           * The main process reserves the file the moment a take starts, and
-           * the extension has to be right the first time — the status line
-           * and the "Saved …" toast both read that path. Only the renderer
-           * knows what its encoder settled on, so a start from anywhere has
-           * to say.
-           */
-          void window.autosermon['recorder:start']('both', {
-            video: pickMimeType('video'),
-            audio: pickMimeType('audio')
-          })
-        }
+        const running = s.recorder.video.state !== 'idle' || s.recorder.audio.state !== 'idle'
+        void window.autosermon[running ? 'recorder:stop' : 'recorder:start']().catch((err: unknown) =>
+          push('error', err instanceof Error ? err.message : String(err))
+        )
       } else if (matches('clearOutput')) {
         e.preventDefault()
         void s.clearLive()
@@ -191,5 +178,5 @@ export function useHotkeys(): void {
 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [push])
 }

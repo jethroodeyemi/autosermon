@@ -482,9 +482,8 @@ test.describe('the Edit menu', () => {
 
     await chooseMenu('Edit', 'Select All')
     await chooseMenu('Edit', 'Delete')
-    await expect(dialog('Delete slides')).toContainText('Delete 3 slides')
-    await dialog('Delete slides').getByRole('button', { name: 'Cancel' }).click()
-    await expect(dialog('Delete slides')).toBeHidden()
+    await dialog('Delete 3 slides?').getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog('Delete 3 slides?')).toBeHidden()
 
     await chooseMenu('Edit', 'Copy')
     await expect.poll(clipboard).toContain('Edit one')
@@ -497,9 +496,9 @@ test.describe('the Edit menu', () => {
     await card(2).click({ modifiers: ['ControlOrMeta'] })
     await h.app.evaluate(({ clipboard: c }) => c.clear())
     await chooseMenu('Edit', 'Cut')
-    await expect(dialog('Delete slides')).toContainText('Delete 1 slide')
+    await expect(dialog('Delete 1 slide?')).toBeVisible()
     await expect.poll(clipboard).not.toBe('')
-    await dialog('Delete slides').getByRole('button', { name: 'Delete', exact: true }).click()
+    await dialog('Delete 1 slide?').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(deckCards, { message: 'Cut removed no slide' }).toBe(5)
     expect(await liveIndex(), 'an Edit command sent a slide live').toBeNull()
   })
@@ -794,7 +793,7 @@ test.describe('Settings → Hotkeys records a key', () => {
     await invoke(h.page, 'settings:patch', { hotkeys: { clearVideoInputLayer: { key: 'Shift+J', enabled: true }, voiceSlideControl: { key: '', enabled: true } } })
     await expect.poll(async () => (await saved()).clearVideoInputLayer.key).toBe('Shift+J')
     await h.page.getByRole('button', { name: 'Reset to defaults' }).click()
-    const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset shortcuts' })
+    const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset all shortcuts?' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
@@ -923,10 +922,10 @@ test.describe('Settings → Songs & lyrics', () => {
   test('a key with Ctrl or Alt is not a section key, and a key that is not a character cannot be one', async () => {
     await set('Interlude').click()
     await h.page.keyboard.press('ControlOrMeta+V')
-    await expect(toast(/A section key is pressed on its own/)).toBeVisible()
+    await expect(toast(/Use a key without/)).toBeVisible()
     await set('Interlude').click()
     await h.page.keyboard.press('ArrowLeft')
-    await expect(toast(/A section key is one letter, digit or symbol/)).toBeVisible()
+    await expect(toast(/Use one letter, digit or symbol/)).toBeVisible()
     expect((await groupNow('Interlude')).key).toBe('Off')
     test.skip(process.platform === 'darwin', 'a Mac has no title bar menus, and Option+F types a letter')
     await set('Interlude').click()
@@ -953,7 +952,7 @@ test.describe('Settings → Songs & lyrics', () => {
     await change('Chorus', { key: 'Z', color: '#123456' })
     await expect.poll(async () => (await groupNow('Chorus')).key).toBe('Z')
     await h.page.getByRole('button', { name: 'Reset groups' }).click()
-    const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset song groups' })
+    const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset song groups?' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
@@ -1099,7 +1098,7 @@ test.describe('the shortcut sheet', () => {
     toggleStageTimer: ['Timer', 'Start / pause timer'],
     stageGoNext: ['Timer', 'Next session'],
     quickTimer: ['Timer', 'Quick timer'],
-    toggleRecording: ['Recorder', 'Start / stop recording']
+    toggleRecording: ['Live', 'Start / stop recording']
   }
 
   const dialog = () => h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })

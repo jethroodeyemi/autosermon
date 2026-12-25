@@ -229,7 +229,7 @@ test.describe('what Free is, feature by feature', () => {
       // Locked.tsx renders a different button for each.
       expect(verdict.reason, `${feature} refused for the wrong reason`).toBe('signin')
       expect(verdict.needs?.id).toBe(needs.id)
-      expect(verdict.message).toBe(`${FEATURE_LABELS[feature]} needs an AutoSermon account on ${needs.name}.`)
+      expect(verdict.message).toBe(`${FEATURE_LABELS[feature]} is included with ${needs.name}.`)
     }
   })
 
@@ -322,7 +322,7 @@ test.describe('the Free limits, exactly', () => {
     // Quota, not upgrade: the plan is right, the allowance is gone. The two
     // render different buttons, and only one of them is honest here.
     expect(spent.reason).toBe('quota')
-    expect(spent.message).toBe('You have used every cloud transcription minute on Free.')
+    expect(spent.message).toBe('No cloud transcription minutes left.')
     expect(spent.needs?.id).toBe('standard')
   })
 
@@ -382,7 +382,6 @@ test.describe('the app honours a spent Free allowance', () => {
     })
 
     expect(message, 'a refused start must say why').toMatch(/cloud transcription minute/i)
-    expect(message).toContain('Free')
 
     // And it has to reach the operator, not just the caller: a refusal nobody
     // sees looks exactly like the app freezing at the worst possible moment.
@@ -510,7 +509,7 @@ test.describe('the UI blocks what Free cannot start', () => {
         .setOverlay({ quickImportOpen: true })
     )
     await page.waitForTimeout(300)
-    await page.locator('select[title="How the text is split into slides"]').selectOption(aiTemplate!.id)
+    await page.getByRole('combobox', { name: 'Template', exact: true }).selectOption(aiTemplate!.id)
     await page.getByLabel('Text to import').fill('One line\n\nAnother line')
     await page.waitForTimeout(400)
 
@@ -544,9 +543,9 @@ test.describe('the UI blocks what Free cannot start', () => {
     // Found by the description an operator reads, not by a hashed class name.
     const row = page
       .locator('button,div')
-      .filter({ hasText: 'Show the audience screen in a browser on your network' })
+      .filter({ hasText: 'Shows the audience screen in a browser' })
       .last()
-    await expect(row).toHaveAttribute('title', 'Web output needs an AutoSermon account on Standard.')
+    await expect(row).toHaveAttribute('title', 'Web output is included with Standard.')
     // A locked switch is a disabled button: it says it is locked, and a press does nothing.
     await expect(row).toBeDisabled()
 
@@ -567,9 +566,9 @@ test.describe('the UI blocks what Free cannot start', () => {
 
     const row = page
       .locator('button,div')
-      .filter({ hasText: 'Writes what is on screen to text files' })
+      .filter({ hasText: 'Writes live text to files' })
       .last()
-    await expect(row).toHaveAttribute('title', 'ProPresenter output needs an AutoSermon account on Standard.')
+    await expect(row).toHaveAttribute('title', 'ProPresenter output is included with Standard.')
     await expect(row).toBeDisabled()
 
     await row.click({ force: true })
@@ -581,7 +580,7 @@ test.describe('the UI blocks what Free cannot start', () => {
     // LockNote is the inline strip. Signed out means "create an account", not
     // "upgrade" — there is nothing to upgrade from yet.
     const note = page.getByRole('note').first()
-    await expect(note).toContainText('ProPresenter output needs an AutoSermon account on Standard.')
+    await expect(note).toContainText('ProPresenter output is included with Standard.')
     await expect(note.getByRole('button', { name: 'Create account' })).toBeVisible()
   })
 

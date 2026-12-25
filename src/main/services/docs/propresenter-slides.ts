@@ -27,7 +27,8 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { CANVAS, defaultTextStyle, makeId, noFill, solidBg } from '@shared/defaults'
-import type { Layer, LayerBase, MediaAsset, Rect, Slide, SlideAction, SlideKind, TextStyle } from '@shared/types'
+import { readSize, sameShape, sameSize, withSize } from '@shared/sizes'
+import type { Layer, LayerBase, MediaAsset, Rect, Slide, SlideAction, SlideCanvas, SlideKind, TextStyle } from '@shared/types'
 import { canonicalGroup } from '../importers'
 import type { ParsedPresentation, ProDesign, ProMediaObject, ProObject, ProSlide, ProTextLook } from './propresenter-read'
 import { readPictures, type PictureWords } from './ocr'
@@ -76,16 +77,29 @@ export interface MediaSlides {
 
 /* ------------------------------------------------------------ placement */
 
-/** The slide's own units on the canvas: fitted whole, centred, never stretched. */
+/** The slide's own units on its page: fitted whole, centred, never stretched. */
 interface Placement {
   scale: number
   x: number
   y: number
 }
 
-const placementFor = (design: ProDesign): Placement => {
-  const scale = Math.min(CANVAS.width / design.width, CANVAS.height / design.height)
-  return { scale, x: (CANVAS.width - design.width * scale) / 2, y: (CANVAS.height - design.height * scale) / 2 }
+const placementFor = (design: ProDesign, page: SlideCanvas): Placement => {
+  const scale = Math.min(page.width / design.width, page.height / design.height)
+  return { scale, x: (page.width - design.width * scale) / 2, y: (page.height - design.height * scale) / 2 }
+}
+
+/**
+ * The size a presentation comes in at: ProPresenter's own for it when that is
+ * another shape than the usual slide, so one made for an LED wall or an
+ * upright screen fills it here too. One of the usual shape is the usual size,
+ * and one whose slides differ is fitted to it.
+ */
+const pageOf = (designs: ProDesign[]): SlideCanvas => {
+  // A cue with nothing on it says nothing of the size.
+  const sizes = designs.filter((d) => d.objects.length > 0).map((d) => readSize(d))
+  const first = sizes[0]
+  return first && !sameShape(first, CANVAS) && sizes.every((s) => s !== null && sameSize(s, first)) ? first : CANVAS
 }
 
 const round1 = (n: number): number => Math.round(n * 10) / 10 || 0
@@ -200,10 +214,11 @@ export const slidesWithMedia = async (
   }
 
   const slides: Slide[] = []
+  const page = pageOf(designs.map(({ design }) => design))
   designs.forEach(({ source, design, actions }, n) => {
-    const slide = slideOf(source, design, actions, hit, pictures[n] ?? null, read)
+    const slide = slideOf(source, design, actions, hit, pictures[n] ?? null, read, page)
     // A cue with nothing on it is a blank, and is left out as the words-only import leaves it.
-    if (slide) slides.push(slide)
+    if (slide) slides.push(withSize(slide, page))
   })
   return { slides, missing }
 }
@@ -256,9 +271,10 @@ const slideOf = (
   actions: string[],
   hit: (ref: string) => Found | null,
   picture: Found | null,
-  read: Map<string, PictureWords> | null
+  read: Map<string, PictureWords> | null,
+  page: SlideCanvas
 ): Slide | null => {
-  const at = placementFor(design)
+  const at = placementFor(design, page)
   const words = source.lines.length > 0
   const files = design.objects.filter((o) => o.kind === 'media').length
 

@@ -154,7 +154,7 @@ export const REFUSE = {
   inactive: {
     status: 403,
     code: 'inactive',
-    error: 'Your AutoSermon subscription is inactive; update billing in the workspace.'
+    error: 'Your subscription is inactive. Update your billing details.'
   },
   unavailable: {
     status: 503,
@@ -194,7 +194,7 @@ export const creditsSpent = (plan: PlanDef, catalog: PlanCatalog): string => {
   const window = `This ${plan.limits.creditPeriod}’s AI credits are used up`
   return up
     ? `${window}; upgrade to ${up.name} or add an AI provider key.`
-    : `${window}; add an AI provider key to keep going.`
+    : `${window}; add an AI provider key.`
 }
 
 /** Plan features a request can name in `x-autosermon-feature`. */

@@ -168,7 +168,7 @@ export class ClerkSession {
 
   /** Asks Clerk to email a code, for whichever factor is outstanding. */
   async sendCode(which: 'first' | 'second'): Promise<SignInStep> {
-    if (!this.signInId) throw new ClerkError('That sign-in is no longer open. Start again.', 'no_attempt')
+    if (!this.signInId) throw new ClerkError('The sign-in expired. Start again.', 'no_attempt')
 
     if (which === 'second') {
       const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/prepare_second_factor`, {
@@ -192,7 +192,7 @@ export class ClerkSession {
 
   /** Submits an emailed code against whichever factor asked for it. */
   async submitCode(code: string, which: 'first' | 'second'): Promise<SignInStep> {
-    if (!this.signInId) throw new ClerkError('That sign-in is no longer open. Start again.', 'no_attempt')
+    if (!this.signInId) throw new ClerkError('The sign-in expired. Start again.', 'no_attempt')
     const path = which === 'second' ? 'attempt_second_factor' : 'attempt_first_factor'
     const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/${path}`, {
       strategy: 'email_code',
@@ -217,7 +217,7 @@ export class ClerkSession {
 
   /** Completes a reset by setting the new password with the emailed code. */
   async submitReset(code: string, password: string): Promise<SignInStep> {
-    if (!this.signInId) throw new ClerkError('That reset is no longer open. Start again.', 'no_attempt')
+    if (!this.signInId) throw new ClerkError('The password reset expired. Start again.', 'no_attempt')
     const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/attempt_first_factor`, {
       strategy: 'reset_password_email_code',
       code,

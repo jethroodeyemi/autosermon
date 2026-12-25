@@ -92,7 +92,7 @@ const ServicesTab: React.FC = () => {
         {!proGate.allowed && <LockNote gate={proGate} />}
         <SwitchRow
           label="ProPresenter"
-          desc="Writes what is on screen to text files"
+          desc="Writes live text to files"
           checked={integrations.proPresenter}
           disabled={!proGate.allowed}
           title={proGate.allowed ? undefined : proGate.message}
@@ -115,7 +115,7 @@ const ServicesTab: React.FC = () => {
                 ) : null}
               </span>
             </Row>
-            {!folder ? <NoteRow tone="warn">Nothing is written until a folder is set</NoteRow> : null}
+            {!folder ? <NoteRow tone="warn">Choose an output folder</NoteRow> : null}
           </>
         ) : null}
       </Card>
@@ -261,7 +261,7 @@ const ImportTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="ProPresenter workspace" desc="The folder holding Libraries, Media and Playlists">
+      <Card title="ProPresenter workspace" desc="Folder with Libraries, Media and Playlists">
         <Row label="Folder">
           <span className={c.controls}>
             <span className={c.value} title={scan?.path || 'No folder chosen'}>
@@ -291,7 +291,7 @@ const ImportTab: React.FC = () => {
         <>
           <Card
             title="Libraries"
-            desc="“Songs” brings in the words, the rest keep their design"
+            desc="Songs import as text, others keep their design"
             actions={
               <AllNone
                 chosen={libraries.length}
@@ -420,7 +420,7 @@ const ImportTab: React.FC = () => {
             </Row>
           )}
           {playlists && libraries.length === 0 && (scan?.playlists.length ?? 0) > 0 ? (
-            <NoteRow tone="warn">Playlists are skipped without a library</NoteRow>
+            <NoteRow tone="warn">Choose a library to import playlists</NoteRow>
           ) : null}
           {result ? (
             <>

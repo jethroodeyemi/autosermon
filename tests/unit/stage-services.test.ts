@@ -438,7 +438,7 @@ describe('stage layouts in the library', () => {
     // But a stage screen always has one to fall back to.
     const rest = await stageLayoutsOf(lib)
     for (const l of rest.slice(1)) await lib.call('library:deleteStageLayout', l.id)
-    await expect(lib.call('library:deleteStageLayout', rest[0]!.id)).rejects.toThrow(/needs a layout/)
+    await expect(lib.call('library:deleteStageLayout', rest[0]!.id)).rejects.toThrow(/At least one layout/)
 
     // Saved again, they are the church's again: the rest of this file has them back.
     for (const l of [edited, ...rest.slice(1)]) await lib.call('library:saveStageLayout', l)

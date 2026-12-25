@@ -193,8 +193,7 @@ test('a category is renamed and deleted from its chip, and its themes are kept',
   // Delete asks first, and Cancel keeps it.
   await chip(easter.id).click({ button: 'right' })
   await menu().getByRole('menuitem', { name: 'Delete' }).click()
-  await expect(dialog()).toContainText(`Delete “${P} Spring”?`)
-  await expect(dialog()).toContainText('Its themes are kept.')
+  await expect(dialog()).toContainText(`Delete category “${P} Spring”?`)
   await dialog().getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog()).toHaveCount(0)
   expect(await categoryNamed(`${P} Spring`)).toBeTruthy()
@@ -221,7 +220,7 @@ test('System and My themes can be renamed but not deleted', async () => {
     await h.page.keyboard.press('Escape')
     await expect(h.page.getByRole('menu')).toHaveCount(0)
   }
-  await expect(invoke(h.page, 'library:deleteThemeCategory', 'category-mine')).rejects.toThrow(/System and My themes stay/)
+  await expect(invoke(h.page, 'library:deleteThemeCategory', 'category-mine')).rejects.toThrow(/System and My themes cannot be deleted/)
 
   await chip('category-mine').click({ button: 'right' })
   await menu().getByRole('menuitem', { name: 'Rename…' }).click()

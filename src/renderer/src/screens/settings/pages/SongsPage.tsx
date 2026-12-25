@@ -123,12 +123,12 @@ export const SongsPage: React.FC = () => {
       setArming(null)
       if (e.key === 'Escape') return
       if (e.ctrlKey || e.metaKey || e.altKey) {
-        push('error', `A section key is pressed on its own, without ${isMac ? '⌘ or ⌥' : 'Ctrl or Alt'}.`)
+        push('error', `Use a key without ${isMac ? '⌘ or ⌥' : 'Ctrl or Alt'}.`)
         return
       }
       const key = keyFromEvent(e)
       if (key === null) {
-        push('error', 'A section key is one letter, digit or symbol.')
+        push('error', 'Use one letter, digit or symbol.')
         return
       }
       const clash = key === OFF ? null : sectionKeyClash(arming, key, settings)
@@ -209,9 +209,8 @@ export const SongsPage: React.FC = () => {
 
       <ConfirmDialog
         open={resetOpen}
-        title="Reset song groups"
+        title="Reset song groups?"
         confirmLabel="Reset"
-        message="Colors and keys go back to their defaults."
         onConfirm={() =>
           write(SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== OFF })))
         }

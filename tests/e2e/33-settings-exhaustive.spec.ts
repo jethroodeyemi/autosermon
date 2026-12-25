@@ -11,22 +11,21 @@
  *    second entry point into sanitize — `settings:import`, which replaces the
  *    whole blob from a file that arrived by email.
  *  - the pages with the thinnest coverage: Songs (section hotkeys), Network
- *    (API token, remote-media PIN), Recorder (what a take is called),
- *    Account (device name), AI providers (assistant switch).
+ *    (API token, remote-media PIN), Account (device name), AI providers
+ *    (assistant switch).
  *
  * Every behavioural test here drives the setting through the same IPC the
  * settings pages use and then asks whatever consumes it — a keystroke, an HTTP
- * request to the LAN server, the filename the recorder opened — rather than
- * reading the value back.
+ * request to the LAN server — rather than reading the value back.
  */
 import { expect, test } from '@playwright/test'
 import { createServer } from 'node:net'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type { ServerStatus } from '../../src/shared/ipc'
-import type { RecorderStatus, Settings } from '../../src/shared/types'
+import type { Settings } from '../../src/shared/types'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 
 let h: Harness
@@ -99,7 +98,8 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['display', 'autoClearSeconds'], lo: 0, hi: 3600 },
   { path: ['display', 'mediaSound', 'volume'], lo: 0, hi: 1 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
-  { path: ['props', 'fadeMs'], lo: 0, hi: 5000 },
+  { path: ['props', 'transition', 'duration'], lo: 0, hi: 5000 },
+  { path: ['messages', 'transition', 'duration'], lo: 0, hi: 5000 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
   // The Size slider's right end saves one slide across (DECK_SIZES.fill).
   { path: ['ui', 'thumbWidth'], lo: 120, hi: 4000 },
@@ -124,7 +124,11 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     path: ['ai', 'defaultProvider'],
     values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
   },
-  { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] }
+  { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
+  { path: ['props', 'transition', 'kind'], values: ['none', 'fade', 'slide', 'wipe', 'zoom', 'blur'] },
+  { path: ['props', 'transition', 'side'], values: ['left', 'right', 'top', 'bottom'] },
+  { path: ['messages', 'transition', 'kind'], values: ['none', 'fade', 'slide', 'wipe', 'zoom', 'blur'] },
+  { path: ['messages', 'transition', 'side'], values: ['left', 'right', 'top', 'bottom'] }
 ]
 
 test.describe('validation: numbers', () => {
@@ -554,35 +558,6 @@ test.describe('pages: the ones 05 and 15 do not cover', () => {
       await expect(h.page.locator(`header nav button:has-text("${tab}")`)).toBeVisible()
     }
     await h.page.evaluate(() => window.__STORE__.getState().setScreen('service'))
-  })
-})
-
-/* ===================================================================== */
-/* recorder page                                                         */
-/* ===================================================================== */
-
-test.describe('recorder: naming', () => {
-  /** Opens and closes one audio recording; returns the basename it wrote. */
-  const recordOnce = async (): Promise<string> => {
-    await invoke(h.page, 'recorder:start', 'audio')
-    await expect
-      .poll(async () => (await invoke<RecorderStatus>(h.page, 'recorder:status')).audio.state, { timeout: 15_000 })
-      .toBe('recording')
-    const status = await invoke<RecorderStatus>(h.page, 'recorder:status')
-    await invoke(h.page, 'recorder:stop', 'audio')
-    await expect
-      .poll(async () => (await invoke<RecorderStatus>(h.page, 'recorder:status')).audio.state, { timeout: 15_000 })
-      .toBe('idle')
-    return basename(status.audio.file ?? '')
-  }
-
-  test('a take is named after the transcript’s session', async () => {
-    // A transcript session has to exist for its name to be usable; its default
-    // title is "Service <date> <time>", which the recorder slugifies.
-    await invoke(h.page, 'transcribe:newSession')
-    const file = await recordOnce()
-    expect(file).toMatch(/^Service-\d{4}-\d{2}-\d{2}/)
-    expect(file).toMatch(/\.webm$/)
   })
 })
 

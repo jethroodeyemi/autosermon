@@ -241,7 +241,8 @@ export interface ProMediaFit {
  * A slide as ProPresenter lays it out, in the slide's own units: the
  * presentation's size, which is 1920x1080 for 369 of the 383 slides outside
  * Songs, 1920x600 for the minister videos and the 2026 countdown, and
- * 834.5x1080 for three. The importer fits that to the canvas.
+ * 834.5x1080 for three. The importer keeps that size, and fits one of the
+ * usual shape to the usual slide.
  */
 export interface ProDesign {
   width: number

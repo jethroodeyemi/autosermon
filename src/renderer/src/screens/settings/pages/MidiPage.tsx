@@ -196,7 +196,7 @@ export const MidiPage: React.FC = () => {
               inputs.length === 0
                 ? 'No MIDI inputs connected'
                 : midi.inputId && !inputs.some((i) => i.id === midi.inputId)
-                  ? 'The chosen input is not connected; listening to all inputs'
+                  ? 'Not connected; listening to all inputs'
                   : undefined
             }
             value={inputs.some((i) => i.id === midi.inputId) ? midi.inputId : ''}

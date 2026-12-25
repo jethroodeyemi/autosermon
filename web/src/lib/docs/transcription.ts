@@ -104,10 +104,10 @@ export const TRANSCRIPTION: DocGroup = {
           h: 'Check speed',
           p: 'Check speed times an installed Base or Small model on 10 seconds of audio, and shows the verdict beside it. Press it again after changing the engine or the computer. It is not offered for the NVIDIA models.',
           list: [
-            'Runs comfortably here: twice real time or faster.',
-            'Keeps up here: at least 1.2 times real time.',
-            'Only just keeps up here: likely to fall behind when the computer is busy.',
-            'Too slow here: the model will lose words. Use a smaller model.'
+            'Fast: twice real time or faster.',
+            'Fast enough: at least 1.2 times real time.',
+            'Barely fast enough: likely to fall behind when the computer is busy.',
+            'Too slow: the model will lose words. Use a smaller model.'
           ]
         }
       ]

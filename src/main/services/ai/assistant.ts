@@ -391,6 +391,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
         on: o.enabled,
         ...(o.role === 'stage'
           ? { stageLayout: nameOf(parts.stageLayouts, o.stageLayoutId ?? null) }
+          : o.role === 'live'
+          ? { source: o.liveSource ?? 'program' }
           : {
               theme: nameOf(parts.themes, o.themeId),
               scriptureTheme: setIn(scriptureThemeOf(parts.themes ?? [], o.scriptureLayoutId, display?.scriptureLayoutId), o.scriptureLayoutId),
@@ -515,7 +517,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       '- Never ask for, type, store or repeat a secret (API keys, passwords, PINs, tokens). Open the Settings page where it is entered (act open_settings) and tell them to type it there. A secret typed into the chat has already been removed.',
       '- Payments: you can only open the existing checkout or billing page in their browser; nothing is bought until they pay there.',
       '- Attached files are listed under attachments; pictures and videos are already in the media library with an assetId.',
-      '- Slides, themes, props and stage layouts are 1920×1080 pixels; layers take rect {x,y,w,h}, or position (top-left … bottom-right, center, full) with size (small|medium|large) and margin.',
+      '- Slides, themes, props and stage layouts are 1920×1080 pixels unless given another size (size, in the actions that make or update them): one made for a wide LED wall or an upright screen fills it edge to edge. Layers take rect {x,y,w,h}, or position (top-left … bottom-right, center, full) with size (small|medium|large) and margin.',
       '- "Undo that" means act undo_last.',
       '- A result with needsAnswer lists what the operator has to decide (a schedule’s start, its triggers, where an import goes). Ask them exactly that, in one short question offering the options given, and wait; never choose for them. Then call the action again with their answers.',
       '',

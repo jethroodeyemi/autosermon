@@ -7,7 +7,7 @@
  * theme it wears. Themes come by category (19 Dec): Theme › a category › the
  * theme, and the ones verses and AI notes are set in are themes like any
  * other, in categories of their own, edited in the same editor. And the
- * Automatic switching control on the Stream page filled its width with its
+ * Automatic switching control on the Live page fills its width with its
  * three choices rather than leaving a gap.
  */
 import { expect, test } from '@playwright/test'
@@ -136,7 +136,7 @@ test('a message’s right-click menu opens the theme it wears', async () => {
 })
 
 test('the Automatic switching control fills its width with its three choices', async () => {
-  await goTo(h.page, 'stream')
+  await goTo(h.page, 'live')
   const control = h.page.locator('section[aria-label="Automatic switching"] [role="tablist"]')
   await expect(control).toBeVisible()
   const box = (await control.boundingBox())!

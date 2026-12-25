@@ -22,7 +22,7 @@ export interface TextLook {
 export const TEXT_LOOKS: TextLook[] = [
   {
     name: 'Manual',
-    tip: 'Plain white type — clears strokes, glows and transforms',
+    tip: 'Plain white text, no effects',
     patch: { color: '#ffffff', fontWeight: 600, textTransform: 'none', letterSpacing: 0, stroke: null, shadow: null }
   },
   {

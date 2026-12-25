@@ -22,12 +22,18 @@ import type { AutoSwitchSettings, StreamAppEvent, StreamSourceKey, SwitchRule } 
  * The rules with every source named by its part (`@lead`, `@media`,
  * `@cameras`) put in terms of the sources there are. A rule left with
  * nothing to watch or cut to is dropped: a cover with no media feed chosen
- * does nothing, rather than cutting to nowhere.
+ * does nothing, rather than cutting to nowhere. `inputs` are the ones of the
+ * sources plugged into the switcher: its colors and media players have nobody
+ * in them to cut to.
  */
-export const resolveRules = (settings: AutoSwitchSettings, sources: readonly StreamSourceKey[]): AutoSwitchSettings => {
+export const resolveRules = (
+  settings: AutoSwitchSettings,
+  sources: readonly StreamSourceKey[],
+  inputs: readonly StreamSourceKey[] = sources
+): AutoSwitchSettings => {
   const one = (key: StreamSourceKey): StreamSourceKey | null =>
     key === '@lead' ? settings.lead : key === '@media' ? settings.media : sources.includes(key) ? key : null
-  const cameras = sources.filter((s) => s !== settings.lead && s !== settings.media)
+  const cameras = inputs.filter((s) => s !== settings.lead && s !== settings.media)
   const rules: SwitchRule[] = []
   for (const rule of settings.rules) {
     if (rule.kind === 'cover') {

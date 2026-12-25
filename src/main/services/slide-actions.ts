@@ -5,7 +5,7 @@
  * for a repaint or a sync peer's mirror) and in which phase; this file does
  * each action through the same calls the desk's own buttons make — Clear all,
  * the media dock, the Props and Messages panes, the timers' transport, the
- * stage controls, the Audio tab, the Stream page and the Recorder.
+ * stage controls, the Audio tab and the Live page.
  * Everything it reaches arrives as `ActionTargets`, so the order and the
  * skipping can be tested without a program behind them.
  *
@@ -17,13 +17,9 @@
  * mid-service.
  */
 import type { Background, Id, Macro, MediaAsset, Message, MessageTheme, Prop, SlideAction } from '../../shared/types'
-import { coerceSlideActions, expandMacros, runsBefore } from '../../shared/slide-actions'
+import { coerceSlideActions, describeSlideAction, expandMacros, runsBefore } from '../../shared/slide-actions'
+import type { SwitcherCall } from '../../shared/switcher-actions'
 import { assetBackground } from '../../shared/media'
-
-type SwitcherAction = Extract<SlideAction, { kind: 'switcher' }>
-
-/** What a Switcher action asks of the Stream page's switcher: the action without its id and kind. */
-export type SwitcherCall = SwitcherAction extends infer A ? (A extends SwitcherAction ? Omit<A, 'id' | 'kind'> : never) : never
 
 export interface ActionTargets {
   /* The program's layers. */
@@ -70,9 +66,9 @@ export interface ActionTargets {
   showVideoInput?: (id: Id) => void
   /** Plays an audio file from the media library from the start. */
   playAudio?: (asset: MediaAsset) => void
-  /** The stream or a recording, started or stopped; how it went is the Stream page's and the Recorder's to show. */
+  /** The stream or a recording, started or stopped; how it went is the Live page's to show. */
   capture?: (target: 'stream' | 'recording', op: 'start' | 'stop') => void
-  /** The Stream page's switcher; false when it cannot (no such source, no ATEM). */
+  /** The Live page's switcher; false when it cannot (no such source, no ATEM). */
   switcher?: (call: SwitcherCall) => boolean
 
   log: (message: string) => void
@@ -186,13 +182,9 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
       t.capture(action.target, action.op)
       return true
 
-    case 'switcher': {
+    case 'switcher':
       if (!t.switcher) return skip('there is no switcher here')
-      const call: SwitcherCall =
-        action.op === 'cut' ? { op: 'cut', source: action.source } : action.op === 'macro' ? { op: 'macro', index: action.index } : { op: 'black', on: action.on }
-      const what = action.op === 'cut' ? `cut to ${action.source}` : action.op === 'macro' ? `run ATEM macro ${action.index + 1}` : 'fade to black'
-      return t.switcher(call) || skip(`the switcher cannot ${what} now`)
-    }
+      return t.switcher(action) || skip(`the switcher cannot do “${describeSlideAction(action, { source: (key) => key, channel: (id) => id })}” now`)
 
     case 'macro':
       // Expanded before anything runs (expandMacros); one left here is a macro that has gone.

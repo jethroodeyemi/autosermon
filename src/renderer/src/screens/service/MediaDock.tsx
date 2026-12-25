@@ -53,6 +53,7 @@ import {
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
+import { DeleteMediaDialog } from '@/components/media/DeleteMedia'
 import { CropFields } from '@/components/media/FitControls'
 import {
   IMAGE_EXT,
@@ -249,7 +250,7 @@ const MediaDockView: React.FC = () => {
 
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   const [confirm, setConfirm] = useState<Folder | null>(null)
-  /** Files waiting on "Delete this media file?": one, or a selection. */
+  /** Files Delete is asking about: one, or a selection. */
   const [doomed, setDoomed] = useState<MediaAsset[] | null>(null)
   /** Files whose Custom Fit is being set, and the size and place so far. */
   const [cropping, setCropping] = useState<{ assets: MediaAsset[]; crop: MediaCrop } | null>(null)
@@ -1106,7 +1107,6 @@ const MediaDockView: React.FC = () => {
       label: 'Delete',
       right: deleteKey,
       danger: true,
-      // After asking, as the media window does: slides using it lose their background.
       onSelect: () => setDoomed([a])
     }
   ]
@@ -1174,7 +1174,6 @@ const MediaDockView: React.FC = () => {
 
   /* -------------------------------------------------------- render */
 
-  const doomedOne = doomed?.length === 1 ? doomed[0] : null
   const crumbs = crumbsFor(place, folders)
   const filtering = filterText.trim().length > 0
   /** Stock and Video inputs draw a grid of their own, sized by the slider, whatever view the shelves are in. */
@@ -1504,10 +1503,9 @@ const MediaDockView: React.FC = () => {
 
       <ConfirmDialog
         open={confirm !== null}
-        title="Delete shelf"
+        title={`Delete shelf “${confirm?.name ?? ''}”?`}
         confirmLabel="Delete"
         danger
-        message={`Delete “${confirm?.name ?? ''}”? Its media stays in All media.`}
         onConfirm={() => {
           if (!confirm) return
           const name = confirm.name
@@ -1548,41 +1546,7 @@ const MediaDockView: React.FC = () => {
           <CropFields crop={cropping.crop} onChange={(crop) => setCropping((cur) => (cur ? { ...cur, crop } : cur))} />
         )}
       </Modal>
-      {/* The same question, in the same words, as the media window's Delete; counted for a selection. */}
-      <ConfirmDialog
-        open={doomed !== null}
-        title={doomedOne ? 'Delete this media file?' : `Delete ${doomed?.length ?? 0} media files?`}
-        danger
-        confirmLabel="Delete"
-        message={
-          doomedOne
-            ? `${doomedOne.name} will also be removed from any slide that uses it.`
-            : `${doomed?.length ?? 0} files will also be removed from any slide that uses them.`
-        }
-        onConfirm={() => {
-          if (!doomed) return
-          const assets = doomed
-          void (async () => {
-            try {
-              await window.autosermon['media:delete'](assets.map((a) => a.id))
-              clearSelection()
-              push('info', assets.length === 1 ? `${assets[0].name} deleted.` : `${assets.length} files deleted.`)
-            } catch (err) {
-              /*
-               * Main deletes what it can and refuses only the files on the
-               * screens or playing; for several, its message says whether
-               * the rest went, so it is shown as it is. The deleted files
-               * leave the shelf, and the selection with them, when main
-               * announces the change; the kept ones stay selected, ready to
-               * delete once cleared.
-               */
-              const message = err instanceof Error ? err.message : ''
-              push('error', assets.length === 1 ? `Could not delete that file. ${message}`.trim() : message || 'Could not delete those files.')
-            }
-          })()
-        }}
-        onClose={() => setDoomed(null)}
-      />
+      <DeleteMediaDialog assets={doomed} onDeleted={clearSelection} onClose={() => setDoomed(null)} />
       {menu}
     </div>
   )

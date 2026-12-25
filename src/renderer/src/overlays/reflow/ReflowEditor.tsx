@@ -23,6 +23,7 @@ import { useStore } from '@/store'
 import { markUnsavedWork, useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { newId } from '@/lib/id'
 import { isMac, keyLabel } from '@/lib/chord'
+import { sizeOf, slidesInSize } from '@shared/sizes'
 import { newSlideTheme, themeById, themeNewSlides } from '@/lib/theme'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
@@ -239,7 +240,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     if (unchanged) return
     if (written.has(incoming)) return
     if (!dirty) history.reset(docOf(item))
-    else push('warn', 'This presentation changed elsewhere. Your edits here replace those changes.')
+    else push('warn', 'Changed elsewhere. Your edits will replace those changes.')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, item?.arrangement, saveSettled])
 
@@ -285,7 +286,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     if (!into || !gone) return
     // Joined, its words would drop out of the other places the song plays it, or bring the slide before's there.
     if (!joinKeepsOrder(doc.arrangement, into.id, gone.id)) {
-      push('warn', 'This slide also plays elsewhere in the presentation, so it can’t be joined. Cut and paste its words instead.')
+      push('warn', 'This slide is used more than once and can’t be joined.')
       return
     }
     const joined = joinUp(doc, index, newId)
@@ -390,7 +391,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
   const addFirstSlide = (): void => {
     const st = useStore.getState()
     const theme = newSlideTheme(item?.themeId, st.settings?.ui.defaultThemeId ?? null, (id) => themeById(st.themes, id))
-    const [made] = themeNewSlides([textSlide('')], theme)
+    const [made] = themeNewSlides(slidesInSize([textSlide('')], sizeOf(item)), theme)
     if (!made) return
     commit((d) => (d.slides.length ? d : { ...d, slides: [made] }))
     focusOn(made.id, 0)
@@ -694,8 +695,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
       <ConfirmDialog
         open={confirmClose}
         title="Discard changes?"
-        message="The changes to this presentation’s words are not saved"
-        confirmLabel="Discard and close"
+        confirmLabel="Discard"
         danger
         onConfirm={() => {
           autosave.letGo()
@@ -707,8 +707,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
       <ConfirmDialog
         open={leaving !== null}
         title="Discard changes?"
-        message="The changes to this presentation’s words are not saved"
-        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
+        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard'}
         danger
         onConfirm={() => {
           autosave.letGo()

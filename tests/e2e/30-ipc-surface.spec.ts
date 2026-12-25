@@ -28,14 +28,14 @@
  *                                          running. Spec 20 owns it.
  *   account:openWorkspace                — launches the operator's browser
  *                                          whatever it is passed. Spec 20 owns it.
- *   recorder:openFolder                  — opens a file-manager window. Spec 19
- *                                          owns it.
+ *   recorder:openFolder                  — opens a file-manager window. Spec
+ *                                          124-settings-live owns it.
  * A successful account:formSignIn is also not driven: it would mint a device
  * row against the shared Clerk test user and the gateway. Only the form's
  * refusal paths are checked here.
  */
 import { expect, test } from '@playwright/test'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { API_KEYS, type ApiKey } from '../../src/shared/ipc'
@@ -164,7 +164,7 @@ test.describe('keys nothing else calls', () => {
     // formSendCode / formSubmitCode / formSubmitReset all ride the same Clerk
     // conversation. Answering them out of order must produce a sentence the
     // operator can act on, not a null dereference.
-    const expected = hasClerkKey() ? /no longer open|start again/i : /in-app sign-in is not available/i
+    const expected = hasClerkKey() ? /expired|start again/i : /in-app sign-in is not available/i
 
     const outOfOrder: Array<[string, unknown[]]> = [
       ['account:formSendCode', ['first']],
@@ -200,68 +200,27 @@ test.describe('keys nothing else calls', () => {
     expect(await invoke<{ version: string }>(h.page, 'app:info')).toHaveProperty('version')
   })
 
-  test('recorder:writeChunk refuses a track that does not exist', async () => {
-    let rejected = false
-    await h.page
-      .evaluate(() =>
-        (
-          window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }
-        ).autosermon['recorder:writeChunk']('30-ipc-not-a-track', new Uint8Array([1, 2, 3]).buffer)
+  test('recorder:writeChunk is dropped when nothing is recording, for another take, and for a part that does not exist', async () => {
+    // The stream window's encoder can still be flushing when the operator hits
+    // Stop. Those late pieces must go nowhere — not into a stray file, and not
+    // into an exception the window has no way to handle. What a take does write
+    // is tests/unit/recorder.test.ts and spec 55.
+    const status = (): Promise<RecorderStatus> => invoke<RecorderStatus>(h.page, 'recorder:status')
+    const write = (take: number, part: string): Promise<void> =>
+      h.page.evaluate(
+        async ([id, what]) => {
+          const api = (window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }).autosermon
+          await api['recorder:writeChunk'](id, what, new Uint8Array(4096).buffer)
+        },
+        [take, part] as const
       )
-      .catch(() => {
-        rejected = true
-      })
-    expect(rejected, 'an unknown track must not be written anywhere').toBe(true)
-  })
-
-  test('recorder:writeChunk is dropped when nothing is recording', async () => {
-    // The renderer's MediaRecorder can still be flushing when the operator hits
-    // stop. Those late chunks must go nowhere — not into a stray file, and not
-    // into an exception the renderer has no way to handle.
-    const before = await invoke<RecorderStatus>(h.page, 'recorder:status')
-    expect(before.audio.state).toBe('idle')
-
-    await h.page.evaluate(() =>
-      (
-        window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }
-      ).autosermon['recorder:writeChunk']('audio', new Uint8Array(4096).buffer)
-    )
-
-    const after = await invoke<RecorderStatus>(h.page, 'recorder:status')
-    expect(after.audio.state).toBe('idle')
-    expect(after.audio.file, 'a dropped chunk must not open a file').toBeNull()
-  })
-
-  test('recorder:writeChunk streams the bytes it is given to the real file', async () => {
-    // The only key in the schema whose whole job is moving bytes from the
-    // renderer to disk, and nothing else in the suite sends it any.
-    await invoke(h.page, 'recorder:start', 'audio')
-    const started = await invoke<RecorderStatus>(h.page, 'recorder:status')
-    expect(started.audio.state).toBe('recording')
-    const file = started.audio.file
-    expect(file).toBeTruthy()
-
-    // Three chunks of known size; the file must end up exactly that big.
-    const sizes = [1024, 2048, 512]
-    for (const size of sizes) {
-      await h.page.evaluate(
-        (n) =>
-          (
-            window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }
-          ).autosermon['recorder:writeChunk']('audio', new Uint8Array(n as number).fill(7).buffer),
-        size
-      )
-    }
-    await invoke(h.page, 'recorder:stop', 'audio')
-
-    expect(existsSync(file as string)).toBe(true)
-    const bytes = statSync(file as string).size
-    expect(bytes, 'every chunk handed over must reach the file, and nothing else').toBe(
-      sizes.reduce((a, b) => a + b, 0)
-    )
-
-    const ended = await invoke<RecorderStatus>(h.page, 'recorder:status')
-    expect(ended.audio.state).toBe('idle')
+    expect((await status()).video.state).toBe('idle')
+    await write(1, 'video')
+    await write(99, 'audio')
+    await write(1, '30-ipc-not-a-part')
+    const after = await status()
+    expect(after.video.state).toBe('idle')
+    expect([after.video.file, after.audio.file], 'a dropped piece must not open a file').toEqual([null, null])
   })
 
   test('transcribe:installLocalModel refuses an id it does not ship', async () => {

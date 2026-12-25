@@ -156,7 +156,6 @@ export const QuickEditModal: React.FC = () => {
       <ConfirmDialog
         open={confirming}
         title="Discard changes?"
-        message="The words you typed on this slide are not saved"
         confirmLabel="Discard"
         danger
         onConfirm={close}

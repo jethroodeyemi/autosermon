@@ -3,17 +3,22 @@
  * (words put up over everything for a while, in a message theme): the Props
  * and Messages tabs, their editors, and showing and hiding them.
  */
+import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
+import { resizeSlide, sameSize, sizeOf, sizeText } from '@shared/sizes'
 import { messageFields, missingFields, DISMISS_MAX_SECONDS } from '@shared/messages'
 import type { Message, MessageTheme, Prop, Slide } from '@shared/types'
 import { coerceMessage, coerceMessageTheme, coerceProp } from '../../../formats'
-import { buildBackground, buildLayer, layerSummary, primaryText } from '../build'
+import { buildBackground, buildLayer, buildSize, layerSummary, primaryText } from '../build'
 import { clone, fieldChanges, gist, link, q, remember } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, anyValue, bool, id, list, object, opt, str, objectOrText } from '../schema'
+import { anyObject, anyValue, bool, id, list, object, opt, pageSize, str, objectOrText } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
 const emptySlide = (): Slide => ({ id: makeId(), kind: 'text', background: { type: 'none', value: '' }, layers: [], transition: { kind: 'fade', duration: 600 } })
+
+/** A slide at the size a call asks for, or at its own. */
+const atSize = (slide: Slide, size: unknown): Slide => (size === undefined ? slide : resizeSlide(slide, buildSize(size)))
 
 const saveProp = async (env: ActionEnv, next: Prop, before: Prop | null): Promise<Prop> => {
   const clean = coerceProp({ ...next, updatedAt: Date.now() })
@@ -61,13 +66,14 @@ export const overlayActions: ActionSpec[] = [
     args: object({
       name: str('Prop name.'),
       layers: list(anyObject('A layer description.'), 'Its layers, back to front.', { minItems: 1 }),
+      size: pageSize('The size it is laid out for: that of the screens it is for,'),
       background: opt(objectOrText('Usually left out (no fill).')),
       from: opt(id('Prop to start from (copies its layers first)'))
     }),
     async run(a, env) {
       const from = a.from ? await R.prop(env, a.from) : null
-      const slide = from ? { ...clone(from.slide), id: makeId(), layers: from.slide.layers.map((l) => ({ ...clone(l), id: makeId() })) } : emptySlide()
-      ;(a.layers as unknown[]).forEach((spec, i) => slide.layers.push(buildLayer(spec, env, undefined, `layers[${i}]`)))
+      const slide = atSize(from ? { ...clone(from.slide), id: makeId(), layers: from.slide.layers.map((l) => ({ ...clone(l), id: makeId() })) } : emptySlide(), a.size)
+      ;(a.layers as unknown[]).forEach((spec, i) => slide.layers.push(buildLayer(spec, env, undefined, `layers[${i}]`, sizeOf(slide))))
       if (a.background !== undefined) slide.background = buildBackground(a.background, env)
       const now = Date.now()
       const saved = await saveProp(env, { id: makeId(), name: String(a.name).trim() || 'New prop', slide, createdAt: now, updatedAt: now }, null)
@@ -81,15 +87,16 @@ export const overlayActions: ActionSpec[] = [
   {
     name: 'update_prop',
     domain: 'props',
-    summary: 'Rename a prop or change its background. Its layers change with add_layer / update_layer / remove_layer (propId).',
+    summary: 'Rename a prop, or change its size or background. Its layers change with add_layer / update_layer / remove_layer (propId).',
     risk: 'change',
     runs: 'main',
     ipc: ['props:save'],
     notes: 'A prop that is up on the screens shows the saved version at once.',
-    args: object({ propId: id('Prop'), name: opt(str('New name.')), background: opt(objectOrText('A colour, gradient, "none", or {assetId}.')) }),
+    args: object({ propId: id('Prop'), name: opt(str('New name.')), size: pageSize('The size it is laid out for: that of the screens it is for,'), background: opt(objectOrText('A colour, gradient, "none", or {assetId}.')) }),
     async run(a, env) {
       const before = await R.prop(env, a.propId)
       const next = clone(before)
+      next.slide = atSize(next.slide, a.size)
       if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
       if (a.background !== undefined) next.slide.background = buildBackground(a.background, env)
       const saved = await saveProp(env, next, before)
@@ -109,7 +116,7 @@ export const overlayActions: ActionSpec[] = [
       const now = Date.now()
       const copy: Prop = {
         id: makeId(),
-        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy`,
+        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : copyName(source.name, (await R.props(env)).map((p) => p.name)),
         slide: { ...clone(source.slide), id: makeId(), layers: source.slide.layers.map((l) => ({ ...clone(l), id: makeId() })) },
         createdAt: now,
         updatedAt: now
@@ -333,16 +340,18 @@ export const overlayActions: ActionSpec[] = [
     args: object({
       name: str('Theme name.'),
       from: opt(id('Message theme to copy')),
+      size: pageSize('The size it is laid out for: that of the screens it is for,'),
       layers: opt(list(anyObject('A layer description.'), 'Its layers.')),
       textLayerId: opt(str('The text layer the words go in.'))
     }),
     async run(a, env) {
       const from = a.from ? await R.messageTheme(env, a.from) : null
       const idMap = new Map<string, string>()
-      const slide = from
+      const start = from
         ? { ...clone(from.slide), id: makeId(), layers: from.slide.layers.map((l) => { const fresh = makeId(); idMap.set(l.id, fresh); return { ...clone(l), id: fresh } }) }
         : emptySlide()
-      ;((a.layers as unknown[] | undefined) ?? []).forEach((spec, i) => slide.layers.push(buildLayer(spec, env, undefined, `layers[${i}]`)))
+      const slide = atSize(start, a.size)
+      ;((a.layers as unknown[] | undefined) ?? []).forEach((spec, i) => slide.layers.push(buildLayer(spec, env, undefined, `layers[${i}]`, sizeOf(slide))))
       if (!slide.layers.some((l) => l.kind === 'text')) throw new ActionError('A message theme needs a text layer for the words.')
       let textLayerId: string | null = from?.textLayerId ? idMap.get(from.textLayerId) ?? null : null
       if (typeof a.textLayerId === 'string') {
@@ -357,11 +366,11 @@ export const overlayActions: ActionSpec[] = [
   {
     name: 'update_message_theme',
     domain: 'messages',
-    summary: 'Rename a message theme, change its background, or which text box takes the words. Layers change with the layer actions (messageThemeId).',
+    summary: 'Rename a message theme, change its size, its background, or which text box takes the words. Layers change with the layer actions (messageThemeId).',
     risk: 'change',
     runs: 'main',
     ipc: ['messages:saveTheme'],
-    args: object({ messageThemeId: id('Message theme'), name: opt(str('New name.')), background: opt(objectOrText('A colour, gradient, "none".')), textLayerId: opt(str('Text layer the words go in.')) }),
+    args: object({ messageThemeId: id('Message theme'), name: opt(str('New name.')), size: pageSize('The size it is laid out for: that of the screens it is for,'), background: opt(objectOrText('A colour, gradient, "none".')), textLayerId: opt(str('Text layer the words go in.')) }),
     // Every message in it shows the change.
     async loses(a, env) {
       const before = await R.messageTheme(env, a.messageThemeId)
@@ -369,12 +378,17 @@ export const overlayActions: ActionSpec[] = [
         background: a.background !== undefined ? buildBackground(a.background, env) : before.slide.background,
         textLayerId: typeof a.textLayerId === 'string' ? a.textLayerId : before.textLayerId
       }
-      const changes = fieldChanges({ background: before.slide.background, textLayerId: before.textLayerId }, after)
+      const size = a.size === undefined ? sizeOf(before.slide) : buildSize(a.size)
+      const changes = [
+        ...(sameSize(size, sizeOf(before.slide)) ? [] : [`size ${sizeText(sizeOf(before.slide))} → ${sizeText(size)}`]),
+        ...fieldChanges({ background: before.slide.background, textLayerId: before.textLayerId }, after)
+      ]
       return changes.length ? [`Restyle the message theme ${q(before.name)}, which every message in it shows: ${changes.join(', ')}`] : []
     },
     async run(a, env) {
       const before = await R.messageTheme(env, a.messageThemeId)
       const next = clone(before)
+      next.slide = atSize(next.slide, a.size)
       if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
       if (a.background !== undefined) next.slide.background = buildBackground(a.background, env)
       if (typeof a.textLayerId === 'string') {

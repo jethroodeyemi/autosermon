@@ -12,9 +12,11 @@ import type { DisplayInfo, Output } from '@shared/types'
 import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { ProgramView } from '@/components/slide/ProgramView'
+import { LivePlate } from '@/components/slide/LivePlate'
 import { MultiviewView } from '@/components/slide/MultiviewView'
 import { StageView } from '@/components/slide/StageView'
-import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { isLiveOutput, isStageOutput, stageLayoutFor } from '@shared/stage'
+import { sizeOf } from '@shared/sizes'
 import { serverNeededBesidesDisplay } from '@shared/web-display'
 import { cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
@@ -130,6 +132,10 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
       />
     )
   }
+  if (shown && isLiveOutput(shown)) {
+    const size = sizeOf(shown)
+    return <LivePlate width={width} height={(width * size.height) / size.width} />
+  }
   if (isStageOutput(shown)) {
     return (
       <StageView
@@ -228,6 +234,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     if (watching === 'all' || program.outputs.some((o) => o.id === watching)) return
     setWatching('all')
   }, [watching, program.outputs, setWatching])
+  const shape = sizeOf(shown)
   /*
    * One screen fills the space it has, as wide as fits both its width and its
    * height. The grid of every screen takes the full width and scrolls when
@@ -240,7 +247,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         ? Math.floor(area.w) - SCROLLBAR
         : area.h <= 0
           ? Math.floor(area.w)
-        : Math.floor(Math.min(area.w, ((area.h - PREVIEW_BORDER) * 16) / 9))
+        : Math.floor(Math.min(area.w, ((area.h - PREVIEW_BORDER) * shape.width) / shape.height))
 
   const activeIndex = displayNumber(displays, program.displayId)
   /** What the dropdown reads: the output being watched, or all of them. */
@@ -491,9 +498,9 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           painted the empty-state sentence over a background that was up and
           playing.
         */}
-        {/* A stage screen always shows its layout, so it is never "nothing". */}
+        {/* A stage screen always shows its layout, and a Live screen the switcher, so neither is ever "nothing". */}
         {!program.content && !program.media && !program.videoInput && !program.props?.length && !program.messages?.length && !program.blackout &&
-          !(isStageOutput(shown) && !(watching === 'all' && program.outputs.length > 1)) && (
+          (multiview || !(isStageOutput(shown) || isLiveOutput(shown))) && (
           <div className={s.previewEmpty}>
             <span className="pretty">Nothing on screen</span>
           </div>

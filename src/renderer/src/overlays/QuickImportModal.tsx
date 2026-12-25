@@ -295,7 +295,7 @@ export const QuickImportModal: React.FC = () => {
       // Cancelled while it was working: make nothing.
       if (runRef.current !== run) return
       if (!made.length) {
-        setError('That text produced no slides; try a different template.')
+        setError('No slides from this text. Try another template.')
         return
       }
       const st = useStore.getState()
@@ -375,7 +375,7 @@ export const QuickImportModal: React.FC = () => {
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={'Paste lyrics or text, or drop a .txt or .md file.\nPut section names like [Chorus] on their own line.'}
+            placeholder={'Paste text or drop a .txt or .md file\nUse [Chorus] on its own line to start a section'}
             style={{ height: 200, fontSize: 13 }}
             aria-label="Text to import"
           />
@@ -405,7 +405,6 @@ export const QuickImportModal: React.FC = () => {
                 chosen.current.template = true
                 setTemplateId(e.target.value)
               }}
-              title="How the text is split into slides"
             >
               <option value="">No template</option>
               {templates.map((t) => (
@@ -533,7 +532,7 @@ export const QuickImportModal: React.FC = () => {
             {text.trim()
               ? isAi
                 ? 'Preview with AI to see the slides'
-                : 'That text produced no slides'
+                : 'No slides from this text'
               : 'Slides appear here as you type'}
           </div>
         )}

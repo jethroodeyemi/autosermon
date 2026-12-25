@@ -47,6 +47,9 @@ export const opt = (field: Field): Field => ({ ...field, optional: true })
 /** A field that also takes null, which means "none" (no theme, unfiled). */
 export const nullable = (field: Field): Field => ({ ...field, type: [field.type as string, 'null'] })
 
+/** The size something is laid out for: its slides, a theme, a prop, a stage layout. */
+export const pageSize = (what: string): Field => opt(objectOrText(`${what} in pixels, {width, height}; 1920×1080 unless set. What is on it is laid out for a new size.`))
+
 /** Shorthands for the ids every domain passes around. */
 export const id = (what: string): Field => str(`${what} id, from read. A unique exact name also works.`)
 

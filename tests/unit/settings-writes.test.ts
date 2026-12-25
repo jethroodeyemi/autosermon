@@ -89,6 +89,25 @@ describe('a change that changes nothing', () => {
   })
 })
 
+describe('keys saved together', () => {
+  it('are each saved, in one whole file', async () => {
+    const paths = newProfile()
+    const { store, off } = await opened(paths)
+    const providers = ['groq', 'openai', 'gemini', 'anthropic'] as const
+    await Promise.all([
+      ...providers.map((provider, i) => store.secrets.set(provider, `made-up-${provider}-${'x'.repeat(400 * (4 - i))}`)),
+      ...Array.from({ length: 8 }, (_, i) => store.secrets.setNamed(`made-up-${i}`, 'y'.repeat(50 * (8 - i))))
+    ])
+    await store.flush()
+    off()
+
+    const again = await opened(paths)
+    for (const provider of providers) expect(again.store.secrets.get(provider)).toContain(`made-up-${provider}`)
+    for (let i = 0; i < 8; i += 1) expect(again.store.secrets.getNamed(`made-up-${i}`)).toHaveLength(50 * (8 - i))
+    again.off()
+  })
+})
+
 describe('a launch', () => {
   it('writes a complete file on a first run', async () => {
     const paths = newProfile()

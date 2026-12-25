@@ -60,7 +60,7 @@ async function openThemeEditor(page: Page, id: string): Promise<void> {
 async function leaveThemeEditor(page: Page): Promise<void> {
   await moreButton(themeEditor(page)).click()
   await page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(unsavedBadge(page)).toHaveCount(0)
   await doneButton(themeEditor(page)).click()
   await expect(themeEditor(page)).toHaveCount(0)
@@ -238,7 +238,7 @@ test.describe('in one app', () => {
 
 /* ------------------------------------------- leaving over unsaved edits */
 
-const question = (page: Page): Locator => page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+const question = (page: Page): Locator => page.getByRole('dialog', { name: 'Discard changes?' })
 
 /** Resolves with the exit code when the app goes, or 'running' if it is still there after `ms`. */
 const exitWithin = (h: Harness, ms: number): Promise<number | null | 'running'> =>

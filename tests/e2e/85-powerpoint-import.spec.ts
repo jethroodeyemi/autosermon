@@ -123,7 +123,7 @@ test.describe('without PowerPoint', () => {
     try {
       const images = dlg.getByRole('radio', { name: /^Images/ })
       await expect(images).toBeDisabled()
-      await expect(dlg.getByText('Needs PowerPoint on this computer')).toBeVisible()
+      await expect(dlg.getByText('Requires PowerPoint on this computer')).toBeVisible()
       await expect(dlg.getByRole('radio', { name: /^Editable slides/ })).toBeChecked()
       await expect(dlg.getByRole('radio', { name: /^Text only/ })).toBeEnabled()
       await dlg.getByRole('button', { name: 'Cancel' }).click()

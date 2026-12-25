@@ -102,7 +102,7 @@ const VideoCard: React.FC<{
         <Button
           size="sm"
           disabled={cameras.length === 0}
-          title={cameras.length === 0 ? 'No camera or capture card is plugged in' : undefined}
+          title={cameras.length === 0 ? 'No camera or capture card found' : undefined}
           onClick={() =>
             void onChange([
               ...video,
@@ -230,7 +230,7 @@ const VideoRow: React.FC<{
           <Select
             value={v.audioInputId ?? ''}
             aria-label={`${v.name} sound`}
-            title="Sound, played on this computer while it is up"
+            title="Sound"
             options={[{ value: '', label: 'No sound' }, ...audio.map((a) => ({ value: a.id, label: `Sound: ${a.name}` }))]}
             onChange={(e) => void set({ audioInputId: e.target.value || null })}
           />
@@ -250,14 +250,14 @@ const VideoRow: React.FC<{
           )}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }} title="Keeps the person in the middle of the shot as they move">
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }} title="Keeps the person centered">
             <Toggle checked={shown.follow} onChange={(follow) => reframeNow({ follow })} aria-label={`${v.name} auto framing`} />
             Auto framing
           </label>
           {shown.follow && (
             <span style={{ color: status?.state === 'error' ? 'var(--danger)' : 'var(--fg-muted)' }} data-auto-framing-status={status?.state ?? ''}>
               {status ? (status.state === 'error' ? status.message : FOLLOW_TEXT[status.state]) : ''}
-              {shown.zoom === 1 && status?.state !== 'error' ? `${status ? ' · ' : ''}Zoom in to give it room to move` : ''}
+              {shown.zoom === 1 && status?.state !== 'error' ? `${status ? ' · ' : ''}Zoom in to use it` : ''}
             </span>
           )}
         </div>
@@ -282,7 +282,7 @@ const AudioCard: React.FC<{
         <Button
           size="sm"
           disabled={sound.length === 0}
-          title={sound.length === 0 ? 'No sound input is plugged in' : undefined}
+          title={sound.length === 0 ? 'No audio input found' : undefined}
           onClick={() => onChange([...audio, { id: makeId(), name: `Audio input ${audio.length + 1}`, ...freeDevice(sound, audio) }])}
         >
           Add audio input
@@ -290,7 +290,7 @@ const AudioCard: React.FC<{
       }
     >
       <AccessRow kind="microphone" />
-      {audio.length === 0 && <NoteRow>No audio inputs yet. A video input takes its sound from one</NoteRow>}
+      {audio.length === 0 && <NoteRow>No audio inputs yet</NoteRow>}
       {audio.map((a) => (
         <div key={a.id} data-audio-input-row={a.id} style={row}>
           <Input

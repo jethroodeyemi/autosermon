@@ -179,6 +179,6 @@ test('the setting is in Settings → Bible, on the Detection tab', async () => {
       .getState()
       .setSettingsPage('bible', 'Detection')
   )
-  const row = h.page.getByText('Switch to a version the preacher names', { exact: true })
+  const row = h.page.getByText('Switch translation when named', { exact: true })
   await expect(row).toBeVisible()
 })

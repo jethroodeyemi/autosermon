@@ -52,7 +52,7 @@ export const InputsShelf: React.FC<{ nav: React.ReactNode; filter: string }> = (
                 aria-selected={up === v.id}
                 className={cx(s.dockCell, s.stockCell)}
                 data-video-input-tile={v.id}
-                title={`${v.name}: click to show it beneath the media`}
+                title={`Show ${v.name}`}
                 onClick={() => show(v.id)}
                 onContextMenu={(e) =>
                   openAt(e, [

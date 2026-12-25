@@ -202,6 +202,6 @@ test('Original shows the original; deleting a picture deletes its copy', async (
   await invoke(h.page, 'settings:patch', { display: { videoPlayback: 'auto' } })
   await expect.poll(() => url(wide.id)).toBe(`asset://media/display/${wide.id}-2160.jpg`)
 
-  await invoke(h.page, 'media:delete', [wide.id])
+  await invoke(h.page, 'media:delete', [wide.id], 'file')
   expect(existsSync(display(`${wide.id}-2160.jpg`))).toBe(false)
 })

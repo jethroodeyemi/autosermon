@@ -153,14 +153,14 @@ test.describe('Network → Local server', () => {
     await enter(numberRow(h.page, 'Server port', 1024, 65535), String(RESTART_PORT))
 
     await expect.poll(() => setting<number>(h, 'network.port')).toBe(RESTART_PORT)
-    await expect(local).toContainText(`Still on port ${PORT} until the server restarts`)
+    await expect(local).toContainText('Restart the server to use the new port')
     expect(await answers(PORT), 'still the old port until the restart').toBe(true)
     expect(await answers(RESTART_PORT)).toBe(false)
 
     await button(local, 'Restart server').click()
 
     await expect(toast(h.page, 'Local server restarted.')).toBeVisible()
-    await expect(local).not.toContainText('until the server restarts')
+    await expect(local).not.toContainText('Restart the server to use the new port')
     expect((await state()).port).toBe(RESTART_PORT)
     await expect.poll(() => answers(RESTART_PORT)).toBe(true)
     expect(await answers(PORT)).toBe(false)
@@ -223,14 +223,14 @@ test.describe('Network → Remote control', () => {
   test('PIN: with none set the page says it is locked, and a PIN too short to use is refused', async () => {
     const remote = card(h.page, 'Remote control')
     const pin = remote.locator('input[title="PIN"]')
-    await expect(remote).toContainText('Locked until a PIN is set')
+    await expect(remote).toContainText('Set a PIN to use remote control')
 
     // Refused where it was typed, and the field says why rather than showing a PIN that is not kept.
     await enter(pin, '12')
     await expect(rowOf(remote, 'PIN')).toContainText('Use 4 to 8 digits')
     await expect(pin).toHaveAttribute('aria-invalid', 'true')
     expect(await setting(h, 'network.remote.pin')).toBe('')
-    await expect(remote).toContainText('Locked until a PIN is set')
+    await expect(remote).toContainText('Set a PIN to use remote control')
     // Letters alone are no PIN either: they do not clear one that is set.
     await enter(pin, 'abcd')
     await expect(rowOf(remote, 'PIN')).toContainText('Use 4 to 8 digits')
@@ -250,12 +250,12 @@ test.describe('Network → Remote control', () => {
 
     await enter(pin, '12ab34cd5678901')
     await expect.poll(() => setting<string>(h, 'network.remote.pin')).toBe('12345678')
-    await expect(remote).not.toContainText('Locked until a PIN is set')
-    await expect(remote).toContainText('Start the local server to reach this page')
+    await expect(remote).not.toContainText('Set a PIN to use remote control')
+    await expect(remote).toContainText('Local server is stopped')
 
     await enter(pin, '')
     await expect.poll(() => setting<string>(h, 'network.remote.pin')).toBe('')
-    await expect(remote).toContainText('Locked until a PIN is set')
+    await expect(remote).toContainText('Set a PIN to use remote control')
   })
 
   test('Remote page and Messages page → Copy put each address on the clipboard', async () => {
@@ -289,7 +289,7 @@ test.describe('Network → Remote media', () => {
     await flip(h.page, 'Upload page')
     await expect.poll(() => setting<boolean>(h, 'network.remoteMedia.enabled')).toBe(true)
     await expect(media.locator('input[title="PIN"]')).toBeEnabled()
-    await expect(media).toContainText('Start the local server to reach this page')
+    await expect(media).toContainText('Local server is stopped')
 
     await flip(h.page, 'Upload page')
     await expect.poll(() => setting<boolean>(h, 'network.remoteMedia.enabled')).toBe(false)
@@ -409,8 +409,8 @@ test.describe('Network → Network sync', () => {
     ] as const) {
       await h.page.getByRole('tab', { name: label, exact: true }).click()
       await expect.poll(() => setting<string>(h, 'network.syncMode')).toBe(value)
-      if (value === 'off') await expect(sync()).not.toContainText('Start the local server to sync')
-      else await expect(sync()).toContainText('Start the local server to sync')
+      if (value === 'off') await expect(sync()).not.toContainText('Local server is stopped')
+      else await expect(sync()).toContainText('Local server is stopped')
     }
   })
 
@@ -481,11 +481,11 @@ test.describe('Network → HTTP API', () => {
   test('Enable API turns the API on and off, and warns while there is no token', async () => {
     await flip(h.page, 'Enable API')
     await expect.poll(() => setting<boolean>(h, 'network.api.enabled')).toBe(true)
-    await expect(api()).toContainText('Generate a token to authorise requests')
+    await expect(api()).toContainText('Generate a token to use the API')
 
     await flip(h.page, 'Enable API')
     await expect.poll(() => setting<boolean>(h, 'network.api.enabled')).toBe(false)
-    await expect(api()).not.toContainText('Generate a token to authorise requests')
+    await expect(api()).not.toContainText('Generate a token to use the API')
   })
 
   test('Base URL → Copy puts the address the API answers on the clipboard', async () => {
@@ -511,7 +511,7 @@ test.describe('Network → HTTP API', () => {
     expect(await status()).toBe(401)
 
     await button(rowOf(api(), 'Token'), 'Generate').click()
-    await expect(dialog(h.page)).toContainText('Create a token for the HTTP API?')
+    await expect(dialog(h.page)).toContainText('Generate API token?')
     await dialog(h.page).getByRole('button', { name: 'Cancel' }).click()
     expect(await setting<string>(h, 'network.api.token')).toBe('')
 
@@ -524,7 +524,7 @@ test.describe('Network → HTTP API', () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/)
     await expect(toast(h.page, 'API token generated.')).toBeVisible()
     await expect(rowOf(api(), 'Token')).toContainText(`${token.slice(0, 8)}…`)
-    await expect(api()).not.toContainText('Generate a token to authorise requests')
+    await expect(api()).not.toContainText('Generate a token to use the API')
     expect(await status(token)).toBe(200)
 
     await button(rowOf(api(), 'Token'), 'Copy').click()
@@ -540,7 +540,7 @@ test.describe('Network → HTTP API', () => {
     await expect.poll(() => status('old-token-for-the-api-test')).toBe(200)
 
     await button(rowOf(api(), 'Token'), 'Regenerate').click()
-    await expect(dialog(h.page)).toContainText('Apps using the old token will stop working.')
+    await expect(dialog(h.page)).toContainText('Apps using the current token will lose access')
     await dialog(h.page).getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog(h.page)).toBeHidden()
     expect(await setting<string>(h, 'network.api.token')).toBe('old-token-for-the-api-test')

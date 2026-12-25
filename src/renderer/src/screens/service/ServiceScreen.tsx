@@ -8,8 +8,9 @@
  * the panes themselves live in their own components.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { ServiceItem, Slide, Theme } from '@shared/types'
+import type { ServiceItem, Slide, SlideCanvas, Theme } from '@shared/types'
 import { POWERPOINT_FILTERS, type FileFilter } from '@shared/import-files'
+import { namesText } from '@shared/media'
 import { DECK_SIZES, PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
@@ -56,7 +57,9 @@ import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
 import { deckEntry, firstItemOf, itemLookup, liveEntryIn } from '@/lib/runningOrder'
-import { updateItemsWith } from './itemEdits'
+import { duplicateItems, updateItemsWith, type InPlaylist } from './itemEdits'
+import { SizeDialog, sizeMenuItems } from '@/components/SizePicker'
+import { itemSize, resizeItem, sameSize, sizeOf } from '@shared/sizes'
 import { themeMenuItems } from '@/components/ThemePicker'
 
 const PANELS: PanelSpec[] = [
@@ -453,6 +456,8 @@ export const ServiceScreen: React.FC = () => {
 
   /* --------------------------------------------------------- dialogs */
   const [renameTarget, setRenameTarget] = useState<ServiceItem | null>(null)
+  /** The presentations a custom size is being typed for. */
+  const [sizeTarget, setSizeTarget] = useState<ServiceItem[] | null>(null)
   /** The items a Delete from library is asking about: one, or several picked in the library. */
   const [deleteTarget, setDeleteTarget] = useState<ServiceItem[] | null>(null)
 
@@ -478,22 +483,13 @@ export const ServiceScreen: React.FC = () => {
    * pointed at the entry that does what they meant.
    */
   const deleteMessage = useMemo(() => {
-    if (!deleteTarget?.length) return ''
+    if (!deleteTarget?.length) return undefined
     const ids = new Set(deleteTarget.map((t) => t.id))
-    const slides = deleteTarget.reduce((n, t) => n + t.slides.length, 0)
     const using = playlists.filter((p) => p.itemIds.some((id) => ids.has(id)))
-    const also =
-      using.length > 0
-        ? ` Also removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
-            .map((p) => p.name)
-            .join(', ')}.`
-        : ''
-    const what = deleteTarget.length === 1 ? `“${deleteTarget[0].name}” and its` : `${deleteTarget.length} presentations and their`
-    return `Delete ${what} ${slides} slide${slides === 1 ? '' : 's'}?${also}`
+    return using.length > 0 ? `Used in ${namesText(using.map((p) => `“${p.name}”`))}` : undefined
   }, [deleteTarget, playlists])
   /** The slides a Delete is asking about, and the item they are in. */
   const [deleteSlides, setDeleteSlides] = useState<{ itemId: string; indices: number[] } | null>(null)
-  const deletingFrom = deleteSlides ? itemById.get(deleteSlides.itemId) : undefined
   /** The slide whose name is being changed, by position in the item. */
   const [slideRename, setSlideRename] = useState<number | null>(null)
   const renamingSlide = slideRename !== null ? item?.slides[slideRename] : undefined
@@ -747,9 +743,44 @@ export const ServiceScreen: React.FC = () => {
     [push]
   )
 
-  /** `toolbar` is the menu above the slides, beside its own Theme, Edit slide and Reflow buttons. */
+  const duplicate = useCallback(
+    async (targets: ServiceItem[], at?: InPlaylist): Promise<void> => {
+      const what = targets.length === 1 ? `“${targets[0]!.name}”` : `${targets.length} presentations`
+      try {
+        await duplicateItems(targets, at)
+        push('success', `Duplicated ${what}.`)
+      } catch (err) {
+        push('error', `Could not duplicate ${what}. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
+  const resizeItems = useCallback(
+    (targets: ServiceItem[], size: SlideCanvas): void => {
+      void updateItemsWith(targets.map((t) => t.id), (it) => resizeItem(it, size)).catch((err: unknown) =>
+        push('error', `Could not change the size. ${err instanceof Error ? err.message : ''}`.trim())
+      )
+    },
+    [push]
+  )
+
+  /** The Size menu: every slide of these presentations. */
+  const sizeItems = useCallback(
+    (targets: ServiceItem[]): MenuItemSpec[] => {
+      const size = itemSize(targets[0]!)
+      const shared = targets.every((t) => sameSize(itemSize(t), size))
+      return sizeMenuItems(shared ? size : null, useStore.getState().program.outputs, (to) => resizeItems(targets, to), () => setSizeTarget(targets))
+    },
+    [resizeItems]
+  )
+
+  /**
+   * `toolbar` is the menu above the slides, beside its own Theme, Edit slide
+   * and Reflow buttons. `at` is the playlist it was opened in, if it was.
+   */
   const itemMenuFor = useCallback(
-    (target: ServiceItem, opts?: { canDelete?: boolean; toolbar?: boolean }): MenuItemSpec[] => [
+    (target: ServiceItem, opts?: { canDelete?: boolean; toolbar?: boolean; at?: InPlaylist }): MenuItemSpec[] => [
       {
         label: 'Copy slides',
         onSelect: () => {
@@ -768,7 +799,9 @@ export const ServiceScreen: React.FC = () => {
             { label: 'Reflow', onSelect: () => openReflowEditor(target.id, 0) }
           ]),
       { label: 'Edit name', onSelect: () => setRenameTarget(target) },
+      { label: 'Duplicate', onSelect: () => void duplicate([target], opts?.at) },
       ...(opts?.toolbar ? [] : [{ label: 'Theme', items: themeItems(target) }]),
+      { label: 'Size', items: sizeItems([target]) },
       /*
        * Named for what it does, and only offered where it makes sense.
        *
@@ -784,15 +817,15 @@ export const ServiceScreen: React.FC = () => {
             { label: 'Delete from library', right: isMac ? keyLabel('Mod+Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget([target]) }
           ]),
     ],
-    [downloadImages, exportItem, openEditor, openReflowEditor, push, themeItems, updateItem]
+    [downloadImages, duplicate, exportItem, openEditor, openReflowEditor, push, sizeItems, themeItems, updateItem]
   )
 
   /**
    * The same menu for several items picked in the library: their theme set
-   * together, exported as one file each, or deleted together.
+   * together, copied, exported as one file each, or deleted together.
    */
   const itemsMenuFor = useCallback(
-    (targets: ServiceItem[], opts?: { canDelete?: boolean }): MenuItemSpec[] => {
+    (targets: ServiceItem[], opts?: { canDelete?: boolean; at?: InPlaylist }): MenuItemSpec[] => {
       const shared = (pick: (t: ServiceItem) => string | null): string | null =>
         targets.every((t) => pick(t) === pick(targets[0]!)) ? pick(targets[0]!) : null
       return [
@@ -806,6 +839,8 @@ export const ServiceScreen: React.FC = () => {
             ).then(() => push('success', `Applied “${theme.name}” to ${targets.length} presentations.`))
           })
         },
+        { label: 'Size', items: sizeItems(targets) },
+        { label: `Duplicate ${targets.length} presentations`, onSelect: () => void duplicate(targets, opts?.at) },
         {
           label: 'Export…',
           onSelect: () =>
@@ -821,7 +856,7 @@ export const ServiceScreen: React.FC = () => {
             ])
       ]
     },
-    [push, themeRows]
+    [duplicate, push, sizeItems, themeRows]
   )
 
   /** Files of this kind, or any Import reads: picked, then asked about (ImportDialog). */
@@ -1280,7 +1315,7 @@ export const ServiceScreen: React.FC = () => {
     // Its menu opened, the item is the one being worked in, as with a right-click beside its slides.
     deckOpen(entry, target)
     // Inside a running order, as in the library's: no Delete from library here (see itemMenuFor).
-    const menuItems = itemMenuFor(target, { canDelete: false })
+    const menuItems = itemMenuFor(target, { canDelete: false, ...(playlist ? { at: { playlistId: playlist.id, entries: [entry] } } : {}) })
     if (e.type === 'contextmenu') openAt(e, menuItems)
     else openUnder(e, menuItems)
   })
@@ -1401,7 +1436,16 @@ export const ServiceScreen: React.FC = () => {
           title="Presentation options"
           aria-label="Presentation options"
           disabled={!item}
-          onClick={(e) => item && openUnder(e, itemMenuFor(item, { toolbar: true }))}
+          onClick={(e) =>
+            item &&
+            openUnder(
+              e,
+              itemMenuFor(item, {
+                toolbar: true,
+                ...(continuous && playlist ? { at: { playlistId: playlist.id, entries: [openEntry] } } : {})
+              })
+            )
+          }
         >
           ···
         </Button>
@@ -1571,6 +1615,13 @@ export const ServiceScreen: React.FC = () => {
         onClose={() => setRenameTarget(null)}
       />
 
+      <SizeDialog
+        open={sizeTarget !== null}
+        value={sizeOf(sizeTarget?.[0])}
+        onSubmit={(size) => sizeTarget && resizeItems(sizeTarget, size)}
+        onClose={() => setSizeTarget(null)}
+      />
+
       <PromptDialog
         open={renamingSlide !== undefined}
         title="Rename slide"
@@ -1602,7 +1653,7 @@ export const ServiceScreen: React.FC = () => {
       <ConfirmDialog
         open={deleteTarget !== null}
         danger
-        title="Delete from library"
+        title={`Delete ${deleteTarget?.length === 1 ? `“${deleteTarget[0]!.name}”` : `${deleteTarget?.length ?? 0} presentations`} from the library?`}
         confirmLabel="Delete"
         message={deleteMessage}
         onConfirm={() => {
@@ -1615,13 +1666,8 @@ export const ServiceScreen: React.FC = () => {
       <ConfirmDialog
         open={deleteSlides !== null}
         danger
-        title="Delete slides"
+        title={`Delete ${deleteSlides?.indices.length ?? 0} slide${deleteSlides?.indices.length === 1 ? '' : 's'}?`}
         confirmLabel="Delete"
-        message={
-          deleteSlides && deletingFrom
-            ? `Delete ${deleteSlides.indices.length} slide${deleteSlides.indices.length === 1 ? '' : 's'} from “${deletingFrom.name}”?`
-            : ''
-        }
         onConfirm={() => void confirmDeleteSlides()}
         onClose={() => setDeleteSlides(null)}
       />

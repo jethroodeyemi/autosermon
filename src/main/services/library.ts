@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { app, dialog } from 'electron'
 import {
+  CANVAS,
   PRESET_BACKGROUNDS,
   builtInTemplates,
   builtInThemes,
@@ -35,6 +36,7 @@ import {
   textSlide,
   timerSlide
 } from '@shared/defaults'
+import { sizeFactor, sizeOf } from '@shared/sizes'
 import { TEXT_NAMES, freeName } from '@shared/text-slots'
 import type {
   ImportResult,
@@ -46,6 +48,7 @@ import type {
 } from '@shared/ipc'
 import type { LibraryCollection } from '@shared/types'
 import { SCHEDULE_VERSION, segmentSings } from '@shared/types'
+import { copyName } from '@shared/copy-name'
 import { presentationCount } from '@shared/running-order'
 import type {
   AppTimer,
@@ -68,6 +71,7 @@ import type {
   ServiceItem,
   Settings,
   Slide,
+  SlideCanvas,
   StageLayout,
   TextStyle,
   TextTemplate,
@@ -175,18 +179,19 @@ const JOURNAL_LIMIT_BYTES = 8_000_000
 const JOURNAL_MAX_ITEMS = 200
 /** Quiet this long after a journaled save, items.json is written whole and the journal goes. */
 const JOURNAL_IDLE_MS = 120_000
-/** Slide canvas the PNG exporter renders at. */
 /*
- * Slide images are exported at the canvas size, and Pro doubles it.
+ * Slide images are exported at the slide's own size, and Pro doubles it.
  *
  * "HD slide images" was sold as a Pro difference while every plan exported the
  * same 1920x1080 — the label described nothing. It is a real difference now:
  * everyone gets full HD, and Pro gets 4K, which is what a church actually
  * wants when a slide goes into a printed order of service or a video edit.
  */
-const EXPORT_WIDTH = 1920
-const EXPORT_HEIGHT = 1080
+const EXPORT_WIDTH = CANVAS.width
+const EXPORT_HEIGHT = CANVAS.height
 const EXPORT_SCALE_HD = 2
+/** The longest side a slide is doubled to: a wall of a slide is large enough as it is, and a picture past this is more than a page can draw. */
+const EXPORT_SIDE_MAX = 7680
 /** How long a slide's pictures may take to load and decode before the image is taken without the rest. */
 const SLIDE_PICTURES_WAIT_MS = 10_000
 /** How long one slide image may take in all; past it the slide is drawn again without its pictures. */
@@ -837,10 +842,12 @@ const textCss = (style: TextStyle): string => {
 }
 
 /** Autofit bounds, mirroring the projection renderer so exports match the screen. */
-const fitMeta = (style: TextStyle): { fit: boolean; max: number; start: number } => {
+const fitMeta = (style: TextStyle, page: SlideCanvas): { fit: boolean; max: number; start: number } => {
   const size = style.fontSize
   const mode = style.autofit
-  if (size === null) return { fit: true, max: mode === 'off' ? 96 : 260, start: 96 }
+  // Words with no size of their own start as large for their page as on the usual one.
+  const k = sizeFactor(CANVAS, page)
+  if (size === null) return { fit: true, max: (mode === 'off' ? 96 : 260) * k, start: 96 * k }
   if (mode === 'off') return { fit: false, max: size, start: size }
   return { fit: true, max: mode === 'both' ? Math.max(size, size * 2.2) : size, start: size }
 }
@@ -890,12 +897,12 @@ const mediaUrl = (assetId: Id | null | undefined, url: string | null | undefined
   return assets.get(assetId) ?? ''
 }
 
-const layerHtml = (layer: Layer, assets: AssetUrls): string => {
+const layerHtml = (layer: Layer, assets: AssetUrls, page: SlideCanvas): string => {
   if (!layer.visible) return ''
   const box = boxCss(layer)
 
   if (layer.kind === 'text') {
-    const meta = fitMeta(layer.style)
+    const meta = fitMeta(layer.style, page)
     const body = textBody(layer.text, layer.highlights, layer.style)
     return (
       `<div class="ly" style="${box}">` +
@@ -905,7 +912,7 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   }
 
   if (layer.kind === 'timer') {
-    const meta = fitMeta(layer.style)
+    const meta = fitMeta(layer.style, page)
     return (
       `<div class="ly" style="${box}">` +
       `<div class="tx" style="${textCss(layer.style)}font-size:${meta.max}px">` +
@@ -966,11 +973,12 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   }
 
   if (layer.kind === 'html') {
-    // The operator's markup in a shadow root of its own, at the canvas size it was written for (html-layer.ts).
-    const w = num(layer.rect.w, EXPORT_WIDTH)
-    const h = num(layer.rect.h, EXPORT_HEIGHT)
+    // The operator's markup in a shadow root of its own, at the size it was written for (html-layer.ts), drawn larger or smaller on a page since resized.
+    const zoom = layer.zoom && layer.zoom > 0 ? layer.zoom : 1
+    const w = num(layer.rect.w, EXPORT_WIDTH) / zoom
+    const h = num(layer.rect.h, EXPORT_HEIGHT) / zoom
     return (
-      `<div class="ly" style="${box}"><div style="width:${w}px;height:${h}px">` +
+      `<div class="ly" style="${box}"><div style="width:${w}px;height:${h}px${zoom === 1 ? '' : `;transform:scale(${zoom});transform-origin:0 0`}">` +
       `<template shadowrootmode="open">${htmlLayerShadowMarkup(layer)}</template></div></div>`
     )
   }
@@ -1019,10 +1027,10 @@ const backgroundCss = (background: Background, assets: AssetUrls): string => {
 }
 
 /** What a background draws inside its box: a picture in Scale + Blur or Custom Fit, else nothing. */
-const backgroundInner = (background: Background, assets: AssetUrls): string => {
+const backgroundInner = (background: Background, assets: AssetUrls, page: SlideCanvas): string => {
   if (background.type !== 'image' || !layeredFit(background.fit)) return ''
   const src = background.assetId ? assets.get(background.assetId) : undefined
-  return src ? layeredPictureHtml(src, background.fit, background.crop, EXPORT_WIDTH, EXPORT_HEIGHT) : ''
+  return src ? layeredPictureHtml(src, background.fit, background.crop, page.width, page.height) : ''
 }
 
 /** Shrink-to-fit, binary searched: the same 13-step search the projection window uses. */
@@ -1062,12 +1070,13 @@ const slideReadyScript = (pictures: string[]): string =>
   '})();'
 
 /**
- * The slide as one page. `scale` draws it larger (the Pro export): the stage keeps its 1920 by 1080 layout, so text
+ * The slide as one page. `scale` draws it larger (the Pro export): the stage keeps its own size, so text
  * fits the same way, and is scaled up as a whole, so every edge is drawn at the larger size rather than stretched.
  */
 const slideDocument = (slide: Slide, assets: AssetUrls, scale = 1): string => {
   const dim = Math.min(1, Math.max(0, num(slide.background.dim, 0)))
-  const layers = slide.layers.map((layer) => layerHtml(layer, assets)).join('')
+  const page = sizeOf(slide)
+  const layers = slide.layers.map((layer) => layerHtml(layer, assets, page)).join('')
   // Every picture the page draws, its pictures from the web included, to be waited for.
   const pictures = new Set<string>()
   const backgroundSrc = slide.background.type === 'image' && slide.background.assetId ? assets.get(slide.background.assetId) : undefined
@@ -1080,16 +1089,16 @@ const slideDocument = (slide: Slide, assets: AssetUrls, scale = 1): string => {
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>slide</title><style>' +
     '*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}' +
-    `html,body{width:${EXPORT_WIDTH * scale}px;height:${EXPORT_HEIGHT * scale}px;overflow:hidden;background:#000;color:#fff;` +
+    `html,body{width:${page.width * scale}px;height:${page.height * scale}px;overflow:hidden;background:#000;color:#fff;` +
     `font:600 16px/1.2 ${RENDER_FALLBACK_FONTS};-webkit-font-smoothing:antialiased}` +
-    `#stage{position:relative;width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000;` +
+    `#stage{position:relative;width:${page.width}px;height:${page.height}px;overflow:hidden;background:#000;` +
     `transform:scale(${scale});transform-origin:0 0}` +
     '.bg{position:absolute;inset:0}.dim{position:absolute;inset:0;background:#000}' +
     '.ly{position:absolute;overflow:hidden}' +
     '.tx{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;' +
     'text-wrap:balance;overflow-wrap:break-word}' +
     '</style></head><body><div id="stage">' +
-    `<div class="bg" style="${backgroundCss(slide.background, assets)}">${backgroundInner(slide.background, assets)}</div>` +
+    `<div class="bg" style="${backgroundCss(slide.background, assets)}">${backgroundInner(slide.background, assets, page)}</div>` +
     (dim > 0 ? `<div class="dim" style="opacity:${dim}"></div>` : '') +
     layers +
     `</div><script>${slideReadyScript([...pictures])}</script></body></html>`
@@ -2073,15 +2082,47 @@ class LibraryStore {
 
   /** Everything that holds a media id, the items waiting in Recovery included, a deleted folder's too. */
   assetHolders(): AssetHolders {
+    const deleted = this.trash.flatMap((entry) => [
+      ...(entry.item ? [entry.item] : []),
+      ...(entry.folder?.items.map(({ item }) => item) ?? [])
+    ])
     return {
-      items: [
-        ...this.items,
-        ...this.trash.flatMap((entry) => [...(entry.item ? [entry.item] : []), ...(entry.folder?.items.map(({ item }) => item) ?? [])])
-      ],
+      items: [...this.items, ...deleted],
+      recovery: new Set(deleted.map((item) => item.id)),
       themes: this.themes,
       props: this.props,
-      messageThemes: this.messageThemes
+      messageThemes: this.messageThemes,
+      macros: this.macros,
+      timers: this.timers
     }
+  }
+
+  /**
+   * Media ids the copies kept beside the library use: the one made before
+   * each restore (pre-restore-….asbak), which carries no media of its own and
+   * would come back without its pictures, and a file set aside as unreadable
+   * or stale. Read when asked: they are looked at once in a long while.
+   */
+  async usedInCopies(): Promise<Set<Id>> {
+    const out = new Set<Id>()
+    const dir = this.ctx.paths.library
+    for (const name of await readdir(dir).catch((): string[] => [])) {
+      const file = join(dir, name)
+      try {
+        if (name.startsWith('pre-restore-') && name.endsWith(`.${DOC_EXTENSIONS.backup}`)) {
+          const { body } = await readDocument(file)
+          if (body.kind !== 'backup') continue
+          const { items, themes, props = [], messageThemes = [], macros = [], timers = [] } = body.backup
+          for (const id of assetsInUse({ items, themes, props, messageThemes, macros, timers })) out.add(id)
+        } else if (/\.(corrupt|stale)-\d+$/.test(name)) {
+          // Not JSON any more, perhaps: the ids are read out of the text.
+          for (const [, id] of (await readFile(file, 'utf8')).matchAll(/"assetId"\s*:\s*"([^"\\]+)"/g)) out.add(id)
+        }
+      } catch (err) {
+        log.warn(`library: could not read which media ${name} uses`, err)
+      }
+    }
+    return out
   }
 
   /* ------------------------------------------------------------ snapshot */
@@ -2436,7 +2477,7 @@ export type OpenDialogAsk = boolean | { multi?: boolean; directory?: boolean }
  * It started as "let them pick more than one", and every caller still passes a
  * plain boolean. It now also takes `{ directory: true }`, because a
  * ProPresenter workspace is a folder and the picker only ever offered files —
- * so the Integrations and Recorder pages both had a "Choose folder" button that
+ * so the Integrations and recording pages both had a "Choose folder" button that
  * could not choose one. A dialog is files or folders, never both, so a folder
  * request also drops the file filters: they would sit there greyed out.
  *
@@ -2561,7 +2602,7 @@ const someNames = (names: readonly string[]): string =>
 const leftOutText = (names: readonly string[]): string =>
   `${names.length === 1 ? 'A media file' : `${names.length} media files`} could not be read and ${
     names.length === 1 ? 'was' : 'were'
-  } left out: ${someNames(names)}. Add ${names.length === 1 ? 'it' : 'them'} to Media again, then export again.`
+  } left out: ${someNames(names)}.`
 
 interface AbsorbedAssets {
   /** Document id → library id. */
@@ -2608,7 +2649,7 @@ const takeAsset = async (store: MediaStore, asset: DocumentAsset, scratch: strin
     const path = join(folder, basename(asset.file))
     const hash = await asset.unpack(path)
     const [imported] = await store.importPaths([path], { internal, hashes: new Map([[path, hash]]), move: true })
-    if (!imported) throw new Error('The media library did not take it.')
+    if (!imported) throw new Error('It could not be added to the media library.')
     return imported
   } finally {
     await rm(folder, { recursive: true, force: true }).catch(() => undefined)
@@ -2686,7 +2727,7 @@ const retargetSlides = (slides: Slide[], map: Map<Id, Id>): void => {
       }
     }
     for (const action of slide.actions ?? []) {
-      if (action.kind !== 'media') continue
+      if (action.kind !== 'media' && action.kind !== 'audio') continue
       const next = map.get(action.assetId)
       if (next) action.assetId = next
     }
@@ -2885,6 +2926,7 @@ const mod: ServiceModule = {
       },
       assetHolders: () => library.assetHolders(),
       intact: () => library.intact(),
+      usedInCopies: () => library.usedInCopies(),
       takePurgedAssets: () => library.takePurgedAssets()
     }
 
@@ -2990,12 +3032,12 @@ const mod: ServiceModule = {
       const [entry] = library.trash.splice(at, 1)
       if (entry.folder) {
         restoreFolder(entry.folder)
-        ctx.toast('success', `"${entry.name}" is back in your library.`)
+        ctx.toast('success', `“${entry.name}” restored.`)
         return
       }
       if (entry.playlist || entry.schedule) {
         restoreList(entry)
-        ctx.toast('success', `"${entry.name}" is back in your library.`)
+        ctx.toast('success', `“${entry.name}” restored.`)
         return
       }
       if (!entry.item) {
@@ -3014,7 +3056,7 @@ const mod: ServiceModule = {
       library.markDirty('playlists', 'trash')
       // Its folder may have been deleted since: it is filed by kind rather than left in no folder.
       library.settleFolders()
-      ctx.toast('success', `"${entry.name}" is back in your library.`)
+      ctx.toast('success', `“${entry.name}” restored.`)
     })
 
     /*
@@ -3044,14 +3086,10 @@ const mod: ServiceModule = {
       ctx.toast('info', `Removed ${count} item${count === 1 ? '' : 's'} permanently.`)
     })
 
-    ctx.handle('library:duplicateItem', async (id) => {
-      const source = library.getItem(id)
-      if (!source) throw new Error('That presentation is no longer in your library.')
-
-      const copy = structuredClone(source)
+    /** A presentation's copy, with ids of its own throughout. */
+    const itemCopy = (source: ServiceItem, over: { name: string; folderId?: Id | null }): ServiceItem => {
+      const copy = { ...structuredClone(source), ...over, id: makeId() }
       const slideIds = new Map<Id, Id>()
-      copy.id = makeId()
-      copy.name = `${source.name} copy`
       // The original stays the one the ProPresenter sync keeps up to date.
       copy.tags = withoutOrigin(copy.tags)
       copy.createdAt = nowStamp()
@@ -3067,6 +3105,48 @@ const mod: ServiceModule = {
           .map((slideId) => slideIds.get(slideId) ?? null)
           .filter((slideId): slideId is Id => slideId !== null)
       }
+      return copy
+    }
+
+    /** A folder and every folder under it, that one first and each after the one it is in. */
+    const folderTree = <T extends { id: Id; parentId: Id | null }>(folders: readonly T[], root: T): T[] => {
+      const tree = [root]
+      const inside = new Set([root.id])
+      for (let at = 0; at < tree.length; at += 1) {
+        for (const folder of folders) {
+          if (folder.parentId !== tree[at]!.id || inside.has(folder.id)) continue
+          inside.add(folder.id)
+          tree.push(folder)
+        }
+      }
+      return tree
+    }
+
+    /** Copies of a folder tree, by the id each is a copy of: the top one renamed beside the original, the rest named as they were. */
+    const treeCopies = <T extends { id: Id; name: string; parentId: Id | null }>(folders: readonly T[], root: T): Map<Id, T> => {
+      const copies = new Map<Id, T>()
+      for (const folder of folderTree(folders, root)) {
+        const top = folder === root
+        copies.set(folder.id, {
+          ...folder,
+          id: makeId(),
+          name: top
+            ? copyName(
+                folder.name,
+                folders.filter((f) => f.parentId === folder.parentId).map((f) => f.name)
+              )
+            : folder.name,
+          parentId: top ? folder.parentId : (copies.get(folder.parentId!)?.id ?? null)
+        })
+      }
+      return copies
+    }
+
+    ctx.handle('library:duplicateItem', async (id) => {
+      const source = library.getItem(id)
+      if (!source) throw new Error('That presentation is no longer in your library.')
+      const beside = library.items.filter((item) => (item.folderId ?? null) === (source.folderId ?? null))
+      const copy = itemCopy(source, { name: copyName(source.name, beside.map((item) => item.name)) })
 
       const at = library.items.findIndex((item) => item.id === id)
       if (at >= 0) library.items.splice(at + 1, 0, copy)
@@ -3074,6 +3154,28 @@ const mod: ServiceModule = {
       // Named: a window takes the copy and the order, not every item again.
       library.markItemsDirty([copy.id])
       return copy
+    })
+
+    /*
+     * A folder beside the one it copies, with copies of the folders and the
+     * presentations in it: last year's services as the start of this year's.
+     * Saved and announced once, however much is in it.
+     */
+    ctx.handle('library:duplicateFolder', async (id) => {
+      const root = library.folders.find((folder) => folder.id === id)
+      if (!root) throw new Error('That folder is no longer in your library.')
+      const folders = treeCopies(library.folders, root)
+      const items = library.items.flatMap((item) => {
+        const home = item.folderId ? folders.get(item.folderId) : undefined
+        return home ? [itemCopy(item, { name: item.name, folderId: home.id })] : []
+      })
+      library.folders.push(...folders.values())
+      library.markDirty('folders')
+      if (items.length > 0) {
+        library.items.push(...items)
+        library.markItemsDirty(items.map((item) => item.id))
+      }
+      return { folders: [...folders.values()], items: items.map((item) => item.id) }
     })
 
     /* -------------------------------------------------------- playlists */
@@ -3121,6 +3223,23 @@ const mod: ServiceModule = {
       upsert(library.playlistFolders, incoming)
       library.markDirty('playlistFolders')
       return incoming
+    })
+
+    /** A playlist folder beside the one it copies, with copies of the folders and playlists in it. The presentations are not copied: a playlist names them. */
+    ctx.handle('library:duplicatePlaylistFolder', async (id) => {
+      const root = library.playlistFolders.find((folder) => folder.id === id)
+      if (!root) throw new Error('That folder is no longer in your library.')
+      const folders = treeCopies(library.playlistFolders, root)
+      const now = nowStamp()
+      const playlists = library.playlists.flatMap((playlist): Playlist[] => {
+        const home = playlist.folderId ? folders.get(playlist.folderId) : undefined
+        return home ? [{ ...structuredClone(playlist), id: makeId(), folderId: home.id, createdAt: now, updatedAt: now }] : []
+      })
+      // Right after the original: the two share a position when the list has been put in order.
+      library.playlistFolders.splice(library.playlistFolders.indexOf(root) + 1, 0, ...folders.values())
+      library.playlists.push(...playlists)
+      library.markDirty('playlistFolders', ...(playlists.length > 0 ? (['playlists'] as const) : []))
+      return { folders: [...folders.values()], playlists: playlists.map((playlist) => playlist.id) }
     })
 
     /*
@@ -3475,7 +3594,7 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('library:deleteThemeCategory', async (id) => {
-      if (isFixedCategory(id)) throw new Error('System and My themes stay. Rename them instead.')
+      if (isFixedCategory(id)) throw new Error('System and My themes cannot be deleted.')
       if (!removeById(library.themeCategories, id)) return
       library.markDirty('themeCategories')
       // Never a theme with it: each goes back where it started, System for one that ships and My themes for the church's.
@@ -3680,7 +3799,7 @@ const mod: ServiceModule = {
       const layout = library.getStageLayout(id)
       if (!layout) return
       // One stays, so a stage screen always has a layout to fall back to (stageLayoutFor).
-      if (library.stageLayouts.length <= 1) throw new Error('A stage screen needs a layout. Make another before deleting this one.')
+      if (library.stageLayouts.length <= 1) throw new Error('At least one layout is required.')
       removeById(library.stageLayouts, id)
       library.markDirty('stageLayouts')
       if (layout.system) library.markRemoved('stageLayouts', id)
@@ -3692,7 +3811,7 @@ const mod: ServiceModule = {
       const copy = JSON.parse(JSON.stringify(source)) as StageLayout
       const now = nowStamp()
       copy.id = makeId()
-      copy.name = `${source.name} copy`
+      copy.name = copyName(source.name, library.stageLayouts.map((layout) => layout.name))
       copy.objects = copy.objects.map((object) => ({ ...object, id: makeId() }))
       copy.createdAt = now
       copy.updatedAt = now
@@ -4216,8 +4335,9 @@ const mod: ServiceModule = {
       // Nothing made and nothing said would leave the operator with no answer at all.
       if (total === 0 && problems.length === 0) problems.push('Nothing could be imported from that file.')
       if (total > 0) {
-        const what = total === created.items.length ? 'presentation' : 'item'
-        ctx.toast('success', `Imported ${total} ${what}${total === 1 ? '' : 's'} from ${paths.length} file${paths.length === 1 ? '' : 's'}.`)
+        const kinds = { presentation: created.items, playlist: created.playlists, theme: created.themes, template: created.templates, schedule: created.schedules }
+        const what = Object.entries(kinds).find(([, made]) => made.length === total)?.[0] ?? 'item'
+        ctx.toast('success', `Imported ${total} ${what}${total === 1 ? '' : 's'}.`)
       }
       for (const problem of problems.slice(0, 3)) ctx.toast('warn', problem)
 
@@ -4620,7 +4740,7 @@ const mod: ServiceModule = {
         log.warn(`library: media in ${file} could not be restored: ${names.join(', ')}`)
         ctx.toast(
           'warn',
-          `${names.length === 1 ? 'A media file' : `${names.length} media files`} could not be restored: ${someNames(names)}. Check disk space, or restore another backup.`
+          `${names.length === 1 ? 'A media file' : `${names.length} media files`} could not be restored: ${someNames(names)}.`
         )
       }
       /*
@@ -4637,9 +4757,7 @@ const mod: ServiceModule = {
         log.warn(`library: ${absent.length} media files the restored library uses are not on this computer`)
         ctx.toast(
           'warn',
-          `${one ? 'A media file' : `${absent.length} media files`} this backup uses ${one ? 'is' : 'are'} not on this computer${
-            names.length > 0 ? `: ${someNames(names)}` : ''
-          }. Add the same ${one ? 'file' : 'files'} to Media to bring ${one ? 'it' : 'them'} back.`
+          `${one ? '1 media file is' : `${absent.length} media files are`} missing${names.length > 0 ? `: ${someNames(names)}` : ''}. Add ${one ? 'it' : 'them'} to Media.`
         )
       }
       log.info(`library: restored from ${file}`)
@@ -4675,11 +4793,8 @@ const mod: ServiceModule = {
         await mkdir(folder, { recursive: true })
       }
 
-      // Pro exports at twice the canvas; every other plan at the canvas size.
+      // Pro exports at twice the slide's size; every other plan at its size.
       const hd = ctx.services.account?.gate('aiImagesHd')?.allowed ?? false
-      const scale = hd ? EXPORT_SCALE_HD : 1
-      const width = EXPORT_WIDTH * scale
-      const height = EXPORT_HEIGHT * scale
 
       const renderer = new OffscreenRenderer()
       let written = 0
@@ -4688,6 +4803,10 @@ const mod: ServiceModule = {
       try {
         for (let index = 0; index < ordered.length; index += 1) {
           const slide = ordered[index]
+          const page = sizeOf(slide)
+          const scale = hd && Math.max(page.width, page.height) * EXPORT_SCALE_HD <= EXPORT_SIDE_MAX ? EXPORT_SCALE_HD : 1
+          const width = page.width * scale
+          const height = page.height * scale
           // From a page file, the pictures by address: nothing large goes into a URL.
           let drawn = await renderer.grab(slideDocument(slide, slideAssetUrls(slide), scale), width, height, SLIDE_RENDER_TIMEOUT_MS)
           if (!drawn.ok) {
@@ -4715,7 +4834,7 @@ const mod: ServiceModule = {
       if (bare > 0) {
         ctx.toast(
           'warn',
-          `${bare === 1 ? 'One slide was' : `${bare} slides were`} exported without ${bare === 1 ? 'its' : 'their'} pictures. Try exporting again.`
+          `${bare === 1 ? '1 slide was' : `${bare} slides were`} exported without pictures. Export again.`
         )
       }
       log.info(`library: wrote ${written} slide images to ${folder}${bare > 0 ? `, ${bare} without their media` : ''}`)
@@ -4796,8 +4915,8 @@ const mod: ServiceModule = {
       } catch (err) {
         const message = errorText(err)
         log.error(`library: could not read ${path}`, err)
-        ctx.toast('error', `Could not read ${basename(path)}: ${message}`)
-        throw new Error(`Could not read ${basename(path)}: ${message}`)
+        ctx.toast('error', `Could not read “${basename(path)}”: ${message}`)
+        throw new Error(`Could not read “${basename(path)}”: ${message}`)
       }
     })
   },

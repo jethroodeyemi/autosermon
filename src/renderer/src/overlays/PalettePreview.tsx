@@ -9,6 +9,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import type { SearchResult, Slide } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
 import { useStore } from '@/store'
 import { Button, Segmented, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
@@ -80,7 +81,7 @@ const PreviewThumb = React.memo(function PreviewThumb({
       title={`Open at slide ${index + 1}`}
       onClick={() => onOpen(index)}
     >
-      <SlideView transparency still deferFit slide={slide} width={THUMB} resolveAsset={resolveAsset} />
+      <SlideView transparency still deferFit frame={CANVAS} slide={slide} width={THUMB} resolveAsset={resolveAsset} />
       <span className={s.palKind}>{String(index + 1).padStart(2, '0')}</span>
     </button>
   )

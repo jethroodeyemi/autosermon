@@ -3,14 +3,15 @@
  *
  * Thumbnails, the editor canvas, the program preview and the audience output all
  * render through this component, so what an operator sees in the grid is exactly
- * what the congregation gets. Everything is laid out in canvas units (1920x1080
- * by default) and scaled with a CSS transform, which keeps text metrics identical
- * at every size — the reason a 240px thumbnail and a 4K projector agree.
+ * what the congregation gets. Everything is laid out in the slide's own units
+ * (1920x1080 unless it has a size of its own, shared/sizes.ts) and scaled with a
+ * CSS transform, which keeps text metrics identical at every size — the reason a
+ * 240px thumbnail and a 4K projector agree.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, SlideBoxFit, TextLayer, TimerLayer } from '@shared/types'
+import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, SlideBoxFit, SlideCanvas, TextLayer, TimerLayer } from '@shared/types'
 import { shownLayers } from '@shared/visibility'
-import { CANVAS } from '@shared/defaults'
+import { autoFontSize, placePage, sizeOf, type PagePlace } from '@shared/sizes'
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
 import { activeScroll, scrollingText } from '@shared/props'
 import {
@@ -103,15 +104,15 @@ const boxClip = (box: SlideBoxFit, left: number, top: number, w: number, h: numb
 const LOOK_MOVE_ID = 'look-move'
 
 /**
- * A layer moved from `was` to `now` (slide units), drawn `scale` times its
- * size, at the pace of the look it moves to. A box goes there by its size and
+ * A layer moved from `was` to `now` (px on the screen), at the pace of the
+ * look it moves to. A box goes there by its size and
  * place, so a camera or a picture keeps its fit all the way (a camera is
  * cropped afresh as its box changes shape); words keep their new lines and
  * are scaled from the old box's size, so they never spill out of it on the
  * way. A move already under way is taken on from where the layer is, never
  * from where it was going.
  */
-const morph = (box: HTMLElement, was: Rect, now: Rect, scale: number, words: boolean, move: LookMove): void => {
+const morph = (box: HTMLElement, was: Rect, now: Rect, words: boolean, move: LookMove): void => {
   if (typeof box.animate !== 'function') return
   const running = typeof box.getAnimations === 'function' ? box.getAnimations().filter((a) => a.id === LOOK_MOVE_ID) : []
   let from = was
@@ -119,18 +120,18 @@ const morph = (box: HTMLElement, was: Rect, now: Rect, scale: number, words: boo
     const parent = box.offsetParent as HTMLElement | null
     const r = box.getBoundingClientRect()
     const o = parent?.getBoundingClientRect()
-    if (o && scale > 0) from = { x: (r.left - o.left) / scale, y: (r.top - o.top) / scale, w: r.width / scale, h: r.height / scale }
+    if (o) from = { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }
     for (const a of running) a.cancel()
   }
   const timing: KeyframeAnimationOptions = { duration: Math.max(1, move.duration), easing: easeCss(move.ease, move.curve), id: LOOK_MOVE_ID }
   if (!words) {
-    const px = (r: Rect): Keyframe => ({ left: `${r.x * scale}px`, top: `${r.y * scale}px`, width: `${r.w * scale}px`, height: `${r.h * scale}px` })
+    const px = (r: Rect): Keyframe => ({ left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` })
     box.animate([px(from), px(now)], timing)
     return
   }
   const k = Math.min(from.w / Math.max(1, now.w), from.h / Math.max(1, now.h))
-  const dx = (from.x + from.w / 2 - (now.x + now.w / 2)) * scale
-  const dy = (from.y + from.h / 2 - (now.y + now.h / 2)) * scale
+  const dx = from.x + from.w / 2 - (now.x + now.w / 2)
+  const dy = from.y + from.h / 2 - (now.y + now.h / 2)
   box.animate(
     [
       { transform: `translate(${dx}px, ${dy}px) scale(${k})`, transformOrigin: 'center' },
@@ -237,8 +238,13 @@ export interface MessageFill {
 
 export interface SlideViewProps {
   slide: Slide
-  /** Rendered width in CSS px; height follows the canvas aspect ratio. */
+  /** Rendered width in CSS px; height follows the slide's shape, or the frame's. */
   width: number
+  /**
+   * The screen it is drawn on: the slide is set whole in the middle of it, and
+   * nothing of it is drawn past its own edges. Absent, it is drawn at its own shape.
+   */
+  frame?: SlideCanvas
   /**
    * What the Session timer reads until the timers have been heard from
    * (lib/timers.ts): every timer on a slide turns by itself after that.
@@ -670,6 +676,8 @@ function useAutofit(
 const TextLayerView: React.FC<{
   layer: TextLayer
   scale: number
+  /** The size words with none of their own start at, in the slide's units. */
+  autoSize: number
   editing: boolean
   onEditText?: (id: string, text: string) => void
   clock?: number
@@ -677,7 +685,7 @@ const TextLayerView: React.FC<{
   timerSeconds: number
   deferFit?: boolean
   pieces?: PieceMotion
-}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds, deferFit, pieces }) => {
+}> = ({ layer, scale, autoSize, editing, onEditText, clock, message, timerSeconds, deferFit, pieces }) => {
   const scroll = editing ? null : activeScroll(layer)
   if (scroll) {
     const words = scrollingText(message ? message.text : layer.text, scroll)
@@ -686,12 +694,13 @@ const TextLayerView: React.FC<{
     ) : (
       renderHighlighted(words, layer.highlights, layer.style.highlightColor)
     )
-    return <ScrollingText layer={layer} scroll={scroll} scale={scale} body={body} clock={clock} />
+    return <ScrollingText layer={layer} scroll={scroll} scale={scale} autoSize={autoSize} body={body} clock={clock} />
   }
   return (
     <StillText
       layer={layer}
       scale={scale}
+      autoSize={autoSize}
       editing={editing}
       onEditText={onEditText}
       message={message}
@@ -705,6 +714,7 @@ const TextLayerView: React.FC<{
 const StillText: React.FC<{
   layer: TextLayer
   scale: number
+  autoSize: number
   editing: boolean
   onEditText?: (id: string, text: string) => void
   message?: { text: string; values: Record<string, string> }
@@ -712,7 +722,7 @@ const StillText: React.FC<{
   deferFit?: boolean
   /** The words moving in pieces (shared/motion.ts). */
   pieces?: PieceMotion
-}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds, deferFit, pieces }) => {
+}> = ({ layer: authored, scale, autoSize, editing, onEditText, message, timerSeconds, deferFit, pieces }) => {
   /*
    * A message's words stand in for the box's own. For fitting, the live
    * values count as placeholders of their usual width: the fit follows what
@@ -734,7 +744,7 @@ const StillText: React.FC<{
   const layer: TextLayer = message ? { ...authored, text: filled } : authored
   const boxRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
-  const baseSize = layer.style.fontSize ?? Math.round(CANVAS.height * 0.075)
+  const baseSize = layer.style.fontSize ?? autoSize
   // Everything that changes how much room the words take, so a theme that only makes them bold fits them again.
   const fitted = useAutofit(boxRef, innerRef, baseSize * scale, layer.style.autofit, [
     layer.text,
@@ -1058,6 +1068,29 @@ const readEditable = (el: HTMLElement): string => {
   return last && last.nodeName === 'BR' && text.endsWith('\n') ? text.slice(0, -1) : text
 }
 
+/** Where the clock of an SVG's own animations stands in a thumbnail, in seconds: it cannot say when its entrance ends. */
+const SVG_STILL_S = 4
+
+/**
+ * Holds an HTML layer's animations at one moment they all share: when what
+ * plays once is over, and a little under half way round the longest of those
+ * that never end. There a marquee has come in, and a light that goes up and
+ * down is up.
+ */
+function holdStill(root: ShadowRoot): void {
+  const animations = root.getAnimations()
+  if (animations.every((a) => a.playState === 'paused')) return
+  const timings = animations.map((a) => a.effect?.getComputedTiming())
+  const ends = timings.map((t) => Number(t?.endTime ?? 0))
+  const settled = Math.max(0, ...ends.filter(Number.isFinite))
+  const round = Math.max(0, ...timings.map((t, i) => (Number.isFinite(ends[i]) ? 0 : Number(t?.duration ?? 0))))
+  const at = settled + round * 0.45
+  for (const a of animations) {
+    a.pause()
+    a.currentTime = at
+  }
+}
+
 /**
  * An HTML layer, drawn in a canvas-sized box scaled with the slide.
  *
@@ -1066,14 +1099,20 @@ const readEditable = (el: HTMLElement): string => {
  * cannot restyle the operator's window or another slide (see html-layer.ts for
  * what is made of the markup and the CSS on the way in). Its pixels are canvas
  * units, scaled like every other layer's: a 96px heading is 96px of a 1920px
- * slide in the thumbnail, the editor and the projector alike.
+ * slide in the thumbnail, the editor and the projector alike, unless its slide
+ * was given another size since (HtmlLayer.zoom).
+ *
+ * In a thumbnail it stands still, as a video does (holdStill): one animated
+ * logo's prop card, with nothing on the screens, took a whole core.
  */
-export const HtmlLayerView: React.FC<{ html: string; css: string; width: number; height: number; scale: number }> = ({
+export const HtmlLayerView: React.FC<{ html: string; css: string; width: number; height: number; scale: number; zoom?: number; still?: boolean }> = ({
   html,
   css,
   width,
   height,
-  scale
+  scale,
+  zoom = 1,
+  still = false
 }) => {
   const host = useRef<HTMLDivElement>(null)
   const markup = useMemo(() => htmlLayerShadowMarkup({ html, css }), [html, css])
@@ -1087,6 +1126,20 @@ export const HtmlLayerView: React.FC<{ html: string; css: string; width: number;
     root.innerHTML = markup
     written.current = markup
   }, [markup])
+  useLayoutEffect(() => {
+    const root = host.current?.shadowRoot
+    if (!still || !root) return
+    const hold = (): void => holdStill(root)
+    hold()
+    // An SVG's own <animate>, which has a clock of its own: a drawing that has come in, as above.
+    for (const svg of root.querySelectorAll('svg')) {
+      svg.pauseAnimations()
+      svg.setCurrentTime(SVG_STILL_S)
+    }
+    // A list hidden and shown again starts its animations over.
+    root.addEventListener('animationstart', hold)
+    return () => root.removeEventListener('animationstart', hold)
+  }, [still, markup])
   return (
     <div style={{ width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
       <div
@@ -1096,9 +1149,9 @@ export const HtmlLayerView: React.FC<{ html: string; css: string; width: number;
           position: 'absolute',
           left: 0,
           top: 0,
-          width,
-          height,
-          transform: `scale(${scale})`,
+          width: width / zoom,
+          height: height / zoom,
+          transform: `scale(${scale * zoom})`,
           transformOrigin: '0 0'
         }}
       />
@@ -1109,6 +1162,7 @@ export const HtmlLayerView: React.FC<{ html: string; css: string; width: number;
 const LayerView: React.FC<{
   layer: Layer
   scale: number
+  autoSize: number
   timerSeconds: number
   timerLabel?: string
   timerActive: boolean
@@ -1123,13 +1177,14 @@ const LayerView: React.FC<{
   deferFit?: boolean
   /** A text box's words moving in pieces. */
   pieces?: PieceMotion
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message, still, stills, deferFit, pieces }) => {
+}> = ({ layer, scale, autoSize, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message, still, stills, deferFit, pieces }) => {
   switch (layer.kind) {
     case 'text':
       return (
         <TextLayerView
           layer={layer}
           scale={scale}
+          autoSize={autoSize}
           editing={editing}
           onEditText={onEditText}
           clock={clock}
@@ -1153,7 +1208,7 @@ const LayerView: React.FC<{
       )
 
     case 'html':
-      return <HtmlLayerView html={layer.html} css={layer.css} width={layer.rect.w} height={layer.rect.h} scale={scale} />
+      return <HtmlLayerView html={layer.html} css={layer.css} width={layer.rect.w} height={layer.rect.h} scale={scale} zoom={layer.zoom} still={still} />
 
     case 'icon':
       return (
@@ -1337,6 +1392,28 @@ const QrView: React.FC<{ layer: QrLayer }> = ({ layer }) => {
 const shadowFilter = (shadow: LayerShadow | null | undefined, scale: number): string | undefined =>
   shadow ? `drop-shadow(${shadow.x * scale}px ${shadow.y * scale}px ${Math.max(0, shadow.blur) * scale}px ${shadow.color})` : undefined
 
+/** The box a slide's page is drawn in on its screen: all of it, or the part a slide of another shape takes. */
+const pageBox = (on: PagePlace, whole: boolean): React.CSSProperties =>
+  whole ? { position: 'absolute', inset: 0 } : { position: 'absolute', left: on.x, top: on.y, width: on.w, height: on.h }
+
+/** Whether a page takes the whole of its screen. */
+const fills = (on: PagePlace): boolean => on.x < 0.01 && on.y < 0.01
+
+/** What a slide paints behind its layers away from the screens: straight in its box, or in its part of one of another shape. */
+const PagePart: React.FC<{ on: PagePlace; whole: boolean; style: React.CSSProperties; children: React.ReactNode }> = ({ on, whole, style, children }) =>
+  whole ? <>{children}</> : <div style={{ ...pageBox(on, false), ...style }}>{children}</div>
+
+/** Everything past the slides' own edges cut off: `pages` are the one up and, while it goes, the last one. */
+const pageClip = (pages: readonly PagePlace[], width: number, height: number): string | undefined => {
+  if (pages.some(fills)) return undefined
+  const px = (n: number): string => `${Math.round(Math.max(0, n) * 100) / 100}px`
+  const left = Math.min(...pages.map((p) => p.x))
+  const top = Math.min(...pages.map((p) => p.y))
+  const right = Math.min(...pages.map((p) => width - p.x - p.w))
+  const bottom = Math.min(...pages.map((p) => height - p.y - p.h))
+  return `inset(${px(top)} ${px(right)} ${px(bottom)} ${px(left)})`
+}
+
 /**
  * A background on the screens, in a box of its own: the slide's, or the last
  * slide's beneath it while it goes. Keyed by what it is drawn from
@@ -1354,10 +1431,12 @@ const Backdrop: React.FC<{
   /** A still's media: from posters, once near the view; `width` is the slide's, to judge a thumbnail by. */
   stills?: Stills
   width: number
+  /** Where its slide is on the screen. */
+  on: PagePlace
   animation?: string
   waiting?: boolean
   onReady?: (background: string) => void
-}> = ({ bg, resolveAsset, still, stills, width, animation, waiting = false, onReady }) => {
+}> = ({ bg, resolveAsset, still, stills, width, on, animation, waiting = false, onReady }) => {
   const box = useRef<HTMLDivElement>(null)
   // What is drawn: a still's thumbnail or poster in place of the file. What it is named by stays the file.
   const drawn = stills ? stillBackground(bg, resolveAsset, stills, width) : bg
@@ -1379,7 +1458,7 @@ const Backdrop: React.FC<{
     <div
       ref={box}
       data-slide-backdrop=""
-      style={{ position: 'absolute', inset: 0, ...css, animation: waiting ? undefined : animation, opacity: waiting ? 0 : undefined }}
+      style={{ ...pageBox(on, fills(on)), ...css, animation: waiting ? undefined : animation, opacity: waiting ? 0 : undefined }}
     >
       {media && poster !== false && (
         <MediaFrame
@@ -1406,6 +1485,7 @@ const Backdrop: React.FC<{
 export const SlideView: React.FC<SlideViewProps> = ({
   slide,
   width,
+  frame,
   timerSeconds = 0,
   timerLabel,
   timerActive = false,
@@ -1432,10 +1512,12 @@ export const SlideView: React.FC<SlideViewProps> = ({
   allLayers
 }) => {
   motionSheet()
-  const scale = width / CANVAS.width
-  // The slide's own scale, kept for the layers drawn smaller in a theme's slide box (each has its own; see layerBox).
-  const canvasScale = scale
-  const height = width * (CANVAS.height / CANVAS.width)
+  const page = sizeOf(slide)
+  const screen = frame ?? page
+  const height = width * (screen.height / screen.width)
+  // Where the slide is on the screen: all of it, unless it is of another shape.
+  const on = placePage(page, { width, height })
+  const whole = fills(on)
   const live = handover?.state
   const boxed = handover !== undefined
   const root = useRef<HTMLDivElement>(null)
@@ -1479,6 +1561,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
   const mediaBg = handover ? null : backgroundMedia(own, resolveAsset)
   const poster = stills && own.type === 'video' ? stillVideo(own.assetId, stills.poster) : undefined
   const out = live?.outgoing ?? null
+  // The last slide may be of another size than this one.
+  const outOn = out ? placePage(sizeOf(out.slide), { width, height }) : on
   const backdrop = handover ? (
     [
       out?.backdrop && backgroundKey(out.backdrop) !== backgroundKey(slide.background) ? (
@@ -1489,6 +1573,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
           still={still}
           stills={stills}
           width={width}
+          on={outOn}
           animation={!handover.state.waiting && out.backgroundFades ? handover.fadeOut : undefined}
         />
       ) : null,
@@ -1499,13 +1584,15 @@ export const SlideView: React.FC<SlideViewProps> = ({
         still={still}
         stills={stills}
         width={width}
+        on={on}
         animation={handover.state.background ? handover.fadeIn : undefined}
         waiting={handover.state.waiting}
         onReady={handover.state.ready}
       />
     ]
   ) : (
-    <>
+    // Its CSS is the slide's own box, or its part of a screen of another shape.
+    <PagePart on={on} whole={whole} style={background}>
       {mediaBg && poster !== false && (
         <MediaFrame
           kind={mediaBg.kind}
@@ -1524,7 +1611,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
       {typeof slide.background.dim === 'number' && slide.background.dim > 0 && (
         <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${slide.background.dim})` }} />
       )}
-    </>
+    </PagePart>
   )
 
   /*
@@ -1549,7 +1636,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
     key: string,
     fade: string | undefined,
     going: boolean,
-    at: number | undefined
+    at: number | undefined,
+    own: { page: SlideCanvas; on: PagePlace } = { page, on }
   ): React.ReactNode => {
     /*
      * A slide's own layer in its screen's theme's slide box (shared/slide-box.ts)
@@ -1557,9 +1645,11 @@ export const SlideView: React.FC<SlideViewProps> = ({
      * everything else at that scale, cut to the box.
      */
     const inBox = layer.inBox ?? null
-    const scale = inBox ? canvasScale * inBox.scale : canvasScale
-    const left = (inBox ? inBox.x * canvasScale : 0) + layer.rect.x * scale
-    const top = (inBox ? inBox.y * canvasScale : 0) + layer.rect.y * scale
+    const pageScale = own.on.scale
+    const scale = inBox ? pageScale * inBox.scale : pageScale
+    const left = own.on.x + (inBox ? inBox.x * pageScale : 0) + layer.rect.x * scale
+    const top = own.on.y + (inBox ? inBox.y * pageScale : 0) + layer.rect.y * scale
+    const autoSize = autoFontSize(inBox ? sizeOf({ size: inBox.page }) : own.page)
     const moves = !still
     // The way it goes: a going layer of the last slide (handover.ts), or any layer of a slide that is leaving.
     const exits = moves && (going || leaving) ? exitsOf(layer) : NO_STEPS
@@ -1598,10 +1688,11 @@ export const SlideView: React.FC<SlideViewProps> = ({
      */
     const fadeNo = layer.motion?.change === 'fade' ? turnNo : 0
     const againNo = layer.motion?.change === 'again' ? turnNo : 0
-    const viewOf = (drawn: Layer, own: PieceMotion | undefined, copy = false): React.ReactNode => (
+    const viewOf = (drawn: Layer, moving: PieceMotion | undefined, copy = false): React.ReactNode => (
       <LayerView
         layer={drawn}
         scale={scale}
+        autoSize={autoSize}
         timerSeconds={timerSeconds}
         timerLabel={timerLabel}
         timerActive={timerActive}
@@ -1613,7 +1704,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
         still={still}
         stills={stills}
         deferFit={deferFit}
-        pieces={own}
+        pieces={moving}
       />
     )
     /** Steps' boxes around what the layer draws, the first step's outermost. */
@@ -1716,7 +1807,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
           width: layer.rect.w * scale,
           height: layer.rect.h * scale,
           opacity: layer.opacity,
-          clipPath: inBox ? boxClip(inBox, left, top, layer.rect.w * scale, layer.rect.h * scale, canvasScale) : undefined,
+          clipPath: inBox ? boxClip(inBox, left - own.on.x, top - own.on.y, layer.rect.w * scale, layer.rect.h * scale, pageScale) : undefined,
           transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
           filter: shadowFilter(layer.shadow, scale),
           visibility: gone ? 'hidden' : undefined,
@@ -1771,10 +1862,12 @@ export const SlideView: React.FC<SlideViewProps> = ({
    * one's. In the same list, after them, under the keys they were drawn
    * under: each is still the element it was, and no layer that stays moves.
    */
-  if (handover && out && out.layers.size > 0) {
+  const goingLayers = Boolean(handover && out && out.layers.size > 0)
+  if (handover && out && goingLayers) {
+    const own = { page: sizeOf(out.slide), on: outOn }
     for (const layer of shownLayers(out.slide.layers)) {
       if (!layer.visible || !out.layers.has(layer.id)) continue
-      layers.push(layerBox(layer, 0, out.keys.get(layer.id) ?? layer.id, handover.fadeOut, true, out.at))
+      layers.push(layerBox(layer, 0, out.keys.get(layer.id) ?? layer.id, handover.fadeOut, true, out.at, own))
     }
   }
 
@@ -1796,12 +1889,14 @@ export const SlideView: React.FC<SlideViewProps> = ({
     for (const layer of allLayers ? slide.layers : shownLayers(slide.layers)) {
       if (!layer.visible) continue
       const key = live?.keys.get(layer.id) ?? layer.id
+      // Its place on the screen: a look of another size has its own.
+      const now = { x: on.x + layer.rect.x * on.scale, y: on.y + layer.rect.y * on.scale, w: layer.rect.w * on.scale, h: layer.rect.h * on.scale }
       // A layer in a slide box is placed by the box; it does not move between looks by its own place.
-      after.set(key, layer.inBox ? IN_BOX : layer.rect)
+      after.set(key, layer.inBox ? IN_BOX : now)
       const was = before.get(key)
-      if (!moves || !restyled || !el || !was || was === IN_BOX || layer.inBox || sameRect(was, layer.rect) || layer.rotation) continue
+      if (!moves || !restyled || !el || !was || was === IN_BOX || layer.inBox || sameRect(was, now) || layer.rotation) continue
       const box = el.querySelector(`[data-slide-layer="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(layer.id) : layer.id}"]`)
-      if (box instanceof HTMLElement) morph(box, was, layer.rect, scale, layer.kind === 'text', lookMoveOf(move))
+      if (box instanceof HTMLElement) morph(box, was, now, layer.kind === 'text', lookMoveOf(move))
     }
     placed.current = after
   })
@@ -1815,7 +1910,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
         width,
         height,
         overflow: 'hidden',
-        ...background,
+        ...(whole ? background : null),
+        clipPath: pageClip(goingLayers || out?.backdrop ? [on, outOn] : [on], width, height),
         // The layers raised over the last slide's are raised within this slide alone.
         isolation: handover ? 'isolate' : undefined,
         ...style
@@ -1837,6 +1933,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
  * any flexible box without the caller doing arithmetic.
  */
 export const SlideViewAuto: React.FC<Omit<SlideViewProps, 'width'>> = (props) => {
+  const shape = props.frame ?? sizeOf(props.slide)
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(0)
   // Before the first paint, so a screen switched to shows its tiles at once rather than empty for a frame.
@@ -1862,7 +1959,7 @@ export const SlideViewAuto: React.FC<Omit<SlideViewProps, 'width'>> = (props) =>
     <div
       ref={ref}
       data-slide-auto=""
-      style={{ width: '100%', position: 'relative', aspectRatio: `${CANVAS.width} / ${CANVAS.height}`, overflow: 'hidden', contain: 'strict' }}
+      style={{ width: '100%', position: 'relative', aspectRatio: `${shape.width} / ${shape.height}`, overflow: 'hidden', contain: 'strict' }}
     >
       {w > 0 && <SlideView {...props} width={w} style={{ ...props.style, position: 'absolute', left: 0, top: 0 }} />}
     </div>

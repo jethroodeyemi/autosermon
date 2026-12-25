@@ -358,7 +358,7 @@ test('a look renamed is renamed on its slides; one removed leaves its action to 
   await picker().selectOption((await lookNamed('Preaching'))!.id)
   await h.page.getByRole('button', { name: 'Remove', exact: true }).first().click()
   const confirm = h.page.getByRole('dialog', { name: 'Remove “Preaching”?' })
-  await expect(confirm).toContainText('The screens switch to the first look left.')
+  await expect(confirm).toContainText('This look is live')
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect.poll(async () => (await looks()).looks.map((l) => l.name)).toEqual(['Default', 'Preaching copy'])
   await expect.poll(liveName).toBe('Default')

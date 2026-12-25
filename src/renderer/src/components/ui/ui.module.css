@@ -657,6 +657,7 @@
   position: fixed;
   bottom: var(--toast-bottom, 16px);
   right: 16px;
+  max-width: var(--toast-room, none);
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -667,7 +668,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 240px;
+  min-width: min(240px, var(--toast-room, 240px));
   max-width: 420px;
   padding: 10px 14px;
   border: 1px solid var(--border-strong);

@@ -8,8 +8,9 @@
  * so the theme editor drives them as it drives slides.
  */
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Id, Output, ProgramContent, ProgramState, Slide, SoundLayer, Theme, Transition } from '@shared/types'
-import { CANVAS } from '@shared/defaults'
+import type { Id, Output, ProgramContent, ProgramState, Slide, SlideCanvas, SoundLayer, Theme, Transition } from '@shared/types'
+import { CANVAS, DEFAULT_OVERLAY_TRANSITION } from '@shared/defaults'
+import { sizeFactor, sizeOf } from '@shared/sizes'
 import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
 import { SlideView, backgroundMedia, bgStyle, type SlideViewProps } from './SlideView'
 import { HeardOnly, MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
@@ -18,9 +19,8 @@ import { OverlayStack, type OverlayPhase } from './OverlayStack'
 import { useLeavingSlide } from './useLeavingSlide'
 import { noteSlide, readingOf, themeAfter, verseSlide } from '@shared/verse-slide'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
-import { exitSpan, movesByItself } from '@shared/motion'
-import { shownLayers } from '@shared/visibility'
-import { backgroundPart, coverKey, slideParts, solidBackground, type SolidPart } from '@shared/cover'
+import { overlayAnimation } from '@shared/overlay-transition'
+import { backgroundPart, coverKey, slideParts, solidBackground, wholeOf, type SolidPart } from '@shared/cover'
 import type { MediaUp } from './handover'
 import { stillBackground, stillVideo, useStills, type Stills } from './posters'
 import { useMediaHandover } from './useMediaHandover'
@@ -66,7 +66,7 @@ export interface ProgramViewProps {
    */
   soundAs?: Id | null
   /**
-   * The screen plugged into a switcher for its graphics (Settings › Stream):
+   * The screen plugged into a switcher for its graphics (Settings → Live):
    * told whether a look fills it edge to edge, once its entrances have
    * played, and told it no longer does the moment the content changes, so
    * the switcher can take the picture straight and give it back to the key.
@@ -376,7 +376,12 @@ const settled = async (el: HTMLElement | null): Promise<void> => {
  * content changes, before anything has moved, unless what filled it stays
  * where it was (verse to verse: the same panel, new words).
  */
-const useCoverReport = (onCover: ((covered: boolean) => void) | undefined, parts: SolidPart[], root: React.RefObject<HTMLElement>): void => {
+const useCoverReport = (
+  onCover: ((covered: boolean) => void) | undefined,
+  parts: SolidPart[],
+  root: React.RefObject<HTMLElement>,
+  frame: SlideCanvas
+): void => {
   const told = useRef<SolidPart[] | null>(null)
   const latest = useRef(parts)
   latest.current = parts
@@ -397,7 +402,7 @@ const useCoverReport = (onCover: ((covered: boolean) => void) | undefined, parts
     if (!onCover) return
     const now = latest.current
     const was = told.current
-    if (coverKey(now) === null) {
+    if (coverKey(now, frame) === null) {
       if (was) {
         told.current = null
         onCover(false)
@@ -406,7 +411,7 @@ const useCoverReport = (onCover: ((covered: boolean) => void) | undefined, parts
     }
     if (was) {
       const still = new Set(now.map((p) => p.key))
-      if (coverKey(was.filter((p) => still.has(p.key))) !== null) {
+      if (coverKey(was.filter((p) => still.has(p.key)), frame) !== null) {
         told.current = now
         return
       }
@@ -422,7 +427,7 @@ const useCoverReport = (onCover: ((covered: boolean) => void) | undefined, parts
     return () => {
       gone = true
     }
-  }, [onCover, key, root])
+  }, [onCover, key, root, frame])
 }
 
 const ProgramPicture: React.FC<ProgramViewProps> = ({
@@ -442,8 +447,10 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   className,
   style
 }) => {
-  const height = width * (CANVAS.height / CANVAS.width)
-  const scale = width / CANVAS.width
+  // The screen's own size: a slide of another shape is set whole in the middle of it (shared/sizes.ts).
+  const frame = sizeOf(output)
+  const height = width * (frame.height / frame.width)
+  const scale = sizeFactor(CANVAS, { width, height })
   const quiet = useContext(SilentMedia)
   const heardOnly = useContext(HeardOnly)
   /*
@@ -506,8 +513,11 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     [content, noteTheme, noteBoxes]
   )
   const liveSlide = useMemo(
-    () => (content?.type === 'slide' ? applyThemeToSlide(content.slide, slideTheme) : (verseUp ?? noteUp)),
-    [content, slideTheme, verseUp, noteUp]
+    () =>
+      content?.type === 'slide'
+        ? applyThemeToSlide(content.slide, slideTheme, { width: frame.width, height: frame.height })
+        : (verseUp ?? noteUp),
+    [content, slideTheme, frame.width, frame.height, verseUp, noteUp]
   )
   // The theme it is drawn in: a change of it moves what stays up to its new place (SlideView), at that theme's pace.
   const lookTheme = content?.type === 'slide' ? slideTheme : content?.type === 'scripture' ? verseTheme : content?.type === 'note' ? noteTheme : null
@@ -575,15 +585,15 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     }
     const parts: SolidPart[] = []
     if (layers.videoInput !== false && state.videoInput && camera(state.videoInput.inputId)) {
-      parts.push({ key: `input|${state.videoInput.inputId}`, rect: { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height } })
+      parts.push({ key: `input|${state.videoInput.inputId}`, rect: wholeOf(frame) })
     }
-    if (layers.media && state.media && solidBackground(state.media)) parts.push(backgroundPart(state.media, 'media'))
-    if (layers.slides && content) parts.push(...slideParts(liveSlide, 'slide', camera))
-    if (layers.props) for (const p of state.props ?? []) parts.push(...slideParts(p.slide, `prop:${p.id}`, camera))
-    if (layers.messages) for (const m of state.messages ?? []) parts.push(...slideParts(m.slide, `message:${m.id}`, camera))
+    if (layers.media && state.media && solidBackground(state.media)) parts.push(backgroundPart(state.media, 'media', wholeOf(frame)))
+    if (layers.slides && content) parts.push(...slideParts(liveSlide, 'slide', camera, frame))
+    if (layers.props) for (const p of state.props ?? []) parts.push(...slideParts(p.slide, `prop:${p.id}`, camera, frame))
+    if (layers.messages) for (const m of state.messages ?? []) parts.push(...slideParts(m.slide, `message:${m.id}`, camera, frame))
     return parts
-  }, [onCover, blacked, state.videoInputs, state.videoInput, state.media, state.props, state.messages, keyHole, layers.videoInput, layers.media, layers.slides, layers.props, layers.messages, content, liveSlide])
-  useCoverReport(onCover, solid, root)
+  }, [onCover, blacked, frame, state.videoInputs, state.videoInput, state.media, state.props, state.messages, keyHole, layers.videoInput, layers.media, layers.slides, layers.props, layers.messages, content, liveSlide])
+  useCoverReport(onCover, solid, root, frame)
 
   /**
    * The media layer, beneath every slide.
@@ -640,6 +650,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         <SlideView
           slide={slide}
           width={width}
+          frame={frame}
           entrances={!preview}
           clock={state.contentAt}
           timerSeconds={timerSeconds}
@@ -708,6 +719,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
               // Only its layers go: its background went with the clear.
               slide={{ ...leavingSlide.slide, background: { type: 'none', value: '' } }}
               width={width}
+              frame={frame}
               leaving={{}}
               clock={leavingSlide.at}
               timerSeconds={timerSeconds}
@@ -741,14 +753,16 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           <OverlayStack
             kind="prop"
             entries={state.props ?? []}
-            fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
+            transition={state.propsTransition ?? DEFAULT_OVERLAY_TRANSITION}
+            scale={scale}
+            screen={frame}
             instant={preview}
             hidden={blacked}
-            motion={(prop) => overlayMotion(prop.slide)}
             render={(prop, phase) => (
               <SlideView
                 slide={prop.slide}
                 width={width}
+                frame={frame}
                 entrances={!preview}
                 {...overlayPhase(phase)}
                 clock={prop.at}
@@ -767,14 +781,16 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           <OverlayStack
             kind="message"
             entries={state.messages ?? []}
-            fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
+            transition={state.messagesTransition ?? DEFAULT_OVERLAY_TRANSITION}
+            scale={scale}
+            screen={frame}
             instant={preview}
             hidden={blacked}
-            motion={(message) => overlayMotion(message.slide)}
             render={(message, phase) => (
               <SlideView
                 slide={message.slide}
                 width={width}
+                frame={frame}
                 entrances={!preview}
                 {...overlayPhase(phase)}
                 clock={message.at}
@@ -793,19 +809,11 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
   )
 }
 
-/** Whether a prop's or message's layers move by themselves, and how long its slowest exit takes. */
-const overlayMotion = (slide: Slide): { own: boolean; exitMs: number } => {
-  const shown = shownLayers(slide.layers)
-  return { own: shown.some(movesByItself), exitMs: exitSpan(shown) }
-}
-
-/** A prop or message whose layers move by themselves: those with no entrance or exit of their own come and go at the props' fade. */
-const overlayPhase = (phase: OverlayPhase): Pick<SlideViewProps, 'arriving' | 'leaving'> => {
-  if (!phase.own) return {}
-  const fade = phase.fade > 0 ? phase.fade : 0
-  return phase.leaving
-    ? { leaving: { fade: fade ? `overlayOut ${fade}ms ease both` : undefined } }
-    : { arriving: fade ? `overlayIn ${fade}ms ease both` : undefined }
+/** A prop or message whose layers move by themselves: those with no entrance or exit of their own fade over the transition's length. */
+const overlayPhase = ({ own, leaving, ms }: OverlayPhase): Pick<SlideViewProps, 'arriving' | 'leaving'> => {
+  if (!own) return {}
+  const fade = overlayAnimation({ kind: 'fade', duration: ms, side: 'bottom' }, leaving)
+  return leaving ? { leaving: { fade } } : { arriving: fade }
 }
 
 /**
@@ -835,9 +843,6 @@ function useWakeAt(at: number | null): void {
     return () => window.clearTimeout(id)
   }, [at])
 }
-
-/** The props fade when settings have not said, matching the default setting. */
-const DEFAULT_PROPS_FADE_MS = 600
 
 /**
  * One background on the media layer, in a box of its own: the one up, or the

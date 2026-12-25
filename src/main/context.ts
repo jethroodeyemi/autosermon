@@ -126,6 +126,11 @@ export interface Services {
      */
     intact: () => boolean
     /**
+     * Media the library's kept copies use: the one made before a restore,
+     * which holds no media of its own, and a file set aside as unreadable.
+     */
+    usedInCopies: () => Promise<Set<import('../shared/types').Id>>
+    /**
      * Media ids of items that have left Recovery for good since last asked;
      * the media store removes the internal ones nothing else uses.
      */

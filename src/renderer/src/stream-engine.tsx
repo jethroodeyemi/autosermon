@@ -1,54 +1,62 @@
 /**
- * The stream window: never shown, the size of the stream.
+ * The Live page's window: never shown, with a picture on it the size of the stream.
  *
- * With this computer as the switcher, it paints what goes out: the camera on
- * air (or the slides, as the main screen shows them), a mix from the last one
- * while it runs, and the overlay screen's layers on top — the same
- * ProgramView every screen paints with, on a clear background. With an ATEM
- * sending its program back over USB, it paints that instead.
- *
- * It records itself when the main process says a stream is on (recorder.ts),
- * and watches each source for automatic switching (watcher.ts): the cameras
- * themselves, or the windows of the ATEM's multiview.
+ * With this computer as the switcher it draws the program (live/Composite)
+ * and mixes its sound (live/Sound). With an ATEM sending its program back
+ * over USB, it draws that instead, with the sound it comes in with. It
+ * records itself for the stream, for the recording, or for both at once
+ * (live/capture), and watches the cameras for automatic switching
+ * (stream/watcher): the cameras themselves, or the windows of the ATEM's
+ * multiview.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { Output, ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'
+import type { ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'
 import type { LibraryLooks } from '@shared/ipc'
-import { isStageOutput } from '@shared/stage'
 import { RESOLUTIONS } from '@shared/stream'
 import { multiviewTiles } from '@shared/atem-multiview'
-import { ProgramView } from './components/slide/ProgramView'
+import type { AudioChannel, CameraControl } from '@shared/switcher'
 import { keepSame, looksChanged } from './components/slide/outputLooks'
 import { useAssetResolver } from './lib/assets'
 import { preloadSlideFonts } from './lib/fonts'
 import { reportErrors } from './lib/reportErrors'
+import { Capture, type StreamRun, type TakeRun } from './live/capture'
+import { Composite, LivePicturesContext, type LivePictures } from './live/Composite'
+import { canRecordH264, provenFormat } from './live/formats'
+import { METER_MS, Mixer } from './live/mixer'
+import { applyOwn, readOwn } from './live/ownControls'
+import { LiveSound } from './live/Sound'
 import { deviceName } from './stream/devices'
-import { FeedKeeper, type FeedSize, type WantedFeed } from './stream/feeds'
-import { StreamRecorder, canRecordH264, type RecordRun } from './stream/recorder'
+import { cameraFeeds, type WantedFeed } from './stream/feeds'
+import { useFeeds } from './stream/useFeeds'
 import { Watcher, type WatchedSource } from './stream/watcher'
 import './theme/global.css'
 
+/** What the main process asks of this window (services/stream), always as a user's gesture: a page captures itself only on one. */
+interface LiveWindow {
+  stream: (run: StreamRun) => Promise<void>
+  prepare: (run: TakeRun) => Promise<{ video: string; audio: string | null }>
+  start: (take: number) => void
+  pause: (take: number, on: boolean) => void
+  stop: (take: number) => Promise<void>
+}
 declare global {
   interface Window {
-    __streamRecord?: (run: RecordRun) => Promise<void>
+    __live?: LiveWindow
   }
 }
 
-// Every face, as on the screens: the livestream's picture is one of them.
+// Every face, as on the screens: the stream's picture is one of them.
 preloadSlideFonts({ every: true })
 
 const WATCH_MS = 500
 const ONLINE_MS = 4000
+/** How long a recording waits for cameras still opening. */
+const CAMERAS_MS = 3000
+/** How often what the cameras set by themselves (a shutter, a white balance) is read again. */
+const OWN_MS = 5000
 
 type DeviceState = 'ok' | 'missing' | 'failed'
-
-/*
- * The pictures it paints, drawn again only when what they show changes: the
- * stream's state arrives a few times a second while it is on air, and the
- * slides beneath it need not be laid out each time.
- */
-const Picture = React.memo(ProgramView)
 
 /** The ATEM's program and multiview on one capture device: opened once, for both. */
 const programIsMultiview = (s: StreamSettings): boolean =>
@@ -76,12 +84,21 @@ const FrameKeeper: React.FC<{ fps: number }> = ({ fps }) => {
   return <canvas ref={ref} width={1} height={1} style={{ position: 'absolute', right: 0, bottom: 0, width: 1, height: 1, zIndex: 10 }} />
 }
 
-/** A video element showing a stream, kept playing. */
-const Feed: React.FC<{ stream: MediaStream | null; style?: React.CSSProperties; onVideo?: (v: HTMLVideoElement | null) => void }> = ({
-  stream,
-  style,
-  onVideo
-}) => {
+/** How many real pixels one of the page's takes, which changes with the screen the window counts as on. */
+const usePixels = (): number => {
+  const [ratio, setRatio] = useState(window.devicePixelRatio)
+  useEffect(() => {
+    const at = window.matchMedia(`(resolution: ${ratio}dppx)`)
+    const changed = (): void => setRatio(window.devicePixelRatio)
+    at.addEventListener('change', changed)
+    changed()
+    return () => at.removeEventListener('change', changed)
+  }, [ratio])
+  return ratio
+}
+
+/** An ATEM's picture as its capture device has it. */
+const AtemFeed: React.FC<{ stream: MediaStream | null; hidden?: boolean; onVideo?: (v: HTMLVideoElement | null) => void }> = ({ stream, hidden, onVideo }) => {
   const ref = useRef<HTMLVideoElement | null>(null)
   useEffect(() => {
     const v = ref.current
@@ -97,7 +114,7 @@ const Feed: React.FC<{ stream: MediaStream | null; style?: React.CSSProperties; 
       }}
       muted
       playsInline
-      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', ...style }}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', ...(hidden ? { visibility: 'hidden', zIndex: -1 } : {}) }}
     />
   )
 }
@@ -108,17 +125,23 @@ const Engine: React.FC = () => {
   const [program, setProgram] = useState<ProgramState | null>(null)
   const [timer, setTimer] = useState<TimerState | null>(null)
   const [themes, setThemes] = useState<Theme[]>([])
-  const [width, setWidth] = useState(window.innerWidth)
-  const [feeds, setFeeds] = useState<Map<string, MediaStream>>(new Map())
-  const [devices, setDevices] = useState<Record<string, DeviceState>>({})
+  const pixels = usePixels()
+  const picture = useRef<HTMLDivElement | null>(null)
+  const [own, setOwn] = useState<Record<string, CameraControl[]>>({})
   const [error, setError] = useState<string | null>(null)
+  // Counted up as what is being recorded changes.
+  const [, recorded] = useState(0)
   const resolveAsset = useAssetResolver()
-  const recorder = useRef(new StreamRecorder())
+  const mixer = useMemo(() => new Mixer(), [])
+  const capture = useMemo(
+    () => new Capture({ element: () => picture.current, sound: () => mixer.sound, failed: setError, changed: () => recorded((n) => n + 1) }),
+    [mixer]
+  )
   const watcher = useRef<Watcher | null>(null)
   const videos = useRef(new Map<string, HTMLVideoElement>())
   const multiview = useRef<HTMLVideoElement | null>(null)
 
-  /* What it paints with: settings, the stream, the program, as every screen gets them. */
+  /* What it draws with: settings, the switcher, the program, as every screen gets them. */
   useEffect(() => {
     // Unchanged themes keep their identity, so the slides beneath are not fitted again after every edit.
     const adopt = (looks: LibraryLooks): void => {
@@ -139,148 +162,193 @@ const Engine: React.FC = () => {
       setTimer(t)
       adopt(looks)
     })()
-    const onResize = (): void => setWidth(window.innerWidth)
-    window.addEventListener('resize', onResize)
     const off = window.autosermon.on((e) => {
       if (e.type === 'settings:changed') setSettings(e.settings)
       else if (e.type === 'stream:state') setStream(e.state)
       else if (e.type === 'program:state') setProgram(e.state)
       else if (e.type === 'timer:state') setTimer(e.state)
       else if (e.type === 'library:changed') {
-        // It paints no item names, so a song saved sends it for nothing.
+        // It draws no item names, so a song saved sends it for nothing.
         if (!looksChanged(e.collections, false)) return
         void window.autosermon['library:looks']({ names: false }).then(adopt)
       }
     })
-    return () => {
-      window.removeEventListener('resize', onResize)
-      off()
-    }
+    // Tested before anything is recorded, so the first press on Record waits for nothing.
+    void provenFormat('video')
+    void provenFormat('audio')
+    return off
   }, [])
+  useEffect(
+    () => () => {
+      capture.close()
+      mixer.close()
+    },
+    [capture, mixer]
+  )
 
   const s = settings?.stream
   const run = stream?.run ?? null
+  const isAtem = s?.switcher === 'atem'
   /*
-   * The size the cameras are opened at. While a stream is on air it is the
-   * size it started at: changing the settings then waits for the next one,
-   * rather than taking every camera off air to open it again.
+   * How the cameras are opened. While a stream is on air it is as it began:
+   * changing the settings then waits for the next one, rather than taking
+   * every camera off air to open it again.
    */
-  const size: FeedSize | null = run ? { width: run.width, height: run.height, fps: run.fps } : s ? { ...RESOLUTIONS[s.resolution], fps: s.fps } : null
-
-  /* The devices the settings name: each camera, or the ATEM's multiview and program. */
+  const fps = run?.fps ?? s?.fps ?? 30
+  const video = settings?.inputs.video
   const wanted = useMemo((): WantedFeed[] => {
-    if (!s) return []
-    if (s.switcher === 'app') return s.cameras.map((c) => ({ key: `cam:${c.id}`, label: c.device, index: c.deviceIndex ?? 0 }))
-    const mv = { key: 'multiview', label: s.atem.multiviewDevice, index: s.atem.multiviewDeviceIndex ?? 0 }
-    const pgm = { key: 'program', label: s.atem.programDevice, index: s.atem.programDeviceIndex ?? 0 }
+    if (!s || !video) return []
+    if (s.switcher === 'app') return cameraFeeds(video, fps)
+    const size = { ...RESOLUTIONS['1080p'], fps }
+    const mv = { key: 'multiview', label: s.atem.multiviewDevice, index: s.atem.multiviewDeviceIndex ?? 0, size }
+    const pgm = { key: 'program', label: s.atem.programDevice, index: s.atem.programDeviceIndex ?? 0, size }
     return [...(mv.label ? [mv] : []), ...(pgm.label && !programIsMultiview(s) ? [pgm] : [])]
-  }, [s])
-  const wantedKey = JSON.stringify([wanted, size])
-
+  }, [s, video, fps])
   /* Each camera opened once and kept while it is wanted; one that drops out comes back by itself. */
-  const keeper = useRef<FeedKeeper | null>(null)
+  const feeds = useFeeds(settings ? wanted : null)
+  // What is asked after an await must be how things are then, not when it began.
+  const feedsNow = useRef(feeds)
+  feedsNow.current = feeds
+
+  /* Each camera's own controls, set as its input says and read back. */
+  const ownKey = JSON.stringify((isAtem ? [] : (video ?? [])).map((v) => [v.id, v.camera ?? null]))
+  const cameras = useRef(video)
+  cameras.current = video
   useEffect(() => {
-    const k = new FeedKeeper((now) => {
-      const streams = new Map<string, MediaStream>()
-      const states: Record<string, DeviceState> = {}
-      for (const [key, f] of now) {
-        if (f.stream) streams.set(key, f.stream)
-        if (f.status !== 'opening') states[deviceName(f.label, f.index)] = f.status
-      }
-      // Kept as they were when nothing changed, so the status is reported, and published to every window, only on a change.
-      setFeeds((was) => (was.size === streams.size && [...streams].every(([key, m]) => was.get(key) === m) ? was : streams))
-      setDevices((was) => (JSON.stringify(was) === JSON.stringify(states) ? was : states))
+    if (isAtem) return setOwn({})
+    let gone = false
+    const open = (cameras.current ?? []).flatMap((v) => {
+      const track = feeds.get(`cam:${v.id}`)?.stream?.getVideoTracks()[0]
+      return track ? [{ key: `cam:${v.id}`, track, set: v.camera }] : []
     })
-    keeper.current = k
-    return () => {
-      k.close()
-      keeper.current = null
+    const read = async (): Promise<void> => {
+      const out: Record<string, CameraControl[]> = {}
+      for (const { key, track } of open) {
+        const controls = await readOwn(track).catch(() => [])
+        if (controls.length) out[key] = controls
+      }
+      if (!gone) setOwn((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out))
     }
-  }, [])
-  useEffect(() => {
-    if (size) keeper.current?.set(wanted, size)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantedKey])
+    void Promise.all(open.map(({ track, set }) => applyOwn(track, set).catch(() => undefined))).then(read)
+    const t = setInterval(() => void read(), OWN_MS)
+    return () => {
+      gone = true
+      clearInterval(t)
+    }
+  }, [feeds, ownKey, isAtem])
 
   /* Says how it is, whenever that changes. */
-  const report = useCallback(() => {
-    void window.autosermon['stream:engineStatus']({
-      ready: true,
-      devices,
-      error: error ?? watcher.current?.error ?? null,
-      h264: canRecordH264(),
-      recording: recorder.current.generation
-    })
-  }, [devices, error])
-  useEffect(() => report(), [report])
-  // What is said after an await must be how things are then, not when it began.
-  const reportNow = useRef(report)
-  reportNow.current = report
+  const devices = useMemo(() => {
+    const out: Record<string, DeviceState> = {}
+    for (const f of feeds.values()) if (f.status !== 'opening') out[deviceName(f.label, f.index)] = f.status
+    return out
+  }, [feeds])
+  const status = JSON.stringify({
+    ready: settings !== null && stream !== null && program !== null,
+    devices,
+    error: error ?? watcher.current?.error ?? null,
+    h264: canRecordH264(),
+    recording: capture.generation,
+    cameras: own
+  })
+  useEffect(() => {
+    void window.autosermon['stream:engineStatus'](JSON.parse(status))
+  }, [status])
+  const [, redraw] = useState(0)
 
-  /* Recording, started from the main process as a gesture, stopped when the run ends. */
+  /* What the main process asks for. */
   useEffect(() => {
-    window.__streamRecord = async (run) => {
-      setError(null)
-      await recorder.current.start(run, (message) => setError(message))
-      reportNow.current()
+    /** A camera still opening is waited for: a recording that begins black looks broken. */
+    const camerasOpen = async (): Promise<void> => {
+      const until = Date.now() + CAMERAS_MS
+      while (Date.now() < until && [...feedsNow.current.values()].some((f) => f.status === 'opening')) await new Promise((r) => setTimeout(r, 50))
     }
-  }, [])
+    window.__live = {
+      stream: async (next) => {
+        setError(null)
+        await capture.begin(next)
+      },
+      prepare: async (next) => {
+        setError(null)
+        const [kinds] = await Promise.all([capture.prepare(next), camerasOpen()])
+        return kinds
+      },
+      start: (take) => capture.start(take),
+      pause: (take, on) => capture.pause(take, on),
+      stop: (take) => capture.stop(take)
+    }
+  }, [capture])
   useEffect(() => {
-    if (!run && recorder.current.generation !== null) {
-      recorder.current.stop()
-      reportNow.current()
+    if (!run) void capture.endStream()
+  }, [run, capture])
+
+  /* The meters, while the page that shows them is open. */
+  const metered = settings !== null && !isAtem
+  useEffect(() => {
+    if (!metered) return
+    let gone = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const look = async (): Promise<void> => {
+      const seen = await window.autosermon['stream:engineLevels'](mixer.levels()).catch(() => false)
+      if (!gone) timer = setTimeout(() => void look(), seen ? METER_MS : 1000)
     }
-  }, [run])
-  useEffect(() => () => recorder.current.stop(), [])
+    void look()
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+  }, [metered, mixer])
 
   /* Watching the sources for automatic switching. */
   const auto = s?.auto
   const watching = !!auto && auto.mode !== 'off'
+  const view = stream?.switcher
   const sourcesToWatch = useCallback((): WatchedSource[] => {
-    if (!s || !stream) return []
-    if (s.switcher === 'app') {
-      return s.cameras
-        .map((c) => ({ key: `cam:${c.id}`, label: c.name, video: videos.current.get(`cam:${c.id}`) }))
-        .filter((x): x is WatchedSource => !!x.video)
+    if (!view) return []
+    const inputs = view.sources.filter((x) => x.kind === 'input')
+    if (view.kind === 'app') {
+      return inputs.flatMap((x) => {
+        const v = videos.current.get(x.key)
+        return v ? [{ key: x.key, label: x.long, video: v }] : []
+      })
     }
-    const mv = stream.atem.multiview
-    const video = multiview.current
-    if (!mv || !video) return []
-    const tiles = multiviewTiles(mv.windowCount, mv.layout, mv.swapped)
-    const inputs = new Map(stream.atem.inputs.map((i) => [i.id, i]))
+    const mv = view.multiview
+    const picture = multiview.current
+    if (!mv || !picture) return []
     const out: WatchedSource[] = []
-    for (const t of tiles) {
-      const source = mv.windows.find((w) => w.index === t.window)?.source
-      const input = source === undefined ? undefined : inputs.get(source)
+    for (const t of multiviewTiles(mv.windowCount, mv.layout, mv.swapped)) {
+      const key = mv.windows.find((w) => w.index === t.window)?.source
       // Cameras only: the switcher's own sources have nobody in them.
-      if (!input || input.kind !== 'external' || out.some((o) => o.key === `atem:${input.id}`)) continue
-      out.push({ key: `atem:${input.id}`, label: input.long || input.short, video, crop: { x: t.x, y: t.y, w: t.w, h: t.h } })
+      const input = inputs.find((x) => x.key === key)
+      if (!input || out.some((o) => o.key === input.key)) continue
+      out.push({ key: input.key, label: input.long || input.short, video: picture, crop: { x: t.x, y: t.y, w: t.w, h: t.h } })
     }
     return out
-  }, [s, stream])
+  }, [view])
   const lookRef = useRef(sourcesToWatch)
   lookRef.current = sourcesToWatch
 
   useEffect(() => {
     if (!watching || !auto) return
+    const w = (watcher.current ??= new Watcher())
     if (auto.vision === 'offline') {
-      const w = (watcher.current ??= new Watcher())
-      void w.load().then(() => reportNow.current())
       let told = w.error
+      // A detector that will not load, or loads and then fails on every frame, says so.
+      const say = (): void => {
+        if (w.error === told) return
+        told = w.error
+        redraw((n) => n + 1)
+      }
+      void w.load().then(say)
       const t = setInterval(() => {
         const sources = lookRef.current()
         w.forget(sources.map((x) => x.key))
         const seen = w.look(sources)
         if (Object.keys(seen).length) void window.autosermon['stream:engineSignals'](seen)
-        // A detector that loads and then fails on every frame says so too.
-        if (w.error !== told) {
-          told = w.error
-          reportNow.current()
-        }
+        say()
       }, WATCH_MS)
       return () => clearInterval(t)
     }
-    const w = (watcher.current ??= new Watcher())
     const t = setInterval(() => {
       const still = w.still(lookRef.current())
       if (still) void window.autosermon['stream:engineFrame'](still)
@@ -290,71 +358,53 @@ const Engine: React.FC = () => {
   }, [watching, auto?.vision])
   useEffect(() => () => watcher.current?.close(), [])
 
-  const overlayId = s?.overlayOutputId ?? null
-  const outputs = program?.outputs
-  const overlayOutput = useMemo((): Output | null => {
-    const found = outputs?.find((o) => o.id === overlayId && !isStageOutput(o))
-    return found ? { ...found, background: 'transparent' } : null
-  }, [outputs, overlayId])
-  // The slides as the congregation sees them: the first screen facing them that is not the overlay.
-  const slidesOutput =
-    outputs?.find((o) => !isStageOutput(o) && o.enabled && o.id !== overlayId) ?? outputs?.find((o) => !isStageOutput(o)) ?? null
-  const timerSeconds = timer?.remaining ?? 0
-  const timerActive = timer?.running ?? false
-  const timerLabel = timer?.label ?? undefined
-  const viewProps = useMemo(
-    () => (program ? { state: program, width, themes, timerSeconds, timerActive, timerLabel, resolveAsset } : null),
-    [program, width, themes, timerSeconds, timerActive, timerLabel, resolveAsset]
+  const seconds = timer?.remaining ?? 0
+  const active = timer?.running ?? false
+  const label = timer?.label ?? undefined
+  const pictures = useMemo(
+    (): LivePictures => ({
+      feeds,
+      inputs: video ?? [],
+      program,
+      themes,
+      timer: { seconds, active, label },
+      resolveAsset,
+      onVideo: (key, v) => (v ? videos.current.set(key, v) : videos.current.delete(key))
+    }),
+    [feeds, video, program, themes, seconds, active, label, resolveAsset]
   )
 
-  if (!settings || !s || !stream || !viewProps) return null
+  /* The mixer's channels, or the one the ATEM's program comes in with. */
+  const audio = settings?.inputs.audio
+  const atemAudio = s?.atem.programAudio ?? null
+  const channels = useMemo((): readonly AudioChannel[] => {
+    if (!view) return []
+    if (view.kind === 'app') return view.audio?.channels ?? []
+    return atemAudio ? [{ id: atemAudio, name: '', source: null, mix: 'on', gainDb: 0, delayMs: 0 }] : []
+  }, [view, atemAudio])
+  const phones = isAtem ? null : (s?.panel.audio.headphones ?? null)
+  useEffect(() => mixer.headphones(phones?.on === true, phones?.gainDb ?? 0, phones?.device ?? ''), [mixer, phones?.on, phones?.gainDb, phones?.device])
 
-  const onAir = stream.program
-  const mix = stream.mix
-  const mixStyle = (key: string): React.CSSProperties => {
-    if (key === onAir) {
-      if (!mix) return { zIndex: 2 }
-      const elapsed = Date.now() - mix.startedAt
-      return { zIndex: 2, animation: `stream-mix ${mix.durationMs}ms linear ${-elapsed}ms both` }
-    }
-    if (mix && key === mix.from) return { zIndex: 1 }
-    return { zIndex: 0, visibility: 'hidden' }
-  }
-  const showOverlay = stream.overlay && overlayOutput !== null && onAir !== 'slides'
-
+  if (!settings || !s || !view || !program) return null
+  // While something is made of it, the size it began with.
+  const size = capture.size ?? RESOLUTIONS[s.resolution]
+  const box = { width: size.width / pixels, height: size.height / pixels }
   return (
-    <div style={{ position: 'fixed', inset: 0, background: '#000', overflow: 'hidden' }}>
-      {s.switcher === 'app' ? (
-        <>
-          {s.cameras.map((c) => {
-            const key = `cam:${c.id}`
-            return (
-              <Feed
-                key={key}
-                stream={feeds.get(key) ?? null}
-                style={mixStyle(key)}
-                onVideo={(v) => (v ? videos.current.set(key, v) : videos.current.delete(key))}
-              />
-            )
-          })}
-          <div style={{ position: 'absolute', inset: 0, ...mixStyle('slides') }}>
-            <Picture {...viewProps} output={slidesOutput} />
-          </div>
-        </>
-      ) : (
-        <Feed stream={feeds.get('program') ?? (programIsMultiview(s) ? (feeds.get('multiview') ?? null) : null)} style={{ zIndex: 2 }} />
-      )}
-      {/* The multiview is watched, never painted. */}
-      {s.switcher === 'atem' && (
-        <Feed stream={feeds.get('multiview') ?? null} style={{ visibility: 'hidden', zIndex: -1 }} onVideo={(v) => (multiview.current = v)} />
-      )}
-      {run && <FrameKeeper fps={run.fps} />}
-      {showOverlay && (
-        <div style={{ position: 'absolute', inset: 0, zIndex: 3 }}>
-          <Picture {...viewProps} output={overlayOutput} />
-        </div>
-      )}
-    </div>
+    <LivePicturesContext.Provider value={pictures}>
+      <div ref={picture} style={{ position: 'fixed', left: 0, top: 0, ...box, background: '#000', overflow: 'hidden', isolation: 'isolate' }}>
+        {view.kind === 'app' ? (
+          <Composite view={view} of="program" keep="all" width={box.width} height={box.height} />
+        ) : (
+          <>
+            <AtemFeed stream={feeds.get('program')?.stream ?? (programIsMultiview(s) ? (feeds.get('multiview')?.stream ?? null) : null)} />
+            {/* The multiview is watched, never painted. */}
+            <AtemFeed stream={feeds.get('multiview')?.stream ?? null} hidden onVideo={(v) => (multiview.current = v)} />
+          </>
+        )}
+        {capture.busy && <FrameKeeper fps={fps} />}
+      </div>
+      <LiveSound mixer={mixer} view={view} channels={channels} masterDb={isAtem ? 0 : (view.audio?.masterDb ?? 0)} inputs={audio ?? []} pictures={pictures} />
+    </LivePicturesContext.Provider>
   )
 }
 

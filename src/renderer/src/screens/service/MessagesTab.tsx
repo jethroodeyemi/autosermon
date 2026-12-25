@@ -1,16 +1,20 @@
 /**
  * Messages, in the rail pane.
  *
- * The list works like props: a click puts a message up or takes it down, and
- * one that is up is marked the way a live slide is. The pencil opens a
- * message below the list, where its words, its fill-ins, its theme and how
- * it is dismissed are set — and where the values for its fill-ins are typed
- * before it is shown.
+ * As ProPresenter's: a click on a message opens it, and only its Show button
+ * puts it up, so one opened to be changed is never on the screens by mistake
+ * (a click used to show it, and operators did that when they meant to edit).
+ * What is in it opens under its row, as a timer's does: the fill-ins to type
+ * first, then its words, its theme and how it goes. Show, which is Hide while
+ * the message is up, stays in sight above them. One that is up is marked the
+ * way a live slide is.
  */
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AppTimer, Id, Message } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
 import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageParts, messageTextLayerId, missingFields, timerToken } from '@shared/messages'
+import { overlayMotion } from '@shared/overlay-transition'
 import { SESSION_TIMER_ID, timerNamed } from '@shared/timers'
 import { useStore } from '@/store'
 import {
@@ -26,9 +30,9 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { SlideViewAuto } from '@/components/slide/SlideView'
-import { blankMessage, copyMessage } from '@/lib/overlays'
+import { blankMessage, blankMessageTheme, copyMessage } from '@/lib/overlays'
 import { useAssetResolver } from './SlideCard'
-import { TransitionSlider } from './TransitionSlider'
+import { TransitionButton, type TransitionSample } from './TransitionButton'
 import { TimerCard } from './TimerCard'
 import { isIdOrNone, usePref } from './railPrefs'
 import r from './rail.module.css'
@@ -38,12 +42,12 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 /** Longest message text the library keeps. */
 const TEXT_MAX = 2000
 
-/** What a click on a message is waiting for before it can go up: its words, or the first empty fill-in. */
+/** What a message has to have before it can be shown: its words, or the first empty fill-in. */
 type Ask = { id: string; field: string | null; n: number }
 
 /**
- * The message open below the list, as it stands: what it still needs before
- * it can go up, judged on the words and fill-ins typed into it, and its Show.
+ * The message that is open, as it stands: what it still needs before it can
+ * go up, judged on the words and fill-ins typed into it, and how it is shown.
  */
 interface OpenMessage {
   id: string
@@ -78,7 +82,7 @@ export const MessagesTab: React.FC = () => {
   const { push } = useToast()
   const { menu, openAt } = useMenu()
 
-  /** The message open below the list: still open when the tab is come back to. */
+  /** The message that is open: still open when the tab is come back to. */
   const [selectedId, keepSelected] = usePref<Id | null>('autosermon.messages.open', null, isIdOrNone)
   /** Whether it was opened since the tab was, and is to be brought into view. */
   const openedHere = useRef(false)
@@ -98,14 +102,25 @@ export const MessagesTab: React.FC = () => {
   const up = useMemo(() => new Set(upIds), [upIds])
   const onWall = programLive && !programBlackout
   const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
-  const selected = messages.find((m) => m.id === selectedId) ?? null
 
   const open = useRef<OpenMessage | null>(null)
 
+  /** What the Transition preview plays: the open message or the first, in a theme that has no animations of its own. */
+  const sample = useMemo((): TransitionSample => {
+    const message = messages.find((m) => m.id === selectedId) ?? messages[0]
+    const still = messageThemes.filter((t) => !overlayMotion(t.slide).own)
+    const theme = still.find((t) => t.id === message?.themeId) ?? still[0] ?? blankMessageTheme()
+    return {
+      slide: theme.slide,
+      message: { layerId: messageTextLayerId(theme.slide, theme.textLayerId), text: message?.text.trim() || 'Message', values: message?.values ?? {} }
+    }
+  }, [messages, messageThemes, selectedId])
+  const someMove = useMemo(() => messageThemes.some((t) => overlayMotion(t.slide).own), [messageThemes])
+
   /*
    * With the values typed for it last time, which main keeps on the message;
-   * or, for the message open below, with what is typed there now, saved and
-   * shown as its Show button does.
+   * or, for the message that is open, with what is typed there now, saved
+   * first.
    */
   const toggle = async (message: Message): Promise<void> => {
     /*
@@ -154,7 +169,7 @@ export const MessagesTab: React.FC = () => {
     {
       label: 'Duplicate',
       onSelect: () =>
-        void saveMessage(copyMessage(message)).catch((err: unknown) =>
+        void saveMessage(copyMessage(message, messages)).catch((err: unknown) =>
           push('error', `Could not duplicate. ${errorText(err)}`)
         )
     },
@@ -198,70 +213,58 @@ export const MessagesTab: React.FC = () => {
               const isUp = up.has(message.id)
               const live = isUp && onWall
               const held = isUp && !onWall
+              const isOpen = selectedId === message.id
               return (
                 <div
                   key={message.id}
-                  role="button"
-                  tabIndex={0}
-                  className={cx(r.row, live && r.live, held && r.held, selectedId === message.id && r.rowSelected)}
+                  className={cx(r.messageCard, live && r.live, held && r.held)}
                   data-message-row={message.id}
                   data-message-live={live || undefined}
                   data-message-held={held || undefined}
-                  aria-pressed={isUp}
-                  title={held ? `${message.name} · hidden while ${heldWhy}` : message.name}
-                  onClick={() => void toggle(message)}
-                  onKeyDown={(e) => {
-                    // Not the Edit pencil's own Enter and Space, which bubble up from inside the row.
-                    if (e.target !== e.currentTarget) return
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      // Its own: Space is also the key that advances the deck.
-                      e.stopPropagation()
-                      void toggle(message)
-                    }
-                  }}
-                  onContextMenu={(e) => openAt(e, menuFor(message))}
                 >
-                  <span className={r.rowText}>
-                    <span className={r.rowName}>{message.name}</span>
-                    <span className={r.rowSub}>{summary(message)}</span>
-                  </span>
-                  <button
-                    type="button"
-                    className={r.rowEdit}
-                    title="Edit"
-                    aria-label={`Edit ${message.name}`}
-                    onKeyDown={(e) => {
-                      // The pencil's own: not the row's (which would show the message) nor the deck's (Space).
-                      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setSelectedId(selectedId === message.id ? null : message.id)
-                    }}
-                  >
-                    ✎
-                  </button>
+                  <div className={r.messageHead} onContextMenu={(e) => openAt(e, menuFor(message))}>
+                    <button
+                      type="button"
+                      className={r.messageName}
+                      aria-expanded={isOpen}
+                      title={held ? `${message.name} · hidden while ${heldWhy}` : message.name}
+                      onClick={(e) => {
+                        // The second click of a double-click leaves it open.
+                        if (e.detail < 2) setSelectedId(isOpen ? null : message.id)
+                      }}
+                    >
+                      <Chevron open={isOpen} />
+                      <span className={r.rowText}>
+                        <span className={r.rowName}>{message.name}</span>
+                        <span className={r.rowSub}>{summary(message)}</span>
+                      </span>
+                    </button>
+                    <Button size="xs" aria-label={`${isUp ? 'Hide' : 'Show'} ${message.name}`} onClick={() => void toggle(message)}>
+                      {isUp ? 'Hide' : 'Show'}
+                    </Button>
+                  </div>
+                  {isOpen && (
+                    <MessageDetail
+                      message={message}
+                      up={isUp}
+                      ask={ask && ask.id === message.id ? ask : null}
+                      open={open}
+                      reveal={openedHere.current}
+                    />
+                  )}
                 </div>
               )
             })}
           </div>
         )}
-
-        {selected && (
-          <MessageDetail
-            key={selected.id}
-            message={selected}
-            up={up.has(selected.id)}
-            ask={ask && ask.id === selected.id ? ask : null}
-            open={open}
-            reveal={openedHere.current}
-          />
-        )}
       </div>
 
       <div className={r.footer}>
-        <TransitionSlider />
+        <TransitionButton
+          layer="messages"
+          sample={sample}
+          note={someMove ? 'Themes with animations use their own' : undefined}
+        />
       </div>
 
       {menu}
@@ -309,12 +312,18 @@ export const MessagesTab: React.FC = () => {
  */
 const typed = new Map<Id, { over: string; values: Record<string, string> }>()
 
-/** One message, open for editing and for showing with its fill-ins. */
+const Chevron: React.FC<{ open: boolean }> = ({ open }) => (
+  <svg className={cx(r.messageArrow, open && r.messageArrowOpen)} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M9 6l6 6-6 6" />
+  </svg>
+)
+
+/** What is in the message that is open, to change and to fill in before it is shown. */
 const MessageDetail: React.FC<{
   message: Message
   up: boolean
   ask: Ask | null
-  /** Where the list finds this message as typed, for a click on its row. */
+  /** Where the list finds this message as typed, for its Show button. */
   open: React.MutableRefObject<OpenMessage | null>
   /** Opened just now, rather than still open from before the tab was. */
   reveal: boolean
@@ -322,6 +331,8 @@ const MessageDetail: React.FC<{
   const saveMessage = useStore((st) => st.saveMessage)
   const messageThemes = useStore((st) => st.messageThemes)
   const timers = useStore((st) => st.timers)
+  /** The values it is on the screens with, while it is up. */
+  const upWith = useStore(useShallow((st) => (st.program.messages ?? []).find((m) => m.id === message.id)?.values))
   const resolveAsset = useAssetResolver()
   const { push } = useToast()
   const { menu, openUnder } = useMenu()
@@ -329,9 +340,9 @@ const MessageDetail: React.FC<{
   const textId = useId()
   const boxRef = useRef<HTMLDivElement>(null)
 
-  // Opened below the list, which in a short pane is out of sight: brought into view.
+  // Opened from its row, in a pane that may be too short for it: brought into view from the row down.
   useEffect(() => {
-    if (reveal) boxRef.current?.scrollIntoView({ block: 'nearest' })
+    if (reveal) boxRef.current?.parentElement?.scrollIntoView({ block: 'nearest' })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [name, setName] = useState(message.name)
@@ -367,6 +378,8 @@ const MessageDetail: React.FC<{
   }, [message.dismiss])
 
   const fields = useMemo(() => messageFields(text), [text])
+  /** Up, and typed over since: what is on the screens is not what is here. */
+  const typedOver = up && upWith !== undefined && fields.some((f) => (values[f] ?? '') !== (upWith[f] ?? ''))
   /** The timers the words show ({Timer}, {Timer: Welcome}), each once. */
   const shownTimers = useMemo(() => {
     const shown = messageParts(text).flatMap((p) =>
@@ -395,7 +408,7 @@ const MessageDetail: React.FC<{
     void persist(patch).catch((err: unknown) => push('error', `Could not save. ${errorText(err)}`))
   }
 
-  // Asked for by a click on a message that cannot go up yet: land on what it needs.
+  // Asked for by Show on a message that cannot go up yet: land on what it needs.
   useEffect(() => {
     if (!ask) return
     const el = ask.field
@@ -436,7 +449,7 @@ const MessageDetail: React.FC<{
     }
   }
 
-  // This render's words and fill-ins, for a click on the message's row in the list.
+  // This render's words and fill-ins, for the message's Show button.
   useLayoutEffect(() => {
     const mine: OpenMessage = {
       id: message.id,
@@ -456,9 +469,34 @@ const MessageDetail: React.FC<{
   }
 
   return (
-    <div className={r.detail} data-message-detail={message.id} ref={boxRef}>
-      <label className={r.field}>
-        Name
+    <div className={r.messageFields} data-message-detail={message.id} ref={boxRef}>
+      {fields.map((field) => (
+        <label key={field} className={r.messageField}>
+          <span>{field}</span>
+          <input
+            className={r.filter}
+            value={values[field] ?? ''}
+            aria-label={field}
+            data-fill-in={field}
+            maxLength={FIELD_VALUE_MAX}
+            onChange={(e) => {
+              const next = { ...values, [field]: e.target.value }
+              setValues(next)
+              typed.set(message.id, { over: storedValues, values: next })
+            }}
+          />
+        </label>
+      ))}
+      {typedOver && (
+        <span className={r.messageUpdate}>
+          <Button size="xs" variant="primary" onClick={() => void show()}>
+            Update
+          </Button>
+        </span>
+      )}
+
+      <label className={r.messageField}>
+        <span>Name</span>
         <input
           className={r.filter}
           value={name}
@@ -520,50 +558,35 @@ const MessageDetail: React.FC<{
         <TimerCard key={t.id} timer={t} where="message" open={openTimer === t.id} onOpen={(on) => setOpenTimer(on ? t.id : null)} />
       ))}
 
-      {fields.map((field) => (
-        <label key={field} className={r.field}>
-          {field}
-          <input
-            className={r.filter}
-            value={values[field] ?? ''}
-            aria-label={field}
-            data-fill-in={field}
-            maxLength={FIELD_VALUE_MAX}
-            onChange={(e) => {
-              const next = { ...values, [field]: e.target.value }
-              setValues(next)
-              typed.set(message.id, { over: storedValues, values: next })
-            }}
-          />
-        </label>
-      ))}
-
-      <label className={r.field}>
-        Theme
-        <Select
-          value={theme?.id ?? ''}
-          aria-label="Theme"
-          disabled={messageThemes.length === 0}
-          onChange={(e) => save({ themeId: e.target.value || null })}
-          options={
-            messageThemes.length
-              ? messageThemes.map((t) => ({ value: t.id, label: t.name }))
-              : [{ value: '', label: 'No message themes' }]
-          }
-        />
-      </label>
-      {theme && (
-        <span className={r.preview}>
-          <SlideViewAuto transparency still
-            slide={theme.slide}
-            resolveAsset={resolveAsset}
-            message={{ layerId: messageTextLayerId(theme.slide, theme.textLayerId), text, values }}
+      <label className={r.messageField}>
+        <span>Theme</span>
+        <span className={r.inline}>
+          {theme && (
+            <span className={r.messageTheme} data-message-theme={theme.id}>
+              <SlideViewAuto transparency still
+                frame={CANVAS}
+                slide={theme.slide}
+                resolveAsset={resolveAsset}
+                message={{ layerId: messageTextLayerId(theme.slide, theme.textLayerId), text, values }}
+              />
+            </span>
+          )}
+          <Select
+            value={theme?.id ?? ''}
+            aria-label="Theme"
+            disabled={messageThemes.length === 0}
+            onChange={(e) => save({ themeId: e.target.value || null })}
+            options={
+              messageThemes.length
+                ? messageThemes.map((t) => ({ value: t.id, label: t.name }))
+                : [{ value: '', label: 'No message themes' }]
+            }
           />
         </span>
-      )}
+      </label>
 
-      <div className={r.field}>
-        Dismiss
+      <div className={r.messageField}>
+        <span>Dismiss</span>
         <span className={r.inline}>
           <Segmented
             size="xs"
@@ -598,40 +621,16 @@ const MessageDetail: React.FC<{
       </div>
 
       {/* Listed at /messages on the LAN, behind the remote PIN, for the nursery or the welcome desk. */}
-      <div className={r.inline} style={{ justifyContent: 'space-between', gap: 10 }}>
-        <span className={r.field}>
-          Phone page
-          <span className={r.hint}>Staff can show it from a phone</span>
+      <div className={r.messageField}>
+        <span>Phone page</span>
+        <span className={r.inline}>
+          <Toggle
+            checked={message.phonePage === true}
+            aria-label="Phone page"
+            onChange={(on) => save({ phonePage: on })}
+          />
+          <span className={r.hint}>Show from a phone</span>
         </span>
-        <Toggle
-          checked={message.phonePage === true}
-          aria-label="Phone page"
-          onChange={(on) => save({ phonePage: on })}
-        />
-      </div>
-
-      <div className={r.inline} style={{ justifyContent: 'flex-end' }}>
-        {up ? (
-          <>
-            <Button size="sm" onClick={() => void show()}>
-              Update
-            </Button>
-            <Button
-              size="sm"
-              onClick={() =>
-                void window.autosermon['program:hideMessage'](message.id).catch((err: unknown) =>
-                  push('error', errorText(err))
-                )
-              }
-            >
-              Hide
-            </Button>
-          </>
-        ) : (
-          <Button size="sm" variant="primary" onClick={() => void show()}>
-            Show
-          </Button>
-        )}
       </div>
 
       {menu}

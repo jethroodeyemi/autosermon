@@ -31,6 +31,9 @@ import type {
   LibraryCollection,
   MainEvent,
   MediaAsset,
+  MediaDeletion,
+  MediaUses,
+  UnusedMedia,
   Message,
   MessageTheme,
   Playlist,
@@ -477,11 +480,15 @@ export interface ApiSchema {
   'library:restoreItem': (id: Id) => Promise<void>
   'library:purgeDeleted': (id?: Id) => Promise<void>
   'library:duplicateItem': (id: Id) => Promise<ServiceItem>
+  /** A folder's copy beside it, with copies of everything in it: the folders made, the copy first, and the presentations. */
+  'library:duplicateFolder': (id: Id) => Promise<{ folders: Folder[]; items: Id[] }>
   'library:savePlaylist': (playlist: Playlist) => Promise<Playlist>
   'library:deletePlaylist': (id: Id) => Promise<void>
   'library:saveFolder': (folder: Folder) => Promise<Folder>
   'library:deleteFolder': (id: Id) => Promise<void>
   'library:savePlaylistFolder': (folder: import('./types').PlaylistFolder) => Promise<import('./types').PlaylistFolder>
+  /** A playlist folder's copy beside it, with copies of the folders and playlists in it: the folders made, the copy first, and the playlists. */
+  'library:duplicatePlaylistFolder': (id: Id) => Promise<{ folders: import('./types').PlaylistFolder[]; playlists: Id[] }>
   /** A playlist folder and the folders in it go; the playlists in them go to Recovery, each its own entry. */
   'library:deletePlaylistFolder': (id: Id) => Promise<void>
   /** Where playlists and playlist folders now sit, after a drag: each one's folder and place in it. */
@@ -616,12 +623,23 @@ export interface ApiSchema {
    * listed there; a file already in the dock stays in it.
    */
   'media:import': (paths?: string[], options?: { forSlides?: boolean }) => Promise<MediaAsset[]>
+  /** What uses these files, by name: what Delete says before it asks how. */
+  'media:uses': (ids: Id[]) => Promise<MediaUses>
   /**
-   * One file, or a selection, out of the media library in one write. A file
-   * slides, themes or props still use leaves the dock and the lists but is
-   * kept for them; the rest are deleted.
+   * One file, or a selection, out of the media library in one write: the cue
+   * alone or the file too (MediaDeletion). Resolves with the files the
+   * Recycle Bin would not take, which are left as they were. Throws when some
+   * are on the screens or playing; the rest have gone by then.
    */
-  'media:delete': (id: Id | Id[]) => Promise<void>
+  'media:delete': (id: Id | Id[], how: MediaDeletion) => Promise<{ refused: Id[] }>
+  /** The files nothing uses and no list shows: what Clean Up Media offers to remove. */
+  'media:unused': () => Promise<UnusedMedia>
+  /**
+   * Moves unused files to the Recycle Bin, together in one folder; or deletes
+   * them for good. Each is asked about again first, so one that has come to be
+   * used since is left alone. `refused` when the bin would not take them.
+   */
+  'media:cleanUp': (ids: Id[], permanently?: boolean) => Promise<{ files: number; bytes: number; refused: boolean }>
   'media:url': (id: Id) => Promise<string>
   /** Renames an asset or moves it to another shelf. */
   'media:update': (id: Id, patch: Partial<MediaAsset>) => Promise<MediaAsset | null>
@@ -861,7 +879,14 @@ export interface ApiSchema {
   'program:addOutput': (
     name: string,
     displayId: number | null,
-    options?: { windowed?: boolean; id?: string }
+    options?: {
+      windowed?: boolean
+      id?: string
+      /** A placeholder's size. */
+      size?: import('./types').SlideCanvas
+      /** The part of the monitor it uses; absent, the first one free. */
+      target?: import('./types').ScreenTarget | null
+    }
   ) => Promise<import('./types').Output>
   'program:removeOutput': (id: string) => Promise<void>
   'program:updateOutput': (
@@ -957,21 +982,18 @@ export interface ApiSchema {
 
   /* ----- recorder ----- */
   /**
-   * `mimeTypes` names the container the renderer's encoder settled on, so the
-   * file gets the right extension. A .webm named .mp4 — or the reverse — is a
-   * file every player refuses before it has read a byte.
+   * Records the switcher's program (the Live page): this computer to a file,
+   * with an audio-only one beside it when that is on, or an ATEM to its own
+   * disk, as Settings → Live says.
    */
-  'recorder:start': (
-    what: 'video' | 'audio' | 'both',
-    mimeTypes?: Partial<Record<'video' | 'audio', string>>
-  ) => Promise<void>
-  'recorder:stop': (what: 'video' | 'audio' | 'both') => Promise<void>
-  'recorder:pause': (what: 'video' | 'audio') => Promise<void>
-  /** Renderer streams encoded chunks captured with MediaRecorder. */
-  'recorder:writeChunk': (what: 'video' | 'audio', chunk: ArrayBuffer) => Promise<void>
+  'recorder:start': () => Promise<import('./types').RecorderStatus>
+  'recorder:stop': () => Promise<import('./types').RecorderStatus>
+  /** Pauses the recording, or carries on with one that is paused. */
+  'recorder:pause': () => Promise<import('./types').RecorderStatus>
+  /** From the stream window: a piece of take `take`, in order. */
+  'recorder:writeChunk': (take: number, what: 'video' | 'audio', chunk: ArrayBuffer) => Promise<void>
   'recorder:status': () => Promise<import('./types').RecorderStatus>
   'recorder:openFolder': () => Promise<void>
-  'recorder:devices': () => Promise<DeviceInfo[]>
 
   /* Stream (services/stream): this computer's switcher and encoder, or an ATEM's. */
   /** The stream as it is now. */
@@ -993,7 +1015,8 @@ export interface ApiSchema {
   'stream:transition': () => Promise<void>
   /** Takes what automatic switching suggests. */
   'stream:take': () => Promise<void>
-  'stream:setOverlay': (on: boolean) => Promise<void>
+  /** One press on the switcher's panel, this computer's or an ATEM's (shared/switcher.ts). */
+  'stream:command': (command: import('./switcher').SwitcherCommand) => Promise<void>
   'stream:setAutoMode': (mode: import('./types').AutoSwitchSettings['mode']) => Promise<void>
   /** The screen plugged into the ATEM for its graphics: whether a look fills it edge to edge now. */
   'stream:graphicsCover': (outputId: string, covered: boolean) => Promise<void>
@@ -1005,7 +1028,7 @@ export interface ApiSchema {
   'inputs:inUse': () => Promise<Id[]>
   /** Where Auto framing aims each input it follows, from the operator window, passed to every window. */
   'inputs:framing': (frames: Record<Id, import('./types').FrameTarget | null>) => Promise<void>
-  /** The Stream page is open (or not): its cameras and suggestions need the stream window running. */
+  /** The Live page is open (or not): its cameras, meters and suggestions need the stream window running. */
   'stream:watch': (open: boolean) => Promise<void>
   /** From the stream window: a piece of the recording for this run. */
   'stream:engineChunk': (generation: number, chunk: ArrayBuffer) => Promise<void>
@@ -1015,10 +1038,11 @@ export interface ApiSchema {
   'stream:engineSignals': (signals: Record<string, { people: number | null; motion: number }>) => Promise<void>
   /** From the stream window: a still of every source together, labelled, for the online vision model. */
   'stream:engineFrame': (frame: { image: string; tiles: Array<{ source: string; label: string }> }) => Promise<void>
+  /** From the stream window: the audio mixer's meters. Answers whether the Live page is open to show them. */
+  'stream:engineLevels': (levels: import('./switcher').SwitcherLevels) => Promise<boolean>
   /** Connects to an ATEM switcher (the saved address when none is given). */
-  'atem:connect': (address?: string) => Promise<import('./types').AtemView>
-  'atem:disconnect': () => Promise<import('./types').AtemView>
-  'atem:command': (command: import('./types').AtemCommand) => Promise<void>
+  'atem:connect': (address?: string) => Promise<import('./switcher').SwitcherView>
+  'atem:disconnect': () => Promise<import('./switcher').SwitcherView>
 
   /* ----- ai ----- */
   /** `fresh` asks every connected provider for its models again, past the five-minute cache. */
@@ -1107,7 +1131,7 @@ export const API_KEYS: ApiKey[] = [
   'settings:export', 'settings:import',
   'service:import',
   'library:snapshot', 'library:parts', 'library:looks', 'library:saveItem', 'library:saveItems', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
-  'library:duplicateItem', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
+  'library:duplicateItem', 'library:duplicateFolder', 'library:duplicatePlaylistFolder', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
   'library:deleteFolder', 'library:savePlaylistFolder', 'library:deletePlaylistFolder', 'library:arrangePlaylists', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveThemeCategory',
   'library:deleteThemeCategory', 'library:search',
@@ -1118,7 +1142,7 @@ export const API_KEYS: ApiKey[] = [
   'doc:export', 'doc:import', 'doc:hasPowerPoint', 'doc:textIsLyrics', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
   'propresenter:scan', 'propresenter:pickWorkspace', 'propresenter:sync', 'propresenter:cancelSync',
-  'media:list', 'media:urls', 'media:import', 'media:delete', 'media:url', 'media:reveal',
+  'media:list', 'media:urls', 'media:import', 'media:uses', 'media:delete', 'media:unused', 'media:cleanUp', 'media:url', 'media:reveal',
   'media:update', 'media:move', 'media:reorder', 'media:saveFolder', 'media:deleteFolder', 'media:previews',
   'stock:search', 'stock:save',
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
@@ -1145,11 +1169,11 @@ export const API_KEYS: ApiKey[] = [
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:scheduleFromPeer',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
-  'recorder:openFolder', 'recorder:devices',
+  'recorder:openFolder',
   'stream:state', 'stream:setKey', 'stream:clearKey', 'stream:start', 'stream:stop', 'stream:installEncoder',
-  'stream:preview', 'stream:program', 'stream:cut', 'stream:transition', 'stream:take', 'stream:setOverlay',
-  'stream:setAutoMode', 'stream:graphicsCover', 'stream:watch', 'stream:visionFiles', 'inputs:showing', 'inputs:inUse', 'inputs:framing', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame',
-  'atem:connect', 'atem:disconnect', 'atem:command',
+  'stream:preview', 'stream:program', 'stream:cut', 'stream:transition', 'stream:take', 'stream:command',
+  'stream:setAutoMode', 'stream:graphicsCover', 'stream:watch', 'stream:visionFiles', 'inputs:showing', 'inputs:inUse', 'inputs:framing', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame', 'stream:engineLevels',
+  'atem:connect', 'atem:disconnect',
   'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',
   'ai:assistantConfirm', 'ai:assistantAttach', 'ai:assistantStop',
   'ai:slidesFromText', 'ai:recapSlides', 'ai:proofread', 'ai:scheduleFromImage', 'ai:testProvider',

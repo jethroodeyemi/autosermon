@@ -1474,7 +1474,7 @@ test.describe('cloud minutes and entitlements', () => {
       message = err.message
     })
     expect(message, 'the refusal must name the allowance, not offer an upgrade').toMatch(
-      /every cloud transcription minute/i
+      /No cloud transcription minutes left/i
     )
     expect((await status(seeded!.page)).state).toBe('error')
 

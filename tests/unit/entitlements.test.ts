@@ -257,7 +257,7 @@ describe('AutoSermon Cloud AI gate', () => {
 
     const pro = cloudAiGate(account({ plan: 'pro', usage: { ...emptyUsage(), since: now(), credits: 40_000 } }))
     expect(pro.needs).toBeNull()
-    expect(pro.message).toBe('This month’s AI credits are used up; add an AI provider key to keep going.')
+    expect(pro.message).toBe('This month’s AI credits are used up; add an AI provider key.')
   })
 
   it('lets the last credit be spent', () => {
@@ -328,7 +328,7 @@ describe('with Standard switched off', () => {
     expect(web).toMatchObject({ allowed: false, reason: 'upgrade', message: 'Web output is included with Pro.' })
     expect(web.needs?.id).toBe('pro')
     expect(gate({ ...signedOutAccount(), catalog }, 'proPresenter').message).toBe(
-      'ProPresenter output needs an AutoSermon account on Pro.'
+      'ProPresenter output is included with Pro.'
     )
     expect(lowestPlanWith('webOutput', free)?.id).toBe('pro')
     expect(nextPlanUp(effectivePlan(free), free)?.id).toBe('pro')

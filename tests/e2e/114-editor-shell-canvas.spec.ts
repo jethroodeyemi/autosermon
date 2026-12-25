@@ -960,7 +960,7 @@ test.describe('Escape', () => {
 
     await h.page.keyboard.press('Escape')
     await expect(editor()).toHaveCount(0)
-    await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toHaveCount(0)
+    await expect(h.page.getByRole('dialog', { name: 'Discard changes?' })).toHaveCount(0)
     const item = (await snapshot()).items.find((i) => i.id === ITEM)
     expect(item?.slides[0].layers, 'the edit went with the editor').toHaveLength(4)
   })

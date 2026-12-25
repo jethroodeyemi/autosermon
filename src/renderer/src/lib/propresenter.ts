@@ -138,7 +138,7 @@ export const took = (elapsedMs: number): string => {
 
 export const outcomeHeadline = (r: ProPresenterSyncResult): string => {
   if (!r.ok) return r.reason ?? 'The import did not run.'
-  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}. Presentations imported so far are kept.`
+  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}.`
   return `Finished in ${took(r.elapsedMs)}.`
 }
 

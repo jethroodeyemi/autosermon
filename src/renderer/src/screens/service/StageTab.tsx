@@ -9,6 +9,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
+import { placePage, sizeOf } from '@shared/sizes'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { useStore } from '@/store'
 import { Button, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -25,6 +27,7 @@ let keepTimer: ReturnType<typeof setTimeout> | null = null
 const KEEP_MS = 600
 
 const THUMB_WIDTH = 96
+const THUMB = { width: THUMB_WIDTH, height: (THUMB_WIDTH * CANVAS.height) / CANVAS.width }
 
 const UpDown = (): React.JSX.Element => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -70,7 +73,7 @@ const StageRowView: React.FC<StageRowProps> = ({
         state={program}
         output={o}
         themes={themes}
-        width={THUMB_WIDTH}
+        width={placePage(sizeOf(o), THUMB).w}
         timerSeconds={timer.remaining}
         timerActive={timer.running}
         timerLabel={timer.label ?? undefined}

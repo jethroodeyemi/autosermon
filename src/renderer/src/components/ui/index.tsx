@@ -818,6 +818,8 @@ const ModalFrame: React.FC<ModalProps> = ({ onClose, title, sub, width = 640, al
   const body = useRef<HTMLDivElement>(null)
   // Read at the first render, before a field inside takes the keyboard with autoFocus.
   const [returnTo] = useState(() => document.activeElement)
+  // Only a title and buttons: as much space under the title as over it.
+  const padding = bodyPadding ?? (children === null || children === undefined || children === false ? '0 0 14px' : undefined)
 
   useEscapeLayer(true, onClose)
 
@@ -894,7 +896,7 @@ const ModalFrame: React.FC<ModalProps> = ({ onClose, title, sub, width = 640, al
         <div
           ref={body}
           className={s.modalBody}
-          style={bodyPadding ? { padding: bodyPadding } : undefined}
+          style={padding ? { padding } : undefined}
           tabIndex={-1}
           data-modal-body=""
         >
@@ -923,7 +925,6 @@ export const ConfirmDialog: React.FC<{
     title={title}
     width={440}
     zIndex={95}
-    bodyPadding={message ? undefined : '0'}
     footer={
       <>
         {/* Enter answers it, but never with a deletion: a destructive one waits on Cancel. */}

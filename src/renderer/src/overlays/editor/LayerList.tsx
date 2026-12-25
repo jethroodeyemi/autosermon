@@ -40,8 +40,6 @@ export const LAYER_KIND_NAME: Record<LayerKind, string> = {
 export interface LayerListProps {
   layers: Layer[]
   selection: string[]
-  /** Layers that are always shown and never locked (a theme's own words): their eye and padlock are off. */
-  held?: string[]
   /** Command or Ctrl toggles a layer, Shift takes a run of them: see layer-select. */
   onSelect: (id: string, how: PickHow) => void
   onToggleVisible: (id: string) => void
@@ -53,7 +51,6 @@ export interface LayerListProps {
 export const LayerList: React.FC<LayerListProps> = ({
   layers,
   selection,
-  held = [],
   onSelect,
   onToggleVisible,
   onToggleLock,
@@ -125,10 +122,9 @@ export const LayerList: React.FC<LayerListProps> = ({
               <button
                 type="button"
                 className={s.eyeBtn}
-                title={held.includes(l.id) ? 'Always shown' : l.visible ? 'Hide layer' : 'Show layer'}
+                title={l.visible ? 'Hide layer' : 'Show layer'}
                 aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`}
                 aria-pressed={!l.visible}
-                disabled={held.includes(l.id)}
                 onClick={(e) => {
                   e.stopPropagation()
                   onToggleVisible(l.id)
@@ -148,10 +144,9 @@ export const LayerList: React.FC<LayerListProps> = ({
               <button
                 type="button"
                 className={cx(s.lockBtn, l.locked && s.lockBtnOn)}
-                title={l.locked ? 'Locked: it stays where it is. Click to unlock' : 'Lock in place'}
+                title={l.locked ? 'Unlock' : 'Lock'}
                 aria-label={l.locked ? `Unlock ${l.name}` : `Lock ${l.name}`}
                 aria-pressed={l.locked}
-                disabled={held.includes(l.id)}
                 onClick={(e) => {
                   e.stopPropagation()
                   onToggleLock(l.id)

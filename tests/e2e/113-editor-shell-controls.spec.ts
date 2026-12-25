@@ -616,7 +616,7 @@ test.describe('Done and the ⋯ menu', () => {
     await expect.poll(async () => (await savedItem()).slides[0].layers.length).toBe(5)
 
     await saveMenu(scope, 'Discard changes')
-    await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes' }).click()
+    await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
     await expect(layerRows(scope), 'the layers added were not taken back').toHaveCount(3)
     await expect(toast('Changes discarded')).toBeVisible()
     expect(await pickedRows(scope), 'the new layer was still picked').toEqual([])
@@ -933,7 +933,7 @@ test.describe('The entry rail’s menu', () => {
     await contextMenu(entry(scope, MTHEME_A))
     await menuItem('Delete').click()
     const dialog = h.page.getByRole('dialog', { name: `Delete “${P} Message A”?` })
-    await expect(dialog.getByText('1 message will use the first theme left.')).toBeVisible()
+    await expect(dialog.getByText('Used by 1 message')).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
     expect((await messageThemes()).some((t) => t.id === MTHEME_A), 'Cancel deleted it').toBe(true)
@@ -949,8 +949,7 @@ test.describe('The entry rail’s menu', () => {
     await contextMenu(entry(scope, MTHEME_B))
     await menuItem('Delete').click()
     const last = h.page.getByRole('dialog', { name: `Delete “${P} Message B”?` })
-    await expect(last.getByText('This cannot be undone.')).toBeVisible()
-    await expect(last.getByText(/will use the first theme/)).toHaveCount(0)
+    await expect(last.getByText(/^Used by/)).toHaveCount(0)
     await last.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(async () => (await messageThemes()).some((t) => t.id === MTHEME_B)).toBe(false)
     await expect(entry(scope, MTHEME_B)).toHaveCount(0)
@@ -976,7 +975,7 @@ test.describe('The entry rail’s menu', () => {
     await contextMenu(entry(scope, THEME_B))
     await menuItem('Delete').click()
     const dialog = h.page.getByRole('dialog', { name: `Delete “${P} Theme B”?` })
-    await expect(dialog.getByText('This cannot be undone.')).toBeVisible()
+    await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(async () => (await themesNow()).some((t) => t.id === THEME_B)).toBe(false)
     await expect(entry(scope, THEME_B)).toHaveCount(0)
@@ -1316,7 +1315,7 @@ test.describe('Pictures and videos from the media window', () => {
   })
 
   test.afterAll(async () => {
-    for (const a of [pictureA, pictureB, clip]) if (a) await invoke(h.page, 'media:delete', a.id).catch(() => undefined)
+    for (const a of [pictureA, pictureB, clip]) if (a) await invoke(h.page, 'media:delete', a.id, 'permanently').catch(() => undefined)
   })
 
   test('the Media tool lists pictures and videos, and Add stays off until a file is picked', async () => {
@@ -1457,7 +1456,7 @@ test.describe('Pictures and videos from the media window', () => {
         .poll(async () => (await slideLayers()).find((l) => l.id === video))
         .toMatchObject({ kind: 'video', assetId: other.id })
     } finally {
-      await invoke(h.page, 'media:delete', other.id).catch(() => undefined)
+      await invoke(h.page, 'media:delete', other.id, 'permanently').catch(() => undefined)
     }
   })
 

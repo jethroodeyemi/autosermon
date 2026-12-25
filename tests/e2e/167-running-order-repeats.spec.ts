@@ -127,9 +127,9 @@ test('Shift-click in a filtered deck picks only the slides shown', async () => {
   // The item opened on its first slide, which is where the range starts.
   await card(4).click({ modifiers: ['Shift'] })
   await card(4).press('Delete')
-  const dialog = page.getByRole('dialog', { name: 'Delete slides' })
   // Slides 0, 2 and 4: the two the filter hides are not among them.
-  await expect(dialog).toContainText('Delete 3 slides')
+  const dialog = page.getByRole('dialog', { name: 'Delete 3 slides?' })
+  await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await store('setSlideFilter', '')
 })

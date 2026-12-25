@@ -14,6 +14,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
 import { goToNextMarks } from '@shared/go-to-next'
+import { itemSize } from '@shared/sizes'
 import { Button, DisabledIcon, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
 import { CARD_FRAME, deckSized } from './deckSize'
@@ -501,6 +502,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
   const operator = useOperatorScroll(scroller)
   useFollowLive(scroller, liveIndex === null ? null : `[data-slide-index="${liveIndex}"]`, operator)
 
+  const { width: pageWidth, height: pageHeight } = itemSize(item)
   // Made again only when what it shows changes, so the memoised body is not drawn again for it.
   const newTile = useMemo(
     () =>
@@ -509,14 +511,14 @@ const SlideGridView: React.FC<SlideGridProps> = ({
           type="button"
           className={s.newTile}
           // Sized as a card is, so it follows the Size slider with them.
-          style={{ width: deckSized(thumbWidth - CARD_FRAME, CARD_FRAME) }}
+          style={{ width: deckSized(thumbWidth - CARD_FRAME, CARD_FRAME), aspectRatio: `${pageWidth} / ${pageHeight}` }}
           onClick={onNewSlide}
         >
           <span className={s.newTilePlus}>+</span>
           New slide
         </button>
       ) : undefined,
-    [onNewSlide, thumbWidth, view]
+    [onNewSlide, pageHeight, pageWidth, thumbWidth, view]
   )
 
   const wrap = (children: React.ReactNode, fit = false): React.ReactElement => (

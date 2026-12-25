@@ -319,7 +319,7 @@ function useTranscriptionCapture(): CaptureState {
           syncCapture(captureInputs(useStore.getState()), true)
         } else {
           publish({
-            error: 'Still no microphone access. Allow it in system privacy settings.',
+            error: 'Microphone access was denied. Allow it in system privacy settings.',
             denied: true
           })
         }

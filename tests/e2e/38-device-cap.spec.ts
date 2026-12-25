@@ -16,12 +16,11 @@
  *      sellable plans. A warning that is always on is furniture.
  *   3. It reports the plan in force, not the one that was paid for: a lapsed
  *      Pro subscription is a one-device account and must say so.
- *   4. It names the only action that frees a seat. The gateway counts devices,
- *      not sessions — `/api/v1/device/revoke`, which the Sign out button on
- *      this page calls, revokes the session and leaves the Device row standing
- *      — so "sign out and sign in over there" does not work, and the note must
- *      not imply it does. The button beside it opens the workspace, which is
- *      where a seat is genuinely released.
+ *   4. The button beside it opens the workspace, the only place that frees a
+ *      seat. The gateway counts devices, not sessions — `/api/v1/device/revoke`,
+ *      which the Sign out button on this page calls, revokes the session and
+ *      leaves the Device row standing — so "sign out and sign in over there"
+ *      does not work.
  *
  * The first test drives the state the main process itself loaded from disk, so
  * the path from account.json through the IPC snapshot to the rendered warning
@@ -147,17 +146,7 @@ test.describe('the snapshot the main process loaded', () => {
     await openAccountPage()
     await expect(seatMeter()).toContainText('1 / 1')
     await expect(capNote()).toBeVisible()
-    await expect(capNote()).toContainText('Free covers one device')
-  })
-
-  test('the warning names the workspace, not the Sign out button beside it', async () => {
-    await openAccountPage()
-    const text = (await capNote().textContent()) ?? ''
-    // Signing out here revokes the session; the gateway counts Device rows, so
-    // the seat survives it. Telling an operator to sign out would send them
-    // round a loop that ends where it started.
-    expect(text).toContain('workspace')
-    expect(text).toMatch(/signing out here .*keeps the seat/i)
+    await expect(capNote()).toContainText('Device limit reached')
   })
 
   test('Manage devices opens the workspace, where a seat can be released', async () => {
@@ -192,8 +181,6 @@ interface Rung {
   cap: number
   /** A device count that is genuinely under the cap. */
   below: number
-  /** What a bigger plan would give, when one is on sale. */
-  upgrade: string | null
 }
 
 /**
@@ -205,11 +192,9 @@ interface Rung {
  * fails loudly if the pricing page ever moves.
  */
 const LADDER: Rung[] = [
-  { plan: 'free', cap: 1, below: 0, upgrade: 'Standard covers 2.' },
-  { plan: 'standard', cap: 2, below: 1, upgrade: 'Pro covers 3.' },
-  // Nothing sellable sits above Pro: Scale is quoted, so the note must not
-  // dangle it as a fix an operator could click towards.
-  { plan: 'pro', cap: 3, below: 2, upgrade: null }
+  { plan: 'free', cap: 1, below: 0 },
+  { plan: 'standard', cap: 2, below: 1 },
+  { plan: 'pro', cap: 3, below: 2 }
 ]
 
 test.describe('every plan on sale', () => {
@@ -217,7 +202,7 @@ test.describe('every plan on sale', () => {
     for (const rung of LADDER) expect(PLANS[rung.plan].limits.devices).toBe(rung.cap)
   })
 
-  for (const { plan, cap, below, upgrade } of LADDER) {
+  for (const { plan, cap, below } of LADDER) {
     const name = PLANS[plan].name
 
     test(`${name}: ${below} of ${cap} devices says nothing about the cap`, async () => {
@@ -235,17 +220,7 @@ test.describe('every plan on sale', () => {
       await expect(seatMeter()).toContainText(`${cap} / ${cap}`)
       await expect(capNote()).toBeVisible()
 
-      const text = (await capNote().textContent()) ?? ''
-      expect(text).toContain(name)
-      expect(text).toContain('To add a computer, release a seat in the workspace')
-      // The operator is one of the devices in that count, which is what stops
-      // them hunting for a machine that has gone missing.
-      if (cap > 1) expect(text).toContain(`All ${cap} ${name} device seats are in use`)
-
-      if (upgrade) expect(text).toContain(upgrade)
-      // Pro has nowhere to upgrade to, so it must offer nothing.
-      else expect(text).not.toMatch(/covers|Scale/)
-
+      await expect(capNote()).toContainText('Device limit reached')
       await expect(capNote().getByRole('button', { name: 'Manage devices' })).toBeVisible()
     })
   }
@@ -260,7 +235,7 @@ test.describe('states that are easy to report wrongly', () => {
     // count is over the cap and the next sign-in is refused all the same.
     await setAccount(seated('standard', 3))
     await openAccountPage()
-    await expect(capNote()).toContainText('3 devices are signed in; Standard covers 2.')
+    await expect(capNote()).toContainText('Over the device limit')
     // The meter is a fraction of the allowance, so an over-full one is full.
     await expect(seatMeter()).toContainText('3 / 2')
   })
@@ -271,9 +246,7 @@ test.describe('states that are easy to report wrongly', () => {
     await setAccount(seated('pro', 1, { active: false }))
     await openAccountPage()
     await expect(seatMeter()).toContainText('1 / 1')
-    const text = (await capNote().textContent()) ?? ''
-    expect(text).toContain('Free covers one device')
-    expect(text).not.toContain('Pro')
+    await expect(capNote()).toContainText('Device limit reached')
   })
 
   test('a signed-out install is never told this computer holds a seat', async () => {

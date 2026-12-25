@@ -334,8 +334,8 @@ describe('a library from before verses were set in themes', () => {
     expect(categoryOf(after.themes.find((t) => t.id === 'layout-notes')!, after.themeCategories)).toBe(SYSTEM_CATEGORY_ID)
 
     // System and My themes stay; they can be renamed.
-    await expect(lib.call('library:deleteThemeCategory', SYSTEM_CATEGORY_ID)).rejects.toThrow(/stay/)
-    await expect(lib.call('library:deleteThemeCategory', MY_THEMES_CATEGORY_ID)).rejects.toThrow(/stay/)
+    await expect(lib.call('library:deleteThemeCategory', SYSTEM_CATEGORY_ID)).rejects.toThrow(/cannot be deleted/)
+    await expect(lib.call('library:deleteThemeCategory', MY_THEMES_CATEGORY_ID)).rejects.toThrow(/cannot be deleted/)
     const renamed = await lib.call<ThemeCategory>('library:saveThemeCategory', { ...after.themeCategories.find((c) => c.id === MY_THEMES_CATEGORY_ID)!, name: 'Ours' })
     expect(renamed).toMatchObject({ id: MY_THEMES_CATEGORY_ID, name: 'Ours', system: true })
     await library.dispose?.()

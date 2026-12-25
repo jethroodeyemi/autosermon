@@ -151,7 +151,7 @@ const row = (name: string): Locator => page.getByRole('row').filter({ has: page.
 /** What the timer reads, beside its name on the row of the session running on it. */
 const rowTime = (name: string): Locator => row(name).locator('[data-session-time]')
 /** The header's choice of the timer the loaded schedule runs on. */
-const timerButton = (): Locator => page.getByTitle('The timer these sessions run on')
+const timerButton = (): Locator => page.getByRole('button', { name: /^Timer: / })
 const dialogOf = (name: string | RegExp): Locator => page.getByRole('dialog', { name })
 const toast = (text: string | RegExp): Locator => page.getByRole('status').filter({ hasText: text })
 
@@ -538,14 +538,14 @@ test.describe('the schedule table', () => {
 
     await row('Menu Welcome').click({ button: 'right' })
     await page.getByRole('menu').getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
-    await expect.poll(names).toEqual(['Menu Welcome', 'Menu Welcome (copy)', 'Menu Praise', 'Menu Sermon'])
-    const copy = (await savedSession(sch.id, 'Menu Welcome (copy)'))!
+    await expect.poll(names).toEqual(['Menu Welcome', 'Menu Welcome copy', 'Menu Praise', 'Menu Sermon'])
+    const copy = (await savedSession(sch.id, 'Menu Welcome copy'))!
     expect(copy.id).not.toBe(sch.sessions[0].id)
     expect(copy.duration).toBe(300)
 
-    await row('Menu Welcome (copy)').click({ button: 'right' })
+    await row('Menu Welcome copy').click({ button: 'right' })
     await page.getByRole('menu').getByRole('menuitem', { name: 'Delete', exact: true }).click()
-    await dialogOf('Delete “Menu Welcome (copy)”?').getByRole('button', { name: 'Delete', exact: true }).click()
+    await dialogOf('Delete “Menu Welcome copy”?').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(names).toEqual(['Menu Welcome', 'Menu Praise', 'Menu Sermon'])
 
     await row('Menu Sermon').click({ button: 'right' })
@@ -591,11 +591,11 @@ test.describe('the schedule table', () => {
     await row('Reset Praise').getByRole('button', { name: 'Start', exact: true }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Reset Praise'))?.triggered).toBe(true)
     expect((await programState()).content?.type, 'the trigger did not put its slide up').toBe('slide')
-    await expect(row('Reset Praise').getByText('◈ trigger')).toHaveAttribute('title', /already fired/)
+    await expect(row('Reset Praise').getByText('◈ trigger')).toHaveAttribute('title', /already used/)
     await invoke(page, 'timer:pause')
 
     await page.getByRole('button', { name: 'Reset triggers' }).click()
-    await expect(toast('Slide triggers re-armed.')).toBeVisible()
+    await expect(toast('Slide triggers reset.')).toBeVisible()
     await expect.poll(async () => (await savedSession(sch.id, 'Reset Praise'))?.triggered).toBe(false)
     await expect(row('Reset Praise').getByText('◈ trigger')).toHaveAttribute('title', 'Slide trigger armed')
     // The service goes on: the session is still the current one.
@@ -615,7 +615,7 @@ test.describe('the schedule table', () => {
     await load(sch)
     await invoke(page, 'timer:set', { triggerOnce: true })
     await row('Once Praise').getByRole('button', { name: 'Start', exact: true }).click()
-    await expect(row('Once Praise').getByText('◈ trigger')).toHaveAttribute('title', /already fired/)
+    await expect(row('Once Praise').getByText('◈ trigger')).toHaveAttribute('title', /already used/)
     await invoke(page, 'timer:pause')
 
     await page.getByRole('switch', { name: 'Trigger once' }).click()
@@ -712,7 +712,7 @@ test.describe('the session dialog', () => {
     expect(((await programState()).content as { slideIndex: number }).slideIndex).toBe(2)
   })
 
-  test('Auto live: following the setting shows what the item takes of it, one is taken out or added, Nothing and Use the setting go back', async () => {
+  test('Auto live: following the setting shows what the item takes of it, one is taken out or added, None and Default go back', async () => {
     const original = (await settings()).bible.general.autoLiveKinds
     await invoke(page, 'settings:patch', { bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
     const sch = await makeSchedule('Auto')
@@ -725,7 +725,7 @@ test.describe('the session dialog', () => {
     }
 
     await edit()
-    await pressed('Use the setting', true)
+    await pressed('Default', true)
     // A singing item has its slides, and holds verses and notes back over them.
     await pressed('Slides', true)
     await pressed('Verses', false)
@@ -733,7 +733,7 @@ test.describe('the session dialog', () => {
     await pressed('Quotes', false)
 
     await pill('Verses').click()
-    await pressed('Use the setting', false)
+    await pressed('Default', false)
     await pressed('Verses', true)
     await pressed('Slides', true)
     await pill('Slides').click()
@@ -744,27 +744,26 @@ test.describe('the session dialog', () => {
     await expect.poll(async () => (await savedSession(sch.id, 'Auto Praise'))?.autoLive).toEqual(['verse', 'quote'])
 
     await edit()
-    await pressed('Use the setting', false)
+    await pressed('Default', false)
     await pressed('Verses', true)
     await pressed('Quotes', true)
     await pressed('Slides', false)
     await pill('Verses').click()
     await pressed('Verses', false)
-    await pill('Nothing').click()
-    await pressed('Nothing', true)
+    await pill('None').click()
+    await pressed('None', true)
     await pressed('Quotes', false)
-    await expect(dlg.getByText('Nothing goes live automatically')).toBeVisible()
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Auto Praise'))?.autoLive).toEqual([])
-    await expect(row('Auto Praise').getByText('Nothing auto')).toBeVisible()
+    await expect(row('Auto Praise').getByText('Auto: none')).toBeVisible()
 
     await edit()
-    await pill('Use the setting').click()
-    await pressed('Use the setting', true)
+    await pill('Default').click()
+    await pressed('Default', true)
     await pressed('Slides', true)
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect.poll(async () => (await savedSession(sch.id, 'Auto Praise'))?.autoLive).toBeUndefined()
-    await expect(row('Auto Praise').getByText('Nothing auto')).toHaveCount(0)
+    await expect(row('Auto Praise').getByText('Auto: none')).toHaveCount(0)
     await invoke(page, 'settings:patch', { bible: { general: { autoLiveKinds: original } } })
   })
 
@@ -804,12 +803,10 @@ test.describe('the session dialog', () => {
     const dlg = dialogOf('Edit session')
     const link = chooser(dlg, 'Presentation or playlist')
     await expect(link).toHaveText('None')
-    await expect(dlg.getByText('No slides are followed')).toBeVisible()
     for (const gone of ['Songs', 'Service item']) await expect(chooser(dlg, gone), `${gone} is still asked`).toHaveCount(0)
     await expect(chooser(dlg, 'Trigger presentation')).toHaveAttribute('data-value', item.id)
 
     await pick(dlg, 'Presentation or playlist', 'playlist:s129-playlist')
-    await expect(dlg.getByText('Auto follows it as it is sung or spoken')).toBeVisible()
     await expect(chooser(dlg, 'Trigger presentation'), 'linking a playlist took the trigger off').toHaveAttribute('data-value', item.id)
     await dlg.getByRole('button', { name: 'Save session' }).click()
     await expect(dlg).toBeHidden()

@@ -22,6 +22,8 @@
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Id, Playlist, ServiceItem } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
+import { itemSize } from '@shared/sizes'
 import { Button, Empty, cx } from '@/components/ui'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { SlideBody, useMediaDrop, type SlideEntry } from './SlideGrid'
@@ -42,6 +44,7 @@ import {
   guessUnits,
   readingOnScroll,
   sectionHeight,
+  shapedUnits,
   sectionOffsets,
   sectionsToDraw,
   spySection,
@@ -306,6 +309,12 @@ const DeckHeading = React.memo(function DeckHeading({ entry, name }: { entry: nu
 
 /* ------------------------------------------------------------ the deck */
 
+/** The height of an item's slides over their width. */
+const ratioOf = (item: ServiceItem | null | undefined): number => {
+  const { width, height } = item ? itemSize(item) : CANVAS
+  return height / width
+}
+
 const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   playlist,
   itemById,
@@ -388,6 +397,8 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   const cardWidth = view === 'grid' ? fittedCardWidth(across, thumbWidth) : thumbWidth
   const guessed = useMemo(() => guessUnits(cardWidth), [cardWidth])
   const units = measuredUnits && measuredUnits.thumbWidth === cardWidth ? measuredUnits : guessed
+  /** Each item's slides, their height over their width: a card is drawn in its slide's shape. */
+  const ratios = useMemo(() => sections.map((sec) => ratioOf(sec.item)), [sections])
   const layout = `${view}:${cardWidth}:${perRow}`
 
   /*
@@ -399,15 +410,15 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
   const [measures, setMeasures] = useState(0)
   const heights = useMemo(
     () =>
-      sections.map((sec) => {
+      sections.map((sec, i) => {
         const count = sec.entries.length
         const was = measured.current.get(sec.key)
         if (sec.item && was && was.layout === layout && was.itemId === sec.item.id && was.count === count) return was.height
-        return sectionHeight({ kind: sec.item ? 'item' : 'heading', count }, view, perRow, units)
+        return sectionHeight({ kind: sec.item ? 'item' : 'heading', count }, view, perRow, shapedUnits(units, cardWidth, ratios[i]!))
       }),
     // `measures` counts the changes to `measured`, which is read here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sections, view, perRow, units, layout, measures]
+    [sections, ratios, view, perRow, units, layout, measures]
   )
   const offsets = useMemo(() => sectionOffsets(heights), [heights])
 
@@ -474,7 +485,9 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
           const field = v === 'grid' ? 'card' : 'row'
           setUnits((was) => {
             const base = was && was.thumbWidth === tw ? was : { ...guessUnits(tw), thumbWidth: tw }
-            return base === was && Math.abs(base[field] - size) < 0.5 ? was : { ...base, [field]: size }
+            // As a 16:9 card would be: another item's slides may be of another shape.
+            const usual = v === 'grid' ? size - (shapedUnits(base, tw, ratioOf(sec.item)).card - base.card) : size
+            return base === was && Math.abs(base[field] - usual) < 0.5 ? was : { ...base, [field]: usual }
           })
         }
       }
@@ -673,6 +686,7 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
     if (!sec.item) return <DeckHeading key={sec.key} entry={sec.entry} name={sec.name} />
     const open = i === openAt
     const count = sec.entries.length
+    const own = shapedUnits(units, cardWidth, ratios[i]!)
     /*
      * The open item whole, as the deck of one item draws it: every card of it
      * there to click, focus and follow, wherever the deck is scrolled. Another
@@ -680,12 +694,12 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
      */
     const cards = open
       ? { start: 0, end: count }
-      : cardsToDraw(count, view, perRow, units, offsets[i]!, band.top, band.height, ahead + BAND_STEP)
+      : cardsToDraw(count, view, perRow, own, offsets[i]!, band.top, band.height, ahead + BAND_STEP)
     // Whole rows either side: cardsToDraw starts a range at the start of a row.
     const per = view === 'grid' ? perRow : 1
     const rows = Math.ceil(count / per)
-    const padBefore = rowsHeight(Math.floor(cards.start / per), view, units)
-    const padAfter = rowsHeight(rows - Math.ceil(Math.min(cards.end, count) / per), view, units)
+    const padBefore = rowsHeight(Math.floor(cards.start / per), view, own)
+    const padAfter = rowsHeight(rows - Math.ceil(Math.min(cards.end, count) / per), view, own)
     return (
       <DeckSection
         key={sec.key}

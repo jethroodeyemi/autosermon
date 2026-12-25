@@ -15,6 +15,7 @@
  */
 import type { Id, Macro, Slide, SlideAction, SlideActionDraft } from './types'
 import { makeId } from './defaults'
+import { describeSwitcherAction, readSwitcherAction } from './switcher-actions'
 
 /** More than any slide needs; a list longer than this is not one an operator built. */
 export const MAX_SLIDE_ACTIONS = 24
@@ -26,8 +27,6 @@ const CLEAR_TARGETS = ['all', 'slide', 'media', 'props', 'messages', 'videoInput
 const TIMER_OPS = ['start', 'pause', 'reset', 'next'] as const
 const CAPTURE_TARGETS = ['stream', 'recording'] as const
 const CAPTURE_OPS = ['start', 'stop'] as const
-/** An ATEM numbers its macros from 0, and has at most a hundred. */
-const ATEM_MACROS = 100
 
 type ClearTarget = Extract<SlideAction, { kind: 'clear' }>['target']
 type TimerOp = Extract<SlideAction, { kind: 'timer' }>['op']
@@ -110,19 +109,10 @@ export const coerceSlideAction = (raw: unknown): SlideAction | null => {
       return (CAPTURE_TARGETS as readonly unknown[]).includes(raw.target) && (CAPTURE_OPS as readonly unknown[]).includes(raw.op)
         ? { id, kind: 'capture', target: raw.target as CaptureAction['target'], op: raw.op as CaptureAction['op'] }
         : null
-    case 'switcher':
-      if (raw.op === 'cut') {
-        const source = ref(raw.source)
-        return source ? { id, kind: 'switcher', op: 'cut', source } : null
-      }
-      if (raw.op === 'macro') {
-        const index = raw.index
-        return typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < ATEM_MACROS
-          ? { id, kind: 'switcher', op: 'macro', index }
-          : null
-      }
-      if (raw.op === 'black') return typeof raw.on === 'boolean' ? { id, kind: 'switcher', op: 'black', on: raw.on } : null
-      return null
+    case 'switcher': {
+      const call = readSwitcherAction(raw)
+      return call && { id, kind: 'switcher', ...call }
+    }
     default:
       return null
   }
@@ -192,6 +182,8 @@ export interface ActionNames {
   videoInput?: (id: Id) => string | undefined
   /** A switcher source by its key: "Camera 2", "Slides". */
   source?: (key: string) => string | undefined
+  /** A sound of the switcher's by its channel: "Pulpit mic". */
+  channel?: (id: string) => string | undefined
   /** An ATEM macro by its index. */
   atemMacro?: (index: number) => string | undefined
 }
@@ -245,12 +237,7 @@ export const describeSlideAction = (action: SlideAction, names: ActionNames = {}
     case 'capture':
       return CAPTURE_LABEL[action.target][action.op]
     case 'switcher':
-      if (action.op === 'cut') return `Cut to ${quoted(names.source?.(action.source))}`
-      if (action.op === 'macro') {
-        const name = names.atemMacro?.(action.index)
-        return `ATEM macro ${name ? `“${name}”` : action.index + 1}`
-      }
-      return action.on ? 'Fade to black' : 'Up from black'
+      return describeSwitcherAction(action, names)
   }
 }
 

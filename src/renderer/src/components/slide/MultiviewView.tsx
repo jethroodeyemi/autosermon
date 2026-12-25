@@ -12,7 +12,9 @@
  */
 import React from 'react'
 import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
-import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { isAudienceOutput, isLiveOutput, isStageOutput, stageLayoutFor } from '@shared/stage'
+import { sizeOf } from '@shared/sizes'
+import { LivePlate } from './LivePlate'
 import { ProgramView } from './ProgramView'
 import { StageView } from './StageView'
 
@@ -74,12 +76,18 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
    * and its tile would take the one player the panel allows, leaving the
    * wall the room watches as a poster. Every other tile is drawn still.
    */
-  const order = [...shown.filter((o) => o.enabled && !isStageOutput(o)), ...shown.filter((o) => o.enabled && isStageOutput(o))]
+  const order = [...shown.filter((o) => o.enabled && isAudienceOutput(o)), ...shown.filter((o) => o.enabled && isStageOutput(o))]
   const moving = new Set((live === undefined ? order : order.slice(0, live)).map((o) => o.id))
 
   const columns = multiviewColumns(shown.length)
   const gap = Math.max(2, Math.round(width * 0.006))
   const tileWidth = Math.max(0, Math.floor((width - gap * (columns - 1)) / columns))
+  // Every tile the same: a screen of another shape is whole in the middle of its own.
+  const tileHeight = (tileWidth * 9) / 16
+  const pictureWidth = (output: Output): number => {
+    const { width: w, height: h } = sizeOf(output)
+    return Math.min(tileWidth, (tileHeight * w) / h)
+  }
 
   if (shown.length === 0) {
     return (
@@ -123,14 +131,19 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
         per screen.
       */}
       {shown.map((output) => (
-        <div key={output.id} style={{ position: 'relative', lineHeight: 0 }}>
-          {isStageOutput(output) ? (
+        <div
+          key={output.id}
+          style={{ position: 'relative', lineHeight: 0, height: tileHeight, overflow: 'hidden', display: 'grid', placeItems: 'center' }}
+        >
+          {isLiveOutput(output) ? (
+            <LivePlate width={pictureWidth(output)} height={(pictureWidth(output) * sizeOf(output).height) / sizeOf(output).width} />
+          ) : isStageOutput(output) ? (
             <StageView
               layout={stageLayoutFor(stageLayouts, output)}
               state={state}
               output={output}
               themes={themes}
-              width={tileWidth}
+              width={pictureWidth(output)}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}
@@ -146,7 +159,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               state={state}
               output={output}
               themes={themes}
-              width={tileWidth}
+              width={pictureWidth(output)}
               timerSeconds={timerSeconds}
               timerActive={timerActive}
               timerLabel={timerLabel}

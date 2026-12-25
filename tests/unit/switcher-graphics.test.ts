@@ -9,7 +9,8 @@ import { coerceStreamSettings, defaultStreamSettings, keyedOnAir } from '../../s
 import { BROADCAST, broadcastLooks, dummyBrand } from '../fixtures/broadcast-looks'
 import { applyThemeToSlide } from '../../src/renderer/src/lib/theme'
 import { verseSlide } from '../../src/shared/verse-slide'
-import type { AtemView, Layer, ProgramContent, Slide } from '../../src/shared/types'
+import type { SwitcherView } from '../../src/shared/switcher'
+import type { Layer, ProgramContent, Slide } from '../../src/shared/types'
 
 const part = (key: string, x: number, y: number, w: number, h: number): SolidPart => ({ key, rect: { x, y, w, h } })
 
@@ -157,15 +158,15 @@ describe('the key colour in a picture', () => {
 })
 
 describe('the switcher keying the graphics input', () => {
-  const view = (keys: Array<{ onAir: boolean; fill: number }>, dsks: Array<{ onAir: boolean; fill: number }> = []): Pick<AtemView, 'me' | 'dsks'> =>
-    ({ me: { keys } as unknown as AtemView['me'], dsks: dsks.map((d) => ({ ...d, tie: false, inTransition: false, rate: 25 })) }) as Pick<AtemView, 'me' | 'dsks'>
+  type Keyed = Array<{ onAir: boolean; fill: string }>
+  const view = (keys: Keyed, dsks: Keyed = []): Pick<SwitcherView, 'keys' | 'dsks'> => ({ keys, dsks }) as unknown as Pick<SwitcherView, 'keys' | 'dsks'>
 
   it('needs a key of that input on air, upstream or downstream', () => {
-    expect(keyedOnAir(view([{ onAir: true, fill: 5 }]), 5)).toBe(true)
-    expect(keyedOnAir(view([{ onAir: false, fill: 5 }]), 5)).toBe(false)
-    expect(keyedOnAir(view([{ onAir: true, fill: 4 }]), 5)).toBe(false)
-    expect(keyedOnAir(view([], [{ onAir: true, fill: 5 }]), 5)).toBe(true)
-    expect(keyedOnAir({ me: null, dsks: [] }, 5)).toBe(false)
+    expect(keyedOnAir(view([{ onAir: true, fill: 'atem:5' }]), 'atem:5')).toBe(true)
+    expect(keyedOnAir(view([{ onAir: false, fill: 'atem:5' }]), 'atem:5')).toBe(false)
+    expect(keyedOnAir(view([{ onAir: true, fill: 'atem:4' }]), 'atem:5')).toBe(false)
+    expect(keyedOnAir(view([], [{ onAir: true, fill: 'atem:5' }]), 'atem:5')).toBe(true)
+    expect(keyedOnAir(view([]), 'atem:5')).toBe(false)
   })
 })
 

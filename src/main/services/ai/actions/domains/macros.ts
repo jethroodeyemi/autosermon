@@ -4,6 +4,7 @@
  */
 import { MACRO_COLORS, MACRO_ICONS, copyOfMacro, isMacroIcon, macroColor, newMacro, nextMacroName, withMacroAdded, withMacroAt, withMacroMoved } from '@shared/macros'
 import { actionKey, describeSlideAction, type ActionNames } from '@shared/slide-actions'
+import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
 import type { Macro, MacroCollection, SlideAction } from '@shared/types'
 import { SLIDE_ACTION_SHAPES, actionNamesFor, buildSlideAction } from '../build'
@@ -138,7 +139,7 @@ export const macroActions: ActionSpec[] = [
     args: object({ macroId: id('Macro'), name: opt(str('Name of the copy.')) }),
     async run(a, env) {
       const source = await R.macro(env, a.macroId)
-      const name = typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy`
+      const name = typeof a.name === 'string' && a.name.trim() ? a.name.trim() : copyName(source.name, (await R.macros(env)).map((m) => m.name))
       const copy = copyOfMacro(source, name)
       const collections = await R.macroCollections(env)
       const holding = collections.filter((c) => c.macroIds.includes(source.id))

@@ -126,14 +126,13 @@ test('a singing item on the church setting shows Slides on, and Slides off is No
   const row = h.page.locator('[role="row"]', { hasText: 'Praise & Worship' }).first()
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
   const dialog = h.page.getByRole('dialog')
-  await expect(dialog.getByRole('button', { name: 'Use the setting' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true')
   // The church's setting, as this item takes it: its slides, and nothing over them.
   await expect(dialog.getByRole('button', { name: 'Slides', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog.getByRole('button', { name: 'Verses', exact: true })).toHaveAttribute('aria-pressed', 'false')
 
   await dialog.getByRole('button', { name: 'Slides', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Nothing', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(dialog.getByText('Nothing goes live automatically')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'None', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await dialog.getByRole('button', { name: 'Save session' }).click()
   await expect(dialog).toBeHidden()
   await expect.poll(async () => (await saved()).autoLive).toEqual([])

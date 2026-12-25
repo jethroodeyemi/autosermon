@@ -19,6 +19,8 @@
  * called Text), the first takes its place, opacity, turn and entrance, and
  * the rest only its style, so they are not stacked on top of each other.
  */
+import { CANVAS } from './defaults'
+import { scaleStyle, sizeFactor, sizeOf } from './sizes'
 import type { Layer, SlideBoxFit, TextLayer, Theme, ThemeTextSlot } from './types'
 
 /** The names the app gives its own text boxes, and the ones the shipped themes style. */
@@ -56,19 +58,27 @@ export const roleOf = (name: string): TextRole | null => {
   return null
 }
 
-/** Every box a theme styles, its main one first. */
+/** The main box's name: Text, unless it has been renamed. */
+export const mainName = (theme: Pick<Theme, 'textName'>): string => theme.textName?.trim() || MAIN_SLOT
+
+/** A theme's main box, deleted or not. */
+export const mainSlot = (theme: Theme): ThemeTextSlot => ({
+  id: MAIN_SLOT_ID,
+  name: mainName(theme),
+  style: theme.textStyle,
+  rect: theme.textRect ?? null,
+  ...(typeof theme.textOpacity === 'number' ? { opacity: theme.textOpacity } : {}),
+  ...(typeof theme.textRotation === 'number' ? { rotation: theme.textRotation } : {}),
+  ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
+  ...(theme.textMotion ? { motion: theme.textMotion } : {}),
+  ...(theme.textHidden ? { hidden: true } : {}),
+  ...(theme.textLocked ? { locked: true } : {}),
+  sampleText: theme.sampleText
+})
+
+/** Every box a theme styles, its main one first; none when all have been deleted. */
 export const themeSlots = (theme: Theme): ThemeTextSlot[] => [
-  {
-    id: MAIN_SLOT_ID,
-    name: MAIN_SLOT,
-    style: theme.textStyle,
-    rect: theme.textRect ?? null,
-    ...(typeof theme.textOpacity === 'number' ? { opacity: theme.textOpacity } : {}),
-    ...(typeof theme.textRotation === 'number' ? { rotation: theme.textRotation } : {}),
-    ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
-    ...(theme.textMotion ? { motion: theme.textMotion } : {}),
-    sampleText: theme.sampleText
-  },
+  ...(theme.textRemoved ? [] : [mainSlot(theme)]),
   ...(theme.textSlots ?? [])
 ]
 
@@ -78,9 +88,10 @@ export interface SlotMatch {
   place: boolean
 }
 
-/** Which theme box each of the slide's text boxes takes, by layer id. */
+/** Which theme box each of the slide's text boxes takes, by layer id; a theme with no boxes leaves them all as they are. */
 export function matchSlots(layers: readonly Layer[], theme: Theme): Map<string, SlotMatch> {
   const slots = themeSlots(theme)
+  if (slots.length === 0) return new Map()
   const byName = new Map<string, number>()
   const byRole = new Map<TextRole, number>()
   slots.forEach((slot, i) => {
@@ -124,10 +135,18 @@ export const slotWords = (slot: ThemeTextSlot): Partial<Pick<Layer, 'opacity' | 
 
 /** A slide's text box as its theme box makes it: the style always; the place and the rest on the one it places. */
 export const styledBySlot = (layer: TextLayer, match: SlotMatch): TextLayer => ({
-  ...layer,
+  ...shownBySlot(layer, match.slot.hidden === true),
   style: { ...match.slot.style },
   ...(match.place ? { ...(match.slot.rect ? { rect: { ...match.slot.rect } } : {}), ...slotWords(match.slot) } : {})
 })
+
+/** Hidden where its theme box is, and shown again by a theme that shows it; one hidden by hand stays hidden. */
+const shownBySlot = (layer: TextLayer, hidden: boolean): TextLayer => {
+  if (hidden) return layer.visible ? { ...layer, visible: false, themeHidden: true } : layer
+  if (!layer.themeHidden) return layer
+  const { themeHidden: _was, ...rest } = layer
+  return { ...rest, visible: true }
+}
 
 /** What a theme's pieces go by in its stack (Theme.stack). */
 export const stackKey = {
@@ -178,7 +197,8 @@ export const isPlainStack = (stack: readonly string[]): boolean => {
  * With `box` (the theme's slide box, shared/slide-box.ts), the slide's own
  * layers the theme does not place, its pictures and the text boxes it leaves
  * where they are, are set in it. `asMade`, for a slide with a look of its own
- * (Slide.ownLook), its text boxes are left as its pictures are.
+ * (Slide.ownLook), its text boxes are left as its pictures are. Words the
+ * theme styles there are sized as on a slide of their own slide's size.
  */
 export const themedLayers = (
   own: readonly Layer[],
@@ -188,11 +208,12 @@ export const themedLayers = (
   asMade = false
 ): Layer[] => {
   const match = asMade ? new Map<string, SlotMatch>() : matchSlots(own, theme)
+  const inBox = box ? sizeFactor(sizeOf(theme), box.page ?? CANVAS) : 1
   const styled = own.map((l): Layer => {
     const m = match.get(l.id)
     if (l.kind !== 'text' || !m) return box ? { ...l, inBox: box } : l
     const next = styledBySlot(l, m)
-    return box && !(m.place && m.slot.rect) ? { ...next, inBox: box } : next
+    return box && !(m.place && m.slot.rect) ? { ...next, style: scaleStyle(next.style, inBox), inBox: box } : next
   })
   const stack = themeStack(theme)
   if (isPlainStack(stack)) return [...themeLayers, ...styled]
@@ -229,7 +250,10 @@ export const themedLayers = (
 /** Every text box of `layers` restyled by `theme`'s boxes; anything else as it is. */
 export const themeTextLayers = (layers: readonly Layer[], theme: Theme): Layer[] => {
   const match = matchSlots(layers, theme)
-  return layers.map((l) => (l.kind === 'text' ? styledBySlot(l, match.get(l.id)!) : l))
+  return layers.map((l) => {
+    const m = match.get(l.id)
+    return l.kind === 'text' && m ? styledBySlot(l, m) : l
+  })
 }
 
 /** The name a new text box gets where `taken` names are already used: Text, then Text 2, Text 3… */

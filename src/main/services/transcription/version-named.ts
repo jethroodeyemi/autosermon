@@ -10,7 +10,7 @@
  * This is not the requests layer (requests/grammar.ts), which hears the desk
  * being asked for a version and refuses "in the Amplified it says…" on purpose.
  * That rule stands for the desk; this one follows the reading, and is its own
- * setting (Settings → Bible, "Switch to a version the preacher names").
+ * setting (Settings → Bible & AI, "Switch translation when named").
  *
  * Settled words only, and only a name among the words that just arrived: the
  * paragraph is handed over again every time it grows, and a name read twice

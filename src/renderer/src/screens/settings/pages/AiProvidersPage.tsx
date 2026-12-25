@@ -209,7 +209,6 @@ export const AiProvidersPage: React.FC = () => {
           />
           <SwitchRow
             label="AI assistant"
-            desc="Can run actions on your behalf"
             checked={settings.ai.assistantEnabled}
             onChange={(assistantEnabled) => void patchSettings({ ai: { assistantEnabled } })}
           />
@@ -245,7 +244,7 @@ export const AiProvidersPage: React.FC = () => {
                 title={
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {p.name}
-                    {isDefault ? <Badge title="Used unless a template overrides it">Default</Badge> : null}
+                    {isDefault ? <Badge>Default</Badge> : null}
                   </span>
                 }
                 desc={p.blurb}
@@ -284,7 +283,7 @@ export const AiProvidersPage: React.FC = () => {
               title={
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   {p.name}
-                  {isDefault ? <Badge title="Used unless a template overrides it">Default</Badge> : null}
+                  {isDefault ? <Badge>Default</Badge> : null}
                 </span>
               }
               desc={p.blurb}

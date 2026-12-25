@@ -221,26 +221,30 @@ describe('keeping actions', () => {
     expect('actions' in coerceSlide(slide([{ kind: 'nope' }]))!).toBe(false)
   })
 
-  it('an export carries a media action’s picture, and an import points the action at it', () => {
-    const s = coerceSlide(slide([{ id: 'm', kind: 'media', assetId: 'old-asset' }, { id: 'p', kind: 'prop', propId: 'prop-1', show: true }]))!
+  it('an export carries a media action’s picture and an audio action’s sound, and an import points the actions at them', () => {
+    const s = coerceSlide(
+      slide([{ id: 'm', kind: 'media', assetId: 'old-asset' }, { id: 's', kind: 'audio', assetId: 'old-sound' }, { id: 'p', kind: 'prop', propId: 'prop-1', show: true }])
+    )!
     const assets = new Set<string>()
     collectSlideAssets([s], assets)
-    expect([...assets]).toEqual(['old-asset'])
+    expect([...assets]).toEqual(['old-asset', 'old-sound'])
 
     const remap = createRemap()
     remap.keep('old-asset', 'new-asset')
+    remap.keep('old-sound', 'new-sound')
     const ctx: ImportContext = { remap, isBuiltIn: () => false, hasAsset: () => false }
     const [item] = reidItems([{ id: 'i', kind: 'presentation', name: 'x', color: '#fff', tags: [], slides: [s], createdAt: 0, updatedAt: 0 }], ctx)
     relinkItems([item], ctx)
     expect(item.slides[0].actions).toEqual([
       { id: 'm', kind: 'media', assetId: 'new-asset' },
+      { id: 's', kind: 'audio', assetId: 'new-sound' },
       // A prop keeps its id: the same library still has it, and elsewhere it is skipped when run.
       { id: 'p', kind: 'prop', propId: 'prop-1', show: true }
     ])
   })
 
-  it('an import drops a media action whose picture did not come and is not here', () => {
-    const s = coerceSlide(slide([{ id: 'm', kind: 'media', assetId: 'nowhere' }]))!
+  it('an import drops a media or audio action whose file did not come and is not here', () => {
+    const s = coerceSlide(slide([{ id: 'm', kind: 'media', assetId: 'nowhere' }, { id: 's', kind: 'audio', assetId: 'nowhere-either' }]))!
     const ctx: ImportContext = { remap: createRemap(), isBuiltIn: () => false, hasAsset: () => false }
     const [item] = reidItems([{ id: 'i', kind: 'presentation', name: 'x', color: '#fff', tags: [], slides: [s], createdAt: 0, updatedAt: 0 }], ctx)
     relinkItems([item], ctx)
@@ -252,9 +256,10 @@ describe('keeping actions', () => {
     const used = assetsInUse({
       items: [{ id: 'i', kind: 'presentation', name: 'x', color: '#fff', tags: [], slides: [s], createdAt: 0, updatedAt: 0 }],
       themes: [],
-      layouts: [],
       props: [],
-      messageThemes: []
+      messageThemes: [],
+      macros: [],
+      timers: []
     })
     expect(used.has('asset-9')).toBe(true)
   })

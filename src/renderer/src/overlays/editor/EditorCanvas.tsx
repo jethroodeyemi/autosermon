@@ -1,16 +1,15 @@
 /**
  * The editor stage: a real direct-manipulation canvas.
  *
- * Everything on screen is measured in *document units* — the 1920x1080 space
- * `Rect` is defined in, which is what every screen shows — so the numbers in
- * the inspector always mean the same thing at any zoom. Dragging, resizing,
- * marquee selection, snapping and the
- * entrance preview all run against those units and hand finished layers back
- * to the editor, which owns undo.
+ * Everything on screen is measured in *document units* — the pixels of the
+ * slide's own size (shared/sizes.ts), which is the space `Rect` is defined in
+ * — so the numbers in the inspector always mean the same thing at any zoom.
+ * Dragging, resizing, marquee selection, snapping and the entrance preview
+ * all run against those units and hand finished layers back to the editor,
+ * which owns undo.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Layer, Rect, Slide } from '@shared/types'
-import { CANVAS } from '@shared/defaults'
+import type { Layer, Rect, Slide, SlideCanvas } from '@shared/types'
 import { playSpan, transitionClass } from './MotionPreview'
 import { SlideView } from '@/components/slide/SlideView'
 import { SilentMedia } from '@/components/slide/MediaFrame'
@@ -20,40 +19,7 @@ import s from './editor.module.css'
 import { angleAbout, centreOf, hitsTurned, resizeTurned, snapAngle, turnedBounds, type Point } from './rotate'
 import { keepOnPage, snapBox, type SnapBox, type SnapGuide } from '@shared/snap'
 
-/* ------------------------------------------------------------ surfaces */
-
-export interface Surface {
-  /** Output pixels of the surface being designed for. */
-  width: number
-  height: number
-}
-
-/**
- * The one surface: the 1920×1080 slide every screen shows. A choice of 4K or
- * portrait once reframed the editor alone, while every screen still showed
- * 16:9, so it promised a slide no screen would get.
- */
-export const SURFACE: Surface = { width: CANVAS.width, height: CANVAS.height }
-
 export type ZoomMode = 'fit' | 0.5 | 1 | 2
-
-
-/** Doc -> surface mapping: the 16:9 document, letterboxed into the surface. */
-interface Mapping {
-  /** Document unit -> surface pixel. */
-  k: number
-  ox: number
-  oy: number
-}
-
-const mappingFor = (surface: Surface): Mapping => {
-  const k = Math.min(surface.width / CANVAS.width, surface.height / CANVAS.height)
-  return {
-    k,
-    ox: (surface.width - CANVAS.width * k) / 2,
-    oy: (surface.height - CANVAS.height * k) / 2
-  }
-}
 
 /* ------------------------------------------------------------- geometry */
 
@@ -62,8 +28,6 @@ export const GRID = 10
 const SNAP_PX = 6
 /** Document units of a layer that stay on the slide however far it is dragged: off the edge it could not be got back. */
 export const KEEP_ON_PAGE = 40
-/** The slide, for the guides. */
-export const PAGE = { w: CANVAS.width, h: CANVAS.height }
 const MIN_SIZE = 24
 /** Screen pixels a press has to travel before it is a drag: a click with a hand that is not quite still moves nothing. */
 const DRAG_SLOP = 3
@@ -151,7 +115,8 @@ type Drag =
 
 export interface EditorCanvasProps {
   slide: Slide | null
-  surface: Surface
+  /** The slide's own size: the document's units. */
+  page: SlideCanvas
   zoom: ZoomMode
   selection: string[]
   editingLayerId: string | null
@@ -180,7 +145,7 @@ export interface EditorCanvasProps {
 
 export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   slide,
-  surface,
+  page,
   zoom,
   selection,
   editingLayerId,
@@ -225,28 +190,26 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     return () => ro.disconnect()
   }, [])
 
-  const map = useMemo(() => mappingFor(surface), [surface])
+  const { width: pageW, height: pageH } = page
+  /** The slide, for the guides and for what stays on it. */
+  const bounds = useMemo(() => ({ w: pageW, h: pageH }), [pageW, pageH])
 
   const frameW = useMemo(() => {
     const pad = 80 + (rulers ? 24 : 0)
     const w = Math.max(240, avail.w - pad)
     const h = Math.max(160, avail.h - pad)
-    if (zoom === 'fit') return Math.max(160, Math.min(w, (h * surface.width) / surface.height))
-    return surface.width * zoom
-  }, [avail.w, avail.h, zoom, surface.width, surface.height, rulers])
+    // Fitted both ways; a very wide or a very tall slide still gets something to click.
+    if (zoom === 'fit') return Math.max(Math.min(160, w), Math.min(w, (h * pageW) / pageH))
+    return pageW * zoom
+  }, [avail.w, avail.h, zoom, pageW, pageH, rulers])
 
-  const frameH = (frameW * surface.height) / surface.width
-  const viewScale = frameW / surface.width
+  const frameH = (frameW * pageH) / pageW
   /** Document unit -> CSS pixel. */
-  const scale = map.k * viewScale
-  const offX = map.ox * viewScale
-  const offY = map.oy * viewScale
-  const docW = CANVAS.width * scale
-  const docH = CANVAS.height * scale
+  const scale = frameW / pageW
 
   useEffect(() => {
-    onZoomPercent(Math.round(viewScale * 100))
-  }, [viewScale, onZoomPercent])
+    onZoomPercent(Math.round(scale * 100))
+  }, [scale, onZoomPercent])
 
   /* ------------------------------------------------- coordinate helpers */
 
@@ -255,11 +218,11 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       const r = frameRef.current?.getBoundingClientRect()
       if (!r || scale === 0) return { x: 0, y: 0 }
       return {
-        x: (clientX - r.left - offX) / scale,
-        y: (clientY - r.top - offY) / scale
+        x: (clientX - r.left) / scale,
+        y: (clientY - r.top) / scale
       }
     },
-    [scale, offX, offY]
+    [scale]
   )
 
   const layers = slide?.layers ?? []
@@ -330,12 +293,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         if (d.bounds) {
           // The slide's edges and centre, and the other layers', win over the grid where one is near.
           if (smartGuides && !free) {
-            const hit = snapBox({ ...d.bounds, x: d.bounds.x + dx, y: d.bounds.y + dy }, PAGE, d.others, SNAP_PX / scale)
+            const hit = snapBox({ ...d.bounds, x: d.bounds.x + dx, y: d.bounds.y + dy }, bounds, d.others, SNAP_PX / scale)
             dx += hit.dx
             dy += hit.dy
             shown = hit.guides
           }
-          const kept = keepOnPage({ ...d.bounds, x: d.bounds.x + dx, y: d.bounds.y + dy }, PAGE, KEEP_ON_PAGE)
+          const kept = keepOnPage({ ...d.bounds, x: d.bounds.x + dx, y: d.bounds.y + dy }, bounds, KEEP_ON_PAGE)
           dx += kept.dx
           dy += kept.dy
         }
@@ -383,7 +346,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         if (smartGuides && !free) {
           const probe: SnapBox = axis === 'x' ? { x: v, y: r.y, w: 0, h: r.h } : { x: r.x, y: v, w: r.w, h: 0 }
           const only = { left: axis === 'x', right: false, top: axis === 'y', bottom: false, centre: false }
-          const hit = snapBox(probe, PAGE, d.others, SNAP_PX / scale, only)
+          const hit = snapBox(probe, bounds, d.others, SNAP_PX / scale, only)
           const met = hit.guides.filter((g) => g.axis === axis)
           if (met.length > 0) {
             lined.push(...met)
@@ -459,7 +422,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
     }
-  }, [toDoc, snap, smartGuides, scale, onLayersChange, onSelect, endDrag])
+  }, [toDoc, snap, smartGuides, scale, bounds, onLayersChange, onSelect, endDrag])
 
   // The layer a press has just been handled for: the click that follows it must not select again (see onSelectLayer below).
   const pressed = useRef<string | null>(null)
@@ -614,7 +577,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
   const tickStep = ((): number => {
     const options = [50, 100, 200, 500, 1000, 2000]
-    return options.find((o) => o * viewScale >= 64) ?? 2000
+    return options.find((o) => o * scale >= 64) ?? 2000
   })()
 
   return (
@@ -643,30 +606,30 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           {rulers && (
             <>
               <div className={`${s.ruler} ${s.rulerX}`} data-editor-ruler="x" aria-hidden>
-                {Array.from({ length: Math.floor(surface.width / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
+                {Array.from({ length: Math.floor(pageW / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
                     <span
                       className={s.tick}
                       style={{
-                        left: v * viewScale,
+                        left: v * scale,
                         bottom: 0,
                         width: 1,
                         height: 5
                       }}
                     />
-                    <span className={s.tickLabel} style={{ left: v * viewScale + 3, top: 3 }}>
+                    <span className={s.tickLabel} style={{ left: v * scale + 3, top: 3 }}>
                       {v}
                     </span>
                   </React.Fragment>
                 ))}
               </div>
               <div className={`${s.ruler} ${s.rulerY}`} data-editor-ruler="y" aria-hidden>
-                {Array.from({ length: Math.floor(surface.height / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
+                {Array.from({ length: Math.floor(pageH / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
-                    <span className={s.tick} style={{ top: v * viewScale, right: 0, height: 1, width: 5 }} />
+                    <span className={s.tick} style={{ top: v * scale, right: 0, height: 1, width: 5 }} />
                     <span
                       className={s.tickLabel}
-                      style={{ top: v * viewScale + 3, left: 2, writingMode: 'vertical-rl' }}
+                      style={{ top: v * scale + 3, left: 2, writingMode: 'vertical-rl' }}
                     >
                       {v}
                     </span>
@@ -693,8 +656,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 style={
                   {
                     position: 'absolute',
-                    left: offX,
-                    top: offY,
+                    left: 0,
+                    top: 0,
                     '--trans-ms': `${slide.transition.duration}ms`
                   } as React.CSSProperties
                 }
@@ -710,7 +673,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     entrances={playing === 'in'}
                     leaving={playing === 'out' ? {} : undefined}
                     slide={previewSlide}
-                    width={docW}
+                    width={frameW}
                     resolveAsset={resolveAsset}
                     selectedLayerId={single?.id ?? null}
                     onSelectLayer={
@@ -742,12 +705,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     data-editor-grid
                     style={{
                       position: 'absolute',
-                      left: offX,
-                      top: offY,
+                      left: 0,
+                      top: 0,
                       right: 'auto',
                       bottom: 'auto',
-                      width: docW,
-                      height: docH,
+                      width: frameW,
+                      height: frameH,
                       backgroundImage:
                         'linear-gradient(to right, rgba(255,255,255,.07) 1px, transparent 1px),' +
                         'linear-gradient(to bottom, rgba(255,255,255,.07) 1px, transparent 1px)',
@@ -761,25 +724,11 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     data-editor-safe-area
                     style={{
                       position: 'absolute',
-                      left: offX + docW * 0.06,
-                      top: offY + docH * 0.06,
-                      width: docW * 0.88,
-                      height: docH * 0.88,
+                      left: frameW * 0.06,
+                      top: frameH * 0.06,
+                      width: frameW * 0.88,
+                      height: frameH * 0.88,
                       border: '1px dashed rgba(255,255,255,.15)'
-                    }}
-                  />
-                )}
-
-                {(map.ox > 0.5 || map.oy > 0.5) && (
-                  <div
-                    title="16:9 output area"
-                    style={{
-                      position: 'absolute',
-                      left: offX,
-                      top: offY,
-                      width: docW,
-                      height: docH,
-                      border: '1px dashed rgba(240,162,75,.5)'
                     }}
                   />
                 )}
@@ -791,7 +740,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       data-editor-guide="v"
                       data-at={g.at}
                       className={s.guideV}
-                      style={{ left: offX + g.at * scale, top: offY + g.from * scale, bottom: 'auto', height: (g.to - g.from) * scale }}
+                      style={{ left: g.at * scale, top: g.from * scale, bottom: 'auto', height: (g.to - g.from) * scale }}
                     />
                   ) : (
                     <span
@@ -799,7 +748,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       data-editor-guide="h"
                       data-at={g.at}
                       className={s.guideH}
-                      style={{ top: offY + g.at * scale, left: offX + g.from * scale, right: 'auto', width: (g.to - g.from) * scale }}
+                      style={{ top: g.at * scale, left: g.from * scale, right: 'auto', width: (g.to - g.from) * scale }}
                     />
                   )
                 )}
@@ -809,8 +758,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   <div
                     className={s.selBox}
                     style={{
-                      left: offX + single.rect.x * scale,
-                      top: offY + single.rect.y * scale,
+                      left: single.rect.x * scale,
+                      top: single.rect.y * scale,
                       width: single.rect.w * scale,
                       height: single.rect.h * scale,
                       transform: single.rotation ? `rotate(${single.rotation}deg)` : undefined
@@ -821,8 +770,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     <div
                       className={`${s.selBox} ${s.selBoxMulti}`}
                       style={{
-                        left: offX + selBounds.x * scale,
-                        top: offY + selBounds.y * scale,
+                        left: selBounds.x * scale,
+                        top: selBounds.y * scale,
                         width: selBounds.w * scale,
                         height: selBounds.h * scale
                       }}
@@ -838,8 +787,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       data-editor-picked={l.id}
                       className={s.selBox}
                       style={{
-                        left: offX + l.rect.x * scale,
-                        top: offY + l.rect.y * scale,
+                        left: l.rect.x * scale,
+                        top: l.rect.y * scale,
                         width: l.rect.w * scale,
                         height: l.rect.h * scale,
                         transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined
@@ -851,8 +800,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   <div
                     style={{
                       position: 'absolute',
-                      left: offX + single.rect.x * scale,
-                      top: offY + single.rect.y * scale,
+                      left: single.rect.x * scale,
+                      top: single.rect.y * scale,
                       width: single.rect.w * scale,
                       height: single.rect.h * scale,
                       transform: single.rotation ? `rotate(${single.rotation}deg)` : undefined
@@ -891,8 +840,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
               className={s.marquee}
               data-editor-marquee
               style={{
-                left: offX + marquee.x * scale,
-                top: offY + marquee.y * scale,
+                left: marquee.x * scale,
+                top: marquee.y * scale,
                 width: marquee.w * scale,
                 height: marquee.h * scale
               }}

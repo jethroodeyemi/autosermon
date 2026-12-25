@@ -174,7 +174,7 @@ const Cues: React.FC<{ timer: AppTimer; edit: (change: (timer: AppTimer) => AppT
         />
       ))}
       <span>
-        <button type="button" className={r.iconBtn} title="Do something at a time on this timer" onClick={(e) => openUnder(e, entries(null), 220)}>
+        <button type="button" className={r.iconBtn} onClick={(e) => openUnder(e, entries(null), 220)}>
           + Add action
         </button>
       </span>

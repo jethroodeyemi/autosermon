@@ -55,7 +55,7 @@ const controls = {
     const message = library.find((m) => m.id === id)
     if (!message) return false
     if (noTheme) {
-      throw Object.assign(new Error('There is no message theme. Add one in Settings → Themes.'), {
+      throw Object.assign(new Error('No message themes. Add one in Settings → Themes.'), {
         status: 409
       })
     }
@@ -264,7 +264,7 @@ describe('the messages API with the token', () => {
     noTheme = true
     const res = await api('POST', '/messages/show', { id: 'msg-announcement' })
     expect(res.status).toBe(409)
-    expect(res.body.error).toContain('no message theme')
+    expect(res.body.error).toContain('No message themes')
   })
 
   it('clears every message', async () => {

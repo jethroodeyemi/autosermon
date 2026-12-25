@@ -81,17 +81,14 @@ const CASES: Case[] = [
     name: 'toggleRecording',
     alternative: 'Shift+Alt+H',
     setup: async () => {
-      await invoke(h.page, 'recorder:stop', 'both').catch(() => undefined)
+      await invoke(h.page, 'recorder:stop').catch(() => undefined)
       await expect
-        .poll(async () => (await store<RecorderStatus>('recorder')).audio.state, { timeout: 8000 })
+        .poll(async () => (await store<RecorderStatus>('recorder')).video.state, { timeout: 8000 })
         .toBe('idle')
     },
-    read: async () => {
-      const r = await store<RecorderStatus>('recorder')
-      return r.audio.state === 'recording' || r.video.state === 'recording'
-    },
+    read: async () => (await store<RecorderStatus>('recorder')).video.state === 'recording',
     after: async () => {
-      await invoke(h.page, 'recorder:stop', 'both').catch(() => undefined)
+      await invoke(h.page, 'recorder:stop').catch(() => undefined)
     }
   },
   { name: 'clearOutput', alternative: 'Shift+Alt+E', setup: liveMessage, read: async () => (await program()).content === null },

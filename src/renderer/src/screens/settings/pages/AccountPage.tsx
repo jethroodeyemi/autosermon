@@ -61,23 +61,13 @@ const Meter: React.FC<{ label: string; used: string; cap: string; fraction: numb
 )
 
 /**
- * What a full device allowance means, and the only action that empties a seat.
+ * What the note beside Manage devices says of a full device allowance.
  *
  * The gateway counts devices, not sessions: the Sign out button at the top of
  * this page revokes this computer's credentials but leaves its seat taken, so
- * an operator trying to move the account to a second machine that way would
- * get refused twice over. The workspace is where a seat is actually released.
+ * the button beside the note opens the workspace, where a seat is released.
  */
-const seatNote = (seats: DeviceSeats, planName: string): string => {
-  const head = seats.overLimit
-    ? `${seats.used} devices are signed in; ${planName} covers ${seats.cap}.`
-    : seats.cap === 1
-      ? `${planName} covers one device.`
-      : `All ${seats.cap} ${planName} device seats are in use.`
-  const fix = 'To add a computer, release a seat in the workspace; signing out here keeps the seat.'
-  const up = seats.moreSeats ? ` ${seats.moreSeats.name} covers ${seats.moreSeats.limits.devices}.` : ''
-  return `${head} ${fix}${up}`
-}
+const seatNote = (seats: DeviceSeats): string => (seats.overLimit ? 'Over the device limit' : 'Device limit reached')
 
 export const AccountPage: React.FC = () => {
   const settings = useSettings()
@@ -112,11 +102,7 @@ export const AccountPage: React.FC = () => {
     async (name: string) => {
       try {
         const res = await window.autosermon['account:renameDevice'](name)
-        if (account.signedIn && !res.synced) {
-          push('warn', 'Renamed here; the workspace shows the new name after your next sign-in.')
-        } else {
-          push('success', `This computer is now “${res.name}”.`)
-        }
+        push('success', `Renamed to “${res.name}”.`)
       } catch (err) {
         push('error', err instanceof Error ? err.message : 'Could not rename this computer.')
       }
@@ -176,7 +162,7 @@ export const AccountPage: React.FC = () => {
             />
           )}
           {account.offlineReason && (
-            <NoteRow tone="warn">Showing last known plan — {account.offlineReason}</NoteRow>
+            <NoteRow tone="warn">{account.offlineReason}</NoteRow>
           )}
           <ActionRow
             label="Plans and billing"
@@ -203,7 +189,7 @@ export const AccountPage: React.FC = () => {
                 </Button>
               }
             >
-              {seatNote(seats, plan.name)}
+              {seatNote(seats)}
             </NoteRow>
           )}
         </Card>
@@ -211,7 +197,6 @@ export const AccountPage: React.FC = () => {
         <Card title="This device">
           <TextRow
             label="Name"
-            desc="Shown in your workspace and on network pages"
             value={device.deviceName}
             mono={false}
             placeholder="Computer name"

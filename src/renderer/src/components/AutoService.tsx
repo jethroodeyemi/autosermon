@@ -108,7 +108,7 @@ export const AutoService: React.FC = () => {
     const resolved = await window.autosermon['director:use'](null, state?.playlistId ?? null)
     setState(resolved)
     if (!resolved.scheduleId) {
-      push('warn', 'Load a schedule on the Schedule page first.')
+      push('warn', 'Load a schedule first.')
       return
     }
     if (resolved.segmentCount === 0) {
@@ -132,7 +132,7 @@ export const AutoService: React.FC = () => {
       setState(next)
       // A session follows what it is linked to and nothing else, unless Follow songs outside the session is on.
       const linked = useStore.getState().schedule?.sessions.some((s) => s.playlistId || s.presentationId)
-      if (next.songCount === 0 && !linked) push('warn', 'Nothing to follow. Link a presentation or playlist to a session in Schedule.')
+      if (next.songCount === 0 && !linked) push('warn', 'Link a presentation or playlist to a session first.')
     } catch (err) {
       if (!transcriptionFailed) push('error', err instanceof Error ? err.message : 'Could not start the service.')
     } finally {
@@ -304,7 +304,7 @@ export const AutoService: React.FC = () => {
               ? `Running ${name ?? 'the service'}`
               : name
                 ? `Run ${name} automatically`
-                : 'Load a schedule on the Schedule page first'
+                : 'Load a schedule first'
         }
         onClick={(e) => void open(e.currentTarget)}
         style={{

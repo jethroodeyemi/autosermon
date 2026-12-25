@@ -22,6 +22,7 @@ import { folderTree, indentedName } from '@/lib/folders'
 import { isMac, keyLabel } from '@/lib/chord'
 import { isTypingTarget } from '@/lib/typing'
 import { nextPosition, placesAfterDrop, playlistTree, type PlaylistNode } from '@shared/playlist-tree'
+import { copyName } from '@shared/copy-name'
 import { presentationCount } from '@shared/running-order'
 import {
   SPLIT_DEFAULT,
@@ -35,7 +36,7 @@ import {
 import { Button, ConfirmDialog, FolderIcon, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { AiNotesPanel } from './AiNotesPanel'
-import { updateItemsWith } from './itemEdits'
+import { updateItemsWith, type InPlaylist } from './itemEdits'
 import { LIST_GAP, ROW_PITCH, WINDOW_FROM } from './listWindow'
 import { carryKeys, entryKeys, moveEntries, removeEntries, type OrderEdit } from './orderEdits'
 import { WindowedList, type WindowedListHandle } from './WindowedList'
@@ -282,10 +283,10 @@ const HeadingRow = React.memo(function HeadingRow({ id, index, at, name, draggin
 export interface LibrarySidebarProps {
   /** Opens the shared "+ Add content" dropdown owned by the screen. */
   onAddContent: (e: React.MouseEvent) => void
-  /** The design's service-item context menu, built once by the screen. */
-  itemMenuFor: (item: ServiceItem, opts?: { canDelete?: boolean }) => MenuItemSpec[]
-  /** The same for several items picked at once: their type, theme, export and delete. */
-  itemsMenuFor: (items: ServiceItem[], opts?: { canDelete?: boolean }) => MenuItemSpec[]
+  /** A presentation's right-click menu, built once by the screen. */
+  itemMenuFor: (item: ServiceItem, opts?: { canDelete?: boolean; at?: InPlaylist }) => MenuItemSpec[]
+  /** The same for several picked at once: their theme, copies, export and delete. */
+  itemsMenuFor: (items: ServiceItem[], opts?: { canDelete?: boolean; at?: InPlaylist }) => MenuItemSpec[]
   /** Asks before deleting these items from the library, as the menu's Delete does. */
   askDelete: (items: ServiceItem[]) => void
   /** The same entries the "+ Add content" button shows, for blank-space menus. */
@@ -297,6 +298,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const setLeftTab = useStore((st) => st.setLeftTab)
   const libraryView = useStore((st) => st.libraryView)
   const setLibraryView = useStore((st) => st.setLibraryView)
+  const duplicateFolder = useStore((st) => st.duplicateFolder)
+  const duplicatePlaylistFolder = useStore((st) => st.duplicatePlaylistFolder)
   const showPlaylist = useStore((st) => st.showPlaylist)
   const playlists = useStore((st) => st.playlists)
   const playlistFolders = useStore((st) => st.playlistFolders)
@@ -822,17 +825,26 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     [push]
   )
 
-  const duplicatePlaylist = useCallback(
-    async (p: Playlist): Promise<void> => {
+  /** Makes a copy of something in the list by the name it has there, and says so. */
+  const duplicate = useCallback(
+    async (name: string, make: () => Promise<unknown>): Promise<void> => {
       try {
-        const now = Date.now()
-        await savePlaylist({ ...p, id: newId(), name: `${p.name} Copy`, createdAt: now, updatedAt: now })
-        push('success', `Duplicated “${p.name}”.`)
+        await make()
+        push('success', `Duplicated “${name}”.`)
       } catch (err) {
-        push('error', `Could not duplicate “${p.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', `Could not duplicate “${name}”. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [push, savePlaylist]
+    [push]
+  )
+
+  const duplicatePlaylist = useCallback(
+    (p: Playlist): void => {
+      const beside = playlists.filter((other) => (other.folderId ?? null) === (p.folderId ?? null)).map((other) => other.name)
+      const now = Date.now()
+      void duplicate(p.name, () => savePlaylist({ ...p, id: newId(), name: copyName(p.name, beside), createdAt: now, updatedAt: now }))
+    },
+    [duplicate, playlists, savePlaylist]
   )
 
   /** Moves a playlist or folder to the end of a folder, or of the list (null), from a menu. */
@@ -860,6 +872,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', id: f.id, value: '' }) },
     { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', id: f.id, value: '' }) },
     { label: 'Rename', onSelect: () => setPrompt({ kind: 'renamePlaylistFolder', id: f.id, value: f.name }) },
+    { label: 'Duplicate', onSelect: () => void duplicate(f.name, () => duplicatePlaylistFolder(f.id)) },
     moveToMenu({ kind: 'folder', id: f.id }, f.parentId),
     { sep: true },
     { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'playlistFolder', id: f.id, name: f.name }) }
@@ -874,7 +887,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         disabled: !p,
         onSelect: () => p && setPrompt({ kind: 'renamePlaylist', id: p.id, value: p.name })
       },
-      { label: 'Duplicate', disabled: !p, onSelect: () => p && void duplicatePlaylist(p) },
+      { label: 'Duplicate', disabled: !p, onSelect: () => p && duplicatePlaylist(p) },
       { label: 'Export playlist', disabled: !p, onSelect: () => p && void exportPlaylist(p) },
       ...(p && playlistFolders.length ? [moveToMenu({ kind: 'playlist', id: p.id }, p.folderId ?? null)] : []),
       { sep: true },
@@ -924,11 +937,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     (f: Folder): MenuItemSpec[] => [
       { label: 'Open', onSelect: () => setLibraryView({ kind: 'folder', id: f.id }) },
       { label: 'Rename', onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
+      { label: 'Duplicate', onSelect: () => void duplicate(f.name, () => duplicateFolder(f.id)) },
       { label: 'New folder inside', onSelect: () => setPrompt({ kind: 'newFolder', id: f.id, value: '' }) },
       { sep: true },
       { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'folder', id: f.id, name: f.name }) }
     ],
-    [setLibraryView]
+    [duplicate, duplicateFolder, setLibraryView]
   )
 
   /* ------------------------------------------------------ blank space */
@@ -1029,7 +1043,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   )
 
   /** What deleting a folder takes with it, as library:deleteFolder does: everything in it, to Recovery. */
-  const folderDeleteMessage = (id: Id, name: string): string => {
+  const folderDeleteTitle = (id: Id, name: string): string => {
     const inside = new Set([id])
     for (let grew = true; grew; ) {
       grew = false
@@ -1043,16 +1057,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     const held = items.filter((i) => i.folderId && inside.has(i.folderId)).length
     if (held === 0 && inside.size === 1) return `Delete “${name}”?`
     const what = held ? `its ${held} presentation${held === 1 ? '' : 's'}` : 'the folders in it'
-    return `Delete “${name}” and ${what}? You can restore it from Settings → Recovery.`
+    return `Delete “${name}” and ${what}?`
   }
 
   /** What deleting a playlist folder takes: the folders and playlists in it, the playlists to Recovery. */
-  const playlistFolderDeleteMessage = (id: Id, name: string): string => {
+  const playlistFolderDeleteTitle = (id: Id, name: string): string => {
     const count = playlistRows.find((r) => r.kind === 'folder' && r.folder.id === id)
     const held = count?.kind === 'folder' ? count.count : 0
-    return held
-      ? `Delete “${name}” and its ${held} playlist${held === 1 ? '' : 's'}? You can restore them from Settings → Recovery.`
-      : `Delete “${name}”?`
+    return held ? `Delete “${name}” and its ${held} playlist${held === 1 ? '' : 's'}?` : `Delete “${name}”?`
   }
 
   const runConfirm = useCallback(async (): Promise<void> => {
@@ -1183,6 +1195,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (!it || !row) return
     const group = groupFor(row)
     if (!picked.has(row.key)) setPicked((cur) => (cur.size ? new Set() : cur))
+    /** Where in this running order some items are, by the row picked for each. */
+    const placed = (of: readonly Id[]): { at?: InPlaylist } =>
+      playlist ? { at: { playlistId: playlist.id, entries: of.map((one) => group.find((r) => r.id === one)?.at ?? at) } } : {}
     if (group.length > 1) {
       // Rows come out by entry; the songs they are, each once, are what the rest act on.
       const ids = idsOf(group)
@@ -1192,7 +1207,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         addToPlaylistMenu(ids),
         moveToFolderMenu(ids),
         { sep: true },
-        ...(ids.length > 1 ? itemsMenuFor(itemsOf(ids), { canDelete: false }) : itemMenuFor(it, { canDelete: false }))
+        ...(ids.length > 1
+          ? itemsMenuFor(itemsOf(ids), { canDelete: false, ...placed(itemsOf(ids).map((one) => one.id)) })
+          : itemMenuFor(it, { canDelete: false, ...placed([id]) }))
       ])
       return
     }
@@ -1208,7 +1225,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
        * the song and strip it from every other service too". The
        * folder lists keep it.
        */
-      ...itemMenuFor(it, { canDelete: false })
+      ...itemMenuFor(it, { canDelete: false, ...placed([id]) })
     ])
   })
 
@@ -1899,17 +1916,16 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       <ConfirmDialog
         open={confirm !== null}
         danger
-        title={confirm?.kind === 'playlist' ? 'Delete playlist' : confirm?.kind === 'playlistFolder' ? 'Delete playlist folder' : 'Delete folder'}
-        confirmLabel="Delete"
-        message={
+        title={
           confirm?.kind === 'playlist'
-            ? `Delete “${confirm.name}”? Its presentations stay in the library.`
+            ? `Delete playlist “${confirm.name}”?`
             : confirm?.kind === 'playlistFolder'
-              ? playlistFolderDeleteMessage(confirm.id, confirm.name)
+              ? playlistFolderDeleteTitle(confirm.id, confirm.name)
               : confirm
-                ? folderDeleteMessage(confirm.id, confirm.name)
+                ? folderDeleteTitle(confirm.id, confirm.name)
                 : ''
         }
+        confirmLabel="Delete"
         onConfirm={() => void runConfirm()}
         onClose={() => setConfirm(null)}
       />

@@ -9,6 +9,7 @@ import type {
   DisplayLayout,
   LayoutRegion,
   LayoutRegionKind,
+  OverlayTransition,
   Rect,
   Schedule,
   Session,
@@ -28,6 +29,9 @@ import { CLOUD_TRANSCRIPTION_LIVE } from './cloud'
 import { defaultStreamSettings } from './stream'
 
 export const CANVAS = { width: 1920, height: 1080 } as const
+
+/** How a prop or a message comes up until another way is chosen: ProPresenter's own default. */
+export const DEFAULT_OVERLAY_TRANSITION: OverlayTransition = { kind: 'fade', duration: 600, side: 'bottom' }
 
 export const PRESET_BACKGROUNDS = [
   'radial-gradient(ellipse at 30% 30%,#0b2a52,#020617 70%)',
@@ -994,7 +998,7 @@ export const REFLOW_SIZES = {
 } as const
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 7,
+  version: 9,
   account: {
     deviceName: 'This computer',
     deviceId: makeId(),
@@ -1131,8 +1135,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     hotkeysEnabled: true,
     groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
   },
-  // ProPresenter's default prop transition.
-  props: { fadeMs: 600 },
+  props: { transition: { ...DEFAULT_OVERLAY_TRANSITION } },
+  messages: { transition: { ...DEFAULT_OVERLAY_TRANSITION } },
   voice: {
     /*
      * Suggest, until a church has watched it.
@@ -1147,9 +1151,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   recovery: { retentionDays: 60 },
   integrations: { proPresenter: false, proPresenterFolder: '' },
   recorder: {
-    cameraId: 'default',
-    videoAudioId: 'default',
-    audioId: 'default',
+    where: 'app',
     outputFolder: '',
     videoBitrate: 6_000_000,
     audioOnlyEnabled: false
@@ -1164,7 +1166,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     syncPeers: [],
     api: { enabled: false, token: '' }
   },
-  features: { slides: true, timer: true, bible: true, recorder: true, stream: true },
+  features: { slides: true, timer: true, bible: true, live: true },
   midi: { inputId: '', bindings: [] },
   hotkeys: DEFAULT_HOTKEYS,
   ai: {

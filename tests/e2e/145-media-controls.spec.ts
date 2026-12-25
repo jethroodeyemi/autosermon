@@ -159,3 +159,23 @@ test('Play after a pause goes on from where it stopped, and a clip that has ende
   await button('Clear media').click()
   await expect.poll(async () => (await program()).media).toBeNull()
 })
+
+test('with the column at its narrowest, no button is cut off at its edge', async () => {
+  const { page } = h
+  const handle = page.locator('[data-panel-group="service"] > [role="separator"][aria-label="Resize rail panel"]')
+  await handle.focus()
+  for (let i = 0; i < 30; i++) await page.keyboard.press('ArrowRight')
+  await page.getByRole('tab', { name: 'Audio', exact: true }).click()
+  const rail = (await page.locator('[data-panel="rail"]').boundingBox())!
+  expect(Math.round(rail.width)).toBe(300)
+  for (const row of [page.getByRole('toolbar', { name: 'Clear', exact: true }), controls(), page.locator('[data-audio-transport]')]) {
+    const parts = await row.locator('button, input').evaluateAll((all) =>
+      all.map((el) => ({ name: el.getAttribute('aria-label') ?? el.textContent, right: Math.floor(el.getBoundingClientRect().right), width: el.clientWidth }))
+    )
+    expect(parts.length).toBeGreaterThan(5)
+    // The column's own margin, on the right as on the left.
+    expect(parts.filter((part) => part.right > rail.x + rail.width - 12)).toEqual([])
+    // And none of them too small to click or drag.
+    expect(parts.filter((part) => part.width < 20)).toEqual([])
+  }
+})

@@ -6,13 +6,18 @@
  */
 import { LAYOUT_SUCCESSORS, THEME_SUCCESSORS } from '@shared/defaults'
 import { lookScreenOf } from '@shared/looks'
+import { SCREEN_SPLITS, freePart, keptSize, partsOverlap, readTarget, targetText } from '@shared/sizes'
 import { assetBackground } from '@shared/media'
-import type { Look, MediaTransport, Output, Theme, VerseRef } from '@shared/types'
+import { isAudienceOutput, isLiveOutput } from '@shared/stage'
+import { liveScreenSources } from '@shared/switcher'
+import type { DisplayInfo, Look, MediaTransport, Output, ScreenTarget, Theme, VerseRef } from '@shared/types'
 import { formatRef } from '../../../bible/parser'
+import { buildSize } from '../build'
 import { clone, link, q, remember } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, bool, id, int, nullable, num, object, oneOf, opt, str } from '../schema'
+import { anyObject, bool, id, int, nullable, num, object, objectOrText, oneOf, opt, str } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
+import { pickSource } from './live'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -97,11 +102,21 @@ export const screenLook = async (env: ActionEnv, name: string): Promise<ScreenLo
   }
 }
 
+const TARGET_FIELD = opt(
+  nullable(
+    anyObject(
+      'Output target: the part of its monitor the screen fills, for a monitor that feeds a video wall or an image splitter: {split: 2x1 | 3x1 | 2x2, part (0-based, left to right, then down)} or {split: custom, rect: {x, y, w, h} in the monitor’s pixels}; null is all of it. Each part can have a screen of its own.'
+    )
+  )
+)
+const PLACEHOLDER_SIZE = opt(objectOrText('A placeholder’s size in pixels, {width, height}; 1920×1080 unless set. A monitor’s screen has its monitor’s size, or its part’s.'))
+
 const OUTPUT_FIELDS = {
   name: opt(str('Name: Main screen, Stage, Livestream…')),
   look: opt(str('The screen’s look by name ("Lower third", "Clean"…): its theme and the themes its verses and AI notes are set in, of that name, set together.')),
   enabled: opt(bool('On or off (off keeps it set up without lighting it).')),
-  role: opt(oneOf(['audience', 'stage'], 'audience paints the program through its theme; stage faces the platform and shows a stage layout.')),
+  role: opt(oneOf(['audience', 'stage', 'live'], 'audience paints the program through its theme; stage faces the platform and shows a stage layout; live shows the picture of the Live page’s switcher.')),
+  source: opt(str('What a live screen shows: program, preview, multiview, clean (the program without keys, on this computer’s switcher) or one of the switcher’s sources; program unless set.')),
   themeId: opt(nullable(id('Theme for this screen’s slides; null is As designed (no theme: slides appear as they were made, the Theme menu’s first choice)'))),
   scriptureLayoutId: opt(nullable(id('Theme verses are set in (set_scripture_theme also chooses its boxes); null uses the default'))),
   notesLayoutId: opt(nullable(id('Theme AI notes are set in (set_notes_theme also chooses its boxes); null uses the default'))),
@@ -109,6 +124,8 @@ const OUTPUT_FIELDS = {
   background: opt(nullable(str('The screen’s own colour behind everything; null is black. "Green" for a livestream means its keying green, #00b140, not CSS green.'))),
   layers: opt(anyObject('{videoInput, media, slides, props, messages}: which program layers this screen paints (true/false each).')),
   displayId: opt(nullable(int('Monitor id from read scope "displays"; null picks one automatically.'))),
+  target: TARGET_FIELD,
+  size: PLACEHOLDER_SIZE,
   windowed: opt(bool('A placeholder window rather than a monitor.'))
 }
 
@@ -119,7 +136,9 @@ const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, curr
   if (a.role) patch.role = a.role as Output['role']
   // The look first, so a theme or look named on its own still wins.
   if (typeof a.look === 'string') {
-    if ((patch.role ?? current?.role) === 'stage') throw new ActionError(`${q(current?.name ?? 'That screen')} is a stage screen: it shows a stage layout (stageLayoutId), not a look.`)
+    const role = patch.role ?? current?.role
+    if (role === 'stage') throw new ActionError(`${q(current?.name ?? 'That screen')} is a stage screen: it shows a stage layout (stageLayoutId), not a look.`)
+    if (role === 'live') throw new ActionError(`${q(current?.name ?? 'That screen')} is a live screen: it shows the switcher (source), not a look.`)
     const look = await screenLook(env, a.look)
     if (look.themeId) patch.themeId = look.themeId
     if (look.scriptureLayoutId) patch.scriptureLayoutId = look.scriptureLayoutId
@@ -129,6 +148,10 @@ const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, curr
   if (a.scriptureLayoutId !== undefined) patch.scriptureLayoutId = a.scriptureLayoutId ? (await R.verseTheme(env, a.scriptureLayoutId)).id : null
   if (a.notesLayoutId !== undefined) patch.notesLayoutId = a.notesLayoutId ? (await R.verseTheme(env, a.notesLayoutId, 'notes')).id : null
   if (a.stageLayoutId !== undefined) patch.stageLayoutId = a.stageLayoutId ? (await R.stageLayout(env, a.stageLayoutId)).id : null
+  if (a.source !== undefined) {
+    if (!isLiveOutput({ role: patch.role ?? current?.role })) throw new ActionError(`${q(current?.name ?? 'That screen')} is not a live screen: give role live too.`)
+    patch.liveSource = pickSource(a.source, liveScreenSources((await env.ctx.invoke('stream:state')).switcher)).key
+  }
   if (a.background !== undefined) patch.background = typeof a.background === 'string' && a.background.trim() ? a.background.trim() : null
   if (a.layers !== undefined) {
     if (!isRecord(a.layers)) throw new ActionError('layers must be {videoInput, media, slides, props, messages} with true or false.')
@@ -138,24 +161,50 @@ const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, curr
   }
   if (a.displayId !== undefined) {
     if (a.displayId === null) patch.displayId = null
-    else patch.displayId = (await freeDisplay(env, a.displayId, current?.id ?? null)).id
+    else patch.displayId = (await freeDisplay(env, a.displayId, current?.id ?? null, a.target)).id
+  }
+  const windowed = patch.windowed ?? current?.windowed ?? false
+  if (a.size !== undefined) {
+    if (!windowed) throw new ActionError(`${q(current?.name ?? 'That screen')} has its monitor’s size. Only a placeholder’s size can be set; target gives a screen part of its monitor.`)
+    patch.size = keptSize(buildSize(a.size))
+  }
+  if (a.target !== undefined) {
+    if (windowed) throw new ActionError(`${q(current?.name ?? 'That screen')} is a placeholder, with no monitor to fill part of. Give it a size.`)
+    const target = targetFrom(a.target)
+    // The part itself, on the monitor it is on already: another screen's is not taken.
+    if (a.displayId === undefined && typeof current?.displayId === 'number') await freeDisplay(env, current.displayId, current.id, target)
+    patch.target = target
   }
   return patch
 }
 
+/** The part of a monitor a call names, or a refusal that lists them. */
+const targetFrom = (raw: unknown): ScreenTarget | null => {
+  if (raw === null) return null
+  const target = readTarget(raw)
+  if (!target) throw new ActionError(`target must be {split: ${SCREEN_SPLITS.map((s) => s.split).join(' | ')}, part}, {split: custom, rect: {x, y, w, h}}, or null.`)
+  return target
+}
+
 /**
  * A monitor a screen may be put on: one that exists and that no other screen
- * already drives — the same choice Settings › Outputs offers.
+ * already drives, or that has the part asked for free — the same choice
+ * Settings › Outputs offers.
  *
  * Every connected monitor has a screen of its own, so a screen pointed at a
  * taken one was settled off it again by the program, left on no monitor at
  * all, and the action said it had moved it.
  */
-const freeDisplay = async (env: ActionEnv, raw: unknown, self: string | null): Promise<{ id: number; label: string }> => {
+const freeDisplay = async (env: ActionEnv, raw: unknown, self: string | null, target?: unknown): Promise<DisplayInfo> => {
   const displays = await env.ctx.invoke('program:displays')
   const d = displays.find((x) => x.id === raw)
   if (!d) throw new ActionError(`There is no display ${String(raw)}. Displays: ${displays.map((x) => `${x.label} (${x.id})`).join(', ')}.`)
-  const driver = (await R.outputs(env)).find((o) => o.id !== self && !o.windowed && o.displayId === d.id)
+  const there = (await R.outputs(env)).filter((o) => o.id !== self && !o.windowed && o.displayId === d.id)
+  const part = target === undefined ? freePart(there.map((o) => o.target), d.size) : targetFrom(target)
+  const driver = there.find((o) => partsOverlap(o.target, part, d.size))
+  if (driver && (driver.target || part)) {
+    throw new ActionError(`${targetText(part)} of ${d.label} is already used by the screen ${q(driver.name)} (${targetText(driver.target)}). Give another part, or change that screen’s target first.`)
+  }
   if (driver) {
     /*
      * Not "move it off first": a monitor left without a screen is given a new
@@ -410,22 +459,30 @@ export const outputActions: ActionSpec[] = [
   {
     name: 'add_output',
     domain: 'output',
-    summary: 'Add a placeholder screen: a window with no monitor behind it. A monitor’s screen comes with the monitor: to use a monitor, change its own screen (update_output).',
+    summary: 'Add a placeholder screen, a window with no monitor behind it; or, with displayId, a screen on a free part of a monitor. A monitor’s own screen comes with the monitor: to use a monitor, change that one (update_output).',
     risk: 'change',
     runs: 'main',
     ipc: ['program:addOutput'],
     notes:
       'Every connected monitor already has a screen of its own (read scope "outputs"); "a screen on my second monitor" is that screen, renamed or restyled with update_output. ' +
-      'A placeholder is the only screen made here, as Settings › Outputs makes it, and the only kind that can be removed.',
-    args: object({ name: str('Name.') }),
+      'A placeholder is made here, as Settings › Outputs makes it. With displayId, the screens there must use part of the monitor (update_output target, such as {split: 2x1, part: 0}): the new one takes the part named in target, or the first one free.',
+    args: object({ name: str('Name.'), size: PLACEHOLDER_SIZE, displayId: opt(int('Monitor to add it to, id from read scope "displays", when the screens there use only part of it.')), target: TARGET_FIELD }),
     /*
-     * Placeholders only, as Settings makes them. This made "screens" on a
-     * monitor too: one pointed at a monitor another screen drives was settled
-     * off it onto none, and a screen of that kind can never be removed — so
-     * it stayed, with no monitor, and undo could not take it back.
+     * A placeholder, or a screen on a part of a monitor nobody uses, as
+     * Settings makes them. This made "screens" on a taken monitor too: one was
+     * settled off it onto none, and a screen of that kind can never be removed
+     * — so it stayed, with no monitor, and undo could not take it back.
      */
     async run(a, env) {
-      const made = await env.ctx.invoke('program:addOutput', String(a.name), null, { windowed: true })
+      if (a.displayId !== undefined) {
+        if (a.size !== undefined) throw new ActionError('A screen on a monitor has the size of its part. size is for a placeholder.')
+        const display = await freeDisplay(env, a.displayId, null, a.target)
+        const made = await env.ctx.invoke('program:addOutput', String(a.name), display.id, a.target === undefined ? {} : { target: targetFrom(a.target) })
+        remember(env, 'output', made.id, null)
+        return { summary: `Added the screen ${q(made.name)} on ${display.label} (${targetText(made.target)})`, data: { outputId: made.id, target: made.target ?? null }, link: outputLink }
+      }
+      if (a.target !== undefined) throw new ActionError('target is a part of a monitor: give displayId too.')
+      const made = await env.ctx.invoke('program:addOutput', String(a.name), null, { windowed: true, ...(a.size === undefined ? {} : { size: buildSize(a.size) }) })
       remember(env, 'output', made.id, null)
       return { summary: `Added the placeholder screen ${q(made.name)}`, data: { outputId: made.id }, link: outputLink }
     }
@@ -433,10 +490,10 @@ export const outputActions: ActionSpec[] = [
   {
     name: 'update_output',
     domain: 'output',
-    summary: 'Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, colour, timer, layers, monitor.',
+    summary: 'Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, what a live screen shows, colour, layers, monitor, the part of the monitor it fills, a placeholder’s size.',
     // Its look is set-up; switching it off or moving it to another monitor is the screens changing.
     risk: 'change',
-    riskFor: (a) => (a.enabled !== undefined || a.displayId !== undefined || a.windowed !== undefined ? 'live' : 'change'),
+    riskFor: (a) => (['enabled', 'displayId', 'windowed', 'target', 'size', 'source'].some((k) => a[k] !== undefined) ? 'live' : 'change'),
     runs: 'main',
     ipc: ['program:updateOutput'],
     notes:
@@ -517,7 +574,7 @@ export const outputActions: ActionSpec[] = [
       if (touches) {
         if (!a.outputId) throw new ActionError('Give outputId: the screen in this look to change.')
         const output = await R.output(env, a.outputId)
-        if ((output.role ?? 'audience') === 'stage') throw new ActionError(`${q(output.name)} is a stage screen: it shows a stage layout, and no look sets it.`)
+        if (!isAudienceOutput(output)) throw new ActionError(`${q(output.name)} is a ${output.role} screen: no look sets it.`)
         // Which boxes take the verse and the note stay as they are: set_scripture_theme and set_notes_theme change them.
         const screen = next.screens[output.id] ?? lookScreenOf(output)
         next.screens[output.id] = {

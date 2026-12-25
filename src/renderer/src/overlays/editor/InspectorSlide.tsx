@@ -291,7 +291,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                   />
                   Loop
                 </label>
-                <label className={s.check} title="Heard from the audience screens; previews and stage screens stay silent">
+                <label className={s.check} title="Audience screens only">
                   <input
                     type="checkbox"
                     checked={bg?.muted === false}

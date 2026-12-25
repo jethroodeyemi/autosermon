@@ -21,7 +21,7 @@ type GroupId =
   | 'Menus'
   | 'Bible'
   | 'Timer'
-  | 'Recorder'
+  | 'Live'
   | 'Slide editor'
   | 'Stage layout editor'
 
@@ -52,7 +52,6 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'Close dialog or panel', fixed: [['Esc']] },
       {
         label: 'Move through search results',
-        desc: 'In the command palette',
         fixed: [['↑'], ['↓'], chips('Enter'), chips('Shift+Enter')]
       }
     ]
@@ -60,18 +59,18 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Slides',
     bindings: [
-      { name: 'nextSlide', label: 'Next slide', desc: 'Continues into the next presentation at the end' },
+      { name: 'nextSlide', label: 'Next slide' },
       { name: 'prevSlide', label: 'Previous slide' },
       { name: 'clearOutput', label: 'Clear output' },
-      { name: 'clearSlideLayer', label: 'Clear slide layer', desc: 'Leaves the background up' },
-      { name: 'clearMediaLayer', label: 'Clear media layer', desc: 'Leaves the slide up' },
+      { name: 'clearSlideLayer', label: 'Clear slide layer' },
+      { name: 'clearMediaLayer', label: 'Clear media layer' },
       { name: 'clearPropsLayer', label: 'Clear props' },
       { name: 'clearMessagesLayer', label: 'Clear messages' },
       { name: 'clearVideoInputLayer', label: 'Clear video input' },
       { name: 'clearAudioLayer', label: 'Clear audio' },
       { name: 'quickImport', label: 'Import text' },
       {
-        label: 'Also advances the deck',
+        label: 'Previous, next slide',
         desc: 'On the Presentation screen',
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']]
       }
@@ -81,17 +80,16 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     // With a slide selected in the deck (ServiceScreen.tsx).
     id: 'Slide deck',
     bindings: [
-      { label: 'Quick edit', desc: 'The selected slide', fixed: [chips('Enter')] },
-      { label: 'Go live', desc: 'The selected slide', fixed: [chips('Shift+Enter')] },
-      { label: 'Edit slide', desc: 'Opens the editor', fixed: [chips('Mod+E'), ['E']] },
-      { label: 'Reflow', desc: 'Every slide’s words in one list', fixed: [chips('Mod+R')] },
+      { label: 'Quick edit', fixed: [chips('Enter')] },
+      { label: 'Go live', fixed: [chips('Shift+Enter')] },
+      { label: 'Edit slide', fixed: [chips('Mod+E'), ['E']] },
+      { label: 'Reflow', fixed: [chips('Mod+R')] },
       {
         label: 'Delete',
-        desc: 'Asks first',
         fixed: isMac ? [['Del'], [keyLabel('Mod+Backspace')]] : [['Del']]
       },
       { label: 'Select all', fixed: [chips('Mod+A')] },
-      { label: 'Cut, copy, paste', desc: 'Slides', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
+      { label: 'Cut, copy, paste', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
       { label: 'Duplicate', fixed: [chips('Mod+D')] }
     ]
   },
@@ -124,19 +122,18 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       },
       {
         label: 'Go live on the selected verse',
-        desc: 'In the chapter browser, when “Go live on Enter key” is on',
+        desc: 'With “Go live on Enter key” on',
         fixed: [chips('Enter')]
       },
       // On the Bible screen the deck's keys are the verses' (useHotkeys.ts, store stepVerse).
       {
         label: 'Previous, next verse',
-        desc: 'Live while a verse is up',
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']],
         also: ['prevSlide', 'nextSlide']
       },
       {
         label: 'Move through the verses',
-        desc: 'In the chapter browser; live while a verse is up',
+        desc: 'In the chapter browser',
         fixed: [['↑'], ['↓'], ['Home'], ['End']]
       },
       {
@@ -149,13 +146,20 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     id: 'Timer',
     bindings: [
       { name: 'toggleStageTimer', label: 'Start / pause timer' },
-      { name: 'stageGoNext', label: 'Next session', desc: 'Starts the next session of the schedule' },
-      { name: 'quickTimer', label: 'Quick timer', desc: 'A countdown from any screen' }
+      { name: 'stageGoNext', label: 'Next session' },
+      { name: 'quickTimer', label: 'Quick timer' }
     ]
   },
   {
-    id: 'Recorder',
-    bindings: [{ name: 'toggleRecording', label: 'Start / stop recording' }]
+    // On the Live page (LiveScreen.tsx).
+    id: 'Live',
+    bindings: [
+      { label: 'Input 1–10 to Preview', fixed: [['1–9'], ['0']] },
+      { label: 'Cut to input 1–10', fixed: [chips('Mod+1–9'), chips('Mod+0')] },
+      { label: 'Cut', fixed: [['Space']] },
+      { label: 'Auto', fixed: [chips('Enter')] },
+      { name: 'toggleRecording', label: 'Start / stop recording' }
+    ]
   },
   {
     // The editor for slides, props, message themes and slide themes.
@@ -164,22 +168,21 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'Delete', fixed: [['Del'], [keyLabel('Backspace')]] },
       {
         label: 'Cut, copy, paste',
-        desc: 'Layers; with none selected, Copy takes the slide',
         fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')]
       },
       { label: 'Duplicate', fixed: [chips('Mod+D')] },
       { label: 'Undo', fixed: [chips('Mod+Z')] },
       { label: 'Redo', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
       { label: 'Select all', fixed: [chips('Mod+A')] },
-      { label: 'Nudge', desc: 'Shift moves ten times as far', fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: 'Nudge', desc: 'Hold Shift for 10×', fixed: [['←'], ['→'], ['↑'], ['↓']] },
       { label: 'Previous, next in the list', desc: 'With nothing selected', fixed: [['↑'], ['↓']] },
       { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
       { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
       { label: 'Add a text box', fixed: [['T']] },
       { label: 'Edit the selected text', fixed: [chips('Enter')] },
-      { label: 'Bold, italic, underline', desc: 'The selected text box', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
-      { label: 'Hand tool', desc: 'Drag to move around the canvas', fixed: [['H']] },
-      { label: 'Go live', desc: 'The slide being edited', fixed: [chips('Shift+Enter')] },
+      { label: 'Bold, italic, underline', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
+      { label: 'Hand tool', fixed: [['H']] },
+      { label: 'Go live', fixed: [chips('Shift+Enter')] },
       { label: 'Save', fixed: [chips('Mod+S')] },
       { label: 'Clear selection, then close', fixed: [['Esc']] }
     ]
@@ -194,8 +197,8 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'Redo', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
       { label: 'Select all', fixed: [chips('Mod+A')] },
       { label: 'Select several', fixed: [chips('Shift+Click'), chips('Mod+Click')] },
-      { label: 'Bold, italic, underline', desc: 'The selected text box', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
-      { label: 'Nudge', desc: 'Shift moves ten times as far', fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: 'Bold, italic, underline', fixed: [chips('Mod+B'), chips('Mod+I'), chips('Mod+U')] },
+      { label: 'Nudge', desc: 'Hold Shift for 10×', fixed: [['←'], ['→'], ['↑'], ['↓']] },
       { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
       { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
       { label: 'Save', fixed: [chips('Mod+S')] },

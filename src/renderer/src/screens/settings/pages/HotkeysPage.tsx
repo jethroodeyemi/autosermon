@@ -31,17 +31,17 @@ const LABELS: Record<string, { label: string; desc?: string }> = {
   toggleTranscription: { label: 'Start / stop transcription' },
   toggleRecording: { label: 'Start / stop recording', desc: 'Video and audio together' },
   clearOutput: { label: 'Clear output' },
-  clearSlideLayer: { label: 'Clear slide layer', desc: 'Leaves the background up' },
-  clearMediaLayer: { label: 'Clear media layer', desc: 'Leaves the slide up' },
+  clearSlideLayer: { label: 'Clear slide layer' },
+  clearMediaLayer: { label: 'Clear media layer' },
   clearPropsLayer: { label: 'Clear props' },
   clearMessagesLayer: { label: 'Clear messages' },
   clearVideoInputLayer: { label: 'Clear video input' },
   clearAudioLayer: { label: 'Clear audio' },
-  stageGoNext: { label: 'Next session', desc: 'Start the next session of the schedule' },
+  stageGoNext: { label: 'Next session' },
   toggleStageTimer: { label: 'Start / pause timer' },
-  quickTimer: { label: 'Quick timer', desc: 'A countdown from any screen' },
-  quickImport: { label: 'Import text', desc: 'Lyrics, notes or any text, as slides' },
-  slideSearch: { label: 'Slide search', desc: 'Search titles, artists and slide text' },
+  quickTimer: { label: 'Quick timer' },
+  quickImport: { label: 'Import text' },
+  slideSearch: { label: 'Slide search' },
   openAssistant: { label: 'Open AI assistant' },
   nextSlide: { label: 'Next slide' },
   prevSlide: { label: 'Previous slide' },
@@ -181,7 +181,7 @@ export const HotkeysPage: React.FC = () => {
           reference said aloud works without it, and that is verse
           detection, not a command.
         */}
-        <Card title="Voice commands" desc="Work while transcription is running">
+        <Card title="Voice commands" desc="Available while transcribing">
           <InfoRow label={SPOKEN_REFERENCES[0]} value={SPOKEN_REFERENCES[1]} />
           <SwitchRow
             label="Screen commands"
@@ -200,9 +200,8 @@ export const HotkeysPage: React.FC = () => {
 
       <ConfirmDialog
         open={resetOpen}
-        title="Reset shortcuts"
+        title="Reset all shortcuts?"
         confirmLabel="Reset"
-        message="All shortcuts go back to their defaults."
         onConfirm={() => {
           void patchSettings({ hotkeys: { ...DEFAULT_HOTKEYS, [VOICE_KEY]: { key: '', enabled: voice } } })
           push('success', 'Shortcuts reset.')

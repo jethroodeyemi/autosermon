@@ -85,11 +85,11 @@ test('a session can be silenced without touching the church setting', async () =
   const dialog = h.page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   // It starts on the church's own setting, like every other session.
-  await expect(dialog.getByRole('button', { name: 'Use the setting' })).toHaveAttribute(
+  await expect(dialog.getByRole('button', { name: 'Default', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
   )
-  await dialog.getByRole('button', { name: 'Nothing' }).click()
+  await dialog.getByRole('button', { name: 'None', exact: true }).click()
   await dialog.getByRole('button', { name: 'Save session' }).click()
   await expect(dialog).toBeHidden()
 

@@ -16,7 +16,6 @@ import {
   effectivePlan,
   gate,
   remaining,
-  sellablePlans,
   usedFraction,
   type FeatureId,
   type GateResult,
@@ -93,8 +92,6 @@ export interface DeviceSeats {
    * already taken keep working, and only the next sign-in is refused.
    */
   overLimit: boolean
-  /** Cheapest plan on sale with more seats, or null at the top of the ladder. */
-  moreSeats: Plan | null
 }
 
 /**
@@ -112,8 +109,6 @@ export function useDeviceSeats(): DeviceSeats {
     cap,
     fraction: cap > 0 ? Math.min(1, used / cap) : 0,
     atLimit: atDeviceLimit(account),
-    overLimit: used > cap,
-    // sellablePlans() is cheapest first, so this is the smallest step up.
-    moreSeats: sellablePlans(account).find((p) => p.limits.devices > cap) ?? null
+    overLimit: used > cap
   }
 }

@@ -70,7 +70,7 @@ describe('every store action the screens call', () => {
  * for one that ends the app, the scripted `act('name'`). An action added to
  * the catalog fails here until it is run there.
  */
-const EXERCISE_TESTS = ['tests/unit/assistant-exercise.test.ts', 'tests/e2e/108-assistant-exercise.spec.ts', 'tests/e2e/109-assistant-exercise-system.spec.ts']
+const EXERCISE_TESTS = ['tests/unit/assistant-exercise.test.ts', 'tests/unit/live-actions.test.ts', 'tests/e2e/108-assistant-exercise.spec.ts', 'tests/e2e/109-assistant-exercise-system.spec.ts']
 
 describe('every action', () => {
   it('runs in an exercise test', () => {
@@ -112,7 +112,7 @@ describe('the catalog', () => {
 
   it('covers every domain the design names', () => {
     const domains = new Set(ACTIONS.map((a) => a.domain))
-    for (const d of ['library', 'slides', 'themes', 'layouts', 'stage', 'props', 'messages', 'output', 'timer', 'bible', 'transcription', 'recorder', 'media', 'settings', 'data', 'network', 'midi', 'account', 'app', 'ui', 'assistant']) {
+    for (const d of ['library', 'slides', 'themes', 'layouts', 'stage', 'props', 'messages', 'output', 'timer', 'bible', 'transcription', 'live', 'media', 'settings', 'data', 'network', 'midi', 'account', 'app', 'ui', 'assistant']) {
       expect(domains.has(d as never), d).toBe(true)
     }
   })

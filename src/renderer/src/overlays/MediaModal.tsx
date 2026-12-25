@@ -19,7 +19,8 @@ import { CANVAS, makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
 import { assetFit } from '@shared/media-fit'
 import { useStore } from '@/store'
-import { Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
+import { Button, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
+import { DeleteMediaDialog } from '@/components/media/DeleteMedia'
 import { bytes } from '@/lib/format'
 import { useAssetResolver } from '@/lib/assets'
 import { WINDOW_FROM, wantsPreview, windowRow } from '@/lib/mediaBin'
@@ -333,7 +334,8 @@ export const MediaModal: React.FC = () => {
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Id | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState<MediaAsset | null>(null)
+  /** What Delete is asking about. */
+  const [doomed, setDoomed] = useState<MediaAsset[] | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
 
@@ -567,20 +569,6 @@ export const MediaModal: React.FC = () => {
     [choose]
   )
 
-  const deleteAsset = useCallback(
-    async (asset: MediaAsset) => {
-      try {
-        await window.autosermon['media:delete'](asset.id)
-        await refreshLibrary(['media'])
-        setSelected((cur) => (cur === asset.id ? null : cur))
-        push('info', `${asset.name} deleted.`)
-      } catch (err) {
-        push('error', `Could not delete that file. ${err instanceof Error ? err.message : ''}`.trim())
-      }
-    },
-    [refreshLibrary, push]
-  )
-
   /* ----------------------------------------------------------- render */
 
   const sources = [
@@ -623,7 +611,7 @@ export const MediaModal: React.FC = () => {
         {selectedAsset && (
           <Button
             variant="danger"
-            onClick={() => setConfirmDelete(selectedAsset)}
+            onClick={() => setDoomed([selectedAsset])}
             title="Delete from media library"
           >
             Delete
@@ -812,21 +800,7 @@ export const MediaModal: React.FC = () => {
 
       </Modal>
 
-      <ConfirmDialog
-        open={confirmDelete !== null}
-        title="Delete this media file?"
-        danger
-        confirmLabel="Delete"
-        message={
-          confirmDelete
-            ? `${confirmDelete.name} will also be removed from any slide that uses it.`
-            : ''
-        }
-        onConfirm={() => {
-          if (confirmDelete) void deleteAsset(confirmDelete)
-        }}
-        onClose={() => setConfirmDelete(null)}
-      />
+      <DeleteMediaDialog assets={doomed} onDeleted={() => setSelected(null)} onClose={() => setDoomed(null)} />
     </>
   )
 }

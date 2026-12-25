@@ -10,7 +10,8 @@
  *
  * Pure: settings.ts reads stored settings through it, and the tests read it here.
  */
-import type { AtemView, AutoSwitchSettings, StreamAppEvent, StreamCamera, StreamSettings, StreamSourceKey, SwitchRule } from './types'
+import { MAX_INPUTS, appSourceKey, appSources, coercePanel, defaultPanel, type SwitcherSource, type SwitcherView } from './switcher'
+import type { AutoSwitchSettings, StreamAppEvent, StreamSettings, StreamSourceKey, SwitchRule, VideoInput } from './types'
 
 /** YouTube's primary ingest. A stream key on its own is all YouTube asks for. */
 export const YOUTUBE_RTMPS = 'rtmps://a.rtmps.youtube.com/live2'
@@ -29,7 +30,6 @@ export const SUGGESTED_KBPS: Record<StreamSettings['resolution'], Record<StreamS
 }
 
 export const VIDEO_KBPS = { min: 500, max: 20_000 }
-export const MAX_CAMERAS = 8
 export const MAX_RULES = 20
 export const STREAM_EVENTS: StreamAppEvent[] = ['scripture', 'song', 'slides', 'media', 'clear']
 
@@ -59,11 +59,9 @@ export const defaultStreamSettings = (): StreamSettings => ({
   resolution: '1080p',
   fps: 30,
   videoKbps: SUGGESTED_KBPS['1080p'][30],
-  audioDevice: '',
-  cameras: [],
-  overlayOutputId: null,
-  transition: { style: 'mix', durationMs: 500 },
-  atem: { address: '', multiviewDevice: '', programDevice: '', graphicsOutputId: null, graphicsInput: null, cutToGraphics: true },
+  panel: defaultPanel(),
+  inputsAdded: false,
+  atem: { address: '', multiviewDevice: '', programDevice: '', programAudio: null, graphicsOutputId: null, graphicsInput: null, cutToGraphics: true },
   auto: defaultAutoSwitch()
 })
 
@@ -80,7 +78,7 @@ const bool = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean'
 /** A source key a rule or the switcher can name, or null. */
 export const coerceSourceKey = (v: unknown): StreamSourceKey | null => {
   const s = str(v, 120)
-  return /^(cam:[\w-]{1,100}|slides|atem:\d{1,5}|@lead|@media|@cameras)$/.test(s) ? s : null
+  return /^(atem:\d{1,5}|@lead|@media|@cameras)$/.test(s) ? s : s.startsWith('screen:') ? null : appSourceKey(s)
 }
 
 /** An RTMP or RTMPS server a custom service names, or ''. */
@@ -165,33 +163,16 @@ export const coerceAutoSwitch = (raw: unknown): AutoSwitchSettings => {
  */
 const laterIndex = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 64 ? v : undefined)
 
-const coerceCamera = (raw: unknown): StreamCamera | null => {
-  if (!isRecord(raw)) return null
-  const id = str(raw.id, 100)
-  const device = str(raw.device, 300)
-  if (!/^[\w-]{1,100}$/.test(id) || !device) return null
-  const index = laterIndex(raw.deviceIndex)
-  return { id, name: str(raw.name, 60) || device, device, ...(index ? { deviceIndex: index } : {}) }
-}
-
 /** Stream settings read from anywhere, every field forced back into shape. */
 export const coerceStreamSettings = (raw: unknown): StreamSettings => {
   const d = defaultStreamSettings()
   if (!isRecord(raw)) return d
-  const cameras: StreamCamera[] = []
-  for (const c of Array.isArray(raw.cameras) ? raw.cameras : []) {
-    const cam = coerceCamera(c)
-    if (cam && !cameras.some((x) => x.id === cam.id) && cameras.length < MAX_CAMERAS) cameras.push(cam)
-  }
-  const transition = isRecord(raw.transition) ? raw.transition : {}
   const atem = isRecord(raw.atem) ? raw.atem : {}
   const resolution = oneOf(raw.resolution, ['720p', '1080p'] as const, d.resolution)
   const fps = oneOf(raw.fps, [30, 60] as const, d.fps)
-  const audioDevice = str(raw.audioDevice, 300)
   const multiviewDevice = str(atem.multiviewDevice, 300)
   const programDevice = str(atem.programDevice, 300)
   // An index names one of a device's name, so it goes with the name.
-  const audioIndex = audioDevice ? laterIndex(raw.audioDeviceIndex) : undefined
   const multiviewIndex = multiviewDevice ? laterIndex(atem.multiviewDeviceIndex) : undefined
   const programIndex = programDevice ? laterIndex(atem.programDeviceIndex) : undefined
   return {
@@ -203,20 +184,15 @@ export const coerceStreamSettings = (raw: unknown): StreamSettings => {
     resolution,
     fps,
     videoKbps: Math.round(num(raw.videoKbps, VIDEO_KBPS.min, VIDEO_KBPS.max, SUGGESTED_KBPS[resolution][fps])),
-    audioDevice,
-    ...(audioIndex ? { audioDeviceIndex: audioIndex } : {}),
-    cameras,
-    overlayOutputId: str(raw.overlayOutputId, 200) || null,
-    transition: {
-      style: oneOf(transition.style, ['cut', 'mix'] as const, d.transition.style),
-      durationMs: Math.round(num(transition.durationMs, 100, 5000, d.transition.durationMs))
-    },
+    panel: coercePanel(raw.panel),
+    inputsAdded: raw.inputsAdded === true,
     atem: {
       address: str(atem.address, 253),
       multiviewDevice,
       ...(multiviewIndex ? { multiviewDeviceIndex: multiviewIndex } : {}),
       programDevice,
       ...(programIndex ? { programDeviceIndex: programIndex } : {}),
+      programAudio: str(atem.programAudio, 200) || null,
       graphicsOutputId: str(atem.graphicsOutputId, 200) || null,
       graphicsInput:
         typeof atem.graphicsInput === 'number' && Number.isInteger(atem.graphicsInput) && atem.graphicsInput >= 0 && atem.graphicsInput <= 65535
@@ -233,8 +209,8 @@ export const coerceStreamSettings = (raw: unknown): StreamSettings => {
  * program, or a downstream key. The graphics are cut to and back from only
  * while it does, so the key covers both cuts.
  */
-export const keyedOnAir = (view: Pick<AtemView, 'me' | 'dsks'>, input: number): boolean =>
-  Boolean(view.me?.keys.some((k) => k.onAir && k.fill === input)) || view.dsks.some((d) => d.onAir && d.fill === input)
+export const keyedOnAir = (view: Pick<SwitcherView, 'keys' | 'dsks'>, source: StreamSourceKey): boolean =>
+  view.keys.some((k) => k.onAir && k.fill === source) || view.dsks.some((d) => d.onAir && d.fill === source)
 
 /** Where a stream goes: the server, with the key on the end as RTMP expects. */
 export const ingestUrl = (settings: Pick<StreamSettings, 'service' | 'serverUrl'>, key: string): string | null => {
@@ -243,19 +219,18 @@ export const ingestUrl = (settings: Pick<StreamSettings, 'service' | 'serverUrl'
   return `${server.replace(/\/+$/, '')}/${key.trim()}`
 }
 
-/** A source's name for the operator. */
-export const sourceName = (
-  key: StreamSourceKey,
-  ctx: { cameras: readonly StreamCamera[]; atemInputs?: ReadonlyArray<{ id: number; name: string }> }
-): string => {
+/** A source's name for the operator: its own on the switcher in use, or what it was. */
+export const sourceName = (key: StreamSourceKey, sources: readonly SwitcherSource[]): string => {
   if (key === '@lead') return 'Lead camera'
   if (key === '@media') return 'Media feed'
   if (key === '@cameras') return 'Other cameras'
-  if (key === 'slides') return 'Slides'
-  if (key.startsWith('cam:')) return ctx.cameras.find((c) => `cam:${c.id}` === key)?.name ?? 'Camera (missing)'
-  if (key.startsWith('atem:')) {
-    const n = Number(key.slice(5))
-    return ctx.atemInputs?.find((i) => i.id === n)?.name ?? `Input ${n}`
-  }
-  return key
+  const known = sources.find((s) => s.key === key)
+  if (known) return known.long || known.short
+  if (key.startsWith('cam:')) return 'Camera (missing)'
+  if (key.startsWith('atem:')) return `Input ${key.slice(5)}`
+  // One of this computer's own, named while an ATEM is in use.
+  return appSources([]).find((s) => s.key === key)?.long ?? key
 }
+
+/** The cameras on this computer's switcher: the first ones in Settings → Inputs. */
+export const switcherCameras = (video: readonly VideoInput[]): VideoInput[] => video.slice(0, MAX_INPUTS)

@@ -246,8 +246,8 @@ describe('a document 1.0.7 wrote', () => {
   it('that is not a zip at all is refused in words', async () => {
     const file = join(dir, 'not.asbak')
     writeFileSync(file, 'definitely not a backup')
-    await expect(readDocument(file)).rejects.toThrow('not.asbak is not a readable AutoSermon document.')
-    await expect(readDocument(join(dir, 'missing.asbak'))).rejects.toThrow(/^Could not read missing\.asbak/)
+    await expect(readDocument(file)).rejects.toThrow('“not.asbak” is not a readable AutoSermon document.')
+    await expect(readDocument(join(dir, 'missing.asbak'))).rejects.toThrow(/^Could not read “missing\.asbak”/)
   })
 })
 

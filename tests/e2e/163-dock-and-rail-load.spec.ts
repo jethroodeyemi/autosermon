@@ -328,12 +328,15 @@ test('a stage screen’s picture in the Stage tab draws a video from its poster'
 })
 
 test('a Transition length moved just before the tab changes is still saved', async () => {
-  const before = (await invoke<Settings>(h.page, 'settings:get')).props.fadeMs
+  const length = async (layer: 'props' | 'messages'): Promise<number> => (await invoke<Settings>(h.page, 'settings:get'))[layer].transition.duration
+  const [before, messages] = [await length('props'), await length('messages')]
   const to = before === 1700 ? 1900 : 1700
   await h.page.evaluate(() => {
     ;(window as unknown as { __STORE__: { getState: () => { setRailTab: (t: string) => void } } }).__STORE__.getState().setRailTab('props')
   })
-  const slider = h.page.locator('[data-right-rail]:visible input[aria-label="Transition"]')
+  const button = h.page.locator('[data-right-rail]:visible').getByRole('button', { name: /^Transition: / })
+  await button.click()
+  const slider = h.page.locator('input[aria-label="Duration"]')
   await expect(slider).toBeVisible({ timeout: 8000 })
   // The move and the switch to Messages in one go, well inside the moment the slider waits before saving.
   await slider.evaluate((el: HTMLInputElement, ms) => {
@@ -342,7 +345,10 @@ test('a Transition length moved just before the tab changes is still saved', asy
     el.dispatchEvent(new Event('input', { bubbles: true }))
     ;(window as unknown as { __STORE__: { getState: () => { setRailTab: (t: string) => void } } }).__STORE__.getState().setRailTab('messages')
   }, to)
-  await expect.poll(async () => (await invoke<Settings>(h.page, 'settings:get')).props.fadeMs, { timeout: 4000 }).toBe(to)
-  await expect(h.page.locator('[data-right-rail]:visible input[aria-label="Transition"]')).toHaveValue(String(to))
-  await invoke(h.page, 'settings:patch', { props: { fadeMs: before } })
+  await expect.poll(() => length('props'), { timeout: 4000 }).toBe(to)
+  // The props' own: messages have theirs, and the window that set it closed with its tab.
+  expect(await length('messages')).toBe(messages)
+  await expect(slider).toHaveCount(0)
+  await expect(button).toHaveText(`Fade, ${(messages / 1000).toFixed(1)} s`)
+  await invoke(h.page, 'settings:patch', { props: { transition: { duration: before } } })
 })

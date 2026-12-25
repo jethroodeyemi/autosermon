@@ -76,7 +76,7 @@ test('a built-in theme can be renamed', async () => {
   expect(saved.system, 'renaming made it the church’s own copy').toBe(true)
 })
 
-test('a theme’s Text box and a locked layer show Rename and Delete greyed, and say why', async () => {
+test('a theme’s Text box takes Rename and Delete; a locked layer shows Delete greyed, and says why', async () => {
   const theme = (await snap()).themes.find((t) => t.system)!
   await h.page.evaluate((id) => (window as unknown as Win).__STORE__.getState().openThemeEditor(id), theme.id)
   const editor = h.page.locator('[data-screen-label="Slide editor"]')
@@ -85,13 +85,8 @@ test('a theme’s Text box and a locked layer show Rename and Delete greyed, and
   const row = editor.locator('[data-editor-layer]').filter({ hasText: /^.*Text$/ }).first()
   await row.click({ button: 'right' })
   const rename = menuItem('Rename')
-  const copy = menuItem(/^Copy/)
-  await expect(rename).toBeDisabled()
-  await expect(rename).toHaveAttribute('title', /Every theme has a Text box/)
-  await expect(menuItem(/^Delete/)).toBeDisabled()
-  // Greyed: not the colour of an entry that can be chosen.
-  const colour = (l: Locator): Promise<string> => l.evaluate((el) => getComputedStyle(el).color)
-  expect(await colour(rename)).not.toBe(await colour(copy))
+  await expect(rename).toBeEnabled()
+  await expect(menuItem(/^Delete/)).toBeEnabled()
   await h.page.keyboard.press('Escape')
 
   // A locked layer: Delete off, and why.
@@ -124,8 +119,54 @@ test('a theme’s Text box and a locked layer show Rename and Delete greyed, and
   await expect(editor).toBeVisible()
   await editor.locator('[data-editor-layer]').filter({ hasText: 'Bar' }).click({ button: 'right' })
   await expect(menuItem(/^Delete/)).toBeDisabled()
-  await expect(menuItem(/^Delete/)).toHaveAttribute('title', 'Locked. Unlock it to delete it.')
+  await expect(menuItem(/^Delete/)).toHaveAttribute('title', 'Unlock it first')
   // Rename is fine on a locked layer.
   await expect(menuItem('Rename')).toBeEnabled()
   await h.page.keyboard.press('Escape')
+})
+
+test('a theme’s main text box renamed, hidden and locked is saved so, and so is one deleted', async () => {
+  const theme = (await snap()).themes.find((t) => t.system && (t.textSlots?.length ?? 0) > 0)!
+  const saved = async () => (await snap()).themes.find((t) => t.id === theme.id)!
+  const editor = h.page.locator('[data-screen-label="Slide editor"]')
+  const box = editor.locator(`[data-editor-layer="theme:${theme.id}:text"]`)
+  const open = async (): Promise<void> => {
+    await h.page.evaluate((id) => (window as unknown as Win).__STORE__.getState().openThemeEditor(id), theme.id)
+    await expect(editor).toBeVisible()
+  }
+  await open()
+  await box.click({ button: 'right' })
+  await menuItem('Rename').click()
+  const dialog = h.page.getByRole('dialog', { name: 'Rename layer' })
+  await dialog.getByLabel('Layer name').fill('Lyrics')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await box.click({ button: 'right' })
+  await menuItem('Hide').click()
+  await box.click({ button: 'right' })
+  await menuItem('Lock').click()
+  await box.click({ button: 'right' })
+  await expect(menuItem(/^Delete/)).toBeDisabled()
+  await h.page.keyboard.press('Escape')
+  await doneButton(editor).click()
+  await expect.poll(saved).toMatchObject({ textName: 'Lyrics', textHidden: true, textLocked: true })
+
+  // Opened again as it was left, then deleted: the theme's other boxes stay.
+  await open()
+  await expect(box).toContainText('Lyrics')
+  await box.getByRole('button', { name: 'Show Lyrics', exact: true }).click()
+  await box.getByRole('button', { name: 'Unlock Lyrics', exact: true }).click()
+  await box.click({ button: 'right' })
+  await menuItem(/^Delete/).click()
+  await expect(box).toHaveCount(0)
+  await doneButton(editor).click()
+  await expect.poll(saved).toMatchObject({ textRemoved: true })
+  expect((await saved()).textSlots?.length).toBe(theme.textSlots!.length)
+  await open()
+  await expect(editor.locator('[data-editor-layer]').first()).toBeVisible()
+  await expect(box).toHaveCount(0)
+  // A new text box takes the main one's place.
+  await editor.locator('button[title="Text box"]').click()
+  await expect(box).toContainText('Text')
+  await doneButton(editor).click()
+  await expect.poll(async () => (await saved()).textRemoved ?? false).toBe(false)
 })

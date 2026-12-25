@@ -80,14 +80,13 @@ const DetectionTab: React.FC = () => {
       <Card title="Paraphrase detection">
         <SwitchRow
           label="Enable"
-          desc="Detect verses quoted loosely, and match searches by meaning"
+          desc="Detects paraphrased verses and searches by meaning"
           checked={p.enabled}
           onChange={(enabled) => void patchSettings({ bible: { paraphrase: { enabled } } })}
         />
         {/* The same number as the % beside Paraphrase in the Detected panel. */}
         <RangeRow
           label="Match threshold"
-          desc="Hide paraphrases that score below this"
           value={p.threshold}
           unit="%"
           disabled={!p.enabled}
@@ -97,15 +96,15 @@ const DetectionTab: React.FC = () => {
       <Card title="Reading">
         {/* A passage put up a verse at a time and followed as it is read (bible/read-along.ts). */}
         <SwitchRow
-          label="Show a passage one verse at a time"
-          desc="With Auto live on, the next verse goes up as it is read"
+          label="Follow passages verse by verse"
+          desc="Shows each verse as it is read"
           checked={settings.bible.general.followReading !== false}
           onChange={(followReading) => void patchSettings({ bible: { general: { followReading } } })}
         />
         {/* The version the preacher reads from, when they name one that is installed (version-named.ts). */}
         <SwitchRow
-          label="Switch to a version the preacher names"
-          desc="With Auto live on, the verse on screen switches too"
+          label="Switch translation when named"
+          desc="Such as “in the New Living Translation”"
           checked={settings.bible.general.followNamedVersion}
           onChange={(followNamedVersion) => void patchSettings({ bible: { general: { followNamedVersion } } })}
         />
@@ -278,7 +277,7 @@ const GeneralTab: React.FC = () => {
           part of the service linked to nothing puts no song up. Verses and
           notes are not songs: they go up as Auto live sends says.
         */}
-        {toggle('followOutsideSession', 'Follow songs outside the session', "Sessions with nothing linked use the service's songs")}
+        {toggle('followOutsideSession', 'Follow songs outside the session')}
       </Card>
       <Card title="Verses">
         {/*
@@ -295,7 +294,7 @@ const GeneralTab: React.FC = () => {
           ]}
           onChange={(verseNumbers) => void patchSettings({ bible: { general: { verseNumbers } } })}
         />
-        {toggle('showTranslation', 'Show translation', 'After the reference, such as John 3:16 (KJV)')}
+        {toggle('showTranslation', 'Show translation', 'For example, John 3:16 (KJV)')}
       </Card>
     </Stack>
   )
@@ -420,10 +419,9 @@ const TranslationsTab: React.FC = () => {
 
       <ConfirmDialog
         open={removing !== null}
-        title="Remove translation"
+        title={`Remove “${removing?.name ?? ''}”?`}
         danger
         confirmLabel="Remove"
-        message={`Remove ${removing?.name ?? ''}?`}
         onConfirm={() => {
           if (removing) void remove(removing)
         }}

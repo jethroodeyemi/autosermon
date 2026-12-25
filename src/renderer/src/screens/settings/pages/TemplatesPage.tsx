@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react'
 import type { MenuItemSpec } from '@/components/ui'
 import type { TextTemplate } from '@shared/types'
+import { copyName } from '@shared/copy-name'
 import { useStore } from '@/store'
 import { newId } from '@/lib/id'
 import { Button, Card, ConfirmDialog, Empty, Spinner, useMenu, useToast } from '@/components/ui'
@@ -73,7 +74,7 @@ export const TemplatesPage: React.FC = () => {
   }
 
   const duplicate = async (t: TextTemplate): Promise<void> => {
-    await saveTemplate(blankTemplate({ ...t, id: newId(), name: `${t.name} copy` }))
+    await saveTemplate(blankTemplate({ ...t, id: newId(), name: copyName(t.name, templates.map((other) => other.name)) }))
     push('success', `Duplicated “${t.name}”.`)
   }
 
@@ -221,7 +222,6 @@ export const TemplatesPage: React.FC = () => {
         title={`Delete “${deleting?.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message="This cannot be undone."
         onConfirm={() => {
           if (deleting) {
             void deleteTemplate(deleting.id)

@@ -4,23 +4,25 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (278)
+## Actions (281)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `create_item` | change | main | Make a presentation (a song’s words, sermon slides, notices…) with slides, optionally adding it to a playlist. | `library:saveItem`, `library:savePlaylist` |
-| `update_item` | change | main | Rename an item, move it to another folder, or change its credits, tags or arrangement. | `library:saveItem` |
+| `update_item` | change | main | Rename an item, move it to another folder, or change its credits, tags, arrangement or the size of its slides. | `library:saveItem` |
 | `duplicate_item` | change | main | Copy an item ("… copy"), optionally into a playlist after the original. | `library:duplicateItem`, `library:savePlaylist` |
 | `delete_item` | destructive | main | Delete an item (it goes to Recovery and leaves every playlist). | `library:deleteItem` |
 | `restore_deleted` | change | main | Bring an item, playlist or schedule back from Recovery. | `library:restoreItem` |
 | `purge_deleted` | destructive | main | Remove one Recovery entry for good, or empty Recovery. | `library:purgeDeleted` |
 | `create_folder` | change | main | Make a library folder, optionally inside another. | `library:saveFolder` |
 | `update_folder` | change | main | Rename a folder or move it under another. | `library:saveFolder` |
+| `duplicate_folder` | change | main | Copy a library folder ("… copy") with copies of the folders and items in it. | `library:duplicateFolder`, store.duplicateFolder |
 | `delete_folder` | destructive | main | Delete a folder with everything in it: its items and folders go to Recovery as one entry, where they can be restored. | `library:deleteFolder` |
 | `create_playlist_folder` | change | main | Make a playlist folder, to group playlists (a year of Sundays, the youth services). | `library:savePlaylistFolder`, store.savePlaylistFolder |
 | `rename_playlist_folder` | change | main | Rename a playlist folder. | `library:savePlaylistFolder` |
+| `duplicate_playlist_folder` | change | main | Copy a playlist folder ("… copy") with copies of the folders and playlists in it; the items in them are not copied. | `library:duplicatePlaylistFolder`, store.duplicatePlaylistFolder |
 | `delete_playlist_folder` | destructive | main | Delete a playlist folder with the folders in it; its playlists go to Recovery, each restorable. | `library:deletePlaylistFolder`, store.deletePlaylistFolder |
 | `move_playlist` | change | main | Move a playlist or playlist folder: into a folder or to the top of the list, and before another one there, as dragging it does. | `library:arrangePlaylists`, store.arrangePlaylists |
 | `create_playlist` | change | main | Make a playlist (a service running order), optionally filled with items in order. | `library:savePlaylist` |
@@ -63,7 +65,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `create_theme` | change | main | Make a theme: background, text style, where the words sit, named text boxes (a title, a reference…), and layers stamped on every slide. | `library:saveTheme` |
-| `update_theme` | change | main | Change a theme’s name, category, background, text style, text position, named text boxes or visibility in menus. | `library:saveTheme` |
+| `update_theme` | change | main | Change a theme’s name, category, size, background, text style, text position, named text boxes or visibility in menus. | `library:saveTheme` |
 | `duplicate_theme` | change | main | Copy a theme to make one of your own from it, in the same category unless told. | `library:saveTheme` |
 | `delete_theme` | destructive | main | Delete a theme, a built-in one too (it stays deleted). Items wearing it keep their slides; screens that set verses or AI notes in it take the default. | `library:deleteTheme` |
 | `apply_theme` | change | main | Put a theme on an item: every slide takes its background, text style, text position and layers. | `library:saveItem`, store.applyTheme |
@@ -84,7 +86,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `create_stage_layout` | change | main | Make a stage layout: what a stage screen shows (current and next slide or words, notes, clock, timer, stage message, text, another screen). | `library:saveStageLayout` |
-| `update_stage_layout` | change | main | Rename a stage layout or change its background colour. | `library:saveStageLayout` |
+| `update_stage_layout` | change | main | Rename a stage layout, or change its size or its background colour. | `library:saveStageLayout` |
 | `add_stage_object` | change | main | Add an object to a stage layout. | `library:saveStageLayout` |
 | `update_stage_object` | change | main | Change a stage object: place, size, style, words, clock or timer format, visibility conditions… | `library:saveStageLayout` |
 | `remove_stage_object` | change | main | Remove an object from a stage layout. | `library:saveStageLayout` |
@@ -99,7 +101,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
 | `create_prop` | change | main | Make a prop: a logo in a corner, a lower third, a ticker, a countdown — layers on a see-through slide. | `props:save` |
-| `update_prop` | change | main | Rename a prop or change its background. Its layers change with add_layer / update_layer / remove_layer (propId). | `props:save` |
+| `update_prop` | change | main | Rename a prop, or change its size or background. Its layers change with add_layer / update_layer / remove_layer (propId). | `props:save` |
 | `duplicate_prop` | change | main | Copy a prop. | `props:save` |
 | `delete_prop` | destructive | main | Delete a prop (taken off the screens first). | `props:delete` |
 | `show_prop` | live | main | Put a prop up on the screens (it stays until hidden or cleared). | `program:showProp` |
@@ -117,7 +119,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `hide_message` | live | main | Take a message down. | `program:hideMessage` |
 | `toggle_message` | live | main | Show a message, or take it down if it is up. | `program:toggleMessage` |
 | `create_message_theme` | change | main | Make a message theme: the look a message’s words go into (a ticker, a banner, a corner notice). | `messages:saveTheme` |
-| `update_message_theme` | change | main | Rename a message theme, change its background, or which text box takes the words. Layers change with the layer actions (messageThemeId). | `messages:saveTheme` |
+| `update_message_theme` | change | main | Rename a message theme, change its size, its background, or which text box takes the words. Layers change with the layer actions (messageThemeId). | `messages:saveTheme` |
 | `delete_message_theme` | destructive | main | Delete a message theme; its messages show in the first theme left. | `messages:deleteTheme` |
 
 ### macros — Macros: actions run together at one click, and their collections
@@ -150,8 +152,8 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `retranslate_live` | live | main | Show the verse on the screens in another installed translation. | `program:retranslate` |
 | `identify_screens` | live | main | Show each monitor its number, colour and screen name for a few seconds, to tell which connection is which (Identify in Settings → Outputs). | `program:identifyScreens` |
 | `setup_screens` | live | main | Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience. | `program:setupScreens` |
-| `add_output` | change | main | Add a placeholder screen: a window with no monitor behind it. A monitor’s screen comes with the monitor: to use a monitor, change its own screen (update_output). | `program:addOutput` |
-| `update_output` | change | main | Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, colour, timer, layers, monitor. | `program:updateOutput` |
+| `add_output` | change | main | Add a placeholder screen, a window with no monitor behind it; or, with displayId, a screen on a free part of a monitor. A monitor’s own screen comes with the monitor: to use a monitor, change that one (update_output). | `program:addOutput` |
+| `update_output` | change | main | Change a screen: name, on/off, role, theme, the themes its verses and AI notes are set in, stage layout, what a live screen shows, colour, layers, monitor, the part of the monitor it fills, a placeholder’s size. | `program:updateOutput` |
 | `use_look` | live | main | Switch every audience screen to a saved look: its layers and themes. | `program:applyLook` |
 | `new_look` | change | main | Save the audience screens as they are now as a new look. | `program:newLook` |
 | `update_look` | change | main | Rename a saved look, or change one screen in it: layers, theme, the themes verses and AI notes are set in. The live look changes the screens at once. | `program:saveLook` |
@@ -236,45 +238,40 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `set_auto_live` | live | renderer | Turn the Auto live switch on or off, for everything, a running service included (off, it is still followed and nothing goes up or comes down by itself). To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds. | `director:autoLive`, store.setAutoLive |
 | `set_auto_live_kinds` | change | main | Choose what Auto live may put on the screens by itself besides the slides linked to a session: verses, points, applications, quotes, summaries. | `settings:patch` |
 
-### recorder — Recording
+### live — The Live page: streaming and recording, the switcher (this computer or an ATEM), automatic switching and its rules
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `start_recording` | change | renderer | Start recording: video (camera), audio only, or both. | `recorder:start` |
-| `stop_recording` | change | renderer | Stop recording and save the file(s). | `recorder:stop` |
-| `pause_recording` | change | main | Pause a recording, or resume a paused one. | `recorder:pause` |
-| `set_camera` | change | renderer | Choose the camera the recorder uses (read scope "devices"). | `settings:patch` |
-| `set_recording_microphone` | change | renderer | Choose the microphone a recording uses: the video’s sound, or the audio-only take. | `settings:patch` |
+| `start_stream` | external, asks | main | Start the live stream: from this computer or the ATEM, to YouTube or the custom server, as Settings › Live says. | `stream:start` |
+| `end_stream` | external, asks | main | End the live stream. | `stream:stop` |
+| `install_stream_encoder` | external, asks | main | Download the encoder now (about 30 MB), rather than the first time the stream goes live. | `stream:installEncoder` |
+| `forget_stream_key` | destructive | main | Forget the stored stream key (a new one is typed in Settings › Live). | `stream:clearKey` |
+| `start_recording` | change | main | Start recording the program, with its sound: on this computer, or on the ATEM’s own disk (recorder.where). | `recorder:start` |
+| `stop_recording` | change | main | Stop recording and save the file. | `recorder:stop` |
+| `pause_recording` | change | main | Pause this computer’s recording, or go on with a paused one. | `recorder:pause` |
 | `open_recordings_folder` | external | main | Open the recordings folder in the file browser. | `recorder:openFolder` |
-
-### stream — The live stream: going live, switching cameras or an ATEM, automatic switching and its rules
-
-| Action | Risk | Runs | Does | Through |
-| --- | --- | --- | --- | --- |
-| `start_stream` | external | main | Start the live stream: from this computer or the ATEM, to YouTube or the custom server, as Settings › Stream says. | `stream:start` |
-| `end_stream` | external | main | End the live stream. | `stream:stop` |
-| `install_stream_encoder` | external | main | Download the encoder now (about 30 MB), rather than the first time the stream goes live. | `stream:installEncoder` |
-| `forget_stream_key` | destructive | main | Forget the stored stream key (a new one is typed in Settings › Stream). | `stream:clearKey` |
-| `cut_to_source` | live | main | Put a source on air: a camera, the slides, or an ATEM input. A cut, or the transition when transition is true. | `stream:program`, `stream:preview`, `stream:transition` |
+| `atem_recording` | change | main | The ATEM’s own recording: its file name, every input recorded too (ISO models), or on to its other disk. | `stream:command` |
+| `cut_to_source` | live | main | Put a source on air: a camera, the slides, a media player or another input. A cut, or the transition when transition is true. | `stream:program`, `stream:preview`, `stream:transition` |
 | `preview_source` | change | main | Put a source on Preview, ready to take. | `stream:preview` |
-| `take_preview` | live | main | Take Preview to air: a cut, or the transition. | `stream:cut`, `stream:transition` |
+| `take_preview` | live | main | Take Preview to air: Cut, or Auto (the transition). | `stream:cut`, `stream:transition` |
 | `take_suggestion` | live | main | Take what automatic switching suggests (Assist mode) to air. | `stream:take` |
 | `set_auto_switching` | change | main | Automatic switching: off, assist (its choice goes on Preview for the operator) or auto (it cuts by itself). | `stream:setAutoMode` |
-| `set_stream_overlay` | live | main | Show or hide the overlay screen’s layers (lyrics, scripture, props) over the cameras on this computer’s stream. | `stream:setOverlay` |
-| `connect_atem` | change | main | Connect to the ATEM switcher (at the saved address, or this one, which is then saved). | `atem:connect` |
+| `switcher_transition` | change | main | The next transition: its style and effect, how long it takes, what it takes (background, keys), and Preview transition. | `stream:command` |
+| `switcher_fader` | live | main | Move the fader bar to a point of the transition, as a hand on it does: 100 takes it to air. | `stream:command` |
+| `fade_to_black` | live | main | FTB: fade the whole program to black, or back up from black; or set how long that takes. | `stream:command` |
+| `switcher_key` | live | main | An upstream key: on or off air, its type (luma, chroma, pattern, DVE), what fills it, and its settings. | `stream:command` |
+| `picture_in_picture` | live | main | Picture in picture: a source in a corner or half of the program (Key 1 as a box), on or off. | `stream:command` |
+| `switcher_dsk` | live | main | A downstream key, over everything (lyrics, scripture, a logo): on, off, auto (fade it in or out), tie or untie, and what is in it. | `stream:command` |
+| `super_source` | change | main | The super source: up to four sources in boxes over a background, as one picture. Its layout, background, border, and one box at a time. | `stream:command` |
+| `switcher_media_player` | change | main | A media player of the switcher (MP1, MP2): the picture or video in it, play or stop, and Loop. | `stream:command` |
+| `switcher_color` | change | main | The color of a color generator (Color 1, Color 2), for a plain background or a dip. | `stream:command` |
+| `live_audio` | live | main | The Live page’s audio mixer: an input on, off or following its picture (AFV), its level and delay; the master level; the headphones. | `stream:command` |
+| `camera_control` | live | main | A camera’s picture: gain, black level, iris, shutter, focus, zoom, white balance, tint, contrast or saturation; automatic where it can be; or reset it. | `stream:command` |
+| `switcher_output` | live | main | Video out: what one of the switcher’s outputs shows (program, preview, multiview, clean feed or a source). | `stream:command` |
+| `switcher_macro` | live | main | Run one of the switcher’s macros by name or number, or stop the one running; on an ATEM, record a new one. | `stream:command` |
+| `connect_atem` | change | main | Use an ATEM as the switcher and connect to it (at the saved address, or this one, which is then saved). | `atem:connect` |
 | `disconnect_atem` | change | main | Disconnect from the ATEM switcher. | `atem:disconnect` |
-| `atem_fade_to_black` | live | main | Fade the ATEM’s program to black, or back up from black. | `atem:command` |
-| `atem_key` | live | main | Put an ATEM upstream key on air or take it off (key 1 is the first). | `atem:command` |
-| `atem_downstream_key` | live | main | An ATEM downstream key: on, off, auto (fade it in or out), tie or untie (to go with the next transition). | `atem:command` |
-| `atem_transition` | change | main | The ATEM’s next transition: its style, its rate (seconds), and what it takes (background, keys). | `atem:command` |
-| `atem_fader` | live | main | Move the ATEM’s fader bar to a point of the transition, as a hand on the T-bar does: 100 takes it to air. | `atem:command` |
-| `run_atem_macro` | live | main | Run one of the ATEM’s macros by name or number, or stop the one running. | `atem:command` |
-| `atem_recording` | change | main | Start or stop recording on the ATEM itself (to its USB drive). | `atem:command` |
-| `atem_audio` | live | main | The ATEM’s audio mixer: an input on, off or audio-follow-video, and its level in dB. | `atem:command` |
-| `atem_multiview_window` | change | main | Choose what one window of the ATEM’s multiview shows (window 1 is the first). | `atem:command` |
-| `add_stream_camera` | change | main | Add a camera plugged into this computer to its switcher, by the system’s name for it (read scope "devices" lists them). | `settings:patch` |
-| `update_stream_camera` | change | main | Rename one of this computer’s cameras, or point it at another device. | `settings:patch` |
-| `remove_stream_camera` | change | main | Take a camera off this computer’s switcher. | `settings:patch` |
+| `atem_multiview_window` | change | main | Choose what one window of the ATEM’s multiview shows (window 1 is the first). | `stream:command` |
 | `add_switch_rule` | change | main | Add an automatic-switching rule: cover (nobody on a camera: cut away), activity (movement: cut to it) or event (the app does something: cut). | `settings:patch` |
 | `update_switch_rule` | change | main | Change an automatic-switching rule: switch it on or off, or change its sources and seconds. | `settings:patch` |
 | `move_switch_rule` | change | main | Move an automatic-switching rule up or down the order (the first that wants a source wins). | `settings:patch` |
@@ -291,7 +288,8 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `create_shelf` | change | main | Make a media shelf. | `media:saveFolder` |
 | `rename_shelf` | change | main | Rename a media shelf. | `media:saveFolder` |
 | `delete_shelf` | destructive | main | Remove a media shelf; its files move up rather than vanishing. | `media:deleteFolder` |
-| `delete_media` | destructive | main | Delete media files from the library and the disk. | `media:delete` |
+| `delete_media` | destructive | main | Delete media files: the cue alone, or the file too. | `media:uses`, `media:delete` |
+| `clean_up_media` | destructive | main | Clean Up Media: move the files nothing uses, and the media dock does not list, to the Recycle Bin. | `media:unused`, `media:cleanUp` |
 | `reveal_media` | external | main | Show a media file in the computer’s file browser. | `media:reveal` |
 | `search_stock` | read | main | Search the stock shelf for free pictures or videos. | `stock:search` |
 | `save_stock` | change | main | Download a stock result into the media library. | `stock:save` |
@@ -363,7 +361,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `install_update` | change, asks | main | Install the downloaded update (AutoSermon restarts). | `app:installUpdate` |
 | `restart_app` | change, asks | main | Restart AutoSermon. | `app:relaunch` |
 | `quit_app` | change, asks | main | Quit AutoSermon. | `app:quit` |
-| `window` | change | main | Minimise or maximise the AutoSermon window. | `window:minimize`, `window:maximize` |
+| `window` | change | main | Minimize or maximize the AutoSermon window. | `window:minimize`, `window:maximize` |
 | `open_url` | external | main | Open a web page in the browser (help pages, the church’s site). | `app:openExternal` |
 | `open_app_folder` | external | main | Open one of AutoSermon’s folders in the file browser: data, library, media, recordings, logs. | `app:info`, `app:openPath` |
 | `show_in_folder` | external | main | Show a file this conversation saved (an export, a backup) in its folder. | `app:showItemInFolder` |
@@ -374,7 +372,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer (Schedule), recorder, stream, settings. | store.setScreen, store.showPlaylist |
+| `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer (Schedule), live, settings. | store.setScreen, store.showPlaylist |
 | `open_settings` | read | renderer | Open a Settings page (and tab). | store.setSettingsPage |
 | `open_item` | read | renderer | Show an item’s slides on the Presentation screen, with a slide selected. | store.revealItem, store.showOpenItem, store.setScreen |
 | `select_slide` | read | renderer | Select a slide of the item that is open. | store.selectSlide |
@@ -397,13 +395,13 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `undo_last` | change | main | Undo the assistant’s last change (an item, prop, theme, look, schedule, setting or screen goes back to how it was). | — |
+| `undo_last` | change | main | Undo the assistant’s last change (an item, prop, theme, look, schedule, setting or screen goes back to how it was). |  |
 
 ### Older tool names
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (62)
+## Read scopes (61)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -427,7 +425,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `theme` | main | One theme (id). |
 | `stage_layouts` | main | Stage layouts with their objects. |
 | `stage_layout` | main | One stage layout (id). |
-| `outputs` | main | The screens: role, theme (As designed when it has none), the themes verses and AI notes are set in with the boxes that take them, stage layout, colour, layers, monitor. |
+| `outputs` | main | The screens: role, theme (As designed when it has none), the themes verses and AI notes are set in with the boxes that take them, stage layout, what a live screen shows, colour, layers, monitor. |
 | `looks` | main | Saved looks: each audience screen’s layers, theme (As designed is none: slides as they were made) and the themes verses and AI notes are set in, and which one is live. |
 | `displays` | main | Monitors connected. |
 | `program` | main | What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message. |
@@ -446,11 +444,10 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `speech_engine` | main | The local speech engine and graphics hardware. |
 | `transcripts` | main | Past transcripts. |
 | `transcript` | main | A transcript’s lines, verses and notes (id; the live one when left out). |
-| `recorder` | main | Recording status and the recorder settings. |
-| `stream` | main | The live stream: whether it is on, the switcher (this computer or an ATEM) with its sources, program and preview, automatic switching with its rules and what it sees, and the ATEM’s panel. |
+| `live` | main | The Live page: the stream and the recording, the switcher (this computer or an ATEM) with its sources, program and preview, transition, keys, media players, super source, audio mixer, cameras, outputs and macros, and automatic switching with its rules and what it sees. |
 | `media` | main | Media files (query, kind, folderId for a shelf, offset, limit). |
 | `media_shelves` | main | Media shelves. |
-| `settings` | main | Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, stream, inputs, network, features, midi, hotkeys, account, ui). |
+| `settings` | main | Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder (the recording), stream (the rest of the Live page), inputs, network, features, midi, hotkeys, account, ui). |
 | `account` | main | Sign-in, plan and usage, and the plans there are. |
 | `ai` | main | AI providers: which are connected and the one in use. |
 | `server` | main | The local server: running, its links. |
@@ -470,7 +467,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (274)
+## IPC keys (278)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -513,7 +510,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `window:isMaximized` | — | Window chrome state, for the title bar’s button. |
 | `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
 | `settings:get` | read `settings`, read `inputs` |  |
-| `settings:patch` | `set_default_theme`, `set_scripture_theme`, `set_notes_theme`, `add_input`, `update_input`, `remove_input`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `add_stream_camera`, `update_stream_camera`, `remove_stream_camera`, `add_switch_rule`, `update_switch_rule`, `move_switch_rule`, `remove_switch_rule`, `set_setting`, `stop_server`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
+| `settings:patch` | `set_default_theme`, `set_scripture_theme`, `set_notes_theme`, `add_input`, `update_input`, `remove_input`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `add_switch_rule`, `update_switch_rule`, `move_switch_rule`, `remove_switch_rule`, `set_setting`, `stop_server`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
 | `settings:reset` | `reset_settings` |  |
 | `settings:setSecret` | — | Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant. |
 | `settings:clearSecret` | `remove_ai_key` |  |
@@ -529,6 +526,8 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `library:restoreItem` | `restore_deleted` |  |
 | `library:purgeDeleted` | `purge_deleted`, `import_files` |  |
 | `library:duplicateItem` | `duplicate_item` |  |
+| `library:duplicateFolder` | `duplicate_folder` |  |
+| `library:duplicatePlaylistFolder` | `duplicate_playlist_folder` |  |
 | `library:savePlaylist` | `create_item`, `duplicate_item`, `create_playlist`, `update_playlist`, `add_to_playlist`, `remove_from_playlist`, `reorder_playlist`, `add_playlist_heading`, `rename_playlist_heading` |  |
 | `library:deletePlaylist` | `delete_playlist` |  |
 | `library:saveFolder` | `create_folder`, `update_folder` |  |
@@ -575,7 +574,10 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `media:list` | read `media` |  |
 | `media:urls` | — | Where the windows load media from, for painting; nothing to read or do. |
 | `media:import` | `import_media`, attachment intake |  |
+| `media:uses` | `delete_media` |  |
 | `media:delete` | `delete_media` |  |
+| `media:unused` | `clean_up_media` |  |
+| `media:cleanUp` | `clean_up_media` |  |
 | `media:url` | — | Where a window loads one file from, for painting; nothing to read or do. |
 | `media:reveal` | `reveal_media` |  |
 | `media:update` | `update_media` |  |
@@ -694,12 +696,11 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `recorder:start` | `start_recording` |  |
 | `recorder:stop` | `stop_recording` |  |
 | `recorder:pause` | `pause_recording` |  |
-| `recorder:writeChunk` | — | The encoder’s stream from the window to the file. |
-| `recorder:status` | read `recorder` |  |
+| `recorder:writeChunk` | — | The stream window handing its recording to the file; plumbing between windows. |
+| `recorder:status` | read `live` |  |
 | `recorder:openFolder` | `open_recordings_folder` |  |
-| `recorder:devices` | — | Always empty: the window lists devices (read scope devices). |
-| `stream:state` | read `stream` |  |
-| `stream:setKey` | — | The stream key is a secret the operator types into Settings › Stream; it never passes through the assistant. |
+| `stream:state` | read `live` |  |
+| `stream:setKey` | — | The stream key is a secret the operator types into Settings › Live; it never passes through the assistant. |
 | `stream:clearKey` | `forget_stream_key` |  |
 | `stream:start` | `start_stream` |  |
 | `stream:stop` | `end_stream` |  |
@@ -709,10 +710,10 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stream:cut` | `take_preview` |  |
 | `stream:transition` | `cut_to_source`, `take_preview` |  |
 | `stream:take` | `take_suggestion` |  |
-| `stream:setOverlay` | `set_stream_overlay` |  |
+| `stream:command` | `atem_recording`, `switcher_transition`, `switcher_fader`, `fade_to_black`, `switcher_key`, `picture_in_picture`, `switcher_dsk`, `super_source`, `switcher_media_player`, `switcher_color`, `live_audio`, `camera_control`, `switcher_output`, `switcher_macro`, `atem_multiview_window` |  |
 | `stream:setAutoMode` | `set_auto_switching` |  |
 | `stream:graphicsCover` | — | The graphics screen telling the stream whether a look fills it, for the cut to the ATEM’s graphics input; plumbing between windows (the settings are stream.atem.graphics*). |
-| `stream:watch` | — | The Stream page saying it is open, so the stream window runs its cameras; not an operator act. |
+| `stream:watch` | — | The Live page saying it is open, so the stream window runs its cameras; not an operator act. |
 | `stream:visionFiles` | — | The stream window fetching its person detector; plumbing between windows. |
 | `inputs:showing` | — | A window saying which video inputs it shows, so Auto framing runs only for those; plumbing between windows. |
 | `inputs:inUse` | — | The operator window asking which video inputs are on show, for Auto framing; plumbing between windows. |
@@ -721,9 +722,9 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stream:engineStatus` | — | The stream window reporting its devices; plumbing between windows. |
 | `stream:engineSignals` | — | The stream window reporting what each camera shows; plumbing between windows. |
 | `stream:engineFrame` | — | The stream window sending a still to the online vision model; plumbing between windows. |
+| `stream:engineLevels` | — | The stream window reporting how loud each sound is, for the meters; plumbing between windows. |
 | `atem:connect` | `connect_atem` |  |
 | `atem:disconnect` | `disconnect_atem` |  |
-| `atem:command` | `atem_fade_to_black`, `atem_key`, `atem_downstream_key`, `atem_transition`, `atem_fader`, `run_atem_macro`, `atem_recording`, `atem_audio`, `atem_multiview_window` |  |
 | `ai:providers` | read `ai` |  |
 | `ai:models` | read `ai` |  |
 | `ai:complete` | — | The assistant’s own model calls. |
@@ -749,7 +750,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `system:clipboardWrite` | `copy_link`, `copy_text` |  |
 | `system:clipboardRead` | — | Reading the clipboard would hand the model whatever was copied last, a password included. |
 
-## Store actions (122)
+## Store actions (124)
 
 The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), each with the actions that do the same thing or the reason it is not offered.
 
@@ -758,7 +759,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `boot` | — | Starting the window. |
 | `handleEvent` | — | Events from the main process. |
 | `refreshAccount` | `refresh_account` | |
-| `patchSettings` | `set_setting`, `set_microphone`, `set_camera`, `set_recording_microphone` | |
+| `patchSettings` | `set_setting`, `set_microphone` | |
 | `savePanelSizes` | — | Panel sizes are dragged, not chosen. |
 | `setScreen` | `open_screen` | |
 | `setLeftTab` | `open_folder`, `open_playlist` | |
@@ -786,6 +787,8 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `deleteItem` | `delete_item` | |
 | `deleteItems` | `delete_item` | |
 | `duplicateItem` | `duplicate_item` | |
+| `duplicateFolder` | `duplicate_folder` | |
+| `duplicatePlaylistFolder` | `duplicate_playlist_folder` | |
 | `createItem` | `create_item` | |
 | `addSlides` | `add_slides`, `add_media_slides`, `duplicate_slide` | |
 | `addNewSlides` | `add_slides` | |

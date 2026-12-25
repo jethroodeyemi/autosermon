@@ -178,7 +178,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                       : `Only ${AUTO_LIVE_KINDS.filter((k) => s.autoLive?.includes(k.kind)).map((k) => k.label.toLowerCase()).join(', ')} go live automatically`
                   }
                 >
-                  {s.autoLive.length === 0 ? 'Nothing auto' : `Auto: ${s.autoLive.length}`}
+                  {s.autoLive.length === 0 ? 'Auto: none' : `Auto: ${s.autoLive.length}`}
                 </span>
               )}
               {s.triggerItemId && (
@@ -187,7 +187,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   title={
                     armed
                       ? 'Slide trigger armed'
-                      : 'Trigger already fired. Use Reset triggers to re-arm'
+                      : 'Slide trigger already used'
                   }
                 >
                   ◈ trigger

@@ -84,8 +84,8 @@ export const DetectedPanel: React.FC = () => {
   const autoLive = useStore((st) => st.autoLive)
   const autoRunning = useStore((st) => st.director?.enabled === true)
   const autoLiveTitle = autoRunning
-    ? 'Put songs, verses and notes up automatically'
-    : 'Send detected verses live automatically'
+    ? 'Show songs, verses and notes automatically'
+    : 'Show detected verses automatically'
   const setAutoLive = useStore((st) => st.setAutoLive)
   /*
    * Settings, status and program value by value: each arrives as a new
@@ -395,7 +395,7 @@ export const DetectedPanel: React.FC = () => {
             wrong ones came from. High keeps the congregation safe rather than
             catching more matches — the rest wait in the panel.
           */}
-          <label className={s.numField} title="Paraphrases below this stay in the panel">
+          <label className={s.numField} title="Minimum confidence for paraphrases">
             <PercentField
               value={autoLivePct}
               disabled={!autoLive}
@@ -506,8 +506,7 @@ export const DetectedPanel: React.FC = () => {
 
       <ConfirmDialog
         open={confirmClear}
-        title="Clear detected"
-        message="Remove all detected verses and AI notes?"
+        title="Clear detected verses and notes?"
         confirmLabel="Clear"
         danger
         onConfirm={() => {
@@ -604,14 +603,14 @@ const DetectionRow = React.memo(function DetectionRow({
             {Math.round(d.confidence)}%
           </span>
         )}
-        {d.wentLive && <span className={s.detSent} title="Sent to the output in this session">sent</span>}
+        {d.wentLive && <span className={s.detSent} title="Sent live">sent</span>}
         {d.chapterOpening && !d.wentLive && (
-          <span className={s.detHeld} title="Only the chapter was heard: send it yourself">
+          <span className={s.detHeld} title="Chapter only, not sent automatically">
             {HELD_BACK}
           </span>
         )}
         {d.outsidePassage && !d.chapterOpening && !d.wentLive && (
-          <span className={s.detHeld} title="Quoted in passing: send it yourself">
+          <span className={s.detHeld} title="Quoted in passing, not sent automatically">
             {HELD_BACK}
           </span>
         )}

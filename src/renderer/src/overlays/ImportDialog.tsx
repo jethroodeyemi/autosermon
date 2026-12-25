@@ -17,9 +17,9 @@ import { importFiles } from '@/lib/importFiles'
 import s from './overlays.module.css'
 
 const POWERPOINT_CHOICES: Array<{ value: PowerPointImport; label: string; desc: string }> = [
-  { value: 'images', label: 'Images', desc: 'Each slide as a picture, exactly as PowerPoint shows it' },
-  { value: 'slides', label: 'Editable slides', desc: 'Text, pictures and shapes you can change here' },
-  { value: 'text', label: 'Text only', desc: 'The words, in your default theme' }
+  { value: 'images', label: 'Images', desc: 'Looks exactly as in PowerPoint' },
+  { value: 'slides', label: 'Editable slides', desc: 'Text, pictures and shapes stay editable' },
+  { value: 'text', label: 'Text only', desc: 'Uses your default theme' }
 ]
 
 const nameOf = (path: string): string => path.split(/[\\/]/).pop() ?? path
@@ -137,7 +137,7 @@ export const ImportDialog: React.FC = () => {
                   />
                   <span>
                     <span className={s.choiceLabel}>{c.label}</span>
-                    <span className={s.choiceDesc}>{missing ? 'Needs PowerPoint on this computer' : c.desc}</span>
+                    <span className={s.choiceDesc}>{missing ? 'Requires PowerPoint on this computer' : c.desc}</span>
                   </span>
                 </label>
               )

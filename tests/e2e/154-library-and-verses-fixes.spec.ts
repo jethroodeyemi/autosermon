@@ -207,8 +207,7 @@ test('a built-in folder is deleted with what it holds, into Recovery, and stays 
 
   await folderRow('Presentations').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-  const confirm = page.getByRole('dialog', { name: 'Delete folder' })
-  await expect(confirm).toContainText(`Delete “Presentations” and its ${held} presentation`)
+  const confirm = page.getByRole('dialog', { name: `Delete “Presentations” and its ${held} presentation${held === 1 ? '' : 's'}?` })
   await confirm.getByRole('button', { name: 'Delete' }).click()
   await expect.poll(async () => (await snapshot()).folders.some((f) => f.name === 'Presentations')).toBe(false)
   // Not made again a moment later, nor its items re-filed.
@@ -284,8 +283,7 @@ test('playlist folders: made from +, a playlist dragged into one, and the order 
   // Deleted with its playlist, which goes to Recovery.
   await folderRowEl.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-  const confirm = page.getByRole('dialog', { name: 'Delete playlist folder' })
-  await expect(confirm).toContainText(`Delete “${P} October” and its 1 playlist?`)
+  const confirm = page.getByRole('dialog', { name: `Delete “${P} October” and its 1 playlist?` })
   await confirm.getByRole('button', { name: 'Delete' }).click()
   await expect.poll(async () => (await snapshot()).playlists.some((p) => p.id === a.id)).toBe(false)
   expect((await snapshot()).deleted.some((d) => d.id === a.id && d.kind === 'playlist')).toBe(true)

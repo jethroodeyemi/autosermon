@@ -8,7 +8,8 @@
  */
 import React from 'react'
 import type { Layer, Slide } from '@shared/types'
-import { CANVAS, makeId } from '@shared/defaults'
+import { makeId } from '@shared/defaults'
+import { sizeOf } from '@shared/sizes'
 import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
 import { useAssetResolver } from '@/lib/assets'
@@ -143,9 +144,10 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   const tip = held
     ? `Slide ${index + 1}${name ? ` · ${name}` : ''} · hidden while ${held}`
     : [name, off ? 'Disabled' : ''].filter(Boolean).join(' · ') || undefined
-  // The picture inside the frame, at the canvas's shape.
+  // The picture inside the frame, in the slide's own shape.
   const picture = width - CARD_FRAME
-  const pictureHeight = picture * (CANVAS.height / CANVAS.width)
+  const size = sizeOf(slide)
+  const pictureHeight = picture * (size.height / size.width)
 
   return (
     <div

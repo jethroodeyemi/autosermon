@@ -5,13 +5,13 @@
  *
  * Automatic switching looks twice a second, and is on by default (Assist).
  * Every look used to send the whole state, on every install, a church that
- * has never added a camera included, and each sent state drew the Stream
- * page and the stream window again. So did any change to the settings, a
- * slider dragged in Settings → Bible & AI among them.
+ * has never added a camera included, and each sent state drew the Live page
+ * and the stream window again. So did any change to the settings, a slider
+ * dragged in Settings → Bible & AI among them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServiceContext } from '../../src/main/context'
-import type { Settings, StreamSettings } from '../../src/shared/types'
+import type { Settings, StreamSettings, VideoInput } from '../../src/shared/types'
 import { defaultSettings } from '../../src/shared/defaults'
 
 vi.mock('../../src/main/windows', () => ({
@@ -19,7 +19,8 @@ vi.mock('../../src/main/windows', () => ({
   openStreamWindow: () => {
     throw new Error('no stream window in a unit test')
   },
-  closeStreamWindow: () => undefined
+  closeStreamWindow: () => undefined,
+  hearStreamWindow: () => undefined
 }))
 vi.mock('../../src/main/closeGuard', () => ({ addLeaveCheck: () => undefined }))
 vi.mock('../../src/main/log', () => ({ log: { info: () => undefined, warn: () => undefined, error: () => undefined } }))
@@ -30,6 +31,7 @@ type Handler = (...args: unknown[]) => Promise<unknown>
 
 interface Rig {
   sent: () => number
+  setCameras: (video: VideoInput[]) => void
   setStream: (patch: Partial<StreamSettings>) => void
   setOther: () => void
   handlers: Map<string, Handler>
@@ -38,16 +40,16 @@ interface Rig {
 
 let rig: Rig
 
-const start = (over: Partial<StreamSettings> = {}): Rig => {
+const start = ({ cameras = [], ...over }: Partial<StreamSettings> & { cameras?: VideoInput[] } = {}): Rig => {
   let settings: Settings = defaultSettings()
-  settings = { ...settings, stream: { ...settings.stream, ...over } }
+  settings = { ...settings, inputs: { ...settings.inputs, video: cameras }, stream: { ...settings.stream, ...over } }
   const listeners: Array<(s: Settings) => void> = []
   const handlers = new Map<string, Handler>()
   let sent = 0
   const program = { content: null as unknown, media: null as unknown }
   const services: Record<string, unknown> = {
     program: { state: () => program },
-    library: { getItem: (id: string) => (id.startsWith('song') ? { id, kind: 'song' } : { id, kind: 'presentation' }) }
+    library: { getItem: (id: string) => (id.startsWith('song') ? { id, kind: 'song' } : { id, kind: 'presentation' }), macros: () => [] }
   }
   const change = (next: Settings): void => {
     settings = next
@@ -70,6 +72,7 @@ const start = (over: Partial<StreamSettings> = {}): Rig => {
   } as unknown as ServiceContext)
   return {
     sent: () => sent,
+    setCameras: (video) => change({ ...settings, inputs: { ...settings.inputs, video } }),
     setStream: (patch) => change({ ...settings, stream: { ...settings.stream, ...patch } }),
     // A change somewhere else in the settings: a Bible & AI threshold.
     setOther: () => change({ ...settings, bible: { ...settings.bible, threshold: settings.bible.threshold + 1 } }),
@@ -78,7 +81,8 @@ const start = (over: Partial<StreamSettings> = {}): Rig => {
   }
 }
 
-const camera = { id: 'c1', name: 'Camera 1', device: 'USB Camera' }
+const input = (id: string, name: string, device: string): VideoInput => ({ id, name, device, resolution: 'auto', frameRate: 30, audioInputId: null, mirror: false })
+const camera = input('c1', 'Camera 1', 'USB Camera')
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -86,7 +90,8 @@ beforeEach(() => {
 
 afterEach(() => {
   // No cameras and switching off: the service's clock stops.
-  rig?.setStream({ cameras: [], auto: { ...defaultSettings().stream.auto, mode: 'off' } })
+  rig?.setCameras([])
+  rig?.setStream({ auto: { ...defaultSettings().stream.auto, mode: 'off' } })
   // And what that sent goes, or the next test's sending waits behind it.
   vi.advanceTimersByTime(50)
   vi.useRealTimers()
@@ -117,7 +122,7 @@ describe('what the stream tells the windows', () => {
     rig.setOther()
     vi.advanceTimersByTime(50)
     expect(rig.sent() - before).toBe(0)
-    rig.setStream({ cameras: [camera, { id: 'c2', name: 'Camera 2', device: 'Capture' }] })
+    rig.setCameras([camera, input('c2', 'Camera 2', 'Capture')])
     vi.advanceTimersByTime(50)
     expect(rig.sent() - before).toBe(1)
   })
@@ -152,7 +157,7 @@ describe('what the stream tells the windows', () => {
     rig = start({ auto })
     rig.program.content = { type: 'slide', itemId: 'song-early', slideIndex: 0 }
     vi.advanceTimersByTime(2_000)
-    rig.setStream({ cameras: [camera] })
+    rig.setCameras([camera])
     // Past the shortest shot, well inside the rule's 30 seconds.
     vi.advanceTimersByTime(5_000)
     const now = (await rig.handlers.get('stream:state')!()) as { auto: { suggestion: unknown } }

@@ -55,6 +55,8 @@ interface Made {
   layoutRels?: Rel[]
   notes?: string
   more?: Record<string, string>
+  /** The deck's size, in the pixels xfrm takes; 1920 × 1080 when it does not say. */
+  size?: [number, number]
 }
 
 const THEME = `<a:theme ${NS}><a:themeElements>
@@ -70,10 +72,10 @@ const THEME = `<a:theme ${NS}><a:themeElements>
       <a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"/></a:gs><a:gs pos="100000"><a:srgbClr val="D1D5DB"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></a:bgFillStyleLst>
   </a:fmtScheme></a:themeElements></a:theme>`
 
-const deckOf = ({ slides, attrs = '', hidden = [], bg = '', rels: own = [], layout = '', layoutRels = [], notes, more = {} }: Made): Uint8Array => {
+const deckOf = ({ slides, attrs = '', hidden = [], bg = '', rels: own = [], layout = '', layoutRels = [], notes, more = {}, size = [1920, 1080] }: Made): Uint8Array => {
   const files: Record<string, string> = {
     'ppt/presentation.xml': `<p:presentation ${NS}><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldIdLst>
-      <p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+      <p:sldSz cx="${size[0] * 6350}" cy="${size[1] * 6350}"/></p:presentation>`,
     'ppt/_rels/presentation.xml.rels': rels(slides.map((_, i): Rel => [`rId${i + 1}`, 'slide', `slides/slide${i + 1}.xml`])),
     'ppt/slideLayouts/slideLayout1.xml': `<p:sldLayout ${NS}><p:cSld><p:spTree>${layout}</p:spTree></p:cSld></p:sldLayout>`,
     'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml'], ...layoutRels]),
@@ -380,6 +382,50 @@ describe('importing as images', () => {
     expect(drawnBy).toBe('file')
     expect(texts(item!.slides[0]!)[0]!.text).toBe(WORDS)
     expect(warnings).toContain('Sunday.pptx: imported without PowerPoint. Check fonts and pictures before the service.')
+  })
+})
+
+describe('a deck of another shape', () => {
+  const words = shape(xfrm(100, 100, 900, 200), para(WORDS), { body: `<a:bodyPr ${NO_ROOM}/>` })
+  const drawn = (): void => {
+    office.render.mockImplementation(async (_file: string, dir: string) => {
+      const image = join(dir, 'slide1.png')
+      await writeFile(image, 'png')
+      return { images: [image], hidden: [false] }
+    })
+  }
+
+  it('wider than a screen keeps its shape, for the LED wall it was made for', async () => {
+    const slide = await built({ slides: [words + shape(`${xfrm(0, 980, 3840, 100)}<a:prstGeom prst="rect"/>${color('112233')}`)], size: [3840, 1080] })
+    expect(slide.size).toEqual({ width: 3840, height: 1080 })
+    expect(slide.layers.find((l) => l.kind === 'shape')?.rect).toEqual({ x: 0, y: 980, w: 3840, h: 100 })
+    expect(Math.round(texts(slide)[0]!.rect.x)).toBeGreaterThan(80)
+    // Its pictures are drawn as wide as the slides are.
+    drawn()
+    const { item } = await importPresentation(await saved({ slides: [words], size: [3840, 1080] }))
+    expect(office.render.mock.calls[0]?.[2]).toBe(3840)
+    expect(item!.slides[0]).toMatchObject({ size: { width: 3840, height: 1080 }, layers: [{ kind: 'image', rect: { x: 0, y: 0, w: 3840, h: 1080 } }] })
+  })
+
+  it('upright, too', async () => {
+    expect((await built({ slides: [words], size: [1080, 1920] })).size).toEqual({ width: 1080, height: 1920 })
+  })
+
+  it('4:3 stays on the usual slide, in the middle of it', async () => {
+    const slide = await built({ slides: [shape(`${xfrm(0, 0, 1440, 1080)}<a:prstGeom prst="rect"/>${color('112233')}`)], size: [1440, 1080] })
+    expect(slide.size).toBeUndefined()
+    expect(slide.layers[0]!.rect).toEqual({ x: 240, y: 0, w: 1440, h: 1080 })
+    drawn()
+    const { item } = await importPresentation(await saved({ slides: [words], size: [1440, 1080] }))
+    expect(office.render.mock.calls[0]?.[2]).toBe(1920)
+    expect(item!.slides[0]!.size).toBeUndefined()
+  })
+
+  it('one that cannot be read is not given to PowerPoint', async () => {
+    const { item, warnings } = await importPresentation(await saved(new Uint8Array([1, 2, 3]), 'Broken.pptx'))
+    expect(item).toBeNull()
+    expect(warnings).toHaveLength(1)
+    expect(office.render).not.toHaveBeenCalled()
   })
 })
 

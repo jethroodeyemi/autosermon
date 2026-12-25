@@ -7,7 +7,7 @@
  * name when it opens it. Two identical cameras share a name, so an input also
  * keeps which of them it is.
  */
-import type { AudioInput, VideoInput, VideoInputResolution } from './types'
+import type { AudioInput, VideoInput, VideoInputCamera, VideoInputPicture, VideoInputResolution } from './types'
 import { coerceFraming } from './framing'
 
 export const VIDEO_INPUT_RESOLUTIONS: VideoInputResolution[] = ['auto', '720', '1080', '2160']
@@ -37,6 +37,61 @@ const framed = (v: unknown): { framing?: VideoInput['framing'] } => {
   return framing ? { framing } : {}
 }
 
+/** A picture as it comes from the camera. */
+export const PLAIN_PICTURE: VideoInputPicture = { gain: 0.5, black: 0.5, contrast: 0.5, saturation: 0.5 }
+
+const share = (v: unknown, fallback: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000 : fallback
+
+/** Its levels, kept only where one of them changes the picture. */
+export const coercePicture = (v: unknown): VideoInputPicture | null => {
+  if (!isRecord(v)) return null
+  const levels = {
+    gain: share(v.gain, PLAIN_PICTURE.gain),
+    black: share(v.black, PLAIN_PICTURE.black),
+    contrast: share(v.contrast, PLAIN_PICTURE.contrast),
+    saturation: share(v.saturation, PLAIN_PICTURE.saturation)
+  }
+  return Object.values(levels).every((level) => level === 0.5) ? null : levels
+}
+
+/**
+ * A camera's levels as a CSS filter, for every place its picture shows; ''
+ * for a picture as it comes. Gain doubles or halves the light half as much
+ * again each way, black lifts or sinks all of it, contrast turns about the
+ * middle grey. The two orders are the same sum: each clips nothing on the way
+ * that the sum itself does not.
+ */
+export const pictureFilter = (picture: VideoInputPicture | null | undefined): string => {
+  if (!picture) return ''
+  const turn = 2 ** ((picture.contrast - 0.5) * 2)
+  const slope = 2 ** ((picture.gain - 0.5) * 3) * turn
+  const lift = turn * ((picture.black - 0.5) / 2 - 0.5) + 0.5
+  const n = (v: number): number => Math.round(Math.max(0, v) * 10000) / 10000
+  const levels =
+    lift >= 0
+      ? `contrast(${n(slope / (slope + 2 * lift))}) brightness(${n(slope + 2 * lift)})`
+      : `brightness(${n(slope / (1 - 2 * lift))}) contrast(${n(1 - 2 * lift)})`
+  return [slope !== 1 || lift !== 0 ? levels : '', picture.saturation !== 0.5 ? `saturate(${n(picture.saturation * 2)})` : ''].filter(Boolean).join(' ')
+}
+
+/** What is set on the camera itself, each control whole or not there. */
+export const coerceCamera = (v: unknown): VideoInputCamera | null => {
+  if (!isRecord(v)) return null
+  const out: VideoInputCamera = {}
+  for (const id of ['focus', 'shutter', 'whiteBalance'] as const) {
+    const set = v[id]
+    if (isRecord(set)) out[id] = { value: share(set.value, 0.5), auto: set.auto === true }
+  }
+  return Object.keys(out).length ? out : null
+}
+
+const corrected = (v: Record<string, unknown>): Pick<VideoInput, 'picture' | 'camera'> => {
+  const picture = coercePicture(v.picture)
+  const camera = coerceCamera(v.camera)
+  return { ...(picture ? { picture } : {}), ...(camera ? { camera } : {}) }
+}
+
 const coerceVideoInput = (v: unknown, i: number): VideoInput | null => {
   if (!isRecord(v)) return null
   const id = text(v.id)
@@ -51,7 +106,8 @@ const coerceVideoInput = (v: unknown, i: number): VideoInput | null => {
     frameRate: v.frameRate === 60 ? 60 : 30,
     audioInputId: typeof v.audioInputId === 'string' && v.audioInputId ? v.audioInputId : null,
     mirror: v.mirror === true,
-    ...framed(v.framing)
+    ...framed(v.framing),
+    ...corrected(v)
   }
 }
 

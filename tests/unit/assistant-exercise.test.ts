@@ -67,7 +67,13 @@ vi.mock('electron', () => {
   return {
     app: { getPath: () => tmpdir(), getVersion: () => '0.0.0', isPackaged: false, getName: () => 'AutoSermon' },
     dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
-    shell: { showItemInFolder: () => undefined, openExternal: async () => undefined, openPath: async () => '' },
+    shell: {
+      showItemInFolder: () => undefined,
+      openExternal: async () => undefined,
+      openPath: async () => '',
+      // The Recycle Bin: what goes in it is gone from the folder.
+      trashItem: async (path: string) => (await import('node:fs')).rmSync(path, { recursive: true })
+    },
     nativeImage: {
       createFromBuffer: () => ({
         isEmpty: () => false,
@@ -255,18 +261,29 @@ describe('library', () => {
     expect((await items()).some((i) => i.id === copyId)).toBe(false)
   })
 
-  it('create_folder, update_folder, delete_folder', async () => {
+  it('create_folder, update_folder, duplicate_folder, delete_folder', async () => {
     const songs = (await parts<Folder>('folders')).find((f) => f.name === 'Songs') as Folder
     const made = await exercise('create_folder', { name: 'Ex folder' })
     const folderId = made.result.folderId as string
     expect((await parts<Folder>('folders')).find((f) => f.id === folderId)).toMatchObject({ name: 'Ex folder', parentId: null })
     await exercise('update_folder', { folderId, name: 'Ex folder 2', parentId: songs.id })
     expect((await parts<Folder>('folders')).find((f) => f.id === folderId)).toMatchObject({ name: 'Ex folder 2', parentId: songs.id })
+
+    // With what is in it, undone in one go: the copies, not what they were made from.
+    await exercise('create_item', { name: 'Ex inside', slides: ['One'], folderId })
+    const before = { folders: await parts<Folder>('folders'), items: await items() }
+    const doubled = await exercise('duplicate_folder', { folderId })
+    expect(doubled.result.done).toBe('Copied folder “Ex folder 2” as “Ex folder 2 copy”, with 1 item')
+    expect((await items()).find((i) => i.folderId === doubled.result.folderId)?.name).toBe('Ex inside')
+    await exercise('undo_last')
+    expect(await parts<Folder>('folders')).toEqual(before.folders)
+    expect((await items()).map((i) => i.id)).toEqual(before.items.map((i) => i.id))
+
     await exercise('delete_folder', { folderId })
     expect((await parts<Folder>('folders')).some((f) => f.id === folderId)).toBe(false)
   })
 
-  it('create_playlist_folder, rename_playlist_folder, move_playlist, delete_playlist_folder', async () => {
+  it('create_playlist_folder, rename_playlist_folder, move_playlist, duplicate_playlist_folder, delete_playlist_folder', async () => {
     type PF = { id: string; name: string; parentId: string | null; position?: number }
     const made = await exercise('create_playlist_folder', { name: 'Ex Sundays' })
     const folderId = made.result.playlistFolderId as string
@@ -284,6 +301,14 @@ describe('library', () => {
     // Out to the top of the list again.
     await exercise('move_playlist', { id: second, folderId: null })
     expect((await playlist(second))?.folderId).toBeUndefined()
+
+    const lists = await parts<Playlist>('playlists')
+    const doubled = await exercise('duplicate_playlist_folder', { folderId })
+    expect(doubled.result.done).toBe('Copied the playlist folder “Ex October” as “Ex October copy”, with 1 playlist')
+    expect((await parts<Playlist>('playlists')).filter((p) => p.folderId === doubled.result.folderId).map((p) => p.name)).toEqual(['Ex 5 Oct'])
+    await exercise('undo_last')
+    expect((await parts<PF>('playlistFolders')).some((f) => f.id === doubled.result.folderId)).toBe(false)
+    expect((await parts<Playlist>('playlists')).map((p) => p.id).sort()).toEqual(lists.map((p) => p.id).sort())
 
     // Deleted with what it holds: its playlist to Recovery.
     const gone = await exercise('delete_playlist_folder', { folderId }, { explicit: true })
@@ -984,7 +1009,7 @@ describe('the timers', () => {
 /* ---------------------------------------------------------------- media */
 
 describe('media', () => {
-  it('import_media, create_shelf, rename_shelf, move_media, update_media, reorder_media, delete_shelf, delete_media', async () => {
+  it('import_media, create_shelf, rename_shelf, move_media, update_media, reorder_media, delete_shelf, delete_media, clean_up_media', async () => {
     const made = await exercise('create_shelf', { name: 'Ex shelf' })
     const shelfId = made.result.shelfId as string
     expect((await shelves()).find((s) => s.id === shelfId)?.name).toBe('Ex shelf')
@@ -1014,9 +1039,20 @@ describe('media', () => {
     // Its files move up rather than going.
     expect((await mediaList()).some((m) => m.id === b.assetId)).toBe(true)
 
-    const deleted = await exercise('delete_media', { assetIds: [b.assetId] })
-    expect(deleted.card).toMatch(/cannot be undone/)
+    const deleted = await exercise('delete_media', { assetIds: [b.assetId], how: 'file' })
+    expect(deleted.card).toMatch(/^Move “ex-b\.png” to the (Recycle Bin|Trash)$/)
     expect((await mediaList()).some((m) => m.id === b.assetId)).toBe(false)
+
+    // The cue alone: off the dock, its file still here, and unused from then on.
+    const cue = await exercise('delete_media', { assetIds: [a.assetId], how: 'cue' })
+    expect(cue.card).toBe('Take “Ex picture” off the media dock')
+    expect((await mediaList()).some((m) => m.id === a.assetId)).toBe(false)
+    expect((await app.call<{ ids: string[] }>('media:unused')).ids).toContain(a.assetId)
+
+    const cleaned = await exercise('clean_up_media')
+    expect(cleaned.card).toMatch(/^Move \d+ unused media files? \([\d.]+ MB\) to the (Recycle Bin|Trash)$/)
+    expect((await app.call<{ ids: string[] }>('media:unused')).ids).toEqual([])
+    expect((await exercise('clean_up_media')).result.done).toBe('There is no unused media')
   })
 })
 

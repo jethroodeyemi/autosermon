@@ -283,14 +283,14 @@ describe('attachments', () => {
 })
 
 describe('the window’s calls', () => {
-  it('hands recording to the window and carries on with its answer', async () => {
-    script.push(say('', act('start_recording', { what: 'audio' })))
-    const leg = await assistant.ask('Start recording audio only', {}, 'window')
-    expect(leg.actions).toEqual([{ id: expect.any(String), name: 'start_recording', args: { what: 'audio' } }])
-    script.push(say('Recording.'))
-    const done = await assistant.submitResults('window', [{ id: leg.actions[0].id as string, name: 'start_recording', ok: true, result: { summary: 'Started recording audio only' } }])
-    expect(done.text).toBe('Recording.')
-    expect(done.log).toEqual([{ action: 'start_recording', summary: 'Started recording audio only', ok: true, risk: 'change' }])
+  it('hands a call to the window and carries on with its answer', async () => {
+    script.push(say('', act('set_microphone', { deviceId: 'usb-1' })))
+    const leg = await assistant.ask('Use the USB microphone', {}, 'window')
+    expect(leg.actions).toEqual([{ id: expect.any(String), name: 'set_microphone', args: { deviceId: 'usb-1' } }])
+    script.push(say('It is the USB one now.'))
+    const done = await assistant.submitResults('window', [{ id: leg.actions[0].id as string, name: 'set_microphone', ok: true, result: { summary: 'The transcription microphone is now USB Audio' } }])
+    expect(done.text).toBe('It is the USB one now.')
+    expect(done.log).toEqual([{ action: 'set_microphone', summary: 'The transcription microphone is now USB Audio', ok: true, risk: 'change' }])
   })
 
   it('reads the microphones from the window, and records a microphone choice for undo', async () => {
@@ -321,10 +321,10 @@ describe('the window’s calls', () => {
   })
 
   it('stops when told to, and says so', async () => {
-    script.push(say('', act('start_recording', { what: 'video' })))
-    const leg = await assistant.ask('record video', {}, 'stop')
+    script.push(say('', act('set_microphone', { deviceId: 'usb-1' })))
+    const leg = await assistant.ask('use the USB microphone', {}, 'stop')
     assistant.stop('stop')
-    const after = await assistant.submitResults('stop', [{ id: leg.actions[0].id as string, name: 'start_recording', ok: false, error: 'Stopped by the operator.' }])
+    const after = await assistant.submitResults('stop', [{ id: leg.actions[0].id as string, name: 'set_microphone', ok: false, error: 'Stopped by the operator.' }])
     expect(after.text).toBe('Stopped.')
   })
 
@@ -545,7 +545,7 @@ describe('what the model is sent', () => {
     expect(req.tools?.map((t) => t.name)).toEqual(['read', 'act', 'describe', 'app_overview'])
     expect(req.maxTokens).toBe(4096)
     const system = req.messages[0].content
-    expect(system).toContain('create_prop(name, layers, background?, from?)')
+    expect(system).toContain('create_prop(name, layers, size?, background?, from?)')
     expect(system).toContain('delete_item(itemId)!')
     expect(system).toContain('clear(layer?)~')
     expect(system).toContain('Announcement ticker')

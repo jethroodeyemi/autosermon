@@ -10,8 +10,9 @@
  * lives in the renderer; see `applyThemeToSlide` in lib/theme.
  */
 import type { Id, Layer, ServiceItem, Slide, Theme } from './types'
-import { DEFAULT_TEXT_RECT, textSlide } from './defaults'
-import { MAIN_SLOT_ID, matchSlots, themedLayers } from './text-slots'
+import { CANVAS, DEFAULT_TEXT_RECT, textSlide } from './defaults'
+import { resizeTextRect, resizeTheme, sizeOf, withSize } from './sizes'
+import { MAIN_SLOT_ID, mainName, matchSlots, themedLayers } from './text-slots'
 
 /**
  * Layers a theme stamped onto an item's slides carry this in their id.
@@ -47,7 +48,7 @@ export const primaryTextId = (slide: Slide): string | null =>
  * there it restyles every slide shown, whatever its layout.
  */
 export const placingTheme = (theme: Theme): Theme =>
-  theme.textRect ? theme : { ...theme, textRect: { ...DEFAULT_TEXT_RECT } }
+  theme.textRect ? theme : { ...theme, textRect: resizeTextRect(DEFAULT_TEXT_RECT, CANVAS, sizeOf(theme)) }
 
 /**
  * An item's slide as a theme makes it.
@@ -56,9 +57,11 @@ export const placingTheme = (theme: Theme): Theme =>
  * and placed by the theme box it matches (shared/text-slots.ts), and the
  * theme's own layers on top. The layers used to be left off, so a logo shown
  * as "added to every slide" was added to none.
+ *
+ * The slide keeps its size, and a theme made for another is set for it.
  */
 export function themeItemSlide(slide: Slide, applied: Theme): Slide {
-  const theme = placingTheme(applied)
+  const theme = resizeTheme(placingTheme(applied), sizeOf(slide))
   const own = slide.layers.filter((l) => !isThemeLayer(l))
   // Its look is the theme's from here on, so the screens' themes set it as they do any other.
   const { ownLook: _own, ...rest } = slide
@@ -87,7 +90,8 @@ export const themeSampleSlide = (theme: Theme): Slide => {
     name: slot.name,
     text: slot.sampleText || slot.name
   }))
-  return themeItemSlide({ ...base, layers: [...base.layers, ...boxes] }, theme)
+  const main = theme.textRemoved ? [] : base.layers.map((l) => ({ ...l, name: mainName(theme) }))
+  return themeItemSlide(withSize({ ...base, layers: [...main, ...boxes] }, theme.size), theme)
 }
 
 /**
@@ -136,6 +140,8 @@ export const themedItem = (item: ServiceItem, theme: Theme): ServiceItem => ({
  */
 const same = (a: unknown, b: unknown): boolean => {
   if (a === b) return true
+  // A size worked out twice, from one size to another, may round apart.
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 0.02
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
   if (Array.isArray(a) !== Array.isArray(b)) return false
   const ra = a as Record<string, unknown>
@@ -146,14 +152,15 @@ const same = (a: unknown, b: unknown): boolean => {
 }
 
 /** Whether a slide looks the way `themeItemSlide` would have left it: its main text box, as the theme's main box makes it. */
-const wears = (slide: Slide, theme: Theme): boolean => {
-  if (!same(slide.background, theme.background)) return false
+const wears = (slide: Slide, applied: Theme): boolean => {
+  if (!same(slide.background, applied.background)) return false
+  const theme = resizeTheme(placingTheme(applied), sizeOf(slide))
   const own = slide.layers.filter((l) => !isThemeLayer(l))
   const match = matchSlots(own, theme)
   const main = own.find((l) => match.get(l.id)?.place === true && match.get(l.id)?.slot.id === MAIN_SLOT_ID)
   if (!main || main.kind !== 'text') return false
   if (!same(main.style, theme.textStyle)) return false
-  return same(main.rect, placingTheme(theme).textRect)
+  return same(main.rect, theme.textRect)
 }
 
 /**

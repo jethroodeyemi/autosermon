@@ -85,7 +85,7 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  await invoke(h?.page, 'recorder:stop', 'both').catch(() => undefined)
+  await invoke(h?.page, 'recorder:stop').catch(() => undefined)
   await h?.close()
   await model?.close()
 })
@@ -183,9 +183,9 @@ test('a microphone chosen from the ones the window sees', async () => {
 })
 
 test('recording started and stopped, the file saved', async () => {
-  model.script.push({ calls: [act('start_recording', { what: 'audio' })] }, { content: 'Recording audio.' })
-  await ask('Start recording audio only')
-  await expect.poll(() => storeState<string>(h.page, 'recorder.audio.state')).toBe('recording')
+  model.script.push({ calls: [act('start_recording', {})] }, { content: 'Recording.' })
+  await ask('Start recording')
+  await expect.poll(() => storeState<string>(h.page, 'recorder.video.state')).toBe('recording')
   const started = toolResults(model.requests.at(-1) as ChatRequest).at(-1) as { ok: boolean; files?: string[] }
   expect(started.ok).toBe(true)
   const file = started.files?.[0] as string
@@ -193,7 +193,7 @@ test('recording started and stopped, the file saved', async () => {
 
   model.script.push({ calls: [act('stop_recording', {})] }, { content: 'Stopped and saved.' })
   await ask('Stop recording')
-  await expect.poll(() => storeState<string>(h.page, 'recorder.audio.state')).toBe('idle')
+  await expect.poll(() => storeState<string>(h.page, 'recorder.video.state')).toBe('idle')
   await expect.poll(() => existsSync(file) && statSync(file).size > 0, { timeout: 15_000 }).toBe(true)
 })
 
@@ -278,7 +278,7 @@ test('Stop ends a request that is still working', async () => {
 test('the model was given the tools and the app', async () => {
   const req = model.requests[0]
   expect(req.tools?.map((t) => t.function.name)).toEqual(['read', 'act', 'describe', 'app_overview'])
-  expect(String(req.messages[0].content)).toContain('create_prop(name, layers, background?, from?)')
+  expect(String(req.messages[0].content)).toContain('create_prop(name, layers, size?, background?, from?)')
   // The window's switches arrive with what they govern: auto live with the kinds it lets go up.
   expect(String(req.messages[0].content)).toMatch(/"autoLive":\{"on":(?:true|false)[^}]*"kinds":\[/)
   expect(String(req.messages[0].content)).toMatch(/"transcription":\{"state":"[a-z]+"/)

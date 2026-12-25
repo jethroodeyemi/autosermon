@@ -240,7 +240,7 @@ test('playlists with no library chosen are left alone, and the page says why', a
   await openImport(ws)
   await toggle('Import Songs').click()
   await toggle('Import Announcements').click()
-  await expect(h.page.getByText(/Playlists are skipped without a library/)).toBeVisible()
+  await expect(h.page.getByText(/Choose a library to import playlists/)).toBeVisible()
 
   const before = (await snapshot()).playlists.map((p) => [p.name, p.itemIds.join()])
   const result = await invoke<ProPresenterSyncResult>(h.page, 'propresenter:sync', ws, {
@@ -282,7 +282,7 @@ test('Stop ends an import where it stands, and a second import cannot start besi
   const stop = h.page.getByRole('button', { name: 'Stop', exact: true })
   await expect(stop).toBeVisible()
   await stop.click()
-  await expect(h.page.getByText(/^Stopped after .*Presentations imported so far are kept\./)).toBeVisible({
+  await expect(h.page.getByText(/^Stopped after .+\./)).toBeVisible({
     timeout: 15_000
   })
 })

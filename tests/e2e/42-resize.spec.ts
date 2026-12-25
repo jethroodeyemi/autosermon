@@ -132,7 +132,7 @@ async function documentScroll(): Promise<{ scroll: number; client: number }> {
 const describeOverflow = (found: Overflow[]): string =>
   found.map((o) => `  ${o.tag}.${o.cls} w=${o.width} right=${o.right} — "${o.text}"`).join('\n')
 
-const SCREENS = ['bible', 'service', 'timer', 'recorder', 'assistant'] as const
+const SCREENS = ['bible', 'service', 'timer', 'live', 'assistant'] as const
 
 for (const [width, height] of SIZES) {
   test(`every screen fits at ${width}x${height}`, async () => {
@@ -215,7 +215,7 @@ test('the settings pages fit at the smallest supported window', async () => {
     'bible',
     'transcription',
     'timer',
-    'recorder',
+    'live',
     'integrations',
     'library',
     'account',

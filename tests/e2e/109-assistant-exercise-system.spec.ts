@@ -30,6 +30,7 @@ import { signedInProfile, startCloudGateway, type CloudGateway } from './cloud-g
 import { drive, resultFor, type Drive } from './assistant-drive'
 import { writeBulkLibrary, writeWorkspace } from './propresenter-fixture'
 import type { AccountState } from '../../src/shared/entitlements'
+import type { SwitcherView } from '../../src/shared/switcher'
 import type { Detection, Folder, HeardRequest, ProgramState, RecorderStatus, Schedule, ServiceItem, Settings, StreamState, TranscriptionStatus, UpdateStatus } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
@@ -126,7 +127,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await invoke(h?.page, 'transcribe:stop').catch(() => undefined)
-  await invoke(h?.page, 'recorder:stop', 'both').catch(() => undefined)
+  await invoke(h?.page, 'recorder:stop').catch(() => undefined)
   await invoke(h?.page, 'server:stop').catch(() => undefined)
   await h?.close()
   await model?.close()
@@ -282,28 +283,19 @@ test.describe('transcription, and what it raises', () => {
 /* ------------------------------------------------------------ recording */
 
 test.describe('recording', () => {
-  test('set_camera, set_recording_microphone, start_recording, pause_recording, stop_recording, open_recordings_folder', async () => {
-    const devices = await h.page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).map((x) => ({ id: x.deviceId, kind: x.kind, label: x.label })))
-    const camera = devices.find((x) => x.kind === 'videoinput')
-    const mic = devices.find((x) => x.kind === 'audioinput' && /Fake Audio Input 2/.test(x.label)) ?? devices.find((x) => x.kind === 'audioinput')
-    expect(camera, 'Chromium offered no fake camera').toBeTruthy()
+  test('start_recording, pause_recording, stop_recording, open_recordings_folder', async () => {
+    await d.exercise('start_recording', {}, { timeout: 60_000 })
+    expect((await recorder()).video.state).toBe('recording')
 
-    await d.exercise('set_camera', { deviceId: camera!.id })
-    expect((await settings()).recorder.cameraId).toBe(camera!.id)
+    await d.exercise('pause_recording')
+    expect((await recorder()).video.state).toBe('paused')
+    await d.exercise('pause_recording')
+    expect((await recorder()).video.state).toBe('recording')
+    await expect.poll(async () => (await recorder()).video.elapsed, { timeout: 15_000 }).toBeGreaterThan(1)
 
-    await d.exercise('set_recording_microphone', { deviceId: mic!.id, for: 'audio' })
-    expect((await settings()).recorder.audioId).toBe(mic!.id)
-
-    await d.exercise('start_recording', { what: 'audio' }, { timeout: 60_000 })
-    expect((await recorder()).audio.state).toBe('recording')
-
-    await d.exercise('pause_recording', { what: 'audio' })
-    expect((await recorder()).audio.state).toBe('paused')
-    await invoke(h.page, 'recorder:pause', 'audio')
-
-    const file = (await recorder()).audio.file
-    await d.exercise('stop_recording', { what: 'audio' }, { timeout: 60_000 })
-    await expect.poll(async () => (await recorder()).audio.state).toBe('idle')
+    const file = (await recorder()).video.file
+    await d.exercise('stop_recording', {}, { timeout: 60_000 })
+    await expect.poll(async () => (await recorder()).video.state).toBe('idle')
     expect(file && existsSync(file) && statSync(file).size > 0, 'no recording was saved').toBe(true)
 
     await d.exercise('open_recordings_folder')
@@ -498,51 +490,61 @@ test.describe('the account', () => {
   })
 })
 
-/* ------------------------------------------------------------- the stream */
+/* ----------------------------------------------------------- the Live page */
 
-test.describe('the stream', () => {
+test.describe('the Live page', () => {
   const stream = (): Promise<StreamState> => invoke<StreamState>(h.page, 'stream:state')
+  const panel = async (): Promise<SwitcherView> => (await stream()).switcher
   const keyOf = async (name: string): Promise<string> => {
-    const found = (await stream()).sources.find((s) => s.name === name)
+    const found = (await panel()).sources.find((s) => s.long === name)
     if (!found) throw new Error(`no source ${name}`)
     return found.key
   }
 
-  test('add_stream_camera, update_stream_camera, set_stream_overlay, preview_source, take_preview, cut_to_source, remove_stream_camera', async () => {
+  test('preview_source, take_preview, cut_to_source, and the panel of this computer’s switcher', async () => {
     const cam = await h.page.evaluate(async () => {
       await navigator.mediaDevices.getUserMedia({ video: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
       return (await navigator.mediaDevices.enumerateDevices()).find((x) => x.kind === 'videoinput')!.label
     })
-    await invoke(h.page, 'settings:patch', { stream: { switcher: 'app', sender: 'app', cameras: [], auto: { mode: 'off' } } })
-
-    await d.exercise('add_stream_camera', { device: cam, name: 'Ex pulpit' })
-    await d.exercise('add_stream_camera', { device: cam, name: 'Ex choir' })
-    expect((await settings()).stream.cameras.map((c) => [c.name, c.device])).toEqual([
-      ['Ex pulpit', cam],
-      ['Ex choir', cam]
-    ])
-    await d.exercise('update_stream_camera', { camera: 'Ex choir', name: 'Ex wide' })
-    expect((await settings()).stream.cameras.map((c) => c.name)).toEqual(['Ex pulpit', 'Ex wide'])
-    await expect.poll(async () => (await stream()).sources.map((s) => s.name)).toEqual(['Ex pulpit', 'Ex wide', 'Slides'])
-
-    const outputs = await invoke<Array<{ id: string; role?: string }>>(h.page, 'program:outputs')
-    await invoke(h.page, 'settings:patch', { stream: { overlayOutputId: outputs.find((o) => o.role !== 'stage')!.id } })
-    await d.exercise('set_stream_overlay', { on: false }, { explicit: true })
-    expect((await stream()).overlay).toBe(false)
-    await d.exercise('set_stream_overlay', { on: true }, { explicit: true })
-    expect((await stream()).overlay).toBe(true)
+    await invoke(h.page, 'settings:patch', { inputs: { video: [], audio: [] }, stream: { switcher: 'app', sender: 'app', inputsAdded: true, auto: { mode: 'off' } } })
+    // Its cameras are the video inputs.
+    await d.exercise('add_input', { kind: 'video', device: cam, name: 'Ex pulpit' })
+    await d.exercise('add_input', { kind: 'video', device: cam, name: 'Ex wide' })
+    await expect.poll(async () => (await panel()).sources.filter((s) => s.kind === 'input').map((s) => s.long)).toEqual(['Ex pulpit', 'Ex wide'])
 
     const wide = await keyOf('Ex wide')
     const pulpit = await keyOf('Ex pulpit')
     await d.exercise('preview_source', { source: 'Ex wide' })
-    expect((await stream()).preview).toBe(wide)
+    expect((await panel()).preview).toBe(wide)
     await d.exercise('take_preview', { how: 'cut' }, { explicit: true })
-    expect((await stream()).program).toBe(wide)
+    expect((await panel()).program).toBe(wide)
     await d.exercise('cut_to_source', { source: 'Ex pulpit', transition: true }, { explicit: true })
-    expect((await stream()).program).toBe(pulpit)
+    await expect.poll(async () => (await panel()).program).toBe(pulpit)
 
-    await d.exercise('remove_stream_camera', { camera: 'Ex wide' })
-    expect((await settings()).stream.cameras.map((c) => c.name)).toEqual(['Ex pulpit'])
+    // The lyrics over the cameras: a screen in downstream key 1.
+    const outputs = await invoke<Array<{ id: string; name: string; role?: string }>>(h.page, 'program:outputs')
+    const screen = outputs.find((o) => o.role !== 'stage')!
+    await d.exercise('switcher_dsk', { source: screen.name, action: 'on' }, { explicit: true })
+    expect((await panel()).dsks[0]).toMatchObject({ fill: `screen:${screen.id}`, onAir: true })
+    await d.exercise('switcher_dsk', { action: 'off' }, { explicit: true })
+    expect((await panel()).dsks[0].onAir).toBe(false)
+    await d.exercise('picture_in_picture', { source: 'Ex wide', position: 'topRight', on: true }, { explicit: true })
+    expect((await panel()).keys[0]).toMatchObject({ onAir: true, type: 'dve', fill: wide })
+    await d.exercise('picture_in_picture', { on: false }, { explicit: true })
+    await d.exercise('switcher_transition', { pattern: 'circle', seconds: 0.5 })
+    expect((await panel()).transition).toMatchObject({ style: 'wipe', rateMs: 500, wipe: { pattern: 'circle' } })
+    await d.exercise('switcher_transition', { style: 'mix' })
+    await d.exercise('camera_control', { camera: 'Ex pulpit', control: 'gain', step: 4 }, { explicit: true })
+    expect((await settings()).inputs.video[0].picture?.gain).toBeCloseTo(0.6)
+    await d.exercise('camera_control', { camera: 'Ex pulpit', reset: true }, { explicit: true })
+    await d.exercise('super_source', { layout: 'sideBySide', background: 'Color 1', box: 1, source: 'Ex pulpit' })
+    expect((await panel()).super?.boxes[0]).toMatchObject({ on: true, source: pulpit })
+    await d.exercise('live_audio', { channel: 'master', levelDb: -3 }, { explicit: true })
+    expect((await panel()).audio?.masterDb).toBe(-3)
+    await d.exercise('fade_to_black', { on: true, seconds: 0.2 }, { explicit: true })
+    await expect.poll(async () => (await panel()).fade.black).toBe(true)
+    await d.exercise('fade_to_black', { on: false }, { explicit: true })
+    await expect.poll(async () => (await panel()).fade.black).toBe(false)
   })
 
   test('set_auto_switching, add_switch_rule, update_switch_rule, move_switch_rule, remove_switch_rule, take_suggestion', async () => {
@@ -567,57 +569,58 @@ test.describe('the stream', () => {
     expect((await settings()).stream.auto.mode).toBe('assist')
     await expect.poll(async () => (await stream()).auto.suggestion?.source, { timeout: 15_000 }).toBe(pulpit)
     await d.exercise('take_suggestion', {}, { explicit: true })
-    expect((await stream()).program).toBe(pulpit)
+    // Taken with the transition, so it is on air once that has run.
+    await expect.poll(async () => (await panel()).program).toBe(pulpit)
     await d.exercise('set_auto_switching', { mode: 'off' })
     expect((await settings()).stream.auto.mode).toBe('off')
   })
 
   test('connect_atem, its panel, start_stream and end_stream on the ATEM, forget_stream_key, disconnect_atem', async () => {
     await d.exercise('connect_atem', { address: '10.9.9.9' })
-    await expect.poll(async () => (await stream()).atem.status).toBe('connected')
+    await expect.poll(async () => (await panel()).status).toBe('connected')
     expect((await settings()).stream).toMatchObject({ switcher: 'atem', sender: 'atem', atem: { address: '10.9.9.9' } })
-    expect((await stream()).atem.model).toBe('ATEM Mini Extreme')
-    const atem = async (): Promise<StreamState['atem']> => (await stream()).atem
+    expect((await panel()).model).toBe('ATEM Mini Extreme')
 
-    await d.exercise('atem_transition', { style: 'dip', seconds: 1, key: 1, keyOn: true })
-    await expect.poll(async () => (await atem()).me).toMatchObject({ style: 'dip', rate: 30, next: { background: true, keys: [true, false, false, false] } })
+    await d.exercise('switcher_transition', { style: 'dip', seconds: 1, key: 1, keyOn: true })
+    await expect.poll(async () => (await panel()).transition).toMatchObject({ style: 'dip', rateMs: 1000, next: { background: true, keys: [true, false, false, false] } })
     // The fader by hand: held half way, then taken to air, after which the bar goes home and Preview is on Program.
-    const cut = await atem()
-    await d.exercise('atem_fader', { percent: 50 }, { explicit: true })
-    await expect.poll(async () => (await atem()).me?.position).toBeCloseTo(0.5, 2)
-    await d.exercise('atem_fader', { percent: 100 }, { explicit: true })
-    await expect.poll(async () => (await atem()).me?.program, { timeout: 5000 }).toBe(cut.me?.preview)
-    await expect.poll(async () => (await atem()).me?.position).toBe(0)
-    await d.exercise('atem_fader', { percent: 140 }, { refuses: true, explicit: true })
-    await d.exercise('atem_key', { key: 2, on: true }, { explicit: true })
-    await expect.poll(async () => (await atem()).me?.keys[1]?.onAir).toBe(true)
-    await d.exercise('atem_downstream_key', { dsk: 1, action: 'on' }, { explicit: true })
-    await expect.poll(async () => (await atem()).dsks[0]?.onAir).toBe(true)
-    await d.exercise('atem_downstream_key', { dsk: 2, action: 'tie' }, { explicit: true })
-    await expect.poll(async () => (await atem()).dsks[1]?.tie).toBe(true)
-    await d.exercise('atem_fade_to_black', {}, { explicit: true })
-    await expect.poll(async () => (await atem()).me?.fadeToBlack.black, { timeout: 5000 }).toBe(true)
-    await d.exercise('atem_fade_to_black', {}, { explicit: true })
-    await expect.poll(async () => (await atem()).me?.fadeToBlack.black, { timeout: 5000 }).toBe(false)
-    const macro = await d.exercise('run_atem_macro', { macro: 'Wide shot' }, { explicit: true })
+    const cut = await panel()
+    await d.exercise('switcher_fader', { percent: 50 }, { explicit: true })
+    await expect.poll(async () => (await panel()).transition.position).toBeCloseTo(0.5, 2)
+    await d.exercise('switcher_fader', { percent: 100 }, { explicit: true })
+    await expect.poll(async () => (await panel()).program, { timeout: 5000 }).toBe(cut.preview)
+    await expect.poll(async () => (await panel()).transition.position).toBe(0)
+    await d.exercise('switcher_fader', { percent: 140 }, { refuses: true, explicit: true })
+    await d.exercise('switcher_key', { key: 2, on: true }, { explicit: true })
+    await expect.poll(async () => (await panel()).keys[1]?.onAir).toBe(true)
+    await d.exercise('switcher_dsk', { dsk: 1, action: 'on' }, { explicit: true })
+    await expect.poll(async () => (await panel()).dsks[0]?.onAir).toBe(true)
+    await d.exercise('switcher_dsk', { dsk: 2, action: 'tie' }, { explicit: true })
+    await expect.poll(async () => (await panel()).dsks[1]?.tie).toBe(true)
+    await d.exercise('fade_to_black', {}, { explicit: true })
+    await expect.poll(async () => (await panel()).fade.black, { timeout: 5000 }).toBe(true)
+    await d.exercise('fade_to_black', {}, { explicit: true })
+    await expect.poll(async () => (await panel()).fade.black, { timeout: 5000 }).toBe(false)
+    const macro = await d.exercise('switcher_macro', { macro: 'Wide shot' }, { explicit: true })
     expect(JSON.stringify(macro.result)).toContain('Wide shot')
-    await d.exercise('atem_recording', { on: true })
-    await expect.poll(async () => (await atem()).recording?.state).toBe('recording')
-    await d.exercise('atem_recording', { on: false })
-    await expect.poll(async () => (await atem()).recording?.state).toBe('idle')
-    await d.exercise('atem_audio', { input: 'Cam2', mix: 'on', levelDb: -6 }, { explicit: true })
-    await expect.poll(async () => (await atem()).audio?.channels.find((c) => c.input === 2)).toMatchObject({ mix: 'on', gainDb: -6 })
+    await invoke(h.page, 'settings:patch', { recorder: { where: 'atem' } })
+    await d.exercise('start_recording')
+    await expect.poll(async () => (await panel()).recording?.state).toBe('recording')
+    await d.exercise('stop_recording')
+    await expect.poll(async () => (await panel()).recording?.state).toBe('idle')
+    await d.exercise('live_audio', { channel: 'Cam2', mix: 'on', levelDb: -6 }, { explicit: true })
+    await expect.poll(async () => (await panel()).audio?.channels.find((c) => c.source === 'atem:2')).toMatchObject({ mix: 'on', gainDb: -6 })
     await d.exercise('atem_multiview_window', { window: 9, source: 'Cam8' })
-    await expect.poll(async () => (await atem()).multiview?.windows.find((w) => w.index === 8)?.source).toBe(8)
+    await expect.poll(async () => (await panel()).multiview?.windows.find((w) => w.index === 8)?.source).toBe('atem:8')
     await d.exercise('cut_to_source', { source: 'Cam4' }, { explicit: true })
-    await expect.poll(async () => (await stream()).program).toBe('atem:4')
+    await expect.poll(async () => (await panel()).program).toBe('atem:4')
 
     // The key is typed by the operator, never through the assistant.
     await invoke(h.page, 'stream:setKey', 'exercise-stream-key')
     const started = await d.exercise('start_stream', {}, { explicit: true })
     expect(started.card).toMatch(/Start streaming to YouTube, sent by the ATEM/)
     await expect.poll(async () => (await stream()).status, { timeout: 5000 }).toBe('live')
-    expect((await atem()).streaming).toMatchObject({ state: 'streaming', service: 'YouTube' })
+    expect((await panel()).streaming).toMatchObject({ state: 'streaming', service: 'YouTube' })
     const ended = await d.exercise('end_stream', {}, { explicit: true })
     expect(ended.card).toMatch(/End the live stream/)
     await expect.poll(async () => (await stream()).status).toBe('idle')
@@ -626,7 +629,7 @@ test.describe('the stream', () => {
     expect((await settings()).stream.hasKey).toBe(false)
 
     await d.exercise('disconnect_atem', {})
-    expect((await atem()).status).toBe('off')
+    expect((await panel()).status).toBe('off')
   })
 
   test('install_stream_encoder', async () => {

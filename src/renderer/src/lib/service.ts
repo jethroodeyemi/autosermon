@@ -51,10 +51,10 @@ export const cannotRun = (
 ): string | null => {
   if (!playlist) return 'Choose a service playlist first.'
   if (!schedule) {
-    return `“${playlist.name}” has no order of service. Import one, or make a schedule on the Schedule page.`
+    return `“${playlist.name}” has no schedule.`
   }
   if (!schedule.sessions.some((s) => s.kind && s.kind !== 'other')) {
-    return `“${schedule.name}” does not say which part of the service each session is. Import an order of service.`
+    return `Set the type of each session in “${schedule.name}” first.`
   }
   if (songCount === 0) return `“${playlist.name}” has no songs.`
   return null

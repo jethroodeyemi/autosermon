@@ -12,7 +12,7 @@
  * the screens; see media-playback.ts.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, watch, type FSWatcher } from 'node:fs'
 import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { constants as osConstants, setPriority, tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
@@ -21,7 +21,7 @@ import { pipeline } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 import { BrowserWindow, dialog, nativeImage, net, session, shell } from 'electron'
 import type { NativeImage, Session } from 'electron'
-import type { Folder, Id, MediaAsset } from '@shared/types'
+import type { Folder, Id, MediaAsset, MediaDeletion, UnusedMedia } from '@shared/types'
 import type { MediaPreview } from '@shared/ipc'
 import type { ServiceContext, ServiceModule } from '../context'
 import { makeId } from '@shared/defaults'
@@ -29,6 +29,7 @@ import { browsableMedia } from '@shared/media'
 import { coerceCrop, isMediaFit } from '@shared/media-fit'
 import { log } from '../log'
 import { explorerPath } from '../paths'
+import { freePath, moveToTrash, trashableName } from './trash'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
 import {
   DISPLAY_DIR,
@@ -63,6 +64,7 @@ import {
   assetsInUse,
   assetsOnScreen,
   assetsShowing,
+  mediaUses,
   powerPointPictures,
   proPresenterPictures,
   unusedInternal,
@@ -813,6 +815,8 @@ export interface MediaStore {
   /** Marks assets internal and takes them off their shelves. */
   markInternal: (ids: Iterable<Id>) => number
   remove: (id: Id) => Promise<void>
+  /** Files to the Recycle Bin; resolves with the ones it would not take, left as they were. */
+  trash: (ids: readonly Id[], together?: string) => Promise<Id[]>
   flush: () => Promise<void>
   /** Whether files were added since this was last asked: see the media service's takeGained. */
   takeGained: () => boolean
@@ -822,6 +826,18 @@ export interface MediaStore {
 
 /** How much of a file is read at a time while it is hashed or copied in. */
 const READ_CHUNK = 1 << 20
+
+/**
+ * The folder in the media folder that files go to the Recycle Bin from. It is
+ * kept: the bin puts a file back where it went from, and a Mac needs the
+ * folder to be there.
+ */
+export const DELETED_DIR = 'deleted'
+/** Tries at moving a file something is still reading, and the wait between them. */
+const MOVE_TRIES = 8
+const MOVE_WAIT_MS = 120
+/** How long after the last file came back from the bin they are taken in: a folder of them is several changes. */
+const PUT_BACK_MS = 400
 
 const hashStream = (file: string): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -936,6 +952,12 @@ class MediaStoreImpl implements MediaStore {
   private displayHeld = new Map<string, Id>()
   private releaseTimer: NodeJS.Timeout | null = null
   private closed = false
+  /** Moves to the Recycle Bin and back, one after another: both go through the `deleted` folder. */
+  private binning: Promise<void> = Promise.resolve()
+  private binWatch: FSWatcher | null = null
+  private binSoon: NodeJS.Timeout | null = null
+  /** Whether load found any files: with none, everything here came in this session, and so did whatever uses it. */
+  loadedAny = false
   /** The version the index was read at; below INDEX_VERSION means it still needs migrating. */
   loadedVersion = INDEX_VERSION
 
@@ -972,6 +994,7 @@ class MediaStoreImpl implements MediaStore {
       const asset = coerceMediaAsset(row)
       if (asset) this.assets.set(asset.id, asset)
     }
+    this.loadedAny = this.assets.size > 0
     const folderRows = isRecord(raw) && Array.isArray(raw.folders) ? raw.folders : []
     this.folderList = folderRows.map(coerceFolder).filter((f): f is Folder => f !== null)
     /*
@@ -1567,7 +1590,7 @@ class MediaStoreImpl implements MediaStore {
     const up = !!state && (state.content != null || state.media != null || (state.props?.length ?? 0) > 0 || (state.messages?.length ?? 0) > 0)
     const holders = up ? this.ctx.services.library?.assetHolders() : undefined
     if (holders) {
-      const looks = assetsInUse({ items: [], props: [], themes: holders.themes, messageThemes: holders.messageThemes })
+      const looks = assetsInUse({ ...holders, items: [], props: [], macros: [], timers: [] })
       for (const id of looks) out.add(id)
     }
     return out
@@ -2155,21 +2178,19 @@ class MediaStoreImpl implements MediaStore {
     if (skipped.length === 1) {
       this.ctx.toast('warn', `${skipped[0]} is not an image, video or audio file.`)
     } else if (skipped.length > 1) {
-      this.ctx.toast('warn', `${skipped.length} files were skipped: not images, video or audio.`)
+      this.ctx.toast('warn', `${skipped.length} files are not image, video or audio files.`)
     }
     // And what is media but will not play, with what to turn it into.
     if (cannotPlay.length === 1) {
       const [only] = cannotPlay
       this.ctx.toast(
         'warn',
-        `AutoSermon can't ${only.kind === 'video' ? 'play' : 'show'} ${only.name}; convert it to ${
-          only.kind === 'video' ? 'MP4 or WebM' : 'JPG or PNG'
-        } and add it again.`
+        `${only.name} is not a supported format. Convert it to ${only.kind === 'video' ? 'MP4 or WebM' : 'JPG or PNG'}.`
       )
     } else if (cannotPlay.length > 1) {
       this.ctx.toast(
         'warn',
-        `AutoSermon can't play ${cannotPlay.length} of those files; convert them to MP4, WebM, JPG or PNG and add them again.`
+        `${cannotPlay.length} files are not in a supported format. Convert them to MP4, WebM, JPG or PNG.`
       )
     }
 
@@ -2204,7 +2225,7 @@ class MediaStoreImpl implements MediaStore {
    */
   async importFile(path: string, name: string, mime?: string, options: FileImport = {}): Promise<MediaAsset> {
     const info = await stat(path)
-    if (!info.isFile()) throw new Error(`${basename(name) || basename(path)} is not a file`)
+    if (!info.isFile()) throw new Error(`“${basename(name) || basename(path)}” is not a file`)
     const resolvedMime = mimeFor(name, mime)
     const ext = cleanExt(name) || EXT_BY_MIME[resolvedMime] || 'bin'
     let staged: string | null = null
@@ -2294,28 +2315,204 @@ class MediaStoreImpl implements MediaStore {
     if (!asset) return
     this.assets.delete(id)
     this.schedule()
-    // A poster being drawn holds the file open; Windows would refuse to delete it.
-    if (this.previewing === id) await this.previews.settled(id)
-    // And so does a picture's copy being drawn, which is given up on.
-    if (this.pictureCopies?.making() === id) this.copier?.dispose()
-    await this.pictureCopies?.forget(id)
-    // And ffmpeg making a video's playback copy, which is stopped.
-    if (asset.kind === 'video') await this.copies?.cancel(id)
+    await this.letGo(asset)
     try {
       await unlink(this.absPath(asset))
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && !opts.quiet) {
-        this.ctx.toast('warn', `Removed ${asset.name} from the library, but the file is still on disk.`)
+        this.ctx.toast('warn', `${asset.name} was removed, but its file could not be deleted.`)
       }
     }
+    await this.removeMade(asset)
+  }
+
+  /** What of the app's own holds a file open lets go of it: Windows would refuse to move or delete it. */
+  private async letGo(asset: MediaAsset): Promise<void> {
+    // A poster being drawn.
+    if (this.previewing === asset.id) await this.previews.settled(asset.id)
+    // A picture's copy being drawn, which is given up on.
+    if (this.pictureCopies?.making() === asset.id) this.copier?.dispose()
+    await this.pictureCopies?.forget(asset.id)
+    // And ffmpeg making a video's playback copy, which is stopped.
+    if (asset.kind === 'video') await this.copies?.cancel(asset.id)
+  }
+
+  /** The thumbnail and the lighter copies made from a file that has gone. */
+  private async removeMade(asset: MediaAsset): Promise<void> {
     await this.removeThumb(asset)
-    if (asset.kind === 'video') await this.removeCopies(id)
-    if (asset.kind === 'image') await this.removeDisplay(id)
+    if (asset.kind === 'video') await this.removeCopies(asset.id)
+    if (asset.kind === 'image') await this.removeDisplay(asset.id)
+  }
+
+  /**
+   * Files to the Recycle Bin, each under the name it has in the app: on disk
+   * it is named for what is in it, which nobody could pick out of the bin.
+   * They go by way of the `deleted` folder, where one put back from the bin
+   * comes back to (takeBack). With `together`, they go in one folder of that
+   * name, so a clean-up of hundreds is one entry in the bin.
+   *
+   * Resolves with the ones the bin would not take, which stay as they were.
+   */
+  trash(ids: readonly Id[], together?: string): Promise<Id[]> {
+    const run = this.binning.then(() => this.trashNow(ids, together))
+    this.binning = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  private async trashNow(ids: readonly Id[], together?: string): Promise<Id[]> {
+    const root = join(this.dir, DELETED_DIR)
+    await mkdir(root, { recursive: true })
+    this.watchDeleted()
+    const folder = together === undefined ? null : await freePath(root, together)
+    if (folder) await mkdir(folder)
+
+    const refused: Id[] = []
+    /** Back where it was, and in the index again; unless the same file has been added again since, which stands. */
+    const putBack = async ({ asset, path }: { asset: MediaAsset; path: string }): Promise<void> => {
+      if (this.assets.has(asset.id)) {
+        await rm(path, { force: true }).catch(() => undefined)
+        return
+      }
+      await rename(path, this.absPath(asset))
+      this.assets.set(asset.id, asset)
+      refused.push(asset.id)
+    }
+    const gone = async (asset: MediaAsset): Promise<void> => {
+      if (!this.assets.has(asset.id)) await this.removeMade(asset)
+    }
+
+    const waiting: Array<{ asset: MediaAsset; path: string }> = []
+    for (const id of new Set(ids)) {
+      const asset = this.assets.get(id)
+      if (!asset) continue
+      // Out of the index first: a crash part-way leaves the file in `deleted`, which takeBack then brings in.
+      this.assets.delete(id)
+      await this.letGo(asset)
+      let path: string
+      try {
+        path = await this.moveOut(asset, folder ?? root)
+      } catch (err) {
+        // The file had gone already: nothing for the bin, and nothing to keep.
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') await gone(asset)
+        else {
+          log.warn(`media: could not move ${asset.file} to the Recycle Bin`, err)
+          this.assets.set(id, asset)
+          refused.push(id)
+        }
+        continue
+      }
+      if (folder) waiting.push({ asset, path })
+      else if (await moveToTrash(path)) await gone(asset)
+      else await putBack({ asset, path })
+    }
+    if (folder) {
+      if (waiting.length > 0 && (await moveToTrash(folder))) for (const { asset } of waiting) await gone(asset)
+      else {
+        for (const one of waiting) await putBack(one)
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined)
+      }
+    }
+    this.schedule()
+    return refused
+  }
+
+  /** Moves a file into `dir` under the name it has in the app, trying again for a moment while something still reads it. */
+  private async moveOut(asset: MediaAsset, dir: string): Promise<string> {
+    const ext = extname(asset.file)
+    const named = ext !== '' && asset.name.toLowerCase().endsWith(ext.toLowerCase())
+    const path = await freePath(dir, `${trashableName(named ? asset.name.slice(0, -ext.length) : asset.name, asset.id)}${ext}`)
+    for (let tries = 1; ; tries += 1) {
+      try {
+        await rename(this.absPath(asset), path)
+        return path
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (tries >= MOVE_TRIES || (code !== 'EBUSY' && code !== 'EPERM' && code !== 'EACCES')) throw err
+        await new Promise((resolve) => setTimeout(resolve, MOVE_WAIT_MS))
+      }
+    }
+  }
+
+  /**
+   * Takes in what has been put back from the Recycle Bin, which returns it to
+   * the `deleted` folder it went from. Its id is made from what is in it, so
+   * it has the one it had, and every slide that still names it shows it again.
+   */
+  takeBack(): Promise<MediaAsset[]> {
+    const run = this.binning.then(() => this.takeBackNow())
+    this.binning = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  private async takeBackNow(): Promise<MediaAsset[]> {
+    const root = join(this.dir, DELETED_DIR)
+    const back: MediaAsset[] = []
+    let entries
+    try {
+      entries = await readdir(root, { withFileTypes: true, recursive: true })
+    } catch {
+      return back
+    }
+    for (const entry of entries) {
+      if (this.closed) return back
+      // Only what could have gone from here: a system's own files are left (.DS_Store, desktop.ini).
+      if (!entry.isFile() || !isSupportedMedia(entry.name, mimeFor(entry.name))) continue
+      const path = join(entry.parentPath, entry.name)
+      const [asset] = await this.importPaths([path], { move: true })
+      if (!asset) continue
+      back.push(asset)
+      await rm(path, { force: true }).catch(() => undefined)
+    }
+    // The folder a clean-up was put back in, emptied.
+    for (const entry of entries) {
+      if (!entry.isDirectory() || back.length === 0) continue
+      const dir = join(entry.parentPath, entry.name)
+      const left = await readdir(dir).catch(() => null)
+      if (left?.length === 0) await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    }
+    return back
+  }
+
+  /** Called when files have been put back from the Recycle Bin: the service says so and takes them in. */
+  onPutBack: (() => void) | null = null
+
+  /** Looks out for files put back from the Recycle Bin, once there is a folder for them to come back to. */
+  watchDeleted(): void {
+    const root = join(this.dir, DELETED_DIR)
+    if (this.binWatch || this.closed || !existsSync(root)) return
+    try {
+      this.binWatch = watch(root, { persistent: false }, () => {
+        if (this.binSoon) clearTimeout(this.binSoon)
+        this.binSoon = setTimeout(() => {
+          this.binSoon = null
+          if (!this.closed) this.onPutBack?.()
+        }, PUT_BACK_MS)
+        this.binSoon.unref?.()
+      })
+      this.binWatch.on('error', () => this.stopWatching())
+    } catch (err) {
+      // Then what is put back comes in at the next launch.
+      log.warn('media: could not watch for files put back from the Recycle Bin', err)
+    }
+  }
+
+  private stopWatching(): void {
+    this.binWatch?.close()
+    this.binWatch = null
+    if (this.binSoon) clearTimeout(this.binSoon)
+    this.binSoon = null
   }
 
   disposeRenderer(): void {
     this.closed = true
+    this.stopWatching()
     this.copies?.stop()
     this.pictureCopies?.stop()
     this.previews.stop()
@@ -2438,6 +2635,21 @@ const mod: ServiceModule = {
     // After the migrations and the sweep, which decide which pictures keep a thumbnail.
     store.settleThumbs()
 
+    /** Files put back from the Recycle Bin are in the dock again, and on the slides that still name them. */
+    const takeBack = async (): Promise<void> => {
+      const back = await store.takeBack()
+      if (back.length === 0) return
+      await store.flush()
+      store.takeGained()
+      ctx.emit({ type: 'library:changed', collections: ['media'] })
+      ctx.toast('success', back.length === 1 ? `${back[0].name} restored.` : `${back.length} files restored.`)
+    }
+    const takeBackNow = (): void => void takeBack().catch((err: unknown) => log.warn('media: could not take back what was put back', err))
+    store.onPutBack = takeBackNow
+    store.watchDeleted()
+    // And what was put back while the app was closed.
+    takeBackNow()
+
     // What a person browses. Every other reader wants all of it: see media:urls.
     ctx.handle('media:list', async () => store.browsable())
 
@@ -2490,51 +2702,127 @@ const mod: ServiceModule = {
       return imported
     })
 
+    const idsIn = (value: unknown): Id[] => [
+      ...new Set((Array.isArray(value) ? value : [value]).filter((x): x is Id => typeof x === 'string' && x !== ''))
+    ]
+
+    ctx.handle('media:uses', async (ids: Id[]) => {
+      const library = ctx.services.library
+      return library ? mediaUses(library.assetHolders(), idsIn(ids)) : { used: [], by: [] }
+    })
+
     /*
      * One id, or a selection from the dock: written and announced once either
-     * way. What is on the screens or playing stays: deleting it would take it
-     * off the screens mid-service. The rest go, and the throw says which
-     * stayed and what to do.
+     * way, and gone the way the operator chose, as ProPresenter's media bin
+     * asks. It used to be told from whether anything used the file: one a
+     * slide used only left the dock, any other was deleted from the disk for
+     * good, and the question asked said something else again.
      */
-    ctx.handle('media:delete', async (id: Id | Id[]) => {
-      const ids = (Array.isArray(id) ? id : [id]).filter((x): x is Id => typeof x === 'string' && x !== '')
+    ctx.handle('media:delete', async (id: Id | Id[], how: MediaDeletion) => {
+      const ids = idsIn(id).filter((one) => store.has(one))
+      /*
+       * The cue alone: off the dock and the lists, and kept as a slide's own
+       * pictures are, for whatever uses it and for the screens it may be on.
+       * Anything but a plain "file" or "permanently" is this, which loses
+       * nobody anything.
+       */
+      if (how !== 'file' && how !== 'permanently') {
+        if (store.markInternal(ids) > 0) {
+          await store.flush()
+          ctx.emit({ type: 'library:changed', collections: ['media'] })
+        }
+        return { refused: [] }
+      }
+      /*
+       * The file too. What is on the screens or playing stays: deleting it
+       * would take it off the screens mid-service. The rest go, and the throw
+       * says which stayed and what to do.
+       */
       const state = ctx.services.program?.state()
       const showing = assetsShowing(state)
-      const kept = ids.filter((one) => showing.has(one) && store.has(one))
+      const kept = ids.filter((one) => showing.has(one))
       const doomed = ids.filter((one) => !showing.has(one))
-      /*
-       * A file a slide, theme, prop or message theme still uses only leaves
-       * the dock and the lists, as taking a file out of ProPresenter's media
-       * bin leaves its presentations alone: deleted, those slides went black.
-       * It is kept internal, as a slide's own pictures are, and goes with
-       * the last thing that uses it.
-       */
-      const library = ctx.services.library
-      const used = library ? assetsInUse(library.assetHolders()) : null
-      const forSlides = used ? doomed.filter((one) => used.has(one)) : []
-      store.markInternal(forSlides)
-      for (const one of doomed) if (!forSlides.includes(one)) await store.remove(one)
-      if (doomed.length > 0) {
+      let refused: Id[] = []
+      if (how === 'file') refused = await store.trash(doomed)
+      else for (const one of doomed) await store.remove(one)
+      if (doomed.length > refused.length) {
         await store.flush()
         ctx.emit({ type: 'library:changed', collections: ['media'] })
       }
-      if (kept.length === 0) return
+      if (kept.length === 0) return { refused }
       const one = ids.length === 1 ? store.get(kept[0]!) : undefined
       // A paused track is still loaded on the audio layer, and is kept as a playing one is.
       if (one && state?.audio?.assetId === one.id && state.audio.pausedAt !== undefined) {
-        throw new Error(`${one.name} is paused on the audio layer. Stop it, then delete it.`)
+        throw new Error(`“${one.name}” is paused. Stop it first.`)
       }
-      if (one?.kind === 'audio') throw new Error(`${one.name} is playing. Stop it, then delete it.`)
-      if (one) throw new Error(`${one.name} is on the screens. Clear it, then delete it.`)
+      if (one?.kind === 'audio') throw new Error(`“${one.name}” is playing. Stop it first.`)
+      if (one) throw new Error(`“${one.name}” is live. Clear it first.`)
       // For several, the message stands alone: only it can say whether any went.
       if (doomed.length === 0) {
-        throw new Error('Could not delete those files. They are on the screens or playing. Clear them, then delete them.')
+        throw new Error('Those files are live. Clear them first.')
       }
       throw new Error(
         kept.length === 1
-          ? 'One of them is on the screens or playing; the rest were deleted. Clear it, then delete it.'
-          : `${kept.length} of them are on the screens or playing; the rest were deleted. Clear those, then delete them.`
+          ? '1 file is live and was not deleted.'
+          : `${kept.length} files are live and were not deleted.`
       )
+    })
+
+    /** Every media id in a record of any shape: an editor's draft holds slides, a theme, a prop. */
+    const idsNamed = (value: unknown, into: Set<Id>): void => {
+      if (Array.isArray(value)) for (const one of value) idsNamed(one, into)
+      else if (isRecord(value)) {
+        for (const [key, one] of Object.entries(value)) {
+          if (key === 'assetId' && typeof one === 'string') into.add(one)
+          else idsNamed(one, into)
+        }
+      }
+    }
+
+    /**
+     * The files nothing uses and no list shows: a picture taken off its slide,
+     * a file whose cue was deleted, whatever a restore left behind. Never one
+     * in the dock, which a person put there and deletes there.
+     *
+     * Asked of everything that can hold one, an edit not saved yet included.
+     * A collection that could not be read this time would hide what it uses,
+     * so then nothing is offered at all.
+     */
+    const unusedNow = async (): Promise<UnusedMedia> => {
+      const library = ctx.services.library
+      if (!library) return { ids: [], beforeRestore: [] }
+      const used = assetsInUse(library.assetHolders())
+      for (const id of assetsOnScreen(ctx.services.program?.state())) used.add(id)
+      idsNamed(await ctx.invoke('editor:drafts').catch(() => []), used)
+      const ids = unusedInternal(store.list(), used).map((asset) => asset.id)
+      if (ids.length === 0) return { ids, beforeRestore: [] }
+      if (store.loadedAny && !library.intact()) {
+        throw new Error('The library could not be read. Restart AutoSermon and try again.')
+      }
+      const earlier = await library.usedInCopies()
+      return { ids, beforeRestore: ids.filter((id) => earlier.has(id)) }
+    }
+
+    ctx.handle('media:unused', async () => unusedNow())
+
+    ctx.handle('media:cleanUp', async (ids: Id[], permanently?: boolean) => {
+      const still = new Set((await unusedNow()).ids)
+      const doomed = idsIn(ids).filter((one) => still.has(one))
+      const size = new Map(doomed.map((one) => [one, store.get(one)?.size ?? 0]))
+      let refused: Id[] = []
+      if (permanently === true) for (const one of doomed) await store.remove(one, { quiet: true })
+      else if (doomed.length > 0) refused = await store.trash(doomed, `AutoSermon unused media ${new Date().toLocaleDateString('en-CA')}`)
+      const gone = doomed.filter((one) => !refused.includes(one))
+      if (gone.length > 0) {
+        await store.flush()
+        log.info(`media: cleaned up ${gone.length} unused file(s)`)
+        ctx.emit({ type: 'library:changed', collections: ['media'] })
+      }
+      return {
+        files: gone.length,
+        bytes: gone.reduce((sum, one) => sum + (size.get(one) ?? 0), 0),
+        refused: doomed.length > 0 && gone.length === 0
+      }
     })
 
     ctx.handle('media:url', async (id: Id) => {

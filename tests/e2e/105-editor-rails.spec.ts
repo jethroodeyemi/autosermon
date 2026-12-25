@@ -442,7 +442,7 @@ for (const mode of MODES) {
       // With the library refusing them, Close asks, naming what would be lost; Cancel keeps it all.
       await refuseSaves(h, true, [mode.save])
       await doneButton(editor).click()
-      const prompt = h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+      const prompt = h.page.getByRole('dialog', { name: 'Discard changes?' })
       await expect(prompt).toBeVisible()
       await expect(prompt).toContainText(named.b)
       await prompt.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -463,7 +463,7 @@ for (const mode of MODES) {
       // Discard changes leaves the library as it was: nothing here was written.
       await moreButton(editor).click()
       await h.page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
-      await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes', exact: true }).click()
+      await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
       await expect(mode.nameField(editor)).toHaveValue(before.b.name)
       await expect(editor.locator('[data-editor-entry][data-dirty]')).toHaveCount(0)
       expect((await mode.saved(bId))?.name).toBe(before.b.name)
@@ -608,7 +608,6 @@ test.describe('the rail’s right-click menu', () => {
     await row(editor, copy).click({ button: 'right' })
     await menuItem('Delete').click()
     const confirm = h.page.getByRole('dialog', { name: `Delete “${P} Draft name copy”?` })
-    await expect(confirm).toContainText('If it is up, it comes off the screens.')
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(props.ids).not.toContain(copy)
     await expect(row(editor, copy)).toHaveCount(0)
@@ -655,6 +654,39 @@ test.describe('the rail’s right-click menu', () => {
       await expect(menuItem('Duplicate')).toHaveCount(0)
     }
     await expect(editor).toBeVisible()
+    await closeEditor(themes)
+  })
+
+  test('the Layers section is as tall as it is dragged, in every editor', async () => {
+    const { page } = h
+    const layers = '[data-panel-group="editorLeft"] > [data-panel="layers"]'
+    const height = async (editor: Locator): Promise<number> => Math.round((await editor.locator(layers).boundingBox())!.height)
+
+    let editor = await openOn(props, `${P}-fill-4`)
+    // Room for ten layers before it scrolls; it held six.
+    expect(await height(editor)).toBeGreaterThanOrEqual(330)
+
+    const edge = (await editor.locator('[data-panel-group="editorLeft"] > [role="separator"]').boundingBox())!
+    const x = edge.x + edge.width / 2
+    const y = edge.y + edge.height / 2
+    const before = await height(editor)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y + 60, { steps: 4 })
+    await page.mouse.move(x, y + 120, { steps: 4 })
+    await page.mouse.up()
+    await expect.poll(() => height(editor)).toBe(before - 120)
+    await closeEditor(props)
+
+    // The same height in another editor, and in settings for the next start.
+    editor = await openOn(themes, `${P}-tx`)
+    await expect.poll(() => height(editor)).toBe(before - 120)
+    const saved = (await invoke<{ panels: Record<string, number[]> }>(page, 'settings:get')).panels
+    expect(Math.round(saved.editorLeft[0])).toBe(before - 120)
+
+    // A double-click on the divider puts it back.
+    await editor.locator('[data-panel-group="editorLeft"] > [role="separator"]').dblclick()
+    await expect.poll(() => height(editor)).toBe(before)
     await closeEditor(themes)
   })
 })

@@ -48,6 +48,19 @@ describe('what is kept of an error message', () => {
     expect(scrubMessage("song 'Hosanna' failed")).toBe("song '…' failed")
   })
 
+  it('drops the name of a file, in quotes or not', () => {
+    expect(scrubMessage('ipc: "media:delete" failed Error: “Our flyer 2.JPG” is live. Clear it first.')).toBe(
+      'ipc: "media:delete" failed Error: “…” is live. Clear it first.'
+    )
+    expect(scrubMessage('ipc: "media:delete" failed Error: 1128.mp4 is live. Clear it first.')).toBe(
+      'ipc: "media:delete" failed Error: <file> is live. Clear it first.'
+    )
+    expect(scrubMessage('importer: Easter-2026.pptx has no slides')).toBe('importer: <file> has no slides')
+    // Code and the app's own files keep their names.
+    expect(scrubMessage('Object.assign is not a function')).toBe('Object.assign is not a function')
+    expect(scrubMessage('library: items.json is unreadable')).toBe('library: items.json is unreadable')
+  })
+
   it('keeps one line, and not too much of it', () => {
     expect(scrubMessage('first line\nsecond line')).toBe('first line')
     expect(scrubMessage('x'.repeat(1000)).length).toBeLessThanOrEqual(300)

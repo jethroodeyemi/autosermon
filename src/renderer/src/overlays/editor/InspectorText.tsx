@@ -186,7 +186,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
       {messageText && layer.kind === 'text' && (
         <div className={s.section}>
           {/* The words go in one box: it is moved by checking another, not by clearing this one (that falls back to the first). */}
-          <label className={s.check} title={messageText.on ? 'The message goes in this box. Check another text box to move it.' : undefined}>
+          <label className={s.check} title={messageText.on ? 'Select another text box to change it' : undefined}>
             <input
               type="checkbox"
               checked={messageText.on}

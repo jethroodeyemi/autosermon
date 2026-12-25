@@ -71,14 +71,14 @@ describe('two devices with the same name', () => {
     expect(exactId(asked[2], 'audio')).toBe('mic-b')
   })
 
-  it('says the second of two is not plugged in when only one is, rather than opening the other', async () => {
+  it('says the second of two is not connected when only one is, rather than opening the other', async () => {
     plug([cam('one', 'USB capture'), cam('web', 'Webcam')])
     const size = { width: 1920, height: 1080, fps: 30 }
     await expect(openCamera('USB capture', size, 1)).rejects.toBeInstanceOf(MissingDevice)
     await expect(openCamera('Webcam', size, 1)).rejects.toBeInstanceOf(MissingDevice)
   })
 
-  it('says a device is not plugged in when none has its name, and why one would not open', async () => {
+  it('says a device is not connected when none has its name, and why one would not open', async () => {
     plug([cam('one', 'USB capture')])
     await expect(openCamera('Pulpit camera', { width: 1280, height: 720, fps: 30 })).rejects.toBeInstanceOf(MissingDevice)
     expect(deviceFailure(new MissingDevice('Pulpit camera'))).toBe('missing')
@@ -104,8 +104,8 @@ describe('two devices with the same name', () => {
     expect(inputDeviceOf(options[2])).toEqual({ device: 'USB capture', deviceIndex: 1 })
     expect(inputDeviceOf(options[0])).toEqual({ device: 'USB capture', deviceIndex: undefined })
 
-    expect(inputDeviceOptions(list, { device: 'Old camera' }).at(-1)).toMatchObject({ label: 'Old camera (not plugged in)', device: 'Old camera', deviceIndex: 0 })
-    expect(inputDeviceOptions(list.slice(0, 2), { device: 'USB capture', deviceIndex: 1 }).at(-1)).toMatchObject({ label: 'USB capture (2) (not plugged in)', deviceIndex: 1 })
+    expect(inputDeviceOptions(list, { device: 'Old camera' }).at(-1)).toMatchObject({ label: 'Old camera (not connected)', device: 'Old camera', deviceIndex: 0 })
+    expect(inputDeviceOptions(list.slice(0, 2), { device: 'USB capture', deviceIndex: 1 }).at(-1)).toMatchObject({ label: 'USB capture (2) (not connected)', deviceIndex: 1 })
     expect(inputDeviceOptions(list, { device: '' })).toHaveLength(3)
   })
 })

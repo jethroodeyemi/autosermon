@@ -73,7 +73,7 @@ const seatNote = (page: Page): Locator =>
 
 /** Settings → Display's Web display switch, found by the line an operator reads. */
 const webSwitch = (page: Page): Locator =>
-  page.locator('button,div').filter({ hasText: 'Show the audience screen in a browser on your network' }).last()
+  page.locator('button,div').filter({ hasText: 'Shows the audience screen in a browser' }).last()
 
 /** Opens setup at one of its steps; signed in, Plan is step 3 and Output step 5. */
 async function openSetupAt(page: Page, step: number): Promise<void> {
@@ -149,14 +149,13 @@ test.describe('Standard switched off', () => {
     await closeSetup(h.page)
   })
 
-  test('Settings → Account shows the plan it is on, and names Pro for more seats', async () => {
+  test('Settings → Account shows the plan it is on, and that its one seat is taken', async () => {
     await openSettings(h.page, 'account')
     await expect(planCard(h.page)).toContainText('Free')
     await expect(planCard(h.page).getByRole('button', { name: 'See plans' })).toBeVisible()
 
-    // Free's one seat is this computer, so the note offers the next tier with more.
-    await expect(seatNote(h.page)).toContainText('Pro covers 3.')
-    await expect(seatNote(h.page)).not.toContainText('Standard')
+    // Free's one seat is this computer.
+    await expect(seatNote(h.page)).toContainText('Device limit reached')
   })
 
   test('the Web output lock names Pro, in the window and at the display route', async () => {
@@ -175,12 +174,12 @@ test.describe('Standard switched off', () => {
   test('switched back on, Standard is back at the next refresh, and gone again after', async () => {
     gw.plans = { version: 'spec168-all', plans: seededPlans() }
     await invoke(h.page, 'account:refresh')
-    await openSettings(h.page, 'account')
-    await expect(seatNote(h.page)).toContainText('Standard covers 2.')
+    await openSettings(h.page, 'display', 'Web display')
+    await expect(webSwitch(h.page)).toHaveAttribute('title', 'Web output is included with Standard.')
 
     gw.plans = withoutStandard()
     await invoke(h.page, 'account:refresh')
-    await expect(seatNote(h.page)).toContainText('Pro covers 3.')
+    await expect(webSwitch(h.page)).toHaveAttribute('title', 'Web output is included with Pro.')
   })
 
   test('the list survives a relaunch with no network', async () => {
@@ -232,9 +231,6 @@ test.describe('a server from before the plan table', () => {
 
   test('leaves the bundled table in force', async () => {
     expect((await invoke<AccountState>(h.page, 'account:state')).catalog).toBeUndefined()
-
-    await openSettings(h.page, 'account')
-    await expect(seatNote(h.page)).toContainText('Standard covers 2.')
 
     await openSetupAt(h.page, 3)
     await expect(planCards(h.page)).toHaveCount(3)

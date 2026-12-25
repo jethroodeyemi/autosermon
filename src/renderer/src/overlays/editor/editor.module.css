@@ -490,13 +490,12 @@
 /* --------------------------------------------------------- layer list */
 
 .layersWrap {
-  border-top: 1px solid var(--border);
   padding: 10px 12px 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 240px;
-  flex: none;
+  flex: 1;
+  min-height: 0;
 }
 .layersScroll {
   display: flex;

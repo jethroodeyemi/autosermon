@@ -158,7 +158,7 @@ test.describe('the row menu, on a translation installed only for this test', () 
   test('Remove asks first, and removing it hands the default back to KJV', async () => {
     await row(ID).getByRole('button', { name: /^Installed/ }).click()
     await h.page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
-    const confirm = h.page.getByRole('dialog', { name: 'Remove translation' })
+    const confirm = h.page.getByRole('dialog', { name: /^Remove “.+”\?$/ })
     await expect(confirm).toBeVisible()
 
     // Cancel first: nothing changes.
@@ -167,7 +167,7 @@ test.describe('the row menu, on a translation installed only for this test', () 
 
     await row(ID).getByRole('button', { name: /^Installed/ }).click()
     await h.page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
-    await h.page.getByRole('dialog', { name: 'Remove translation' }).getByRole('button', { name: 'Remove' }).click()
+    await h.page.getByRole('dialog', { name: /^Remove “.+”\?$/ }).getByRole('button', { name: 'Remove' }).click()
 
     await expect(row(ID)).toHaveCount(0)
     await expect.poll(() => storeState<string>(h.page, 'settings.bible.defaultTranslation')).toBe('KJV')

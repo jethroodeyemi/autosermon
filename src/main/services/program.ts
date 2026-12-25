@@ -15,13 +15,16 @@ import type {
   Message,
   MessageTheme,
   Output,
+  OutputRole,
   ProgramContent,
   ProgramMessage,
   ProgramProp,
   ProgramState,
   Prop,
+  ScreenTarget,
   Settings,
   Slide,
+  SlideCanvas,
   Transition,
   Verse,
   Id,
@@ -43,8 +46,9 @@ import {
 } from '../../shared/looks'
 import { verseFormatIn } from '../../shared/scripture-themes'
 import { keepReading, oneVerseAtATime, passageOf } from '../../shared/passage'
-import { isStageOutput, nextScriptureOf, nextSlideOf, slideBeside } from '../../shared/stage'
-import { NOT_CONNECTED, missingFor, monitorsFor } from '../../shared/monitors'
+import { isAudienceOutput, isStageOutput, nextScriptureOf, nextSlideOf, slideBeside } from '../../shared/stage'
+import { NOT_CONNECTED, missingFor, monitorsFor, sharing } from '../../shared/monitors'
+import { freePart, keptSize, partsOverlap, readSize, readTarget, sameSize, sameTarget, sizeOf, sizeText, targetRect } from '../../shared/sizes'
 import {
   coerceProgramMessage,
   expiredMessages,
@@ -54,7 +58,7 @@ import {
   withMessageHidden,
   withMessageShown
 } from '../../shared/messages'
-import { LAYOUT_SUCCESSORS, THEME_SUCCESSORS, makeId } from '../../shared/defaults'
+import { DEFAULT_OVERLAY_TRANSITION, LAYOUT_SUCCESSORS, THEME_SUCCESSORS, makeId } from '../../shared/defaults'
 import { coerceCrop, isMediaFit } from '../../shared/media-fit'
 import {
   ALL_LAYERS,
@@ -66,10 +70,11 @@ import {
   withPropShown
 } from '../../shared/props'
 import { syncProPresenter } from './propresenter'
-import { runMacro, runSlideActions, type ActionTargets, type SwitcherCall } from './slide-actions'
+import { runMacro, runSlideActions, type ActionTargets } from './slide-actions'
 import { goToNextClock } from './go-to-next'
 import { onMainEvent } from '../ipc'
 import { newAction } from '../../shared/slide-actions'
+import { switcherPress, type SwitcherCall } from '../../shared/switcher-actions'
 import { log } from '../log'
 import { displayColor } from '@shared/display-colors'
 import {
@@ -84,9 +89,6 @@ import {
 } from '../windows'
 
 const DEFAULT_TRANSITION: Transition = { kind: 'fade', duration: 220 }
-
-/** ProPresenter's prop transition, used until settings say otherwise. */
-const DEFAULT_PROPS_FADE_MS = 600
 
 /** Preview snapshots are only used for thumbnails; keep them small. */
 const SNAPSHOT_WIDTH = 640
@@ -127,7 +129,8 @@ const publishedSettings = (s: Settings): string =>
     // How verses read on every screen (Settings › Bible & AI).
     s.bible?.general?.verseNumbers,
     s.bible?.general?.showTranslation,
-    s.props?.fadeMs,
+    s.props?.transition,
+    s.messages?.transition,
     s.inputs?.video,
     s.integrations?.proPresenter,
     s.integrations?.proPresenterFolder,
@@ -160,6 +163,12 @@ const state: ProgramState = {
   next: null,
   afterNext: null
 }
+
+/** Who a screen is for, read from anywhere. Absent is audience. */
+const readRole = (v: unknown): OutputRole => (v === 'stage' || v === 'live' ? v : 'audience')
+
+/** What a Live screen shows, kept only when it is not the program. */
+const readLiveSource = (v: unknown): Pick<Output, 'liveSource'> => (typeof v === 'string' && v && v !== 'program' && v.length <= 200 ? { liveSource: v } : {})
 
 /** A surface with nothing configured yet; the operator names it. */
 const newOutput = (name: string, displayId: number | null, windowed = false, enabled = true): Output => ({
@@ -195,6 +204,8 @@ const readOutput = (raw: unknown, index: number): Output => {
   const id = typeof o.id === 'string' && o.id ? o.id : makeId()
   const str = (v: unknown, fallback: string): string => (typeof v === 'string' && v ? v : fallback)
   const idOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+  const size = keptSize(readSize(o.size))
+  const target = o.windowed === true ? null : readTarget(o.target)
   return {
     id,
     name: str(o.name, `Screen ${index + 1}`),
@@ -209,10 +220,14 @@ const readOutput = (raw: unknown, index: number): Output => {
     // A screen saved before layers existed paints all three, as it always did.
     layers: coerceOutputLayers(o.layers),
     // A screen saved before stage screens existed faces the congregation, as it always did.
-    role: o.role === 'stage' ? 'stage' : 'audience',
+    role: readRole(o.role),
+    ...readLiveSource(o.liveSource),
     stageLayoutId: idOrNull(o.stageLayoutId),
     background: screenColour(o.background),
-    monitor: readMonitor(o.monitor)
+    monitor: readMonitor(o.monitor),
+    // Its picture's size, and the part of its monitor it uses, each only when it is not the usual (shared/sizes.ts).
+    ...(size ? { size } : {}),
+    ...(target ? { target } : {})
   }
 }
 
@@ -252,7 +267,7 @@ const STAGE_SCREEN_THEMES = new Set(['theme-stage', 'theme-back-screen'])
  * own colour, unless the screen already has one.
  */
 const onCurrentLooks = (o: Output): Output => {
-  if (o.role === 'stage') return o
+  if (!isAudienceOutput(o)) return o
   const library = ctx?.services.library
   /*
    * Only one the library has let go of. A retired theme the church restyled
@@ -369,7 +384,7 @@ const saveLook = (raw: unknown): Look => {
 const removeLook = (id: Id): Look[] => {
   const { looks, liveLookId } = looksNow()
   if (!looks.some((l) => l.id === id)) throw new Error('That look is no longer saved.')
-  if (looks.length === 1) throw new Error('Add another look before removing this one.')
+  if (looks.length === 1) throw new Error('At least one look is required.')
   const next = looks.filter((l) => l.id !== id)
   if (id !== liveLookId) {
     persistLooks(next, liveLookId)
@@ -514,7 +529,8 @@ const openable = (o: Output, connected: ReadonlySet<number> = new Set(displays()
   o.windowed || (o.displayId !== null && connected.has(o.displayId))
 
 /** Where, and whether, an output shows: when this changes its window is rebuilt. */
-const placement = (o: Output): string => `${o.enabled}|${o.windowed}|${o.displayId}`
+const placement = (o: Output): string =>
+  `${o.enabled}|${o.windowed}|${o.displayId}|${JSON.stringify(o.windowed ? sizeOf(o) : (o.target ?? null))}`
 
 /** What a screen remembers of the monitor it is on, to know it again under another id. */
 const memoryOf = (d: DisplayInfo): NonNullable<Output['monitor']> => ({
@@ -535,6 +551,9 @@ const putOn = (o: Output, displayId: number | null): Output => {
   const d = displayId === null ? undefined : displays().find((x) => x.id === displayId)
   return { ...o, displayId, monitor: d ? memoryOf(d) : o.monitor }
 }
+
+/** A screen whose monitor another was put on: it has none, and the part it used there goes with it. */
+const offMonitor = (o: Output): Output => ({ ...o, displayId: null, target: null })
 
 const ensureOutputs = (): Output[] => {
   const all = displays()
@@ -636,8 +655,12 @@ const ensureOutputs = (): Output[] => {
     if (!arrived.has(display.id)) continue
     const adopt = missingFor(missing, display)
     if (!adopt) continue
-    missing.splice(missing.indexOf(adopt), 1)
-    place(adopt, display)
+    // The screens that shared its monitor with it come back with it.
+    const together = sharing(adopt)
+    for (const o of missing.filter((m) => sharing(m) === together)) {
+      missing.splice(missing.indexOf(o), 1)
+      place(o, display)
+    }
   }
 
   /*
@@ -691,7 +714,7 @@ const ensureOutputs = (): Output[] => {
    * removes one (Settings → Outputs, on its right-click menu).
    */
 
-  // Each screen on a monitor remembers it by name and size, to know it again under another id.
+  // Each screen on a monitor remembers it by name and size, to know it again under another id, and has its picture's size.
   for (const o of state.outputs) {
     if (o.windowed || o.displayId === null) continue
     const display = all.find((d) => d.id === o.displayId)
@@ -700,6 +723,14 @@ const ensureOutputs = (): Output[] => {
     const m = o.monitor
     if (m?.label !== seen.label || m?.width !== seen.width || m?.height !== seen.height || m?.x !== seen.x || m?.y !== seen.y) {
       o.monitor = seen
+      changed = true
+    }
+    const part = targetRect(o.target, display.size)
+    const size = { width: part.w, height: part.h }
+    if (!sameSize(sizeOf(o), size)) {
+      const kept = keptSize(size)
+      if (kept) o.size = kept
+      else delete o.size
       changed = true
     }
   }
@@ -831,7 +862,7 @@ const mediaKey = (media: Background | null): string => (media ? `${media.type}|$
 let lastMediaKey = ''
 
 /** Whether an audience screen's window is open: one is, and its clips are heard from it. */
-const audienceOpen = (): boolean => state.outputs.some((o) => !isStageOutput(o) && getProjectionWindow(o.id) !== null)
+const audienceOpen = (): boolean => state.outputs.some((o) => isAudienceOutput(o) && getProjectionWindow(o.id) !== null)
 
 const publish = (): void => {
   if (!ctx) return
@@ -844,10 +875,11 @@ const publish = (): void => {
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
   state.verseFormat = verseFormatIn(ctx.settings())
-  state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
+  state.propsTransition = ctx.settings().props?.transition ?? DEFAULT_OVERLAY_TRANSITION
+  state.messagesTransition = ctx.settings().messages?.transition ?? DEFAULT_OVERLAY_TRANSITION
   // The video inputs, for every screen to open the one it shows; one removed from Settings comes down.
   state.videoInputs = ctx.settings().inputs?.video ?? []
-  // The screen plugged into the ATEM for its graphics, and the device carrying the ATEM's program (Settings › Stream).
+  // The screen plugged into the ATEM for its graphics, and the device carrying the ATEM's program (Settings › Live).
   const stream = ctx.settings().stream
   const feed = stream?.switcher === 'atem' && stream.atem.graphicsOutputId ? stream.atem : null
   state.switcherFeed = feed
@@ -906,13 +938,13 @@ const displays = (): DisplayInfo[] => {
 }
 
 const currentWindow = (): BrowserWindow | null => {
-  // What the room is looking at: an audience screen, never a stage one, whichever opened first.
+  // What the room is looking at: an audience screen, never a stage or a Live one, whichever opened first.
   for (const output of state.outputs) {
-    if (output.role === 'stage') continue
+    if (!isAudienceOutput(output)) continue
     const own = getProjectionWindow(output.id)
     if (own) return own
   }
-  // Only stage screens are open: there is no picture of the room to take.
+  // No audience screen is open: there is no picture of the room to take.
   return null
 }
 
@@ -967,7 +999,7 @@ const closeWindows = (ids: Iterable<string>): void => {
  * that should not be open. Called whenever the set of outputs changes, so
  * adding a screen mid-service does not require going off air.
  */
-/** Whether a screen's own kind is switched on: the header's Audience for audience screens, Stage for stage screens. */
+/** Whether a screen's own kind is switched on: the header's Stage for stage screens, Audience for the rest. */
 const kindOn = (o: Output): boolean => (isStageOutput(o) ? state.stageLive : state.live)
 
 /** Either kind on: some screen may be open. */
@@ -996,7 +1028,7 @@ const syncOutputs = (): void => {
   for (const output of wanted) {
     if (getProjectionWindow(output.id)) continue
     try {
-      const win = createProjectionWindow(output.id, output.displayId, output.windowed, output.name)
+      const win = createProjectionWindow(output.id, output.displayId, output.windowed, output.name, { target: output.target, size: output.size })
       attach(win, output.id)
     } catch (err) {
       ctx?.toast('error', `Could not open "${output.name}": ${errorText(err)}`)
@@ -1049,19 +1081,19 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
   if (stage) {
     if (outputs.length === 0) {
       set(false)
-      ctx.toast('warn', 'There is no stage screen. Add one in Settings → Outputs.')
+      ctx.toast('warn', 'No stage screen. Add one in Settings → Outputs.')
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled)) {
       set(false)
-      ctx.toast('warn', 'All stage screens are switched off. Turn one on in Settings → Outputs.')
+      ctx.toast('warn', 'All stage screens are off. Turn one on in Settings → Outputs.')
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled && openable(o))) {
       set(false)
-      ctx.toast('warn', 'No switched-on stage screen has a display connected. Check Settings → Outputs.')
+      ctx.toast('warn', 'No stage display is connected. Check Settings → Outputs.')
       publish()
       return
     }
@@ -1088,19 +1120,19 @@ const setKindLive = async (kind: 'audience' | 'stage', on: boolean): Promise<voi
   if (!browserDisplayOn()) {
     if (outputs.length === 0) {
       set(false)
-      ctx.toast('warn', 'There is no audience screen. Add one in Settings → Outputs.')
+      ctx.toast('warn', 'No audience screen. Add one in Settings → Outputs.')
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled)) {
       set(false)
-      ctx.toast('warn', 'All audience screens are switched off. Turn one on in Settings → Outputs.')
+      ctx.toast('warn', 'All audience screens are off. Turn one on in Settings → Outputs.')
       publish()
       return
     }
     if (!outputs.some((o) => o.enabled && openable(o))) {
       set(false)
-      ctx.toast('warn', 'No switched-on audience screen has a display connected. Check Settings → Outputs.')
+      ctx.toast('warn', 'No audience display is connected. Check Settings → Outputs.')
       publish()
       return
     }
@@ -1621,44 +1653,28 @@ const actionFailed = (what: string) => (err: unknown): void => {
   ctx?.toast('warn', `${what}. ${why}`)
 }
 
-/**
- * A Capture action. The stream is the Stream page's, started and ended as its
- * Go live and End buttons do; a recording is the Recorder's, which lives in
- * the operator window with the encoder, so that window is asked to do it.
- */
+/** A Capture action: the stream or the recording, started and ended as the Live page's own buttons do. */
 const runCapture = (target: 'stream' | 'recording', op: 'start' | 'stop'): void => {
   if (!ctx) return
-  if (target === 'recording') {
-    ctx.emit({ type: 'recorder:command', op })
-    return
-  }
-  void ctx.invoke(op === 'start' ? 'stream:start' : 'stream:stop').catch(actionFailed(op === 'start' ? 'Could not start the stream' : 'Could not end the stream'))
+  // The recorder says itself what it could not start.
+  if (target === 'recording') void ctx.invoke(op === 'start' ? 'recorder:start' : 'recorder:stop').catch((err: unknown) => ctx?.toast('warn', err instanceof Error ? err.message : String(err)))
+  else void ctx.invoke(op === 'start' ? 'stream:start' : 'stream:stop').catch(actionFailed(op === 'start' ? 'Could not start the stream' : 'Could not end the stream'))
 }
 
+/** The presses still being made: an ATEM answers each, and a macro's reach it in their order. */
+let pressing: Promise<void> = Promise.resolve()
+
 /**
- * A Switcher action, on the Stream page's switcher as its own buttons work
- * it. False when it cannot be done now: a source the switcher does not offer,
- * or an ATEM's own button with no ATEM connected or no such macro.
+ * A Switcher action, on the Live page's switcher as its own keys work it.
+ * False when it cannot be done now: a source or a key the switcher does not
+ * have, no ATEM connected, or no such macro on it.
  */
 const runSwitcher = (call: SwitcherCall): boolean => {
-  const stream = ctx?.services.stream?.state()
-  if (!ctx || !stream) return false
-  if (call.op === 'cut') {
-    if (!stream.sources.some((source) => source.key === call.source)) return false
-    void ctx.invoke('stream:program', call.source).catch(actionFailed('Could not cut the switcher'))
-    return true
-  }
-  const atem = stream.atem
-  if (atem.status !== 'connected') return false
-  if (call.op === 'macro') {
-    if (!atem.macros.some((m) => m.index === call.index)) return false
-    void ctx.invoke('atem:command', { kind: 'macro', index: call.index }).catch(actionFailed('Could not run the ATEM macro'))
-    return true
-  }
-  // Fade to black is one button that toggles: pressed only when the program is not already as asked.
-  if ((atem.me?.fadeToBlack.black ?? false) !== call.on) {
-    void ctx.invoke('atem:command', { kind: 'fadeToBlack' }).catch(actionFailed('Could not fade the ATEM to black'))
-  }
+  const switcher = ctx?.services.stream?.state().switcher
+  const press = switcher ? switcherPress(call, switcher) : null
+  if (!ctx || press === null) return false
+  const { invoke } = ctx
+  if (press !== 'done') pressing = pressing.then(() => invoke('stream:command', press)).then(() => undefined, actionFailed('Could not work the switcher'))
   return true
 }
 
@@ -2390,7 +2406,7 @@ const mod: ServiceModule = {
       const message = typeof id === 'string' && id ? library?.getMessage(id) : undefined
       if (!message) throw new Error('That message is no longer in the library.')
       const theme = library?.messageThemeFor(message)
-      if (!theme) throw new Error('There is no message theme. Add one in Settings → Themes.')
+      if (!theme) throw new Error('No message themes. Add one in Settings → Themes.')
       return { message, theme }
     }
 
@@ -2512,19 +2528,37 @@ const mod: ServiceModule = {
 
     context.handle(
       'program:addOutput',
-      async (name: string, displayId: number | null, options?: { windowed?: boolean; id?: string }) => {
+      async (name: string, displayId: number | null, options?: { windowed?: boolean; id?: string; size?: SlideCanvas; target?: ScreenTarget | null }) => {
       const outputs = ensureOutputs()
-      const output = newOutput(
-        name?.trim() || `Screen ${outputs.length + 1}`,
-        displayId ?? null,
-        options?.windowed === true
-      )
+      const windowed = options?.windowed === true
+      const output = newOutput(name?.trim() || `Screen ${outputs.length + 1}`, windowed ? null : (displayId ?? null), windowed)
+      const size = keptSize(readSize(options?.size))
+      /*
+       * On a monitor other screens use parts of, it takes the part asked for,
+       * or the first one free. One already in use is not taken from the
+       * screen that has it: nothing on a wall changes for a screen being added.
+       */
+      const display = windowed ? undefined : displays().find((d) => d.id === output.displayId)
+      if (display) {
+        const used = outputs.filter((o) => !o.windowed && o.displayId === display.id).map((o) => o.target)
+        const target = readTarget(options?.target) ?? freePart(used, display.size)
+        if (used.some((t) => partsOverlap(t, target, display.size))) throw new Error('Another output already uses that part of the display.')
+        if (target) output.target = target
+        output.monitor = memoryOf(display)
+      } else {
+        // A placeholder's size is chosen; a screen put back while its monitor is away keeps what it had.
+        if (size) output.size = size
+        const target = windowed ? null : readTarget(options?.target)
+        if (target) output.target = target
+      }
       /*
        * A screen put back keeps the id it had: the looks and the slide actions
        * that name it find it again. A new id is for a screen that is new.
        */
       if (typeof options?.id === 'string' && options.id && !outputs.some((o) => o.id === options.id)) output.id = options.id
       state.outputs = [...outputs, output]
+      // Its picture's size is its part of the monitor's.
+      if (display) ensureOutputs()
       // Adding a screen mid-service must not require going off air.
       if (anyOn()) syncOutputs()
       persistOutputs()
@@ -2639,7 +2673,9 @@ const mod: ServiceModule = {
        * the operator can throw away.
        */
       const connectedNow = target.displayId !== null && displays().some((d) => d.id === target.displayId)
-      if (!target.windowed && connectedNow) {
+      // One of several on a monitor can go: the monitor still has the others.
+      const shared = outputs.some((o) => o.id !== id && !o.windowed && o.displayId === target.displayId)
+      if (!target.windowed && connectedNow && !shared) {
         throw new Error('A connected display cannot be removed. Switch it off instead.')
       }
       state.outputs = outputs.filter((o) => o.id !== id)
@@ -2670,37 +2706,48 @@ const mod: ServiceModule = {
         next.layers = coerceOutputLayers({ ...current.layers, ...(typeof rest.layers === 'object' ? rest.layers : {}) })
       }
       // Who it faces, and its stage layout, read the way a stored screen's are.
-      next.role = next.role === 'stage' ? 'stage' : 'audience'
+      next.role = readRole(next.role)
+      delete next.liveSource
+      Object.assign(next, readLiveSource('liveSource' in rest ? rest.liveSource : current.liveSource))
       next.stageLayoutId = typeof next.stageLayoutId === 'string' && next.stageLayoutId ? next.stageLayoutId : null
       next.background = screenColour(next.background)
       // A placeholder is "no display backs it" (Output.windowed, shared/types.ts);
       // keeping the monitor id it just left would read as still pinned to it.
       if (next.windowed) next.displayId = null
+      // A placeholder's size is the one chosen; a screen's on a monitor is its monitor's, or the part of it asked for.
+      const size = next.windowed && 'size' in rest ? keptSize(readSize(rest.size)) : current.size
+      if (size) next.size = size
+      else delete next.size
+      const display = next.windowed ? undefined : displays().find((d) => d.id === next.displayId)
+      const others = display ? outputs.filter((o) => o.id !== id && !o.windowed && o.displayId === display.id) : []
+      let part = next.windowed ? null : readTarget(next.target)
+      // Moved to a monitor others use parts of, it takes the first one free.
+      if (display && next.displayId !== current.displayId && !('target' in rest)) {
+        part = freePart(others.map((o) => o.target), display.size)
+      }
+      if (part) next.target = part
+      else delete next.target
       const before = new Map(outputs.map((o) => [o.id, placement(o)]))
       /*
-       * Only one output may claim a monitor. Picking one that already
-       * belongs to another output steals it — the same give-up ensureOutputs()
-       * already does for a monitor an output abandons; this makes the give-up
-       * explicit and immediate, instead of leaving two outputs pointed at the
-       * same screen until the next reconcile happens to pick a winner by
-       * array order. The dispossessed output is never deleted: ensureOutputs,
-       * called below, gives it another free monitor or leaves it unplaced.
+       * Only one output may show at any place on a monitor. Picking one that
+       * already belongs to another output steals it — the same give-up
+       * ensureOutputs() already does for a monitor an output abandons; this
+       * makes the give-up explicit and immediate, instead of leaving two
+       * outputs pointed at the same screen until the next reconcile happens
+       * to pick a winner by array order. The dispossessed output is never
+       * deleted: ensureOutputs, called below, gives it another free monitor
+       * or leaves it unplaced. Outputs on other parts of it stay.
        */
-      const stolenFrom =
-        next.displayId !== null && !next.windowed
-          ? outputs.find((o) => o.id !== id && !o.windowed && o.displayId === next.displayId)
-          : undefined
+      const stolenFrom = new Set(others.filter((o) => partsOverlap(o.target, next.target, display!.size)).map((o) => o.id))
       const placed = next.displayId !== current.displayId && !next.windowed ? putOn(next, next.displayId) : next
-      state.outputs = outputs.map((o) =>
-        o.id === id ? placed : stolenFrom && o.id === stolenFrom.id ? { ...o, displayId: null } : o
-      )
+      state.outputs = outputs.map((o) => (o.id === id ? placed : stolenFrom.has(o.id) ? offMonitor(o) : o))
 
       /*
        * A new placement is settled at once: "Pick automatically" takes a free
        * monitor now rather than at the next go-live, and a monitor given up by
        * an output that became a placeholder gets an output of its own.
        */
-      if (next.displayId !== current.displayId || next.windowed !== current.windowed) ensureOutputs()
+      if (next.displayId !== current.displayId || next.windowed !== current.windowed || !sameTarget(next.target, current.target)) ensureOutputs()
 
       // Moving to another display, becoming a window, or switching off needs the window rebuilt.
       const moved = state.outputs.filter((o) => before.has(o.id) && before.get(o.id) !== placement(o))
@@ -2744,12 +2791,12 @@ const mod: ServiceModule = {
         if (changed) keepLiveLook(changed)
       }
       /*
-       * The web display cannot show a stage layout, so a screen it was
-       * mirroring that just became one is let go, back to "first active
+       * The web display paints the slides, so a screen it was mirroring that
+       * is no longer an audience screen is let go, back to "first active
        * screen" — rather than Settings → Outputs going on showing the old
        * choice selected while the browser silently mirrors something else.
        */
-      if ('role' in rest && next.role === 'stage' && context.settings().display.web.outputId === id) {
+      if ('role' in rest && !isAudienceOutput(next) && context.settings().display.web.outputId === id) {
         try {
           await context.patchSettings({ display: { web: { outputId: null } } })
         } catch (err) {
@@ -2799,7 +2846,7 @@ const mod: ServiceModule = {
         if (first.displayId !== displayId) {
           // The screen on that monitor gives it up and takes a free one, as program:updateOutput does.
           state.outputs = outputs.map((o) =>
-            o.id === first.id ? putOn(o, displayId) : !o.windowed && o.displayId === displayId ? { ...o, displayId: null } : o
+            o.id === first.id ? { ...putOn(o, displayId), target: null } : !o.windowed && o.displayId === displayId ? offMonitor(o) : o
           )
         }
         ensureOutputs()
@@ -2823,13 +2870,13 @@ const mod: ServiceModule = {
       const outputs = ensureOutputs()
       return identifyDisplays(
         displays().map((d, i) => {
-          const output = outputs.find((o) => !o.windowed && o.displayId === d.id)
+          const names = outputs.filter((o) => !o.windowed && o.displayId === d.id).map((o) => o.name)
           return {
             displayId: d.id,
             number: i + 1,
             color: displayColor(i),
-            title: output ? output.name : 'Not used',
-            sub: `${d.label === `Display ${i + 1}` ? d.label : `Display ${i + 1} · ${d.label}`} · ${d.bounds.width}×${d.bounds.height}`
+            title: names.join(', ') || 'Not used',
+            sub: `${d.label === `Display ${i + 1}` ? d.label : `Display ${i + 1} · ${d.label}`} · ${sizeText(d.size)}`
           }
         })
       )

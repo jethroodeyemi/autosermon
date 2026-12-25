@@ -7,13 +7,14 @@
  */
 import React, { useState } from 'react'
 import type { MessageTheme, Prop, Slide } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
 import { messageTextLayerId } from '@shared/messages'
 import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, Empty, PromptDialog, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { SlideViewAuto } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
 import { blankMessageTheme, blankProp, copyMessageTheme, copyProp } from '@/lib/overlays'
-import { PageHead, RangeRow, Stack } from '../SettingsScreen'
+import { PageHead, Stack } from '../SettingsScreen'
 import c from '../settings.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -42,6 +43,7 @@ const DesignCard: React.FC<{
     <div className={c.themeCard} data-design={id} title="Right-click for options" onContextMenu={menu}>
       <div style={CHECKER}>
         <SlideViewAuto transparency still
+          frame={CANVAS}
           slide={slide}
           resolveAsset={resolveAsset}
           message={message ? { layerId: message.layerId, text: message.text, values: {} } : undefined}
@@ -59,31 +61,6 @@ const DesignCard: React.FC<{
         <span className={c.themeName}>{name}</span>
       </div>
     </div>
-  )
-}
-
-/** The fade both layers use, written once the slider has stopped (RangeRow holds it until then). */
-const TransitionCard: React.FC = () => {
-  const fadeMs = useStore((st) => st.settings?.props?.fadeMs ?? 600)
-  const patchSettings = useStore((st) => st.patchSettings)
-  const { push } = useToast()
-  return (
-    <Card>
-      <RangeRow
-        label="Transition"
-        desc="How long props and messages take to fade"
-        value={fadeMs / 1000}
-        min={0}
-        max={3}
-        step={0.1}
-        unit="s"
-        onChange={(seconds) =>
-          patchSettings({ props: { fadeMs: Math.round(seconds * 1000) } }).catch((err: unknown) =>
-            push('error', `Could not change the transition. ${errorText(err)}`)
-          )
-        }
-      />
-    </Card>
   )
 }
 
@@ -107,7 +84,7 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
   }
 
   const duplicate = (p: Prop): void => {
-    void saveProp(copyProp(p)).then(
+    void saveProp(copyProp(p, props)).then(
       () => push('success', `Duplicated “${p.name}”.`),
       (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
     )
@@ -145,7 +122,6 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
       />
       {tabs}
       <Stack>
-        <TransitionCard />
         <Card title="Props">
           {props.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
@@ -191,7 +167,6 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="If it is up, it comes off the screens."
         confirmLabel="Delete"
         danger
         onConfirm={() => {
@@ -225,7 +200,7 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
   }
 
   const duplicate = (t: MessageTheme): void => {
-    void saveMessageTheme(copyMessageTheme(t)).then(
+    void saveMessageTheme(copyMessageTheme(t, themes)).then(
       () => push('success', `Duplicated “${t.name}”.`),
       (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
     )
@@ -313,11 +288,7 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message={
-          usedBy > 0
-            ? `${usedBy} message${usedBy === 1 ? '' : 's'} will use the first theme left.`
-            : 'This cannot be undone.'
-        }
+        message={usedBy > 0 ? `Used by ${usedBy} message${usedBy === 1 ? '' : 's'}` : undefined}
         confirmLabel="Delete"
         danger
         onConfirm={() => {

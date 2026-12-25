@@ -7,7 +7,7 @@
  * check the parts that have to survive a restart actually do.
  */
 import { expect, test } from '@playwright/test'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, libraryReady, storeState, type Harness } from './helpers'
@@ -50,6 +50,8 @@ test.afterAll(async () => {
   await h?.close()
 })
 
+/** The delete question's button for the file itself, by what the computer calls its bin. */
+const TO_BIN = /^Move to (Recycle Bin|Trash)$/
 const dock = () => h.page.locator('[data-media-dock]')
 const cells = () => dock().locator('button[data-asset-id]')
 /** A card of the open item in the deck: only its cards carry data-slide-index. */
@@ -370,16 +372,21 @@ test('several selected tiles are deleted together, after one question that count
   await expect(h.page.getByRole('menuitem', { name: /Show in folder/ })).toHaveCount(0)
   await h.page.getByRole('menuitem', { name: /^Delete 2 files/ }).click()
 
-  const ask = h.page.getByRole('dialog', { name: 'Delete 2 media files?' })
+  const ask = h.page.getByRole('dialog', { name: 'Delete 2 files?' })
   await expect(ask, 'deleting a selection did not ask first, with the count').toBeVisible()
-  await expect(ask).toContainText('2 files will also be removed from any slide that uses them')
-  await ask.getByRole('button', { name: 'Delete', exact: true }).click()
+  // Nothing uses them, so there is no cue to delete alone: a file on no list and no slide is one nobody could find.
+  await expect(ask).not.toContainText('Used in')
+  await expect(ask.getByRole('button', { name: /^Delete cue/ })).toHaveCount(0)
+  await ask.getByRole('button', { name: TO_BIN }).click()
 
   await expect.poll(async () => (await tileIds()).length, { timeout: 8000 }).toBe(3)
   const left = await invoke<MediaAsset[]>(h.page, 'media:list')
   expect(left.some((a) => doomed.some((d) => d.id === a.id)), 'a selected file survived the delete').toBe(false)
   const info = await invoke<{ paths: { media: string } }>(h.page, 'app:info')
-  for (const a of doomed) expect(existsSync(join(info.paths.media, a.file)), `${a.name} is still on disk`).toBe(false)
+  for (const a of doomed) {
+    expect(existsSync(join(info.paths.media, a.file)), `${a.name} is still in the media folder`).toBe(false)
+    expect(existsSync(join(h.userData, 'bin', a.name)), `${a.name} is not in the bin under its own name`).toBe(true)
+  }
 })
 
 test('a selection with a file on the screens deletes the rest, and keeps that one selected', async () => {
@@ -401,11 +408,11 @@ test('a selection with a file on the screens deletes the rest, and keeps that on
   await tile(spare).click({ modifiers: ['ControlOrMeta'] })
   await tile(spare).click({ button: 'right' })
   await h.page.getByRole('menuitem', { name: /^Delete 2 files/ }).click()
-  await h.page.getByRole('dialog', { name: 'Delete 2 media files?' }).getByRole('button', { name: 'Delete', exact: true }).click()
+  await h.page.getByRole('dialog', { name: 'Delete 2 files?' }).getByRole('button', { name: TO_BIN }).click()
 
   // Main's words alone: a "could not delete" in front would say nothing went.
   await expect(
-    h.page.getByText(/^One of them is on the screens or playing; the rest were deleted\./).first(),
+    h.page.getByText(/^1 file is live and was not deleted\./).first(),
     'the refusal did not say the rest went, or said nothing went'
   ).toBeVisible()
   await expect.poll(async () => (await tileIds()).includes(spare.id), { timeout: 8000 }).toBe(false)
@@ -413,11 +420,11 @@ test('a selection with a file on the screens deletes the rest, and keeps that on
   expect(await selectedIds(), 'the selection still held the deleted file, or lost the kept one').toEqual([shown.id])
 
   await invoke(h.page, 'program:clearMedia')
-  await invoke(h.page, 'media:delete', shown.id)
+  await invoke(h.page, 'media:delete', shown.id, 'permanently')
   await expect.poll(async () => (await tileIds()).length, { timeout: 8000 }).toBe(3)
 })
 
-test('deleting a file a slide uses takes it out of the dock and leaves the slide its picture', async () => {
+test('Delete cue takes a file out of the dock and leaves the slide its picture; Move to Recycle Bin takes it from both', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'autosermon-media-'))
   const file = join(dir, '50-on-a-slide.png')
   writeFileSync(file, Buffer.concat([PNG, Buffer.from('50-on-a-slide')]))
@@ -449,13 +456,35 @@ test('deleting a file a slide uses takes it out of the dock and leaves the slide
 
   await tile.click({ button: 'right' })
   await h.page.getByRole('menuitem', { name: /^Delete/ }).first().click()
-  await h.page.getByRole('dialog', { name: 'Delete this media file?' }).getByRole('button', { name: 'Delete', exact: true }).click()
+  const ask = h.page.getByRole('dialog', { name: 'Delete “50-on-a-slide.png”?' })
+  await expect(ask).toContainText('Used in “50 Uses a picture”')
+  await expect(ask.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+  await ask.getByRole('button', { name: 'Delete cue', exact: true }).click()
   await expect.poll(async () => (await tileIds()).includes(pic.id), { timeout: 8000 }).toBe(false)
   // Kept for the slide, as ProPresenter's media bin leaves its presentations alone: it still has an address to draw from.
-  const urls = await invoke<Record<string, string>>(h.page, 'media:urls')
-  expect(urls[pic.id], 'the slide lost its picture').toBeTruthy()
+  const address = async (): Promise<string | undefined> => (await invoke<Record<string, string>>(h.page, 'media:urls'))[pic.id]
+  expect(await address(), 'the slide lost its picture').toBeTruthy()
+
+  // Added again it is the same file, and this time it goes from the slide too.
+  await invoke(h.page, 'media:import', [file])
+  await expect(tile).toBeVisible()
+  await tile.click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: /^Delete/ }).first().click()
+  await ask.getByRole('button', { name: TO_BIN }).click()
+  await expect.poll(async () => (await tileIds()).includes(pic.id), { timeout: 8000 }).toBe(false)
+  expect(await address(), 'the file is still served').toBeUndefined()
+  const gone = join(h.userData, 'bin', '50-on-a-slide.png')
+  expect(existsSync(gone)).toBe(true)
+
+  // Restored from the bin, which puts it back where it went from: in the dock again, and on the slide.
+  const info = await invoke<{ paths: { media: string } }>(h.page, 'app:info')
+  renameSync(gone, join(info.paths.media, 'deleted', '50-on-a-slide.png'))
+  await expect(tile, 'a file put back from the bin did not come back').toBeVisible({ timeout: 10_000 })
+  await expect.poll(address).toBeTruthy()
 
   await invoke(h.page, 'library:deleteItem', song.id)
+  await invoke(h.page, 'media:delete', pic.id, 'permanently')
+  await expect.poll(async () => (await tileIds()).includes(pic.id), { timeout: 8000 }).toBe(false)
 })
 
 test('a drag carries the selection: onto the deck as slides, and to a new place on the shelf', async () => {
@@ -613,7 +642,7 @@ test('a box drawn to the edge scrolls the shelf and keeps selecting what comes i
     expect(await selectedIds(), 'the tiles scrolled into the box were not selected').toContain(last[last.length - 1])
     expect((await selectedIds()).length).toBe(39)
   } finally {
-    await invoke(h.page, 'media:delete', many.map((a) => a.id))
+    await invoke(h.page, 'media:delete', many.map((a) => a.id), 'permanently')
     await expect(cells()).toHaveCount(3)
   }
 })
@@ -641,11 +670,11 @@ test('deck hotkeys do not fire from inside the dock', async () => {
   await h.page.waitForTimeout(500)
 
   await expect(
-    h.page.locator('text=Delete slides'),
+    h.page.getByRole('dialog', { name: /^Delete \d+ slides?\?$/ }),
     'Delete on a media tile opened the deck’s delete-slides dialog'
   ).toHaveCount(0)
   // It is the dock's own Delete now: the selected file, after asking.
-  const ask = h.page.getByRole('dialog', { name: 'Delete this media file?' })
+  const ask = h.page.getByRole('dialog', { name: /^Delete “.+”\?$/ })
   await expect(ask, 'Delete on a selected tile did not ask to delete it').toBeVisible()
   await ask.getByRole('button', { name: 'Cancel' }).click()
   await expect(ask).toHaveCount(0)

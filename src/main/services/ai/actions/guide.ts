@@ -6,7 +6,7 @@
  */
 
 export const CANVAS_GUIDE =
-  'Canvas: every slide, prop, message theme and stage layout is 1920×1080. rect = {x, y, w, h} in pixels from the top-left. ' +
+  'Canvas: a slide, prop, theme, message theme or stage layout is 1920×1080 unless it has a size of its own (read gives it). rect = {x, y, w, h} in its pixels from the top-left. ' +
   'Instead of rect, give position (top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right, full) with size ' +
   '(small | medium | large | {w, h} | a fraction of the screen width like 0.15) and margin (pixels from the edge, default 48). ' +
   'For pictures, small ≈ 240 px wide, medium ≈ 400, large ≈ 640, and the height follows the picture’s own proportions.'

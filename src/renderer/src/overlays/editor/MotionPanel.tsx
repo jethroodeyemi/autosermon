@@ -349,7 +349,7 @@ const StepFields: React.FC<{
                 Soft edge
               </label>
               {sideOf(step) !== 'center' && (
-                <Row label="Tail (ms)" title="A trailing edge follows, so it passes through">
+                <Row label="Tail (ms)" title="Delay before the trailing edge">
                   <NumberInput
                     className={s.numInput}
                     style={{ width: 130 }}
@@ -564,7 +564,7 @@ export const MotionPanel: React.FC<{
       )}
       {isText && (
         <div className={s.rowBetween}>
-          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }} title="When only the words change between slides">
+          <span style={{ fontSize: 12, color: 'var(--fg-muted)' }} title="When only the text changes">
             New words
           </span>
           <Select
@@ -583,7 +583,7 @@ export const MotionPanel: React.FC<{
       {look && (
         <div data-look-move="" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
           <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Look change</span>
-          <p className={s.note}>Layers with matching names move here from the last look</p>
+          <p className={s.note}>Moves layers with the same name</p>
           <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr' }}>
             <Num
               label="Duration (ms)"

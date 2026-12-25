@@ -29,7 +29,8 @@ import { coerceLookMove, coerceMotion } from '@shared/motion'
 import { QR_TEXT_MAX } from '@shared/qr'
 import { NEXT_THEME_MAX_S } from '@shared/verse-slide'
 import { coerceShowWhen as coerceLayerShowWhen } from '@shared/visibility'
-import { MAIN_SLOT, normalName } from '@shared/text-slots'
+import { mainName, normalName } from '@shared/text-slots'
+import { itemSize, keptSize, readSize, sizeOf, slidesInSize } from '@shared/sizes'
 import { cleanCategoryName, isFixedCategory } from '@shared/theme-categories'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS as ALL_SEGMENT_KINDS, segmentKind, segmentSings } from '@shared/types'
 import { PROPRESENTER_ORIGIN } from './media-use'
@@ -61,6 +62,7 @@ import type {
   Session,
   Settings,
   Slide,
+  SlideCanvas,
   SlideAction,
   StageCondition,
   StageLayout,
@@ -292,7 +294,9 @@ export const coerceLayer = (v: unknown): Layer | null => {
         style,
         highlights,
         linkedKey: nullableStr(v.linkedKey),
-        ...(scroll ? { scroll } : {})
+        ...(scroll ? { scroll } : {}),
+        // Only while it is hidden: shown by hand, it is no longer the theme's.
+        ...(v.themeHidden === true && !base.visible ? { themeHidden: true } : {})
       }
     }
     case 'timer':
@@ -308,8 +312,10 @@ export const coerceLayer = (v: unknown): Layer | null => {
         ...(v.pulse === true ? { pulse: true } : {}),
         style: coerceTextStyle(v.style)
       }
-    case 'html':
-      return { ...base, kind: 'html', html: str(v.html), css: str(v.css) }
+    case 'html': {
+      const zoom = typeof v.zoom === 'number' && Number.isFinite(v.zoom) ? clamp(v.zoom, 0.001, 1000) : 1
+      return { ...base, kind: 'html', html: str(v.html), css: str(v.css), ...(zoom === 1 ? {} : { zoom }) }
+    }
     case 'icon':
       return { ...base, kind: 'icon', glyph: str(v.glyph, '★'), color: str(v.color, '#ffffff') }
     case 'videoInput': {
@@ -372,6 +378,8 @@ export const coerceSlide = (v: unknown): Slide | null => {
     layers: arr(v.layers).map(coerceLayer).filter(notNull),
     transition: coerceTransition(v.transition)
   }
+  const size = keptSize(readSize(v.size))
+  if (size) slide.size = size
   if (typeof v.title === 'string') slide.title = v.title
   if (typeof v.group === 'string') slide.group = v.group
   if (typeof v.notes === 'string') slide.notes = v.notes
@@ -394,16 +402,21 @@ export const coerceSlide = (v: unknown): Slide | null => {
 export const coerceItem = (v: unknown): ServiceItem | null => {
   if (!isRecord(v)) return null
   const now = Date.now()
+  const slides = arr(v.slides).map(coerceSlide).filter(notNull)
+  const size = itemSize({ size: readSize(v.size), slides })
   const item: ServiceItem = {
     id: str(v.id) || makeId(),
     kind: oneOf(v.kind, ITEM_KINDS, 'presentation'),
     name: str(v.name, 'Untitled presentation'),
     color: str(v.color, '#8b9cf5'),
-    slides: arr(v.slides).map(coerceSlide).filter(notNull),
+    // Every slide in the presentation's one size, whatever it was made in.
+    slides: slidesInSize(slides, size),
     tags: strList(v.tags),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
+  const kept = keptSize(size)
+  if (kept) item.size = kept
   if (v.kindFrom === 'words') item.kindFrom = 'words'
   if (typeof v.artist === 'string') item.artist = v.artist
   if (typeof v.copyright === 'string') item.copyright = v.copyright
@@ -542,6 +555,8 @@ export const coerceTheme = (v: unknown): Theme | null => {
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
+  const size = keptSize(readSize(v.size))
+  if (size) theme.size = size
   /*
    * Where the theme puts the words, when it says.
    *
@@ -559,6 +574,11 @@ export const coerceTheme = (v: unknown): Theme | null => {
   if (isLayerEntrance(v.textEntrance)) theme.textEntrance = v.textEntrance
   const textMotion = coerceMotion(v.textMotion)
   if (textMotion) theme.textMotion = textMotion
+  const textName = str(v.textName).trim().slice(0, 60)
+  if (textName) theme.textName = textName
+  if (v.textHidden === true) theme.textHidden = true
+  if (v.textLocked === true) theme.textLocked = true
+  if (v.textRemoved === true) theme.textRemoved = true
   // The theme a reading hands over to, and after how long (shared/verse-slide.ts).
   if (isRecord(v.next) && typeof v.next.themeId === 'string' && v.next.themeId.trim() && v.next.themeId !== theme.id) {
     theme.next = { themeId: v.next.themeId, after: clamp(num(v.next.after, 6), 0, NEXT_THEME_MAX_S) }
@@ -566,7 +586,7 @@ export const coerceTheme = (v: unknown): Theme | null => {
   // How the layers it shares with another look move into their places here (shared/motion.ts).
   const move = coerceLookMove(v.move)
   if (move) theme.move = move
-  const slots = coerceTextSlots(v.textSlots)
+  const slots = coerceTextSlots(v.textSlots, theme.textRemoved ? null : mainName(theme))
   if (slots.length > 0) theme.textSlots = slots
   // The category it is filed in (shared/theme-categories.ts); absent, where it started.
   if (typeof v.categoryId === 'string' && v.categoryId.trim() && v.categoryId.length <= 200) theme.categoryId = v.categoryId
@@ -595,12 +615,12 @@ export const coerceThemeCategory = (v: unknown): ThemeCategory | null => {
  * A theme's named text boxes beside its main one (shared/text-slots.ts).
  *
  * Each needs a name, since the name is what a slide's box is matched by; a
- * second box of a name already taken, or one called Text (the main box's
- * name), could never be reached and is dropped.
+ * second box of a name already taken, the main box's included, could never
+ * be reached and is dropped.
  */
-const coerceTextSlots = (v: unknown): ThemeTextSlot[] => {
+const coerceTextSlots = (v: unknown, main: string | null): ThemeTextSlot[] => {
   const out: ThemeTextSlot[] = []
-  const taken = new Set([normalName(MAIN_SLOT)])
+  const taken = new Set(main === null ? [] : [normalName(main)])
   for (const raw of arr(v)) {
     if (!isRecord(raw)) continue
     const name = str(raw.name).trim().slice(0, 60)
@@ -618,6 +638,8 @@ const coerceTextSlots = (v: unknown): ThemeTextSlot[] => {
     if (isLayerEntrance(raw.entrance)) slot.entrance = raw.entrance
     const motion = coerceMotion(raw.motion)
     if (motion) slot.motion = motion
+    if (raw.hidden === true) slot.hidden = true
+    if (raw.locked === true) slot.locked = true
     out.push(slot)
   }
   return out
@@ -811,18 +833,18 @@ const STAGE_OBJECT_KINDS = [
   'output'
 ] as const
 
-/** One object of a stage layout; a kind this build does not know is dropped. */
-const coerceStageObject = (v: unknown): StageObject | null => {
+/** One object of a stage layout of `page`'s size; a kind this build does not know is dropped. */
+const coerceStageObject = (v: unknown, page: SlideCanvas): StageObject | null => {
   if (!isRecord(v) || typeof v.kind !== 'string') return null
   if (!(STAGE_OBJECT_KINDS as readonly string[]).includes(v.kind)) return null
   const raw = coerceRect(v.rect, { x: 160, y: 280, w: 1600, h: 520 })
   // On the canvas and big enough to grab: a box off the edge cannot be found again.
-  const w = clamp(raw.w, 8, CANVAS.width)
-  const h = clamp(raw.h, 8, CANVAS.height)
+  const w = clamp(raw.w, 8, page.width)
+  const h = clamp(raw.h, 8, page.height)
   const object: StageObject = {
     id: str(v.id) || makeId(),
     kind: v.kind as StageObject['kind'],
-    rect: { x: clamp(raw.x, 0, CANVAS.width - w), y: clamp(raw.y, 0, CANVAS.height - h), w, h },
+    rect: { x: clamp(raw.x, 0, page.width - w), y: clamp(raw.y, 0, page.height - h), w, h },
     style: coerceTextStyle(v.style),
     visible: bool(v.visible, true)
   }
@@ -852,7 +874,7 @@ const coerceStageObject = (v: unknown): StageObject | null => {
       color: str(v.boxShadow.color, 'rgba(0,0,0,.6)')
     }
   }
-  if (finite(v.radius)) object.radius = clamp(v.radius, 0, CANVAS.height / 2)
+  if (finite(v.radius)) object.radius = clamp(v.radius, 0, Math.min(page.width, page.height) / 2)
   const showWhen = coerceShowWhen(v.showWhen)
   if (showWhen) object.showWhen = showWhen
   if (object.kind === 'clock' && isRecord(v.clock)) {
@@ -901,14 +923,19 @@ const coerceShowWhen = (v: unknown): StageShowWhen | null => {
 export const coerceStageLayout = (v: unknown): StageLayout | null => {
   if (!isRecord(v)) return null
   const now = Date.now()
+  const size = readSize(v.size)
   const layout: StageLayout = {
     id: str(v.id) || makeId(),
     name: str(v.name).trim() || 'Untitled layout',
     background: str(v.background).trim() || '#000000',
-    objects: arr(v.objects).map(coerceStageObject).filter(notNull),
+    objects: arr(v.objects)
+      .map((o) => coerceStageObject(o, sizeOf({ size })))
+      .filter(notNull),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
+  const kept = keptSize(size)
+  if (kept) layout.size = kept
   if (v.system === true) layout.system = true
   return layout
 }
@@ -1249,7 +1276,7 @@ const writeAt = async (handle: FileHandle, at: number, data: Uint8Array): Promis
   let done = 0
   while (done < data.length) {
     const { bytesWritten } = await handle.write(data, done, data.length - done, at + done)
-    if (bytesWritten <= 0) throw new Error('The disk took no more bytes.')
+    if (bytesWritten <= 0) throw new Error('The disk is full.')
     done += bytesWritten
   }
 }
@@ -1356,7 +1383,7 @@ const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map
 /** Where an entry's bytes start, past its local header. */
 const entryStart = async (handle: FileHandle, entry: ZipEntry): Promise<number> => {
   if (entry.encrypted || (entry.method !== 0 && entry.method !== 8)) {
-    throw new ZipError(`${entry.name} is packed in a way AutoSermon does not read.`)
+    throw new ZipError(`${entry.name} uses an unsupported compression method.`)
   }
   const local = await readAt(handle, entry.header, 30)
   if (local.readUInt32LE(0) !== ZIP_LOCAL) throw new ZipError(`The header of ${entry.name} is missing.`)
@@ -1771,7 +1798,7 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
     handle = await open(file, 'r')
   } catch (err) {
     if (err instanceof DocumentError) throw err
-    throw new DocumentError(`Could not read ${basename(file)}: ${(err as Error).message}`)
+    throw new DocumentError(`Could not read “${basename(file)}”: ${(err as Error).message}`)
   }
 
   let entries: Map<string, ZipEntry>
@@ -1781,7 +1808,7 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
     try {
       entries = await readZipEntries(handle, fileSize)
     } catch {
-      throw new DocumentError(`${basename(file)} is not a readable AutoSermon document.`)
+      throw new DocumentError(`“${basename(file)}” is not a readable AutoSermon document.`)
     }
 
     const manifestEntry = entries.get('manifest.json')
@@ -1898,7 +1925,7 @@ const writeAll = async (handle: FileHandle, text: string): Promise<void> => {
   let at = 0
   while (at < bytes.length) {
     const { bytesWritten } = await handle.write(bytes, at, bytes.length - at)
-    if (bytesWritten <= 0) throw new Error('The disk took no more bytes.')
+    if (bytesWritten <= 0) throw new Error('The disk is full.')
     at += bytesWritten
   }
 }
@@ -2246,14 +2273,14 @@ const remapSlideRefs = (slide: Slide, ctx: ImportContext): void => {
     slide.timerSessionId = ctx.remap.resolve(slide.timerSessionId, ctx.hasSession)
   }
   /*
-   * A media action follows its picture to whatever id it has here, and goes
-   * when the picture did not come. Everything else an action names — a prop,
+   * A media or audio action follows its file to whatever id it has here, and
+   * goes when the file did not come. Everything else an action names — a prop,
    * a message, a session, a stage layout — keeps its id: the same library
    * still has it, and on another computer the action is skipped when it runs.
    */
   if (slide.actions) {
     const actions = slide.actions.flatMap((a): SlideAction[] => {
-      if (a.kind === 'media') {
+      if (a.kind === 'media' || a.kind === 'audio') {
         const assetId = ctx.remap.resolve(a.assetId, ctx.hasAsset)
         return assetId ? [{ ...a, assetId }] : []
       }
@@ -2408,9 +2435,9 @@ export const collectSlideAssets = (slides: Slide[], into: Set<Id>): void => {
     for (const layer of slide.layers) {
       if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
     }
-    // A media action's picture travels with the slide, or the action arrives pointing at nothing.
+    // A media action's picture, and an audio action's sound, travel with the slide, or the action arrives pointing at nothing.
     for (const action of slide.actions ?? []) {
-      if (action.kind === 'media') into.add(action.assetId)
+      if (action.kind === 'media' || action.kind === 'audio') into.add(action.assetId)
     }
   }
 }

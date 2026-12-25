@@ -9,6 +9,7 @@ import { create, type StoreApi } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
+import { itemSize, slidesInSize, withSize } from '@shared/sizes'
 import { newSlideTheme, themeById, themeItemSlide, themeNewSlides } from '@/lib/theme'
 import type {
   AiToolResult,
@@ -814,7 +815,7 @@ export const assistantWindowFacts = (state: AppState): Record<string, unknown> =
   }
 }
 
-export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
+export type Screen = 'service' | 'verses' | 'timer' | 'live' | 'settings'
 
 /** The tabs of the right column's pane (screens/service/RailPane). */
 export type RailTab = 'props' | 'messages' | 'stage' | 'timer' | 'audio' | 'macros'
@@ -1249,7 +1250,12 @@ export interface AppActions {
   deleteItem: (id: Id) => Promise<void>
   /** Several at once, with one reload of the library at the end rather than one each. */
   deleteItems: (ids: Id[]) => Promise<void>
-  duplicateItem: (id: Id) => Promise<void>
+  /** A presentation's copy after it in the library, and in `playlistId` after the entry it was made from. */
+  duplicateItem: (id: Id, at?: { playlistId: Id; entry: number | null }) => Promise<ServiceItem>
+  /** A folder's copy beside it, with copies of everything in it; resolves with how many presentations. */
+  duplicateFolder: (id: Id) => Promise<{ folder: Folder; items: number }>
+  /** A playlist folder's copy beside it, with copies of the playlists in it. */
+  duplicatePlaylistFolder: (id: Id) => Promise<{ folder: PlaylistFolder; playlists: number }>
   /**
    * Makes an item in the default theme (unless `themeId` is given, null
    * meaning none). The `slides` passed are made for it and take that theme.
@@ -2426,22 +2432,40 @@ export const useStore = create<Store>()(
       if (failed) throw failed.reason
     },
 
-    async duplicateItem(id) {
+    async duplicateItem(id, at) {
       const copy = await api()['library:duplicateItem'](id)
-      // Main's announcement of the copy may have brought it in already.
-      set((st) => (st.items.some((i) => i.id === copy.id) ? {} : { items: [...st.items, copy] }))
-      const st = get()
-      const pid = st.activePlaylistId
-      if (pid) {
-        const pl = st.playlists.find((p) => p.id === pid)
-        if (pl) {
-          // After the copy the operator is on, for an item the running order holds twice.
-          const at = entryAt(pl, id, id === st.activeItemId ? st.activeEntry : null)
-          const itemIds = pl.itemIds.slice()
-          itemIds.splice(at < 0 ? itemIds.length : at + 1, 0, copy.id)
-          await get().savePlaylist({ ...pl, itemIds })
-        }
+      // Main's announcement of the copy may have brought it in already; where it goes in the list is main's to say.
+      set((st) => {
+        if (st.items.some((i) => i.id === copy.id)) return {}
+        const items = st.items.slice()
+        items.splice(items.findIndex((i) => i.id === id) + 1 || items.length, 0, copy)
+        return { items }
+      })
+      /*
+       * In a playlist only when it was made in one. It used to go in the open
+       * playlist whichever list it was made from, so a copy made in a library
+       * folder landed at the end of the service.
+       */
+      const playlist = at && get().playlists.find((p) => p.id === at.playlistId)
+      if (playlist) {
+        const from = entryAt(playlist, id, at.entry)
+        const itemIds = playlist.itemIds.slice()
+        itemIds.splice(from < 0 ? itemIds.length : from + 1, 0, copy.id)
+        await get().savePlaylist({ ...playlist, itemIds })
       }
+      return copy
+    },
+
+    async duplicateFolder(id) {
+      const { folders, items } = await api()['library:duplicateFolder'](id)
+      await get().refreshLibrary(['folders', 'items'], items)
+      return { folder: folders[0]!, items: items.length }
+    },
+
+    async duplicatePlaylistFolder(id) {
+      const { folders, playlists } = await api()['library:duplicatePlaylistFolder'](id)
+      await get().refreshLibrary(['playlistFolders', 'playlists'])
+      return { folder: folders[0]!, playlists: playlists.length }
     },
 
     async createItem(partial) {
@@ -2457,7 +2481,7 @@ export const useStore = create<Store>()(
         get().themes,
         partial?.themeId !== undefined ? partial.themeId : get().settings?.ui.defaultThemeId
       )
-      const item: ServiceItem = {
+      const made: ServiceItem = {
         id: newId(),
         kind: 'presentation',
         name: 'Untitled presentation',
@@ -2471,7 +2495,8 @@ export const useStore = create<Store>()(
         ...partial,
         themeId: theme?.id ?? null
       }
-      item.slides = themeNewSlides(item.slides ?? [], theme)
+      const size = itemSize(made)
+      const item = withSize({ ...made, slides: themeNewSlides(slidesInSize(made.slides, size), theme) }, size)
       delete (item as Partial<ServiceItem> & { playlistId?: Id | null }).playlistId
       const saved = await api()['library:saveItem'](item)
       set((st) => ({ items: [...st.items, saved] }))
@@ -2532,7 +2557,8 @@ export const useStore = create<Store>()(
     async addSlides(itemId, slides, at) {
       await get().updateItem(itemId, (item) => {
         const next = item.slides.slice()
-        next.splice(at ?? next.length, 0, ...slides)
+        // In the presentation's size, whatever they were made in.
+        next.splice(at ?? next.length, 0, ...slidesInSize(slides, itemSize(item)))
         return { ...item, slides: next }
       })
     },
@@ -2542,7 +2568,7 @@ export const useStore = create<Store>()(
       await get().updateItem(itemId, (item) => {
         const next = item.slides.slice()
         const theme = newSlideTheme(item.themeId, get().settings?.ui.defaultThemeId, (id) => themeById(get().themes, id))
-        next.splice(at ?? next.length, 0, ...themeNewSlides(slides, theme))
+        next.splice(at ?? next.length, 0, ...themeNewSlides(slidesInSize(slides, itemSize(item)), theme))
         return { ...item, slides: next }
       })
     },

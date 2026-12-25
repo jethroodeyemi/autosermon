@@ -99,7 +99,7 @@ test('Keep transcripts sets how long they are kept, and Never keeps none', async
 
   await keep.selectOption({ label: 'Never' })
   // Asked first when there are transcripts to lose.
-  const ask = h.page.getByRole('dialog', { name: 'Delete saved transcripts?' })
+  const ask = h.page.getByRole('dialog', { name: /^Delete \d+ saved transcripts?\?$/ })
   if (await ask.isVisible({ timeout: 1500 }).catch(() => false)) await ask.getByRole('button', { name: 'Delete' }).click()
   await expect.poll(async () => (await settings()).transcription.keepHistory, { timeout: 5000 }).toBe(false)
   await expect(keep).toHaveValue('0')

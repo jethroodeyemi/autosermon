@@ -97,7 +97,7 @@ test.describe('below the plan', () => {
 
   test('says the plan, starts no server and opens no browser', async () => {
     await webDisplaySwitch(free)
-    await expect(toast(free, /Web output needs an AutoSermon account/)).toBeVisible()
+    await expect(toast(free, /Web output is included with/)).toBeVisible()
     await free.page.waitForTimeout(800)
     expect((await status(free)).running, 'the server was started for a page the plan refuses').toBe(false)
     expect(await webEnabled(free)).toBe(false)
@@ -111,7 +111,7 @@ test.describe('below the plan', () => {
     await expect(toast(free, 'Local server started')).toBeVisible()
     await expect.poll(async () => (await status(free)).running, { timeout: 8000 }).toBe(true)
     expect(await webEnabled(free), 'starting the server must not switch the web display on').toBe(false)
-    await expect(toast(free, /Web output needs an AutoSermon account/)).toHaveCount(0)
+    await expect(toast(free, /Web output is included with/)).toHaveCount(0)
 
     await serverButton(free, 'Stop').click()
     await expect.poll(async () => (await status(free)).running, { timeout: 8000 }).toBe(false)

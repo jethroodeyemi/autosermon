@@ -124,7 +124,7 @@ test('Quick timer: Shift+Space, a length, Start, and the countdown runs', async 
   await page().keyboard.press('Shift+Space')
   await expect(dialog).toBeVisible()
   await expect(minutes).toHaveValue('3')
-  await expect(dialog.getByText('Replaces the timer that is running')).toBeVisible()
+  await expect(dialog.getByText('Replaces the running timer')).toBeVisible()
   await minutes.fill('2,5')
   await minutes.press('Enter')
   await expect(dialog).toHaveCount(0)
@@ -406,8 +406,7 @@ test('a theme’s named text boxes: added, renamed, saved, and taken by slides�
   await page().locator('button[title="Text box"]').click()
   await expect(boxes).toHaveCount(1)
   await expect(boxes.first()).toContainText('Title')
-  // Shown and unlocked always, as the main box is.
-  await expect(boxes.first().getByRole('button', { name: 'Hide Title', exact: true })).toBeDisabled()
+  await expect(boxes.first().getByRole('button', { name: 'Hide Title', exact: true })).toBeEnabled()
   await rig.tab('Layer')
   await expect(rig.pane.getByLabel('Styles slides’ text of this name')).toBeChecked()
   await rig.type(rig.field('Y'), '30')
@@ -427,7 +426,7 @@ test('a theme’s named text boxes: added, renamed, saved, and taken by slides�
   await rename('points-title')
   await expect(boxes.first()).toContainText('points-title')
   await rename('TEXT')
-  await expect(page().getByText('This theme already has a text box called “Text”.')).toBeVisible()
+  await expect(page().getByText('A text box named “Text” already exists.')).toBeVisible()
   await expect(boxes.first()).toContainText('points-title')
 
   await saveNow(page())
@@ -539,7 +538,7 @@ async function killAndRestart(): Promise<Harness> {
   /*
    * Its renderer and GPU processes take a moment to follow it, and a start
    * while they are still there can find the profile taken. Measured: gone
-   * within a second.
+   * within a second, and over ten on a computer with no memory free.
    */
   for (let attempt = 1; ; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -547,7 +546,7 @@ async function killAndRestart(): Promise<Harness> {
       rig.h = await launch({ userData: old.userData })
       return rig.h
     } catch (err) {
-      if (attempt >= 5) throw err
+      if (attempt >= 20) throw err
     }
   }
 }
@@ -586,7 +585,7 @@ test('edits the library would not take survive the app being killed, and Open in
   await rig.closeEditor()
 })
 
-test('Later leaves them for the editor to offer; Restore takes them back, Discard and close lets them go', async () => {
+test('Later leaves them for the editor to offer; Restore takes them back, Discard lets them go', async () => {
   test.setTimeout(240_000)
   await editWithoutSaving(DRAFT_ITEM, 60)
   await killAndRestart()
@@ -611,7 +610,7 @@ test('Later leaves them for the editor to offer; Restore takes them back, Discar
   // Closed with Discard over an edit the library will not take: it goes, from the window and from the disk.
   await editWithoutSaving(DRAFT_ITEM, 70)
   await page().getByRole('button', { name: 'Done', exact: true }).click()
-  await page().getByRole('button', { name: 'Discard and close', exact: true }).click()
+  await page().getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(page().locator('text=Slide editor')).toHaveCount(0)
   await expect.poll(async () => (await drafts()).length).toBe(0)
   expect(await savedTurn(DRAFT_ITEM)).toBe(60)
@@ -673,7 +672,7 @@ test('Discard and Discard all in the window; a draft whose item is gone is let g
   await expect(recovery()).toHaveCount(0)
   // Opened on purpose, it says there is nothing.
   await rig.store('setOverlay', { draftRecoveryOpen: true })
-  await expect(recovery()).toContainText('No unsaved changes were kept.')
+  await expect(recovery()).toContainText('No unsaved changes')
   await recovery().getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(recovery()).toHaveCount(0)
 })

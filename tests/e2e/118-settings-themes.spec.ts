@@ -448,7 +448,6 @@ interface Kind {
   deleteAction: string
   saveKey: string
   deleteKey: string
-  deletes: string
 }
 
 const KINDS: Kind[] = [
@@ -461,8 +460,7 @@ const KINDS: Kind[] = [
     saveAction: 'saveProp',
     deleteAction: 'deleteProp',
     saveKey: 'props:save',
-    deleteKey: 'props:delete',
-    deletes: 'If it is up, it comes off the screens.'
+    deleteKey: 'props:delete'
   },
   {
     tab: 'Messages',
@@ -473,8 +471,7 @@ const KINDS: Kind[] = [
     saveAction: 'saveMessageTheme',
     deleteAction: 'deleteMessageTheme',
     saveKey: 'messages:saveTheme',
-    deleteKey: 'messages:deleteTheme',
-    deletes: 'This cannot be undone.'
+    deleteKey: 'messages:deleteTheme'
   }
 ]
 
@@ -534,12 +531,11 @@ for (const k of KINDS) {
       await closeEditors()
       await design(id).click({ button: 'right' })
       await menu().getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
-      await expect.poll(async () => (await k.list()).filter((x) => x.name === `${first.name} copy`).length).toBe(2)
+      await expect.poll(async () => (await k.list()).filter((x) => x.name === `${first.name} copy 2`).length, 'the second copy took the first one’s name').toBe(1)
     })
 
     test('Rename keeps what changed meanwhile, and Delete asks first', async () => {
-      const copies = (await k.list()).filter((x) => x.name === `${first.name} copy`)
-      const target = copies[0]
+      const target = (await k.list()).find((x) => x.name === `${first.name} copy 2`)!
       await design(target.id).click({ button: 'right' })
       await menu().getByRole('menuitem', { name: 'Rename', exact: true }).click()
       await expect(dialog()).toContainText(`Rename ${k.noun}`)
@@ -557,7 +553,6 @@ for (const k of KINDS) {
       await design(target.id).click({ button: 'right' })
       await menu().getByRole('menuitem', { name: 'Delete', exact: true }).click()
       await expect(dialog()).toContainText(`Delete “${P} ${k.noun} renamed”?`)
-      await expect(dialog()).toContainText(k.deletes.split('.')[0])
       await dialog().getByRole('button', { name: 'Cancel' }).click()
       await expect(dialog()).toHaveCount(0)
       expect(await find(target.id)).toBeTruthy()
@@ -568,25 +563,9 @@ for (const k of KINDS) {
       await expect(design(target.id)).toHaveCount(0)
     })
 
-    // The fade both layers share is set on the Props tab only.
-    if (k.tab === 'Props') {
-      test('the Transition slider sets how long props and messages fade', async () => {
-        const slider = h.page.locator('input[type="range"][title="Transition"]')
-        await slider.fill('1.5')
-        await expect.poll(async () => (await settings()).props.fadeMs).toBe(1500)
-        await expect.poll(async () => (await program()).propsFadeMs).toBe(1500)
-        await expect(slider).toHaveValue('1.5')
-
-        await failing(['settings:patch'])
-        await slider.fill('2.5')
-        await expect(toast(/Could not change the transition/)).toBeVisible()
-        await expect(slider).toHaveValue('1.5')
-        await failing([])
-        expect((await settings()).props.fadeMs).toBe(1500)
-        await slider.fill('0.6')
-        await expect.poll(async () => (await settings()).props.fadeMs).toBe(600)
-      })
-    }
+    test(`how ${k.noun === 'prop' ? 'props' : 'messages'} come up is chosen under the tab, not here`, async () => {
+      await expect(h.page.getByText('Transition', { exact: true }).locator('visible=true')).toHaveCount(0)
+    })
 
     test(`a ${k.noun} that cannot be saved or deleted says so, and nothing changes`, async () => {
       const count = (await k.list()).length

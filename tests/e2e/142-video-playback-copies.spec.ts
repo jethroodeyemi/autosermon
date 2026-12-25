@@ -214,7 +214,7 @@ test('720p makes a 720p copy in place of the 1080p one; deleting the video delet
   // The 1080p video is now larger than asked for: it gets one too.
   await expect.poll(async () => (await asset(small.id))?.playback?.file ?? null, { timeout: 120_000 }).toBe(`playback/${small.id}-720.mp4`)
 
-  await invoke(h.page, 'media:delete', [clip.id, small.id])
+  await invoke(h.page, 'media:delete', [clip.id, small.id], 'file')
   expect(copies(clip.id)).toEqual([])
   expect(copies(small.id)).toEqual([])
   await setSize('auto')

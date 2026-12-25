@@ -418,7 +418,13 @@ export class BibleStore {
     }
   }
 
-  private async writeManifest(): Promise<void> {
+  /** One write at a time: two at once share the temp file. */
+  private writing: Promise<void> = Promise.resolve()
+  private writeManifest(): Promise<void> {
+    return (this.writing = this.writing.then(() => this.writeManifestNow()))
+  }
+
+  private async writeManifestNow(): Promise<void> {
     try {
       await writeJsonAtomic(join(this.dir, MANIFEST_FILE), {
         translations: [...this.manifest.values()],
@@ -1019,7 +1025,7 @@ export class BibleStore {
      * and a translation on sale was refused as not sold. Asked first instead.
      */
     if (id && !this.isStoreId(id)) await this.askStore().catch(() => null)
-    if (!id || !this.isStoreId(id)) return { ok: false, error: 'That translation is not sold in the store.' }
+    if (!id || !this.isStoreId(id)) return { ok: false, error: 'That translation is not available in the store.' }
     const deps = this.storeDeps()
     if (!deps || !this.ctx.services.account?.state().signedIn) return { ok: false, signIn: true }
     try {
@@ -1241,7 +1247,7 @@ export class BibleStore {
         continue
       }
       if (read.length === 0) {
-        this.ctx.toast('error', `Could not import ${basename(file)}: it holds no Bible file AutoSermon reads.`)
+        this.ctx.toast('error', `${basename(file)} is not a supported Bible file.`)
         continue
       }
       for (const { name, text } of read) {

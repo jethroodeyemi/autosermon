@@ -48,6 +48,8 @@
   gap: 14px;
   padding: 40px;
   overflow: auto;
+  /* What the canvas is fitted to. */
+  container-type: size;
   background-color: var(--sunken);
   background-image: radial-gradient(var(--hover) 1px, transparent 1px);
   background-size: 20px 20px;
@@ -56,8 +58,9 @@
 .stage {
   position: relative;
   flex: none;
-  width: min(100%, 1100px);
-  aspect-ratio: 16 / 9;
+  /* The layout's own shape, whole under the toolbar. */
+  width: min(100%, 1100px, max(160px, (100cqh - 80px) * var(--page, 1.7778)));
+  aspect-ratio: var(--page, 1.7778);
   border-radius: var(--r);
   border: 1px solid var(--border-strong);
   overflow: hidden;

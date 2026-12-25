@@ -178,6 +178,8 @@ export async function launch(
       NODE_ENV: 'test',
       AUTOSERMON_E2E: '1',
       AUTOSERMON_USER_DATA: userData,
+      // What a test moves to the Recycle Bin goes here, not in the bin of whoever runs it.
+      AUTOSERMON_E2E_TRASH: join(userData, 'bin'),
       /*
        * Never the real site. Without this a test build talked to
        * https://autosermon.app — which went unnoticed while the domain was
@@ -398,10 +400,9 @@ export async function storeState<T = unknown>(page: Page, path: string): Promise
 
 export const nav = {
   service: 'header nav button:has-text("Presentation")',
-  stream: 'header nav button:has-text("Stream")',
+  live: 'header nav button:has-text("Live")',
   bible: 'header nav button:has-text("Bible")',
   timer: 'header nav button:has-text("Schedule")',
-  recorder: 'header nav button:has-text("Recorder")',
   assistant: 'header nav button:has-text("Assistant")'
 }
 

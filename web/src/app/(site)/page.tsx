@@ -66,9 +66,8 @@ export default async function HomePage(): Promise<React.JSX.Element> {
             <span className={s.frameTabs}>
               <span className={s.frameTabOn}>Bible</span>
               <span>Presentation</span>
-              <span>Timer</span>
-              <span>Recorder</span>
-              <span>Stream</span>
+              <span>Schedule</span>
+              <span>Live</span>
               <span>Assistant</span>
             </span>
           </div>

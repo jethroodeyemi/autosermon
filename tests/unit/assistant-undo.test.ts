@@ -39,7 +39,13 @@ vi.mock('electron', () => {
     app: { getPath: () => tmpdir(), getVersion: () => '0.0.0', isPackaged: false, getName: () => 'AutoSermon' },
     // The file picker answers with whatever a test has set out.
     dialog: { showOpenDialog: async () => ({ canceled: pick.paths.length === 0, filePaths: pick.paths }), showSaveDialog: async () => ({ canceled: true }) },
-    shell: { showItemInFolder: () => undefined, openExternal: async () => undefined, openPath: async () => '' },
+    shell: {
+      showItemInFolder: () => undefined,
+      openExternal: async () => undefined,
+      openPath: async () => '',
+      // The Recycle Bin: what goes in it is gone from the folder.
+      trashItem: async (path: string) => (await import('node:fs')).rmSync(path, { recursive: true })
+    },
     nativeImage: {
       createFromBuffer: () => ({
         isEmpty: () => false,
@@ -158,7 +164,7 @@ describe('media the assistant brought in', () => {
     // Put the sermon back as it was for the tests that follow.
     item.slides[0].background = { type: 'none', value: '' }
     await app.call('library:saveItem', item)
-    await app.call('media:delete', assetId)
+    await app.call('media:delete', assetId, 'file')
     pick.paths = []
   })
 

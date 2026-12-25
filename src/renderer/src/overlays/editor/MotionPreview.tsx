@@ -5,6 +5,8 @@
  */
 import React, { useLayoutEffect, useMemo, useState } from 'react'
 import type { Slide } from '@shared/types'
+import { CANVAS } from '@shared/defaults'
+import { sizeOf } from '@shared/sizes'
 import { ENTRANCE_MS, ENTRANCE_STAGGER_MS } from '@shared/entrance'
 import { entrancesOf, exitSpan, stepsSpan } from '@shared/motion'
 import { SlideViewAuto } from '@/components/slide/SlideView'
@@ -14,6 +16,11 @@ import { useStore } from '@/store'
 import s from './editor.module.css'
 
 export type PlayMode = 'in' | 'out'
+
+const tall = (slide: Slide): boolean => {
+  const { width, height } = sizeOf(slide)
+  return width / height < CANVAS.width / CANVAS.height
+}
 
 /** A Play asked for: what it plays, and a count that changes with each one. */
 export interface MotionPlay {
@@ -86,6 +93,8 @@ export const MotionPreview: React.FC<{
               <SlideViewAuto
                 transparency
                 allLayers
+                // A tall page is shown whole in a wide frame, not at three times its height.
+                frame={tall(slide) ? CANVAS : undefined}
                 slide={slide}
                 resolveAsset={resolveAsset}
                 entrances={playing === 'in'}

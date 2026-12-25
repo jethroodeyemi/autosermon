@@ -157,13 +157,12 @@ test('Settings → Bible & AI → General: off by default, and the session dialo
   expect(await setting(h, 'bible.general.followOutsideSession'), 'a fresh profile follows songs outside a session').toBe(false)
   await openPage(h, 'bible', 'General')
   await expect(switchRow(h.page, LABEL)).toHaveAttribute('title', `${LABEL} — currently off`)
-  await expect(h.page.getByText("Sessions with nothing linked use the service's songs")).toBeVisible()
 
   // A session with nothing linked, with the setting off: it follows none.
   await editRow('Thanksgiving')
   const dialog = h.page.getByRole('dialog')
   await expect(dialog.getByRole('combobox', { name: 'Presentation or playlist', exact: true })).toHaveText('None')
-  await expect(dialog.getByText('No slides are followed')).toBeVisible()
+  await expect(dialog.getByText('Follows the service playlist')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog).toBeHidden()
 
@@ -172,7 +171,7 @@ test('Settings → Bible & AI → General: off by default, and the session dialo
   await flip(h.page, LABEL)
   expect(await setting(h, 'bible.general.followOutsideSession')).toBe(true)
   await editRow('Thanksgiving')
-  await expect(dialog.getByText('Follows the playlist the rest of the service uses')).toBeVisible()
+  await expect(dialog.getByText('Follows the service playlist')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
   await openPage(h, 'bible', 'General')
@@ -234,7 +233,6 @@ test('a playlist chosen for the session in Timer mid-service is followed at once
   await link.click()
   await h.page.getByRole('listbox', { name: 'Presentation or playlist' }).locator(`[data-value="playlist:${EVENING.id}"]`).click()
   await expect(link).toHaveText(EVENING.name)
-  await expect(dialog.getByText('Auto follows it as it is sung or spoken')).toBeVisible()
   await dialog.getByRole('button', { name: 'Save session' }).click()
   await expect(dialog).toBeHidden()
   await expect.poll(async () => (await saved('e169-thanks'))?.playlistId).toBe(EVENING.id)
@@ -291,7 +289,7 @@ test('editing a session that came with a playlist and a trigger keeps its trigge
   await editRow('Praise & Worship')
   const dialog = h.page.getByRole('dialog')
   await expect(dialog.getByRole('combobox', { name: 'Presentation or playlist', exact: true })).toHaveText(WORSHIP.name)
-  await expect(dialog.getByText('Sends a slide live when this session starts')).toBeVisible()
+  await expect(dialog.getByText('Goes live when this session starts')).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Trigger presentation', exact: true })).toHaveText(HERON.name)
   await dialog.getByPlaceholder('Add minister').fill('Elder Quill')
   await dialog.getByRole('button', { name: 'Save session' }).click()

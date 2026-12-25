@@ -12,7 +12,7 @@
  * onto an item's slides — is shared with the main process and lives in
  * @shared/theming; it is re-exported here for the renderer.
  */
-import type { Slide, Theme } from '@shared/types'
+import type { Slide, SlideCanvas, Theme } from '@shared/types'
 import { slideInTheme } from '@shared/slide-box'
 
 export {
@@ -35,8 +35,8 @@ export {
  * slide's content unless the theme puts them in front (Theme.stack); an item
  * theme's own logos giving way to the screen's, since two logos is nobody's
  * design; and in a theme with a slide box, the slide's own pictures and
- * videos scaled to fit in it.
+ * videos scaled to fit in it. `screen` is the size of the screen it is for.
  */
-export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined): Slide {
-  return theme ? slideInTheme(slide, theme) : slide
+export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined, screen?: SlideCanvas | null): Slide {
+  return theme ? slideInTheme(slide, theme, screen) : slide
 }

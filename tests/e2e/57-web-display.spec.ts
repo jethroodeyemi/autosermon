@@ -219,7 +219,7 @@ test('on a plan without the web display the page says so instead of showing the 
   const res = await fetch(`http://127.0.0.1:${PORT}/display`)
   expect(res.status).toBe(403)
   const page = await res.text()
-  expect(page, 'the page must say what is missing').toContain('Web output needs an AutoSermon account on Standard.')
+  expect(page, 'the page must say what is missing').toContain('Web output is included with Standard.')
   expect(page, 'and must not be the display').not.toContain('id="stage"')
 
   const index = await (await fetch(`http://127.0.0.1:${PORT}/`)).text()

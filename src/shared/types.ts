@@ -7,6 +7,8 @@
  * main process, the preload bridge, the renderer and the projection window.
  */
 
+import type { AudioMix, CameraControl, PipPosition, SwitcherLevels, SwitcherPanel, SwitcherStyle, SwitcherView } from './switcher'
+
 /* ------------------------------------------------------------------ ids */
 
 export type Id = string
@@ -148,6 +150,8 @@ export interface SlideBoxFit {
   scale: number
   x: number
   y: number
+  /** The slide's own size, when it is not 1920 x 1080. */
+  page?: SlideCanvas
 }
 
 /** How a layer moves (shared/motion.ts): the effect of one step of its entrance or exit. */
@@ -255,6 +259,8 @@ export interface TextLayer extends LayerBase {
   linkedKey: string | null
   /** Moves the text through its box, ticker fashion. Absent or off: it stands still. */
   scroll?: TextScroll | null
+  /** Hidden by the theme on the slide, not by hand: the next theme that shows its box shows it again. */
+  themeHidden?: boolean
 }
 
 export type ScrollDirection = 'left' | 'right' | 'up' | 'down'
@@ -311,6 +317,8 @@ export interface HtmlLayer extends LayerBase {
   kind: 'html'
   html: string
   css: string
+  /** Drawn this many times its own pixels: a slide given another size keeps its look (shared/sizes.ts). Absent is 1. */
+  zoom?: number
 }
 
 export interface IconLayer extends LayerBase {
@@ -382,6 +390,7 @@ export interface QrLayer extends LayerBase {
 
 export type Layer = TextLayer | TimerLayer | HtmlLayer | IconLayer | ShapeLayer | MediaLayer | VideoInputLayer | QrLayer
 
+/** A size in pixels: a slide's, a theme's, a stage layout's, a screen's (shared/sizes.ts). */
 export interface SlideCanvas {
   width: number
   height: number
@@ -395,9 +404,23 @@ export interface Transition {
   duration: number
 }
 
+export type OverlayTransitionKind = TransitionKind | 'wipe' | 'blur'
+export type TransitionSide = 'left' | 'right' | 'top' | 'bottom'
+
+/** How props, or messages, come up over the slide and go (shared/overlay-transition.ts). */
+export interface OverlayTransition {
+  kind: OverlayTransitionKind
+  /** milliseconds */
+  duration: number
+  /** Where a slide or a wipe comes from. */
+  side: TransitionSide
+}
+
 export interface Slide {
   id: Id
   kind: SlideKind
+  /** Its size, that of the presentation, prop or message theme it belongs to. Absent is 1920 x 1080. */
+  size?: SlideCanvas
   /** Optional short label shown under the thumbnail. */
   title?: string
   /** Song section ("Verse 1", "Chorus"), drives the group colour + hotkeys. */
@@ -465,14 +488,25 @@ export type SlideAction =
   | { id: Id; kind: 'video-input'; inputId: Id }
   /** Plays an audio file from the media library on the audio layer, from the start. */
   | { id: Id; kind: 'audio'; assetId: Id }
-  /** Capture: the live stream (the Stream page) or a recording (the Recorder), started or stopped. */
+  /** Capture: the live stream or a recording (the Live page), started or stopped. */
   | { id: Id; kind: 'capture'; target: 'stream' | 'recording'; op: 'start' | 'stop' }
   /**
-   * The Stream page's switcher: a source cut to air (a camera, the slides, an
-   * ATEM input), or on an ATEM one of its macros run, or its program faded to
-   * black (`on`) or back up.
+   * The Live page's switcher, this computer's or an ATEM: a source cut to
+   * air or put on Preview, and Preview taken with the transition (`auto`);
+   * the transition's style; a key (`index` from 0) or a downstream key on or
+   * off, and picture in picture at a position or off (null); a layout of the
+   * super source; a media player; a sound on, off or following its camera;
+   * the program faded to black (`on`) or back up; or on an ATEM one of its
+   * own macros. What each presses: shared/switcher-actions.ts.
    */
-  | { id: Id; kind: 'switcher'; op: 'cut'; source: string }
+  | { id: Id; kind: 'switcher'; op: 'cut' | 'preview'; source: string }
+  | { id: Id; kind: 'switcher'; op: 'auto' }
+  | { id: Id; kind: 'switcher'; op: 'style'; style: SwitcherStyle }
+  | { id: Id; kind: 'switcher'; op: 'key' | 'dsk'; index: number; on: boolean }
+  | { id: Id; kind: 'switcher'; op: 'pip'; position: PipPosition | null }
+  | { id: Id; kind: 'switcher'; op: 'super'; layout: string }
+  | { id: Id; kind: 'switcher'; op: 'player'; index: number; do: 'play' | 'pause' | 'restart' }
+  | { id: Id; kind: 'switcher'; op: 'audio'; channel: string; mix: AudioMix }
   | { id: Id; kind: 'switcher'; op: 'macro'; index: number }
   | { id: Id; kind: 'switcher'; op: 'black'; on: boolean }
 
@@ -550,6 +584,8 @@ export interface ServiceItem {
   copyright?: string
   ccli?: string
   themeId?: Id | null
+  /** The size of its slides (shared/sizes.ts). Absent is 1920 x 1080. */
+  size?: SlideCanvas
   slides: Slide[]
   /** Arrangement: slide ids in playback order; null = natural order. */
   arrangement?: Id[] | null
@@ -747,6 +783,8 @@ export interface Theme {
   system: boolean
   /** Shown in the Theme picker menus. */
   active: boolean
+  /** The size it is laid out for (shared/sizes.ts). Absent is 1920 x 1080. */
+  size?: SlideCanvas
   background: Background
   /**
    * The theme's main text box, named Text (shared/text-slots.ts): its style,
@@ -773,6 +811,14 @@ export interface Theme {
   textEntrance?: 'fade' | 'rise' | 'zoom'
   /** How the words come and go (shared/motion.ts), or absent to leave each slide's own. */
   textMotion?: LayerMotion
+  /** The main box's name when it has been renamed; absent, Text. */
+  textName?: string
+  /** The main box is hidden: slides' words that take it are not shown. */
+  textHidden?: boolean
+  /** The main box is locked in the editor. */
+  textLocked?: boolean
+  /** The main box was deleted: words that match no other box take the first of `textSlots`, or keep their own look when there is none. */
+  textRemoved?: boolean
   /**
    * The theme's other text boxes, by name: a Title, a Reference, or the
    * names a church's own slides use ("points-title"). A slide's text box of
@@ -838,6 +884,10 @@ export interface ThemeTextSlot {
   rotation?: number
   entrance?: 'fade' | 'rise' | 'zoom'
   motion?: LayerMotion
+  /** Hidden: slides' boxes that take it are not shown. */
+  hidden?: boolean
+  /** Locked in the editor. */
+  locked?: boolean
   /** The words the theme editor and previews show in it. */
   sampleText: string
 }
@@ -1188,6 +1238,34 @@ export interface AppTimer {
   cues: TimerCue[]
   createdAt: number
   updatedAt: number
+}
+
+/** Something that uses a media file. Recovery is a deleted presentation that can still be put back. */
+export interface MediaUse {
+  kind: 'presentation' | 'recovery' | 'theme' | 'prop' | 'message theme' | 'macro' | 'timer'
+  name: string
+}
+
+/** What uses some media files: asked before they are deleted. */
+export interface MediaUses {
+  /** Those of the files asked about that something uses. */
+  used: Id[]
+  /** What uses them, each once. */
+  by: MediaUse[]
+}
+
+/**
+ * How a media file is deleted, as ProPresenter's media bin asks: the cue
+ * alone, which takes it off the lists and leaves it to what uses it; the file
+ * too, to the Recycle Bin; or the file for good, for one the bin cannot take.
+ */
+export type MediaDeletion = 'cue' | 'file' | 'permanently'
+
+/** The files Clean Up Media can remove: nothing uses them, and no list shows them. */
+export interface UnusedMedia {
+  ids: Id[]
+  /** Those of them the library used before a restore replaced it: the copy kept from then has no media of its own. */
+  beforeRestore: Id[]
 }
 
 /** The session of the schedule a timer is running. */
@@ -1643,7 +1721,10 @@ export type OutputTargetKind = 'display' | 'window' | 'web'
 export interface DisplayInfo {
   id: number
   label: string
+  /** Where it sits among the monitors, in the system's own units: its pixels, less its scaling. */
   bounds: { x: number; y: number; width: number; height: number }
+  /** Its picture, in pixels. */
+  size: SlideCanvas
   primary: boolean
   scaleFactor: number
   /** The screen AutoSermon's own window is on: not where the congregation should look. */
@@ -1708,9 +1789,17 @@ export interface Output {
    * Who looks at it. An audience screen paints the program (media, slide,
    * props, messages) through its theme. A stage screen faces the platform and
    * paints its stage layout instead: the slide now and next, notes, the clock,
-   * the timer, the stage message. Absent is audience.
+   * the timer, the stage message. A Live screen paints the switcher's picture
+   * (the Live page) and goes on and off with the audience screens. Absent is
+   * audience.
    */
   role?: OutputRole
+  /**
+   * What a Live screen shows: 'program', 'preview', 'multiview', 'clean' (the
+   * program without its downstream keys) or one of the switcher's sources.
+   * Absent is the program.
+   */
+  liveSource?: StreamSourceKey
   /** A stage screen's layout; null or absent takes the first one. */
   stageLayoutId?: Id | null
   /**
@@ -1726,9 +1815,26 @@ export interface Output {
    * for a placeholder, or a screen not yet on a monitor.
    */
   monitor?: { label: string; width: number; height: number; /** Where it sat in the system's arrangement of monitors. */ x?: number; y?: number } | null
+  /**
+   * Its picture's size in pixels (shared/sizes.ts): its monitor's, less what
+   * `target` leaves out, kept while that monitor is away; a placeholder's is
+   * the one chosen for it. Absent is 1920 x 1080.
+   */
+  size?: SlideCanvas
+  /**
+   * The part of its monitor it uses, for a video splitter or an LED processor
+   * that cuts one picture up: other outputs can use the rest. Absent is all.
+   */
+  target?: ScreenTarget | null
 }
 
-export type OutputRole = 'audience' | 'stage'
+/** How a monitor is cut up between outputs, as ProPresenter's Output Target. */
+export type ScreenSplit = '2x1' | '3x1' | '2x2'
+
+/** One part of a cut-up monitor, counted from the left and then down; or any rectangle of it, in its pixels. */
+export type ScreenTarget = { split: ScreenSplit; part: number } | { split: 'custom'; rect: Rect }
+
+export type OutputRole = 'audience' | 'stage' | 'live'
 
 /** What a stage layout can hold, as ProPresenter's stage objects. */
 export type StageObjectKind =
@@ -1761,7 +1867,7 @@ export type StageObjectKind =
 export interface StageObject {
   id: Id
   kind: StageObjectKind
-  /** Canvas units (1920 x 1080). */
+  /** In the layout's own units. */
   rect: Rect
   style: TextStyle
   /** The words of a `text` object; the others ignore it. */
@@ -1825,6 +1931,8 @@ export interface StageLayout {
   name: string
   /** Shipped with the app. */
   system?: boolean
+  /** The size it is laid out for (shared/sizes.ts). Absent is 1920 x 1080. */
+  size?: SlideCanvas
   /** CSS colour behind everything. */
   background: string
   objects: StageObject[]
@@ -1921,7 +2029,7 @@ export interface ProgramState {
   /** The video inputs (Settings → Inputs), mirrored so every screen can open the one it shows. */
   videoInputs?: VideoInput[]
   /**
-   * The screen plugged into an ATEM for its graphics (Settings › Stream),
+   * The screen plugged into an ATEM for its graphics (Settings → Live),
    * and the capture device carrying that switcher's program, '' if none is
    * named. That screen says when a look fills it; a camera from that device
    * would show the screen inside itself there, so it is drawn in the
@@ -1929,8 +2037,9 @@ export interface ProgramState {
    * through the key.
    */
   switcherFeed?: { outputId: Id; programDevice: string; programDeviceIndex: number } | null
-  /** How long a prop or a message takes to fade in or out, in ms; mirrored from settings. */
-  propsFadeMs?: number
+  /** How the props and the messages come up and go; mirrored from settings. */
+  propsTransition?: OverlayTransition
+  messagesTransition?: OverlayTransition
   /** Wall-clock time the slide layer's content went up, for scrolling text on a slide. */
   contentAt?: number
   /** Wall-clock time the slide that is up goes on to the next by itself (Go to next timer); absent while it stays. */
@@ -2370,7 +2479,7 @@ export type AssistantTarget =
   | { kind: 'playlist'; id: Id }
   | { kind: 'folder'; id: Id }
   | { kind: 'schedule'; id?: Id }
-  | { kind: 'screen'; screen: 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings' }
+  | { kind: 'screen'; screen: 'service' | 'verses' | 'timer' | 'live' | 'settings' }
   /** A tab of the right column of the Presentation and Bible screens. */
   | { kind: 'rail'; tab: 'audio' | 'messages' | 'props' | 'stage' | 'timer' | 'macros' }
   | { kind: 'settings'; page: string; tab?: string | null }
@@ -2489,12 +2598,12 @@ export type AutoLiveKind = 'song' | 'verse' | 'point' | 'application' | 'quote' 
  * make the same choice for itself and the two lists must not drift.
  */
 export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string; hint: string }> = [
-  { kind: 'song', label: 'Slides', hint: 'The linked presentation, as it is sung or spoken' },
+  { kind: 'song', label: 'Slides', hint: 'Slides of the linked presentation' },
   { kind: 'verse', label: 'Verses', hint: 'Scripture read or paraphrased' },
-  { kind: 'point', label: 'Points', hint: 'The point being made, in one line' },
-  { kind: 'application', label: 'Applications', hint: 'What the congregation is asked to do' },
-  { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, word for word' },
-  { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes' }
+  { kind: 'point', label: 'Points', hint: 'Main points' },
+  { kind: 'application', label: 'Applications', hint: 'Action points' },
+  { kind: 'quote', label: 'Quotes', hint: 'Notable quotes' },
+  { kind: 'summary', label: 'Summaries', hint: 'Recaps of the last few minutes' }
 ]
 
 /**
@@ -2517,9 +2626,12 @@ export type RequestMode = 'off' | 'suggest' | 'act'
 /* ------------------------------------------------------------------ stream */
 
 /**
- * A picture the stream can cut to: `cam:<id>` a camera plugged into this
- * computer, `slides` the app's own program as the overlay screen shows it,
- * `atem:<n>` an ATEM input by its number.
+ * A picture the switcher on the Live page can cut to (shared/switcher.ts). On
+ * this computer: `cam:<id>` a video input (Settings → Inputs), `slides` what
+ * the audience's first screen shows, `media:1` a media player, `super` the
+ * super source, `color:1`, `bars` and `black`; a key can also take
+ * `screen:<id>`, another screen on a clear background. On an ATEM: `atem:<n>`,
+ * its input by number.
  *
  * A rule may also name a source by its part, so the same rules work with
  * either switcher and whatever cameras there are: `@lead` the lead camera,
@@ -2527,7 +2639,6 @@ export type RequestMode = 'off' | 'suggest' | 'act'
  */
 export type StreamSourceKey = string
 
-/** A camera plugged into this computer, for the computer's own switcher. */
 export type VideoInputResolution = 'auto' | '720' | '1080' | '2160'
 
 /**
@@ -2553,7 +2664,22 @@ export interface VideoInput {
    * shows (shared/framing.ts); absent is the whole picture.
    */
   framing?: VideoInputFraming
+  /** Its picture corrected by this computer (the Live page's camera controls); absent is as it comes. */
+  picture?: VideoInputPicture
+  /** What is set on the camera itself, for a camera that lets a computer set it; absent leaves it as it is. */
+  camera?: VideoInputCamera
 }
+
+/** A picture's levels, each 0 to 1 with 0.5 as it comes. */
+export interface VideoInputPicture {
+  gain: number
+  black: number
+  contrast: number
+  saturation: number
+}
+
+/** A camera's own settings, each 0 to 1 of the range it has, or left to the camera. */
+export type VideoInputCamera = Partial<Record<'focus' | 'shutter' | 'whiteBalance', { value: number; auto: boolean }>>
 
 /** A video input's framing (Settings → Inputs): a camera's digital zoom, pan and tilt, and Auto framing. */
 export interface VideoInputFraming {
@@ -2579,15 +2705,6 @@ export interface AudioInput {
   name: string
   device: string
   /** Which of the devices with that name, from 0; absent is the first. */
-  deviceIndex?: number
-}
-
-export interface StreamCamera {
-  id: Id
-  name: string
-  /** The system's name for it. Device ids differ from one window to the next; names do not. */
-  device: string
-  /** Which of the devices with that name, from 0, for two identical cameras; absent is the first. */
   deviceIndex?: number
 }
 
@@ -2658,15 +2775,10 @@ export interface StreamSettings {
   fps: 30 | 60
   /** Video bitrate, kbit/s. */
   videoKbps: number
-  /** The sound sent with the stream: an input's system name, or '' for none. */
-  audioDevice: string
-  /** Which of the inputs with that name, from 0; absent is the first. */
-  audioDeviceIndex?: number
-  cameras: StreamCamera[]
-  /** The screen whose layers (lyrics, scripture, props) go over the cameras; null for none. */
-  overlayOutputId: Id | null
-  /** This computer's switcher: a cut, or a mix of this many ms. */
-  transition: { style: 'cut' | 'mix'; durationMs: number }
+  /** This computer's switcher as it is set: its keys, transitions, media players and audio. */
+  panel: SwitcherPanel
+  /** The cameras and microphone plugged in were added to Settings → Inputs: once, as the Live page first opens with none. */
+  inputsAdded: boolean
   atem: {
     /** IP address or host name. */
     address: string
@@ -2678,6 +2790,8 @@ export interface StreamSettings {
     programDevice: string
     /** Which of the devices with that name, from 0; absent is the first. */
     programDeviceIndex?: number
+    /** The audio input its sound comes in on with it (Settings → Inputs); null for none. */
+    programAudio: Id | null
     /** The screen plugged into the switcher for its graphics, keyed on its background colour; null for none. */
     graphicsOutputId: Id | null
     /** The switcher input that screen comes in on; null until chosen. */
@@ -2692,92 +2806,6 @@ export interface StreamSettings {
   auto: AutoSwitchSettings
 }
 
-/** A source an ATEM switcher can put on its buses. */
-export interface AtemInputView {
-  id: number
-  short: string
-  long: string
-  /** A camera or other plugged-in source, or one the switcher makes itself. */
-  kind: 'external' | 'black' | 'bars' | 'color' | 'media' | 'supersource' | 'other'
-}
-
-/** What the Stream page shows of an ATEM switcher: a trimmed copy of its state, sent as it changes. */
-export interface AtemView {
-  status: 'off' | 'connecting' | 'connected' | 'lost'
-  address: string
-  /** Why the last connection failed, for the operator. */
-  error: string | null
-  model: string
-  /** The protocol the switcher speaks, as its firmware names it: "8.6". */
-  firmware: string
-  /** Frames a second, for turning transition rates into seconds. */
-  frameRate: number
-  inputs: AtemInputView[]
-  me: {
-    program: number
-    preview: number
-    inTransition: boolean
-    /** How far the running transition is, 0 to 1. */
-    position: number
-    previewTransition: boolean
-    style: 'mix' | 'dip' | 'wipe' | 'dve' | 'sting'
-    /** The next transition's rate, in frames. */
-    rate: number
-    /** What the next transition takes: the background, and each upstream key. */
-    next: { background: boolean; keys: boolean[] }
-    fadeToBlack: { black: boolean; inTransition: boolean; rate: number }
-    /** Each upstream key: on air, and the input it keys (its fill). */
-    keys: Array<{ onAir: boolean; fill: number }>
-  } | null
-  dsks: Array<{ onAir: boolean; fill: number; tie: boolean; inTransition: boolean; rate: number }>
-  multiview: { windowCount: number; layout: number; swapped: boolean; windows: Array<{ index: number; source: number }> } | null
-  streaming: {
-    state: 'idle' | 'connecting' | 'streaming' | 'stopping'
-    service: string
-    seconds: number
-    kbps: number
-    /** How much of the switcher's buffer is waiting to go out, 0 to 100. */
-    cache: number
-  } | null
-  recording: { state: 'idle' | 'recording' | 'stopping'; seconds: number; error: string | null } | null
-  macros: Array<{ index: number; name: string }>
-  macroRunning: number | null
-  audio: {
-    kind: 'fairlight' | 'classic'
-    channels: Array<{ input: number; name: string; mix: 'on' | 'off' | 'afv'; gainDb: number }>
-  } | null
-}
-
-/**
- * One press on an ATEM's panel. Program, preview, cut and the transition go
- * through the stream's own switcher calls, which work for either switcher;
- * these are the rest of the panel.
- */
-export type AtemCommand =
-  | { kind: 'program'; input: number }
-  | { kind: 'preview'; input: number }
-  | { kind: 'cut' }
-  | { kind: 'auto' }
-  | { kind: 'fadeToBlack' }
-  | { kind: 'style'; style: NonNullable<AtemView['me']>['style'] }
-  /** The next transition's rate, in frames. */
-  | { kind: 'rate'; frames: number }
-  /** The fader bar, 0 to 1. */
-  | { kind: 'position'; position: number }
-  | { kind: 'previewTransition'; on: boolean }
-  /** What the next transition takes: the background, or an upstream key by number from 0. */
-  | { kind: 'next'; part: 'background' | number; on: boolean }
-  | { kind: 'keyOnAir'; key: number; on: boolean }
-  | { kind: 'dskOnAir'; dsk: number; on: boolean }
-  | { kind: 'dskTie'; dsk: number; on: boolean }
-  | { kind: 'dskAuto'; dsk: number }
-  | { kind: 'macro'; index: number }
-  | { kind: 'macroStop' }
-  | { kind: 'streaming'; on: boolean }
-  | { kind: 'recording'; on: boolean }
-  | { kind: 'audio'; input: number; mix?: 'on' | 'off' | 'afv'; gainDb?: number }
-  | { kind: 'multiviewWindow'; window: number; source: number }
-
 /** What the stream window says of itself. */
 export interface StreamEngineStatus {
   /** Its page is loaded and listening. */
@@ -2787,19 +2815,15 @@ export interface StreamEngineStatus {
   error: string | null
   /** Whether this computer can record H.264 itself; without it the encoder makes it, at a cost. */
   h264: boolean
-  /** The run it is recording, or null. */
+  /** The stream's run it is encoding, or null. */
   recording: number | null
-}
-
-/** A source the switcher offers, by its key and the name the operator knows it by. */
-export interface StreamSource {
-  key: StreamSourceKey
-  name: string
+  /** What each camera it has open lets a computer set on it, by source. */
+  cameras: Record<StreamSourceKey, CameraControl[]>
 }
 
 /** The stream as it is now, sent to every window as it changes. */
 export interface StreamState {
-  /** The stream this computer sends. The ATEM's own is in `atem.streaming`. */
+  /** The stream this computer sends. An ATEM's own is in `switcher.streaming`. */
   status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'stopping'
   error: string | null
   startedAt: number | null
@@ -2813,14 +2837,8 @@ export interface StreamState {
   run: { generation: number; width: number; height: number; fps: number; videoKbps: number } | null
   /** The encoder, downloaded the first time someone streams. */
   ffmpeg: { state: 'missing' | 'installing' | 'ready' | 'failed'; percent: number; error: string | null }
-  sources: StreamSource[]
-  /** This computer's switcher: what is on air, what is next. */
-  program: StreamSourceKey | null
-  preview: StreamSourceKey | null
-  /** A mix under way: from what, when it began, how long it takes. */
-  mix: { from: StreamSourceKey | null; startedAt: number; durationMs: number } | null
-  /** The overlay screen's layers over the cameras. */
-  overlay: boolean
+  /** The switcher: this computer's, or the ATEM's (settings.stream.switcher). */
+  switcher: SwitcherView
   /** What the stream window reports of itself. */
   engine: StreamEngineStatus
   auto: {
@@ -2835,7 +2853,6 @@ export interface StreamState {
     /** The changes it made or offered lately, newest first. */
     log: Array<{ at: number; source: StreamSourceKey; reason: string; taken: boolean }>
   }
-  atem: AtemView
 }
 
 /** A request the app heard, and what it did about it. For the operator. */
@@ -3062,8 +3079,12 @@ export interface Settings {
     groups: Array<{ name: string; color: string; key: string; enabled: boolean }>
   }
   props: {
-    /** How long a prop or a message fades in and out, in ms. */
-    fadeMs: number
+    /** How a prop comes up and goes (the Props tab's Transition). */
+    transition: OverlayTransition
+  }
+  messages: {
+    /** How a message comes up and goes (the Messages tab's Transition). */
+    transition: OverlayTransition
   }
   voice: {
     /**
@@ -3094,9 +3115,8 @@ export interface Settings {
     proPresenterFolder: string
   }
   recorder: {
-    cameraId: string
-    videoAudioId: string
-    audioId: string
+    /** Who records: this computer, or the ATEM onto the disk plugged into it. */
+    where: 'app' | 'atem'
     outputFolder: string
     videoBitrate: number
     audioOnlyEnabled: boolean
@@ -3117,7 +3137,7 @@ export interface Settings {
     syncPeers: string[]
     api: { enabled: boolean; token: string }
   }
-  features: { slides: boolean; timer: boolean; bible: boolean; recorder: boolean; stream: boolean }
+  features: { slides: boolean; timer: boolean; bible: boolean; live: boolean }
   midi: {
     /** The input listened to for bindings; empty means every input. */
     inputId: string
@@ -3287,12 +3307,9 @@ export type MainEvent =
   | { type: 'settings:changed'; settings: Settings }
   | { type: 'server:status'; running: boolean; url: string | null }
   | { type: 'recorder:status'; status: RecorderStatus }
-  /**
-   * A macro or a slide's Capture action starting or stopping a recording:
-   * the operator window records (the encoder lives there), so it does it.
-   */
-  | { type: 'recorder:command'; op: 'start' | 'stop' }
   | { type: 'stream:state'; state: StreamState }
+  /** The audio mixer's meters, many times a second, to the operator's window while the Live page is open. */
+  | { type: 'stream:levels'; levels: SwitcherLevels }
   | { type: 'update:status'; status: UpdateStatus }
   | { type: 'propresenter:progress'; progress: ProPresenterProgress }
   | { type: 'account:changed'; account: import('./entitlements').AccountState }
@@ -3316,8 +3333,6 @@ export interface RecorderStatus {
   audio: { state: 'idle' | 'recording' | 'paused'; elapsed: number; file: string | null }
   diskFree: number
   diskTotal: number
-  /** Why a take ended that the operator did not stop, given once to the page that starts next. */
-  notice?: string
 }
 
 /**

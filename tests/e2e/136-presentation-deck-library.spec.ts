@@ -266,7 +266,7 @@ test.describe('presentation options', () => {
     await open(it)
     await openItemMenu()
     await h.page.getByRole('menuitem', { name: 'Delete from library' }).click()
-    const dialog = h.page.getByRole('dialog', { name: 'Delete from library' })
+    const dialog = h.page.getByRole('dialog', { name: 'Delete “136 Delete From Library” from the library?' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Delete' }).click()
 
@@ -486,7 +486,7 @@ test.describe('dialog Cancel', () => {
     await card(0).click()
     await card(1).click({ modifiers: ['ControlOrMeta'] })
     await deckKey({ key: 'Delete' })
-    const dialog = h.page.getByRole('dialog', { name: 'Delete slides' })
+    const dialog = h.page.getByRole('dialog', { name: 'Delete 2 slides?' })
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
@@ -708,7 +708,7 @@ test.describe('folder CRUD', () => {
 
     await folderRow('136 Folder A Renamed').click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-    const confirm = h.page.getByRole('dialog', { name: 'Delete folder' })
+    const confirm = h.page.getByRole('dialog', { name: /^Delete “136 Folder A Renamed”/ })
     await expect(confirm).toBeVisible()
     await confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(async () => (await snapshot()).folders.some((f) => f.id === '136-folder-a')).toBe(false)
@@ -764,7 +764,7 @@ test.describe('playlist CRUD', () => {
     await playlistRow('136-playlist-a').click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Duplicate' }).click()
     await expect
-      .poll(async () => (await snapshot()).playlists.some((p) => p.name === '136 Playlist A Renamed Copy'))
+      .poll(async () => (await snapshot()).playlists.some((p) => p.name === '136 Playlist A Renamed copy'))
       .toBe(true)
 
     await playlistRow('136-playlist-a').click({ button: 'right' })
@@ -780,7 +780,7 @@ test.describe('playlist CRUD', () => {
 
     await playlistRow('136-playlist-a').click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-    const confirm = h.page.getByRole('dialog', { name: 'Delete playlist' })
+    const confirm = h.page.getByRole('dialog', { name: /^Delete playlist “.+”\?$/ })
     await expect(confirm).toBeVisible()
     await confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(async () => (await snapshot()).playlists.some((p) => p.id === '136-playlist-a')).toBe(false)

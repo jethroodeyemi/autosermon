@@ -68,6 +68,8 @@ let root = ''
 let mod: ServiceModule | null = null
 let handlers = new Map<string, (...args: unknown[]) => unknown>()
 let events: AccountState[] = []
+/** The other services, where the account puts its own handle. */
+let services: Partial<ServiceContext['services']> = {}
 
 const respond = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -133,6 +135,7 @@ async function start(file?: unknown, signedIn = true): Promise<void> {
   mod = (await import('../../src/main/services/account')).default
   handlers = new Map()
   events = []
+  services = {}
   await mod.register({
     paths: { root },
     handle: (key: string, handler: (...args: unknown[]) => unknown) => void handlers.set(key, handler),
@@ -143,7 +146,7 @@ async function start(file?: unknown, signedIn = true): Promise<void> {
     settings: () => ({ account: { deviceName: 'Desk', deviceId: 'device-1', checkIn: false } }),
     patchSettings: async () => undefined,
     onSettingsChanged: () => () => undefined,
-    services: {}
+    services
   } as unknown as ServiceContext)
   await mod.ready?.()
 }
@@ -279,6 +282,22 @@ describe('a /me that names another list', () => {
     expect(gw.plansRead).toBe(2)
     await refocus(21)
     await waitLong(() => expect(gw.plansRead).toBe(3))
+  })
+})
+
+describe('the file on disk', () => {
+  it('is whole, and the last of them, when saves come faster than the disk takes them', async () => {
+    /*
+     * A launch hears of the account and of the plans together, and each saved
+     * at once, through the same temp file: account.json was left with the end
+     * of the longer after the shorter, and the next launch opened signed out.
+     */
+    await start(accountFile())
+    await waitLong(async () => expect((await state()).syncedAt).toBeTruthy())
+    for (let i = 1; i <= 40; i += 1) services.account!.syncCredits(i % 2 ? i : i * 1_000_000)
+    await mod!.dispose!()
+    expect(hoisted.warn.filter((line) => line.includes('could not persist'))).toEqual([])
+    expect(onDisk().account).toMatchObject({ signedIn: true, usage: { credits: 40_000_000 } })
   })
 })
 

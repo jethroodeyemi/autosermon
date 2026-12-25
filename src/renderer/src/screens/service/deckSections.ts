@@ -47,11 +47,22 @@ export interface DeckUnits {
   row: number
 }
 
+/** The usual slide's height over its width. */
+const WIDE = 9 / 16
+
 /** The cards' size before any has been measured: a picture at 16:9 under a 2 px frame, and a 22 px line under it. */
 export const guessUnits = (thumbWidth: number): DeckUnits => ({
   card: Math.round(((thumbWidth - 2) * 9) / 16) + 2 + 5 + 22,
   row: 33
 })
+
+/**
+ * The cards' size for an item of another shape: `units` are those of 16:9
+ * cards `cardWidth` wide, and `ratio` is the height of its slides over their
+ * width.
+ */
+export const shapedUnits = (units: DeckUnits, cardWidth: number, ratio: number): DeckUnits =>
+  Math.abs(ratio - WIDE) < 0.001 ? units : { ...units, card: units.card + (ratio - WIDE) * (cardWidth - 2) }
 
 /** How many cards of `cardWidth` fit across `width`, at the grid's gap: always at least one. */
 export const cardsPerRow = (width: number, cardWidth: number, gap = GRID_GAP): number =>

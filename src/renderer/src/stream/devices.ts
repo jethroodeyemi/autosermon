@@ -12,7 +12,7 @@
 
 export class MissingDevice extends Error {
   constructor(readonly label: string) {
-    super(`${label} is not plugged in.`)
+    super(`${label} is not connected.`)
   }
 }
 
@@ -30,8 +30,8 @@ export interface DeviceChoice {
   label: string
 }
 
-/** The cameras or sound inputs plugged in now, by name. */
-export const listDevices = async (kind: 'videoinput' | 'audioinput'): Promise<DeviceChoice[]> => {
+/** The cameras, or the sound inputs or outputs, plugged in now, by name. */
+export const listDevices = async (kind: 'videoinput' | 'audioinput' | 'audiooutput'): Promise<DeviceChoice[]> => {
   const all = await navigator.mediaDevices.enumerateDevices()
   return all
     .filter((d) => d.kind === kind && d.label && d.deviceId !== 'default' && d.deviceId !== 'communications')

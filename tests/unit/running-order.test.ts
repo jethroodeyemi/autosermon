@@ -222,7 +222,7 @@ describe('Next and Previous in the store', () => {
     expect(up()).toBe('a:2')
   })
 
-  it('places a duplicate after the copy of the item the operator is on', async () => {
+  it('places a duplicate after the entry it was made from, and in no playlist when it was made in none', async () => {
     const saved: Playlist[] = []
     const bridge = (globalThis as unknown as { window: { autosermon: Record<string, unknown> } }).window.autosermon
     bridge['library:duplicateItem'] = async (id: string) => ({ ...item(id, 1), id: `${id}-copy` })
@@ -231,10 +231,17 @@ describe('Next and Previous in the store', () => {
       return p
     }
     useStore.getState().setActivePlaylist('r')
-    useStore.getState().setActiveItem('blank', 2)
-    await useStore.getState().duplicateItem('blank')
+    // The operator is on one entry and right-clicks another of the same presentation: the one clicked counts.
+    useStore.getState().setActiveItem('blank', 0)
+    await useStore.getState().duplicateItem('blank', { playlistId: 'r', entry: 2 })
     expect(saved.at(-1)?.itemIds).toEqual(['blank', 'a', 'blank', 'blank-copy', 'b'])
-    expect(useStore.getState().items.filter((i) => i.id === 'blank-copy')).toHaveLength(1)
+    const ids = useStore.getState().items.map((i) => i.id)
+    expect(ids.filter((id) => id === 'blank-copy')).toHaveLength(1)
+    expect(ids.indexOf('blank-copy')).toBe(ids.indexOf('blank') + 1)
+
+    // From a library folder, with the playlist open beside it.
+    await useStore.getState().duplicateItem('a')
+    expect(saved, 'a copy made in a folder went into the open playlist').toHaveLength(1)
   })
 })
 

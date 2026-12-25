@@ -26,13 +26,13 @@ const patch = async (p: unknown): Promise<Settings> => invoke<Settings>(h.page, 
 test.describe('features', () => {
   test('turning a workspace off removes its tab and turning it on restores it', async () => {
     const { page } = h
-    await expect(page.locator('header nav button:has-text("Recorder")')).toBeVisible()
+    await expect(page.locator('header nav button:has-text("Live")')).toBeVisible()
 
-    await patch({ features: { recorder: false } })
-    await expect(page.locator('header nav button:has-text("Recorder")')).toBeHidden()
+    await patch({ features: { live: false } })
+    await expect(page.locator('header nav button:has-text("Live")')).toBeHidden()
 
-    await patch({ features: { recorder: true } })
-    await expect(page.locator('header nav button:has-text("Recorder")')).toBeVisible()
+    await patch({ features: { live: true } })
+    await expect(page.locator('header nav button:has-text("Live")')).toBeVisible()
   })
 })
 

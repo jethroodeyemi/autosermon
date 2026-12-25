@@ -111,8 +111,7 @@ test('the row with the focus stays while the list scrolls away, so Ctrl+A still 
 
   // Delete asks once for every one of them, drawn or not; cancelled, nothing goes.
   await page.keyboard.press('Delete')
-  const dialog = page.getByRole('dialog', { name: 'Delete from library' })
-  await expect(dialog).toContainText(`Delete ${SONGS} presentations and their ${SONGS} slides?`)
+  const dialog = page.getByRole('dialog', { name: `Delete ${SONGS} presentations from the library?` })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toBeHidden()
   expect((await snapshot()).items.filter((i) => ids.includes(i.id))).toHaveLength(SONGS)

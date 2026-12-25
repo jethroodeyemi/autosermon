@@ -7,9 +7,10 @@
  *
  * Three questions:
  *
- *  - Is anything still using this picture? A slide, a theme, a layout, a
- *    prop, a message theme, an item waiting in Recovery, or the screens right
- *    now. A deck's pictures are removed only when the answer is no.
+ *  - Is anything still using this file? A slide, a theme, a prop, a message
+ *    theme, what a slide, a macro or a timer puts up or plays, an item
+ *    waiting in Recovery, or the screens right now. A deck's pictures are
+ *    removed, and Clean Up Media offers a file, only when the answer is no.
  *  - Is this picture one a PowerPoint import made? Imports before 30 Sep 2026
  *    filed them on a "PowerPoint/<deck>" shelf as ordinary media, and they
  *    flooded the dock. `powerPointPictures` finds them again for the one-time
@@ -20,16 +21,22 @@
  *    dock. `proPresenterPictures` finds them for the migration after it.
  */
 import type {
+  AppTimer,
   Background,
   Folder,
   Id,
+  Macro,
   MediaAsset,
+  MediaUse,
+  MediaUses,
   MessageTheme,
   ProgramState,
   Prop,
   ServiceItem,
   Slide,
-  Theme
+  SlideActionDraft,
+  Theme,
+  TimerCueAction
 } from '@shared/types'
 
 /** The tag a PowerPoint import puts on its item (pptx-import.ts). */
@@ -57,14 +64,25 @@ export const fromProPresenter = (item: Pick<ServiceItem, 'tags'>): boolean =>
  */
 export interface AssetHolders {
   items: ServiceItem[]
+  /** Which of `items` are waiting in Recovery. */
+  recovery?: ReadonlySet<Id>
   /** Slide themes, and the ones verses and AI notes are set in. */
   themes: Theme[]
   props: Prop[]
   messageThemes: MessageTheme[]
+  /** What a macro does can put a file on the media layer, or play one. */
+  macros: Macro[]
+  /** And so can what a timer does at a moment. */
+  timers: AppTimer[]
 }
 
 const addBackground = (bg: Background | null | undefined, into: Set<Id>): void => {
   if (bg?.assetId) into.add(bg.assetId)
+}
+
+/** The file an action puts on the media layer, or plays: a slide's, a macro's, a timer's. */
+const addAction = (action: SlideActionDraft | TimerCueAction | null | undefined, into: Set<Id>): void => {
+  if (action && (action.kind === 'media' || action.kind === 'audio') && action.assetId) into.add(action.assetId)
 }
 
 const addSlide = (slide: Slide | null | undefined, into: Set<Id>): void => {
@@ -73,9 +91,34 @@ const addSlide = (slide: Slide | null | undefined, into: Set<Id>): void => {
   for (const layer of slide.layers ?? []) {
     if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
   }
-  // The picture a slide puts on the media layer as it goes live is one it uses.
-  for (const action of slide.actions ?? []) {
-    if (action.kind === 'media' && action.assetId) into.add(action.assetId)
+  for (const action of slide.actions ?? []) addAction(action, into)
+}
+
+const addTheme = (theme: Theme, into: Set<Id>): void => {
+  addBackground(theme.background, into)
+  for (const layer of theme.layers ?? []) {
+    if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
+  }
+}
+
+/** Each thing that can use media, by name, with a way to add the ids it uses: the one walk both questions below are asked of. */
+const eachHolder = function* (holders: AssetHolders): Generator<{ use: MediaUse; add: (into: Set<Id>) => void }> {
+  for (const item of holders.items) {
+    yield {
+      use: { kind: holders.recovery?.has(item.id) ? 'recovery' : 'presentation', name: item.name },
+      add: (into) => item.slides.forEach((slide) => addSlide(slide, into))
+    }
+  }
+  for (const theme of holders.themes) yield { use: { kind: 'theme', name: theme.name }, add: (into) => addTheme(theme, into) }
+  for (const prop of holders.props) yield { use: { kind: 'prop', name: prop.name }, add: (into) => addSlide(prop.slide, into) }
+  for (const theme of holders.messageThemes) {
+    yield { use: { kind: 'message theme', name: theme.name }, add: (into) => addSlide(theme.slide, into) }
+  }
+  for (const macro of holders.macros) {
+    yield { use: { kind: 'macro', name: macro.name }, add: (into) => (macro.actions ?? []).forEach((action) => addAction(action, into)) }
+  }
+  for (const timer of holders.timers) {
+    yield { use: { kind: 'timer', name: timer.name }, add: (into) => (timer.cues ?? []).forEach((cue) => addAction(cue.action, into)) }
   }
 }
 
@@ -89,16 +132,24 @@ export const itemAssets = (item: ServiceItem): Set<Id> => {
 /** Every media id anything in the library uses. */
 export const assetsInUse = (holders: AssetHolders): Set<Id> => {
   const out = new Set<Id>()
-  for (const item of holders.items) for (const slide of item.slides) addSlide(slide, out)
-  for (const theme of holders.themes) {
-    addBackground(theme.background, out)
-    for (const layer of theme.layers ?? []) {
-      if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) out.add(layer.assetId)
-    }
-  }
-  for (const prop of holders.props) addSlide(prop.slide, out)
-  for (const theme of holders.messageThemes) addSlide(theme.slide, out)
+  for (const { add } of eachHolder(holders)) add(out)
   return out
+}
+
+/** Which of `ids` something in the library uses, and what does, by name: what Delete says before a file goes. */
+export const mediaUses = (holders: AssetHolders, ids: Iterable<Id>): MediaUses => {
+  const asked = new Set(ids)
+  const used = new Set<Id>()
+  const by: MediaUse[] = []
+  for (const { use, add } of eachHolder(holders)) {
+    const its = new Set<Id>()
+    add(its)
+    const shared = [...its].filter((id) => asked.has(id))
+    if (shared.length === 0) continue
+    for (const id of shared) used.add(id)
+    by.push(use)
+  }
+  return { used: [...asked].filter((id) => used.has(id)), by }
 }
 
 /**

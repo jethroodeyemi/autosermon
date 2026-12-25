@@ -7,7 +7,6 @@ import { runEdit } from '@/lib/edit'
 import { pickAndImport } from '@/lib/importFiles'
 import { dialogOpen, isTypingTarget } from '@/lib/typing'
 import { useToast } from '@/components/ui'
-import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /** Bridges main-process pushes into the store, and toasts into the UI. */
 export function useMainEvents(): void {
@@ -19,19 +18,6 @@ export function useMainEvents(): void {
     return window.autosermon.on((event) => {
       if (event.type === 'toast') {
         push(event.level, event.message)
-        return
-      }
-      // A macro's or a slide's Capture action: the recorder's encoder is this window's, as the Record key's is.
-      if (event.type === 'recorder:command') {
-        const rec = useStore.getState().recorder
-        const busy = (['video', 'audio'] as const).filter((k) => rec[k].state !== 'idle')
-        if (event.op === 'stop') {
-          if (busy.length) void stopTakes([...busy])
-        } else if (!busy.length) {
-          void window.autosermon['recorder:start']('both', { video: pickMimeType('video'), audio: pickMimeType('audio') }).catch((err: unknown) =>
-            push('warn', `Could not start recording. ${err instanceof Error ? err.message : String(err)}`)
-          )
-        }
         return
       }
       if (event.type === 'menu:action') {
@@ -111,13 +97,10 @@ export function useMainEvents(): void {
     })
   }, [handleEvent, push, setOverlay])
 
-  // The recorder as this page finds it, a take still running after a reload included, and why one ended if the reload ended it.
+  // The recorder as this page finds it: a take goes on in the stream window while this one is loaded again.
   useEffect(() => {
     void window.autosermon['recorder:status']()
-      .then((status) => {
-        handleEvent({ type: 'recorder:status', status })
-        if (status.notice) push('warn', status.notice)
-      })
+      .then((status) => handleEvent({ type: 'recorder:status', status }))
       .catch(() => undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

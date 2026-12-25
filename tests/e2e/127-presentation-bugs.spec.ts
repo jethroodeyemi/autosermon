@@ -350,7 +350,7 @@ test.describe('the deck keys', () => {
     await open(empty)
 
     await deckKey({ key: 'Delete' })
-    await expect(h.page.getByRole('dialog', { name: 'Delete slides' })).toHaveCount(0)
+    await expect(h.page.getByRole('dialog', { name: /^Delete \d+ slides?\?$/ })).toHaveCount(0)
     await expect(toast(/Deleted/)).toHaveCount(0)
     const after = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === empty.id)!
     expect(after.slides).toHaveLength(0)
@@ -365,13 +365,13 @@ test.describe('the deck keys', () => {
     // prefix match rather than an exact one.)
     await card(1).click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: /^Delete/ }).click()
-    await expect(h.page.getByRole('dialog', { name: 'Delete slides' })).toHaveCount(0)
+    await expect(h.page.getByRole('dialog', { name: /^Delete \d+ slides?\?$/ })).toHaveCount(0)
     await expect.poll(async () => (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === it.id)!.slides.length).toBe(1)
 
     // The Delete key on the one remaining slide now matches: no confirm.
     await card(0).click()
     await deckKey({ key: 'Delete' })
-    await expect(h.page.getByRole('dialog', { name: 'Delete slides' })).toHaveCount(0)
+    await expect(h.page.getByRole('dialog', { name: /^Delete \d+ slides?\?$/ })).toHaveCount(0)
     await expect.poll(async () => (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === it.id)!.slides.length).toBe(0)
   })
 })

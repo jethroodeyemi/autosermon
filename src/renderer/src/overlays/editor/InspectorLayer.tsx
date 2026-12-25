@@ -63,7 +63,7 @@ export interface InspectorLayerProps {
    * boxes of its name take the look of, or words shown on every slide.
    * `main` is the theme's own box, Text, which is always one.
    */
-  themeBox?: { on: boolean; main: boolean; onChange: (on: boolean) => void }
+  themeBox?: { on: boolean; onChange: (on: boolean) => void }
   /** In a theme, whether slides' own pictures and videos fit inside this layer (shared/slide-box.ts). */
   slideBox?: { on: boolean; onChange: (on: boolean) => void }
   /** The text boxes a Visibility condition can name: the slide's, or the theme's. */
@@ -163,17 +163,12 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       {themeBox && (
         <label
           className={s.check}
-          title={
-            themeBox.main
-              ? 'The theme’s main text box: a slide’s text box takes it unless it matches another of the theme’s boxes'
-              : 'A slide’s text box with this name, or one named as the same kind (“points-title” is a title), takes this box’s look and place. Off: these words show on every slide as they are.'
-          }
+          title="Applies to slide text boxes with the same name"
         >
           <input
             type="checkbox"
             aria-label="Styles slides’ text of this name"
             checked={themeBox.on}
-            disabled={themeBox.main}
             onChange={(e) => themeBox.onChange(e.target.checked)}
           />
           Styles slides’ “{layer.name}” text
@@ -181,7 +176,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       )}
 
       {slideBox && (
-        <label className={s.check} title="Each slide’s own pictures, videos and fixed text boxes are scaled to fit in this layer">
+        <label className={s.check} title="Scales slide content to fit this layer">
           <input type="checkbox" aria-label="Slides fit inside" checked={slideBox.on} onChange={(e) => slideBox.onChange(e.target.checked)} />
           Slides fit inside
         </label>
@@ -201,7 +196,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             <NumberInput
               className={s.numInput}
               aria-label={label}
-              title={layer.locked ? 'Unlock the layer to move or resize it' : undefined}
+              title={layer.locked ? 'Unlock the layer first' : undefined}
               disabled={layer.locked}
               value={value}
               min={min}
@@ -216,7 +211,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           <NumberInput
             className={s.numInput}
             aria-label="Rotation"
-            title={layer.locked ? 'Unlock the layer to rotate it' : 'Degrees, clockwise'}
+            title={layer.locked ? 'Unlock the layer first' : 'Degrees, clockwise'}
             disabled={layer.locked}
             value={layer.rotation ?? 0}
             min={-360}
@@ -386,7 +381,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                 <input type="checkbox" checked={layer.loop} onChange={(e) => onMedia({ loop: e.target.checked })} />
                 Loop
               </label>
-              <label className={s.check} title="Heard from the audience screens; previews and stage screens stay silent">
+              <label className={s.check} title="Audience screens only">
                 <input type="checkbox" checked={!layer.muted} onChange={(e) => onMedia({ muted: !e.target.checked })} />
                 Play sound
               </label>

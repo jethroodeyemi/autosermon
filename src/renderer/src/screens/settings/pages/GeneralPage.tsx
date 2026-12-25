@@ -1,5 +1,5 @@
 /**
- * General: which pages the app shows, setup and the tour, and updates.
+ * General: which pages the app shows, setup and the tour, storage and updates.
  *
  * Turning a page off hides its tab in the header; a page that is off still
  * says so and leads back here, so nothing gets stranded.
@@ -18,10 +18,12 @@
  * Changing the channel takes effect at once: the main process points the
  * updater at the new channel and checks it.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import type { ApiSchema } from '@shared/ipc'
 import type { Settings, UpdateStatus } from '@shared/types'
 import { useStore } from '@/store'
+import { CleanUpMediaDialog } from '@/components/media/CleanUpMedia'
+import { bytes } from '@/components/media/shared'
 import { Button, Card, Spinner, useToast } from '@/components/ui'
 import {
   ActionRow,
@@ -65,8 +67,7 @@ const PAGES: Array<{ id: keyof Settings['features']; label: string }> = [
   { id: 'slides', label: 'Presentation' },
   { id: 'bible', label: 'Bible' },
   { id: 'timer', label: 'Schedule' },
-  { id: 'recorder', label: 'Recorder' },
-  { id: 'stream', label: 'Stream' }
+  { id: 'live', label: 'Live' }
 ]
 
 /** The one action an update status offers, the same on every platform. */
@@ -83,6 +84,9 @@ export const GeneralPage: React.FC = () => {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [infoError, setInfoError] = useState<string | null>(null)
   const [checked, setChecked] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
+  const media = useStore((s) => s.media)
+  const mediaSize = useMemo(() => media.reduce((sum, a) => sum + a.size, 0), [media])
 
   useEffect(() => {
     let alive = true
@@ -166,6 +170,27 @@ export const GeneralPage: React.FC = () => {
           <ActionRow label="Tour" button="Start" onClick={() => setOverlay({ tourOpen: true })} />
         </Card>
 
+        <Card title="Storage">
+          <ActionRow
+            label="Clean up media"
+            desc={`${media.length.toLocaleString()} ${media.length === 1 ? 'file' : 'files'}, ${bytes(mediaSize)}`}
+            button="Find unused media"
+            onClick={() => setCleaning(true)}
+          />
+          {userData ? (
+            <ActionRow
+              label="App data folder"
+              desc={userData}
+              button="Open folder"
+              onClick={() => {
+                void window.autosermon['app:openPath'](userData).catch(() =>
+                  push('error', 'Could not open the folder.')
+                )
+              }}
+            />
+          ) : null}
+        </Card>
+
         <Card title="Version">
           <InfoRow
             label={`AutoSermon ${info?.version ?? __APP_VERSION__}`}
@@ -221,22 +246,11 @@ export const GeneralPage: React.FC = () => {
             />
           ) : null}
           {state === 'ready' ? (
-            <NoteRow tone="warn">Installing restarts AutoSermon; wait until after the service</NoteRow>
-          ) : null}
-          {userData ? (
-            <ActionRow
-              label="App data folder"
-              desc={userData}
-              button="Open folder"
-              onClick={() => {
-                void window.autosermon['app:openPath'](userData).catch(() =>
-                  push('error', 'Could not open the folder.')
-                )
-              }}
-            />
+            <NoteRow tone="warn">Installing restarts AutoSermon</NoteRow>
           ) : null}
         </Card>
       </Stack>
+      <CleanUpMediaDialog open={cleaning} onClose={() => setCleaning(false)} />
     </>
   )
 }

@@ -297,7 +297,7 @@ test.describe('the input select', () => {
     await fake('unplug', 'pedal-1')
     await fake('plug', 'pedal-3', 'Replacement Pedal')
     await expect(input, 'the page shows All inputs for a chosen input that is gone').toHaveValue('')
-    await expect(h.page.getByText('The chosen input is not connected; listening to all inputs')).toBeVisible()
+    await expect(h.page.getByText('Not connected; listening to all inputs')).toBeVisible()
 
     await showMessage()
     await press([0x90, 70, 100], 'pedal-3')
@@ -311,7 +311,7 @@ test.describe('the input select', () => {
     // The chosen one comes back and is the only one listened to again.
     await fake('plug', 'pedal-1', 'Fake Foot Pedal')
     await expect(input).toHaveValue('pedal-1')
-    await expect(h.page.getByText('The chosen input is not connected')).toHaveCount(0)
+    await expect(h.page.getByText('Not connected; listening to all inputs')).toHaveCount(0)
     await showMessage()
     await press([0x90, 70, 100], 'pad-2')
     await h.page.waitForTimeout(400)

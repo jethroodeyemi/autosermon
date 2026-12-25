@@ -4,6 +4,7 @@
  * through its own handler, with what it was remembered for undo.
  */
 import type { AssistantLink, Layer, Slide } from '@shared/types'
+import { sizeOf, withSize } from '@shared/sizes'
 import { clone, editItem, link, q, remember, saveItem } from './helpers'
 import * as R from './resolve'
 import { int, nullable, opt, str } from './schema'
@@ -87,7 +88,7 @@ export const resolveTarget = async (args: Record<string, unknown>, env: ActionEn
   return {
     label: `the theme ${q(theme.name)}`,
     // A theme has no slide: its own layers stand in for one.
-    slide: { id: `${theme.id}-layers`, kind: 'text', background: clone(theme.background), layers: clone(theme.layers), transition: { kind: 'fade', duration: 220 } },
+    slide: withSize<Slide>({ id: `${theme.id}-layers`, kind: 'text', background: clone(theme.background), layers: clone(theme.layers), transition: { kind: 'fade', duration: 220 } }, sizeOf(theme)),
     async save(next) {
       remember(env, 'theme', theme.id, theme)
       await env.ctx.invoke('library:saveTheme', { ...theme, layers: next.layers as Layer[], updatedAt: Date.now() })

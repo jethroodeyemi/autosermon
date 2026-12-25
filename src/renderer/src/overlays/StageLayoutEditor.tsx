@@ -22,6 +22,7 @@ import type {
   LayoutRegion,
   Output,
   Rect,
+  SlideCanvas,
   StageCondition,
   StageLayout,
   StageObject,
@@ -31,7 +32,8 @@ import type {
   TextStyle,
   TimerFormat
 } from '@shared/types'
-import { CANVAS } from '@shared/defaults'
+import { resizeObjects, resizeStageLayout, sizeOf, withSize } from '@shared/sizes'
+import { SizeSelect } from '@/components/SizePicker'
 import { SESSION_TIMER_ID, newTimerId, timerIdOf } from '@shared/timers'
 import {
   STAGE_CONDITION_SOURCES,
@@ -41,6 +43,7 @@ import {
   blankStageLayout,
   copyObjects,
   isSlidePicture,
+  isAudienceOutput,
   isStageOutput,
   newStageObject,
   nudgeObjects,
@@ -126,18 +129,18 @@ const releaseField = (): void => {
 }
 
 /** Canvas units to the percentages RegionBox works in, and back. */
-const toPercent = (r: Rect): Rect => ({
-  x: (r.x / CANVAS.width) * 100,
-  y: (r.y / CANVAS.height) * 100,
-  w: (r.w / CANVAS.width) * 100,
-  h: (r.h / CANVAS.height) * 100
+const toPercent = (r: Rect, page: SlideCanvas): Rect => ({
+  x: (r.x / page.width) * 100,
+  y: (r.y / page.height) * 100,
+  w: (r.w / page.width) * 100,
+  h: (r.h / page.height) * 100
 })
-const toCanvas = (r: Rect): Rect => {
-  const w = clamp(Math.round((r.w / 100) * CANVAS.width), 8, CANVAS.width)
-  const h = clamp(Math.round((r.h / 100) * CANVAS.height), 8, CANVAS.height)
+const toCanvas = (r: Rect, page: SlideCanvas): Rect => {
+  const w = clamp(Math.round((r.w / 100) * page.width), 8, page.width)
+  const h = clamp(Math.round((r.h / 100) * page.height), 8, page.height)
   return {
-    x: clamp(Math.round((r.x / 100) * CANVAS.width), 0, CANVAS.width - w),
-    y: clamp(Math.round((r.y / 100) * CANVAS.height), 0, CANVAS.height - h),
+    x: clamp(Math.round((r.x / 100) * page.width), 0, page.width - w),
+    y: clamp(Math.round((r.y / 100) * page.height), 0, page.height - h),
     w,
     h
   }
@@ -148,9 +151,9 @@ const toCanvas = (r: Rect): Rect => {
  * object itself is painted underneath by StageView, so its box colour is left
  * out rather than painted twice.
  */
-const asRegion = (obj: StageObject): LayoutRegion => ({
+const asRegion = (obj: StageObject, page: SlideCanvas): LayoutRegion => ({
   kind: 'message',
-  rect: toPercent(obj.rect),
+  rect: toPercent(obj.rect, page),
   style: { ...obj.style, boxBackground: null, stroke: null, shadow: null },
   visible: obj.visible
 })
@@ -230,7 +233,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
    */
   const onOpened = draft !== null && draft.id === find(initialId)?.id
   const host = onOpened ? (program.outputs.find((o) => o.id === hostId) ?? null) : null
-  const canvasOutput = host
   /** The layout as the library has it. State, not a ref: a second Save in a row changes nothing else, and the header kept saying "Unsaved changes". */
   const [kept, setKept] = useState<string>(() => JSON.stringify(draft))
   const dirty = draft !== null && JSON.stringify(draft) !== kept
@@ -377,7 +379,13 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     ro.observe(el)
     return () => ro.disconnect()
   }, [draft === null])
-  const scale = stageWidth > 0 ? stageWidth / CANVAS.width : 0.5
+  /** The layout's own size: what its objects are placed in, and the shape it is edited in, whatever its screen's is. */
+  const page = sizeOf(draft)
+  const canvasOutput = useMemo(
+    () => host && withSize(host, { width: page.width, height: page.height }),
+    [host, page.width, page.height]
+  )
+  const scale = stageWidth > 0 ? stageWidth / page.width : 0.5
 
   /** Where a pointer is on the canvas, in percent of it (outside 0..100 beyond its edges). */
   const pctOf = (e: { clientX: number; clientY: number }): { x: number; y: number } | null => {
@@ -389,13 +397,15 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   /** The boxes a drag of `id` lines up with: every shown object it does not carry along. */
   const snapTargets = (id: string): Rect[] => {
     const carried = selection.includes(id) ? selection : [id]
-    return objects.filter((o) => o.visible !== false && !carried.includes(o.id)).map((o) => toPercent(o.rect))
+    return objects.filter((o) => o.visible !== false && !carried.includes(o.id)).map((o) => toPercent(o.rect, page))
   }
 
   const sweepRef = useRef(sweep)
   sweepRef.current = sweep
   const objectsRef = useRef(objects)
   objectsRef.current = objects
+  const pageRef = useRef(page)
+  pageRef.current = page
   const sweeping = sweep !== null
   useEffect(() => {
     if (!sweeping) return undefined
@@ -416,7 +426,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       // A click, not a sweep.
       if (box.w < 0.4 && box.h < 0.4) return
       const hits = objectsRef.current
-        .filter((o) => o.visible !== false && intersects(toPercent(o.rect), box))
+        .filter((o) => o.visible !== false && intersects(toPercent(o.rect, pageRef.current), box))
         .map((o) => o.id)
       setSelection((sel) => (cur.adding ? Array.from(new Set([...sel, ...hits])) : hits))
     }
@@ -463,13 +473,13 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
 
   const add = (kind: StageObjectKind): void => {
     if (!draft) return
-    const obj = newStageObject(kind)
+    const obj = newStageObject(kind, page)
     const timerId = kind === 'timer' ? newTimerId(useStore.getState().timers) : undefined
     if (timerId) obj.timer = { timerId }
     // Not exactly on top of one already there, so a second one can be seen and grabbed.
     for (let i = 0; i < 8 && draft.objects.some((o) => o.rect.x === obj.rect.x && o.rect.y === obj.rect.y); i += 1) {
-      obj.rect.x = Math.min(CANVAS.width - obj.rect.w, obj.rect.x + 40)
-      obj.rect.y = Math.min(CANVAS.height - obj.rect.h, obj.rect.y + 40)
+      obj.rect.x = Math.min(page.width - obj.rect.w, obj.rect.x + 40)
+      obj.rect.y = Math.min(page.height - obj.rect.h, obj.rect.y + 40)
     }
     insert([obj])
     if (PICTURES.has(kind)) setTab('shape')
@@ -490,18 +500,18 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   }
 
   // The editors' clipboard (lib/editorClipboard.ts): a text box copied here pastes into a theme or a slide, and back.
-  const copyObjectsOf = (ids: readonly string[] = selection): void => copyStageObjects(objectsOf(ids), draft?.id ?? null)
+  const copyObjectsOf = (ids: readonly string[] = selection): void => copyStageObjects(objectsOf(ids), draft?.id ?? null, page)
   const cutObjects = (ids: readonly string[] = selection): void => {
     copyObjectsOf(ids)
     removeObjects(ids)
   }
   const paste = (): void => {
-    const held = clipStageObjects()
+    const held = clipStageObjects(page)
     if (!held || !draft) return
     // Into the layout they came from, a step on so they do not hide the originals; anywhere else, where they were.
-    const copies = copyObjects(held, clipFrom() === draft.id ? 40 : 0)
+    const copies = copyObjects(held, clipFrom() === draft.id ? 40 : 0, page)
     // The next paste lands a step further on, so pasted copies never hide each other.
-    copyStageObjects(copies, draft.id)
+    copyStageObjects(copies, draft.id, page)
     insert(copies)
   }
 
@@ -511,13 +521,13 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
    * objects list onto a layout. A layout with unsaved changes asks first,
    * as opening another one always does.
    */
-  const carried = useRef<StageObject[] | null>(null)
+  const carried = useRef<{ objects: StageObject[]; page: SlideCanvas } | null>(null)
   const copyToLayout = (target: Id, ids: readonly string[] = selection): void => {
     const picked = objectsOf(ids)
     const into = find(target)
     if (picked.length === 0 || !into || target === draft?.id) return
     guard(() => {
-      carried.current = clone(picked)
+      carried.current = { objects: clone(picked), page }
       load(into)
     })
   }
@@ -525,19 +535,19 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     const src = carried.current
     if (!src || !draft) return
     carried.current = null
-    insert(copyObjects(src, 0))
+    insert(copyObjects(resizeObjects(src.objects, src.page, page), 0, page))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.id])
-  const duplicateObjects = (ids: readonly string[] = selection): void => insert(copyObjects(objectsOf(ids)))
+  const duplicateObjects = (ids: readonly string[] = selection): void => insert(copyObjects(objectsOf(ids), 40, page))
   const selectAll = (): void => setSelection(objects.map((o) => o.id))
   const restack = (to: 'forward' | 'backward' | 'front' | 'back', ids: readonly string[] = selection): void => {
     if (ids.length) commit((l) => ({ ...l, objects: restackObjects(l.objects, ids, to) }))
   }
   const align = (edge: Parameters<typeof alignObjects>[2]): void => {
-    if (selection.length) commit((l) => ({ ...l, objects: alignObjects(l.objects, selection, edge) }))
+    if (selection.length) commit((l) => ({ ...l, objects: alignObjects(l.objects, selection, edge, page) }))
   }
   const nudge = (dx: number, dy: number): void => {
-    if (selection.length) commit((l) => ({ ...l, objects: nudgeObjects(l.objects, selection, dx, dy) }), 'nudge')
+    if (selection.length) commit((l) => ({ ...l, objects: nudgeObjects(l.objects, selection, dx, dy, page) }), 'nudge')
   }
   const removeSelection = (): void => removeObjects()
 
@@ -559,10 +569,10 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     commit((l) => {
       const cur = l.objects.find((o) => o.id === id)
       if (!cur) return l
-      const next = toCanvas(rect)
+      const next = toCanvas(rect, page)
       const moved = next.w === cur.rect.w && next.h === cur.rect.h
       if (moved && selection.length > 1 && selection.includes(id)) {
-        return { ...l, objects: nudgeObjects(l.objects, selection, next.x - cur.rect.x, next.y - cur.rect.y) }
+        return { ...l, objects: nudgeObjects(l.objects, selection, next.x - cur.rect.x, next.y - cur.rect.y, page) }
       }
       return { ...l, objects: l.objects.map((o) => (o.id === id ? { ...o, rect: next } : o)) }
     }, `rect:${id}`)
@@ -623,12 +633,19 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     }
   }
 
+  /** The names of the stage screens showing a layout. */
+  const screensOn = (l: StageLayout): string =>
+    stageScreens
+      .filter((o) => stageLayoutFor(stageLayouts, o)?.id === l.id)
+      .map((o) => o.name)
+      .join(', ')
+
   const layoutMenu = (l: StageLayout): MenuItemSpec[] => [
     { label: 'Duplicate', onSelect: () => duplicateLayout(l) },
     { label: 'Rename', onSelect: () => setRenaming(l) },
     { sep: true },
     // One stays, for a stage screen to fall back to.
-    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'A stage screen needs a layout. Make another before deleting this one.' : undefined, onSelect: () => setDeleting(l) }
+    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'At least one layout is required' : undefined, onSelect: () => setDeleting(l) }
   ]
 
   /** Writes the layout to the library; false when it could not, with why above the canvas. */
@@ -816,7 +833,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     ['next-slide', 'Picture']
   ])
   const canvasMenu = (): MenuItemSpec[] => [
-    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(), onSelect: paste },
+    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(page), onSelect: paste },
     { label: 'Select all', right: keyLabel('Mod+A'), disabled: objects.length === 0, onSelect: selectAll },
     { sep: true },
     { label: 'Current slide', items: currentMenu },
@@ -837,7 +854,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     return [
       { label: 'Cut', right: keyLabel('Mod+X'), onSelect: () => cutObjects(ids) },
       { label: 'Copy', right: keyLabel('Mod+C'), onSelect: () => copyObjectsOf(ids) },
-      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(), onSelect: paste },
+      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(page), onSelect: paste },
       { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateObjects(ids) },
       { sep: true },
       { label: 'Bring forward', right: keyLabel('Mod+]'), onSelect: () => restack('forward', ids) },
@@ -855,11 +872,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     const ids = selection.includes(id) ? selection : [id]
     if (!selection.includes(id)) setSelection([id])
     openAt(e, objectMenu(ids))
-  }
-
-  const usedBy = (l: StageLayout): string => {
-    const on = stageScreens.filter((o) => stageLayoutFor(stageLayouts, o)?.id === l.id)
-    return on.length ? on.map((o) => o.name).join(', ') : l.system ? 'Built-in' : 'Not in use'
   }
 
   const tool = (label: string, kind: StageObjectKind): React.ReactNode => (
@@ -978,7 +990,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
               }}
             >
               <span className={s.screenName}>{l.id === draft?.id ? draft.name : l.name}</span>
-              <span className={s.screenSub}>{usedBy(l)}</span>
+              <span className={s.screenSub}>{screensOn(l) || (l.system ? 'Built-in' : 'Not in use')}</span>
             </button>
           ))}
         </aside>
@@ -1006,7 +1018,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 ref={stageRef}
                 className={s.stage}
                 data-stage-canvas=""
-                style={{ background: draft.background || '#000' }}
+                style={{ background: draft.background || '#000', '--page': page.width / page.height } as React.CSSProperties}
                 onPointerDown={(e) => {
                   if (e.target !== e.currentTarget || e.button !== 0) return
                   releaseField()
@@ -1042,7 +1054,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 {draft.objects.map((obj) => (
                   <RegionBox
                     key={obj.id}
-                    region={asRegion(obj)}
+                    region={asRegion(obj, page)}
                     label={objectName(obj, program.outputs)}
                     selected={selection.includes(obj.id)}
                     base={8}
@@ -1112,6 +1124,15 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                   style={{ height: 28 }}
                 />
                 <div className={s.rowLine}>
+                  <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>Size</span>
+                  <SizeSelect
+                    screens
+                    value={page}
+                    aria-label="Size"
+                    onChange={(size) => commit((l) => resizeStageLayout(l, size))}
+                  />
+                </div>
+                <div className={s.rowLine}>
                   <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>Background</span>
                   <HexField
                     value={toHex(draft.background, '#000000')}
@@ -1152,6 +1173,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     <ShapeTab
                       key={`shape:${primary.id}`}
                       obj={primary}
+                      page={page}
                       count={selection.length}
                       outputs={program.outputs.filter((o) => o.id !== host?.id)}
                       locked={locked}
@@ -1192,8 +1214,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       />
       <ConfirmDialog
         open={leaving !== null}
-        title="Discard unsaved changes?"
-        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
+        title="Discard changes?"
+        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard'}
         danger
         onConfirm={() => {
           const quit = leaving?.quit ?? true
@@ -1217,7 +1239,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="Screens using it switch to the first layout."
+        message={deleting && screensOn(deleting) ? `Used by ${screensOn(deleting)}` : undefined}
         confirmLabel="Delete"
         danger
         onConfirm={() => {
@@ -1416,6 +1438,8 @@ const timerSource = (id: Id | null | undefined): string => `${ON_TIMER}${timerId
  */
 const ShapeTab: React.FC<{
   obj: StageObject
+  /** The layout's size. */
+  page: SlideCanvas
   count: number
   outputs: Output[]
   locked: boolean
@@ -1426,7 +1450,7 @@ const ShapeTab: React.FC<{
   onAlign: (edge: Parameters<typeof alignObjects>[2]) => void
   onRestack: (to: 'forward' | 'backward' | 'front' | 'back') => void
   onDelete: () => void
-}> = ({ obj, count, outputs, locked, onLockedChange, onOwn, onBox, onStyle, onAlign, onRestack, onDelete }) => {
+}> = ({ obj, page, count, outputs, locked, onLockedChange, onOwn, onBox, onStyle, onAlign, onRestack, onDelete }) => {
   const r = obj.rect
   const ratio = r.w / Math.max(1, r.h)
 
@@ -1434,9 +1458,9 @@ const ShapeTab: React.FC<{
     let next = { ...r, ...patch }
     if (locked && patch.w !== undefined && patch.h === undefined) next.h = Math.round(next.w / ratio)
     if (locked && patch.h !== undefined && patch.w === undefined) next.w = Math.round(next.h * ratio)
-    const w = clamp(Math.round(next.w), 8, CANVAS.width)
-    const h = clamp(Math.round(next.h), 8, CANVAS.height)
-    next = { x: clamp(Math.round(next.x), 0, CANVAS.width - w), y: clamp(Math.round(next.y), 0, CANVAS.height - h), w, h }
+    const w = clamp(Math.round(next.w), 8, page.width)
+    const h = clamp(Math.round(next.h), 8, page.height)
+    next = { x: clamp(Math.round(next.x), 0, page.width - w), y: clamp(Math.round(next.y), 0, page.height - h), w, h }
     onOwn({ rect: next })
   }
 
@@ -1500,16 +1524,16 @@ const ShapeTab: React.FC<{
           <label className={ed.fieldLabel}>
             Screen
             <Select
-              title="Screen whose theme and look the picture uses"
+              title="Screen to preview"
               aria-label="Screen"
               value={obj.outputId ?? ''}
               onChange={(e) => onOwn({ outputId: e.target.value || undefined })}
               options={[
                 { value: '', label: 'First screen that’s on' },
                 ...outputs
-                  .filter((o) => !isStageOutput(o))
+                  .filter(isAudienceOutput)
                   .map((o) => ({ value: o.id, label: o.windowed ? `${o.name} · placeholder` : o.name })),
-                ...(obj.outputId && !outputs.some((o) => o.id === obj.outputId && !isStageOutput(o))
+                ...(obj.outputId && !outputs.some((o) => o.id === obj.outputId && isAudienceOutput(o))
                   ? [{ value: obj.outputId, label: 'Not available' }]
                   : [])
               ]}
@@ -1725,7 +1749,7 @@ const ShapeTab: React.FC<{
         <NumField
           label="Corner radius"
           value={obj.radius ?? 0}
-          onCommit={(radius) => onBox({ radius: clamp(radius, 0, CANVAS.height / 2) })}
+          onCommit={(radius) => onBox({ radius: clamp(radius, 0, Math.min(page.width, page.height) / 2) })}
         />
       </div>
 

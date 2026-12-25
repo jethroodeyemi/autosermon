@@ -16,7 +16,7 @@
  * bottom left 2, bottom right 3) holds windows 4q to 4q+3 in reading order,
  * and a quadrant not split shows its first, 4q, across the whole quadrant.
  *
- * Pure: the Stream page draws the tiles from it, and the tests read it here.
+ * Pure: the Live page draws the tiles from it, and the tests read it here.
  */
 
 /** A window's place on the multiview, as fractions of its width and height. */

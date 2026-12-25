@@ -125,7 +125,7 @@ test.describe('interface', () => {
   test('switching workspace tabs does not stall', async () => {
     const { page } = h
     const t0 = Date.now()
-    for (const screen of ['bible', 'timer', 'recorder', 'service'] as const) {
+    for (const screen of ['bible', 'timer', 'live', 'service'] as const) {
       await goTo(page, screen)
     }
     // goTo waits 150ms per hop by design, so subtract that floor.

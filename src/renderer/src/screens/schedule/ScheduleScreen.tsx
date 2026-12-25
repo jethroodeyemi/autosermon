@@ -10,6 +10,7 @@
 import React, { useCallback, useMemo, useState } from 'react'
 import type { Id, OverrunPolicy, Schedule, Session, TimerState } from '@shared/types'
 import { SCHEDULE_VERSION } from '@shared/types'
+import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
 import { SESSION_TIMER_ID, scheduleTimer } from '@shared/timers'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
@@ -261,7 +262,7 @@ export const ScheduleScreen: React.FC = () => {
     try {
       // The main process clears the flags and saves them back to the library.
       await api['timer:resetTriggers']()
-      push('success', 'Slide triggers re-armed.')
+      push('success', 'Slide triggers reset.')
     } catch (err) {
       push('error', `Could not re-arm triggers. ${errText(err)}`)
     }
@@ -514,7 +515,7 @@ export const ScheduleScreen: React.FC = () => {
 
   const duplicateSession = (s: Session): void => {
     const idx = sessions.findIndex((x) => x.id === s.id)
-    const copy: Session = { ...s, id: makeId(), name: `${s.name} (copy)`, triggered: false }
+    const copy: Session = { ...s, id: makeId(), name: copyName(s.name, sessions.map((x) => x.name)), triggered: false }
     const list = sessions.slice()
     list.splice(idx + 1, 0, copy)
     void persist({ sessions: list })
@@ -678,7 +679,7 @@ export const ScheduleScreen: React.FC = () => {
         confirmLabel="Delete"
         message={
           pendingDeleteSchedule?.schedule.id === schedule?.id
-            ? 'It is the schedule loaded now'
+            ? 'Currently loaded'
             : null
         }
         onClose={() => setPendingDeleteSchedule(null)}
@@ -705,7 +706,7 @@ export const ScheduleScreen: React.FC = () => {
           )}
         </span>
         {schedule && (
-          <button type="button" className={css.hBtn} title="The timer these sessions run on" aria-haspopup="menu" onClick={timerMenu}>
+          <button type="button" className={css.hBtn} aria-haspopup="menu" onClick={timerMenu}>
             Timer: {timer?.name ?? (schedule.timerId === null ? 'None' : 'Not available')} ▾
           </button>
         )}
@@ -757,7 +758,6 @@ export const ScheduleScreen: React.FC = () => {
             <button
               type="button"
               className={css.tableBtnMuted}
-              title="Re-arm slide triggers for every session"
               onClick={() => void resetTriggers()}
             >
               Reset triggers
@@ -777,20 +777,20 @@ export const ScheduleScreen: React.FC = () => {
         />
         <OptionToggle
           label="Use durations"
-          title="Time each session by its duration, not the next start time"
+          title="Time sessions by duration, not start time"
           checked={running.useDurations}
           onChange={(v) => setOption('useDurations', v)}
         />
         <OptionToggle
           label="Trigger once"
-          title="Slide triggers fire only the first time"
+          title="Slide triggers run only once"
           checked={running.triggerOnce}
           onChange={(v) => setOption('triggerOnce', v)}
         />
         <div style={{ flex: 1 }} />
         <span>Dynamic adjustment</span>
         <Select
-          title="How later sessions absorb a late start or overrun"
+          title="When a session starts late or overruns"
           aria-label="Dynamic adjustment"
           style={{ height: 28 }}
           value={running.overrunPolicy}

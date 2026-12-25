@@ -9,6 +9,9 @@
  * same name, then one saved before screens remembered their monitor. A
  * monitor nobody had is a new screen, and the disconnected ones keep waiting.
  *
+ * Screens that each use a part of one monitor (Output.target) go together:
+ * they were on the same one, so they are on the same one again.
+ *
  * Pure: the program service places screens with it, and the tests read it here.
  */
 import type { DisplayInfo, Id, Output } from './types'
@@ -19,8 +22,11 @@ import type { DisplayInfo, Id, Output } from './types'
  */
 export const NOT_CONNECTED = -1
 
-type Pinned = Pick<Output, 'id' | 'displayId' | 'monitor'>
+type Pinned = Pick<Output, 'id' | 'displayId' | 'monitor' | 'target'>
 type Memory = NonNullable<Output['monitor']>
+
+/** The screens on parts of one monitor share this; a screen that takes a whole monitor has one of its own. */
+export const sharing = (o: Pinned): string => (o.target ? `part|${o.displayId}|${JSON.stringify(o.monitor ?? null)}` : `whole|${o.id}`)
 
 const sameKind = (m: Memory, d: DisplayInfo): boolean =>
   m.label === d.label && m.width === d.bounds.width && m.height === d.bounds.height
@@ -67,11 +73,12 @@ export const monitorsFor = (pinned: readonly Pinned[], displays: readonly Displa
   // Stable: between equal fits, the screens and monitors in their own order.
   pairs.sort((a, b) => b.score - a.score)
   const on = new Map<Id, number | null>(pinned.map((o) => [o.id, null]))
-  const taken = new Set<number>()
+  const taken = new Map<number, string>()
   for (const { o, d } of pairs) {
-    if (on.get(o.id) !== null || taken.has(d.id)) continue
+    const holder = taken.get(d.id)
+    if (on.get(o.id) !== null || (holder !== undefined && holder !== sharing(o))) continue
     on.set(o.id, d.id)
-    taken.add(d.id)
+    taken.set(d.id, sharing(o))
   }
   return on
 }
@@ -81,6 +88,23 @@ export const missingFor = (missing: readonly Output[], display: DisplayInfo): Ou
   missing.find((o) => o.monitor && sameKind(o.monitor, display)) ??
   missing.find((o) => o.monitor?.label === display.label) ??
   missing.find((o) => !o.monitor)
+
+/**
+ * How many pixels a side of a monitor has: the system gives its length in its
+ * own units, the pixels over the scaling, rounded (a 2560 wide screen at 150%
+ * is 1707). Of the lengths that would round to it, the one screens are made in.
+ */
+export const pixelsOf = (units: number, scaleFactor: number): number => {
+  const exact = units * scaleFactor
+  if (!(scaleFactor > 0) || Number.isInteger(scaleFactor)) return Math.max(1, Math.round(exact || units))
+  const near: number[] = []
+  for (let px = Math.ceil(exact - scaleFactor); px <= exact + scaleFactor; px++) if (Math.abs(px / scaleFactor - units) < 1) near.push(px)
+  for (const by of [8, 2, 1]) {
+    const even = near.filter((px) => px % by === 0)
+    if (even.length) return even.reduce((best, px) => (Math.abs(px - exact) <= Math.abs(best - exact) ? px : best))
+  }
+  return Math.round(exact)
+}
 
 /**
  * The monitor a window is on: the one holding its centre, on both axes.

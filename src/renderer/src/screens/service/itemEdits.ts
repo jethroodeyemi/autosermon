@@ -1,9 +1,7 @@
 /**
- * One change made to several library items: Move to folder, Type and Theme
- * for a selection.
- *
- * Every caller goes through updateItemsWith, which saves them all in one call
- * to the library.
+ * One thing done to several library items: Move to folder and Theme for a
+ * selection, which go through updateItemsWith and are saved in one call to
+ * the library, and Duplicate.
  */
 import type { Id, ServiceItem } from '@shared/types'
 import { useStore } from '@/store'
@@ -38,4 +36,23 @@ export async function updateItemsWith(ids: readonly Id[], change: (item: Service
     return sameItem(item, changed) ? item : changed
   })
   return saved.map((item) => item.id)
+}
+
+/** The playlist a menu was opened in, and which of its entries each item is: Duplicate puts a copy after its own. */
+export interface InPlaylist {
+  playlistId: Id
+  /** In the order the items are given. */
+  entries: readonly number[]
+}
+
+/**
+ * Copies of these, each right after the one it was made from: in the library,
+ * and in the playlist when they were picked in one.
+ */
+export async function duplicateItems(items: readonly ServiceItem[], at?: InPlaylist): Promise<void> {
+  const order = items.map((item, i) => ({ item, entry: at?.entries[i] ?? null }))
+  // From the last: a copy put in a running order moves every entry after it.
+  order.sort((a, b) => (b.entry ?? 0) - (a.entry ?? 0))
+  const { duplicateItem } = useStore.getState()
+  for (const { item, entry } of order) await duplicateItem(item.id, at && { playlistId: at.playlistId, entry })
 }

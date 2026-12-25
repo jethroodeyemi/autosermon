@@ -343,7 +343,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               </option>
             ))}
           </Select>
-          <span className={css.formHint}>Verses stay off the screens during Songs</span>
+          {offeredKind(type) === 'praise' && <span className={css.formHint}>Verses are not shown</span>}
         </label>
 
         {/*
@@ -358,13 +358,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
         <div className={css.triggerBox}>
           <div className={css.formField}>
             <span className={css.formLabel}>Auto live</span>
-            <span className={css.formHint}>
-              {draft.autoLive
-                ? draft.autoLive.length === 0
-                  ? 'Nothing goes live automatically'
-                  : 'Only the selected kinds go live automatically'
-                : 'Follows Settings → Bible & AI'}
-            </span>
+            {!draft.autoLive && <span className={css.formHint}>From Settings → Bible & AI</span>}
           </div>
           <div className={css.pills}>
             <button
@@ -373,7 +367,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               aria-pressed={!draft.autoLive}
               onClick={() => patch({ autoLive: null })}
             >
-              Use the setting
+              Default
             </button>
             <button
               type="button"
@@ -381,7 +375,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               aria-pressed={draft.autoLive?.length === 0}
               onClick={() => patch({ autoLive: [] })}
             >
-              Nothing
+              None
             </button>
             <span className={css.pillGap} aria-hidden="true" />
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
@@ -462,20 +456,17 @@ const SessionForm: React.FC<SessionDialogProps> = ({
               options={links}
               onChange={(value) => patch(linkChosen(value) ?? {})}
             />
-            <span className={css.formHint}>
-              {items.length === 0
-                ? 'No presentations yet. Add one on the Presentation screen'
-                : draft.playlistId || draft.presentationId
-                  ? 'Auto follows it as it is sung or spoken'
-                  : outside
-                    ? 'Follows the playlist the rest of the service uses'
-                    : 'No slides are followed'}
-            </span>
+            {/* What Auto follows here with nothing linked, when Follow songs outside the session is on. */}
+            {items.length === 0 ? (
+              <span className={css.formHint}>No presentations yet</span>
+            ) : !draft.playlistId && !draft.presentationId && outside ? (
+              <span className={css.formHint}>Follows the service playlist</span>
+            ) : null}
           </label>
 
           <div className={css.formField}>
             <span className={css.formLabel}>Trigger</span>
-            <span className={css.formHint}>Sends a slide live when this session starts</span>
+            <span className={css.formHint}>Goes live when this session starts</span>
           </div>
           <div className={css.formRow}>
             <label className={css.formField}>
@@ -508,7 +499,7 @@ const SessionForm: React.FC<SessionDialogProps> = ({
           <Textarea
             rows={3}
             value={draft.notes}
-            placeholder="Anything the operator should know…"
+            placeholder="Notes for the operator"
             onChange={(e) => patch({ notes: e.target.value })}
           />
         </label>

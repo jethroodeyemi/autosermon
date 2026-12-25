@@ -1,5 +1,5 @@
 /**
- * The screen plugged into an ATEM for its graphics (Settings › Stream ›
+ * The screen plugged into an ATEM for its graphics (Settings › Live ›
  * Switcher › Graphics), with the pretend switcher keying that input on air:
  *
  * - a look filling the screen (a verse full screen, the verse beside a
@@ -17,6 +17,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { invoke, launch, NO_AI_KEYS, type Harness } from './helpers'
 import { BROADCAST, broadcastLooks, dummyBrand } from '../fixtures/broadcast-looks'
 import { defaultTextStyle } from '../../src/shared/defaults'
+import type { SwitcherCommand } from '../../src/shared/switcher'
 import type { Layer, Output, Settings, Slide, StreamState, VideoInput } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
@@ -30,7 +31,12 @@ let output: Output
 let cam = ''
 
 const stream = (): Promise<StreamState> => invoke<StreamState>(h.page, 'stream:state')
-const onAir = async (): Promise<number | null> => (await stream()).atem.me?.program ?? null
+/** The ATEM input on Program. */
+const onAir = async (): Promise<number | null> => {
+  const program = (await stream()).switcher.program
+  return program ? Number(program.slice('atem:'.length)) : null
+}
+const press = (command: SwitcherCommand): Promise<void> => invoke(h.page, 'stream:command', command)
 const settings = (): Promise<Settings> => invoke<Settings>(h.page, 'settings:get')
 const setAtem = async (patch: Partial<Settings['stream']['atem']>): Promise<void> => {
   const atem = (await settings()).stream.atem
@@ -113,8 +119,8 @@ test.beforeAll(async () => {
   await invoke(h.page, 'settings:patch', { stream: { switcher: 'atem', sender: 'atem', auto: { mode: 'off' } } })
   await setAtem({ address: '192.168.10.240', multiviewDevice: '', programDevice: '', graphicsOutputId: output.id, graphicsInput: GRAPHICS, cutToGraphics: true })
   await invoke(h.page, 'atem:connect')
-  await expect.poll(async () => (await stream()).atem.status, { timeout: 10_000 }).toBe('connected')
-  await expect.poll(async () => (await stream()).atem.me?.keys[0]).toEqual({ onAir: true, fill: GRAPHICS })
+  await expect.poll(async () => (await stream()).switcher.status, { timeout: 10_000 }).toBe('connected')
+  await expect.poll(async () => (await stream()).switcher.keys[0]).toMatchObject({ onAir: true, fill: `atem:${GRAPHICS}` })
 })
 
 test.afterAll(async () => {
@@ -124,7 +130,7 @@ test.afterAll(async () => {
 
 test('a verse full screen goes to air as the graphics input once drawn whole, stays verse to verse, and goes back the moment it is cleared', async () => {
   test.setTimeout(60_000)
-  await invoke(h.page, 'atem:command', { kind: 'program', input: 1 })
+  await press({ kind: 'program', source: 'atem:1' })
   await expect.poll(onAir).toBe(1)
 
   const shown = Date.now()
@@ -181,34 +187,34 @@ test('the verse beside a camera goes to air; with the camera the ATEM’s own pr
 
 test('nothing is cut while the input is not keyed on air; the key put back on air takes the look up; a cut by hand is the operator’s', async () => {
   test.setTimeout(60_000)
-  await invoke(h.page, 'atem:command', { kind: 'keyOnAir', key: 0, on: false })
-  await expect.poll(async () => (await stream()).atem.me?.keys[0].onAir).toBe(false)
+  await press({ kind: 'keyOnAir', key: 0, on: false })
+  await expect.poll(async () => (await stream()).switcher.keys[0].onAir).toBe(false)
   await invoke(h.page, 'program:show', verse(33))
   await staysOn(1, 2500)
 
-  await invoke(h.page, 'atem:command', { kind: 'keyOnAir', key: 0, on: true })
+  await press({ kind: 'keyOnAir', key: 0, on: true })
   await expect.poll(onAir, { timeout: 5000 }).toBe(GRAPHICS)
 
   // The operator takes camera 3: the graphics are no longer the app's to give back.
-  await invoke(h.page, 'atem:command', { kind: 'program', input: 3 })
+  await press({ kind: 'program', source: 'atem:3' })
   await expect.poll(onAir).toBe(3)
   await invoke(h.page, 'program:clear')
   await staysOn(3, 1000)
 })
 
-test('Settings › Stream › Switcher shows the graphics screen, its input and what cutting to it needs', async () => {
+test('Settings › Live › Switcher shows the graphics screen, its input and what cutting to it needs', async () => {
   test.setTimeout(30_000)
   await h.page.evaluate(() =>
-    (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, t: string) => void } } }).__STORE__.getState().setSettingsPage('stream', 'Switcher')
+    (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, t: string) => void } } }).__STORE__.getState().setSettingsPage('live', 'Switcher')
   )
   const page = h.page
   await expect(page.getByText('Cut to it for full-screen looks', { exact: true })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Screen', exact: true })).toHaveValue(output.id)
   await expect(page.getByRole('combobox', { name: 'Input', exact: true })).toHaveValue(String(GRAPHICS))
-  await expect(page.getByText('Back to the key as the look goes')).toBeVisible()
-  await invoke(page, 'atem:command', { kind: 'keyOnAir', key: 0, on: false })
-  await expect(page.getByText(/^Needs a key of .+ on air$/)).toBeVisible()
-  await invoke(page, 'atem:command', { kind: 'keyOnAir', key: 0, on: true })
+  await expect(page.getByText(/keyed on air$/)).toHaveCount(0)
+  await press({ kind: 'keyOnAir', key: 0, on: false })
+  await expect(page.getByText(/^Needs .+ keyed on air$/)).toBeVisible()
+  await press({ kind: 'keyOnAir', key: 0, on: true })
   await page.getByText('Cut to it for full-screen looks', { exact: true }).click()
   await expect.poll(async () => (await settings()).stream.atem.cutToGraphics).toBe(false)
 })

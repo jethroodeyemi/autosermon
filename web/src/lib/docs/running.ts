@@ -47,7 +47,7 @@ export const RUNNING: DocGroup = {
           ],
           list: [
             'While Auto runs, a session follows what is linked to it, songs as they are sung and everything else as it is spoken; with nothing linked it puts no slide up. To have it use the songs of the rest of the service, turn on Follow songs outside the session in Settings → Bible & AI → General.',
-            'Auto live, in the same dialog, sets what may go on screen by itself during this session: Use the setting (the linked slides, with what Settings → Bible & AI allows), Nothing, or your pick of Slides, Verses, Points, Applications, Quotes and Summaries. Slides are those of the linked presentation or playlist; without them, you put the slides up yourself. A row with its own choice shows a tag: Nothing auto, or Auto and the number chosen.',
+            'Auto live, in the same dialog, sets what may go on screen by itself during this session: Default (the linked slides, with what Settings → Bible & AI allows), None, or your pick of Slides, Verses, Points, Applications, Quotes and Summaries. Slides are those of the linked presentation or playlist; without them, you put the slides up yourself. A row with its own choice shows a tag: Auto: none, or Auto and the number chosen.',
             'Each row has Start, Edit and ×. Right-click a row for Start, Edit, Duplicate, Move up, Move down and Delete.',
             'Drag rows to reorder them, or select one and press Alt+↑ or Alt+↓ (⌥↑ or ⌥↓ on Mac). Enter starts the selected row.',
             'Click the minister cell to type a name in place.',
@@ -131,72 +131,6 @@ export const RUNNING: DocGroup = {
             'To go back to the printed times, choose Resume order of service.'
           ],
           note: 'If you load a different schedule while Auto is running, the Auto menu offers Switch to that schedule. The running service does not change until you choose it.'
-        }
-      ]
-    },
-
-    /* ------------------------------------------------------------------ recorder */
-    {
-      id: 'recorder',
-      title: 'Recording the service',
-      crumb: 'Running a service / Recording the service',
-      lede: 'Record video and audio of the service to files on this computer.',
-      sections: [
-        {
-          h: 'Video and audio',
-          p: 'The Recorder screen has two recorders side by side. Video records a camera with a microphone mixed in; Audio records a microphone on its own. The audio recorder is off until you press Enable audio recording, or switch on Audio-only recording in Settings → Recorder.'
-        },
-        {
-          h: 'Making a recording',
-          steps: [
-            'Open Recorder in the header.',
-            'At the top of the Video panel, pick the camera and the microphone to mix in.',
-            'Wait for READY and the camera preview.',
-            'Press the round record button. The clock runs and REC shows over the preview.',
-            'Press ▮▮ to pause and ▶ to carry on in the same file.',
-            'Press the record button again to stop. A message gives the saved file’s path.'
-          ],
-          list: [
-            'The Audio panel has its own microphone and record button, and Disable to turn it off again.',
-            'CAM turns the camera off; Turn camera on brings it back.',
-            'If a device is missing, right-click the screen and choose Refresh devices. Recorder settings… is on the same menu.'
-          ]
-        },
-        {
-          h: 'Shift+R from any screen',
-          p: 'Shift+R starts and stops recording from any screen: video, and audio too when Audio-only recording is on. Change or turn off the key in Settings → Hotkeys (Start / stop recording).'
-        },
-        {
-          h: 'Where files go',
-          p: 'Recordings go to the recordings folder in AutoSermon’s data folder, in a video and an audio folder. Choose another place with Settings → Recorder → Output folder, which also shows the free space.',
-          list: ['To see them, right-click the Recorder screen and choose Open recordings folder, or press Open folder in Settings → Recorder.']
-        },
-        {
-          h: 'File names',
-          p: 'Each file is named after the session that was running when the take started, then the date and time. With no session, it uses the transcript’s title, or else Service.',
-          code: 'Sermon-2026-09-27_10-30-00.mp4'
-        },
-        {
-          h: 'Format and quality',
-          p: 'Recordings are MP4, or WebM where this computer cannot make MP4. The format shows at the top right of each recorder.',
-          list: [
-            'Video bitrate, in Settings → Recorder, runs from 2 Mbps (small files) to 20 Mbps (archival). 6 Mbps is recommended.',
-            'An hour of video takes about 2.7 GB at 6 Mbps, and about 9 GB at 20 Mbps.'
-          ]
-        },
-        {
-          h: 'Disk space',
-          p: 'The Storage bar at the top of the Recorder screen shows how full the recordings drive is. It turns amber and then red as space runs low.',
-          note: 'Under 2 GB free, a warning appears during a take: the recording may stop early. Free space or choose another output folder before the service.'
-        },
-        {
-          h: 'With no camera',
-          p: 'Without a camera, the Video panel says No camera found and the record button stays off. Shift+R warns that nothing is being recorded.',
-          list: [
-            'To record sound only, turn on Audio-only recording and use the Audio panel’s record button, or Shift+R.',
-            'If the camera opens but its microphone does not, the video records without sound and the panel says so.',
-            'When a device cannot be opened, the panel offers Retry camera or Retry microphone, and Troubleshoot…, with Request access and Open permission settings.'
-          ]
         }
       ]
     },
@@ -429,7 +363,7 @@ export const RUNNING: DocGroup = {
             'Press Test and speak. The Input level bar should move.',
             'Leave Noise reduction off for a choir: it can cut held notes.'
           ],
-          note: 'If the transcript shows “Microphone access was denied”, press Request access in the message, or Allow in Settings → Transcription. The recorder has its own microphone choices in Settings → Recorder.'
+          note: 'If the transcript shows “Microphone access was denied”, press Request access in the message, or Allow in Settings → Transcription. The microphones of the Live page are in Settings → Inputs.'
         },
         {
           h: 'The speech engine will not install or start',
@@ -447,7 +381,7 @@ export const RUNNING: DocGroup = {
           p: '“Transcription is falling behind. Skipping audio to catch up.” means the model is too slow for this computer, and some speech is lost.',
           list: [
             'In Settings → Transcription, use the model marked Recommended.',
-            'Check speed, beside an installed model, says whether it keeps up on this computer. Only just keeps up here and Too slow here are likely to fall behind during a service.',
+            'Check speed, beside an installed model, says whether it keeps up on this computer. Barely fast enough and Too slow are likely to fall behind during a service.',
             'If the page says This engine is outdated and slow, press Update engine.',
             'Close other heavy programs, such as video editors and streaming software, or switch Mode to Cloud.',
             '“The speech engine keeps stopping”: stop and start transcription to try the engine again.'
@@ -500,7 +434,7 @@ export const RUNNING: DocGroup = {
           list: [
             'The first time the server starts, Windows asks whether to allow AutoSermon on the network. Allow it on private networks. If it was refused, allow AutoSermon in Windows Security → Firewall & network protection → Allow an app through firewall. On a Mac with the firewall on, allow incoming connections when asked.',
             '“Port … is already in use”: choose another Server port in Settings → Network, press Start server and use the new URL.',
-            'A black page means nothing is live, or the screen it mirrors is off. Change Mirrors to pick the screen.',
+            'A black page means nothing is live, or the screen it follows is off. Choose another under Screen, in Settings → Outputs → Web display.',
             'The web display needs no PIN. The PINs in Settings → Network are for the phone pages.'
           ]
         },
@@ -517,22 +451,24 @@ export const RUNNING: DocGroup = {
         {
           h: 'Camera or microphone blocked on a Mac',
           steps: [
-            'Open the page of the device: Settings → Transcription for the microphone, Settings → Inputs or Recorder for a camera. While the system blocks it, Microphone access or Camera access is at the top.',
+            'Open the page of the device: Settings → Transcription for the transcription microphone, Settings → Inputs for cameras and the other microphones. While the system blocks it, Microphone access or Camera access is at the top.',
             'Press Allow and answer the system’s question.',
             'If nothing is asked, open System Settings → Privacy & Security → Microphone (or Camera), turn on AutoSermon, then quit and reopen it.'
           ],
           note: 'On Windows, Allow opens Windows privacy settings. Turn on access for the microphone or camera, and let desktop apps use it.'
         },
         {
-          h: 'A recording is empty',
-          p: '“The video recording is empty. Check the selected device.” means no picture or sound reached the file, and no file was kept.',
+          h: 'A camera has no picture on the Live page',
           list: [
-            'Close other programs that may hold the camera, such as video calls.',
-            'If Settings → Recorder shows Camera access or Microphone access, press Allow.',
-            'Reconnect the device, right-click the Recorder screen and choose Refresh devices.',
-            'Pick the camera and microphone by name instead of the default.',
-            'Make a short test take before the service.'
+            'If Camera access is off shows at the top of the page, press Allow….',
+            '“… is not connected”: check the cable. The picture comes back when the camera does.',
+            '“… is not answering”: close other programs that may be using the camera, such as video calls.',
+            'In Settings → Inputs, check which device the input uses.'
           ]
+        },
+        {
+          h: 'A recording is empty',
+          p: '“The video recording is empty.” means nothing reached the file, and no file was kept. Press REC again. If it happens again, restart AutoSermon and make a short test recording.'
         },
         {
           h: 'Update problems',

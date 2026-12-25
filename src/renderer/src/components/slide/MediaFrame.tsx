@@ -295,6 +295,13 @@ export const SlideSound = createContext<{ muted: boolean; volume: number } | nul
  */
 export const HeardOnly = createContext(false)
 
+/**
+ * Takes each player of a copy that is only heard, for what it plays to go
+ * somewhere other than the speakers: into the live mix (live/mixer.ts). The
+ * function it answers with lets the player go.
+ */
+export const HeardBy = createContext<((player: HTMLMediaElement) => () => void) | null>(null)
+
 /** What every element inside a layered frame shares: the frame's whole box. */
 const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
 
@@ -334,6 +341,9 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   const silent = useContext(SilentMedia)
   const over = useContext(SlideSound)
   const heardOnly = useContext(HeardOnly)
+  const heardBy = useContext(HeardBy)
+  const taken = heardOnly && video && !still ? heardBy : null
+  useEffect(() => (taken && videoRef.current ? taken(videoRef.current) : undefined), [taken])
   if (over) {
     muted = over.muted
     volume = over.volume
@@ -354,6 +364,8 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     return video && !still ? (
       <audio
         ref={videoRef as unknown as React.RefObject<HTMLAudioElement>}
+        // A page may listen in on a file from elsewhere only when it asked for it this way.
+        crossOrigin={taken ? 'anonymous' : undefined}
         src={src}
         autoPlay={videoProps.autoPlay}
         loop={loop}

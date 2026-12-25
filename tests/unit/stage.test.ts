@@ -200,9 +200,10 @@ describe('which layout and which picture', () => {
     const stage = output({ id: 'stage', role: 'stage' })
     const off = output({ id: 'off', enabled: false })
     const on = output({ id: 'on' })
-    expect(audienceOutputOf([stage, off, on])?.id).toBe('on')
-    expect(audienceOutputOf([stage, off])?.id).toBe('off')
-    expect(audienceOutputOf([stage])).toBeNull()
+    const live = output({ id: 'live', role: 'live' })
+    expect(audienceOutputOf([stage, live, off, on])?.id).toBe('on')
+    expect(audienceOutputOf([stage, live, off])?.id).toBe('off')
+    expect(audienceOutputOf([stage, live])).toBeNull()
   })
 
   it('takes it from the audience screen a Current or Next slide names, and the first that is on otherwise', () => {

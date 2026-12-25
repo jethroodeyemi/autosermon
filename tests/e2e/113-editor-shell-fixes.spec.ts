@@ -254,7 +254,7 @@ test('Save does not warn that the item changed elsewhere', async () => {
   await expect(toast('Saved 2 slides')).toBeVisible()
   await expect(unsaved(scope)).toHaveCount(0)
   // Counted now, not awaited: a toast that is there goes away on its own in a few seconds.
-  expect(await h.page.getByText(/changed elsewhere/).count(), "Save warned that the item changed elsewhere").toBe(0)
+  expect(await h.page.getByText(/Changed elsewhere/).count(), "Save warned that the item changed elsewhere").toBe(0)
   expect((await savedItem()).slides[0].layers).toHaveLength(4)
 })
 
@@ -271,7 +271,7 @@ test('a change made elsewhere is taken in when the editor is clean and warned ab
 
   await elsewhere('extra-one')
   await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
-  expect(await h.page.getByText(/changed elsewhere/).count(), 'a clean editor was warned about a change it took in').toBe(0)
+  expect(await h.page.getByText(/Changed elsewhere/).count(), 'a clean editor was warned about a change it took in').toBe(0)
 
   /*
    * An edit here and a change elsewhere in the same breath: the edit is not
@@ -286,7 +286,7 @@ test('a change made elsewhere is taken in when the editor is clean and warned ab
     },
     { ...current, slides: [...current.slides, slideOf(`${P}-extra-two`, [textLayer(`${P}-extra-two-t`, 'extra-two', 'extra-two')])] }
   )
-  await expect(h.page.getByText('This presentation changed elsewhere. Your edits here replace those changes.').first()).toBeVisible()
+  await expect(h.page.getByText('Changed elsewhere. Your edits will replace those changes.').first()).toBeVisible()
   // The edits here are kept, and are what the library ends up with.
   await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
   await expect(layerRows(scope)).toHaveCount(4)
@@ -305,7 +305,7 @@ test('an edit made while a save is under way is saved after it, and Done waits f
   await tool(scope, 'Timer').click()
   await doneButton(scope).click()
   await expect(editor()).toHaveCount(0)
-  await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toHaveCount(0)
+  await expect(h.page.getByRole('dialog', { name: 'Discard changes?' })).toHaveCount(0)
   expect((await savedItem()).slides[0].layers, 'the timer added during the save was lost').toHaveLength(5)
   expect(await sent(), 'the timer was marked saved with the copy sent before it').toEqual([4, 5])
 })
@@ -331,7 +331,7 @@ const saveMenu = async (scope: Locator, label: string | RegExp): Promise<void> =
 const DIALOGS: DialogCase[] = [
   {
     name: 'Done over changes that cannot be saved',
-    title: 'Discard unsaved changes?',
+    title: 'Discard changes?',
     open: async (scope) => {
       await refuseSaves(h, true)
       await tool(scope, 'Text box').click()
@@ -610,8 +610,8 @@ test('the layer menu acts on every layer picked, as its shortcuts do', async () 
     `${P} words`,
     `${P} A copy`,
     `${P} B copy`,
-    `${P} A copy copy`,
-    `${P} B copy copy`
+    `${P} A copy 2`,
+    `${P} B copy 2`
   ])
 
   // Delete takes both of the picked copies and nothing else.
@@ -848,7 +848,7 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     return t
   }
 
-  test('the sample words cannot be hidden, renamed, linked or deleted, and a theme has no transition', async () => {
+  test('the main text box is a layer like the rest: hidden, locked, renamed, deleted and undone; and a theme has no transition', async () => {
     const scope = await openThemeDoc()
     // The theme's own layers under its words, as the screens draw them.
     expect(await layerIds(scope)).toEqual([`${P}-t-box`, `${P}-t-text`, SAMPLE])
@@ -860,24 +860,22 @@ test.describe('the theme editor keeps only what a theme can store', () => {
     await scope.getByRole('button', { name: 'Animations', exact: true }).click()
     await expect(scope.getByText('Layer animations', { exact: true })).toBeHidden()
 
-    // The words are always shown, and cannot be renamed, hidden or deleted from the menu.
+    // Every entry of the main text box's menu can be used.
     const sample = row(scope, SAMPLE)
-    await expect(sample.getByRole('button', { name: 'Hide Text', exact: true })).toBeDisabled()
-    await expect(row(scope, `${P}-t-box`).getByRole('button', { name: `Hide ${P} Theme box` }), 'the control for an ordinary layer is off too').toBeEnabled()
     await contextMenu(sample)
-    await expect(menuItem('Rename')).toBeDisabled()
-    await expect(menuItem('Hide')).toBeDisabled()
-    await expect(menuItem('Delete')).toBeDisabled()
-    await expect(menuItem('Duplicate')).toBeEnabled()
-    await h.page.keyboard.press('Escape')
-    await expect(h.page.locator('[role="menu"]')).toHaveCount(0)
+    for (const name of ['Rename', 'Hide', 'Lock', 'Delete']) await expect(menuItem(name), `${name} is off`).toBeEnabled()
+    await menuItem('Hide').click()
+    await expect(sample.getByRole('button', { name: 'Show Text', exact: true })).toBeVisible()
+    await sample.getByRole('button', { name: 'Show Text', exact: true }).click()
+    await sample.getByRole('button', { name: 'Lock Text', exact: true }).click()
+    await sample.getByRole('button', { name: 'Unlock Text', exact: true }).click()
 
-    // Delete on the words does nothing, and is not unsaved work.
+    // Deleted, and back with Undo.
     await main(scope, SAMPLE).click()
     await h.page.keyboard.press('Delete')
-    await h.page.waitForTimeout(400) // an absence has to be waited for
+    await expect(sample).toHaveCount(0)
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect(sample).toHaveCount(1)
-    await expect(unsaved(scope)).toHaveCount(0)
 
     // The same key takes an ordinary layer, so the check above is not blind.
     await main(scope, `${P}-t-box`).click()

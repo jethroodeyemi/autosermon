@@ -88,19 +88,19 @@ test('a timer left open is open when its tab is come back to, with the list wher
 test('a message left open is open when its tab is come back to, with what was typed in it', async () => {
   const { page } = h
   await tab('Messages').click()
-  const pencil = page.locator('[data-message-row="msg-nursery"] button[aria-label^="Edit"]')
+  const name = page.locator('[data-message-row="msg-nursery"] button[aria-expanded]').first()
   const detail = page.locator('[data-message-detail="msg-nursery"]')
   const child = detail.locator('input[aria-label="Child"]')
-  await pencil.click()
+  await name.click()
   await child.fill('Sam')
   await tab('Timer').click()
   await expect(detail).toHaveCount(0)
   await tab('Messages').click()
   await expect(child).toHaveValue('Sam')
-  await pencil.click()
+  await name.click()
   await tab('Timer').click()
   await tab('Messages').click()
-  await expect(pencil).toBeVisible()
+  await expect(name).toBeVisible()
   await expect(detail).toHaveCount(0)
 })
 

@@ -277,17 +277,17 @@ test.describe('the main window and the stream window recover from a crash too', 
   test('a crashed stream window reloads and re-engages', async () => {
     const h2 = await launch()
     try {
-      await invoke(h2.page, 'settings:patch', { features: { stream: true } })
+      await invoke(h2.page, 'settings:patch', { features: { live: true } })
       await invoke(h2.page, 'stream:watch', true)
 
       const streamText = (): Promise<string | null> =>
         h2.app.evaluate(({ BrowserWindow }) => {
           const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stream.html'))
           if (!win || win.webContents.isCrashed()) return null
-          return win.webContents.executeJavaScript('typeof window.__streamRecord').catch(() => null)
+          return win.webContents.executeJavaScript('typeof window.__live').catch(() => null)
         })
 
-      await expect.poll(streamText, { timeout: 15_000, message: 'the stream window never opened' }).toBe('function')
+      await expect.poll(streamText, { timeout: 15_000, message: 'the stream window never opened' }).toBe('object')
 
       await h2.app.evaluate(
         ({ BrowserWindow }) =>
@@ -300,7 +300,7 @@ test.describe('the main window and the stream window recover from a crash too', 
 
       await expect
         .poll(streamText, { timeout: 20_000, message: 'the stream window never came back after crashing' })
-        .toBe('function')
+        .toBe('object')
       // The reloaded page reports in again, so a run on air can pick it up.
       await expect
         .poll(async () => (await invoke<{ engine: { ready: boolean } }>(h2.page, 'stream:state')).engine.ready, {

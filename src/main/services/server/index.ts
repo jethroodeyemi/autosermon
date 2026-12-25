@@ -23,6 +23,8 @@ import { app } from 'electron'
 import type { ApiKey, ServerStatus } from '../../../shared/ipc'
 import type { Id, Output, ProgramState, Theme, TimerState } from '../../../shared/types'
 import { notesThemeOf, scriptureThemeOf, verseFormatIn } from '../../../shared/scripture-themes'
+import { sizeOf } from '../../../shared/sizes'
+import { isAudienceOutput } from '../../../shared/stage'
 import { noteBoxesIn, verseBoxesIn } from '../../../shared/verse-slide'
 import { coerceOutputLayers } from '../../../shared/props'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -42,7 +44,7 @@ import {
 } from './http'
 import { lanAddresses } from './lan'
 import { SocketHub, isChannel, type Caller, type Channel } from './sockets'
-import { themedForDisplay, wordsFade } from './display'
+import { overlayMoves, themedForDisplay, wordsFade } from './display'
 import { StateFrames, type Stamp } from './frames'
 import { stepProgram, type StepResult } from './step'
 import { SyncManager } from './sync'
@@ -294,7 +296,7 @@ const controls: Controls = {
     if (!message) return false
     const theme = library.messageThemeFor(message)
     if (!theme) {
-      throw Object.assign(new Error('There is no message theme. Add one in Settings → Themes.'), {
+      throw Object.assign(new Error('No message themes. Add one in Settings → Themes.'), {
         status: 409
       })
     }
@@ -451,12 +453,12 @@ const themeById = (id: Id): Theme | undefined => ctxRef?.services.library?.getTh
  * operator chose. Null — or a screen that has since been removed — falls back
  * to the first one that is switched on, and then to the program defaults.
  *
- * Audience screens only: the browser display paints the program, and a stage
- * screen's layout is not something it can show.
+ * Audience screens only: the browser display paints the slides, and a stage
+ * layout or the switcher's picture is not something it can show.
  */
 const mirroredOutput = (): Output | null => {
   const settings = ctxRef?.settings()
-  const outputs = (ctxRef?.services.program?.state().outputs ?? []).filter((o) => o.role !== 'stage')
+  const outputs = (ctxRef?.services.program?.state().outputs ?? []).filter(isAudienceOutput)
   const wanted = settings?.display.web.outputId ?? null
   return outputs.find((o) => o.id === wanted) ?? outputs.find((o) => o.enabled) ?? outputs[0] ?? null
 }
@@ -478,10 +480,12 @@ const displayConfig = (state: ProgramState | null = programState()): Record<stri
   const noteBoxes = noteBoxesIn(noteTheme, mirror?.notesBoxes)
   return {
     // What is up in the screen's themes (with slideFor, which slide, verse or note it is); absent when the page paints it as it is.
-    ...themedForDisplay(state?.content, theme, {
-      scripture: { theme: verseTheme, boxes: mirror?.scriptureBoxes, format },
-      notes: { theme: noteTheme, boxes: mirror?.notesBoxes }
-    }),
+    ...themedForDisplay(
+      state?.content,
+      theme,
+      { scripture: { theme: verseTheme, boxes: mirror?.scriptureBoxes, format }, notes: { theme: noteTheme, boxes: mirror?.notesBoxes } },
+      sizeOf(mirror)
+    ),
     // How verses read, for a page left open from a version that drew them itself.
     showTranslationName: format.translation,
     showVerseNumber: format.numbers !== 'hidden',
@@ -504,6 +508,8 @@ const displayConfig = (state: ProgramState | null = programState()): Record<stri
     layers: coerceOutputLayers(mirror?.layers),
     // Its own colour (a livestream's green), wherever nothing covers it.
     background: mirror?.role === 'stage' ? null : (mirror?.background ?? null),
+    // How each prop and message that is up came up, and will go.
+    moves: overlayMoves(state),
     /*
      * This computer's clock as the frame left it. Scrolling text keeps time
      * from when a prop went up, by this clock; a phone or a smart TV whose own

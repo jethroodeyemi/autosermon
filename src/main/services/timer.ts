@@ -313,7 +313,7 @@ const fireTrigger = (session: Session, auto = false): void => {
   if (!ctx || !session.triggerItemId) return
   const item = ctx.services.library?.getItem(session.triggerItemId)
   if (!item) {
-    ctx.toast('warn', `The presentation “${session.name}” triggers no longer exists.`)
+    ctx.toast('warn', `The presentation for “${session.name}” no longer exists.`)
     return
   }
   const order =

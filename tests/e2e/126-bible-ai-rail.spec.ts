@@ -139,7 +139,7 @@ test.describe('Detected panel', () => {
   })
 
   test('the Auto live, Paraphrase and AI notes switches, and their % boxes', async () => {
-    const autoLive = h.page.getByRole('switch', { name: 'Send detected verses live automatically' })
+    const autoLive = h.page.getByRole('switch', { name: 'Show detected verses automatically' })
     await expect(autoLive).toHaveAttribute('aria-checked', 'false')
     await autoLive.click()
     await expect.poll(() => storeState<boolean>(h.page, 'autoLive')).toBe(true)
@@ -831,7 +831,7 @@ test.describe('Transcript panel', () => {
     expect(live, 'no live session to delete').toBeTruthy()
 
     await invoke(h.page, 'transcribe:deleteSession', live.id)
-    await expect(h.page.getByRole('status').filter({ hasText: /started a new one/i })).toBeVisible()
+    await expect(h.page.getByRole('status').filter({ hasText: /started a new transcript/i })).toBeVisible()
     await expect
       .poll(async () => (await invoke<{ state: string }>(h.page, 'transcribe:status')).state, 'deleting it stopped live transcription')
       .toMatch(/listening|starting/)

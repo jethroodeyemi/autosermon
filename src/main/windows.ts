@@ -10,10 +10,11 @@ import { existsSync } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { DisplayInfo, MainEvent } from '../shared/types'
+import type { DisplayInfo, MainEvent, ScreenTarget, SlideCanvas } from '../shared/types'
 import { TITLE_BAR_HEIGHT, titleBarColors } from '../shared/chrome'
 import { guardClose } from './closeGuard'
-import { displayHolding } from '../shared/monitors'
+import { displayHolding, pixelsOf } from '../shared/monitors'
+import { sizeOf, targetRect } from '../shared/sizes'
 import type { AppPaths } from './context'
 import { log } from './log'
 
@@ -71,6 +72,8 @@ let mainWindow: BrowserWindow | null = null
 const projectionWindows = new Map<string, BrowserWindow>()
 /** Which display each output was opened on; null means a movable window. */
 const outputDisplays = new Map<string, number | null>()
+/** The part of its monitor each open output uses; null for all of it. */
+const outputParts = new Map<string, ScreenTarget | null>()
 let displaysWired = false
 
 /* ------------------------------------------------------------- plumbing */
@@ -89,7 +92,8 @@ function loadPage(win: BrowserWindow, page: 'index' | 'projection' | 'stream', o
   const promise = devServer
     ? win.loadURL(page === 'index' ? devServer : `${devServer.replace(/\/$/, '')}/${page}.html${query}`)
     : win.loadFile(join(HERE, `../renderer/${page}.html`), outputId ? { search: query.slice(1) } : undefined)
-  promise.catch((err) => log.error(`windows: failed to load ${page}`, err))
+  // A window closed before its page was in (the Live page opened and left at once) has not failed. It is gone a moment after its load gives up.
+  promise.catch((err) => setImmediate(() => win.isDestroyed() || log.error(`windows: failed to load ${page}`, err)))
 }
 
 function safeProtocol(url: string): string {
@@ -269,25 +273,47 @@ function wireDisplayMedia(): void {
   })
 }
 
+/** The stream's size, in real pixels. */
+let streamSize = { width: 1920, height: 1080 }
+/** The window is this much bigger each way: Windows rounds a window's size, and the page cuts its picture out of what there is. */
+const STREAM_SPARE = 16
+
+/** The page's size for a picture of that many real pixels: a screen at 150% draws a page 1280 wide with 1920. */
+const streamPage = (scale: number): [number, number] => [
+  Math.ceil((streamSize.width + STREAM_SPARE) / scale),
+  Math.ceil((streamSize.height + STREAM_SPARE) / scale)
+]
+
+const fitStreamWindow = (): void => {
+  const win = getStreamWindow()
+  if (!win) return
+  const [width, height] = streamPage(screen.getDisplayMatching(win.getBounds()).scaleFactor || 1)
+  const [w, h] = win.getContentSize()
+  if (w !== width || h !== height) win.setContentSize(width, height)
+}
+
 /**
- * The stream's own window, never shown: it lays the overlay screen's layers
- * over the camera on air, records itself for the encoder, and watches the
- * cameras for automatic switching. Its page is the size of the stream.
+ * The Live page's own window, never shown: it draws the switcher's program and
+ * mixes its sound, records both for the stream and the recording, and watches
+ * the cameras for automatic switching. It holds a picture the size of the stream.
  */
 export function openStreamWindow(width: number, height: number): BrowserWindow {
+  streamSize = { width, height }
   if (streamWindow && !streamWindow.isDestroyed()) {
-    const [w, h] = streamWindow.getContentSize()
-    if (w !== width || h !== height) streamWindow.setContentSize(width, height)
+    fitStreamWindow()
     return streamWindow
   }
   wireDisplayMedia()
+  const [w, h] = streamPage(screen.getPrimaryDisplay().scaleFactor || 1)
   const win = new BrowserWindow({
     show: false,
-    width,
-    height,
+    width: w,
+    height: h,
     useContentSize: true,
-    // A stream bigger than a small laptop's screen still lays out at the stream's size.
+    // Bigger than the screen where the stream is: Windows holds a window with a frame to the screen's size.
     enableLargerThanScreen: true,
+    frame: false,
+    thickFrame: false,
     paintWhenInitiallyHidden: true,
     skipTaskbar: true,
     focusable: false,
@@ -304,10 +330,12 @@ export function openStreamWindow(width: number, height: number): BrowserWindow {
       backgroundThrottling: false
     }
   })
-  // The overlay's videos would play their sound a second time through the speakers.
+  // Heard only while its headphones are on (hearStreamWindow): what it mixes is for the stream and the recording.
   win.webContents.setAudioMuted(true)
   reviveOnCrash(win, 'stream window')
+  screen.on('display-metrics-changed', fitStreamWindow)
   win.on('closed', () => {
+    screen.off('display-metrics-changed', fitStreamWindow)
     if (streamWindow === win) streamWindow = null
   })
   hardenNavigation(win)
@@ -318,6 +346,12 @@ export function openStreamWindow(width: number, height: number): BrowserWindow {
 
 export function getStreamWindow(): BrowserWindow | null {
   return streamWindow && !streamWindow.isDestroyed() ? streamWindow : null
+}
+
+/** Lets the stream window's headphones be heard, or keeps it silent. */
+export function hearStreamWindow(on: boolean): void {
+  const win = getStreamWindow()
+  if (win && win.webContents.isAudioMuted() === on) win.webContents.setAudioMuted(!on)
 }
 
 export function closeStreamWindow(): void {
@@ -390,11 +424,31 @@ function reviveOnCrash(win: BrowserWindow, label: string): void {
   })
 }
 
+/** Where on a monitor an output that uses `part` of it goes, in the system's units. */
+const partBounds = (display: Electron.Display, part: ScreenTarget | null): Electron.Rectangle => {
+  const { x, y, width, height } = display.bounds
+  if (!part) return { x, y, width, height }
+  const size = pixelSize(display)
+  const rect = targetRect(part, size)
+  const across = width / size.width
+  const down = height / size.height
+  const left = Math.round(rect.x * across)
+  const top = Math.round(rect.y * down)
+  return {
+    x: x + left,
+    y: y + top,
+    width: Math.max(1, Math.round((rect.x + rect.w) * across) - left),
+    height: Math.max(1, Math.round((rect.y + rect.h) * down) - top)
+  }
+}
+
 export function createProjectionWindow(
   outputId: string,
   displayId: number | null,
   windowed = false,
-  name?: string
+  name?: string,
+  /** The part of its monitor it uses, and a placeholder's size (Output.target, Output.size). */
+  { target = null, size }: { target?: ScreenTarget | null; size?: SlideCanvas } = {}
 ): BrowserWindow {
   /*
    * `windowed` opens a framed window the operator can drag — a rehearsal on
@@ -426,16 +480,22 @@ export function createProjectionWindow(
    */
   const step = 36
   const offset = (projectionWindows.size % 6) * step
+  // Its own shape, as large as a window that leaves the desk in reach can be, and never larger than its pixels.
+  const shape = sizeOf({ size })
+  const fit = Math.min(1, Math.min(1280, width - 160 - offset) / shape.width, Math.min(720, height - 160 - offset) / shape.height)
+  const part = windowed ? null : target
   const bounds = windowed
     ? {
         x: x + 80 + offset,
         y: y + 80 + offset,
-        width: Math.min(1280, width - 160 - offset),
-        height: Math.min(720, height - 160 - offset)
+        width: Math.max(160, Math.round(shape.width * fit)),
+        height: Math.max(90, Math.round(shape.height * fit))
       }
-    : { x, y, width, height }
+    : partBounds(display, part)
   const win = new BrowserWindow({
     ...bounds,
+    // The picture's shape is the window's inside, under its title bar.
+    useContentSize: windowed,
     frame: windowed,
     show: false,
     // A movable output shows in the taskbar and Alt-Tab (skipTaskbar below); its
@@ -475,6 +535,8 @@ export function createProjectionWindow(
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   }
   win.setMenuBarVisibility(false)
+  // It was sized with a menu bar it does not have, and that height went to the picture: a 16:9 one had bars above and below.
+  if (windowed) win.setContentSize(bounds.width, bounds.height)
 
   // projection.html's own <title> would otherwise overwrite the output's name
   // the moment the page finishes loading, the way a browser tab's title follows
@@ -483,7 +545,7 @@ export function createProjectionWindow(
 
   revealWhenReady(win, `output ${outputId}`, () => {
     if (!windowed) {
-      win.setBounds(display.bounds)
+      win.setBounds(partBounds(display, part))
       /*
        * Native full screen on macOS moves the window into its own Space, which
        * breaks always-on-top. Simple full screen stayed put, but it sets the
@@ -491,9 +553,10 @@ export function createProjectionWindow(
        * Dock and the menu bar hid on every screen, as if set to hide
        * themselves, on a Mac where they were not (12 Oct). The window is
        * already the display's size, above everything and on every Space,
-       * which is all full screen was for there.
+       * which is all full screen was for there. One on a part of a monitor
+       * is that part's size, above everything, and leaves the rest alone.
        */
-      if (!isMac) win.setFullScreen(true)
+      if (!isMac && !part) win.setFullScreen(true)
     }
     win.showInactive()
   })
@@ -501,6 +564,7 @@ export function createProjectionWindow(
     if (projectionWindows.get(outputId) === win) {
       projectionWindows.delete(outputId)
       outputDisplays.delete(outputId)
+      outputParts.delete(outputId)
     }
   })
   reviveOnCrash(win, `output ${outputId}`)
@@ -512,6 +576,7 @@ export function createProjectionWindow(
   // A movable window belongs to no monitor, whatever monitor it was opened on:
   // unplugging that one must not close it, nor drag it back when it is moved.
   outputDisplays.set(outputId, windowed ? null : displayId)
+  outputParts.set(outputId, part)
   return win
 }
 
@@ -540,6 +605,7 @@ export function closeProjectionWindow(outputId?: string): void {
   for (const [id, win] of entries) {
     projectionWindows.delete(id)
     outputDisplays.delete(id)
+    outputParts.delete(id)
     if (!win || win.isDestroyed()) continue
     try {
       win.setAlwaysOnTop(false)
@@ -552,6 +618,12 @@ export function closeProjectionWindow(outputId?: string): void {
 }
 
 /* ---------------------------------------------------------------- displays */
+
+/** A monitor's picture, in pixels. */
+const pixelSize = (d: Electron.Display): SlideCanvas => ({
+  width: pixelsOf(d.bounds.width, d.scaleFactor),
+  height: pixelsOf(d.bounds.height, d.scaleFactor)
+})
 
 export function listDisplays(): DisplayInfo[] {
   const primaryId = screen.getPrimaryDisplay().id
@@ -566,6 +638,7 @@ export function listDisplays(): DisplayInfo[] {
     id: d.id,
     label: d.label && d.label.trim() ? d.label.trim() : `Display ${index + 1}`,
     bounds: { x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height },
+    size: pixelSize(d),
     primary: d.id === primaryId,
     scaleFactor: d.scaleFactor,
     operator: d.id === operatorId
@@ -852,7 +925,9 @@ function installAssetProtocol(paths: AppPaths): void {
         'Content-Type': mimeFor(file),
         'Content-Length': String(length),
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'no-cache'
+        'Cache-Control': 'no-cache',
+        // The stream window mixes the sound of the app's own media: the browser hands it over only with this.
+        'Access-Control-Allow-Origin': '*'
       }
       if (range) headers['Content-Range'] = `bytes ${start}-${end}/${info.size}`
 
@@ -912,8 +987,9 @@ export function initWindows(deps: WindowsDeps): void {
       if (!target) {
         log.warn(`windows: display for output ${outputId} disappeared; closing it`)
         closeProjectionWindow(outputId)
-      } else if (!onDisplay || onDisplay.id !== target.id) {
-        win.setBounds(target.bounds)
+      } else if (!onDisplay || onDisplay.id !== target.id || outputParts.get(outputId)) {
+        const display = screen.getAllDisplays().find((d) => d.id === target.id)
+        if (display) win.setBounds(partBounds(display, outputParts.get(outputId) ?? null))
       }
     }
 

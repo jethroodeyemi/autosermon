@@ -4,6 +4,7 @@
  * schedule's switches, and running a service through the header's Run
  * service. The timers themselves are domains/timers.ts.
  */
+import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
 import { SESSION_TIMER_ID, scheduleTimer } from '@shared/timers'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS, segmentKind } from '@shared/types'
@@ -580,7 +581,7 @@ export const scheduleActions: ActionSpec[] = [
       const copy: Schedule = {
         ...clone(source),
         id: makeId(),
-        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : `${source.name} copy`,
+        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : copyName(source.name, (await R.schedules(env)).map((s) => s.name)),
         sessions: source.sessions.map((s) => ({ ...clone(s), id: makeId(), triggered: false })),
         createdAt: now,
         updatedAt: now

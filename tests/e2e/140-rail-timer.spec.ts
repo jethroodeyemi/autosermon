@@ -163,7 +163,7 @@ test('it is renamed and deleted like any other, and what showed it shows nothing
   // Its name goes with it to where a schedule picks it.
   await goTo(h.page, 'timer')
   const schedule = await storeState<Schedule>(h.page, 'schedule')
-  const pick = h.page.getByTitle('The timer these sessions run on')
+  const pick = h.page.getByRole('button', { name: /^Timer: / })
   await expect(pick).toHaveText('Timer: Service clock ▾')
   await goTo(h.page, 'service')
 

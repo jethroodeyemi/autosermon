@@ -430,7 +430,7 @@ test.describe('feature gating', () => {
 
     // Signed out, the gate asks for an account and names the plan; on
     // Standard the note goes away and the switch becomes usable.
-    const note = page.getByText(/Web output needs an AutoSermon account on Standard/)
+    const note = page.getByText(/Web output is included with Standard/)
     await expect(note).toBeVisible()
     await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible()
 

@@ -87,7 +87,11 @@ vi.mock('electron', () => ({
   net: { fetch: async (url: string) => new Response(`file ${url}`) },
   dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
   nativeImage: { createFromBuffer: () => ({ isEmpty: () => true }) },
-  shell: { showItemInFolder: () => undefined }
+  shell: {
+    showItemInFolder: () => undefined,
+    // The Recycle Bin: what goes in it is gone from the folder.
+    trashItem: async (path: string) => (await import('node:fs')).rmSync(path, { recursive: true })
+  }
 }))
 
 const mediaModule = (await import('../../src/main/services/media')).default
@@ -201,7 +205,7 @@ const register = async (): Promise<void> => {
     services: {
       program: { state: () => program },
       library: {
-        assetHolders: () => ({ items: [], themes, layouts: [], props: [], messageThemes: [] }),
+        assetHolders: () => ({ items: [], themes, props: [], messageThemes: [], macros: [], timers: [] }),
         takePurgedAssets: () => []
       }
     },
@@ -417,7 +421,7 @@ describe('display copies of huge pictures', () => {
     await released(async () => (await urls())[pic.id] === copied(pic.id, 'webp'))
     expect((await urls())[pic.id]).toBe(`asset://media/display/${pic.id}-2160.webp`)
 
-    await call('media:delete', pic.id)
+    await call('media:delete', pic.id, 'file')
     expect(existsSync(display(`${pic.id}-2160.webp`))).toBe(false)
     expect((await urls())[pic.id]).toBeUndefined()
   })
@@ -433,7 +437,7 @@ describe('display copies of huge pictures', () => {
     expect(fake.scripts[0]).toContain(BIG)
 
     let deleted = false
-    void call('media:delete', BIG).then(() => (deleted = true))
+    void call('media:delete', BIG, 'file').then(() => (deleted = true))
     // Well inside the minute a copy may take.
     await until(() => deleted, 2000)
     expect(existsSync(join(dir, `${BIG}.jpg`))).toBe(false)

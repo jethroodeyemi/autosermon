@@ -288,13 +288,27 @@ describe('what a slide can hold', () => {
     expect(words.style).toMatchObject({ fontFamily: 'Helvetica', fontSize: 30, fontWeight: 700, align: 'right', color: '#ff0000' })
   })
 
-  it('centres a slide of another shape, without stretching it', async () => {
-    const parsed = readPresentation(
-      presentation([], [{ size: [1920, 600], objects: [object(box(0, 0, 1920, 600), colour(1, 0, 0, 1, 1), true)] }]),
-      { design: true }
-    )!
-    const { slides: [slide] } = await slidesWithMedia(parsed, null, importMedia)
-    expect(slide!.layers[0]).toMatchObject({ kind: 'shape', fill: '#0000ff', rect: { x: 0, y: 240, w: 1920, h: 600 } })
+  it('keeps the size of a presentation of another shape', async () => {
+    const wide = { size: [1920, 600] as [number, number], objects: [object(box(0, 0, 1920, 600), colour(1, 0, 0, 1, 1), true)] }
+    const parsed = readPresentation(presentation([], [wide, wide]), { design: true })!
+    const { slides } = await slidesWithMedia(parsed, null, importMedia)
+    expect(slides.map((s) => s.size)).toEqual([
+      { width: 1920, height: 600 },
+      { width: 1920, height: 600 }
+    ])
+    expect(slides[0]!.layers[0]).toMatchObject({ kind: 'shape', fill: '#0000ff', rect: { x: 0, y: 0, w: 1920, h: 600 } })
+    // A side that is no whole number of pixels.
+    const thin = { size: [834.5, 1080] as [number, number], objects: [object(box(0, 0, 834.5, 1080), colour(1, 0, 0, 1, 1), true)] }
+    const { slides: [upright] } = await slidesWithMedia(readPresentation(presentation([], [thin]), { design: true })!, null, importMedia)
+    expect(upright!.size).toEqual({ width: 835, height: 1080 })
+  })
+
+  it('centres slides of different sizes on the usual one, without stretching them', async () => {
+    const blue = (width: number, height: number) => ({ size: [width, height] as [number, number], objects: [object(box(0, 0, width, height), colour(1, 0, 0, 1, 1), true)] })
+    const parsed = readPresentation(presentation([], [blue(1920, 600), blue(1920, 1080)]), { design: true })!
+    const { slides } = await slidesWithMedia(parsed, null, importMedia)
+    expect(slides.map((s) => s.size)).toEqual([undefined, undefined])
+    expect(slides[0]!.layers[0]).toMatchObject({ kind: 'shape', fill: '#0000ff', rect: { x: 0, y: 240, w: 1920, h: 600 } })
   })
 
   it('paints a shape only when its fill is on and has some alpha to it', async () => {

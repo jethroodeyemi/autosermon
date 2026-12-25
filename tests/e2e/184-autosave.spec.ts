@@ -45,7 +45,7 @@ test.beforeEach(async () => {
 
 const editor = (): Locator => rig.page.locator('[data-screen-label="Slide editor"]')
 const pending = (): Locator => editor().getByText('Unsaved changes', { exact: true })
-const question = (): Locator => rig.page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+const question = (): Locator => rig.page.getByRole('dialog', { name: 'Discard changes?' })
 const failure = (): Locator => rig.page.locator('[data-toast-stack] [role="status"]').filter({ hasText: 'Could not save. The disk is full.' })
 const drafts = (): Promise<EditorDraftRecord[]> => invoke<EditorDraftRecord[]>(rig.page, 'editor:drafts')
 
@@ -60,7 +60,7 @@ const done = (): Promise<void> => doneButton(editor()).click()
 const discardChanges = async (): Promise<void> => {
   await moreButton(editor()).click()
   await rig.page.getByRole('menuitem', { name: 'Discard changes', exact: true }).click()
-  await rig.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard changes', exact: true }).click()
+  await rig.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard', exact: true }).click()
 }
 
 /* ------------------------------------------------------ as it is edited */
@@ -83,7 +83,7 @@ test('an edit is in the library a moment after it is made, with one write, and t
 
   // The library's answer to the save is not taken for a change made elsewhere.
   await rig.page.waitForTimeout(600)
-  await expect(rig.page.getByText(/changed elsewhere/)).toHaveCount(0)
+  await expect(rig.page.getByText(/Changed elsewhere/)).toHaveCount(0)
   await expect(rig.field('Rotation')).toHaveValue('30')
 
   // The screens: the slide as it went up, until it is put up again.
@@ -311,7 +311,7 @@ test('a save that fails says so once and keeps the edit, and the next that can b
   await expect.poll(async () => (await sentToSave(rig.h, ITEM)).length, 'it was not tried again').toBeGreaterThan(tries)
   await rig.page.waitForTimeout(300)
   expect(await failure().count(), 'the same failure was said twice').toBeLessThanOrEqual(1)
-  await expect(rig.page.getByText(/changed elsewhere/)).toHaveCount(0)
+  await expect(rig.page.getByText(/Changed elsewhere/)).toHaveCount(0)
   await expect(rig.field('Rotation')).toHaveValue('61')
 
   await refuseSaves(rig.h, false)
@@ -324,7 +324,7 @@ test('a save that fails says so once and keeps the edit, and the next that can b
   await expect.poll(async () => (await drafts()).length, 'the edit is saved and still kept to be recovered').toBe(0)
 })
 
-test('Discard and close over edits that could not be saved leaves the deck and the editor on the library’s slide', async () => {
+test('Discard over edits that could not be saved leaves the deck and the editor on the library’s slide', async () => {
   await rig.openEditor(ITEM)
   await refuseSaves(rig.h, true)
   await turn(70)
@@ -333,7 +333,7 @@ test('Discard and close over edits that could not be saved leaves the deck and t
   await question().getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(rig.field('Rotation')).toHaveValue('70')
   await done()
-  await question().getByRole('button', { name: 'Discard and close', exact: true }).click()
+  await question().getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(editor()).toHaveCount(0)
   await refuseSaves(rig.h, false)
 

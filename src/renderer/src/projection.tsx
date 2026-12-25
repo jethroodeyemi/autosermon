@@ -11,10 +11,12 @@ import type { ProgramState, StageLayout, Theme, TimerState } from '@shared/types
 import type { LibraryLooks } from '@shared/ipc'
 import { ProgramView } from './components/slide/ProgramView'
 import { StageView } from './components/slide/StageView'
+import { LiveOutput } from './live/LiveOutput'
 import { keepNames, keepSame, looksChanged, markNames, type NamesDue } from './components/slide/outputLooks'
 import { useAssetResolver } from './lib/assets'
 import { defaultStageLayouts } from '@shared/defaults'
-import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { sizeOf } from '@shared/sizes'
+import { isAudienceOutput, isLiveOutput, isStageOutput, stageLayoutFor } from '@shared/stage'
 import { preloadSlideFonts } from './lib/fonts'
 import { reportErrors } from './lib/reportErrors'
 import './theme/global.css'
@@ -259,11 +261,13 @@ const Projection: React.FC = () => {
    * worse than one more frame of the right thing.
    */
   const output = program.outputs.find((o) => o.id === OUTPUT_ID) ?? null
-  // Plugged into the ATEM for its graphics (Settings › Stream).
+  // Plugged into the ATEM for its graphics (Settings → Live).
   const feed = OUTPUT_ID && program.switcherFeed?.outputId === OUTPUT_ID ? program.switcherFeed : null
 
-  // Letterbox the 16:9 canvas inside whatever the projector actually is.
-  const width = Math.min(size.w, size.h * (16 / 9))
+  // The screen's own shape inside the window: all of it, but for a placeholder's window dragged to another shape.
+  const { width: screenW, height: screenH } = sizeOf(output)
+  const width = Math.min(size.w, (size.h * screenW) / screenH)
+  const timed = { seconds: timer?.remaining ?? 0, active: timer?.running ?? false, label: timer?.label ?? undefined }
 
   return (
     <div
@@ -271,12 +275,12 @@ const Projection: React.FC = () => {
         width: '100vw',
         height: '100vh',
         // The letterbox in the screen's own colour too, so a keyed livestream has no black edges.
-        background: !isStageOutput(output) && output?.background ? output.background : '#000',
+        background: isAudienceOutput(output) && output?.background ? output.background : '#000',
         display: 'grid',
         placeItems: 'center'
       }}
     >
-      {/* A stage screen faces the platform and paints its stage layout; every other screen, the program. */}
+      {/* A stage screen faces the platform and paints its stage layout; a Live screen, the switcher's picture; every other screen, the program. */}
       <ScreenGuard resetKey={program.contentAt ?? 0}>
       {isStageOutput(output) ? (
         <StageView
@@ -291,6 +295,16 @@ const Projection: React.FC = () => {
           resolveAsset={resolveAsset}
           itemName={(id) => itemNames.get(id)}
           stageLayouts={stageLayouts}
+        />
+      ) : output && isLiveOutput(output) ? (
+        <LiveOutput
+          output={output}
+          program={program}
+          themes={themes}
+          timer={timed}
+          resolveAsset={resolveAsset}
+          width={width}
+          height={(width * screenH) / screenW}
         />
       ) : (
         <ProgramView

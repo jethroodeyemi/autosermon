@@ -129,7 +129,7 @@ const mod: ServiceModule = {
       return permissions()
     })
 
-    // The disk the recordings go to, as the Recorder screen reads it: the folder chosen in Settings → Recorder, else the app's own.
+    // The disk the recordings go to, as the Live page reads it: the folder chosen in Settings → Live, else the app's own.
     context.handle('system:disk', async () =>
       diskSpace(context.settings().recorder.outputFolder.trim() || context.paths.recordings)
     )

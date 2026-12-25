@@ -99,7 +99,6 @@ export const DraftRecoveryModal: React.FC = () => {
       open={open}
       onClose={leave}
       title="Recovered changes"
-      sub="Changes that were not saved before AutoSermon closed"
       width={520}
       footer={
         <>
@@ -114,7 +113,7 @@ export const DraftRecoveryModal: React.FC = () => {
       }
     >
       {drafts.length === 0 ? (
-        <p className={s.recoverEmpty}>No unsaved changes were kept.</p>
+        <p className={s.recoverEmpty}>No unsaved changes</p>
       ) : (
         <ul className={s.recoverList} aria-label="Recovered changes">
           {drafts.map((d) => (

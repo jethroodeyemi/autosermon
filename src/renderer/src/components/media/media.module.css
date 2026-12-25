@@ -1,0 +1,85 @@
+/* What Delete asks about media files, and Clean up media. */
+
+.ask {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.all {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.list {
+  max-height: min(420px, 50vh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  /* Hundreds of pictures: only the rows in view are laid out and drawn. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--border);
+}
+
+.thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #000;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.sub {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.size {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}

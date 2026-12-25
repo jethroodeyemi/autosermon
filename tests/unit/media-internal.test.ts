@@ -24,10 +24,13 @@
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Folder, MediaAsset, ProgramState, ServiceItem, Slide } from '../../src/shared/types'
 import type { AssetHolders } from '../../src/main/services/media-use'
+
+/** The Recycle Bin: what went in it, by path, or `full` for one that takes nothing. */
+const bin = vi.hoisted(() => ({ full: false, held: new Map<string, Buffer | null>() }))
 
 vi.mock('electron', () => ({
   // Thumbnails of anything but PNG/JPEG go through a hidden window; none here.
@@ -46,10 +49,20 @@ vi.mock('electron', () => ({
       toJPEG: () => Buffer.from('thumb')
     })
   },
-  shell: { showItemInFolder: () => undefined }
+  shell: {
+    showItemInFolder: () => undefined,
+    trashItem: async (path: string) => {
+      if (bin.full) throw new Error('Failed to move item to trash')
+      const { readdirSync, readFileSync, rmSync, statSync } = await import('node:fs')
+      const { join } = await import('node:path')
+      if (statSync(path).isDirectory()) for (const name of readdirSync(path)) bin.held.set(join(path, name), readFileSync(join(path, name)))
+      else bin.held.set(path, readFileSync(path))
+      rmSync(path, { recursive: true })
+    }
+  }
 }))
 
-const { browsableMedia, isBrowsable } = await import('../../src/shared/media')
+const { browsableMedia, isBrowsable, usersText } = await import('../../src/shared/media')
 const { coerceMediaAsset, readDocument, writeDocument } = await import('../../src/main/services/formats')
 const use = await import('../../src/main/services/media-use')
 const mediaModule = (await import('../../src/main/services/media')).default
@@ -113,6 +126,8 @@ const holders = (items: ServiceItem[], more: Partial<AssetHolders> = {}): AssetH
   themes: [],
   props: [],
   messageThemes: [],
+  macros: [],
+  timers: [],
   ...more
 })
 
@@ -184,6 +199,51 @@ describe('what is using a picture', () => {
     expect([...use.assetsOnScreen(state)].sort()).toEqual(['offertory', 'postlude'])
     // A state from before the audio layer reads as nothing playing.
     expect(use.assetsOnScreen({ content: null, media: null, props: [], messages: [] } as unknown as ProgramState).size).toBe(0)
+  })
+
+  it('counts what a slide, a macro or a timer puts up or plays', () => {
+    const cue = slide('s1')
+    cue.actions = [
+      { id: 'a1', kind: 'media', assetId: 'behind' },
+      { id: 'a2', kind: 'audio', assetId: 'chime' },
+      { id: 'a3', kind: 'clear', layer: 'all' }
+    ] as never
+    const used = use.assetsInUse(
+      holders([item('i1', 'Welcome', [cue])], {
+        macros: [{ id: 'm', name: 'Walk in', actions: [{ id: 'a4', kind: 'media', assetId: 'loop' }, { id: 'a5', kind: 'audio', assetId: 'walkin' }] } as never],
+        timers: [{ id: 't', name: 'Doors', cues: [{ id: 'c', at: 0, action: { kind: 'media', assetId: 'fireworks' } }, { id: 'd', at: 60, action: { kind: 'next' } }] } as never]
+      })
+    )
+    expect([...used].sort()).toEqual(['behind', 'chime', 'fireworks', 'loop', 'walkin'])
+  })
+
+  it('says which of some files are used, and by what', () => {
+    const all = holders([item('i1', 'Welcome', [slide('s1', 'a', 'b')]), item('i2', 'Harvest', [slide('s2', 'a')])], {
+      recovery: new Set(['i2']),
+      themes: [{ id: 't', name: 'Blue', background: { type: 'image', value: '', assetId: 'c' }, layers: [] } as never],
+      macros: [{ id: 'm', name: 'Walk in', actions: [{ id: 'x', kind: 'media', assetId: 'a' }] } as never]
+    })
+    expect(use.mediaUses(all, ['a'])).toEqual({
+      used: ['a'],
+      by: [
+        { kind: 'presentation', name: 'Welcome' },
+        { kind: 'recovery', name: 'Harvest' },
+        { kind: 'macro', name: 'Walk in' }
+      ]
+    })
+    // Each user once, however many of the files it uses; a file nothing uses is not among `used`.
+    expect(use.mediaUses(all, ['b', 'a', 'c', 'spare', 'a'])).toMatchObject({ used: ['b', 'a', 'c'], by: { length: 4 } })
+    expect(use.mediaUses(all, ['spare'])).toEqual({ used: [], by: [] })
+  })
+
+  it('names what uses a file in a line, and never "and 1 more"', () => {
+    const by = (...names: string[]): Parameters<typeof usersText>[0] => names.map((name) => ({ kind: 'presentation', name }))
+    expect(usersText([])).toBe('')
+    expect(usersText(by('Welcome'))).toBe('“Welcome”')
+    expect(usersText([{ kind: 'presentation', name: 'Welcome' }, { kind: 'message theme', name: 'Bar' }])).toBe('“Welcome” and message theme “Bar”')
+    expect(usersText([{ kind: 'recovery', name: 'Harvest' }])).toBe('“Harvest” (Recovery)')
+    expect(usersText(by('A', 'B', 'C'))).toBe('“A”, “B” and “C”')
+    expect(usersText(by('A', 'B', 'C', 'D'))).toBe('“A”, “B” and 2 more')
   })
 
   it('offers only internal pictures nothing uses, and only those named', () => {
@@ -413,8 +473,10 @@ interface Harness {
   dir: string
   handlers: Map<string, Handler>
   toasts: string[]
-  library: { holders: AssetHolders; intact: boolean; purged: string[]; folders: Folder[] }
+  library: { holders: AssetHolders; intact: boolean; purged: string[]; folders: Folder[]; copies: string[] }
   program: { state: ProgramState | null }
+  /** Edits not saved yet, as the editor keeps them. */
+  drafts: unknown[]
   /** The sweep the service hands the library, called when an item leaves Recovery. */
   sweep: (candidates: Iterable<string>) => Promise<number>
 }
@@ -435,12 +497,14 @@ const register = async (): Promise<void> => {
     handle: (key: string, fn: Handler) => h.handlers.set(key, fn),
     emit: () => undefined,
     toast: (_level: string, message: string) => h.toasts.push(message),
+    invoke: async (key: string, ...args: unknown[]) => (key === 'editor:drafts' ? h.drafts : h.handlers.get(key)!(...args)),
     settings: () => ({}),
     onSettingsChanged: () => () => undefined,
     services: {
       library: {
         assetHolders: () => h.library.holders,
         intact: () => h.library.intact,
+        usedInCopies: async () => new Set(h.library.copies),
         takePurgedAssets: () => h.library.purged.splice(0),
         snapshot: async () => ({ folders: h.library.folders })
       },
@@ -470,13 +534,16 @@ beforeEach(() => {
     dir: mkdtempSync(join(tmpdir(), 'autosermon-media-unit-')),
     handlers: new Map(),
     toasts: [],
-    library: { holders: holders([]), intact: true, purged: [], folders: [] },
+    library: { holders: holders([]), intact: true, purged: [], folders: [], copies: [] },
     program: { state: null },
+    drafts: [],
     sweep: async () => 0
   }
 })
 
 afterEach(async () => {
+  bin.full = false
+  bin.held.clear()
   await mediaModule.dispose?.()
   rmSync(h.dir, { recursive: true, force: true })
 })
@@ -746,9 +813,9 @@ describe('the media store', () => {
     await call('media:reorder', [c.id], 'shelf-1')
     expect(store().get(c.id)?.folderId).toBe('shelf-1')
 
-    await call('media:delete', [a.id, b.id])
+    await call('media:delete', [a.id, b.id], 'file')
     expect(store().list().map((x) => x.id)).toEqual([c.id])
-    await call('media:delete', c.id)
+    await call('media:delete', c.id, 'file')
     expect(store().list()).toEqual([])
   })
 
@@ -766,33 +833,39 @@ describe('the media store', () => {
       audio: { assetId: playing.id, queue: [playing.id, queued.id], startedAt: 0, volume: 1 }
     } as unknown as ProgramState
 
-    await expect(call('media:delete', up.id)).rejects.toThrow('Up.png is on the screens. Clear it, then delete it.')
-    await expect(call('media:delete', [playing.id])).rejects.toThrow('Hymn.mp3 is playing. Stop it, then delete it.')
+    await expect(call('media:delete', up.id, 'file')).rejects.toThrow('“Up.png” is live. Clear it first.')
+    await expect(call('media:delete', [playing.id], 'file')).rejects.toThrow('“Hymn.mp3” is playing. Stop it first.')
+    await expect(call('media:delete', up.id, 'permanently')).rejects.toThrow('“Up.png” is live. Clear it first.')
     // Paused, it is still on the audio layer, and says so.
     h.program.state = { ...h.program.state!, audio: { ...h.program.state!.audio!, pausedAt: 12 } }
-    await expect(call('media:delete', playing.id)).rejects.toThrow('Hymn.mp3 is paused on the audio layer. Stop it, then delete it.')
+    await expect(call('media:delete', playing.id, 'file')).rejects.toThrow('“Hymn.mp3” is paused. Stop it first.')
     expect(store().list()).toHaveLength(4)
     // A selection: the rest go, a track only queued among them; what is up stays, on disk too.
-    await expect(call('media:delete', [up.id, free.id, playing.id, queued.id])).rejects.toThrow(
-      '2 of them are on the screens or playing; the rest were deleted. Clear those, then delete them.'
+    await expect(call('media:delete', [up.id, free.id, playing.id, queued.id], 'file')).rejects.toThrow(
+      '2 files are live and were not deleted.'
     )
     expect(store().list().map((x) => x.id).sort()).toEqual([up.id, playing.id].sort())
     expect(existsSync(join(h.dir, up.file))).toBe(true)
     expect(existsSync(join(h.dir, free.file))).toBe(false)
     // Several, and none went: the message says so on its own, the dock shows it as it is.
-    await expect(call('media:delete', [up.id, playing.id])).rejects.toThrow(
-      'Could not delete those files. They are on the screens or playing. Clear them, then delete them.'
+    await expect(call('media:delete', [up.id, playing.id], 'file')).rejects.toThrow(
+      'Those files are live. Clear them first.'
     )
     // One kept among several is counted in the singular.
     const spare = await store().importBuffer('Spare.png', bytesFor('spare'))
-    await expect(call('media:delete', [up.id, spare.id])).rejects.toThrow(
-      'One of them is on the screens or playing; the rest were deleted. Clear it, then delete it.'
+    await expect(call('media:delete', [up.id, spare.id], 'file')).rejects.toThrow(
+      '1 file is live and was not deleted.'
     )
     expect(store().has(spare.id)).toBe(false)
 
+    // The cue alone may go while its file is up: nothing leaves the screens.
+    await call('media:delete', up.id, 'cue')
+    expect(store().browsable().map((x) => x.id)).toEqual([playing.id])
+    expect(existsSync(join(h.dir, up.file))).toBe(true)
+
     // Cleared, they go.
     h.program.state = null
-    await call('media:delete', [up.id, playing.id])
+    await call('media:delete', [up.id, playing.id], 'file')
     expect(store().list()).toEqual([])
   })
 
@@ -821,23 +894,159 @@ describe('the media store', () => {
     rmSync(files, { recursive: true, force: true })
   })
 
-  it('takes a file slides use out of the dock without deleting it, and deletes one nothing uses', async () => {
+  it('deletes the cue alone, or the file too, as asked: never as told from whether anything uses it', async () => {
     await register()
     const used = await store().importBuffer('Used.png', bytesFor('used'))
     const spare = await store().importBuffer('Spare.png', bytesFor('spare'))
-    const themed = await store().importBuffer('Themed.png', bytesFor('themed'))
-    h.library.holders = holders([item('song', 'Song', [slide('s1', used.id)])], {
-      themes: [{ id: 'look', name: 'Look', system: false, active: true, background: { type: 'image', value: '', assetId: themed.id }, textStyle: {} as never, layers: [] } as never]
-    })
+    h.library.holders = holders([item('song', 'Song', [slide('s1', used.id)])])
+    expect(await call('media:uses', [used.id, spare.id])).toEqual({ used: [used.id], by: [{ kind: 'presentation', name: 'Song' }] })
 
-    await call('media:delete', [used.id, spare.id, themed.id])
-    // Out of the dock, but still here for the slide and the look that show them.
+    // The cue: out of the dock, the file still here, used or not. Anything unclear is this.
+    expect(await call('media:delete', [used.id, spare.id], 'cue')).toEqual({ refused: [] })
     expect(store().browsable()).toEqual([])
-    expect(store().get(used.id)?.internal).toBe(true)
-    expect(store().get(themed.id)?.internal).toBe(true)
-    expect(existsSync(join(h.dir, used.file))).toBe(true)
-    expect(store().has(spare.id)).toBe(false)
-    expect(existsSync(join(h.dir, spare.file))).toBe(false)
+    for (const one of [used, spare]) {
+      expect(store().get(one.id)?.internal).toBe(true)
+      expect(existsSync(join(h.dir, one.file))).toBe(true)
+    }
+    const third = await store().importBuffer('Third.png', bytesFor('third'))
+    await call('media:delete', third.id)
+    expect(store().get(third.id)?.internal).toBe(true)
+    expect(bin.held.size).toBe(0)
+
+    // The file: out of the library and in the bin, though a slide uses it.
+    const both = await store().importBuffer('Both.png', bytesFor('both'))
+    h.library.holders = holders([item('song', 'Song', [slide('s1', both.id)])])
+    expect(await call('media:delete', both.id, 'file')).toEqual({ refused: [] })
+    expect(store().has(both.id)).toBe(false)
+    expect(existsSync(join(h.dir, both.file))).toBe(false)
+    expect(existsSync(join(h.dir, 'thumbs', `${both.id}.jpg`))).toBe(false)
+    expect([...bin.held.values()]).toEqual([bytesFor('both')])
+  })
+
+  it('puts a file in the bin under its own name, and one that has a name already under another', async () => {
+    await register()
+    const one = await store().importBuffer('one.png', bytesFor('one'))
+    // Renamed in the app, to what no file can be called; and the ending is the file's own.
+    await call('media:update', one.id, { name: 'Easter: 10/11?' })
+    await call('media:delete', one.id, 'file')
+    // By way of a folder that stays, where the bin puts it back.
+    expect([...bin.held.keys()]).toEqual([join(h.dir, 'deleted', 'Easter 10 11.png')])
+    expect(existsSync(join(h.dir, 'deleted'))).toBe(true)
+
+    // One not yet taken in lies there under the name: the next takes another.
+    writeFileSync(join(h.dir, 'deleted', 'Loop.png'), 'something else')
+    const loop = await store().importBuffer('Loop.png', bytesFor('loop'))
+    await call('media:delete', loop.id, 'file')
+    expect([...bin.held.keys()][1]).toBe(join(h.dir, 'deleted', 'Loop (2).png'))
+  })
+
+  it('keeps a file the bin will not take, and deletes it for good only when told to', async () => {
+    await register()
+    const big = await store().importBuffer('Big.png', bytesFor('big'))
+    const other = await store().importBuffer('Other.png', bytesFor('other'))
+    bin.full = true
+    expect(await call('media:delete', [big.id, other.id], 'file')).toEqual({ refused: [big.id, other.id] })
+    for (const one of [big, other]) {
+      expect(store().browsable().some((a) => a.id === one.id), `${one.name} left the dock`).toBe(true)
+      expect(readFileSync(join(h.dir, one.file))).toEqual(bytesFor(one === big ? 'big' : 'other'))
+      expect(existsSync(join(h.dir, 'thumbs', `${one.id}.jpg`))).toBe(true)
+    }
+    expect(await call('media:delete', big.id, 'permanently')).toEqual({ refused: [] })
+    expect(store().has(big.id)).toBe(false)
+    expect(existsSync(join(h.dir, big.file))).toBe(false)
+  })
+
+  it('takes a file put back from the bin into the dock again, under the id it had', async () => {
+    await register()
+    const pic = await store().importBuffer('Sunrise.png', bytesFor('sunrise'))
+    const url = (await call<Record<string, string>>('media:urls'))[pic.id]
+    await call('media:delete', pic.id, 'file')
+    expect((await call<Record<string, string>>('media:urls'))[pic.id]).toBeUndefined()
+
+    // What Restore does: the file back where it went from.
+    for (const [path, bytes] of bin.held) writeFileSync(path, bytes!)
+    writeFileSync(join(h.dir, 'deleted', 'desktop.ini'), 'the system’s own')
+    await vi.waitFor(() => expect(store().browsable().map((a) => a.id)).toEqual([pic.id]), { timeout: 5000 })
+    expect(store().get(pic.id)).toMatchObject({ name: 'Sunrise.png', file: pic.file })
+    expect(readFileSync(join(h.dir, pic.file))).toEqual(bytesFor('sunrise'))
+    // The address is the one its slides already show.
+    expect((await call<Record<string, string>>('media:urls'))[pic.id]).toBe(url)
+    await vi.waitFor(() => expect(h.toasts).toContain('Sunrise.png restored.'))
+    expect(existsSync(join(h.dir, 'deleted', 'Sunrise.png'))).toBe(false)
+    expect(existsSync(join(h.dir, 'deleted', 'desktop.ini'))).toBe(true)
+  })
+
+  it('takes in what was put back while the app was closed', async () => {
+    mkdirSync(join(h.dir, 'deleted', 'AutoSermon unused media 2026-12-24'), { recursive: true })
+    writeFileSync(join(h.dir, 'deleted', 'Harvest.png'), bytesFor('harvest'))
+    writeFileSync(join(h.dir, 'deleted', 'AutoSermon unused media 2026-12-24', 'Flyer.png'), bytesFor('flyer'))
+    await register()
+    await vi.waitFor(() => expect(store().browsable().map((a) => a.name).sort()).toEqual(['Flyer.png', 'Harvest.png']), { timeout: 5000 })
+    await vi.waitFor(() => expect(h.toasts).toContain('2 files restored.'))
+    // The emptied folder of the clean-up goes; the one everything goes through stays.
+    expect(existsSync(join(h.dir, 'deleted', 'AutoSermon unused media 2026-12-24'))).toBe(false)
+    expect(existsSync(join(h.dir, 'deleted'))).toBe(true)
+  })
+
+  it('finds the files nothing uses and no list shows', async () => {
+    await register()
+    const kept = { internal: true }
+    const free = await store().importBuffer('Free.png', bytesFor('free'), undefined, kept)
+    const used = await store().importBuffer('Used.png', bytesFor('used'), undefined, kept)
+    const drafted = await store().importBuffer('Drafted.png', bytesFor('drafted'), undefined, kept)
+    const live = await store().importBuffer('Live.png', bytesFor('live'), undefined, kept)
+    const before = await store().importBuffer('Before.png', bytesFor('before'), undefined, kept)
+    await store().importBuffer('In the dock.png', bytesFor('dock'))
+    h.library.holders = holders([item('i1', 'Song', [slide('s1', used.id)])])
+    // An edit not saved yet: a picture just put on a slide is on no saved one.
+    h.drafts = [{ target: { kind: 'item', id: 'i2' }, doc: { slides: [slide('s2', undefined, drafted.id)] } }]
+    h.program.state = { content: null, media: { type: 'image', value: '', assetId: live.id }, props: [], messages: [] } as unknown as ProgramState
+    h.library.copies = [before.id, used.id]
+
+    const found = await call<{ ids: string[]; beforeRestore: string[] }>('media:unused')
+    expect(found.ids.sort()).toEqual([free.id, before.id].sort())
+    expect(found.beforeRestore).toEqual([before.id])
+  })
+
+  it('cleans up in one folder, and only what is unused at that moment', async () => {
+    await register()
+    const kept = { internal: true }
+    const [one, two, taken] = [
+      await store().importBuffer('Slide 1.png', bytesFor('one'), undefined, kept),
+      await store().importBuffer('Slide 1.png', bytesFor('two'), undefined, kept),
+      await store().importBuffer('Taken.png', bytesFor('taken'), undefined, kept)
+    ]
+    const mine = await store().importBuffer('Mine.png', bytesFor('mine'))
+    // Put on a slide between the list being shown and the button being pressed.
+    h.library.holders = holders([item('i1', 'Song', [slide('s1', taken.id)])])
+
+    expect(await call('media:cleanUp', [one.id, two.id, taken.id, mine.id])).toEqual({ files: 2, bytes: one.size + two.size, refused: false })
+    expect(store().list().map((a) => a.id).sort()).toEqual([taken.id, mine.id].sort())
+    const folders = new Set([...bin.held.keys()].map((path) => dirname(path)))
+    expect(folders.size).toBe(1)
+    expect(basename([...folders][0])).toMatch(/^AutoSermon unused media \d{4}-\d{2}-\d{2}$/)
+    expect([...bin.held.keys()].map((path) => basename(path)).sort()).toEqual(['Slide 1 (2).png', 'Slide 1.png'])
+    expect(await call('media:cleanUp', [one.id])).toEqual({ files: 0, bytes: 0, refused: false })
+  })
+
+  it('cleans up for good only when the bin will not take it and that is asked for', async () => {
+    await register()
+    const free = await store().importBuffer('Free.png', bytesFor('free'), undefined, { internal: true })
+    bin.full = true
+    expect(await call('media:cleanUp', [free.id])).toEqual({ files: 0, bytes: 0, refused: true })
+    expect(store().get(free.id)?.internal).toBe(true)
+    expect(existsSync(join(h.dir, free.file))).toBe(true)
+    expect(await call('media:cleanUp', [free.id], true)).toEqual({ files: 1, bytes: free.size, refused: false })
+    expect(existsSync(join(h.dir, free.file))).toBe(false)
+  })
+
+  it('offers nothing while part of the library could not be read', async () => {
+    writeIndex(3, [asset('a'.repeat(32), 'Hidden.png', { internal: true })], [])
+    await register()
+    h.library.intact = false
+    await expect(call('media:unused')).rejects.toThrow('The library could not be read. Restart AutoSermon and try again.')
+    await expect(call('media:cleanUp', ['a'.repeat(32)])).rejects.toThrow('could not be read')
+    expect(store().has('a'.repeat(32))).toBe(true)
   })
 
   it('hands the screens a video’s playback copy only when it is on disk, and forgets it with the video', async () => {
@@ -864,7 +1073,7 @@ describe('the media store', () => {
     // Named by the index, but not there: the original plays.
     expect(urls[off]).toBe(`asset://media/${off}.mp4`)
 
-    await call('media:delete', on)
+    await call('media:delete', on, 'file')
     expect(existsSync(join(h.dir, 'playback', `${on}-1080.mp4`))).toBe(false)
     expect(await call<Record<string, string>>('media:urls')).toEqual({ [off]: `asset://media/${off}.mp4` })
   })

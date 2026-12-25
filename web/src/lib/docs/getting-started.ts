@@ -114,7 +114,7 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Permissions',
-          p: 'Allow asks the system for access: the microphone for transcription and verse detection, the camera for video recording. Network cannot be requested; Check reads its state again.',
+          p: 'Allow asks the system for access: the microphone for transcription and verse detection, the camera for recording and streaming. Network cannot be requested; Check reads its state again.',
           note: 'Denied by mistake? Allow AutoSermon in the system’s privacy settings.'
         },
         {

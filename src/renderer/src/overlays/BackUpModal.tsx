@@ -56,7 +56,6 @@ export const BackUpModal: React.FC = () => {
             {media.length} {media.length === 1 ? 'file' : 'files'} · {bytes(total)}
           </span>
         </label>
-        <p className={s.quickTimerNote}>Turn off when the other computer already has the same media.</p>
       </div>
     </Modal>
   )

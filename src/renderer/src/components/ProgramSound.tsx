@@ -150,12 +150,12 @@ const AudioLayer: React.FC = () => {
         // Read when it is needed: the media list changes with every import, and the player has no other use for it.
         const media = useStore.getState().media
         const asset = media.find((a) => a.id === audio.assetId)
-        if (failed.current.size === 0) push('error', `Could not play “${asset ? title(asset.name) : 'that track'}”; convert it to MP3 and add it again.`)
+        if (failed.current.size === 0) push('error', `Could not play “${asset ? title(asset.name) : 'that track'}”. Convert it to MP3.`)
         failed.current.add(audio.assetId)
         // A track deleted since the queue was made is passed over, like one that would not play.
         const left = audio.queue.filter((id) => !failed.current.has(id) && media.some((a) => a.id === id))
         if (left.length > 0) return transport({ action: 'ended' })
-        if (failed.current.size > 1) push('error', `None of the ${failed.current.size} tracks would play; convert them to MP3 and add them again.`)
+        if (failed.current.size > 1) push('error', `Could not play ${failed.current.size} tracks. Convert them to MP3.`)
         void window.autosermon['program:clearAudio']().catch(() => undefined)
       }}
       style={{ display: 'none' }}

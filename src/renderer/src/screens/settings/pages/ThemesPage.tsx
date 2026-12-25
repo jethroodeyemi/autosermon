@@ -8,7 +8,8 @@
  */
 import React, { useMemo, useState } from 'react'
 import type { Id, Slide, Theme, ThemeCategory } from '@shared/types'
-import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg } from '@shared/defaults'
+import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, gradientBg } from '@shared/defaults'
+import { copyName } from '@shared/copy-name'
 import { themeSampleSlide } from '@shared/theming'
 import { categoryOf, isFixedCategory, themesByCategory } from '@shared/theme-categories'
 import { useStore } from '@/store'
@@ -138,7 +139,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       const copy = newTheme({
         ...t,
         id: newId(),
-        name: `${t.name} copy`,
+        name: copyName(t.name, themes.map((other) => other.name)),
         system: false,
         categoryId: t.categoryId ?? null,
         createdAt: Date.now(),
@@ -186,7 +187,6 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       if (res.ok) {
         // What an import can add, and only the items it made: main's own event brings anything else it touched.
         await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates', 'trash'], res.created.items)
-        push('success', `Imported ${res.created.themes.length} theme${res.created.themes.length === 1 ? '' : 's'}.`)
       } else if (res.error && res.error !== 'Cancelled') {
         // Closing the file picker is not a failure.
         push('error', res.error)
@@ -341,7 +341,6 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
           type="button"
           className={c.pill}
           data-new-category=""
-          title="Make a category to file themes in"
           onClick={() => setNaming({ mode: 'new', theme: null })}
         >
           + New category
@@ -370,7 +369,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                   onContextMenu={(e) => openAt(e, themeMenu(t))}
                 >
                   <div style={PREVIEW}>
-                    <SlideViewAuto transparency still slide={sampleOf(t)} resolveAsset={resolveAsset} />
+                    <SlideViewAuto transparency still frame={CANVAS} slide={sampleOf(t)} resolveAsset={resolveAsset} />
                     <div className={c.themeOverlay}>
                       <button
                         type="button"
@@ -455,7 +454,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       >
         {/* 878, not 880: the modal's own border takes the other two pixels, and a
             slide one pixel wider than its body puts a scrollbar under it. */}
-        {previewing && <SlideView transparency slide={sampleOf(previewing)} width={878} resolveAsset={resolveAsset} />}
+        {previewing && <SlideView transparency frame={CANVAS} slide={sampleOf(previewing)} width={878} resolveAsset={resolveAsset} />}
       </Modal>
 
       <PromptDialog
@@ -474,7 +473,6 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
         title={`Delete “${deleting?.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message="This cannot be undone."
         onConfirm={() => {
           if (deleting) void remove(deleting)
         }}
@@ -499,10 +497,9 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
       <ConfirmDialog
         open={removingCategory !== null}
-        title={`Delete “${removingCategory?.name ?? ''}”?`}
+        title={`Delete category “${removingCategory?.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message="Its themes are kept. They move to My themes, or to System for those that come with the app."
         onConfirm={() => {
           if (removingCategory) void removeCategory(removingCategory)
         }}

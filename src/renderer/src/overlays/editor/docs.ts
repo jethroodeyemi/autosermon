@@ -6,15 +6,19 @@
  * can tell a kept draft that holds only what the library already has without
  * loading the editor.
  */
-import type { EditorDraftRecord, Id, Layer, MessageTheme, Prop, Rect, ServiceItem, Slide, TextLayer, Theme } from '@shared/types'
+import type { EditorDraftRecord, Id, Layer, MessageTheme, Prop, Rect, ServiceItem, Slide, SlideCanvas, TextLayer, Theme } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { MAIN_SLOT, MAIN_SLOT_ID, stackKey, themeStack } from '@shared/text-slots'
+import { resizeTextRect, sizeOf, withSize } from '@shared/sizes'
+import { MAIN_SLOT_ID, mainName, stackKey, themeStack } from '@shared/text-slots'
 import type { EditorDoc } from './drafts'
 
-/** Where a theme's sample words sit when the theme leaves them where each slide has them. */
-export const THEME_TEXT_RECT: Rect = { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 }
+/** Where the sample words of a theme of `page`'s size sit when it leaves them where each slide has them. */
+export const themeTextRect = (page: SlideCanvas): Rect =>
+  resizeTextRect({ x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 }, CANVAS, page)
 
-export const themeToSlide = (theme: Theme): Slide => ({
+export const themeToSlide = (theme: Theme): Slide => withSize(sampleSlide(theme), theme.size)
+
+const sampleSlide = (theme: Theme): Slide => ({
   id: `theme:${theme.id}`,
   kind: 'text',
   title: 'Theme sample',
@@ -22,35 +26,18 @@ export const themeToSlide = (theme: Theme): Slide => ({
   transition: { kind: 'fade', duration: 220 },
   // In the order the screens draw them (Theme.stack): the theme's layers under its boxes unless put in front.
   layers: inStackOrder(theme, [
-    {
-      id: `theme:${theme.id}:text`,
-      kind: 'text',
-      // The theme's main box, by the name a slide's words are matched with (shared/text-slots.ts).
-      name: MAIN_SLOT,
-      // Where the theme puts the words, so a lower third is edited as one.
-      rect: theme.textRect ? { ...theme.textRect } : { ...THEME_TEXT_RECT },
-      rotation: theme.textRotation ?? 0,
-      opacity: theme.textOpacity ?? 1,
-      visible: true,
-      locked: false,
-      ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
-      ...(theme.textMotion ? { motion: theme.textMotion } : {}),
-      text: theme.sampleText || 'This is a line of text',
-      style: theme.textStyle,
-      highlights: [],
-      linkedKey: null
-    },
+    ...(theme.textRemoved ? [] : [mainLayer(theme)]),
     // Its named boxes, each with its sample words where it puts them.
     ...(theme.textSlots ?? []).map(
       (slot): TextLayer => ({
         id: slotLayerId(theme.id, slot.id),
         kind: 'text',
         name: slot.name,
-        rect: slot.rect ? { ...slot.rect } : { ...THEME_TEXT_RECT },
+        rect: slot.rect ? { ...slot.rect } : themeTextRect(sizeOf(theme)),
         rotation: slot.rotation ?? 0,
         opacity: slot.opacity ?? 1,
-        visible: true,
-        locked: false,
+        visible: !slot.hidden,
+        locked: slot.locked === true,
         ...(slot.entrance ? { entrance: slot.entrance } : {}),
         ...(slot.motion ? { motion: slot.motion } : {}),
         text: slot.sampleText || slot.name,
@@ -61,6 +48,27 @@ export const themeToSlide = (theme: Theme): Slide => ({
     ),
     ...theme.layers
   ])
+})
+
+export const mainLayerId = (themeId: string): string => `theme:${themeId}:text`
+
+const mainLayer = (theme: Theme): TextLayer => ({
+  id: mainLayerId(theme.id),
+  kind: 'text',
+  // The theme's main box, by the name a slide's words are matched with (shared/text-slots.ts).
+  name: mainName(theme),
+  // Where the theme puts the words, so a lower third is edited as one.
+  rect: theme.textRect ? { ...theme.textRect } : themeTextRect(sizeOf(theme)),
+  rotation: theme.textRotation ?? 0,
+  opacity: theme.textOpacity ?? 1,
+  visible: !theme.textHidden,
+  locked: theme.textLocked === true,
+  ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
+  ...(theme.textMotion ? { motion: theme.textMotion } : {}),
+  text: theme.sampleText || 'This is a line of text',
+  style: theme.textStyle,
+  highlights: [],
+  linkedKey: null
 })
 
 /** The editor's key for one of a theme's pieces in its stack (Theme.stack). */
@@ -84,13 +92,14 @@ export const buildDoc = (item: ServiceItem | null, theme: Theme | null): EditorD
     ? { slides: [themeToSlide(theme)], name: theme.name, artist: '', copyright: '', ccli: '' }
     : {
         slides: item?.slides ?? [],
+        ...(item?.size ? { size: item.size } : {}),
         name: item?.name ?? '',
         artist: item?.artist ?? '',
         copyright: item?.copyright ?? '',
         ccli: item?.ccli ?? ''
       }
 
-/** A theme's own words: the one text box every theme has, found by the id themeToSlide gives it. */
+/** A theme's main text box, found by the id themeToSlide gives it. */
 export const isSampleLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.endsWith(':text')
 
 /** A theme's named text boxes beside its main one: their ids carry the box's own id after this mark. */

@@ -184,7 +184,7 @@ test('a clip on the media layer is heard from a screen that paints the media', a
   await invoke(h.page, 'program:clearMedia')
 })
 
-test('the Stream page draws the clip in its tiles and monitors without its sound', async () => {
+test('the Live page draws the clip in its tiles and monitors without its sound', async () => {
   test.setTimeout(120_000)
   const file = join(mkdtempSync(join(tmpdir(), 'autosermon-e2e-132-stream-')), 'loud.webm')
   writeFileSync(file, await recordClip(h.page))
@@ -192,9 +192,9 @@ test('the Stream page draws the clip in its tiles and monitors without its sound
   expect(clip?.kind, 'the recorded clip did not import as a video').toBe('video')
 
   // This computer as the switcher: the slides are a source, drawn in their tile, and on a monitor while on Preview or Program.
-  await invoke(h.page, 'settings:patch', { stream: { switcher: 'app', sender: 'app', cameras: [], overlayOutputId: null, auto: { mode: 'off' } } })
+  await invoke(h.page, 'settings:patch', { stream: { switcher: 'app', sender: 'app', auto: { mode: 'off' } } })
   await invoke(h.page, 'program:showMedia', { type: 'video', value: '', assetId: clip.id, fit: 'cover', loop: true, autoplay: true, muted: false })
-  await goTo(h.page, 'stream')
+  await goTo(h.page, 'live')
 
   const drawn = (): Promise<Clips> =>
     h.page.evaluate(() => {
@@ -205,8 +205,8 @@ test('the Stream page draws the clip in its tiles and monitors without its sound
         playing: all.filter((v) => !v.paused && v.readyState >= 2).length
       }
     })
-  await expect.poll(async () => (await drawn()).count, { timeout: 20_000, message: 'the Stream page draws no picture of the clip' }).toBeGreaterThan(0)
-  expect((await drawn()).unmuted, 'a picture on the Stream page plays the clip\'s sound').toBe(0)
+  await expect.poll(async () => (await drawn()).count, { timeout: 20_000, message: 'the Live page draws no picture of the clip' }).toBeGreaterThan(0)
+  expect((await drawn()).unmuted, 'a picture on the Live page plays the clip\'s sound').toBe(0)
 
   await invoke(h.page, 'program:clearMedia')
   await goTo(h.page, 'service')

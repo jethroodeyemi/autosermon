@@ -1,12 +1,16 @@
 /**
- * Canvas inspector: the two guides that change how the stage behaves —
- * safe-area framing and grid snapping. The canvas is the 1920×1080 slide every
- * screen shows (EditorCanvas SURFACE).
+ * Canvas inspector: the size of what is edited — every slide of a
+ * presentation, or the theme, the prop or the message theme — and the guides
+ * that change how the stage behaves.
  */
 import React from 'react'
+import type { SlideCanvas } from '@shared/types'
+import { SizeSelect } from '@/components/SizePicker'
 import s from './editor.module.css'
 
 export interface InspectorCanvasProps {
+  size: SlideCanvas
+  onSize: (size: SlideCanvas) => void
   safeArea: boolean
   snap: boolean
   guides: boolean
@@ -15,8 +19,22 @@ export interface InspectorCanvasProps {
   onGuides: (on: boolean) => void
 }
 
-export const InspectorCanvas: React.FC<InspectorCanvasProps> = ({ safeArea, snap, guides, onSafeArea, onSnap, onGuides }) => (
+export const InspectorCanvas: React.FC<InspectorCanvasProps> = ({
+  size,
+  onSize,
+  safeArea,
+  snap,
+  guides,
+  onSafeArea,
+  onSnap,
+  onGuides
+}) => (
   <>
+    <label className={s.fieldLabel}>
+      Size
+      <SizeSelect size="md" screens value={size} onChange={onSize} aria-label="Size" />
+    </label>
+
     <label className={s.check}>
       <input type="checkbox" checked={safeArea} onChange={(e) => onSafeArea(e.target.checked)} />
       Show safe-area guides

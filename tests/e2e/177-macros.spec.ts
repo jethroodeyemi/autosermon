@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { textSlide } from '../../src/shared/defaults'
-import type { Macro, MacroCollection, ProgramState, Prop, SlideAction } from '../../src/shared/types'
+import type { Macro, MacroCollection, ProgramState, Prop, SlideAction, StreamState } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -44,11 +44,11 @@ const tile = (name: string): Locator => tab().locator('[data-macro-tile]').filte
 const dialog = (): Locator => h.page.getByRole('dialog', { name: 'Edit macro' })
 const menuItem = (name: RegExp): Locator => h.page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: name }).first()
 
-/** Walks an open menu: every name but the last is a submenu to open. */
+/** Walks an open menu: every name but the last is a submenu to open. Each name is looked for in the menu just opened: two of them hold an Audio. */
 async function walk(path: RegExp[]): Promise<void> {
   await h.page.waitForSelector('[role="menu"]', { timeout: 5000 })
   for (const [i, name] of path.entries()) {
-    const entry = menuItem(name)
+    const entry = h.page.locator('[role="menu"]').nth(i).locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: name }).first()
     await expect(entry, `no ${name} in the menu`).toBeVisible()
     if (i < path.length - 1) await entry.hover()
     else await entry.click()
@@ -214,25 +214,78 @@ test('the right-click menu: color, icon, startup, rename, duplicate, a macro in 
   await expect(tile('Welcome')).toBeVisible()
 
   await onTile('Welcome', [/^Duplicate$/])
-  await expect(tile('Welcome 2')).toBeVisible()
-  expect(await kindsOf('Welcome 2')).toEqual(['clear', 'prop'])
+  await expect(tile('Welcome copy')).toBeVisible()
+  expect(await kindsOf('Welcome copy')).toEqual(['clear', 'prop'])
 
   // A macro can run another, never itself: the copy's Macro menu lists the original only.
-  await tile('Welcome 2').click({ button: 'right' })
+  await tile('Welcome copy').click({ button: 'right' })
   await menuItem(/^Add action›$/).hover()
   await menuItem(/^Macro›$/).hover()
   await expect(menuItem(/^Welcome$/)).toBeVisible()
-  await expect(menuItem(/^Welcome 2$/)).toHaveCount(0)
+  await expect(menuItem(/^Welcome copy$/)).toHaveCount(0)
   await menuItem(/^Welcome$/).click()
-  await expect.poll(() => kindsOf('Welcome 2')).toEqual(['clear', 'prop', 'macro'])
+  await expect.poll(() => kindsOf('Welcome copy')).toEqual(['clear', 'prop', 'macro'])
   const welcome = await macroNamed('Welcome')
-  expect((await macroNamed('Welcome 2'))?.actions[2]).toMatchObject({ kind: 'macro', macroId: welcome?.id })
+  expect((await macroNamed('Welcome copy'))?.actions[2]).toMatchObject({ kind: 'macro', macroId: welcome?.id })
 
-  await onTile('Welcome 2', [/^Delete$/])
-  const confirm = h.page.getByRole('dialog', { name: 'Delete “Welcome 2”?' })
+  await onTile('Welcome copy', [/^Delete$/])
+  const confirm = h.page.getByRole('dialog', { name: 'Delete “Welcome copy”?' })
   await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
-  await expect(tile('Welcome 2')).toHaveCount(0)
-  expect(await macroNamed('Welcome 2')).toBeUndefined()
+  await expect(tile('Welcome copy')).toHaveCount(0)
+  expect(await macroNamed('Welcome copy')).toBeUndefined()
+})
+
+test('the Live page’s switcher: its keys are in the menu, and one click does them in order', async () => {
+  const now = Date.now()
+  await invoke(h.page, 'macros:save', { id: `${P}-switch`, name: 'Slides with the lyrics key', color: '#5b8def', icon: 'macro', startup: false, createdAt: now, updatedAt: now, actions: [] })
+  await invoke(h.page, 'settings:patch', { stream: { switcher: 'app', auto: { mode: 'off' } } })
+  const panel = async (): Promise<StreamState['switcher']> => (await invoke<StreamState>(h.page, 'stream:state')).switcher
+  await invoke(h.page, 'stream:command', { kind: 'program', source: 'bars' })
+  // A key goes on air only with something in it.
+  await invoke(h.page, 'stream:command', { kind: 'dsk', dsk: 0, set: { fill: 'color:1' } })
+
+  await expect(tile('Slides with the lyrics key')).toBeVisible()
+  for (const path of [
+    [/^Preview›$/, /^Slides$/],
+    [/^Transition›$/, /^Wipe$/],
+    [/^Auto \(Preview to Program\)$/],
+    [/^Key›$/, /^DSK 1›$/, /^On$/],
+    [/^Picture in picture›$/, /^Top left$/],
+    [/^Super source›$/, /^Four$/],
+    [/^Audio›$/, /^Slides›$/, /^On$/]
+  ])
+    await onTile('Slides with the lyrics key', [/^Add action›$/, /^Switcher›$/, ...path])
+  await expect
+    .poll(async () => (await macroNamed('Slides with the lyrics key'))?.actions.map(({ id: _id, ...rest }) => rest))
+    .toEqual([
+      { kind: 'switcher', op: 'preview', source: 'slides' },
+      { kind: 'switcher', op: 'style', style: 'wipe' },
+      { kind: 'switcher', op: 'auto' },
+      { kind: 'switcher', op: 'dsk', index: 0, on: true },
+      { kind: 'switcher', op: 'pip', position: 'topLeft' },
+      { kind: 'switcher', op: 'super', layout: 'four' },
+      { kind: 'switcher', op: 'audio', channel: 'app', mix: 'on' }
+    ])
+  // An ATEM's own macros are offered only with an ATEM.
+  await tile('Slides with the lyrics key').click({ button: 'right' })
+  await menuItem(/^Add action›$/).hover()
+  await menuItem(/^Switcher›$/).hover()
+  await expect(menuItem(/^Fade to black$/)).toBeVisible()
+  await expect(menuItem(/^ATEM macro/)).toHaveCount(0)
+  await h.page.keyboard.press('Escape')
+  await h.page.keyboard.press('Escape')
+  await h.page.keyboard.press('Escape')
+  await expect(h.page.locator('[role="menu"]')).toHaveCount(0)
+
+  await tile('Slides with the lyrics key').click()
+  await expect.poll(async () => (await panel()).program).toBe('slides')
+  const after = await panel()
+  expect(after.transition.style).toBe('wipe')
+  expect(after.dsks[0]!.onAir).toBe(true)
+  expect(after.keys[0]).toMatchObject({ onAir: true, type: 'dve' })
+  expect(after.super!.boxes.filter((b) => b.on)).toHaveLength(4)
+  expect(after.audio!.channels.find((c) => c.id === 'app')!.mix).toBe('on')
+  await invoke(h.page, 'macros:delete', `${P}-switch`)
 })
 
 test('filter, list view and tile size', async () => {
@@ -286,7 +339,7 @@ test('collections: new, add to, remove from, move to, and delete keeps the macro
   await collection.selectOption({ label: 'Sunday' })
   await tab().getByRole('button', { name: 'Collection options' }).click()
   await walk([/^Delete collection$/])
-  await h.page.getByRole('dialog', { name: 'Delete “Sunday”?' }).getByRole('button', { name: 'Delete', exact: true }).click()
+  await h.page.getByRole('dialog', { name: 'Delete collection “Sunday”?' }).getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(collection.locator('option')).toHaveText(['Default collection'])
   expect(await collectionsOf('Welcome')).toEqual(['Default collection'])
   await expect(tile('Welcome')).toBeVisible()

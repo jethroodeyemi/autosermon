@@ -400,7 +400,7 @@ export const gate = (
         allowed: false,
         reason: 'signin',
         needs,
-        message: `${label} needs an AutoSermon account${needs ? ` on ${needs.name}` : ''}.`
+        message: needs ? `${label} is included with ${needs.name}.` : `${label} needs an account.`
       }
     }
     return {
@@ -420,8 +420,8 @@ export const gate = (
         needs: nextPlanUp(plan, account),
         message:
           metered === 'credits'
-            ? `You have used every AI credit in this ${plan.limits.creditPeriod}.`
-            : `You have used every cloud transcription minute on ${plan.name}.`
+            ? `No AI credits left this ${plan.limits.creditPeriod}.`
+            : 'No cloud transcription minutes left.'
       }
     }
   }
@@ -435,7 +435,7 @@ export const gate = (
 export const CLOUD_SIGN_IN = 'Sign in for AutoSermon Cloud, or add an AI provider key.'
 
 /** A lapsed subscription is refused Cloud rather than dropped to Free's credits. */
-export const CLOUD_INACTIVE = 'Your AutoSermon subscription is inactive; update billing in the workspace.'
+export const CLOUD_INACTIVE = 'Your subscription is inactive. Update your billing details.'
 
 /** The refusal once the window's credits are gone. The gateway sends the same words. */
 export const creditsSpentMessage = (plan: Plan, from?: PlanSource): string => {
@@ -443,7 +443,7 @@ export const creditsSpentMessage = (plan: Plan, from?: PlanSource): string => {
   const window = `This ${plan.limits.creditPeriod}’s AI credits are used up`
   return up
     ? `${window}; upgrade to ${up.name} or add an AI provider key.`
-    : `${window}; add an AI provider key to keep going.`
+    : `${window}; add an AI provider key.`
 }
 
 /**

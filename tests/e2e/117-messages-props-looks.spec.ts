@@ -2,18 +2,19 @@
  * The Messages pane, the Props pane and the Looks card: the keys, fields and
  * edge cases an operator reaches, and what the screens paint.
  *
- * 94 to 97 cover the happy paths. This covers what they leave out: a message
- * that cannot go up yet, keys on the Edit pencil, fields with a limit, an open
- * message changed from elsewhere, saves that fail. Run against real output
+ * 94 to 97 cover the happy paths. This covers what they leave out: a click on
+ * a message that must not put it up, one that cannot go up yet, keys on both of
+ * its buttons, fields with a limit, an open message changed from elsewhere,
+ * saves that fail. Run against real output
  * windows (two placeholders), because what matters is what they paint.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import { textSlide } from '../../src/shared/defaults'
-import type { Message, Output, ProgramState, Prop } from '../../src/shared/types'
+import type { Message, Output, ProgramState, Prop, ServiceItem } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -64,7 +65,10 @@ const banner = (over: Partial<Message>): Message => ({
 
 const row = (id: string): Locator => h.page.locator(`[data-message-row="${id}"]`)
 const detail = (id: string): Locator => h.page.locator(`[data-message-detail="${id}"]`)
-const pencil = (id: string): Locator => row(id).locator('button[aria-label^="Edit"]')
+/** A message's name: a click opens it, and closes it again. */
+const opener = (id: string): Locator => row(id).locator('button[aria-expanded]').first()
+/** Its Show button, which is Hide while it is up. */
+const show = (id: string): Locator => row(id).getByRole('button', { name: /^(Show|Hide) / })
 
 /**
  * Makes the main process refuse the given IPC keys, the way a full disk or a
@@ -122,25 +126,48 @@ test.afterAll(async () => {
 })
 
 test.describe('messages', () => {
-  test('a click on a message with an empty fill-in opens it on that field and shows nothing', async () => {
+  test('a click on a message opens it and another closes it, and neither puts it up', async () => {
+    // One that could go up as it is: a click used to show it, and an operator who meant to change it put it on the screens.
+    const win = await awaitWindow(A.id)
+    await invoke(h.page, 'messages:save', banner({}))
+    await expect(opener(`${P}-msg`)).toHaveAttribute('aria-expanded', 'false')
+    await opener(`${P}-msg`).click()
+    await expect(detail(`${P}-msg`)).toBeVisible()
+    await expect(opener(`${P}-msg`)).toHaveAttribute('aria-expanded', 'true')
+    await opener(`${P}-msg`).click()
+    await expect(detail(`${P}-msg`)).toHaveCount(0)
+    // A double-click is one click: open, not opened and closed again.
+    await opener(`${P}-msg`).dblclick()
+    await expect(detail(`${P}-msg`)).toBeVisible()
+    // Another opened takes its place.
+    await opener('msg-announcement').click()
+    await expect(detail('msg-announcement')).toBeVisible()
+    await expect(detail(`${P}-msg`)).toHaveCount(0)
+    await opener('msg-announcement').click()
+    await h.page.waitForTimeout(400)
+    expect(await upIds()).toEqual([])
+    expect(await painted(win)).not.toContain(`${P} words`)
+  })
+
+  test('Show on a message with an empty fill-in opens it on that field and shows nothing', async () => {
     const win = await awaitWindow(A.id)
     expect((await saved('msg-nursery'))?.values).toEqual({})
-    await row('msg-nursery').click()
+    await show('msg-nursery').click()
     await expect(detail('msg-nursery')).toBeVisible()
     await expect(detail('msg-nursery').locator('input[aria-label="Child"]')).toBeFocused()
     await h.page.waitForTimeout(400)
     expect(await upIds()).toEqual([])
     expect(await painted(win)).not.toContain('Parent of')
-    // Typed and shown from the detail, it goes up with the name in it.
+    // Typed, it goes up with the name in it.
     await detail('msg-nursery').locator('input[aria-label="Child"]').fill('Sam')
-    await detail('msg-nursery').getByRole('button', { name: 'Show', exact: true }).click()
+    await show('msg-nursery').click()
     await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Sam, please come to the nursery')
     await invoke(h.page, 'program:clear')
   })
 
   test('a message with no words opens on its text instead of going up', async () => {
     await invoke(h.page, 'messages:save', banner({ id: `${P}-empty`, name: `${P} Empty`, text: '' }))
-    await row(`${P}-empty`).click()
+    await show(`${P}-empty`).click()
     await expect(detail(`${P}-empty`)).toBeVisible()
     await expect(detail(`${P}-empty`).getByLabel('Message text')).toBeFocused()
     expect(await upIds()).toEqual([])
@@ -168,41 +195,58 @@ test.describe('messages', () => {
     expect((await saved('msg-nursery'))?.values).toEqual({ Child: 'Eve' })
     // A second toggle takes it down: a message that is up never needs its values.
     expect(await invoke(h.page, 'program:toggleMessage', 'msg-nursery')).toBe(false)
-    // Remembered, it goes up from a bare click.
+    // Remembered, it goes up with nothing typed.
     expect(await invoke(h.page, 'program:toggleMessage', 'msg-nursery')).toBe(true)
     await invoke(h.page, 'program:clear')
   })
 
-  test('Enter and Space on the Edit pencil open the message and put nothing up', async () => {
+  test('Enter on a message opens and closes it, and on its Show button puts it up and takes it down; Space is the deck’s', async () => {
     await invoke(h.page, 'messages:save', banner({}))
     await expect(row(`${P}-msg`)).toBeVisible()
-    // Counts the Spaces that reach the app's own keys, where Space advances the deck.
-    await h.page.evaluate(() => {
-      const w = window as unknown as { __spaces?: number }
-      w.__spaces = 0
-      window.addEventListener('keydown', (e) => { if (e.key === ' ') w.__spaces = (w.__spaces ?? 0) + 1 })
-    })
-    const spaces = (): Promise<number> => h.page.evaluate(() => (window as unknown as { __spaces?: number }).__spaces ?? 0)
-    await pencil(`${P}-msg`).focus()
+    const deck = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.slides.length > 2)!
+    await h.page.evaluate((id) => {
+      ;(window as unknown as { __STORE__: { getState: () => { setActiveItem: (i: string) => void; goLiveSlide: (i: string, at: number) => void } } }).__STORE__.getState().setActiveItem(id)
+      ;(window as unknown as { __STORE__: { getState: () => { goLiveSlide: (i: string, at: number) => void } } }).__STORE__.getState().goLiveSlide(id, 0)
+    }, deck.id)
+    const liveSlide = async (): Promise<number | null> => {
+      const c = (await program()).content
+      return c?.type === 'slide' ? c.slideIndex : null
+    }
+    await expect.poll(liveSlide).toBe(0)
+
+    await opener(`${P}-msg`).focus()
     await h.page.keyboard.press('Enter')
     await expect(detail(`${P}-msg`)).toBeVisible()
-    await h.page.waitForTimeout(400)
-    expect(await upIds(), 'Enter on the pencil put the message up').toEqual([])
-    await h.page.keyboard.press('Space')
+    await h.page.keyboard.press('Enter')
     await expect(detail(`${P}-msg`)).toHaveCount(0)
     await h.page.waitForTimeout(400)
-    expect(await upIds(), 'Space on the pencil put the message up').toEqual([])
-    // The row itself still answers both keys.
-    await row(`${P}-msg`).focus()
+    expect(await upIds(), 'a key on the message’s name put it up').toEqual([])
+    await h.page.keyboard.press('Tab')
+    await expect(show(`${P}-msg`)).toBeFocused()
     await h.page.keyboard.press('Enter')
     await expect.poll(upIds).toEqual([`${P}-msg`])
-    await h.page.keyboard.press('Space')
+    await h.page.keyboard.press('Enter')
     await expect.poll(upIds).toEqual([])
-    expect(await spaces(), 'a Space meant for the message also advanced the deck').toBe(0)
+    expect(await liveSlide()).toBe(0)
+
+    // The key that runs the service, from here as from every other button: the
+    // row used to keep it after a click, and the next Space took the message
+    // down instead of moving the deck on.
+    await show(`${P}-msg`).click()
+    await expect.poll(upIds).toEqual([`${P}-msg`])
+    await h.page.keyboard.press('Space')
+    await expect.poll(liveSlide).toBe(1)
+    expect(await upIds()).toEqual([`${P}-msg`])
+    await opener(`${P}-msg`).click()
+    await h.page.keyboard.press('Space')
+    await expect.poll(liveSlide).toBe(2)
+    await expect(detail(`${P}-msg`), 'Space closed the message').toBeVisible()
+    await opener(`${P}-msg`).click()
+    await invoke(h.page, 'program:clear')
   })
 
   test('the words are capped at what the library keeps, and a fill-in at its own limit', async () => {
-    await pencil('msg-nursery').click()
+    await opener('msg-nursery').click()
     const box = detail('msg-nursery')
     const text = box.getByLabel('Message text')
     await text.fill('x'.repeat(2000))
@@ -219,13 +263,13 @@ test.describe('messages', () => {
     await child.press('y')
     expect((await child.inputValue()).length).toBe(200)
     await child.fill('')
-    await pencil('msg-nursery').click()
+    await opener('msg-nursery').click()
     await expect(box).toHaveCount(0)
   })
 
   test('words typed and then another change are both kept', async () => {
     await invoke(h.page, 'messages:save', banner({ text: 'Old words' }))
-    await pencil(`${P}-msg`).click()
+    await opener(`${P}-msg`).click()
     const box = detail(`${P}-msg`)
     await expect(box.getByLabel('Message text')).toHaveValue('Old words')
     // The field loses focus and the theme changes in the same instant, as a click on the theme does.
@@ -257,24 +301,24 @@ test.describe('messages', () => {
     await invoke(h.page, 'messages:save', { ...(await saved(`${P}-msg`))!, values: { Who: 'Bea' }, dismiss: 'manual' })
     await expect(box.locator('input[aria-label="Who"]')).toHaveValue('Bea')
     await expect(box.getByLabel('Seconds')).toBeDisabled()
-    await pencil(`${P}-msg`).click()
+    await opener(`${P}-msg`).click()
     await expect(box).toHaveCount(0)
   })
 
   test('a save that fails says so, and Show does not go up without the words saved', async () => {
     const win = await awaitWindow(A.id)
-    await pencil(`${P}-msg`).click()
+    await opener(`${P}-msg`).click()
     const box = detail(`${P}-msg`)
     await failing(['messages:save'])
     await box.getByLabel('Message text').fill('Typed but not saved')
     await box.getByLabel('Message text').blur()
     await expect(h.page.getByText(/Could not save/).first()).toBeVisible()
-    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await show(`${P}-msg`).click()
     await h.page.waitForTimeout(500)
     expect(await upIds(), 'Show put up words that were never saved').toEqual([])
     expect(await painted(win)).not.toContain('Typed but not saved')
     await failing([])
-    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await show(`${P}-msg`).click()
     await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Typed but not saved')
     expect((await saved(`${P}-msg`))?.text).toBe('Typed but not saved')
     await invoke(h.page, 'program:clear')
@@ -283,13 +327,13 @@ test.describe('messages', () => {
   test('a rename, a delete and Clear that fail say so', async () => {
     await failing(['messages:save', 'messages:delete', 'program:clearMessages'])
     // Rename from the menu.
-    await row(`${P}-msg`).click({ button: 'right' })
+    await opener(`${P}-msg`).click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Rename' }).click()
     await h.page.getByRole('dialog').getByRole('textbox').fill(`${P} Renamed`)
     await h.page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click()
     await expect(h.page.getByText(/Could not rename/).first()).toBeVisible()
     // Delete.
-    await row(`${P}-msg`).click({ button: 'right' })
+    await opener(`${P}-msg`).click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Delete' }).click()
     await h.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
     await expect(h.page.getByText(/Could not delete/).first()).toBeVisible()
@@ -306,7 +350,7 @@ test.describe('messages', () => {
 
   test('Add token puts a timer, Clock and a named fill-in at the caret, and {Timer} brings the timer into the message', async () => {
     await invoke(h.page, 'messages:save', banner({ id: `${P}-insert`, name: `${P} Insert`, text: 'Welcome' }))
-    await pencil(`${P}-insert`).click()
+    await opener(`${P}-insert`).click()
     const box = detail(`${P}-insert`)
     const text = box.getByLabel('Message text')
     await expect(box.locator('[data-message-timer]'), 'a message without {Timer} shows the timer').toHaveCount(0)
@@ -340,12 +384,14 @@ test.describe('messages', () => {
     await invoke(h.page, 'messages:delete', `${P}-insert`).catch(() => undefined)
   })
 
-  test('Theme select changes the saved theme and the preview paints that theme', async () => {
+  test('Theme select changes the saved theme, and its picture beside it, no larger than a line of the list, is that theme', async () => {
     await invoke(h.page, 'messages:save', banner({ id: `${P}-theme`, name: `${P} Theme`, text: 'Theme words' }))
-    await pencil(`${P}-theme`).click()
+    await opener(`${P}-theme`).click()
     const box = detail(`${P}-theme`)
-    const preview = box.locator('[class*="preview"]')
+    const preview = box.locator('[data-message-theme]')
     await expect(preview).toContainText('Theme words')
+    // It filled the pane's width, and what there is to type was below it.
+    expect((await preview.boundingBox())!.width).toBeLessThan(100)
 
     await box.getByLabel('Theme').selectOption('msgtheme-alert')
     await expect.poll(async () => (await saved(`${P}-theme`))?.themeId).toBe('msgtheme-alert')
@@ -357,7 +403,7 @@ test.describe('messages', () => {
   test('Dismiss: Manually keeps a message up; After + Seconds takes it down on its own', async () => {
     const win = await awaitWindow(A.id)
     await invoke(h.page, 'messages:save', banner({ id: `${P}-dismiss`, name: `${P} Dismiss`, text: 'Dismiss words' }))
-    await pencil(`${P}-dismiss`).click()
+    await opener(`${P}-dismiss`).click()
     const box = detail(`${P}-dismiss`)
     await expect(box.getByRole('tab', { name: 'Manually', exact: true })).toHaveAttribute('aria-selected', 'true')
 
@@ -367,7 +413,7 @@ test.describe('messages', () => {
     await seconds.press('Enter')
     await expect.poll(async () => (await saved(`${P}-dismiss`))?.dismiss).toBe(1)
 
-    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await show(`${P}-dismiss`).click()
     await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Dismiss words')
     expect(await upIds()).toContain(`${P}-dismiss`)
     // Nobody asked for it to come down; the timer set up when it was shown does it.
@@ -377,11 +423,12 @@ test.describe('messages', () => {
     // Back to Manually: showing it again leaves it up until Hide is clicked.
     await box.getByRole('tab', { name: 'Manually', exact: true }).click()
     await expect.poll(async () => (await saved(`${P}-dismiss`))?.dismiss).toBe('manual')
-    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await show(`${P}-dismiss`).click()
     await expect.poll(upIds).toContain(`${P}-dismiss`)
     await h.page.waitForTimeout(1500)
     expect(await upIds(), 'a manual message came down on its own').toContain(`${P}-dismiss`)
-    await box.getByRole('button', { name: 'Hide', exact: true }).click()
+    await expect(show(`${P}-dismiss`)).toHaveText('Hide')
+    await show(`${P}-dismiss`).click()
     await expect.poll(upIds).not.toContain(`${P}-dismiss`)
     await expect.poll(() => painted(win)).not.toContain('Dismiss words')
     await invoke(h.page, 'messages:delete', `${P}-dismiss`).catch(() => undefined)
@@ -473,6 +520,8 @@ test.describe('messages pane', () => {
   const PM = '117q'
   const pane = (): Locator => h.page.locator('[data-rail-pane]')
   const msgRow = (id: string): Locator => pane().locator(`[data-message-row="${id}"]`)
+  /** Its name, which a right-click is on: under it, once it is open, are fields. */
+  const msgHead = (id: string): Locator => msgRow(id).locator('button[aria-expanded]').first()
   const contextMenu = (): Locator => h.page.getByRole('menu').last()
 
   test.beforeAll(async () => {
@@ -508,30 +557,30 @@ test.describe('messages pane', () => {
   })
 
   test('The menu Shows, Hides, Edits, Duplicates, Renames and Deletes a message', async () => {
-    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await msgHead(`${PM}-alpha`).click({ button: 'right' })
     await contextMenu().getByRole('menuitem', { name: 'Show', exact: true }).click()
     await expect.poll(upIds).toContain(`${PM}-alpha`)
-    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await msgHead(`${PM}-alpha`).click({ button: 'right' })
     await contextMenu().getByRole('menuitem', { name: 'Hide', exact: true }).click()
     await expect.poll(upIds).not.toContain(`${PM}-alpha`)
 
-    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await msgHead(`${PM}-alpha`).click({ button: 'right' })
     await contextMenu().getByRole('menuitem', { name: 'Edit', exact: true }).click()
     await expect(h.page.locator(`[data-message-detail="${PM}-alpha"]`)).toBeVisible()
 
     const before = (await library()).length
-    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await msgHead(`${PM}-alpha`).click({ button: 'right' })
     await contextMenu().getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
     await expect.poll(async () => (await library()).length).toBe(before + 1)
     const copy = (await library()).find((m) => m.id !== `${PM}-alpha` && m.id !== `${PM}-beta` && m.name.startsWith(PM))!
 
-    await msgRow(copy.id).click({ button: 'right' })
+    await msgHead(copy.id).click({ button: 'right' })
     await contextMenu().getByRole('menuitem', { name: 'Rename', exact: true }).click()
     await h.page.getByRole('dialog').getByRole('textbox').fill(`${PM} renamed`)
     await h.page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click()
     await expect(msgRow(copy.id)).toContainText(`${PM} renamed`)
 
-    await msgRow(copy.id).click({ button: 'right' })
+    await msgHead(copy.id).click({ button: 'right' })
     await contextMenu().getByRole('menuitem', { name: 'Delete', exact: true }).click()
     await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(async () => (await library()).some((m) => m.id === copy.id)).toBe(false)

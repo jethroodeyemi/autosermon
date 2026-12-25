@@ -109,7 +109,7 @@ test('serves the library’s media to the browser display', async () => {
   expect(res.status).toBe(200)
   expect(Buffer.from(await res.arrayBuffer()).equals(png), 'the bytes served are not the file').toBe(true)
   expect((await fetch(`${base}/asset/no-such-asset`)).status).toBe(404)
-  await invoke(h.page, 'media:delete', asset.id).catch(() => undefined)
+  await invoke(h.page, 'media:delete', asset.id, 'permanently').catch(() => undefined)
 })
 
 test('the index names this machine and links to all three pages', async () => {

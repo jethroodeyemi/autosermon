@@ -93,7 +93,7 @@ describe('what the operator reads when the gateway says no', () => {
 
   it.each([
     [402, 'This week’s AI credits are used up; upgrade to Standard or add an AI provider key.'],
-    [403, 'Your AutoSermon subscription is inactive; update billing in the workspace.'],
+    [403, 'Your subscription is inactive. Update your billing details.'],
     [403, 'Your Free plan covers 1 device for AutoSermon Cloud; sign one out in the workspace or upgrade.'],
     [429, 'Too many AI requests from this computer; try again in a minute.'],
     [401, 'Sign in again to use AutoSermon Cloud.']

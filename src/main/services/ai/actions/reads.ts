@@ -12,8 +12,10 @@
  */
 import { formatPlanPrice, monthlyFigure, sellablePlans, type Plan } from '@shared/entitlements'
 import { messageFields } from '@shared/messages'
+import { itemSize, sizeOf } from '@shared/sizes'
+import { isLiveOutput, isStageOutput } from '@shared/stage'
 import { describeSlideAction } from '@shared/slide-actions'
-import type { Layer, NoteBoxes, ProgramContent, Session, Slide, SlideAction, Theme, TimerCue, VerseBoxes } from '@shared/types'
+import type { Layer, NoteBoxes, ProgramContent, Session, Slide, SlideAction, SlideCanvas, Theme, TimerCue, VerseBoxes } from '@shared/types'
 import { scheduleTimer } from '@shared/timers'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { themesByCategory } from '@shared/theme-categories'
@@ -23,7 +25,7 @@ import { actionNamesFor, layerSummary, slideWords } from './build'
 import * as R from './resolve'
 import { SETTINGS_BY_ACTION, SETTINGS_GUIDE, redactSettings } from './settings-guide'
 import { ActionError, type ActionEnv } from './types'
-import { keyedOnAir } from '@shared/stream'
+import { keyedOnAir, sourceName, switcherCameras } from '@shared/stream'
 import { framingWords } from '@shared/framing'
 
 export interface ReadParams {
@@ -74,7 +76,7 @@ export const MAIN_SCOPES: Record<string, string> = {
   theme: 'One theme (id).',
   stage_layouts: 'Stage layouts with their objects.',
   stage_layout: 'One stage layout (id).',
-  outputs: 'The screens: role, theme (As designed when it has none), the themes verses and AI notes are set in with the boxes that take them, stage layout, colour, layers, monitor.',
+  outputs: 'The screens: role, theme (As designed when it has none), the themes verses and AI notes are set in with the boxes that take them, stage layout, what a live screen shows, colour, layers, monitor.',
   looks: 'Saved looks: each audience screen’s layers, theme (As designed is none: slides as they were made) and the themes verses and AI notes are set in, and which one is live.',
   displays: 'Monitors connected.',
   program: 'What is on the screens now: slide or verse, media, video input, props, messages, the audio playing, blackout, stage message.',
@@ -93,11 +95,10 @@ export const MAIN_SCOPES: Record<string, string> = {
   speech_engine: 'The local speech engine and graphics hardware.',
   transcripts: 'Past transcripts.',
   transcript: 'A transcript’s lines, verses and notes (id; the live one when left out).',
-  recorder: 'Recording status and the recorder settings.',
-  stream: 'The live stream: whether it is on, the switcher (this computer or an ATEM) with its sources, program and preview, automatic switching with its rules and what it sees, and the ATEM’s panel.',
+  live: 'The Live page: the stream and the recording, the switcher (this computer or an ATEM) with its sources, program and preview, transition, keys, media players, super source, audio mixer, cameras, outputs and macros, and automatic switching with its rules and what it sees.',
   media: 'Media files (query, kind, folderId for a shelf, offset, limit).',
   media_shelves: 'Media shelves.',
-  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, stream, inputs, network, features, midi, hotkeys, account, ui).',
+  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder (the recording), stream (the rest of the Live page), inputs, network, features, midi, hotkeys, account, ui).',
   account: 'Sign-in, plan and usage, and the plans there are.',
   ai: 'AI providers: which are connected and the one in use.',
   server: 'The local server: running, its links.',
@@ -137,6 +138,9 @@ const notesIn = (themes: readonly Theme[], fallback: string | null, own: string 
   return { themeId: theme.id, theme: theme.name, ...(own ? {} : { fromDefault: true }), noteBox: note.name, labelBox: label?.name ?? null }
 }
 
+/** The size of what has one of its own; 1920×1080 goes unsaid. */
+const ownSize = (page: { size?: SlideCanvas | null }): { size?: SlideCanvas } => (page.size ? { size: page.size } : {})
+
 const slideBrief = (slide: Slide, index: number): Record<string, unknown> => ({
   index,
   id: slide.id,
@@ -157,6 +161,7 @@ const slideDetail = (slide: Slide, full: boolean): Record<string, unknown> =>
     : {
         id: slide.id,
         kind: slide.kind,
+        ...ownSize(slide),
         ...(slide.title ? { title: slide.title } : {}),
         ...(slide.group ? { group: slide.group } : {}),
         background: slide.background,
@@ -230,6 +235,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         kind: item.kind,
         folder: folder ? { id: folder.id, name: folder.name } : null,
         themeId: item.themeId ?? null,
+        size: itemSize(item),
         ...(item.goToNext ? { goToNext: item.goToNext } : {}),
         ...(item.artist ? { artist: item.artist } : {}),
         playlists,
@@ -270,15 +276,15 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       return (await ctx.invoke('library:search', p.query)).slice(0, 30)
     }
     case 'props':
-      return (await R.props(env)).filter((x) => matches(x.name, p.query)).map((x) => ({ id: x.id, name: x.name, layers: x.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name, ...(l.kind === 'text' ? { text: words(l.text, 80), ...(l.scroll?.enabled ? { scrolling: true } : {}) } : {}), ...(l.kind === 'image' ? { assetId: l.assetId } : {}) })) }))
+      return (await R.props(env)).filter((x) => matches(x.name, p.query)).map((x) => ({ id: x.id, name: x.name, ...ownSize(x.slide), layers: x.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name, ...(l.kind === 'text' ? { text: words(l.text, 80), ...(l.scroll?.enabled ? { scrolling: true } : {}) } : {}), ...(l.kind === 'image' ? { assetId: l.assetId } : {}) })) }))
     case 'prop': {
       const prop = await R.prop(env, p.id)
-      return p.full ? prop : { id: prop.id, name: prop.name, background: prop.slide.background, layers: prop.slide.layers.map(layerSummary) }
+      return p.full ? prop : { id: prop.id, name: prop.name, size: sizeOf(prop.slide), background: prop.slide.background, layers: prop.slide.layers.map(layerSummary) }
     }
     case 'messages':
       return (await R.messages(env)).map((m) => ({ id: m.id, name: m.name, text: m.text, fields: messageFields(m.text), themeId: m.themeId, dismiss: m.dismiss, ...(m.phonePage ? { phonePage: true } : {}) }))
     case 'message_themes':
-      return (await R.messageThemes(env)).map((t) => ({ id: t.id, name: t.name, textLayerId: t.textLayerId, layers: t.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name })) }))
+      return (await R.messageThemes(env)).map((t) => ({ id: t.id, name: t.name, ...ownSize(t.slide), textLayerId: t.textLayerId, layers: t.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name })) }))
     case 'macros': {
       const [macros, collections, names] = await Promise.all([R.macros(env), R.macroCollections(env), actionNamesFor(env)])
       return {
@@ -290,7 +296,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     }
     case 'message_theme': {
       const t = await R.messageTheme(env, p.id)
-      return p.full ? t : { id: t.id, name: t.name, textLayerId: t.textLayerId, background: t.slide.background, layers: t.slide.layers.map(layerSummary) }
+      return p.full ? t : { id: t.id, name: t.name, size: sizeOf(t.slide), textLayerId: t.textLayerId, background: t.slide.background, layers: t.slide.layers.map(layerSummary) }
     }
     case 'themes': {
       const def = ctx.settings().ui.defaultThemeId
@@ -304,8 +310,12 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         ...(t.id === def ? { defaultForNewItems: true } : {}),
         ...(t.id === display.scriptureLayoutId ? { defaultForVerses: true } : {}),
         ...(t.id === display.notesLayoutId ? { defaultForNotes: true } : {}),
+        ...ownSize(t),
         background: t.background.type === 'solid' || t.background.type === 'gradient' ? t.background.value : t.background.type,
         text: { fontFamily: t.textStyle.fontFamily, color: t.textStyle.color, fontSize: t.textStyle.fontSize, align: t.textStyle.align },
+        ...(t.textName ? { textName: t.textName } : {}),
+        ...(t.textHidden ? { textHidden: true } : {}),
+        ...(t.textRemoved ? { mainTextBoxDeleted: true } : {}),
         ...(t.textRect ? { textRect: t.textRect } : {}),
         ...(t.textOpacity !== undefined ? { textOpacity: t.textOpacity } : {}),
         ...(t.textRotation !== undefined ? { textRotation: t.textRotation } : {}),
@@ -327,44 +337,90 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     case 'theme': {
       const t = await R.theme(env, p.id)
       if (p.full) return t
-      return { ...t, category: R.categoryName(t, await R.themeCategories(env)), layers: t.layers.map(layerSummary) }
+      return { ...t, size: sizeOf(t), category: R.categoryName(t, await R.themeCategories(env)), layers: t.layers.map(layerSummary) }
     }
     case 'stage_layouts':
-      return (await R.stageLayouts(env)).map((l) => ({ id: l.id, name: l.name, ...(l.system ? { builtIn: true } : {}), background: l.background, objects: l.objects.map((o) => ({ id: o.id, kind: o.kind, rect: o.rect, ...(o.text ? { text: o.text } : {}) })) }))
+      return (await R.stageLayouts(env)).map((l) => ({ id: l.id, name: l.name, ...(l.system ? { builtIn: true } : {}), ...ownSize(l), background: l.background, objects: l.objects.map((o) => ({ id: o.id, kind: o.kind, rect: o.rect, ...(o.text ? { text: o.text } : {}) })) }))
     case 'stage_layout': {
       const l = await R.stageLayout(env, p.id)
-      return l
+      return { ...l, size: sizeOf(l) }
     }
-    case 'stream': {
-      const st = await env.ctx.invoke('stream:state')
-      const s = env.ctx.settings().stream
-      const name = (k: string | null): string | null => (k ? st.sources.find((x) => x.key === k)?.name ?? k : null)
-      const atem = st.atem
+    case 'live': {
+      const [st, recording] = await Promise.all([ctx.invoke('stream:state'), ctx.invoke('recorder:status')])
+      const s = ctx.settings().stream
+      const r = ctx.settings().recorder
+      const v = st.switcher
+      const atem = s.switcher === 'atem'
+      const every = [...v.sources, ...v.keySources, ...v.outSources]
+      const name = (k: string | null): string | null => (k ? sourceName(k, every) : null)
+      const seconds = (ms: number): number => +(ms / 1000).toFixed(2)
+      const t = v.transition
       return {
-        status: st.status,
-        ...(st.error ? { error: st.error } : {}),
-        health: st.health,
-        destination: s.service === 'youtube' ? 'YouTube' : s.serverUrl || 'custom server (not set)',
-        streamKey: s.hasKey ? '(set)' : '(not set: the operator types it in Settings › Stream)',
-        switcher: s.switcher === 'app' ? 'this computer' : 'ATEM',
-        sentBy: s.sender === 'app' ? 'this computer' : 'the ATEM',
-        quality: `${s.resolution} ${s.fps} fps ${s.videoKbps} kbit/s`,
-        encoder: st.ffmpeg.state,
-        sources: st.sources.map((x) => ({ key: x.key, name: x.name, ...(st.auto.signals[x.key] ? { sees: st.auto.signals[x.key] } : {}) })),
-        program: name(st.program),
-        preview: name(st.preview),
-        overlay: s.switcher === 'app' ? { on: st.overlay, screenId: s.overlayOutputId } : undefined,
-        // The stream window reports each camera under the name Settings shows it by: 'Name', or 'Name (2)' for the second of two.
-        cameras:
-          s.switcher === 'app'
-            ? s.cameras.map((c) => ({
-                key: `cam:${c.id}`,
-                name: c.name,
-                device: c.device,
-                ...(c.deviceIndex ? { deviceIndex: c.deviceIndex } : {}),
-                state: st.engine.devices[c.deviceIndex ? `${c.device} (${c.deviceIndex + 1})` : c.device] ?? null
-              }))
-            : undefined,
+        stream: {
+          status: atem && s.sender === 'atem' ? (v.streaming?.state ?? 'idle') : st.status,
+          ...(st.error ? { error: st.error } : {}),
+          health: st.health,
+          destination: s.service === 'youtube' ? 'YouTube' : s.serverUrl || 'custom server (not set)',
+          streamKey: s.hasKey ? '(set)' : '(not set: the operator types it in Settings › Live)',
+          sentBy: atem && s.sender === 'atem' ? 'the ATEM' : 'this computer',
+          quality: `${s.resolution} ${s.fps} fps ${s.videoKbps} kbit/s`,
+          encoder: st.ffmpeg.state
+        },
+        recording: {
+          state: recording.video.state,
+          seconds: recording.video.elapsed,
+          file: recording.video.file,
+          ...(recording.audio.file ? { audioFile: recording.audio.file } : {}),
+          recordedBy: atem && r.where === 'atem' ? 'the ATEM' : 'this computer',
+          megabitsASecond: r.videoBitrate / 1_000_000,
+          audioOnlyToo: r.audioOnlyEnabled,
+          diskFreeGB: Math.round(recording.diskFree / 1024 ** 3),
+          ...(v.recording ? { atem: v.recording } : {})
+        },
+        switcher: {
+          is: atem ? 'ATEM' : 'this computer',
+          ...(atem ? { status: v.status, address: v.address, ...(v.error ? { error: v.error } : {}), model: v.model, firmware: v.firmware } : {}),
+          sources: v.sources.map((x) => ({ key: x.key, name: x.long, ...(x.short !== x.long ? { button: x.short } : {}), kind: x.kind, ...(st.auto.signals[x.key] ? { sees: st.auto.signals[x.key] } : {}) })),
+          ...(v.keySources.length ? { keySources: v.keySources.map((x) => ({ key: x.key, name: x.long })) } : {}),
+          program: name(v.program),
+          preview: name(v.preview),
+          transition: {
+            style: t.style,
+            seconds: seconds(t.rateMs),
+            next: { background: t.next.background, keys: t.next.keys.flatMap((on, i) => (on ? [i + 1] : [])) },
+            ...(t.active ? { faderPercent: Math.round(t.position * 100) } : {}),
+            ...(t.preview ? { onPreview: true } : {}),
+            ...(t.style === 'wipe' ? { wipe: { ...t.wipe, borderSource: name(t.wipe.borderSource) } } : {}),
+            ...(t.style === 'dve' ? { dve: t.dve } : {}),
+            ...(t.style === 'dip' ? { through: name(t.dip) } : {}),
+            ...(t.style === 'sting' && t.sting ? { sting: { player: t.sting.player + 1, seconds: seconds(t.sting.durationMs), cutAt: seconds(t.sting.triggerMs), mixSeconds: seconds(t.sting.mixMs) } } : {})
+          },
+          fadeToBlack: { black: v.fade.black, seconds: seconds(v.fade.rateMs) },
+          keys: v.keys.map((k, i) => ({ key: i + 1, onAir: k.onAir, type: k.type, source: name(k.fill), ...(k.type === 'dve' ? { box: k.dve } : k.type === 'pattern' ? { pattern: k.pattern } : k.type === 'chroma' ? { chroma: k.chroma } : { luma: k.luma, keySource: name(k.key) }) })),
+          downstreamKeys: v.dsks.map((d, i) => ({ dsk: i + 1, onAir: d.onAir, tie: d.tie, source: name(d.fill), keySource: name(d.key), seconds: seconds(d.rateMs) })),
+          mediaPlayers: v.players.map((m, i) => ({ player: i + 1, media: m.media, playing: m.playing, loop: m.loop })),
+          ...(v.pool ? { pool: v.pool } : {}),
+          colors: v.colors.map((c, i) => ({ generator: i + 1, color: c.color })),
+          superSource: v.super && { background: name(v.super.background), border: v.super.border, boxes: v.super.boxes.map((b, i) => ({ box: i + 1, ...b, source: name(b.source) })) },
+          audio: v.audio && { ...v.audio, channels: v.audio.channels.map(({ source, ...c }) => ({ ...c, ...(source ? { with: name(source) } : {}) })) },
+          cameras: Object.entries(v.cameras).map(([key, controls]) => ({ camera: name(key), key, controls: Object.fromEntries(controls.map((c) => [c.id, c.auto ? 'auto' : `${c.text} (${c.value.toFixed(2)})`])) })),
+          outputs: v.outs.map((o) => ({ id: o.id, name: o.name, shows: name(o.source) })),
+          macros: v.macros.map((m, i) => ({ number: v.kind === 'atem' ? Number(m.id) + 1 : i + 1, name: m.name })),
+          ...(v.macroRecording !== null ? { recordingMacro: v.macroRecording } : {}),
+          ...(v.multiview ? { multiview: v.multiview.windows.map((w, i) => ({ window: i + 1, source: name(w.source) })) } : {}),
+          ...(atem
+            ? {
+                graphics: {
+                  screenId: s.atem.graphicsOutputId,
+                  input: s.atem.graphicsInput,
+                  cutToGraphics: s.atem.cutToGraphics,
+                  keyedOnAir: s.atem.graphicsInput !== null && keyedOnAir(v, `atem:${s.atem.graphicsInput}`),
+                  onAir: s.atem.graphicsInput !== null && v.program === `atem:${s.atem.graphicsInput}`
+                }
+              }
+            : // The stream window reports each device under the name Settings shows it by: 'Name', or 'Name (2)' for the second of two.
+              { devices: switcherCameras(ctx.settings().inputs.video).map((c) => ({ key: `cam:${c.id}`, name: c.name, device: c.device, ...(c.deviceIndex ? { deviceIndex: c.deviceIndex } : {}), state: st.engine.devices[c.deviceIndex ? `${c.device} (${c.deviceIndex + 1})` : c.device] ?? null })) })
+        },
         auto: {
           mode: s.auto.mode,
           vision: s.auto.vision,
@@ -374,40 +430,8 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
           manualHoldSeconds: s.auto.manualHoldSeconds,
           inAuto: s.auto.transition,
           suggestion: st.auto.suggestion ? { source: name(st.auto.suggestion.source), reason: st.auto.suggestion.reason } : null,
-          rules: s.auto.rules.map((r, i) => ({ number: i + 1, ...r }))
-        },
-        atem:
-          s.switcher === 'atem'
-            ? {
-                status: atem.status,
-                address: atem.address,
-                ...(atem.error ? { error: atem.error } : {}),
-                model: atem.model,
-                firmware: atem.firmware,
-                inputs: atem.inputs.map((i) => ({ number: i.id, name: i.long, short: i.short, kind: i.kind })),
-                transition: atem.me && {
-                  style: atem.me.style,
-                  seconds: +(atem.me.rate / (atem.frameRate || 30)).toFixed(2),
-                  next: atem.me.next,
-                  fadeToBlack: atem.me.fadeToBlack.black,
-                  faderPercent: Math.round(atem.me.position * 100)
-                },
-                keys: atem.me?.keys.map((k, i) => ({ key: i + 1, onAir: k.onAir, input: k.fill })),
-                downstreamKeys: atem.dsks.map((d, i) => ({ dsk: i + 1, onAir: d.onAir, input: d.fill, tie: d.tie })),
-                graphics: {
-                  screenId: s.atem.graphicsOutputId,
-                  input: s.atem.graphicsInput,
-                  cutToGraphics: s.atem.cutToGraphics,
-                  keyedOnAir: s.atem.graphicsInput !== null && keyedOnAir(atem, s.atem.graphicsInput),
-                  onAir: atem.me !== null && atem.me.program === s.atem.graphicsInput
-                },
-                streaming: atem.streaming,
-                recording: atem.recording,
-                macros: atem.macros.map((m) => ({ number: m.index + 1, name: m.name })),
-                audio: atem.audio?.channels,
-                multiview: atem.multiview && { windows: atem.multiview.windows.map((w) => ({ window: w.index + 1, source: w.source })) }
-              }
-            : undefined
+          rules: s.auto.rules.map((x, i) => ({ number: i + 1, ...x }))
+        }
       }
     }
     case 'looks': {
@@ -443,8 +467,12 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
         enabled: o.enabled,
         windowed: o.windowed,
         displayId: o.displayId,
-        ...((o.role ?? 'audience') === 'stage'
+        size: sizeOf(o),
+        ...(o.target ? { target: o.target } : {}),
+        ...(isStageOutput(o)
           ? { stageLayoutId: o.stageLayoutId ?? null, stageLayout: name(stage, o.stageLayoutId ?? stage[0]?.id) }
+          : isLiveOutput(o)
+          ? { source: o.liveSource ?? 'program' }
           : {
               themeId: o.themeId ?? null,
               theme: o.themeId ? name(themes, o.themeId) : 'As designed',
@@ -651,8 +679,6 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       const limit = Math.min(200, p.limit ?? 40)
       return { id: session.id, title: session.title, lines: session.lines.slice(-limit).map((l) => l.text), verses: session.detections.slice(-20).map((d) => d.ref), notes: session.notes.slice(-20).map((n) => n.text) }
     }
-    case 'recorder':
-      return { status: await ctx.invoke('recorder:status'), settings: ctx.settings().recorder }
     case 'media': {
       let list = await R.mediaList(env)
       if (p.kind) list = list.filter((m) => m.kind === p.kind)

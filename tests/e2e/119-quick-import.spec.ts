@@ -192,7 +192,7 @@ test('the words decide what a new presentation is offered, and the AI slide buil
   await expect(field(plain, /^Template/)).toHaveValue('')
   await expect(field(plain, /^Import into/)).toHaveValue('active')
   await expect(plain.getByLabel('Item type'), 'it asks what type the text is').toHaveCount(0)
-  await expect(textBox(plain)).toHaveAttribute('placeholder', /Paste lyrics or text/)
+  await expect(textBox(plain)).toHaveAttribute('placeholder', /Paste text or drop/)
 
   // With nothing in the box: as for the last text, which was notes.
   await importInto(plain, 'new')

@@ -14,6 +14,7 @@ import type {
   Rect,
   ServiceItem,
   Slide,
+  SlideCanvas,
   StageConditionSource,
   StageConditionTest,
   StageLayout,
@@ -25,6 +26,7 @@ import type {
   Verse
 } from './types'
 import { CANVAS, makeId, stageTextStyle } from './defaults'
+import { resizeObjects } from './sizes'
 import { secondsAlone } from './timers'
 
 export type SlideContent = Extract<ProgramContent, { type: 'slide' }>
@@ -63,13 +65,19 @@ export const STAGE_OBJECT_LABELS: Record<StageObjectKind, string> = {
 /** Whether an output faces the platform. Absent is audience. */
 export const isStageOutput = (output: Pick<Output, 'role'> | null | undefined): boolean => output?.role === 'stage'
 
+/** Whether an output shows the switcher's picture (the Live page) in place of the slides. */
+export const isLiveOutput = (output: Pick<Output, 'role'> | null | undefined): boolean => output?.role === 'live'
+
+/** Whether an output paints the slides for the room, through a theme and a look. */
+export const isAudienceOutput = (output: Pick<Output, 'role'> | null | undefined): boolean => !isStageOutput(output) && !isLiveOutput(output)
+
 /**
  * The screen a stage screen's picture of the slide is taken from: the first
  * audience screen that is on, else the first audience screen, else none (the
  * program's own defaults).
  */
 export const audienceOutputOf = (outputs: readonly Output[]): Output | null => {
-  const audience = outputs.filter((o) => !isStageOutput(o))
+  const audience = outputs.filter(isAudienceOutput)
   return audience.find((o) => o.enabled) ?? audience[0] ?? null
 }
 
@@ -79,12 +87,12 @@ export const audienceOutputOf = (outputs: readonly Output[]): Output | null => {
  *
  * Each screen has its own theme and scripture look, so the picture is of one
  * of them; a livestream's lower third and the room's full screen are not the
- * same slide (8 Oct). A screen it names that is gone, or is a stage screen,
- * is not one to draw the slide as.
+ * same slide (8 Oct). A screen it names that is gone, or paints something
+ * else, is not one to draw the slide as.
  */
 export const pictureOutputOf = (outputs: readonly Output[], outputId: string | null | undefined): Output | null => {
   const named = outputId ? outputs.find((o) => o.id === outputId) : undefined
-  return named && !isStageOutput(named) ? named : audienceOutputOf(outputs)
+  return named && isAudienceOutput(named) ? named : audienceOutputOf(outputs)
 }
 
 /** The objects that draw the slide as a screen shows it, and take a screen to draw it as. */
@@ -287,10 +295,10 @@ const START: Record<StageObjectKind, { rect: Rect; style?: Partial<TextStyle>; t
   output: { rect: { x: 480, y: 270, w: 960, h: 540 } }
 }
 
-/** A new object of a kind, as the editor adds it. */
-export const newStageObject = (kind: StageObjectKind): StageObject => {
+/** A new object of a kind, as the editor adds it to a layout of `page`'s size. */
+export const newStageObject = (kind: StageObjectKind, page: SlideCanvas = CANVAS): StageObject => {
   const start = START[kind]
-  return {
+  const made: StageObject = {
     id: makeId(),
     kind,
     rect: { ...start.rect },
@@ -299,7 +307,10 @@ export const newStageObject = (kind: StageObjectKind): StageObject => {
     ...(kind === 'output' ? { outputId: null } : {}),
     visible: true
   }
+  return resizeObjects([made], CANVAS, page).map((o) => ({ ...o, rect: whole(o.rect) }))[0]!
 }
+
+const whole = (r: Rect): Rect => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })
 
 /**
  * What an Output object paints.
@@ -308,7 +319,8 @@ export const newStageObject = (kind: StageObjectKind): StageObject => {
  * output objects deep it already is. An output never paints itself, and an
  * output object inside a layout already painted by one draws a labelled frame
  * instead of nesting again — so a multiview showing a stage screen showing a
- * multiview stops at one level rather than recursing.
+ * multiview stops at one level rather than recursing. A Live screen is a
+ * labelled frame too: its cameras are open only where they are shown.
  */
 export type OutputObjectView =
   | { show: 'unset' }
@@ -330,7 +342,7 @@ export const outputObjectView = (
   const output = outputs.find((o) => o.id === outputId)
   if (!output) return { show: 'missing' }
   if (where.host && output.id === where.host) return { show: 'self', output }
-  if ((where.depth ?? 0) >= OUTPUT_OBJECT_DEPTH) return { show: 'nested', output }
+  if ((where.depth ?? 0) >= OUTPUT_OBJECT_DEPTH || isLiveOutput(output)) return { show: 'nested', output }
   return isStageOutput(output) ? { show: 'stage', output } : { show: 'audience', output }
 }
 
@@ -490,17 +502,17 @@ export const reorderObjects = (objects: Objects, from: number, to: number): Stag
   return list
 }
 
-const keepOnCanvas = (r: Rect): Rect => ({
+const keepOnCanvas = (r: Rect, page: SlideCanvas): Rect => ({
   ...r,
-  x: Math.min(Math.max(0, r.x), Math.max(0, CANVAS.width - r.w)),
-  y: Math.min(Math.max(0, r.y), Math.max(0, CANVAS.height - r.h))
+  x: Math.min(Math.max(0, r.x), Math.max(0, page.width - r.w)),
+  y: Math.min(Math.max(0, r.y), Math.max(0, page.height - r.h))
 })
 
 /** The chosen objects moved by so many canvas units, each kept on the canvas. */
-export const nudgeObjects = (objects: Objects, ids: readonly string[], dx: number, dy: number): StageObject[] => {
+export const nudgeObjects = (objects: Objects, ids: readonly string[], dx: number, dy: number, page: SlideCanvas = CANVAS): StageObject[] => {
   const chosen = new Set(ids)
   return objects.map((o) =>
-    chosen.has(o.id) ? { ...o, rect: keepOnCanvas({ ...o.rect, x: o.rect.x + dx, y: o.rect.y + dy }) } : o
+    chosen.has(o.id) ? { ...o, rect: keepOnCanvas({ ...o.rect, x: o.rect.x + dx, y: o.rect.y + dy }, page) } : o
   )
 }
 
@@ -508,19 +520,20 @@ export const nudgeObjects = (objects: Objects, ids: readonly string[], dx: numbe
 export const alignObjects = (
   objects: Objects,
   ids: readonly string[],
-  edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
+  edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom',
+  page: SlideCanvas = CANVAS
 ): StageObject[] => {
   const chosen = new Set(ids)
   return objects.map((o) => {
     if (!chosen.has(o.id)) return o
     const r = { ...o.rect }
     if (edge === 'left') r.x = 0
-    else if (edge === 'center') r.x = Math.round((CANVAS.width - r.w) / 2)
-    else if (edge === 'right') r.x = CANVAS.width - r.w
+    else if (edge === 'center') r.x = Math.round((page.width - r.w) / 2)
+    else if (edge === 'right') r.x = page.width - r.w
     else if (edge === 'top') r.y = 0
-    else if (edge === 'middle') r.y = Math.round((CANVAS.height - r.h) / 2)
-    else r.y = CANVAS.height - r.h
-    return { ...o, rect: keepOnCanvas(r) }
+    else if (edge === 'middle') r.y = Math.round((page.height - r.h) / 2)
+    else r.y = page.height - r.h
+    return { ...o, rect: keepOnCanvas(r, page) }
   })
 }
 
@@ -528,9 +541,9 @@ export const alignObjects = (
  * Copies of objects, for paste and duplicate: new ids, moved down and right
  * by `offset` canvas units so they can be seen, and kept on the canvas.
  */
-export const copyObjects = (objects: Objects, offset = 40): StageObject[] =>
+export const copyObjects = (objects: Objects, offset = 40, page: SlideCanvas = CANVAS): StageObject[] =>
   objects.map((o) => ({
     ...(JSON.parse(JSON.stringify(o)) as StageObject),
     id: makeId(),
-    rect: keepOnCanvas({ ...o.rect, x: o.rect.x + offset, y: o.rect.y + offset })
+    rect: keepOnCanvas({ ...o.rect, x: o.rect.x + offset, y: o.rect.y + offset }, page)
   }))

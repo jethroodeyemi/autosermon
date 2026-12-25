@@ -839,7 +839,7 @@ const mod: ServiceModule = {
         session = null
         ensureSession()
         publishStatus()
-        ctx.toast('info', 'That was the live transcript — started a new one.')
+        ctx.toast('info', 'Started a new transcript.')
       }
       await store?.remove(id)
       return { live }

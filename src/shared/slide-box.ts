@@ -23,9 +23,10 @@
  * soon as it was live on a screen with a theme.
  */
 import { CANVAS } from './defaults'
+import { keptSize, pageFit, pageInTheme, resizeTheme, sameSize, sizeOf, withSize } from './sizes'
 import { themedLayers } from './text-slots'
 import { isThemeLayer } from './theming'
-import type { Layer, Slide, SlideBoxFit, Theme } from './types'
+import type { Layer, Rect, Slide, SlideBoxFit, SlideCanvas, Theme } from './types'
 
 /** The theme's slide box: the first of its layers marked as one. */
 export const slideBoxOf = (theme: Theme): Layer | null => theme.layers.find((l) => l.slideBox === true) ?? null
@@ -43,18 +44,25 @@ const cornerOf = (l: Layer): number => {
   return 0
 }
 
-/** The slide drawn whole in the box, centred, inside its border (as Scale to Fit draws a picture). */
-export const boxFit = (box: Layer): SlideBoxFit => {
+/** A slide of `page`'s size drawn whole in the box, centred, inside its border (as Scale to Fit draws a picture). */
+export const boxFit = (box: Layer, page: SlideCanvas = CANVAS): SlideBoxFit => {
   const border = Math.max(0, Math.min(borderOf(box), box.rect.w / 2 - 1, box.rect.h / 2 - 1))
   const rect = { x: box.rect.x + border, y: box.rect.y + border, w: Math.max(1, box.rect.w - 2 * border), h: Math.max(1, box.rect.h - 2 * border) }
-  const scale = Math.min(rect.w / CANVAS.width, rect.h / CANVAS.height)
+  const scale = Math.min(rect.w / page.width, rect.h / page.height)
+  const own = keptSize(page)
   return {
     rect,
     radius: Math.max(0, cornerOf(box) - border),
     scale,
-    x: rect.x + (rect.w - CANVAS.width * scale) / 2,
-    y: rect.y + (rect.h - CANVAS.height * scale) / 2
+    x: rect.x + (rect.w - page.width * scale) / 2,
+    y: rect.y + (rect.h - page.height * scale) / 2,
+    ...(own ? { page: own } : {})
   }
+}
+
+const wholeOf = (slide: Slide): Rect => {
+  const size = sizeOf(slide)
+  return { x: 0, y: 0, w: size.width, h: size.height }
 }
 
 /**
@@ -67,7 +75,7 @@ export const backgroundLayers = (slide: Slide): Layer[] => {
   if (bg.type !== 'image' && bg.type !== 'video') return []
   const url = bg.assetId ? null : bg.value?.trim() || null
   if (!bg.assetId && !url) return []
-  const whole = { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }
+  const whole = wholeOf(slide)
   const base = { rotation: 0, opacity: 1, visible: true, locked: false }
   const out: Layer[] = [
     {
@@ -97,8 +105,7 @@ const page = (slide: Slide): Layer[] => {
   const bg = slide.background
   const fill = bg.type === 'solid' || bg.type === 'gradient' ? bg.value : bg.type === 'image' || bg.type === 'video' ? '#000000' : ''
   if (!fill) return []
-  const whole = { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }
-  return [{ id: `${slide.id}:page`, name: 'Page', rect: whole, rotation: 0, opacity: 1, visible: true, locked: false, kind: 'shape', shape: 'rectangle', fill, stroke: null, radius: 0 }]
+  return [{ id: `${slide.id}:page`, name: 'Page', rect: wholeOf(slide), rotation: 0, opacity: 1, visible: true, locked: false, kind: 'shape', shape: 'rectangle', fill, stroke: null, radius: 0 }]
 }
 
 /**
@@ -108,18 +115,40 @@ const page = (slide: Slide): Layer[] => {
  * slide's own pictures and the words the theme leaves in place set in it.
  * An item theme's layers stamped on the slide give way to the screen's. A
  * slide with a look of its own is drawn as it was made, page and all.
+ *
+ * It is drawn on the theme's page, of the theme's size: a slide of another
+ * size is set whole in it, as in a box (shared/sizes.ts). A theme that only
+ * styles words leaves the slide on its own, and one with no size of its own
+ * takes that of a slide made in the `screen`'s shape.
  */
-export const slideInTheme = (slide: Slide, theme: Theme): Slide => {
+export const slideInTheme = (slide: Slide, applied: Theme, screen?: SlideCanvas | null): Slide => {
   const own = slide.layers.filter((l) => !isThemeLayer(l))
+  const from = sizeOf(slide)
+  const canvas = pageInTheme(slide, applied, screen)
+  const theme = resizeTheme(applied, canvas)
   const box = slideBoxOf(theme)
-  const fit = box ? boxFit(box) : null
+  const fit = box ? boxFit(box, from) : sameSize(from, canvas) ? null : pageFit(from, canvas)
   const asMade = slide.ownLook === true
-  const content = [...(asMade ? page(slide) : []), ...(asMade || fit ? backgroundLayers(slide) : []), ...own]
-  return {
-    ...slide,
-    background: { ...theme.background },
-    layers: themedLayers(content, theme.layers, theme, fit, asMade)
-  }
+  const content = [...(asMade ? page(slide) : []), ...(asMade || box ? backgroundLayers(slide) : []), ...own]
+  return withSize(
+    {
+      ...slide,
+      background: { ...theme.background },
+      layers: themedLayers(content, theme.layers, theme, fit, asMade)
+    },
+    canvas
+  )
+}
+
+/** Where a layer of a slide as it is drawn sits on the slide's page: one set in a box is scaled into it, and cut to it. */
+export const drawnRect = (layer: Layer): Rect => {
+  const box = layer.inBox
+  if (!box) return layer.rect
+  const left = Math.max(box.rect.x, box.x + layer.rect.x * box.scale)
+  const top = Math.max(box.rect.y, box.y + layer.rect.y * box.scale)
+  const right = Math.min(box.rect.x + box.rect.w, box.x + (layer.rect.x + layer.rect.w) * box.scale)
+  const bottom = Math.min(box.rect.y + box.rect.h, box.y + (layer.rect.y + layer.rect.h) * box.scale)
+  return { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) }
 }
 
 /** The theme's layers with the slide box on `layerId` alone, or on none: a theme has one. */

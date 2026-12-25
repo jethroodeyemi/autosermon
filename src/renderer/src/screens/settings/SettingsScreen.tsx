@@ -41,8 +41,7 @@ import { SongsPage } from './pages/SongsPage'
 import { RecoveryPage } from './pages/RecoveryPage'
 import { TemplatesPage } from './pages/TemplatesPage'
 import { IntegrationsPage } from './pages/IntegrationsPage'
-import { RecorderPage } from './pages/RecorderPage'
-import { StreamPage } from './pages/StreamPage'
+import { LivePage } from './pages/LivePage'
 import { InputsPage } from './pages/InputsPage'
 import { NetworkPage } from './pages/NetworkPage'
 import { MidiPage } from './pages/MidiPage'
@@ -102,8 +101,7 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
      */
     tabs: ['Services', 'ProPresenter import']
   },
-  { id: 'recorder', label: 'Recorder' },
-  { id: 'stream', label: 'Stream', tabs: ['Stream', 'Switcher', 'Automatic switching'] },
+  { id: 'live', label: 'Live', tabs: ['Switcher', 'Recording', 'Streaming', 'Automatic switching'] },
   { id: 'network', label: 'Network' },
   { id: 'midi', label: 'MIDI' },
   { id: 'hotkeys', label: 'Hotkeys' }
@@ -743,10 +741,8 @@ const SettingsRoute: React.FC<{ page: string }> = ({ page }) => {
       return <TemplatesPage />
     case 'integrations':
       return <IntegrationsPage />
-    case 'recorder':
-      return <RecorderPage />
-    case 'stream':
-      return <StreamPage />
+    case 'live':
+      return <LivePage />
     case 'network':
       return <NetworkPage />
     case 'midi':

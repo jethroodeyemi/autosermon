@@ -1,5 +1,5 @@
 /**
- * "Discard and close" in an editor's question as the window is being left.
+ * "Discard" in an editor's question as the window is being left.
  *
  * Main has each editor save, and asks the first that cannot. Its Discard used to close
  * the window there and then, which took a second editor's edits with it

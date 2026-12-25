@@ -142,7 +142,7 @@ const ModeCard: React.FC<{ settings: Settings }> = ({ settings }) => {
       />
       {/* The running engine keeps the mode, model and language it started with. */}
       {running === 'listening' || running === 'starting' ? (
-        <NoteRow tone="warn">Changes apply the next time transcription starts</NoteRow>
+        <NoteRow tone="warn">Restart transcription to apply changes</NoteRow>
       ) : null}
     </Card>
   )
@@ -210,12 +210,12 @@ const toneColour = (tone: 'ok' | 'warn' | 'bad'): string =>
 const speedVerdict = (
   ratio: number
 ): { text: string; tone: 'ok' | 'warn' | 'bad' } => {
-  if (ratio >= 2) return { text: 'Runs comfortably here', tone: 'ok' }
-  if (ratio >= 1.2) return { text: 'Keeps up here', tone: 'ok' }
+  if (ratio >= 2) return { text: 'Fast on this computer', tone: 'ok' }
+  if (ratio >= 1.2) return { text: 'Fast enough on this computer', tone: 'ok' }
   // Around parity it survives a quiet room and falls behind the moment the
   // machine is doing anything else — which during a service it is.
-  if (ratio >= 0.9) return { text: 'Only just keeps up here', tone: 'warn' }
-  return { text: `Too slow here — ${(1 / ratio).toFixed(1)}× slower than real time`, tone: 'bad' }
+  if (ratio >= 0.9) return { text: 'Barely fast enough on this computer', tone: 'warn' }
+  return { text: `Too slow on this computer (${(1 / ratio).toFixed(1)}× slower than real time)`, tone: 'bad' }
 }
 
 /**
@@ -250,7 +250,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
         if (!quiet && typeof res.ratio === 'number') {
           push(
             'info',
-            `${speedVerdict(res.ratio).text}. ${Math.round(res.ms ?? 0)} ms for ${res.seconds ?? 10} seconds of audio.`
+            `${speedVerdict(res.ratio).text}.`
           )
         }
       } catch (err) {
@@ -651,10 +651,10 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
              * is simply pointed at Locate engine.
              */}
           {canInstallEngine
-            ? 'Without an engine, Local uses Cloud if a key is saved'
+            ? 'No speech engine installed'
             : isMac
-              ? 'Without an engine, Local uses Cloud if a key is saved. Run “brew install whisper.cpp”, then Locate engine.'
-              : 'Without an engine, Local uses Cloud if a key is saved. Use Locate engine to choose one.'}
+              ? 'Run “brew install whisper.cpp”, then choose Locate engine'
+              : 'Use Locate engine to choose one'}
         </NoteRow>
       )}
       <ConfirmDialog
@@ -716,7 +716,7 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
     <>
       <TextRow
         label="Server address"
-        desc="Another AutoSermon with its server on"
+        desc="Computer running AutoSermon"
         value={url}
         placeholder="192.168.1.20:9876"
         onDraft={(text) => {
@@ -857,14 +857,14 @@ const MicrophoneCard: React.FC<{ settings: Settings }> = ({ settings }) => {
       <AccessRow kind="microphone" onGranted={() => void enumerate()} />
       <SelectRow
         label="Microphone"
-        desc={needsPermission ? 'Run the test once to show device names' : undefined}
+        desc={needsPermission ? 'Press Test to show device names' : undefined}
         value={options.some((o) => o.value === t.microphoneId) ? t.microphoneId : 'default'}
         options={options}
         onChange={(microphoneId) => void patchSettings({ transcription: { microphoneId } })}
       />
       <SwitchRow
         label="Noise reduction"
-        desc="Can cut held notes; leave off for choirs"
+        desc="Leave off for choirs"
         checked={t.noiseReduction}
         onChange={(noiseReduction) => void patchSettings({ transcription: { noiseReduction } })}
       />
@@ -948,9 +948,9 @@ const OptionsCard: React.FC<{ settings: Settings }> = ({ settings }) => {
           desc="Such as “next slide please” or “can we have Romans 8”"
           value={r.mode}
           options={[
-            { value: 'off', label: 'Ignore', title: 'Never listen for requests' },
-            { value: 'suggest', label: 'Suggest', title: 'Offer changes on the transcript rail; a verse still stays up while it is read' },
-            { value: 'act', label: 'Act', title: 'Carry out requests, with undo' }
+            { value: 'off', label: 'Ignore' },
+            { value: 'suggest', label: 'Suggest', title: 'Suggest changes beside the transcript' },
+            { value: 'act', label: 'Act', title: 'Make the change' }
           ]}
           onChange={(mode) => void patchSettings({ voice: { requests: { mode } } })}
         />
@@ -963,10 +963,9 @@ const OptionsCard: React.FC<{ settings: Settings }> = ({ settings }) => {
       </Card>
       <ConfirmDialog
         open={losing !== null}
-        title="Delete saved transcripts?"
+        title={losing ? `Delete ${losing.count} saved transcript${losing.count === 1 ? '' : 's'}?` : ''}
         danger
         confirmLabel="Delete"
-        message={losing ? `${losing.count} saved ${losing.count === 1 ? 'transcript is' : 'transcripts are'} deleted` : ''}
         onConfirm={() => {
           if (losing) void keep(losing.days)
         }}

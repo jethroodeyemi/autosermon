@@ -1,6 +1,6 @@
 /**
  * Settings pages for the machine itself: folders, account, access to the
- * microphone and camera, recovery, General (pages, setup, version), recorder,
+ * microphone and camera, recovery, General (pages, setup, version),
  * integrations.
  *
  * Each test drives the control the way an operator does (a click, a typed
@@ -58,11 +58,11 @@ test.afterAll(async () => {
 /* -------------------------------------------------------------- folders */
 
 test.describe('Browse buttons ask for a folder', () => {
-  test('Recorder: Output folder → Browse asks the OS for a folder and stores the one chosen', async () => {
+  test('Live → Recording: Output folder → Browse asks the OS for a folder and stores the one chosen', async () => {
     const folder = join(scratch, 'recordings')
     mkdirSync(folder)
     await stubOpenDialog(h, [folder])
-    await openPage(h, 'recorder')
+    await openPage(h, 'live', 'Recording')
 
     await button(h.page, 'Browse').click()
 
@@ -73,10 +73,10 @@ test.describe('Browse buttons ask for a folder', () => {
     await expect(h.page.locator('input[title="Output folder"]')).toHaveValue(folder)
   })
 
-  test('Recorder: cancelling the picker leaves the folder as it was', async () => {
+  test('Live → Recording: cancelling the picker leaves the folder as it was', async () => {
     const before = await setting<string>(h, 'recorder.outputFolder')
     await stubOpenDialog(h, [])
-    await openPage(h, 'recorder')
+    await openPage(h, 'live', 'Recording')
 
     await button(h.page, 'Browse').click()
 
@@ -282,19 +282,19 @@ test.describe('Recovery', () => {
     await invoke(h.page, 'settings:patch', { recovery: { retentionDays: 60 } })
   })
 
-  test('Empty recovery asks first; Cancel keeps everything, Empty recovery removes it for good', async () => {
+  test('Empty recovery asks first; Cancel keeps everything, Delete removes it for good', async () => {
     const ids = await deleteItems(2)
     await openPage(h, 'recovery')
     await expect(h.page.getByText('2 items')).toBeVisible()
 
     await button(h.page, 'Empty recovery').click()
-    await expect(dialog(h.page)).toContainText('2 deleted items will be removed for good')
+    await expect(dialog(h.page)).toContainText('Permanently delete 2 items?')
     await dialog(h.page).getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog(h.page)).toBeHidden()
     expect(await deletedIds()).toEqual(expect.arrayContaining(ids))
 
     await button(h.page, 'Empty recovery').click()
-    await dialog(h.page).getByRole('button', { name: 'Empty recovery' }).click()
+    await dialog(h.page).getByRole('button', { name: 'Delete', exact: true }).click()
 
     await expect.poll(deletedIds).toEqual([])
     await expect(h.page.getByText('No deleted items')).toBeVisible()
@@ -307,7 +307,7 @@ test.describe('Recovery', () => {
     await openPage(h, 'recovery')
 
     await button(h.page, 'Delete permanently').first().click()
-    await expect(dialog(h.page)).toContainText('cannot be recovered')
+    await expect(dialog(h.page)).toContainText(/Permanently delete “.+”\?/)
     await dialog(h.page).getByRole('button', { name: 'Delete', exact: true }).click()
 
     await expect.poll(async () => (await deletedIds()).length).toBe(1)
@@ -372,8 +372,7 @@ test.describe('General → Pages', () => {
     ['Presentation', 'slides', 'service'],
     ['Schedule', 'timer', 'timer'],
     ['Bible', 'bible', 'verses'],
-    ['Recorder', 'recorder', 'recorder'],
-    ['Stream', 'stream', 'stream']
+    ['Live', 'live', 'live']
   ] as const) {
     test(`${label} switch hides the ${label} tab and the screen, and turning it on brings both back`, async () => {
       await openPage(h, 'version')
@@ -393,17 +392,17 @@ test.describe('General → Pages', () => {
     })
   }
 
-  test('Stream off closes the stream window the stream screen had open', async () => {
+  test('Live off closes the stream window the Live page had open', async () => {
     const streamWindows = (): Promise<number> =>
       h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().includes('stream.html')).length)
-    await h.page.evaluate(() => window.__STORE__.getState().setScreen('stream'))
+    await h.page.evaluate(() => window.__STORE__.getState().setScreen('live'))
     await expect.poll(streamWindows, { timeout: 20_000 }).toBe(1)
 
     await openPage(h, 'version')
-    await flip(h.page, 'Stream')
+    await flip(h.page, 'Live')
 
     await expect.poll(streamWindows, { timeout: 20_000 }).toBe(0)
-    await flip(h.page, 'Stream')
+    await flip(h.page, 'Live')
     await h.page.evaluate(() => window.__STORE__.getState().setScreen('service'))
   })
 })

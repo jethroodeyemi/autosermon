@@ -15,8 +15,8 @@
  * when its words or its box change.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Output, ProgramState, Slide, StageLayout, StageObject, TextStyle, Theme, TimerFormat } from '@shared/types'
-import { CANVAS } from '@shared/defaults'
+import type { Output, ProgramState, Slide, SlideCanvas, StageLayout, StageObject, TextStyle, Theme, TimerFormat } from '@shared/types'
+import { placePage, sizeOf } from '@shared/sizes'
 import { formatClock } from '@shared/messages'
 import {
   STAGE_OBJECT_LABELS,
@@ -79,10 +79,10 @@ export interface StageViewProps {
 }
 
 /** Where an object sits, in rendered pixels, and its box: turned, faded, bordered, shadowed, rounded. */
-const boxStyle = (obj: StageObject, scale: number): React.CSSProperties => ({
+const boxStyle = (obj: StageObject, scale: number, on: { x: number; y: number }): React.CSSProperties => ({
   position: 'absolute',
-  left: obj.rect.x * scale,
-  top: obj.rect.y * scale,
+  left: on.x + obj.rect.x * scale,
+  top: on.y + obj.rect.y * scale,
   width: obj.rect.w * scale,
   height: obj.rect.h * scale,
   overflow: 'hidden',
@@ -367,10 +367,10 @@ const LiveTimerBox: React.FC<{ obj: StageObject; scale: number; timerSeconds: nu
   )
 }
 
-/** The largest 16:9 frame inside a box, centred. */
-const pictureFrame = (w: number, h: number): React.CSSProperties => {
-  const pw = Math.max(0, Math.min(w, (h * CANVAS.width) / CANVAS.height))
-  const ph = (pw * CANVAS.height) / CANVAS.width
+/** The largest frame of a screen's shape inside a box, centred. */
+const pictureFrame = (w: number, h: number, screen: SlideCanvas): React.CSSProperties => {
+  const pw = Math.max(0, Math.min(w, (h * screen.width) / screen.height))
+  const ph = (pw * screen.height) / screen.width
   return { position: 'absolute', left: (w - pw) / 2, top: (h - ph) / 2, width: pw, height: ph, background: '#000' }
 }
 
@@ -417,9 +417,9 @@ const sameNextSlide = (was: NextSlideProps, now: NextSlideProps): boolean => {
 }
 
 /** The next slide as the screen it is from paints it, drawn still as a thumbnail is. */
-const NextSlide = React.memo(function NextSlide({ slide, theme, ...rest }: NextSlideProps) {
-  const themed = useMemo(() => applyThemeToSlide(slide, theme), [slide, theme])
-  return <SlideView {...rest} slide={themed} still />
+const NextSlide = React.memo(function NextSlide({ slide, theme, frame, ...rest }: NextSlideProps) {
+  const themed = useMemo(() => applyThemeToSlide(slide, theme, frame), [slide, theme, frame])
+  return <SlideView {...rest} frame={frame} slide={themed} still />
 }, sameNextSlide)
 
 /**
@@ -471,9 +471,9 @@ const OutputBox = React.memo(function OutputBox({
   }
   if (view.show === 'missing') return <PicturePlaceholder label="Output not found" width={w} />
 
-  const frame = pictureFrame(w, h)
-  const fw = Number(frame.width)
   const output = view.output
+  const frame = pictureFrame(w, h, sizeOf(output))
+  const fw = Number(frame.width)
   // A screen that is switched off is drawn as it would be, from posters: nobody watches it move.
   const quiet = still || !output.enabled
   // A screen shown inside a screen inside this one, or this one itself: named, not painted.
@@ -571,8 +571,12 @@ const StageScreen: React.FC<StageViewProps> = ({
   className,
   style
 }) => {
-  const height = (width * CANVAS.height) / CANVAS.width
-  const scale = width / CANVAS.width
+  // The screen's own shape, the layout whole in the middle of it; on its own (its editor, its card), the layout's.
+  const page = sizeOf(layout)
+  const screen = output ? sizeOf(output) : page
+  const height = (width * screen.height) / screen.width
+  const on = placePage(page, { width, height })
+  const scale = on.scale
   const content = state.content
   const next = state.next ?? null
 
@@ -627,8 +631,8 @@ const StageScreen: React.FC<StageViewProps> = ({
     switch (obj.kind) {
       case 'current-slide': {
         if (!content && placeholders) return <PicturePlaceholder label={STAGE_OBJECT_LABELS[obj.kind]} width={w} />
-        const frame = pictureFrame(w, h)
         const picture = pictureFor(obj)
+        const frame = pictureFrame(w, h, sizeOf(picture.output))
         return (
           <div style={frame} data-stage-picture="current" data-stage-picture-of={picture.output?.id ?? ''}>
             <ProgramView
@@ -648,8 +652,8 @@ const StageScreen: React.FC<StageViewProps> = ({
       }
       case 'next-slide': {
         if (!next) return placeholders ? <PicturePlaceholder label={STAGE_OBJECT_LABELS[obj.kind]} width={w} /> : null
-        const frame = pictureFrame(w, h)
         const picture = pictureFor(obj)
+        const frame = pictureFrame(w, h, sizeOf(picture.output))
         // Still, as a thumbnail is: its video playing was a second decoder in the stage screen for a clip not up yet.
         return (
           <div style={frame} data-stage-picture="next" data-stage-picture-of={picture.output?.id ?? ''}>
@@ -671,6 +675,7 @@ const StageScreen: React.FC<StageViewProps> = ({
                 slide={next.slide}
                 theme={picture.theme}
                 width={Number(frame.width)}
+                frame={sizeOf(picture.output)}
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
                 timerActive={timerActive}
@@ -749,7 +754,7 @@ const StageScreen: React.FC<StageViewProps> = ({
       }}
     >
       {objects.map((obj) => (
-        <div key={obj.id} data-stage-object={obj.kind} data-stage-object-id={obj.id} style={boxStyle(obj, scale)}>
+        <div key={obj.id} data-stage-object={obj.kind} data-stage-object-id={obj.id} style={boxStyle(obj, scale, on)}>
           {body(obj)}
         </div>
       ))}
@@ -759,6 +764,7 @@ const StageScreen: React.FC<StageViewProps> = ({
 
 /** Fills its parent's width, for a stage layout dropped into a flexible box. */
 export const StageViewAuto: React.FC<Omit<StageViewProps, 'width'>> = (props) => {
+  const shape = props.output ? sizeOf(props.output) : sizeOf(props.layout)
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(0)
   useEffect(() => {
@@ -773,7 +779,7 @@ export const StageViewAuto: React.FC<Omit<StageViewProps, 'width'>> = (props) =>
   return (
     <div
       ref={ref}
-      style={{ width: '100%', position: 'relative', lineHeight: 0, aspectRatio: `${CANVAS.width} / ${CANVAS.height}`, overflow: 'hidden', contain: 'strict' }}
+      style={{ width: '100%', position: 'relative', lineHeight: 0, aspectRatio: `${shape.width} / ${shape.height}`, overflow: 'hidden', contain: 'strict' }}
     >
       {w > 0 && (
         <div style={{ position: 'absolute', left: 0, top: 0 }}>

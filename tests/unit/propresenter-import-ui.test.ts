@@ -273,10 +273,8 @@ describe('what happened when it finished', () => {
     expect(outcomeWarnings({ ...FIRST_RUN, unreadable: 0, emptyItems: 0 })).toEqual([])
   })
 
-  it('says a stopped import kept what it had', () => {
-    expect(outcomeHeadline({ ...FIRST_RUN, cancelled: true, elapsedMs: 1200 })).toBe(
-      'Stopped after 1.2 s. Presentations imported so far are kept.'
-    )
+  it('says when an import was stopped', () => {
+    expect(outcomeHeadline({ ...FIRST_RUN, cancelled: true, elapsedMs: 1200 })).toBe('Stopped after 1.2 s.')
   })
 
   it('gives the reason back when the import never ran', () => {

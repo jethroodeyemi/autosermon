@@ -229,7 +229,9 @@ const DISPLAY = String.raw`<!doctype html><html lang="en"><head>
 html,body{height:100%;background:#000;overflow:hidden;cursor:none;
   font:600 16px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;
   -webkit-font-smoothing:antialiased}
-#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:50% 50%;overflow:hidden;background:#000}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;background:#000}
+/* A slide's page, whole in the middle of the window and cut to its edges; placed by scale(). */
+.pg{position:absolute;overflow:hidden;transform-origin:0 0}
 .scene{position:absolute;inset:0;opacity:0;transform:none;transition:opacity 260ms ease,transform 260ms ease}
 .bg{position:absolute;inset:0}
 .bgv{position:absolute;inset:0;width:100%;height:100%}
@@ -275,8 +277,6 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
    a time and never rebuilt for an unrelated change, so a ticker keeps running. */
 #propl,#msgl{position:absolute;inset:0;pointer-events:none}
 .ov{position:absolute;inset:0}
-@keyframes ovIn{from{opacity:0}to{opacity:1}}
-@keyframes ovOut{from{opacity:1}to{opacity:0}}
 /* A layer's entrance as its slide appears (shared/entrance.ts): the wrapper turns about the layer's own centre. */
 .enter{position:absolute;inset:0}
 @keyframes le-fade{from{opacity:0}}
@@ -292,6 +292,9 @@ __MOTION__
 (function(){
 'use strict';
 var CFG=__CFG__;
+/* The usual slide, and this window in its units: a screen of its own shape, as each of the app's is. */
+var USUAL={width:1920,height:1080},SCREEN=USUAL;
+/* What is being drawn is laid out on: the window, or a slide's page while that slide is drawn. */
 var W=1920,H=1080;
 var stage=document.getElementById('stage');
 var scenes=[document.getElementById('s0'),document.getElementById('s1')];
@@ -311,9 +314,30 @@ function screenBg(){var b=disp&&disp.background;return (typeof b==='string'&&/^#
 function paintScreenBg(){var c=screenBg();stage.style.background=c;document.body.style.background=c;var k=document.getElementById('black');if(k)k.style.background=c}
 paintScreenBg();
 
+function sizeIn(v){
+  var w=num(v&&v.width,0),h=num(v&&v.height,0);
+  return w>0&&h>0?{width:w,height:h}:USUAL;
+}
+/* Where a page goes in the window (src/shared/sizes.ts placePage): whole and centred, one of the window's own shape filling it. */
+function placeCss(p){
+  var ax=SCREEN.width/p.width,dn=SCREEN.height/p.height,off=Math.abs(ax/dn-1);
+  var k=off<=1e-6?ax:(off<=0.01?Math.max(ax,dn):Math.min(ax,dn));
+  return 'left:'+((SCREEN.width-p.width*k)/2)+'px;top:'+((SCREEN.height-p.height*k)/2)+'px;width:'+p.width+'px;height:'+p.height+'px;transform:scale('+k+')';
+}
+function onPage(p,h){
+  return h?'<div class="pg" data-w="'+p.width+'" data-h="'+p.height+'" style="'+placeCss(p)+'">'+h+'</div>':'';
+}
 function scale(){
-  var s=Math.min(window.innerWidth/W,window.innerHeight/H);
-  stage.style.transform='translate(-50%,-50%) scale('+s+')';
+  var iw=Math.max(1,window.innerWidth||1920),ih=Math.max(1,window.innerHeight||1080);
+  var s=Math.min(iw/USUAL.width,ih/USUAL.height);
+  SCREEN={width:iw/s,height:ih/s};
+  W=SCREEN.width;H=SCREEN.height;
+  stage.style.width=W+'px';
+  stage.style.height=H+'px';
+  stage.style.transform='scale('+s+')';
+  var ps=document.querySelectorAll('.pg');
+  for(var i=0;i<ps.length;i++)ps[i].style.cssText=placeCss(sizeIn({width:parseFloat(ps[i].getAttribute('data-w')),height:parseFloat(ps[i].getAttribute('data-h'))}))+
+    (ps[i].style.zIndex?';z-index:'+ps[i].style.zIndex:'');
 }
 window.addEventListener('resize',scale);
 window.addEventListener('orientationchange',scale);
@@ -536,10 +560,12 @@ function textBody(l){
 
 /* --------------------------------------------------------- layer render */
 
+/* How large things are drawn on the page, against the usual one: as much as fits both ways (src/shared/sizes.ts). */
+function pageUnit(){return Math.min(W/USUAL.width,H/USUAL.height)}
 function fitMeta(st){
   var fs=st&&st.fontSize;
   var mode=(st&&st.autofit)||'shrink';
-  if(fs==null)return {fit:true,max:mode==='off'?96:260,start:96};
+  if(fs==null)return {fit:true,max:(mode==='off'?96:260)*pageUnit(),start:96*pageUnit()};
   if(mode==='off')return {fit:false,max:fs,start:fs};
   return {fit:true,max:mode==='both'?Math.max(fs,fs*2.2):fs,start:fs};
 }
@@ -637,7 +663,7 @@ function scrollHtml(l,sc,fill,b){
   var st=l.style||{},x=sideways(sc),r=l.rect||{};
   var pad=Math.max(0,num(st.padding,0));
   var fs=st.fontSize!=null?num(st.fontSize,48):
-    (x?Math.max(8,((num(r.h,100)-2*pad)/Math.max(0.5,num(st.lineHeight,1.2)))*0.9):81);
+    (x?Math.max(8,((num(r.h,100)-2*pad)/Math.max(0.5,num(st.lineHeight,1.2)))*0.9):Math.round(81*pageUnit()));
   var words=joinLines(fill?fill.text:l.text,sc);
   var body=fill?msgBody(words,fill.values,true):marked(words,l);
   var ms=x?'position:absolute;left:0;top:0;width:max-content;white-space:pre;visibility:hidden':
@@ -842,27 +868,46 @@ function layerBody(l,fill){
       '" style="width:100%;height:100%;object-fit:'+fitOf(l.fit)+'"'+lva+'></video></div>';
   }
   if(l.kind==='html'){
-    h='<div class="ly" style="'+b+'">';
+    /* A page given another size draws its HTML larger or smaller, not in more room (HtmlLayer.zoom). */
+    var hz=num(l.zoom,1),hr=l.rect||{};
+    if(!(hz>0))hz=1;
+    h='<div class="ly" style="'+b+'">'+(hz===1?'':'<div style="width:'+(num(hr.w,W)/hz)+'px;height:'+(num(hr.h,H)/hz)+'px;transform:scale('+hz+');transform-origin:0 0">');
     if(l.css)h+='<style>'+String(l.css).split('</').join('')+'</style>';
-    return h+String(l.html==null?'':l.html)+'</div>';
+    return h+String(l.html==null?'':l.html)+(hz===1?'':'</div>')+'</div>';
   }
   return '';
 }
+/* What make() draws, laid out on a page of another size; the one it was on after. */
+function laidOn(p,make){
+  var w=W,ht=H;
+  W=p.width;H=p.height;
+  try{return make()}finally{W=w;H=ht}
+}
 function slideHtml(s,fill){
   if(!s)return '';
-  var h=bgHtml(s.background||{});
-  var ls=shownLayers(s.layers||[]);
-  for(var i=0;i<ls.length;i++)h+=inBox(ls[i],layer(ls[i],fill,i));
-  return h;
+  var p=sizeIn(s.size);
+  return onPage(p,pageHtml(s,fill));
+}
+/* A slide's background and layers, in its own page's units. */
+function pageHtml(s,fill){
+  return laidOn(sizeIn(s.size),function(){
+    var h=bgHtml(s.background||{});
+    var ls=shownLayers(s.layers||[]);
+    for(var i=0;i<ls.length;i++)h+=inBox(ls[i],fill,i);
+    return h;
+  });
 }
 /* A slide's own layer set in its screen's theme's slide box (shared/slide-box.ts):
-   drawn as on a screen the box's size, cut to the box and its rounded corners. */
-function inBox(l,h){
+   drawn on a page of the slide's size, scaled into the box, cut to it and its rounded corners. */
+function inBox(l,fill,i){
   var f=l&&l.inBox;
-  if(!f||!h)return h;
+  if(!f)return layer(l,fill,i);
+  var p=sizeIn(f.page);
+  var h=laidOn(p,function(){return layer(l,fill,i)});
+  if(!h)return '';
   var r=f.rect||{},x=num(r.x,0),y=num(r.y,0);
   return '<div style="position:absolute;left:'+x+'px;top:'+y+'px;width:'+num(r.w,W)+'px;height:'+num(r.h,H)+'px;overflow:hidden;border-radius:'+Math.max(0,num(f.radius,0))+'px">'+
-    '<div style="position:absolute;left:'+(num(f.x,0)-x)+'px;top:'+(num(f.y,0)-y)+'px;width:'+W+'px;height:'+H+'px;transform:scale('+num(f.scale,1)+');transform-origin:0 0">'+h+'</div></div>';
+    '<div style="position:absolute;left:'+(num(f.x,0)-x)+'px;top:'+(num(f.y,0)-y)+'px;width:'+p.width+'px;height:'+p.height+'px;transform:scale('+num(f.scale,1)+');transform-origin:0 0">'+h+'</div></div>';
 }
 /* A slide's or a look's background: its fill, picture or video, and its dim. */
 function bgHtml(bg){
@@ -906,21 +951,21 @@ function scriptureHtml(c){
   /* A licensed translation keeps its abbreviation whatever the layout says. */
   var tr=((disp.showTranslationName!==false||c.licensed===true)&&c.translation)?'<span class="tr">'+esc(c.translation)+'</span>':'';
   var sbg=(disp.scriptureFill==='none')?'':'<div class="bg" style="background:#000"></div>';
-  return sbg+'<div class="script"><div class="vwrap">'+
+  return sbg+onPage(USUAL,'<div class="script"><div class="vwrap">'+
     '<div class="verses fitme" data-max="118">'+body+'</div></div>'+
-    '<div class="ref">'+esc(c.ref||'')+tr+'</div></div>';
+    '<div class="ref">'+esc(c.ref||'')+tr+'</div></div>');
 }
 function noteHtml(n){
   n=n||{};
   var kind=disp.showNoteType?'<span class="notek">'+esc(n.type||'note')+'</span>':'';
-  return '<div class="note">'+kind+'<div class="notet fitme" data-max="82">'+esc(n.text||'')+'</div></div>';
+  return onPage(USUAL,'<div class="note">'+kind+'<div class="notet fitme" data-max="82">'+esc(n.text||'')+'</div></div>');
 }
 function messageHtml(t){
   /* No fill: the projector paints no background for a message either, and the
      two surfaces have to agree or the same service looks different in the
      room and in a browser. */
-  return '<div class="msg"><div class="msgt fitme" data-max="190">'+
-    esc(t||'').split('\n').join('<br>')+'</div></div>';
+  return onPage(USUAL,'<div class="msg"><div class="msgt fitme" data-max="190">'+
+    esc(t||'').split('\n').join('<br>')+'</div></div>');
 }
 /*
  * Paints the media layer, and only rebuilds it when the asset changes.
@@ -1025,11 +1070,15 @@ function fitAll(root){
  * The props and messages layers, one element per entry, keyed on the entry's
  * id and the moment it went up. An entry already on the page is left alone
  * unless its own contents change, so a ticker in it keeps running through
- * every unrelated update; one that comes down fades out and is then removed.
+ * every unrelated update; one that comes down goes its way and is then removed.
  * Stacking is by z-index, never by moving an element, which would restart it.
+ * Each moves inside its page (.pg), so how far is a part of the page whatever
+ * the window's shape, as the app worked it out.
  */
 var ovl={props:{},messages:{}};
-function applyOverlays(kind,list,fade){
+/* How each comes up and goes, as the app worked it out (overlay-transition.ts): what to set on its element, and how long it takes. */
+function moveOf(key){return (disp.moves&&disp.moves[key])||{up:'',away:'',ms:0}}
+function applyOverlays(kind,list){
   var host=document.getElementById(kind==='props'?'propl':'msgl');
   if(!host)return;
   var held=ovl[kind],want={},order=[],i,key;
@@ -1042,10 +1091,13 @@ function applyOverlays(kind,list,fade){
   for(key in held){
     if(!Object.prototype.hasOwnProperty.call(held,key)||want[key])continue;
     (function(el){
-      if(fade>0){
-        el.style.animation='ovOut '+fade+'ms ease both';
-        window.setTimeout(function(){if(el.parentNode)el.parentNode.removeChild(el)},fade+40);
-      }else if(el.parentNode)el.parentNode.removeChild(el);
+      var go=el.go,wait=go.ms,move=el.getAnimations&&el.getAnimations()[0];
+      function gone(){var pg=el.parentNode;if(pg&&pg.parentNode)pg.parentNode.removeChild(pg)}
+      /* Taken down before it was all the way up: back the way it came, from where it is. (Not reverse(): it starts one that has not begun from its end.) */
+      if(move&&move.playState==='running'){wait=Number(move.currentTime)||0;move.playbackRate=-1}
+      else if(wait>0)el.style.cssText=go.away;
+      if(wait>0)window.setTimeout(gone,wait+40);
+      else gone();
     })(held[key]);
     delete held[key];
   }
@@ -1058,16 +1110,25 @@ function applyOverlays(kind,list,fade){
       el=document.createElement('div');
       el.className='ov';
       el.setAttribute('data-'+(kind==='props'?'prop':'message'),e.id);
-      if(fade>0)el.style.animation='ovIn '+fade+'ms ease both';
-      host.appendChild(el);
+      el.style.cssText=moveOf(key).up;
+      var pg=document.createElement('div');
+      pg.className='pg';
+      pg.appendChild(el);
+      host.appendChild(pg);
       held[key]=el;
     }
-    el.style.zIndex=String(i+1);
+    /* The way it goes is the one chosen when it comes down, by which time the app no longer sends it. */
+    el.go=moveOf(key);
+    el.parentNode.style.zIndex=String(i+1);
     if(el.getAttribute('data-sig')===sig)continue;
     /* New, or edited while up: built again, on the clock it went up on. */
     el.setAttribute('data-sig',sig);
     el.setAttribute('data-at',String(e.at));
-    el.innerHTML=slideHtml(e.slide,fill);
+    var ps=sizeIn(e.slide.size);
+    el.parentNode.setAttribute('data-w',String(ps.width));
+    el.parentNode.setAttribute('data-h',String(ps.height));
+    el.parentNode.style.cssText=placeCss(ps)+';z-index:'+(i+1);
+    el.innerHTML=pageHtml(e.slide,fill);
     startBlurs(el);
     fitAll(el);
     startScrolls(el,e.at);
@@ -1183,9 +1244,8 @@ function apply(st){
   // every state — a media change with no slide change must still land.
   applyMedia(st);
   syncTransport(st);
-  var ofade=Math.max(0,num(st&&st.propsFadeMs,600));
-  applyOverlays('props',st&&st.props,ofade);
-  applyOverlays('messages',st&&st.messages,ofade);
+  applyOverlays('props',st&&st.props);
+  applyOverlays('messages',st&&st.messages);
   /* Rebuilt only when what it shows changes. It used to be rebuilt on every
      frame, and the crossfade from a slide to itself dipped the picture each
      time anything else changed — a prop going up, a screen renamed. */

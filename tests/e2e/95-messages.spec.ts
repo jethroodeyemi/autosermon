@@ -66,6 +66,9 @@ const banner = (over: Partial<Message>): Message => ({
   ...over
 })
 
+/** A message's Show button, which is Hide while it is up. */
+const showButton = (id: string) => h.page.locator(`[data-message-row="${id}"]`).getByRole('button', { name: /^(Show|Hide) / })
+
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
@@ -104,12 +107,13 @@ test('a new profile opens with sample messages and message themes', async () => 
   await expect(h.page.locator('[data-rail-pane] [data-message-row]')).toHaveCount(3)
 })
 
-test('a click in the pane shows a message above the props, and a second click takes it down', async () => {
+test('Show in the pane puts a message up above the props, and Hide takes it down', async () => {
   const win = await awaitWindow(A.id)
   await invoke(h.page, 'program:showProp', 'prop-lower-third')
   const row = h.page.locator('[data-message-row="msg-announcement"]')
-  await row.click()
+  await showButton('msg-announcement').click()
   await expect.poll(upIds).toEqual(['msg-announcement'])
+  await expect(showButton('msg-announcement')).toHaveText('Hide')
   await expect(row).toHaveAttribute('data-message-live', 'true')
   await expect.poll(() => messagesOn(win), { timeout: 10_000 }).toEqual(['msg-announcement'])
   await expect.poll(() => painted(win), { timeout: 10_000 }).toContain("There are no children's classes today")
@@ -122,7 +126,7 @@ test('a click in the pane shows a message above the props, and a second click ta
   })
   expect(order).toBe('prop < message')
 
-  await row.click()
+  await showButton('msg-announcement').click()
   await expect.poll(upIds).toEqual([])
   await expect.poll(() => messagesOn(win), { timeout: 10_000 }).toEqual([])
   await invoke(h.page, 'program:clear')
@@ -146,12 +150,12 @@ test('several messages stack, and a blackout hides them without taking them down
 
 test('fill-ins are typed before showing, and remembered', async () => {
   const win = await awaitWindow(A.id)
-  // Open the nursery call below the list and type the child's name.
-  await h.page.locator('[data-message-row="msg-nursery"] button[aria-label^="Edit"]').click()
+  // Open the nursery call and type the child's name.
+  await h.page.locator('[data-message-row="msg-nursery"] button[aria-expanded]').first().click()
   const detail = h.page.locator('[data-message-detail="msg-nursery"]')
   await expect(detail).toBeVisible()
   await detail.locator('input[aria-label="Child"]').fill('Sam')
-  await detail.getByRole('button', { name: 'Show', exact: true }).click()
+  await showButton('msg-nursery').click()
   await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Sam, please come to the nursery')
 
   // The value stays with the message for next time.
@@ -159,16 +163,18 @@ test('fill-ins are typed before showing, and remembered', async () => {
     .poll(async () => (await invoke<{ messages: Message[] }>(h.page, 'library:snapshot')).messages.find((m) => m.id === 'msg-nursery')?.values.Child)
     .toBe('Sam')
 
-  // A new value, shown again while it is up, updates it where it stands.
+  // A new value typed while it is up updates it where it stands, once asked to.
+  await expect(detail.getByRole('button', { name: 'Update', exact: true })).toHaveCount(0)
   await detail.locator('input[aria-label="Child"]').fill('Ada')
   await detail.getByRole('button', { name: 'Update', exact: true }).click()
   await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Ada')
+  await expect(detail.getByRole('button', { name: 'Update', exact: true })).toHaveCount(0)
   await invoke(h.page, 'program:clear')
   await expect.poll(upIds).toEqual([])
 
-  // Typed into the open message, then its row clicked: it goes up with what was typed, not what was kept.
+  // Typed into the open message, then Show: it goes up with what was typed, not what was kept.
   await detail.locator('input[aria-label="Child"]').fill('Ben')
-  await h.page.locator('[data-message-row="msg-nursery"]').click()
+  await showButton('msg-nursery').click()
   await expect.poll(upIds).toEqual(['msg-nursery'])
   await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Ben')
   await invoke(h.page, 'program:clear')

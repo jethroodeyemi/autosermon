@@ -23,7 +23,21 @@ import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
 import type { PowerPointImport } from '@shared/import-files'
-import type { Background, Layer, LayerBase, MediaAsset, MediaCrop, Rect, ServiceItem, ShapeLayer, Slide, TextAlign, TextStyle } from '@shared/types'
+import { keptSize, readSize, sameShape, withSize } from '@shared/sizes'
+import type {
+  Background,
+  Layer,
+  LayerBase,
+  MediaAsset,
+  MediaCrop,
+  Rect,
+  ServiceItem,
+  ShapeLayer,
+  Slide,
+  SlideCanvas,
+  TextAlign,
+  TextStyle
+} from '@shared/types'
 import { mediaStore, type MediaStore } from '../media'
 import {
   EMU_PER_POINT,
@@ -90,19 +104,35 @@ interface Placement {
   offY: number
 }
 
-/** The deck's page fitted to the canvas, centred, without stretching it. */
-const placementFor = (deck: PptxDeck): Placement => {
-  const scale = Math.min(CANVAS.width / deck.width, CANVAS.height / deck.height)
+/**
+ * The size a deck's slides are made at: the usual one, and for a deck wider
+ * than a screen, or upright, one of its own shape, so it fills the LED wall or
+ * the lobby screen it was made for. A 4:3 deck stays on the usual slide, its
+ * background out to the edges.
+ */
+const pageFor = (deck: PptxDeck): SlideCanvas => {
+  const ratio = deck.width / deck.height
+  const usual = CANVAS.width / CANVAS.height
+  if (!(ratio > 0) || (ratio >= 1 && ratio <= usual) || sameShape(deck, CANVAS)) return CANVAS
+  const least = CANVAS.height
+  return readSize(ratio > 1 ? { width: least * ratio, height: least } : { width: least, height: least / ratio }) ?? CANVAS
+}
+
+/** The deck's page fitted to the slide's, centred, without stretching it. */
+const placementFor = (deck: PptxDeck, page: SlideCanvas): Placement => {
+  const scale = Math.min(page.width / deck.width, page.height / deck.height)
   return {
     scale,
-    offX: (CANVAS.width - deck.width * scale) / 2,
-    offY: (CANVAS.height - deck.height * scale) / 2
+    offX: (page.width - deck.width * scale) / 2,
+    offY: (page.height - deck.height * scale) / 2
   }
 }
 
 /** What a deck's slides are built with. */
 interface Builder {
   deck: PptxDeck
+  /** The size of the slides made. */
+  page: SlideCanvas
   at: Placement
   /** One of the deck's pictures or videos as an asset, or null when the app cannot show it. */
   part: (path: string) => Promise<MediaAsset | null>
@@ -1042,7 +1072,7 @@ const startOf = (anchor: PptxText['anchor'], h: number, words: number): number =
  * PowerPoint lets them run over: a text layer shrinks its words to fit, so one
  * kept to the box came out smaller than the deck shows it.
  */
-const textLayers = (name: string, text: PptxText, rect: Rect, rotation: number, { at, reach }: Builder): Layer[] => {
+const textLayers = (name: string, text: PptxText, rect: Rect, rotation: number, { at, page, reach }: Builder): Layer[] => {
   const inset = insetOf(text, at)
   // Words set sideways are laid out in the box turned on its side, and turned with it.
   const lying: Rect = text.turn ? { x: rect.x + (rect.w - rect.h) / 2, y: rect.y + (rect.h - rect.w) / 2, w: rect.h, h: rect.w } : rect
@@ -1075,7 +1105,7 @@ const textLayers = (name: string, text: PptxText, rect: Rect, rotation: number, 
       y,
       w: area.w - indent + spare,
       // Off the foot of the page nobody reads it: it is made to fit what is left.
-      h: !turn && y + h > CANVAS.height && y < CANVAS.height && area.y + area.h <= CANVAS.height + 1 ? Math.max(size, CANVAS.height - y) : h
+      h: !turn && y + h > page.height && y < page.height && area.y + area.h <= page.height + 1 ? Math.max(size, page.height - y) : h
     }
     const layer = baseLayer(i ? `${name} ${i + 1}` : name, turnedWith(own, lying, turn), turn)
     if (anchor === 'top' && !turn) reach.set(layer.id, y + need + room)
@@ -1245,10 +1275,10 @@ const backgroundOf = async (source: PptxSlide, to: Builder): Promise<{ backgroun
   if (bg?.gradient) return { background: { type: 'gradient', value: gradientCss(bg.gradient) }, under: [] }
   const asset = bg?.media ? await to.part(bg.media) : null
   if (bg?.media && asset) {
-    const page: Rect = { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }
-    // A deck of another shape than the screen has its picture fill the screen, as its colour does.
-    const wide = Math.abs(to.deck.width / to.deck.height - CANVAS.width / CANVAS.height) < 0.02
-    const fit: Fitted = bg.picture && wide ? fitOf(bg.picture, page, asset).fitted : { fit: 'cover' }
+    const page: Rect = { x: 0, y: 0, w: to.page.width, h: to.page.height }
+    // A deck of another shape than its slides here has its picture fill them, as its colour does.
+    const fills = Math.abs(to.deck.width / to.deck.height - to.page.width / to.page.height) < 0.02
+    const fit: Fitted = bg.picture && fills ? fitOf(bg.picture, page, asset).fitted : { fit: 'cover' }
     if (bg.picture && bg.picture.opacity < 0.995) {
       // Seen through to the page, which is white.
       const none: PptxFigure = { outline: { kind: 'rectangle' }, fill: null, line: null, shadow: null }
@@ -1282,7 +1312,7 @@ const buildSlide = async (source: PptxSlide, to: Builder, said: { title: string;
   const { background, under } = await backgroundOf(source, to)
   const layers: Layer[] = [...under]
   for (const shape of [...source.behind, ...source.shapes]) layers.push(...(await layersOf(shape, to)))
-  return {
+  const slide: Slide = {
     id: makeId(),
     kind: 'text',
     title: said.title || undefined,
@@ -1293,16 +1323,18 @@ const buildSlide = async (source: PptxSlide, to: Builder, said: { title: string;
     // The deck's own design, on a screen with a theme too, as the pictures of it have.
     ownLook: true
   }
+  return withSize(slide, to.page)
 }
 
 /** The deck's parts as the slides use them, each kept once. */
-const builderFor = (deck: PptxDeck, store: MediaStore, deckName: string): Builder => {
+const builderFor = (deck: PptxDeck, page: SlideCanvas, store: MediaStore, deckName: string): Builder => {
   const parts = new Map<string, Promise<MediaAsset | null>>()
   const unseen = new Set<string>()
   let drawings = 0
   return {
     deck,
-    at: placementFor(deck),
+    page,
+    at: placementFor(deck, page),
     unseen,
     reach: new Map(),
     part: (path) => {
@@ -1391,6 +1423,15 @@ const readSlides = async (deck: PptxDeck, drawn: string[] | null, work: string):
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 
+/** The deck in a .pptx file, or why it cannot be read. */
+const readDeck = async (path: string): Promise<PptxDeck | { problem: string }> => {
+  try {
+    return readPptx(new Uint8Array(await readFile(path)))
+  } catch (err) {
+    return { problem: (err as Error).message }
+  }
+}
+
 /**
  * Reads `path` into a presentation item, its slides as pictures PowerPoint
  * draws, as slides to edit, or as their words. The item is returned, not
@@ -1415,7 +1456,11 @@ export const importPresentation = async (
   const work = await mkdtemp(join(tmpdir(), 'autosermon-pptx-'))
   try {
     const copy = legacy ? join(work, 'deck.pptx') : undefined
-    const rendered = as === 'images' ? await renderWithPowerPoint(path, work, CANVAS.width, onSlide, copy) : null
+    let read = legacy ? null : await readDeck(path)
+    if (read && 'problem' in read) return { item: null, warnings: [`${name}: ${read.problem}`], drawnBy: null }
+    // As wide as its slides here will be; an old .ppt's shape is not known until PowerPoint has made its copy.
+    const width = read ? pageFor(read).width : CANVAS.width
+    const rendered = as === 'images' ? await renderWithPowerPoint(path, work, width, onSlide, copy) : null
     // PowerPoint is installed but could not draw them: the slides are built from the file, and the operator told what to allow.
     const problem = rendered && 'fix' in rendered ? rendered : null
     const drawn = rendered && 'images' in rendered ? rendered : null
@@ -1427,12 +1472,9 @@ export const importPresentation = async (
       }
     }
 
-    let deck: PptxDeck
-    try {
-      deck = readPptx(new Uint8Array(await readFile(copy ?? path)))
-    } catch (err) {
-      return { item: null, warnings: [`${name}: ${(err as Error).message}`], drawnBy: null }
-    }
+    read ??= await readDeck(copy ?? path)
+    if ('problem' in read) return { item: null, warnings: [`${name}: ${read.problem}`], drawnBy: null }
+    const deck = read
     if (deck.slides.length === 0) {
       return { item: null, warnings: [`${name}: the presentation has no slides.`], drawnBy: null }
     }
@@ -1450,7 +1492,10 @@ export const importPresentation = async (
         `${name}: ${wordless} slide${wordless === 1 ? ' has' : 's have'} no text to follow. Add notes in the slide editor.`
       )
     }
-    const builder = builderFor(deck, store, deckName)
+    const page = pageFor(deck)
+    const builder = builderFor(deck, page, store, deckName)
+    const kept = keptSize(page)
+    const sized = kept ? { size: kept } : {}
     const slides: Slide[] = []
     let hidden = 0
     let charts = 0
@@ -1478,7 +1523,7 @@ export const importPresentation = async (
           background: { type: 'solid', value: '#000000' },
           layers: [
             {
-              ...baseLayer(`Slide ${source.number}`, { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }),
+              ...baseLayer(`Slide ${source.number}`, { x: 0, y: 0, w: page.width, h: page.height }),
               kind: 'image',
               assetId: asset.id,
               url: null,
@@ -1490,7 +1535,8 @@ export const importPresentation = async (
             }
           ],
           transition: FADE,
-          notes: said.notes || undefined
+          notes: said.notes || undefined,
+          ...sized
         })
       } else {
         charts += source.charts

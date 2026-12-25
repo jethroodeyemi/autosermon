@@ -21,7 +21,7 @@ export const SERVICE: DocGroup = {
             'New folder: on the Library tab, click the + beside Folders.',
             'Folders are listed A–Z, and so are the folders inside each one.',
             'Click a folder or playlist to list what is in it below; click it again to close the list.',
-            'Right-click a folder to Open, Rename or Delete it, or choose New folder inside.'
+            'Right-click a folder to Open, Rename, Duplicate or Delete it, or choose New folder inside. Duplicate copies the folders and presentations in it too.'
           ],
           note: 'Deleting a folder deletes the folders and presentations in it too, after asking. They wait in Settings → Recovery, where Restore puts the folder back with everything that was in it, in the playlists it was in.'
         },
@@ -46,6 +46,8 @@ export const SERVICE: DocGroup = {
             'Download slide images: saves every slide as a PNG.',
             'Export…: saves the presentation as a .asitem file.',
             'Edit name: renames the presentation.',
+            'Duplicate: puts a copy right after it. In a playlist, the copy goes into the playlist too.',
+            'Size: the width and height of its slides (see Slide size).',
             'Edit slide, Reflow and Theme: the slide editor, the reflow editor, and a theme for every slide (see Themes and templates). Above the slides these are buttons of their own.',
             'Delete from library.'
           ]
@@ -58,7 +60,7 @@ export const SERVICE: DocGroup = {
             'Click a playlist to list what is in it below, in running order.',
             'Add presentations with the + beside the count, by dragging one from a folder onto a playlist, or with Add to playlist on its right-click menu.',
             'Drag rows to reorder them.',
-            'Shift-click a row to pick a range and Ctrl-click (⌘-click on Mac) to add or take out one; Ctrl+A (⌘A) picks every row. Right-click or drag the picked rows to add them to a playlist, move them to a folder, take them out of the playlist, reorder, theme, export or delete them together. Delete (⌫ on Mac) takes them out of a playlist, or deletes them from a folder after asking; with no rows picked, Delete (⌘⌫ on Mac) does it to the selected row. The same works in a library folder’s list.',
+            'Shift-click a row to pick a range and Ctrl-click (⌘-click on Mac) to add or take out one; Ctrl+A (⌘A) picks every row. Right-click or drag the picked rows to add them to a playlist, move them to a folder, take them out of the playlist, reorder, theme, duplicate, export or delete them together. Delete (⌫ on Mac) takes them out of a playlist, or deletes them from a folder after asking; with no rows picked, Delete (⌘⌫ on Mac) does it to the selected row. The same works in a library folder’s list.',
             'To divide the list, choose Section heading… from the + menu and drag the heading into place. Right-click a heading to rename or remove it.'
           ],
           note: 'Right-click a playlist to Rename, Duplicate, Export playlist, Move to a playlist folder or Delete it. Deleting a playlist leaves its presentations in the library.'
@@ -75,7 +77,7 @@ export const SERVICE: DocGroup = {
             'New playlist folder: click the + beside Playlists and choose New playlist folder, or right-click empty space on the Library tab.',
             'Click a folder to open or close it.',
             'Drag a playlist or a folder onto a folder to put it inside, or between two rows to move it there. Move to, on the right-click menu, does the same.',
-            'Right-click a folder for New playlist and New playlist folder inside it, Rename, Move to and Delete.',
+            'Right-click a folder for New playlist and New playlist folder inside it, Rename, Duplicate, Move to and Delete. A duplicate has copies of the playlists, which hold the same presentations.',
             'Deleting a folder deletes the playlists in it, after asking. They wait in Settings → Recovery; the presentations in them stay in the library.'
           ]
         },
@@ -131,7 +133,7 @@ export const SERVICE: DocGroup = {
             'Look: switch every audience screen to a saved look (see Looks).',
             'Stage, Stage message… and Hide stage message: change what the stage screens show.',
             'Audio: play a track from the Audio tab.',
-            'Switcher: cut the livestream to a source, run an ATEM macro, fade to black, or come up from black.',
+            'Switcher: work the Live page’s switcher. Cut to a source or put it on Preview, run Auto, choose the transition, turn a key or picture in picture on or off, lay out the super source, play a media player, set a sound On, AFV or Off, or fade to black. With an ATEM, run one of its macros too.',
             'Video input: put a camera or capture card up (see Video inputs).',
             'Macro: run a macro (see Macros).',
             'Capture: start or end the stream, or start or stop recording.'
@@ -225,6 +227,17 @@ export const SERVICE: DocGroup = {
           h: 'Slide settings and notes',
           p: 'The Slide tab holds the presentation’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient or Media, with Dim. Media is a picture or a video. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight color and lists the slide’s Actions. Animations, at the top of the editor, sets the slide transition and its duration, and how each layer comes and goes (see Animations).',
           note: 'To follow a presentation named in the order of service, Auto matches what is said against each slide’s notes, under the canvas. Write the point each slide makes, or the verse it leads to.'
+        },
+        {
+          h: 'Slide size',
+          p: 'Slides are 1920 × 1080. For an LED wall, an upright screen or a banner, give the presentation the size of that screen: right-click it and choose Size, or use Size in the editor’s Canvas tab.',
+          list: [
+            'Screens lists the size of each of your outputs. Common sizes follow, and Custom… takes any width and height.',
+            'What is on the slides is resized to fit. Changing back puts everything where it was.',
+            'Themes, props, message themes and stage layouts have a Size too, in their editors.',
+            'A theme draws slides at its own size. To fill a wide screen with any presentation, make a theme in the screen’s size and choose it in that screen’s look.',
+            'On a screen of another shape, a slide shows whole and centered.'
+          ]
         },
         {
           h: 'Animations',
@@ -330,7 +343,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Text boxes by name',
-          p: 'A theme styles a slide’s text boxes by their names, as ProPresenter does. Its main box is called Text; add more with the Text box tool (T), named Title, Subtitle, Reference or your own name, such as points-title. Right-click one to rename it.',
+          p: 'A theme styles a slide’s text boxes by their names, as ProPresenter does. Its main box is called Text; add more with the Text box tool (T), named Title, Subtitle, Reference or your own name, such as points-title. Right-click one to rename, hide, lock or delete it; slides’ text that uses a hidden box is not shown.',
           list: [
             'A slide’s text box takes the theme’s box with the same name. Case, spaces and dashes do not matter.',
             'Otherwise it takes the box its name says it is: points-title or Title 1 is a title, points-text or Lyrics is the words.',
@@ -438,7 +451,27 @@ export const SERVICE: DocGroup = {
             'Drag a box across the empty space to select the tiles it touches. Ctrl-click (⌘-click on Mac) adds or removes a tile, Shift-click selects a range, and Ctrl+A (⌘A) selects the whole shelf. Esc, or a click on empty space, clears the selection.',
             'Drag a tile onto a shelf to move it there, onto the slides to add it, or along a shelf to reorder it. Dragging a selected tile takes the whole selection.'
           ],
-          note: 'The dock holds what you add to it. Pictures and videos added in the slide editor, with Insert media, for a slide’s action or as a theme’s background belong to what uses them and are not listed here. Deleting a file from the dock that slides or themes still use takes it out of the dock and keeps it for them.'
+          note: 'The dock holds what you add to it. Pictures and videos added in the slide editor, with Insert media, for a slide’s action or as a theme’s background belong to what uses them and are not listed here.'
+        },
+        {
+          h: 'Deleting media',
+          p: 'Press Delete, or choose Delete on a tile’s right-click menu. On Mac, press ⌘⌫, or ⌫ for tiles picked with ⌘ or Shift.',
+          list: [
+            'Delete cue: removes it from the dock. Slides, themes, props, macros and timers that use the file keep it.',
+            'Move to Recycle Bin (Trash on Mac and Linux): removes the file everywhere. Restore it from there to bring it back.',
+            'Unused files show only Move to Recycle Bin.',
+            'Live media cannot be moved to the Recycle Bin. Clear it first.'
+          ]
+        },
+        {
+          h: 'Clean up media',
+          p: 'Settings → General → Storage → Find unused media lists files that are not in the dock and not used anywhere, largest first.',
+          steps: [
+            'Clear the checkbox of any file you want to keep.',
+            'Click Move to Recycle Bin.',
+            'Empty the Recycle Bin to free the space.'
+          ],
+          note: 'Files marked Used before the last restore are not selected. They belong to the library you replaced.'
         },
         {
           h: 'Tile options',
@@ -506,8 +539,7 @@ export const SERVICE: DocGroup = {
           list: [
             'Images: PNG, JPG, GIF, WebP, AVIF and BMP.',
             'Video: MP4, M4V, MOV and WebM.',
-            'Audio: MP3, M4A, AAC, WAV, OGG and FLAC. They play from the Audio tab (see Audio) and do not show in the dock.',
-            'Delete, on a tile’s right-click menu or the Delete key, asks first. On Mac the key is ⌘⌫, or ⌫ for tiles picked with ⌘ or Shift. Slides that use the file lose it.'
+            'Audio: MP3, M4A, AAC, WAV, OGG and FLAC. They play from the Audio tab (see Audio) and do not show in the dock.'
           ],
           note: 'AVI, MKV, MPEG, WMV, HEIC and TIFF files do not play and are not added. Convert them to MP4, WebM, JPG or PNG first.'
         }
@@ -527,7 +559,7 @@ export const SERVICE: DocGroup = {
           list: [
             'The + adds audio files from this computer. Files dragged from your desktop onto the list are added too.',
             'Filter narrows the list by name.',
-            'Right-click a track to Play it, Pause or Resume the one playing, Rename it or Delete it.'
+            'Right-click a track to Play it, Pause or Resume the one playing, Rename it or Delete it. Delete asks as it does in the media dock (see Deleting media).'
           ]
         },
         {

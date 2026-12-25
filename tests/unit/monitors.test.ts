@@ -3,7 +3,7 @@
  * (shared/monitors.ts): by the monitor's name and size, never a stranger's.
  */
 import { describe, expect, it } from 'vitest'
-import { displayHolding, missingFor, monitorsFor } from '../../src/shared/monitors'
+import { displayHolding, missingFor, monitorsFor, pixelsOf, sharing } from '../../src/shared/monitors'
 import type { DisplayInfo, Output } from '../../src/shared/types'
 
 const screen = (id: string, monitor: Output['monitor']): Output =>
@@ -122,5 +122,43 @@ describe('which monitor each screen is on', () => {
 
   it('a screen saved before screens remembered their monitor keeps its id', () => {
     expect(monitorsFor([pinned('old', 5, null)], [at(5, 'Anything', 0)]).get('old')).toBe(5)
+  })
+})
+
+describe('a monitor’s size in pixels', () => {
+  it('is worked out from its length in the system’s units and its scaling', () => {
+    // 100%, and whole scalings: exact.
+    expect(pixelsOf(1920, 1)).toBe(1920)
+    expect(pixelsOf(1920, 2)).toBe(3840)
+    // 150%: 2560 × 1600 comes as 1707 × 1067, which is 2560.5 × 1600.5.
+    expect(pixelsOf(1707, 1.5)).toBe(2560)
+    expect(pixelsOf(1067, 1.5)).toBe(1600)
+    // 125%: 1920 × 1080 is 1536 × 864.
+    expect(pixelsOf(1536, 1.25)).toBe(1920)
+    expect(pixelsOf(864, 1.25)).toBe(1080)
+    // 175%: 3840 × 2160 is 2194 × 1234.
+    expect(pixelsOf(2194, 1.75)).toBe(3840)
+    expect(pixelsOf(1234, 1.75)).toBe(2160)
+    // No scaling known.
+    expect(pixelsOf(1920, 0)).toBe(1920)
+  })
+})
+
+describe('screens on parts of one monitor', () => {
+  const wall = { label: 'LED wall', width: 3840, height: 1080, x: 1920, y: 0 }
+  const part = (id: string, n: number, displayId = 1000): Output => ({ ...screen(id, wall), displayId, target: { split: '2x1', part: n } })
+  const on = (id: number, m: typeof wall): DisplayInfo => ({ ...display(m.label, m.width, m.height), id, bounds: { x: m.x, y: m.y, width: m.width, height: m.height } })
+
+  it('go to it together when it is plugged back in', () => {
+    const placed = monitorsFor([part('left', 0), part('right', 1)], [on(3, { ...wall, label: 'Laptop', width: 1920 }), on(9, wall)])
+    expect(placed.get('left')).toBe(9)
+    expect(placed.get('right')).toBe(9)
+  })
+
+  it('a screen that takes a whole monitor shares it with none', () => {
+    const placed = monitorsFor([{ ...part('left', 0), target: null }, part('right', 1)], [on(9, wall)])
+    expect([placed.get('left'), placed.get('right')].filter((id) => id === 9)).toHaveLength(1)
+    expect(sharing({ ...part('left', 0), target: null })).not.toBe(sharing(part('right', 1)))
+    expect(sharing(part('left', 0))).toBe(sharing(part('right', 1)))
   })
 })

@@ -350,7 +350,7 @@ test('a slide the song also plays somewhere else is not joined, and says why', a
   await field(1).click()
   await h.page.keyboard.press(START)
   await h.page.keyboard.press('Backspace')
-  await expect(h.page.locator('[data-toast-stack] [role="status"]').filter({ hasText: 'also plays elsewhere in the presentation' })).toBeVisible()
+  await expect(h.page.locator('[data-toast-stack] [role="status"]').filter({ hasText: 'is used more than once' })).toBeVisible()
   await expect(rows()).toHaveCount(3)
   await expect(field(1)).toHaveValue('florp chorus line')
   await expect(edited(editor())).toHaveCount(0)
@@ -404,7 +404,7 @@ test('leaving with edits the library cannot take asks “Discard changes?”, an
   await expect(editor(), 'Escape for the question closed the editor').toBeVisible()
 
   await doneButton(editor()).click()
-  await ask.getByRole('button', { name: 'Discard and close' }).click()
+  await ask.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(editor()).toHaveCount(0)
   expect((await savedWords())[1]).toBe('florp chorus line')
   // And the deck shows what the library has, not the words it could not take.

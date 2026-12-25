@@ -15,7 +15,6 @@
  */
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { TextLayer, TextScroll } from '@shared/types'
-import { CANVAS } from '@shared/defaults'
 import { featherMask, scrollAxis, scrollPlan, scrollTimings, type ScrollAxis, type ScrollPlan } from '@shared/props'
 import { slideTextCss } from './textCss'
 
@@ -26,6 +25,8 @@ export interface ScrollingTextProps {
   scale: number
   /** The words, already made into one line for sideways text (see scrollingText). */
   body: React.ReactNode
+  /** The size words with none of their own start at, in the slide's units. */
+  autoSize: number
   /**
    * When the text went up, in wall-clock ms. With it the text moves; without
    * it — a thumbnail, the editor — it stands where it first comes into view.
@@ -46,18 +47,16 @@ const frames = (axis: ScrollAxis, from: number, to: number): { name: string; css
 }
 
 /** A sideways ticker with no size of its own fills its box's height with one line. */
-const autoSize = (layer: TextLayer, axis: ScrollAxis): number =>
-  axis === 'x'
-    ? Math.max(8, ((layer.rect.h - 2 * layer.style.padding) / Math.max(0.5, layer.style.lineHeight)) * 0.9)
-    : Math.round(CANVAS.height * 0.075)
+const ownSize = (layer: TextLayer, axis: ScrollAxis, autoSize: number): number =>
+  axis === 'x' ? Math.max(8, ((layer.rect.h - 2 * layer.style.padding) / Math.max(0.5, layer.style.lineHeight)) * 0.9) : autoSize
 
 const V_ALIGN = { top: 'flex-start', middle: 'center', bottom: 'flex-end' } as const
 
-export const ScrollingText: React.FC<ScrollingTextProps> = ({ layer, scroll, scale, body, clock }) => {
+export const ScrollingText: React.FC<ScrollingTextProps> = ({ layer, scroll, scale, autoSize, body, clock }) => {
   const axis = scrollAxis(scroll.direction)
   const st = layer.style
   const pad = st.padding * scale
-  const fontSize = (st.fontSize ?? autoSize(layer, axis)) * scale
+  const fontSize = (st.fontSize ?? ownSize(layer, axis, autoSize)) * scale
   const gapPx = Math.max(0, scroll.gap) * scale
 
   /*

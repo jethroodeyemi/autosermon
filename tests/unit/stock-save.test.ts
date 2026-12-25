@@ -104,12 +104,42 @@ describe('stock save', () => {
 })
 
 describe('stock search', () => {
-  it('says Commons is busy when it refuses a search, rather than that nothing was found', async () => {
+  const refusal = (code: string): Response => new Response(JSON.stringify({ error: { code, info: 'Not now.' } }), { status: 200 })
+  const found = (): Response =>
+    new Response(
+      JSON.stringify({
+        query: { pages: { '1': { title: 'File:Sunrise.jpg', imageinfo: [{ url: 'https://upload.wikimedia.org/a/Sunrise.jpg', thumburl: 'https://upload.wikimedia.org/a/320px-Sunrise.jpg' }] } } }
+      }),
+      { status: 200 }
+    )
+
+  it('asks again when Commons is too busy, which it is at random', async () => {
+    let asked = 0
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ error: { code: 'cirrussearch-too-busy-error', info: 'Search is currently too busy.' } }), { status: 200 }))
+      vi.fn(async (url: string) => {
+        if (!url.startsWith('https://commons.wikimedia.org/w/api.php')) return new Response(new Uint8Array([0xff, 0xd8]), { status: 200, headers: { 'content-type': 'image/jpeg' } })
+        return ++asked <= 2 ? refusal('cirrussearch-too-busy-error') : found()
+      })
     )
     const { search } = await harness()
+    expect((await search('image', 'sunrise')).map((r) => r.title)).toEqual(['Sunrise'])
+    expect(asked).toBe(3)
+  })
+
+  it('says Commons is busy when it keeps refusing, rather than that nothing was found', async () => {
+    const fetch = vi.fn(async () => refusal('cirrussearch-too-busy-error'))
+    vi.stubGlobal('fetch', fetch)
+    const { search } = await harness()
     await expect(search('image', 'sunrise')).rejects.toThrow('Wikimedia Commons is busy.')
+    expect(fetch).toHaveBeenCalledTimes(4)
+  }, 10_000)
+
+  it('asks once when the refusal is of another kind', async () => {
+    const fetch = vi.fn(async () => refusal('badvalue'))
+    vi.stubGlobal('fetch', fetch)
+    const { search } = await harness()
+    await expect(search('image', 'sunrise')).rejects.toThrow('Wikimedia Commons is busy.')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })

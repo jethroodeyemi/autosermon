@@ -377,7 +377,7 @@ test.describe('theme categories', () => {
 
   test('System and My themes cannot be deleted, only renamed', async () => {
     for (const fixed of ['category-system', 'category-mine']) {
-      await expect(invoke(h.page, 'library:deleteThemeCategory', fixed)).rejects.toThrow(/System and My themes stay/)
+      await expect(invoke(h.page, 'library:deleteThemeCategory', fixed)).rejects.toThrow(/System and My themes cannot be deleted/)
       expect((await snap()).themeCategories.some((c) => c.id === fixed)).toBe(true)
     }
     const mine = (await snap()).themeCategories.find((c) => c.id === 'category-mine')!

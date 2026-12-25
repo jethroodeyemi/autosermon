@@ -16,6 +16,7 @@ import { themesByCategory } from '@shared/theme-categories'
 import { MAIN_SLOT_ID, themeSlots } from '@shared/text-slots'
 import { themeSampleSlide } from '@shared/theming'
 import { CANVAS } from '@shared/defaults'
+import { rectOnScreen, sizeOf } from '@shared/sizes'
 import { useStore } from '@/store'
 import { cx, useMenu, type MenuItemSpec } from '@/components/ui'
 import ui from '@/components/ui/ui.module.css'
@@ -146,11 +147,12 @@ export const BoxThumb: React.FC<{ theme: Theme; slot: ThemeTextSlot; width?: num
 }) => {
   const resolveAsset = useAssetResolver()
   const slide = useMemo(() => sample ?? themeSampleSlide(theme), [sample, theme])
-  const rect = boxRect(slide, slot)
+  const box = boxRect(slide, slot)
+  const rect = box && rectOnScreen(box, sizeOf(slide), CANVAS)
   const k = width / CANVAS.width
   return (
     <span style={{ position: 'relative', display: 'inline-block', width, height: Math.round(width * (CANVAS.height / CANVAS.width)), flex: 'none', lineHeight: 0, borderRadius: 3, overflow: 'hidden', outline: '1px solid var(--border)' }}>
-      <SlideView slide={slide} width={width} still transparency resolveAsset={resolveAsset} />
+      <SlideView slide={slide} frame={CANVAS} width={width} still transparency resolveAsset={resolveAsset} />
       {rect && (
         <span
           aria-hidden

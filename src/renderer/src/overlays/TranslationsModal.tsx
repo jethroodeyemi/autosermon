@@ -623,10 +623,9 @@ export const TranslationsModal: React.FC = () => {
 
       <ConfirmDialog
         open={confirmRemove !== null}
-        title="Remove translation"
+        title={`Remove “${confirmRemove?.name ?? ''}”?`}
         danger
         confirmLabel="Remove"
-        message={confirmRemove ? `Remove ${confirmRemove.name} (${confirmRemove.id})?` : ''}
         onConfirm={() => {
           if (confirmRemove) void uninstall(confirmRemove)
         }}

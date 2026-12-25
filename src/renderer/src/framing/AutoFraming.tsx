@@ -104,7 +104,7 @@ const Follower: React.FC<{ input: VideoInput }> = ({ input }) => {
         const detector = await personDetector()
         const opened = await openCamera(input.device, { ...resolutionSize(input.resolution), fps: input.frameRate }, input.deviceIndex ?? 0).catch(
           (err: unknown) => {
-            throw new Error(deviceFailure(err) === 'missing' ? `${input.name} is not plugged in` : `Could not open ${input.name}`)
+            throw new Error(deviceFailure(err) === 'missing' ? `${input.name} is not connected` : `Could not open ${input.name}`)
           }
         )
         if (gone) {

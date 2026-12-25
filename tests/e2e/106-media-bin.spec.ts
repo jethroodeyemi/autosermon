@@ -315,7 +315,7 @@ test('a large picture is not decoded at import; its thumbnail comes after, in it
     expect(drawn.b, `the thumbnail is not the picture: ${JSON.stringify(drawn)}`).toBeGreaterThan(180)
     expect(drawn.b).toBeGreaterThan(drawn.r + 100)
   } finally {
-    await invoke(h.page, 'media:delete', large.id)
+    await invoke(h.page, 'media:delete', large.id, 'permanently')
   }
 })
 
@@ -469,7 +469,7 @@ test('a shelf of three hundred files puts only the rows on screen into the page'
     expect(toAllMs, 'coming back to a long All media took too long').toBeLessThan(3000)
     expect(selectMs, 'selecting a tile on a long shelf took too long').toBeLessThan(1500)
   } finally {
-    await invoke(h.page, 'media:delete', many.map((a) => a.id))
+    await invoke(h.page, 'media:delete', many.map((a) => a.id), 'permanently')
     await expect(cells()).toHaveCount(4, { timeout: 15_000 })
   }
 })

@@ -1,16 +1,18 @@
 /**
  * Where content comes from and goes: the Bible (translations, search, the
  * chapter browser), transcription (listening, models, the microphone,
- * transcripts, requests from the room), the recorder, and the media library
- * with its shelves and the stock shelf.
+ * transcripts, requests from the room), and the media library with its
+ * shelves and the stock shelf.
  */
 import type { StockResult } from '@shared/ipc'
 import { AUTO_LIVE_SETTING_KINDS } from '@shared/types'
 import type { MediaAsset, MediaCrop, MediaFit, TranscriptExportFormat } from '@shared/types'
+import { usersText } from '@shared/media'
 import { MEDIA_FITS } from '@shared/media-fit'
 import { MAX_STARRED, quickSearchMode } from '@shared/bible-search'
 import { makeId } from '@shared/defaults'
 import { assetsShowing } from '../../../media-use'
+import { TRASH_NAME } from '../../../trash'
 import { andList, link, q, remember } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, bool, id, int, list, nullable, object, oneOf, opt, str } from '../schema'
@@ -30,6 +32,16 @@ const mediaUpdate = async (env: ActionEnv, asset: MediaAsset, patch: Partial<Med
   const saved = await env.ctx.invoke('media:update', asset.id, patch)
   if (!saved) throw new ActionError(`"${asset.name}" is no longer in the media library.`)
   return saved
+}
+
+const megabytes = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1e6).toFixed(1)} MB`)
+
+/** What Clean Up Media would remove by itself: not what only the library from before a restore used. */
+const unusedMedia = async (env: ActionEnv): Promise<{ ids: string[]; count: number; size: string }> => {
+  const { ids: all, beforeRestore } = await env.ctx.invoke('media:unused')
+  const kept = new Set(beforeRestore)
+  const unused = all.filter((one) => !kept.has(one))
+  return { ids: unused, count: unused.length, size: megabytes(unused.reduce((sum, one) => sum + (env.ctx.services.media?.get(one)?.size ?? 0), 0)) }
 }
 
 export const sourceActions: ActionSpec[] = [
@@ -500,71 +512,6 @@ export const sourceActions: ActionSpec[] = [
     }
   },
 
-  /* ---------------------------------------------------------- recorder */
-  {
-    name: 'start_recording',
-    domain: 'recorder',
-    summary: 'Start recording: video (camera), audio only, or both.',
-    risk: 'change',
-    runs: 'renderer',
-    ipc: ['recorder:start'],
-    args: object({ what: oneOf(['video', 'audio', 'both'], 'What to record.') })
-  },
-  {
-    name: 'stop_recording',
-    domain: 'recorder',
-    summary: 'Stop recording and save the file(s).',
-    risk: 'change',
-    runs: 'renderer',
-    ipc: ['recorder:stop'],
-    args: object({ what: opt(oneOf(['video', 'audio', 'both'], 'Which take; every running one when left out.')) })
-  },
-  {
-    name: 'pause_recording',
-    domain: 'recorder',
-    summary: 'Pause a recording, or resume a paused one.',
-    risk: 'change',
-    runs: 'main',
-    ipc: ['recorder:pause'],
-    args: object({ what: oneOf(['video', 'audio'], 'Which take.') }),
-    async run(a, env) {
-      await env.ctx.invoke('recorder:pause', a.what as 'video' | 'audio')
-      const status = await env.ctx.invoke('recorder:status')
-      return { summary: `${status[a.what as 'video' | 'audio'].state === 'paused' ? 'Paused' : 'Resumed'} the ${String(a.what)} recording` }
-    }
-  },
-  {
-    name: 'set_camera',
-    domain: 'recorder',
-    summary: 'Choose the camera the recorder uses (read scope "devices").',
-    risk: 'change',
-    runs: 'renderer',
-    ipc: ['settings:patch'],
-    args: object({ deviceId: str('Camera id from read scope "devices".') })
-  },
-  {
-    name: 'set_recording_microphone',
-    domain: 'recorder',
-    summary: 'Choose the microphone a recording uses: the video’s sound, or the audio-only take.',
-    risk: 'change',
-    runs: 'renderer',
-    ipc: ['settings:patch'],
-    args: object({ deviceId: str('Microphone id from read scope "devices".'), for: oneOf(['video', 'audio'], 'Which recording.') })
-  },
-  {
-    name: 'open_recordings_folder',
-    domain: 'recorder',
-    summary: 'Open the recordings folder in the file browser.',
-    risk: 'external',
-    runs: 'main',
-    ipc: ['recorder:openFolder'],
-    args: object({}),
-    async run(_a, env) {
-      await env.ctx.invoke('recorder:openFolder')
-      return { summary: 'Opened the recordings folder' }
-    }
-  },
-
   /* ------------------------------------------------------------- media */
   {
     name: 'import_media',
@@ -702,19 +649,33 @@ export const sourceActions: ActionSpec[] = [
   {
     name: 'delete_media',
     domain: 'media',
-    summary: 'Delete media files from the library and the disk.',
+    summary: 'Delete media files: the cue alone, or the file too.',
     risk: 'destructive',
     runs: 'main',
-    ipc: ['media:delete'],
-    args: object({ assetIds: list(id('Media file'), 'Files.', { minItems: 1 }) }),
+    ipc: ['media:uses', 'media:delete'],
+    notes:
+      `how "cue" takes files off the media dock and the lists only: slides, themes, props, messages, macros and timers that use them keep them. ` +
+      `"file" also moves the files to the ${TRASH_NAME}, and whatever uses them shows without them. Say which was meant when the operator did not.`,
+    args: object({
+      assetIds: list(id('Media file'), 'Files.', { minItems: 1 }),
+      how: oneOf(['cue', 'file'], `cue: off the media dock, kept by what uses it. file: to the ${TRASH_NAME} too.`)
+    }),
     async describeCall(a, env) {
-      const names: string[] = []
-      for (const ref of ids(a.assetIds)) names.push((await R.media(env, ref)).name)
-      return `Delete ${names.map(q).join(', ')} from the media library; this cannot be undone`
+      const assets: MediaAsset[] = []
+      for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
+      const names = assets.map((x) => q(x.name)).join(', ')
+      const { by } = await env.ctx.invoke('media:uses', assets.map((x) => x.id))
+      const it = assets.length === 1 ? 'it' : 'them'
+      if (a.how !== 'file') return `Take ${names} off the media dock${by.length ? `; ${usersText(by)} keep${by.length === 1 ? 's' : ''} ${it}` : ''}`
+      return `Move ${names} to the ${TRASH_NAME}${by.length ? `; ${usersText(by)} will show without ${it}` : ''}`
     },
     async run(a, env) {
       const assets: MediaAsset[] = []
       for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
+      if (a.how !== 'file') {
+        await env.ctx.invoke('media:delete', assets.map((x) => x.id), 'cue')
+        return { summary: `Took ${assets.length} media file${assets.length === 1 ? '' : 's'} off the media dock` }
+      }
       // What is up stays on the screens; asked first, so a refusal deletes nothing rather than only the rest.
       const showing = assetsShowing(env.ctx.services.program?.state())
       const up = assets.filter((x) => showing.has(x.id))
@@ -722,8 +683,33 @@ export const sourceActions: ActionSpec[] = [
         const one = up.length === 1
         throw new ActionError(`${andList(up.map((x) => q(x.name)))} ${one ? 'is' : 'are'} on the screens or playing. Nothing was deleted: clear ${one ? 'it' : 'them'} first, or delete the others alone.`)
       }
-      await env.ctx.invoke('media:delete', assets.map((x) => x.id))
-      return { summary: `Deleted ${assets.length} media file${assets.length === 1 ? '' : 's'}` }
+      const { refused } = await env.ctx.invoke('media:delete', assets.map((x) => x.id), 'file')
+      if (refused.length > 0) {
+        const left = assets.filter((x) => refused.includes(x.id))
+        throw new ActionError(`The ${TRASH_NAME} would not take ${andList(left.map((x) => q(x.name)))}, so ${left.length === 1 ? 'it is' : 'they are'} still here. Delete in the media dock can delete ${left.length === 1 ? 'it' : 'them'} for good.`)
+      }
+      return { summary: `Moved ${assets.length} media file${assets.length === 1 ? '' : 's'} to the ${TRASH_NAME}` }
+    }
+  },
+  {
+    name: 'clean_up_media',
+    domain: 'media',
+    summary: 'Clean Up Media: move the files nothing uses, and the media dock does not list, to the Recycle Bin.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['media:unused', 'media:cleanUp'],
+    notes: 'Settings › General › Clean up media lists them one by one. Files only the library from before a restore used are left alone here.',
+    args: object({}),
+    async describeCall(_a, env) {
+      const { count, size } = await unusedMedia(env)
+      return count ? `Move ${count} unused media file${count === 1 ? '' : 's'} (${size}) to the ${TRASH_NAME}` : 'Clean up media: there is nothing unused'
+    },
+    async run(_a, env) {
+      const { ids: unused, count } = await unusedMedia(env)
+      if (count === 0) return { summary: 'There is no unused media' }
+      const done = await env.ctx.invoke('media:cleanUp', unused)
+      if (done.refused) throw new ActionError(`The ${TRASH_NAME} would not take them, so nothing was removed. Settings › General › Clean up media can delete them for good.`)
+      return { summary: `Moved ${done.files} unused media file${done.files === 1 ? '' : 's'} (${megabytes(done.bytes)}) to the ${TRASH_NAME}` }
     }
   },
   {

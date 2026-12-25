@@ -18,6 +18,7 @@
  */
 import type { Background, Layer, Slide, TextLayer } from '@shared/types'
 import { entrancesOf } from '@shared/motion'
+import { sameSize, sizeOf } from '@shared/sizes'
 
 /**
  * A layer that plays its entrance on every slide it is on, never carrying on:
@@ -105,6 +106,9 @@ export type HandoverMode = 'fade' | 'cut' | 'same'
  * it stands, so a camera or a video in it is not opened again. And the same
  * slide changed where it stands keeps every layer the element it was, one
  * with an entrance included, or any publish while it was up played it again.
+ *
+ * Between slides of two sizes nothing carries on through a fade: the same
+ * box is elsewhere on the screen.
  */
 export function planHandover(
   from: Slide | null,
@@ -126,11 +130,13 @@ export function planHandover(
   }
   const old = shown(from)
   const used = new Set<string>()
+  const moves = mode === 'fade' && !sameSize(sizeOf(from), sizeOf(to))
   const keyOf = (l: Layer): string => oldKeys.get(l.id) ?? l.id
   // A layer with an older entrance makes it on every slide, as it always has: it never carries on to the next.
   const carries = (n: Layer, o: Layer): boolean =>
     mode === 'same' ||
-    (!replays(n) && (mode === 'cut' || look(n) === look(o) || (box(n) !== null && box(n) === box(o))))
+    (!moves &&
+      !replays(n) && (mode === 'cut' || look(n) === look(o) || (box(n) !== null && box(n) === box(o))))
 
   const matched = new Map<string, Layer>()
   for (const n of next) {
@@ -160,7 +166,7 @@ export function planHandover(
   for (const n of next) {
     if (matched.has(n.id)) continue
     // One with an entrance is new unless it is the very layer (by id) that was up.
-    const o = enters(n)
+    const o = moves || enters(n)
       ? undefined
       : (old.find((x) => !used.has(x.id) && look(x) === look(n)) ??
         (box(n) !== null ? old.find((x) => !used.has(x.id) && box(x) === box(n)) : undefined))

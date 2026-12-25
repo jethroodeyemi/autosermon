@@ -83,7 +83,6 @@ export const TimerTab: React.FC = () => {
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="Slides, messages and stage layouts that show it will show nothing in its place, and sessions that use it will have no timer"
         confirmLabel="Delete"
         danger
         onConfirm={() => {
