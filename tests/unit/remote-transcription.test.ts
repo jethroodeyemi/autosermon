@@ -9,8 +9,9 @@
  * And the model choice for a language NVIDIA's pair cannot hear, and removing
  * a downloaded model, which are decisions about files on disk.
  */
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { mkdirSync, mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -131,6 +132,86 @@ describe('remoteWsUrl', () => {
     expect(modes.remoteWsUrl('')).toBe('')
     expect(modes.remoteWsUrl('   ')).toBe('')
     expect(modes.remoteWsUrl('ftp://10.0.0.4')).toBe('')
+  })
+})
+
+/* ------------------------------------------- the first words of a connection */
+
+/**
+ * A server that is not AutoSermon and speaks at once: what it says first goes
+ * out in the one packet that opens the socket, as a busy network joins them.
+ */
+const startEager = async (firstWords: (connection: number) => string) => {
+  const sockets: Socket[] = []
+  /** Holds the next answers back until it is called. */
+  let hold: Promise<void> = Promise.resolve()
+  const http = createServer()
+  http.on('upgrade', (req, socket: Socket) => {
+    sockets.push(socket)
+    socket.on('error', () => undefined)
+    // Read, so it is noticed when the other end lets go.
+    socket.resume()
+    const n = sockets.length
+    void hold.then(() => {
+      const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+      const words = Buffer.from(JSON.stringify({ text: firstWords(n), final: true }))
+      socket.write(
+        Buffer.concat([
+          Buffer.from(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`),
+          Buffer.from([0x81, words.length]),
+          words
+        ])
+      )
+    })
+  })
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  cleanups.push(async () => {
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>((resolve) => http.close(() => resolve()))
+  })
+  return {
+    url: `ws://127.0.0.1:${(http.address() as AddressInfo).port}/asr`,
+    sockets,
+    holdAnswers: (): (() => void) => {
+      let letGo: () => void = () => undefined
+      hold = new Promise<void>((resolve) => (letGo = resolve))
+      return letGo
+    }
+  }
+}
+
+describe('Remote mode reading a server that speaks as the socket opens', () => {
+  it('hears its first words, and again after the connection drops', async () => {
+    const server = await startEager((n) => `first words of ${n}`)
+    const heard: Heard[] = []
+    const states: string[] = []
+    await remoteDriver(server.url, heard, states)
+    await until(() => heard.length > 0)
+    expect(heard.map((h) => h.text)).toEqual(['first words of 1'])
+    expect(states, 'words came before it said it was listening').toEqual(['listening'])
+
+    server.sockets[0]!.destroy()
+    await until(() => heard.length > 1)
+    expect(heard.map((h) => h.text)).toEqual(['first words of 1', 'first words of 2'])
+  })
+
+  it('stopped while a dropped connection is being opened again, it hears nothing more and lets the socket go', async () => {
+    const server = await startEager((n) => `first words of ${n}`)
+    const heard: Heard[] = []
+    const states: string[] = []
+    const driver = await remoteDriver(server.url, heard, states)
+    await until(() => heard.length > 0)
+    const answer = server.holdAnswers()
+    server.sockets[0]!.destroy()
+    await until(() => server.sockets.length > 1)
+    await driver.stop()
+    states.length = 0
+    // An HTTP server's socket stays half open when the other end closes, so its end counts as well.
+    const gone = new Promise<void>((resolve) => server.sockets[1]!.once('end', () => resolve()).once('close', () => resolve()))
+    answer()
+    await gone
+    expect(heard).toHaveLength(1)
+    expect(states).toEqual([])
   })
 })
 

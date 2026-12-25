@@ -426,21 +426,20 @@ abstract class SocketDriver implements TranscriptionDriver {
       return
     }
 
-    const opened = new Promise<void>((resolve, reject) => {
-      const onOpen = (): void => {
-        ws.off('error', onError)
-        resolve()
-      }
-      const onError = (err: Error): void => {
-        ws.off('open', onOpen)
-        reject(err)
-      }
-      ws.once('open', onOpen)
-      ws.once('error', onError)
-    })
-
     try {
-      await opened
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => {
+          ws.off('error', reject)
+          /*
+           * Here, not after the wait: a server that speaks at once can have its
+           * first words in the packet that opens the socket, and they are read
+           * before the wait is over. They were lost.
+           */
+          this.take(ws)
+          resolve()
+        })
+        ws.once('error', reject)
+      })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       try {
@@ -450,9 +449,16 @@ abstract class SocketDriver implements TranscriptionDriver {
       }
       if (first) throw new DriverStartError(message)
       this.scheduleRetry()
+    }
+  }
+
+  /** The socket is open: what it says is heard from here on. */
+  private take(ws: WebSocket): void {
+    // Stopped while a dropped connection was being opened again.
+    if (!this.running) {
+      ws.terminate()
       return
     }
-
     this.ws = ws
     this.attempt = 0
     this.warnedDropped = false

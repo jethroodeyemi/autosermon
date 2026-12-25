@@ -390,6 +390,7 @@ export const RELEASES: Release[] = [
       { kind: 'FIX', text: 'An edit to a presentation could be undone by itself just after it was saved.' },
       { kind: 'FIX', text: 'AutoSermon could be signed out after a restart.' },
       { kind: 'FIX', text: 'The speech engine could fail to install on Windows.' },
+      { kind: 'FIX', text: 'Remote transcription could start again by itself after Stop, if it was reconnecting.' },
       { kind: 'FIX', text: 'A stock media search could fail while Wikimedia was busy.' }
     ]
   },
