@@ -19,12 +19,13 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { join } from 'node:path'
 import type { ServiceContext, ServiceModule } from '../../context'
-import type { MainEvent, Settings, StreamAppEvent, StreamEngineStatus, StreamSettings, StreamSourceKey, StreamState } from '../../../shared/types'
+import type { MainEvent, Rect, Settings, StreamAppEvent, StreamEngineStatus, StreamSettings, StreamSourceKey, StreamState } from '../../../shared/types'
 import type { SwitcherCommand, SwitcherLevels, SwitcherPanel, SwitcherView } from '../../../shared/switcher'
 import { IPC_EVENT } from '../../../shared/ipc'
 import { decide, emptyMemory, heldBack, noteCut, noteEvent, observe, resolveRules, wanted, type SourceSignal, type SwitchChoice } from '../../../shared/autoswitch'
 import { RESOLUTIONS, YOUTUBE_RTMP, ingestUrl, keyedOnAir, sourceName, switcherCameras } from '../../../shared/stream'
 import { KEY_SHARE_MAX, keyShare } from '../../../shared/cover'
+import { sizeOf } from '../../../shared/sizes'
 import { isAudienceOutput, isLiveOutput } from '../../../shared/stage'
 import { closeStreamWindow, getProjectionWindow, getStreamWindow, hearStreamWindow, openStreamWindow } from '../../windows'
 import { addLeaveCheck } from '../../closeGuard'
@@ -112,6 +113,8 @@ let atemStatus: SwitcherView['status'] = 'off'
 let held: { width: number; height: number } | null = null
 /** The graphics screen's last word: a look fills it now. */
 let graphicsCovered = false
+/** Where its cameras are, as shares of it: what they see is not looked at for the key colour. */
+let graphicsCameras: Rect[] = []
 /** What was on air before this app cut to the graphics input; null while the graphics are not on air by its cut. */
 let graphicsBack: StreamSourceKey | null = null
 /** Counted up at each word from the graphics screen: a slow look at its picture acts only on the latest. */
@@ -398,7 +401,10 @@ const keyFree = async (outputId: string, key: string): Promise<boolean> => {
     const image = await win.webContents.capturePage({ x: Math.ceil((w - width) / 2), y: Math.ceil((h - height) / 2), width, height })
     if (image.isEmpty()) return false
     const small = image.resize({ width: 192 })
-    return keyShare(small.toBitmap(), key) <= KEY_SHARE_MAX
+    // The cameras' boxes are shares of the screen, which is this picture as long as the screen is 16:9 too.
+    const { width: across, height: down } = sizeOf(ctx?.services.program?.state().outputs.find((o) => o.id === outputId))
+    const cameras = Math.abs((across * 9) / (down * 16) - 1) < 0.01 ? graphicsCameras : []
+    return keyShare(small.toBitmap(), key, cameras, small.getSize().width) <= KEY_SHARE_MAX
   } catch {
     return false
   }
@@ -474,10 +480,13 @@ const backFromGraphics = async (): Promise<void> => {
   publish()
 }
 
-/** The graphics screen's word: whether a look fills it now. */
-const graphicsCover = async (outputId: unknown, covered: unknown): Promise<void> => {
+/** The graphics screen's word: whether a look fills it now, and where its cameras are. */
+const graphicsCover = async (outputId: unknown, covered: unknown, cameras?: unknown, still?: unknown): Promise<void> => {
   if (typeof outputId !== 'string') return
   const mine = outputId === settings().atem.graphicsOutputId
+  if (mine && covered === true) graphicsCameras = Array.isArray(cameras) ? cameras.filter((c: Rect | null) => c && [c.x, c.y, c.w, c.h].every(Number.isFinite)) : []
+  // Filled as before, with a camera come, gone or moved: whatever is being done about it goes on.
+  if (still === true) return
   stopGraphicsTimer()
   // Going back to the key is always safe: a screen no longer the graphics one still hands its look back.
   if (covered !== true) {
@@ -1094,6 +1103,7 @@ const mod: ServiceModule = {
     ctx = context
     state = initialState()
     graphicsCovered = false
+    graphicsCameras = []
     graphicsBack = null
     graphicsReady = false
     if (!leaveCheckAdded) {

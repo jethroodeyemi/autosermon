@@ -25,6 +25,8 @@ export interface SolidPart {
   /** Unique on the screen, and the same while the same thing stays up. */
   key: string
   rect: Rect
+  /** A camera's box: solid, though what the camera sees can be the key colour. */
+  camera?: true
 }
 
 /** A colour with nothing showing through it. */
@@ -131,7 +133,7 @@ export const slideParts = (slide: Slide | null, scope: string, camera?: CameraSo
           : layer.kind === 'image' || layer.kind === 'video'
             ? (layer.assetId ?? layer.url ?? '')
             : ''
-    parts.push({ key: `${scope}|${layer.id}|${layer.kind}|${fill}|${rectKey(rect)}`, rect })
+    parts.push({ key: `${scope}|${layer.id}|${layer.kind}|${fill}|${rectKey(rect)}`, rect, ...(layer.kind === 'videoInput' && { camera: true as const }) })
   }
   return parts
 }
@@ -169,6 +171,12 @@ export const coverKey = (parts: readonly SolidPart[], canvas: SlideCanvas = CANV
     .join('\n')
 }
 
+/** Where the cameras among these parts are, as shares of the screen (0 to 1). */
+export const cameraBoxes = (parts: readonly SolidPart[], screen: SlideCanvas = CANVAS): Rect[] =>
+  parts
+    .filter((p) => p.camera)
+    .map(({ rect: r }) => ({ x: r.x / screen.width, y: r.y / screen.height, w: r.w / screen.width, h: r.h / screen.height }))
+
 /** A colour as red, green and blue, from #rgb or #rrggbb; null for anything else. */
 export const hexRgb = (hex: string): [number, number, number] | null => {
   const h = hex.trim().toLowerCase()
@@ -188,21 +196,32 @@ export const KEY_SHARE_MAX = 0.001
  * read both ways round (blue first on most systems, red first on some), so
  * a pixel a key would let through is never missed. An unreadable key colour
  * counts every pixel: nothing can be said to hide it.
+ *
+ * `cameras` are boxes to leave out, as shares of a picture `width` pixels
+ * wide. A camera's box is black until its picture comes, so the key colour in
+ * one is something the camera sees: a green light on the stage kept a look
+ * off air, or took it back.
  */
-export const keyShare = (pixels: Uint8Array, key: string, tolerance = KEY_TOLERANCE): number => {
+export const keyShare = (pixels: Uint8Array, key: string, cameras: readonly Rect[] = [], width = 0): number => {
   const rgb = hexRgb(key)
   if (!rgb) return 1
   const [r, g, b] = rgb
+  const total = Math.floor(pixels.length / 4)
+  const height = width > 0 ? total / width : 0
+  // A pixel more all round: one on a box's edge has some of the camera in it.
+  const boxes = width > 0 ? cameras.map((c) => ({ x0: c.x * width - 1, y0: c.y * height - 1, x1: (c.x + c.w) * width + 1, y1: (c.y + c.h) * height + 1 })) : []
   let hits = 0
-  let total = 0
-  for (let i = 0; i + 3 < pixels.length; i += 4) {
-    total++
+  for (let p = 0; p < total; p++) {
+    const i = p * 4
     const a = pixels[i]
     const m = pixels[i + 1]
     const c = pixels[i + 2]
     const redFirst = Math.abs(a - r) + Math.abs(m - g) + Math.abs(c - b)
     const blueFirst = Math.abs(c - r) + Math.abs(m - g) + Math.abs(a - b)
-    if (Math.min(redFirst, blueFirst) <= tolerance) hits++
+    if (Math.min(redFirst, blueFirst) > KEY_TOLERANCE) continue
+    const x = (p % width) + 0.5
+    const y = Math.floor(p / width) + 0.5
+    if (!boxes.some((c) => x > c.x0 && x < c.x1 && y > c.y0 && y < c.y1)) hits++
   }
   return total ? hits / total : 1
 }

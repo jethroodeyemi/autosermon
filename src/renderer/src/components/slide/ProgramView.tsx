@@ -8,7 +8,7 @@
  * so the theme editor drives them as it drives slides.
  */
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Id, Output, ProgramContent, ProgramState, Slide, SlideCanvas, SoundLayer, Theme, Transition } from '@shared/types'
+import type { Id, Output, ProgramContent, ProgramState, Rect, Slide, SlideCanvas, SoundLayer, Theme, Transition } from '@shared/types'
 import { CANVAS, DEFAULT_OVERLAY_TRANSITION } from '@shared/defaults'
 import { sizeFactor, sizeOf } from '@shared/sizes'
 import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
@@ -20,7 +20,7 @@ import { useLeavingSlide } from './useLeavingSlide'
 import { noteSlide, readingOf, themeAfter, verseSlide } from '@shared/verse-slide'
 import { notesThemeOf, scriptureThemeOf } from '@shared/scripture-themes'
 import { overlayAnimation } from '@shared/overlay-transition'
-import { backgroundPart, coverKey, slideParts, solidBackground, wholeOf, type SolidPart } from '@shared/cover'
+import { backgroundPart, cameraBoxes, coverKey, slideParts, solidBackground, wholeOf, type SolidPart } from '@shared/cover'
 import type { MediaUp } from './handover'
 import { stillBackground, stillVideo, useStills, type Stills } from './posters'
 import { useMediaHandover } from './useMediaHandover'
@@ -71,7 +71,7 @@ export interface ProgramViewProps {
    * played, and told it no longer does the moment the content changes, so
    * the switcher can take the picture straight and give it back to the key.
    */
-  onCover?: (covered: boolean) => void
+  onCover?: CoverReport
   /**
    * On that screen, a camera from the capture device carrying the switcher's
    * program would show the screen inside itself: it is drawn in the
@@ -353,6 +353,9 @@ const ProgramScreen: React.FC<ProgramViewProps> = (props) => {
 
 export const ProgramView = React.memo(ProgramScreen, samePicture)
 
+/** Whether a look fills the screen, and where its cameras are, as shares of it; `still` when what filled it goes on filling it. */
+export type CoverReport = (covered: boolean, cameras?: Rect[], still?: boolean) => void
+
 /** The longest a look's entrances are waited for before the screen says it is filled. */
 const SETTLE_MAX_MS = 5000
 
@@ -377,7 +380,7 @@ const settled = async (el: HTMLElement | null): Promise<void> => {
  * where it was (verse to verse: the same panel, new words).
  */
 const useCoverReport = (
-  onCover: ((covered: boolean) => void) | undefined,
+  onCover: CoverReport | undefined,
   parts: SolidPart[],
   root: React.RefObject<HTMLElement>,
   frame: SlideCanvas
@@ -413,6 +416,7 @@ const useCoverReport = (
       const still = new Set(now.map((p) => p.key))
       if (coverKey(was.filter((p) => still.has(p.key)), frame) !== null) {
         told.current = now
+        onCover(true, cameraBoxes(now, frame), true)
         return
       }
       told.current = null
@@ -422,7 +426,7 @@ const useCoverReport = (
     void settled(root.current).then(() => {
       if (gone) return
       told.current = now
-      onCover(true)
+      onCover(true, cameraBoxes(now, frame))
     })
     return () => {
       gone = true
@@ -585,7 +589,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     }
     const parts: SolidPart[] = []
     if (layers.videoInput !== false && state.videoInput && camera(state.videoInput.inputId)) {
-      parts.push({ key: `input|${state.videoInput.inputId}`, rect: wholeOf(frame) })
+      parts.push({ key: `input|${state.videoInput.inputId}`, rect: wholeOf(frame), camera: true })
     }
     if (layers.media && state.media && solidBackground(state.media)) parts.push(backgroundPart(state.media, 'media', wholeOf(frame)))
     if (layers.slides && content) parts.push(...slideParts(liveSlide, 'slide', camera, frame))

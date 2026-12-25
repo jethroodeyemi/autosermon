@@ -392,6 +392,7 @@ export const RELEASES: Release[] = [
       { kind: 'FIX', text: 'AutoSermon could be signed out after a restart.' },
       { kind: 'FIX', text: 'The speech engine could fail to install on Windows.' },
       { kind: 'FIX', text: 'Remote transcription could start again by itself after Stop, if it was reconnecting.' },
+      { kind: 'FIX', text: 'With an ATEM, a slide with a camera in it could stay off air when the camera showed the key color.' },
       { kind: 'FIX', text: 'A stock media search could fail while Wikimedia was busy.' }
     ]
   },

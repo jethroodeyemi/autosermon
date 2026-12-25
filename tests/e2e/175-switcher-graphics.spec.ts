@@ -7,6 +7,8 @@
  *   the program goes back the moment it leaves;
  * - verse to verse in the same look stays on the graphics input;
  * - lyrics over the camera stay on the key;
+ * - the key colour in what a camera sees neither keeps a look off air nor
+ *   takes it back;
  * - a camera from the ATEM's own program is drawn on that screen as a hole
  *   in its key colour, and that look stays on the key (never the screen
  *   inside itself);
@@ -183,6 +185,19 @@ test('the verse beside a camera goes to air; with the camera the ATEM’s own pr
   await invoke(h.page, 'program:clear')
   await setAtem({ programDevice: '' })
   await invoke(h.page, 'program:updateOutput', output.id, { scriptureLayoutId: BROADCAST.verse })
+})
+
+test('the key colour in what the camera sees neither keeps the look off air nor takes it back', async () => {
+  test.setTimeout(60_000)
+  // The green the pretend camera's picture is filled with.
+  await invoke(h.page, 'program:updateOutput', output.id, { background: '#008700', scriptureLayoutId: BROADCAST.beside })
+  await invoke(h.page, 'program:show', verse(33))
+  await expect.poll(onAir, { timeout: 8000 }).toBe(GRAPHICS)
+  // On air its picture is looked at every second.
+  await staysOn(GRAPHICS, 2500)
+  await invoke(h.page, 'program:clear')
+  await expect.poll(onAir, { timeout: 3000 }).toBe(1)
+  await invoke(h.page, 'program:updateOutput', output.id, { background: '#00b140', scriptureLayoutId: BROADCAST.verse })
 })
 
 test('nothing is cut while the input is not keyed on air; the key put back on air takes the look up; a cut by hand is the operator’s', async () => {

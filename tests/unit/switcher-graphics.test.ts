@@ -4,7 +4,7 @@
  * switcher keying its input, and the settings for it.
  */
 import { describe, expect, it } from 'vitest'
-import { coverKey, keyShare, opaqueColor, opaqueFill, opaqueGradient, slideParts, solidBackground, hexRgb, type SolidPart } from '../../src/shared/cover'
+import { cameraBoxes, coverKey, keyShare, opaqueColor, opaqueFill, opaqueGradient, slideParts, solidBackground, hexRgb, type SolidPart } from '../../src/shared/cover'
 import { coerceStreamSettings, defaultStreamSettings, keyedOnAir } from '../../src/shared/stream'
 import { BROADCAST, broadcastLooks, dummyBrand } from '../fixtures/broadcast-looks'
 import { applyThemeToSlide } from '../../src/renderer/src/lib/theme'
@@ -91,6 +91,16 @@ describe('the broadcast looks on the graphics screen', () => {
     expect(coverKey(slideParts(verseIn(BROADCAST.beside), 'slide', (id) => id === cameraId))).not.toBeNull()
   })
 
+  it('says where its cameras are, as shares of the screen', () => {
+    const [camera, ...more] = cameraBoxes(slideParts(verseIn(BROADCAST.beside), 'slide', () => true))
+    expect(more).toEqual([])
+    expect(camera).toMatchObject({ x: 0, y: 0, h: 1 })
+    expect(camera.w).toBeCloseTo(0.55, 2)
+    expect(cameraBoxes(slideParts(verseIn(BROADCAST.verse), 'slide'))).toEqual([])
+    // On a screen twice as wide as the slide's page: the page's own place on it.
+    expect(cameraBoxes([{ key: 'c', rect: { x: 960, y: 270, w: 960, h: 540 }, camera: true }], { width: 3840, height: 1080 })).toEqual([{ x: 0.25, y: 0.25, w: 0.25, h: 0.5 }])
+  })
+
   it('does not with the camera a hole (the switcher’s own program), nor with a camera since removed', () => {
     expect(coverKey(slideParts(verseIn(BROADCAST.beside), 'slide', () => false))).toBeNull()
   })
@@ -150,6 +160,20 @@ describe('the key colour in a picture', () => {
       expect(keyShare(pixels([navy, green, navy, navy], order), '#00b140')).toBe(0.25)
       expect(keyShare(pixels([nearly, navy], order), '#00b140')).toBe(0.5)
     }
+  })
+
+  it('leaves out what a camera sees: its box, and a pixel round it', () => {
+    // Eight by four, a camera on the left half of it.
+    const picture = (green: (x: number, y: number) => boolean): Uint8Array =>
+      pixels(Array.from({ length: 32 }, (_, i) => (green(i % 8, Math.floor(i / 8)) ? [0, 177, 64] : [20, 33, 61])), 'bgra')
+    const camera = [{ x: 0, y: 0, w: 0.5, h: 1 }]
+    expect(keyShare(picture((x) => x < 4), '#00b140')).toBe(0.5)
+    expect(keyShare(picture((x) => x < 4), '#00b140', camera, 8)).toBe(0)
+    // The column its edge falls in, or just past.
+    expect(keyShare(picture((x) => x === 4), '#00b140', camera, 8)).toBe(0)
+    // Anywhere else it is the screen's own colour, showing.
+    expect(keyShare(picture((x) => x > 4), '#00b140', camera, 8)).toBe(12 / 32)
+    expect(keyShare(picture((x, y) => x < 4 && y === 0), '#00b140', [{ x: 0, y: 0.5, w: 0.5, h: 0.5 }], 8)).toBe(4 / 32)
   })
 
   it('counts everything when the key colour cannot be read', () => {

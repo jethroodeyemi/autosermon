@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
 import type { LibraryLooks } from '@shared/ipc'
-import { ProgramView } from './components/slide/ProgramView'
+import { ProgramView, type CoverReport } from './components/slide/ProgramView'
 import { StageView } from './components/slide/StageView'
 import { LiveOutput } from './live/LiveOutput'
 import { keepNames, keepSame, looksChanged, markNames, type NamesDue } from './components/slide/outputLooks'
@@ -35,8 +35,8 @@ reportErrors('output')
 const OUTPUT_ID = new URLSearchParams(window.location.search).get('output')
 
 /** This screen, plugged into the ATEM for its graphics, tells the stream whether a look fills it (shared/cover.ts). */
-const reportCover = (covered: boolean): void => {
-  if (OUTPUT_ID) void window.autosermon['stream:graphicsCover'](OUTPUT_ID, covered).catch(() => undefined)
+const reportCover: CoverReport = (covered, cameras, still) => {
+  if (OUTPUT_ID) void window.autosermon['stream:graphicsCover'](OUTPUT_ID, covered, cameras, still).catch(() => undefined)
 }
 
 /** The switcher's program device, one object while it stays the same, so the picture is not drawn again for it. */

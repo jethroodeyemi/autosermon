@@ -1018,8 +1018,8 @@ export interface ApiSchema {
   /** One press on the switcher's panel, this computer's or an ATEM's (shared/switcher.ts). */
   'stream:command': (command: import('./switcher').SwitcherCommand) => Promise<void>
   'stream:setAutoMode': (mode: import('./types').AutoSwitchSettings['mode']) => Promise<void>
-  /** The screen plugged into the ATEM for its graphics: whether a look fills it edge to edge now. */
-  'stream:graphicsCover': (outputId: string, covered: boolean) => Promise<void>
+  /** The screen plugged into the ATEM for its graphics: whether a look fills it edge to edge now, and where its cameras are, as shares of it; `still` when what filled it goes on filling it. */
+  'stream:graphicsCover': (outputId: string, covered: boolean, cameras?: import('./types').Rect[], still?: boolean) => Promise<void>
   /** For the stream window: the person detector's runtime and model, downloaded the first time. */
   'stream:visionFiles': () => Promise<{ loader: string; wasm: ArrayBuffer; model: ArrayBuffer }>
   /** The video inputs this window shows now, under a name it gives itself: Auto framing follows only inputs shown somewhere. */
