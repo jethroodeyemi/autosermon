@@ -653,7 +653,10 @@ test.describe('this computer', () => {
     await expect(audio.getByRole('combobox', { name: 'Headphones output', exact: true })).toHaveValue('')
 
     // The panel's keys for the same: the microphone and the headphones, then a camera's own sound.
-    await key(h.page, 'Phones', 'Off').click()
+    // On a panel under 960 px wide, as GitHub's Windows and Mac screens make it, the headphones are in the palette alone.
+    const phonesOff = key(h.page, 'Phones', 'Off')
+    if (await phonesOff.isVisible()) await phonesOff.click()
+    else await flip(audio, 'Headphones')
     await is((v) => v.audio!.headphones!.on).toBe(false)
     await key(h.page, 'Mic 1', 'Pulpit mic quieter').click()
     await is((v) => channel(v).gainDb).toBe(-1)

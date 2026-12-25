@@ -202,6 +202,8 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
     const a = await makeSchedule('Menu A')
     const b = await makeSchedule('Menu B')
     await invoke(page, 'library:saveSchedule', b)
+    // Saved past the window, which hears of it a moment later; an open menu is a list as it was opened.
+    await expect.poll(async () => (await storeState<Schedule[]>(page, 'schedules')).map((s) => s.id)).toContain(b.id)
     await load(a)
 
     await openMenu()
