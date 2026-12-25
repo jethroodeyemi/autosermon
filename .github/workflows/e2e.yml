@@ -17,6 +17,11 @@ on:
         description: Spec files, separated by spaces (empty runs the whole suite)
         type: string
         default: ''
+      screen:
+        description: The size of the screen, on Windows
+        type: choice
+        options: ['1920x1080', '1024x768']
+        default: '1920x1080'
 
 jobs:
   e2e:
@@ -41,6 +46,16 @@ jobs:
         if: inputs.os == 'linux'
         # The runner's package index can be behind the mirror (404s on 8 Oct), so it is read again first.
         run: sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq xvfb openbox pulseaudio gnome-keyring dbus-x11 > /dev/null
+      # The Windows machine starts at 1024x768. A run at that size shows what a small screen has no room for.
+      - name: The size of the screen on Windows
+        if: inputs.os == 'windows'
+        shell: powershell
+        env:
+          SCREEN: ${{ inputs.screen }}
+        run: |
+          $width, $height = $env:SCREEN -split 'x'
+          Set-DisplayResolution -Width $width -Height $height -Force
+          Get-DisplayResolution
       # The web display and phone pages are checked in a plain browser too.
       - run: npx playwright install ${{ inputs.os == 'linux' && '--with-deps' || '' }} chromium
       - name: The suite

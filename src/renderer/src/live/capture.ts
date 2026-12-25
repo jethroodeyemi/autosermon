@@ -8,8 +8,8 @@
  * process in the order they were made: the stream's to ffmpeg, four a second,
  * with the key frame every two seconds that YouTube asks for; the recording's
  * to its file, as they are written. An MP4 is written from one key frame to
- * the next, so the recording has one a second: that and a moment is what a
- * crash takes of it.
+ * the next, so the recording has one a second, and a crash takes the last
+ * second or two of it.
  */
 import { closeStream } from '@/stream/devices'
 import { STREAM_H264, STREAM_VP8, canRecordH264, forgetFormats, provenFormat, type Part } from './formats'
