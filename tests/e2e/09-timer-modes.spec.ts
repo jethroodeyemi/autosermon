@@ -164,15 +164,19 @@ test.describe('schedule options', () => {
     const schedule = await invoke<Schedule[]>(h.page, 'library:snapshot').then(
       (snap) => (snap as unknown as { schedules: Schedule[] }).schedules
     )
-    const first = schedule[0]?.sessions[0]
+    const [sheet] = schedule
+    const first = sheet?.sessions[0]
     expect(first, 'the seeded schedule should have a session').toBeTruthy()
+    // Printed to start this minute. The seeded times are a Sunday morning's, and from 10:32 the first of them is over.
+    const start = clockIn(0)
+    await invoke(h.page, 'timer:setSchedule', { ...sheet, sessions: sheet!.sessions.map((s) => (s.id === first!.id ? { ...s, start } : s)) })
 
     await invoke(h.page, 'timer:startSession', first!.id)
     const s = await state()
     expect(s.currentSessionId).toBe(first!.id)
     // A countdown to a time of day: the session's end, to the second (session-times.ts).
     expect(s.mode).toBe('countto')
-    expect(typeof s.targetAt).toBe('number')
+    expect(s.targetAt).toBe(new Date().setHours(Number(start.slice(0, 2)), Number(start.slice(3)), 0, 0) + first!.duration * 1000)
     expect(s.running).toBe(true)
     await invoke(h.page, 'timer:pause')
   })
