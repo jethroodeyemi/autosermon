@@ -4818,7 +4818,10 @@ const mod: ServiceModule = {
           }
           const label = safeFileName(slide.title ?? firstLine(slideText(slide), 40), 'Slide')
           const file = join(folder, `${pad2(index + 1)} ${label}.png`)
-          await writeFile(file, drawn.image.toPNG())
+          // Drawn at the screen's scale, and written at the slide's size whatever that is.
+          const at = drawn.image.getSize()
+          const image = at.width === width && at.height === height ? drawn.image : drawn.image.resize({ width, height, quality: 'best' })
+          await writeFile(file, image.toPNG())
           written += 1
         }
       } catch (err) {

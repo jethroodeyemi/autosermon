@@ -91,7 +91,9 @@ vi.mock('electron', async () => {
       removeListener: (type: string, fn: (...args: unknown[]) => void) => {
         this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn))
       },
-      capturePage: async () => frame(this.drawn(), ...this.size)
+      capturePage: async () => frame(this.drawn(), ...this.size),
+      // What the page has to draw on, and the screen's scale.
+      executeJavaScript: async () => [...this.size, 1]
     }
 
     /** The file the loaded page shows, by its name in the media folder. */

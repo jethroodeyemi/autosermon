@@ -341,6 +341,24 @@ export const pngHasAlpha = (head: Uint8Array): boolean => {
   return false
 }
 
+/** How far a page, or a picture of it, may be from its size: Linux makes a window as large as the screen a pixel smaller, and a scaled screen rounds. */
+const SIZE_SLACK = 2
+/** How many times a hidden window without its size is given it again, and how long it has to take it. */
+const SIZE_TRIES = 15
+const SIZE_WAIT_MS = 100
+/** How long a page is waited for to say what it has to draw on. */
+const VIEW_WAIT_MS = 2_000
+
+/** What a page has to draw on, in its own pixels, and how many of the screen's go to one. */
+export type PageView = readonly [width: number, height: number, scale: number]
+
+/** Whether a picture is of the whole of a page this size. A picture is in the screen's pixels: a 1920 × 1080 page is 2880 × 1620 on a screen at 150%. */
+export const holdsPage = (at: { width: number; height: number }, [w, h, scale]: PageView, width: number, height: number): boolean =>
+  Math.abs(w - width) <= SIZE_SLACK &&
+  Math.abs(h - height) <= SIZE_SLACK &&
+  Math.abs(at.width - w * scale) <= SIZE_SLACK &&
+  Math.abs(at.height - h * scale) <= SIZE_SLACK
+
 /**
  * A reusable hidden Chromium window. Offscreen rendering means it never shows
  * on any display, and `capturePage` still produces a real frame.
@@ -422,19 +440,10 @@ export class OffscreenRenderer {
       await loading.catch(() => undefined)
       const said = readGrabTitle(await told)
       if (!said.ready) return { ok: false, reason: said.reason }
-      let shot = await wc.capturePage()
-      if (shot.isEmpty()) {
-        const painted = this.takePaint()
-        if (painted && !painted.isEmpty()) shot = painted
-      }
-      if (shot.isEmpty()) {
-        await delay(200)
-        shot = await wc.capturePage()
-      }
-      if (shot.isEmpty()) return { ok: false, reason: 'timeout' }
+      let shot = await this.shoot(win, width, height)
+      if (!shot) return { ok: false, reason: 'timeout' }
       // Black all over: most often nothing drawn yet. The last frame painted, else a moment longer.
-      // Only at the size of the first: a frame from after the window was resized (a Linux window
-      // manager fitting it to the screen) made a slide export the wrong size.
+      // Only at the size of the first, which holds the whole page.
       const first = shot.getSize()
       const sameSize = (img: NativeImage): boolean => {
         const at = img.getSize()
@@ -458,6 +467,52 @@ export class OffscreenRenderer {
       wc.removeListener('page-title-updated', onTitle)
       if (!win.isDestroyed()) await win.loadURL('about:blank').catch(() => undefined)
     }
+  }
+
+  /** The window as it stands, or null when it hands over nothing. */
+  private async capture(win: BrowserWindow): Promise<NativeImage | null> {
+    const shot = await win.webContents.capturePage()
+    if (!shot.isEmpty()) return shot
+    const painted = this.takePaint()
+    if (painted && !painted.isEmpty()) return painted
+    await delay(200)
+    const again = await win.webContents.capturePage()
+    return again.isEmpty() ? null : again
+  }
+
+  /** What the page has to draw on; null when it does not say. */
+  private async view(win: BrowserWindow): Promise<PageView | null> {
+    const said: Promise<PageView | null> = win.webContents.executeJavaScript('[innerWidth, innerHeight, devicePixelRatio]').catch(() => null)
+    return Promise.race([said, delay(VIEW_WAIT_MS).then(() => null)])
+  }
+
+  /**
+   * A picture of the whole page, or null.
+   *
+   * A window larger than the screen does not always have the size it was
+   * given. Linux cuts it to the screen a moment later, and a 4K slide was
+   * exported at 1279 × 1023. Across two screens of different scales it is
+   * smaller while the page loads, and the picture was as large as the slide
+   * with two thirds of it on. The window's own size says neither, so the page
+   * is asked, and the window given its size again until it has it.
+   */
+  private async shoot(win: BrowserWindow, width: number, height: number): Promise<NativeImage | null> {
+    let resized = false
+    for (let tries = 0; tries < SIZE_TRIES; tries += 1) {
+      const view = await this.view(win)
+      const shot = view && (await this.capture(win))
+      if (!shot || win.isDestroyed()) return null
+      if (holdsPage(shot.getSize(), view, width, height)) {
+        if (!resized) return shot
+        // The rest of the page has only now been drawn: once more, with its pictures in it.
+        resized = false
+      } else {
+        resized = true
+        win.setContentSize(width, height)
+      }
+      await delay(SIZE_WAIT_MS)
+    }
+    return null
   }
 
   private async writePage(html: string): Promise<string | null> {
