@@ -7,9 +7,9 @@
  * its own, using whatever the graphics card offers. Pieces go to the main
  * process in the order they were made: the stream's to ffmpeg, four a second,
  * with the key frame every two seconds that YouTube asks for; the recording's
- * to its file, once a second. An MP4 is handed over from one key frame to the
- * next, so the recording has one a second: a crash takes no more than its last
- * two seconds.
+ * to its file, as they are written. An MP4 is written from one key frame to
+ * the next, so the recording has one a second: that and a moment is what a
+ * crash takes of it.
  */
 import { closeStream } from '@/stream/devices'
 import { STREAM_H264, STREAM_VP8, canRecordH264, forgetFormats, provenFormat, type Part } from './formats'
@@ -31,6 +31,8 @@ export interface TakeRun extends PictureSize {
 
 const STREAM_PIECE_MS = 250
 const TAKE_PIECE_MS = 1000
+/** How often a recording is asked for what has been written of it. */
+const TAKE_ASK_MS = 250
 const STREAM_KEY_FRAME_MS = 2000
 const TAKE_KEY_FRAME_MS = 1000
 /** How long an encoder has to hand over the last of what it makes. */
@@ -58,6 +60,7 @@ class Maker {
   private readonly recorder: MediaRecorder
   private sending: Promise<unknown> = Promise.resolve()
   private stopping = false
+  private asking: ReturnType<typeof setInterval> | undefined
   private readonly ended: Promise<void>
   /** Whether anything has come of it. */
   made = false
@@ -77,6 +80,7 @@ class Maker {
     }
     this.ended = new Promise((resolve) => {
       this.recorder.onstop = () => {
+        clearInterval(this.asking)
         // The picture it was made from has gone, or the encoder has: not asked for.
         if (!this.stopping) lost()
         resolve()
@@ -88,8 +92,15 @@ class Maker {
     return this.recorder.mimeType
   }
 
-  start(): void {
+  /**
+   * With `askMs`, it is asked for its pieces too. A piece is let go only by
+   * the next thing written, and an MP4 is written once a key frame: left to
+   * itself, each second of it waited for the one after, and one key frame a
+   * moment early or late made that two.
+   */
+  start(askMs?: number): void {
     this.recorder.start(this.pieceMs)
+    if (askMs) this.asking = setInterval(() => this.recorder.state !== 'inactive' && this.recorder.requestData(), askMs)
   }
 
   pause(on: boolean): void {
@@ -211,7 +222,7 @@ export class Capture {
     const take = this.take
     if (take?.id !== id || take.running) throw new Error('That recording is not ready.')
     take.running = true
-    for (const m of take.makers) m.start()
+    for (const m of take.makers) m.start(TAKE_ASK_MS)
   }
 
   pause(id: number, on: boolean): void {
