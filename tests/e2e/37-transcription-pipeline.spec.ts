@@ -349,7 +349,8 @@ test.describe('remote mode over a real socket', () => {
     // stop, or the operator cannot tell a dead feed from a quiet room.
     await expect.poll(async () => (await status(h.page)).level, { timeout: 6000 }).toBe(0)
     asr.say('a word to wake the meter')
-    await expect.poll(async () => (await status(h.page)).level, { timeout: 4000 }).toBeGreaterThan(0)
+    // Looked at often: a word is shown for one second, and a look every second can fall either side of it.
+    await expect.poll(async () => (await status(h.page)).level, { timeout: 4000, intervals: [100] }).toBeGreaterThan(0)
   })
 
   test('a remote that speaks plain text or the event envelope is still understood', async () => {
