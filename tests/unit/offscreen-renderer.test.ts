@@ -27,9 +27,11 @@ const screen = vi.hoisted(() => ({
   scale: 1,
   /** What a window larger than this becomes, once the screen has answered. */
   cutTo: null as { width: number; height: number } | null,
-  /** What the window says of itself, right or wrong. */
+  /** Whether the window hears of that; one that does not goes on saying the size it was given. */
+  told: true,
+  /** What the window says of itself, whatever it is given. */
   says: null as { width: number; height: number } | null,
-  /** Whether the window gets the size it is given after that. */
+  /** Whether the page gets the size its window is given after that. */
   yields: true,
   /** The grey of each picture in turn; the last one goes on. */
   tones: [200],
@@ -49,10 +51,13 @@ const picture = (size: Size, tone: number): Picture => ({
 vi.mock('electron', () => ({
   BrowserWindow: class {
     webContents: EventEmitter & { capturePage?: () => Promise<unknown>; executeJavaScript?: () => Promise<unknown>; setAudioMuted?: () => void } = new EventEmitter()
+    /** What the page has to draw on, and what the window believes. */
     private real: Size
+    private believes: Size
     private gone = false
     constructor({ width, height }: Size) {
       this.real = { width, height }
+      this.believes = this.real
       this.webContents.setAudioMuted = () => undefined
       this.webContents.executeJavaScript = async () => [this.real.width, this.real.height, screen.scale]
       this.webContents.capturePage = async () => {
@@ -62,17 +67,23 @@ vi.mock('electron', () => ({
       }
     }
     getContentSize(): number[] {
-      const { width, height } = screen.says ?? this.real
+      const { width, height } = screen.says ?? this.believes
       return [width, height]
     }
     setContentSize(width: number, height: number): void {
       screen.given.push(`${width}x${height}`)
-      if (screen.yields) this.real = { width, height }
+      const [w, h] = this.getContentSize()
+      if (w === width && h === height) return
+      this.believes = { width, height }
+      if (screen.yields) this.real = this.believes
     }
     async loadFile(): Promise<void> {
       // The screen's answer comes while the page loads.
       const cut = screen.cutTo
-      if (cut && (this.real.width > cut.width || this.real.height > cut.height)) this.real = cut
+      if (cut && (this.real.width > cut.width || this.real.height > cut.height)) {
+        this.real = cut
+        if (screen.told) this.believes = cut
+      }
       this.webContents.emit('page-title-updated', {}, 'autosermon-frame:ready:')
     }
     async loadURL(): Promise<void> {}
@@ -95,7 +106,7 @@ const draw = (width: number, height: number) => renderer.grab('<!doctype html>',
 const sizeOf = (got: Awaited<ReturnType<typeof draw>>): Size | string => (got.ok ? got.image.getSize() : got.reason)
 
 beforeEach(() => {
-  Object.assign(screen, { scale: 1, cutTo: null, says: null, yields: true, tones: [200], taken: 0, given: [] })
+  Object.assign(screen, { scale: 1, cutTo: null, told: true, says: null, yields: true, tones: [200], taken: 0, given: [] })
   renderer = new OffscreenRenderer()
 })
 afterEach(() => renderer.dispose())
@@ -118,6 +129,14 @@ describe('a picture of a page', () => {
     screen.tones = [200, 90, 201]
     const got = await draw(3840, 2160)
     expect(got.ok && (got.image as unknown as Picture).tone).toBe(201)
+  })
+
+  it('is of all of it when the window says it has the size already', async () => {
+    // As measured on Linux: given the size it says it has, a window does nothing.
+    screen.cutTo = { width: 1279, height: 1023 }
+    screen.told = false
+    expect(sizeOf(await draw(1920, 1080))).toEqual({ width: 1920, height: 1080 })
+    expect(screen.given.at(-1)).toBe('1920x1080')
   })
 
   it('is not given at all when the window never takes its size', async () => {

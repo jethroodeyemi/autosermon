@@ -495,6 +495,9 @@ export class OffscreenRenderer {
    * smaller while the page loads, and the picture was as large as the slide
    * with two thirds of it on. The window's own size says neither, so the page
    * is asked, and the window given its size again until it has it.
+   *
+   * One in a hundred and twenty on Linux goes on believing it has the size,
+   * and a window given the size it has does nothing: it is given another first.
    */
   private async shoot(win: BrowserWindow, width: number, height: number): Promise<NativeImage | null> {
     let resized = false
@@ -508,6 +511,8 @@ export class OffscreenRenderer {
         resized = false
       } else {
         resized = true
+        const [w, h] = win.getContentSize()
+        if (Math.abs(w - width) <= SIZE_SLACK && Math.abs(h - height) <= SIZE_SLACK) win.setContentSize(width, height - 2 * SIZE_SLACK)
         win.setContentSize(width, height)
       }
       await delay(SIZE_WAIT_MS)
