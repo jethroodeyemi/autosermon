@@ -55,8 +55,14 @@ export interface EditorHistory {
   doc: EditorDoc
   /** Its key: the item, prop or theme it is a draft of. */
   key: string
-  /** The document in view has unsaved changes. */
+  /** The document in view has unsaved changes, as last drawn. */
   dirty: boolean
+  /**
+   * The same at this moment. What the library sends is drawn ahead of an edit
+   * made as it arrives, with `dirty` still false: starting again from the
+   * library's copy on the strength of that dropped the edit.
+   */
+  dirtyNow: () => boolean
   /** It has changes since it was opened or the operator last pressed Save, saved by themselves or not. */
   changed: boolean
   /** Any document opened has unsaved changes. */
@@ -141,6 +147,8 @@ export function useEditorHistory(initial: EditorDoc, initialKey = 'doc'): Editor
 
   const unsaved = useCallback(() => unsavedDocs(latest.current), [])
 
+  const dirtyNow = useCallback(() => isDirty(currentHistory(latest.current)), [])
+
   const savedAs = useCallback((key: string) => latest.current.entries[key]?.saved ?? null, [])
 
   const markSaved = useCallback((docs: Record<string, EditorDoc>, byItself = false) => {
@@ -177,6 +185,7 @@ export function useEditorHistory(initial: EditorDoc, initialKey = 'doc'): Editor
     doc: current.present,
     key: state.key,
     dirty: isDirty(current),
+    dirtyNow,
     changed: isChanged(current),
     anyDirty: dirtyKeys.length > 0,
     dirtyKeys,

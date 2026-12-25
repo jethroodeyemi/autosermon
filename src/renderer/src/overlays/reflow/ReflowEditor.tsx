@@ -239,7 +239,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     externalRef.current = now
     if (unchanged) return
     if (written.has(incoming)) return
-    if (!dirty) history.reset(docOf(item))
+    if (!history.dirtyNow()) history.reset(docOf(item))
     else push('warn', 'Changed elsewhere. Your edits will replace those changes.')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, item?.arrangement, saveSettled])

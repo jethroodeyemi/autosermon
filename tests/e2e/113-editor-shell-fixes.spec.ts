@@ -128,8 +128,12 @@ interface StoreApi {
   setActiveItem: (id: string) => void
   setScreen: (screen: string) => void
   clearLive: () => Promise<void>
+  setOverlay: (patch: { mediaModal: 'media' | null }) => void
 }
 type Win = { __STORE__: { getState: () => StoreApi } }
+/** What the window holds, to watch it change and to put the library's answer in it. */
+type Held = { mediaModal: string | null; items: ServiceItem[] }
+type Watched = { __STORE__: { setState: (patch: Partial<Held>) => void; subscribe: (fn: (now: Held, was: Held) => void) => () => void } }
 
 const snapshot = (): Promise<LibrarySnapshot> => invoke<LibrarySnapshot>(h.page, 'library:snapshot')
 const savedItem = async (): Promise<ServiceItem> => {
@@ -291,6 +295,35 @@ test('a change made elsewhere is taken in when the editor is clean and warned ab
   await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
   await expect(layerRows(scope)).toHaveCount(4)
   await expect.poll(async () => (await savedItem()).slides.map((s) => s.layers.length)).toEqual([4, 1, 1])
+})
+
+test('a picture that finishes uploading as a change made elsewhere arrives is kept', async () => {
+  const scope = await openItemEditor()
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-113-upload-')), '113-upload.png')
+  writeFileSync(file, Buffer.concat([PNG, Buffer.from('113 upload')]))
+  await h.app.evaluate((_, paths) => void (process.env.AUTOSERMON_E2E_OPEN_PATHS = paths), JSON.stringify([file]))
+  try {
+    /*
+     * The library's copy, with a slide added on another computer, comes in as
+     * the media window closes: the picture is in the editor by then, and the
+     * window has not drawn it.
+     */
+    await h.page.evaluate((id) => {
+      const store = (window as unknown as Watched).__STORE__
+      const stop = store.subscribe((now, was) => {
+        if (!was.mediaModal || now.mediaModal) return
+        stop()
+        const withOneMore = (item: ServiceItem): ServiceItem => ({ ...item, slides: [...item.slides, { ...item.slides[1]!, id: '113-elsewhere' }] })
+        store.setState({ items: now.items.map((item) => (item.id === id ? withOneMore(item) : item)) })
+      })
+      ;(window as unknown as Win).__STORE__.getState().setOverlay({ mediaModal: 'media' })
+    }, ITEM)
+    await h.page.locator('button').filter({ hasText: 'Upload' }).first().click()
+    await expect(layerRows(scope), 'the picture was dropped').toHaveCount(4)
+    await expect.poll(async () => (await savedItem()).slides.map((s) => s.layers.length)).toEqual([4, 1])
+  } finally {
+    await h.app.evaluate(() => void delete process.env.AUTOSERMON_E2E_OPEN_PATHS)
+  }
 })
 
 test('an edit made while a save is under way is saved after it, and Done waits for both', async () => {

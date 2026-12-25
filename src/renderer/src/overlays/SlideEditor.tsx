@@ -630,7 +630,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const openedArrived = Boolean(kind && openedId && entryRecords.some((r) => r.id === openedId))
   useEffect(() => {
     if (!openedBlank || blankFilled.current || !openedArrived || !openedId) return
-    if (history.key !== openedId || dirty) return
+    if (history.key !== openedId || history.dirtyNow()) return
     const start = seedOf(openedId)
     if (!start) return
     blankFilled.current = true
@@ -836,7 +836,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (unchanged) return
     // Our own save coming back keeps the undo history.
     if (written.has(incoming)) return
-    if (!dirty) {
+    // A picture that finished uploading as this arrived is in the draft, and not drawn yet.
+    if (!history.dirtyNow()) {
       history.reset(buildDoc(item, null))
     } else {
       push('warn', 'Changed elsewhere. Your edits will replace those changes.')

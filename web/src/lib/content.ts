@@ -387,7 +387,7 @@ export const RELEASES: Release[] = [
       { kind: 'CHANGE', text: 'The Layers section of the editors is taller. Drag its divider to change the height.' },
       { kind: 'CHANGE', text: 'Dialogs, settings and messages have less text.' },
       { kind: 'FIX', text: 'Animated HTML layers no longer play in thumbnails, where they slowed the computer down.' },
-      { kind: 'FIX', text: 'An edit to a presentation could be undone by itself just after it was saved.' },
+      { kind: 'FIX', text: 'An edit to a presentation could undo itself.' },
       { kind: 'FIX', text: 'Exported slide images could be the wrong size, or have part of the slide cut off.' },
       { kind: 'FIX', text: 'AutoSermon could be signed out after a restart.' },
       { kind: 'FIX', text: 'The speech engine could fail to install on Windows.' },
