@@ -263,6 +263,8 @@ test.describe('this computer', () => {
     await press(h, { kind: 'preview', source: 'bars' })
     await is((v) => v.preview).toBe('bars')
     const fader = h.page.getByRole('slider', { name: 'Fader bar' })
+    // On a narrow screen the panel is scrolled sideways to it.
+    await fader.scrollIntoViewIfNeeded()
     const box = (await fader.boundingBox())!
     await h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await h.page.mouse.down()

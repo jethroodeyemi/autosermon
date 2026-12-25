@@ -17,7 +17,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
-import { asked, doneButton, edited, moreButton, refuseSaves, saveNow, sentToSave, slowSaves, unsaved } from './saving'
+import { allSaved, asked, doneButton, edited, moreButton, refuseSaves, saveNow, sentToSave, slowSaves, unsaved } from './saving'
 import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Layer, MediaAsset, Prop, ServiceItem, Slide, Theme } from '../../src/shared/types'
@@ -124,7 +124,7 @@ interface StoreApi {
   openThemeEditor: (id: string) => void
   closeOverlayEditor: () => void
   closeOverlays: () => void
-  refreshLibrary: () => Promise<void>
+  refreshLibrary: (names?: string[], itemIds?: string[]) => Promise<void>
   setActiveItem: (id: string) => void
   setScreen: (screen: string) => void
   clearLive: () => Promise<void>
@@ -308,6 +308,27 @@ test('an edit made while a save is under way is saved after it, and Done waits f
   await expect(h.page.getByRole('dialog', { name: 'Discard changes?' })).toHaveCount(0)
   expect((await savedItem()).slides[0].layers, 'the timer added during the save was lost').toHaveLength(5)
   expect(await sent(), 'the timer was marked saved with the copy sent before it').toEqual([4, 5])
+})
+
+test('the library read while a save is under way does not bring the old slides back', async () => {
+  const scope = await openItemEditor()
+  await slowSaves(h, 700)
+  await contextMenu(slideRows(scope).nth(1))
+  await menuItem('Delete slide').click()
+  await saveNow(h.page)
+  await expect.poll(async () => (await sentToSave(h, ITEM)).map((it) => it.slides.length), 'Save sent nothing').toEqual([1])
+
+  // What the window does when it hears of an earlier change: the library still has both slides.
+  await h.page.evaluate((id) => (window as unknown as Win).__STORE__.getState().refreshLibrary(['items'], [id]), ITEM)
+  await expect(allSaved(scope)).toBeVisible()
+  await expect(scope.getByText('Slides (1)', { exact: true }), 'the deleted slide came back').toBeVisible()
+
+  await slowSaves(h, 0)
+  const undo = scope.getByRole('button', { name: 'Undo' })
+  await expect(undo, 'the edit could not be undone').toBeEnabled()
+  await undo.click()
+  await expect(scope.getByText('Slides (2)', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await savedItem()).slides.map((s) => s.id), 'the undo was not saved').toEqual([`${P}-s0`, `${P}-s1`])
 })
 
 /* ------------------------------------------- dialogs own the keyboard */

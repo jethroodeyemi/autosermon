@@ -276,7 +276,13 @@ test('verses set in a slide theme move beside the camera after a while, the same
   await invoke(h.page, 'library:saveTheme', full)
   await invoke(h.page, 'program:updateOutput', output.id, { scriptureLayoutId: full.id })
   await invoke(h.page, 'program:clear')
-  await screen.waitForTimeout(300)
+  // A saved theme reaches the windows once its file is written: a verse put up before that comes up in the default theme, and moves to this one.
+  await expect
+    .poll(() => h.page.evaluate((id) => (window as unknown as { __STORE__: { getState: () => { themes: Theme[] } } }).__STORE__.getState().themes.some((t) => t.id === id), full.id), {
+      timeout: 15_000
+    })
+    .toBe(true)
+  await screen.waitForTimeout(500)
 
   const WORDS = '[data-slide-layer^="scripture:text:"]'
   const REF = '[data-slide-layer^="scripture:reference:"]'
@@ -284,7 +290,7 @@ test('verses set in a slide theme move beside the camera after a while, the same
 
   await invoke(h.page, 'program:show', verse(1, 1, 'In the beginning was the test'))
   // In the full theme: the words in its Text box, the reference in its Reference box, its panel over the whole screen.
-  // All read in the one frame they are first up in: it moves on after three seconds, and a slow machine takes as long over several looks.
+  // All read in one frame: it moves on after three seconds, and a slow machine takes as long over several looks.
   const up = await screen.waitForFunction(
     ([panel, words, reference, said]) => {
       const [p, w, r] = [panel, words, reference].map((s) => document.querySelector<HTMLElement & { __174?: boolean }>(s))

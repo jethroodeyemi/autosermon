@@ -387,6 +387,7 @@ export const RELEASES: Release[] = [
       { kind: 'CHANGE', text: 'The Layers section of the editors is taller. Drag its divider to change the height.' },
       { kind: 'CHANGE', text: 'Dialogs, settings and messages have less text.' },
       { kind: 'FIX', text: 'Animated HTML layers no longer play in thumbnails, where they slowed the computer down.' },
+      { kind: 'FIX', text: 'An edit to a presentation could be undone by itself just after it was saved.' },
       { kind: 'FIX', text: 'AutoSermon could be signed out after a restart.' },
       { kind: 'FIX', text: 'A stock media search could fail while Wikimedia was busy.' }
     ]

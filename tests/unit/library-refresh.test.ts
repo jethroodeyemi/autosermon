@@ -14,7 +14,8 @@
  *  - a delete does not read the library again, and keeps the playlists that
  *    did not hold what was deleted;
  *  - several deletes go out together, and one that fails leaves the rest done;
- *  - a burst of media changes reads the media list once, not once per file.
+ *  - a burst of media changes reads the media list once, not once per file;
+ *  - an answer asked for before an edit was saved does not take the edit back.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { MediaAsset, Playlist, ServiceItem, Slide } from '../../src/shared/types'
@@ -219,5 +220,170 @@ describe('the store taking the library in', () => {
     await Promise.all([mine, ...later])
     expect(useStore.getState().media.map((m) => m.id)).toEqual(['m1', 'm2'])
     expect(calls).toHaveLength(2)
+  })
+})
+
+/*
+ * The main process as the window meets it: one queue, each request worked in
+ * the order it was sent and answered later, with the library as it was then.
+ */
+describe('an edit on show before the library has it', () => {
+  /** The library's own items. */
+  let library: ServiceItem[]
+  /** Requests sent and not worked yet, and answers worked and not received yet. */
+  let sent: Array<() => void>
+  let refuse: boolean
+
+  /** Main works the next request; what it returns delivers the answer. */
+  const work = (): (() => Promise<void>) => {
+    answers = []
+    sent.shift()!()
+    const answer = answers[0]!
+    return async () => {
+      answer()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }
+  let answers: Array<() => void> = []
+
+  /** A request as sent: worked when its turn comes, answered when the test says. */
+  const queued = <T>(run: () => T): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      sent.push(() => {
+        try {
+          const result = copy(run())
+          answers.push(() => resolve(result))
+        } catch (err) {
+          answers.push(() => reject(err))
+        }
+      })
+    })
+
+  const store = (items: ServiceItem[]): ServiceItem[] => {
+    if (refuse) throw new Error('The disk is full.')
+    // As the library does: its own copy, with its own time, and the text tidied.
+    return items.map((raw) => {
+      const saved = { ...copy(raw), updatedAt: raw.updatedAt + 1, notes: 'tidied' } as ServiceItem
+      library = library.map((item) => (item.id === saved.id ? saved : item))
+      return saved
+    })
+  }
+
+  const textOf = (id: string): string[] =>
+    useStore
+      .getState()
+      .items.find((i) => i.id === id)!
+      .slides.map((s) => (s as unknown as { layers: Array<{ text: string }> }).layers[0]!.text)
+  const held = (id: string): ServiceItem => useStore.getState().items.find((i) => i.id === id)!
+  /** Deletes an item's last slide, as the editor saves it. */
+  const dropLast = (i: ServiceItem): ServiceItem => ({ ...i, slides: i.slides.slice(0, -1) })
+
+  beforeEach(() => {
+    sent = []
+    refuse = false
+    library = [item('a', ['one', 'two']), item('b', ['three', 'four']), item('c', ['five'])]
+    ;(globalThis as unknown as { window: unknown }).window = {
+      autosermon: {
+        'library:parts': (collections: string[], ids: string[] | null) =>
+          queued(() =>
+            !collections.includes('items')
+              ? {}
+              : ids
+                ? { itemOrder: library.map((i) => i.id), changedItems: library.filter((i) => ids.includes(i.id)) }
+                : { items: library }
+          ),
+        'library:snapshot': () => queued(() => ({ ...useStore.getState(), items: library })),
+        'library:saveItem': (one: ServiceItem) => queued(() => store([one])[0]!),
+        'library:saveItems': (many: ServiceItem[]) => queued(() => store(many))
+      }
+    }
+    // Only data, so the whole-library answer above can be copied as IPC copies it.
+    useStore.setState({ ready: true, items: copy(library), activeItemId: 'a' })
+  })
+
+  afterEach(() => {
+    delete (globalThis as unknown as { window?: unknown }).window
+  })
+
+  const reads: Array<[string, () => Promise<void>]> = [
+    ['of the item', () => useStore.getState().refreshLibrary(['items'], ['a', 'b'])],
+    ['of every item', () => useStore.getState().refreshLibrary(['items'])]
+  ]
+  const saves: Array<[string, () => Promise<unknown>]> = [
+    ['updateItem', () => useStore.getState().updateItem('a', dropLast)],
+    ['updateItems', () => useStore.getState().updateItems(['a'], dropLast)]
+  ]
+
+  for (const [read, refresh] of reads) {
+    for (const [name, edit] of saves) {
+      it(`${name}: a read ${read}, asked for before it and answered after, leaves the edit as it is`, async () => {
+        // Another desk changed b, and the read that brings it is on its way when a is edited here.
+        library = library.map((i) => (i.id === 'b' ? { ...i, slides: [slide('b-0', 'THREE')], updatedAt: 5 } : i))
+        const reading = refresh()
+        const saving = edit()
+        const mine = held('a')
+        expect(textOf('a'), 'shown at once').toEqual(['one'])
+
+        await work()()
+        await reading
+        expect(textOf('a'), 'the answer took the edit back').toEqual(['one'])
+        expect(held('a'), 'nothing of it was drawn again').toBe(mine)
+        expect(textOf('b'), 'the rest of the answer is taken').toEqual(['THREE'])
+
+        await work()()
+        await saving
+        // The library tells of the save after it has answered it, and its own copy is read.
+        const told = useStore.getState().refreshLibrary(['items'], ['a'])
+        await work()()
+        await told
+        expect((held('a') as unknown as { notes?: string }).notes, 'the library’s own copy never came').toBe('tidied')
+        expect(textOf('a')).toEqual(['one'])
+      })
+    }
+  }
+
+  it('leaves the edit as it is when the answer comes after the save’s own', async () => {
+    const reading = useStore.getState().refreshLibrary(['items'], ['a'])
+    const saving = useStore.getState().updateItem('a', dropLast)
+    const readAnswer = work()
+    const saveAnswer = work()
+    await saveAnswer()
+    await saving
+    await readAnswer()
+    await reading
+    expect(textOf('a')).toEqual(['one'])
+  })
+
+  it('keeps the later of two edits while the first one’s read is answered', async () => {
+    const first = useStore.getState().updateItem('b', dropLast)
+    await work()()
+    await first
+    // The library tells of the first save, and is read, as the second edit is made.
+    const told = useStore.getState().refreshLibrary(['items'], ['b'])
+    const second = useStore.getState().updateItem('b', (i) => ({ ...i, name: 'renamed' }))
+    await work()()
+    await told
+    expect(held('b').name).toBe('renamed')
+    await work()()
+    await second
+    expect(held('b').name).toBe('renamed')
+  })
+
+  it('a save that is refused is taken back, and what was passed over meanwhile is read again', async () => {
+    refuse = true
+    library = library.map((i) => (i.id === 'a' ? { ...i, name: 'renamed elsewhere', updatedAt: 5 } : i))
+    const reading = useStore.getState().refreshLibrary(['items'], ['a'])
+    const saving = useStore.getState().updateItem('a', dropLast)
+    const refused = expect(saving).rejects.toThrow('The disk is full.')
+    await work()()
+    await reading
+    expect(held('a').name, 'not over an edit on show').toBe('a')
+    await work()()
+    await refused
+    expect(textOf('a')).toEqual(['one', 'two'])
+    expect(sent, 'the item is read again').toHaveLength(1)
+    await work()()
+    expect(held('a').name).toBe('renamed elsewhere')
+    expect(textOf('a')).toEqual(['one', 'two'])
   })
 })

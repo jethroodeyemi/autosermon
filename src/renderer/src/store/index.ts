@@ -78,6 +78,7 @@ import { leavingPage } from '@/lib/leavingPage'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
 import { leftTabFrom, shownList, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
 import { entryAt, firstItemOf, itemLookup, stepEntry } from '@/lib/runningOrder'
+import { savesUnderWay } from '@/lib/savesUnderWay'
 import { shareItem, shareItems, shareList, shareRecord } from '@/lib/share'
 import { slideIndexIn } from '@/lib/live'
 import { runAssistantCall } from '@/overlays/assistant/windowActions'
@@ -271,6 +272,9 @@ const readHeardEarly = (refresh: (collections?: LibraryCollection[], itemIds?: I
   if (all) void refresh()
   else if (collections.size > 0) void refresh([...collections], anyItem ? null : [...itemIds])
 }
+
+/** The saves of items that are on show before the library has them: updateItem's and updateItems'. */
+const itemSaves = savesUnderWay()
 
 /** What refreshLibrary is passed to make the media read itself, rather than join one (sharedMediaRead). */
 const MEDIA_READ: LibraryCollection[] = ['media']
@@ -2310,11 +2314,12 @@ export const useStore = create<Store>()(
         if (collections !== MEDIA_READ && collections.length === 1 && collections[0] === 'media') {
           return sharedMediaRead(() => get().refreshLibrary(MEDIA_READ))
         }
+        const besideSaves = itemSaves.asking()
         const got = await api()['library:parts'](collections, itemIds ?? null)
         const st = get()
         const next = adoptedLists(st, got)
         if (got.items) {
-          const items = shareItems(st.items, got.items)
+          const items = shareItems(st.items, besideSaves(st.items, got.items))
           if (items !== st.items) next.items = items
         } else if (got.itemOrder && got.changedItems) {
           /*
@@ -2323,7 +2328,7 @@ export const useStore = create<Store>()(
            * deck, and everything drawn from it, stays as it is when another
            * song is saved. A changed item keeps the slides that did not change.
            */
-          const changed = new Map(got.changedItems.map((item) => [item.id, item]))
+          const changed = new Map(besideSaves(st.items, got.changedItems).map((item) => [item.id, item]))
           const held = new Map(st.items.map((item) => [item.id, item]))
           const items: ServiceItem[] = []
           for (const id of got.itemOrder) {
@@ -2339,6 +2344,7 @@ export const useStore = create<Store>()(
         if (Object.keys(next).length > 0) set(next)
         return
       }
+      const besideSaves = itemSaves.asking()
       const snapshot = await api()['library:snapshot']()
       const st = get()
       const next = adoptedLists(st, {
@@ -2353,7 +2359,7 @@ export const useStore = create<Store>()(
         timers: snapshot.timers ?? [],
         playlistFolders: snapshot.playlistFolders ?? []
       })
-      const items = shareItems(st.items, snapshot.items)
+      const items = shareItems(st.items, besideSaves(st.items, snapshot.items))
       if (items !== st.items) next.items = items
       if (Object.keys(next).length > 0) set(next)
     },
@@ -2377,12 +2383,18 @@ export const useStore = create<Store>()(
       if (!item) return
       const next = { ...mutate(item), updatedAt: Date.now() }
       set((st) => ({ items: st.items.map((i) => (i.id === id ? next : i)) }))
+      const answered = itemSaves.begin([id])
       try {
         return await api()['library:saveItem'](next)
       } catch (err) {
         // Shown before it is written: one the library could not take is taken back, unless it has changed again since.
         set((st) => ({ items: st.items.map((i) => (i === next ? item : i)) }))
+        answered()
+        // The library tells of no save here, and someone else's change may have been passed over meanwhile.
+        void get().refreshLibrary(['items'], [id]).catch(() => undefined)
         throw err
+      } finally {
+        answered()
       }
     },
 
@@ -2398,11 +2410,16 @@ export const useStore = create<Store>()(
       }
       if (next.size === 0) return []
       set((st) => ({ items: st.items.map((i) => next.get(i.id) ?? i) }))
+      const answered = itemSaves.begin(next.keys())
       try {
         return await api()['library:saveItems']([...next.values()])
       } catch (err) {
         set((st) => ({ items: st.items.map((i) => (next.get(i.id) === i ? byId.get(i.id)! : i)) }))
+        answered()
+        void get().refreshLibrary(['items'], [...next.keys()]).catch(() => undefined)
         throw err
+      } finally {
+        answered()
       }
     },
 
