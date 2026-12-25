@@ -884,6 +884,8 @@ test.describe('an ATEM', () => {
 
     const fader = h.page.getByRole('slider', { name: 'Fader bar' })
     const before = await view(h)
+    // On a narrow screen the panel is scrolled sideways to it.
+    await fader.scrollIntoViewIfNeeded()
     const box = (await fader.boundingBox())!
     await h.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await is((v) => v.transition.position).toBeGreaterThan(0.3)

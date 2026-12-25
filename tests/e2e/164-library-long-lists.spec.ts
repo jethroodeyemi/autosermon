@@ -102,6 +102,9 @@ test('opening one far down from search scrolls the folder to it', async () => {
 
 test('the row with the focus stays while the list scrolls away, so Ctrl+A still picks every row', async () => {
   await row(ids[0]!).click()
+  // The list brings the row it opened into view a frame after; scrolled before that, it goes back up once.
+  await expect.poll(() => storeState<string>(page, 'activeItemId')).toBe(ids[0])
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
   await scrollList('bottom')
   await expect(row(ids[SONGS - 1]!)).toBeInViewport()
   await expect(page.locator(`[data-lib-item="${ids[0]}"]`)).toHaveCount(1)
