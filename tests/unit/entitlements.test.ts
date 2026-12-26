@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CLOUD_INACTIVE,
-  CLOUD_SIGN_IN,
+  cloudInactive,
+  cloudSignIn,
   FEATURE_LABELS,
   PLANS,
   PLAN_IDS,
@@ -234,8 +234,8 @@ describe('AutoSermon Cloud AI gate', () => {
 
   it('asks a signed-out app to sign in or bring a key', () => {
     const g = cloudAiGate(signedOutAccount())
-    expect(g).toMatchObject({ allowed: false, reason: 'signin', needs: null, message: CLOUD_SIGN_IN })
-    expect(CLOUD_SIGN_IN).toBe('Sign in for AutoSermon Cloud, or add an AI provider key.')
+    expect(g).toMatchObject({ allowed: false, reason: 'signin', needs: null, message: cloudSignIn() })
+    expect(cloudSignIn()).toBe('Sign in for AutoSermon Cloud, or add an AI provider key.')
   })
 
   it('opens on every plan, Free included, while credits last', () => {
@@ -246,7 +246,7 @@ describe('AutoSermon Cloud AI gate', () => {
 
   it('refuses a lapsed subscription rather than dropping it to Free credits', () => {
     const g = cloudAiGate(account({ plan: 'pro', active: false }))
-    expect(g).toMatchObject({ allowed: false, reason: 'upgrade', needs: null, message: CLOUD_INACTIVE })
+    expect(g).toMatchObject({ allowed: false, reason: 'upgrade', needs: null, message: cloudInactive() })
   })
 
   it('refuses spent credits with the way out, naming the next plan when there is one', () => {

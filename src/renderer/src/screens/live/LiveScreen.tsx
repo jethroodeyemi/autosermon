@@ -8,6 +8,8 @@
  * actions and automatic switching. Recording and streaming take the same
  * picture and sound: what is on Program.
  */
+import { tr, trx } from '@shared/i18n'
+import { inFps, inMbps } from '@shared/units'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SwitcherCommand } from '@shared/switcher'
 import type { StreamSettings, StreamState, VideoInput } from '@shared/types'
@@ -72,7 +74,7 @@ const SwitcherStatus: React.FC<{ live: Live }> = ({ live }) => {
   if (stream.switcher === 'app')
     return (
       <span className={css.status} data-switcher-status="app">
-        This computer
+        {tr('This computer')}
       </span>
     )
   const { status } = view
@@ -83,19 +85,19 @@ const SwitcherStatus: React.FC<{ live: Live }> = ({ live }) => {
         {status === 'connected'
           ? [view.model, view.firmware].filter(Boolean).join(' · ')
           : status === 'off'
-            ? 'ATEM not connected'
+            ? tr('ATEM not connected')
             : status === 'lost'
-              ? 'Connection lost'
-              : 'Connecting…'}
+              ? tr('Connection lost')
+              : tr('Connecting…')}
       </span>
       {status === 'off' &&
         (stream.atem.address ? (
           <Button size="sm" onClick={() => void run(() => window.autosermon['atem:connect']())}>
-            Connect
+            {tr('Connect')}
           </Button>
         ) : (
           <Button size="sm" onClick={() => settings('Switcher')}>
-            Set up…
+            {tr('Set up…')}
           </Button>
         ))}
     </span>
@@ -107,7 +109,7 @@ const RecordingBadge: React.FC<{ disk: DiskSpace | null }> = ({ disk }) => {
   const left = timeLeft(useMinutesLeft(disk))
   return (
     <span className={css.counter} data-recording={recording.on ? (recording.paused ? 'paused' : 'on') : 'off'}>
-      <span className={cx(css.badge, !recording.on && css.badgeIdle, recording.paused && css.badgeWarn)}>REC</span>
+      <span className={cx(css.badge, !recording.on && css.badgeIdle, recording.paused && css.badgeWarn)}>{tr('REC')}</span>
       {recording.on && <span>{recording.time}</span>}
       {left && <span className={css.muted}>{left}</span>}
     </span>
@@ -122,19 +124,19 @@ const StreamBadge: React.FC<{ state: StreamState }> = ({ state }) => {
     if (streaming.atem) {
       const s = view.streaming
       if (!s || !streaming.on) return ''
-      if (s.state === 'connecting') return 'Starting…'
-      if (s.state === 'stopping') return 'Ending…'
-      return `${streaming.time} · ${(s.kbps / 1000).toFixed(1)} Mb/s`
+      if (s.state === 'connecting') return tr('Starting…')
+      if (s.state === 'stopping') return tr('Ending…')
+      return `${streaming.time} · ${inMbps(s.kbps)}`
     }
-    if (status === 'starting') return ffmpeg.state === 'installing' ? `Starting… ${ffmpeg.percent}%` : 'Starting…'
-    if (status === 'stopping') return 'Ending…'
-    if (status === 'reconnecting') return `Reconnecting… · ${streaming.time}`
-    if (status === 'live') return `${streaming.time} · ${((health?.kbps ?? 0) / 1000).toFixed(1)} Mb/s · ${Math.round(health?.fps ?? 0)} fps`
+    if (status === 'starting') return ffmpeg.state === 'installing' ? tr('Starting… {percent}%', { percent: ffmpeg.percent }) : tr('Starting…')
+    if (status === 'stopping') return tr('Ending…')
+    if (status === 'reconnecting') return `${tr('Reconnecting…')} · ${streaming.time}`
+    if (status === 'live') return `${streaming.time} · ${inMbps(health?.kbps ?? 0)} · ${inFps(Math.round(health?.fps ?? 0))}`
     return ''
   })()
   return (
     <span className={css.counter}>
-      <span className={cx(css.badge, !streaming.on && css.badgeIdle, streaming.on && (status === 'starting' || status === 'reconnecting') && css.badgeWarn)}>ON AIR</span>
+      <span className={cx(css.badge, !streaming.on && css.badgeIdle, streaming.on && (status === 'starting' || status === 'reconnecting') && css.badgeWarn)}>{tr('ON AIR')}</span>
       {text && <span data-health="">{text}</span>}
     </span>
   )
@@ -188,16 +190,16 @@ const Notices: React.FC<{ live: Live; cameras: number }> = ({ live, cameras }) =
       {state.error && state.status !== 'live' && <Notice tone="bad">{state.error}</Notice>}
       {!own && view.error && <Notice tone="warn">{view.error}</Notice>}
       {!allowed && (
-        <Notice tone="warn" button="Allow…" onClick={() => void run(ask)}>
-          Camera access is off
+        <Notice tone="warn" button={tr('Allow…')} onClick={() => void run(ask)}>
+          {tr('Camera access is off')}
         </Notice>
       )}
       {allowed && missing.length > 0 && (
-        <Notice tone="warn">{missing.map(([label, v]) => `${label} is ${v === 'missing' ? 'not connected' : 'not answering'}`).join(' · ')}</Notice>
+        <Notice tone="warn">{missing.map(([label, v]) => v === 'missing' ? tr('{name} is not connected', { name: label }) : tr('{name} is not answering', { name: label })).join(' · ')}</Notice>
       )}
       {allowed && own && cameras === 0 && (
-        <Notice button="Inputs…" onClick={() => setSettingsPage('inputs', 'Video')}>
-          No cameras
+        <Notice button={tr('Inputs…')} onClick={() => setSettingsPage('inputs', 'Video')}>
+          {tr('No cameras')}
         </Notice>
       )}
     </>
@@ -375,7 +377,7 @@ const Page: React.FC<{ state: StreamState; stream: StreamSettings; video: VideoI
     if (on === sending) return
     if (!on) return setConfirmEnd(true)
     if (!stream.hasKey) {
-      push('warn', 'Add the stream key first')
+      push('warn', tr('Add the stream key first'))
       return settings('Streaming')
     }
     void run(() => window.autosermon['stream:start']())
@@ -387,7 +389,7 @@ const Page: React.FC<{ state: StreamState; stream: StreamSettings; video: VideoI
         (c): MenuItemSpec => ({ label: c.label, onSelect: () => void run(() => patchSettings({ inputs: { video: withCamera(video, c) }, stream: { inputsAdded: true } })) })
       ),
       ...(free.length > 0 ? [{ sep: true } as MenuItemSpec] : []),
-      { label: 'Inputs…', onSelect: () => setSettingsPage('inputs', 'Video') }
+      { label: tr('Inputs…'), onSelect: () => setSettingsPage('inputs', 'Video') }
     ])
   }
 
@@ -397,13 +399,13 @@ const Page: React.FC<{ state: StreamState; stream: StreamSettings; video: VideoI
       <Pictures feeds={feeds} video={video}>
         <div className={css.screen} data-stream-status={state.status} {...quiet}>
           <div className={css.header}>
-            <span className={css.title}>Live</span>
+            <span className={css.title}>{trx('page', 'Live')}</span>
             <SwitcherStatus live={live} />
             <span className={css.spacer} />
             <RecordingBadge disk={space} />
             <StreamBadge state={state} />
             <Button size="sm" onClick={() => settings()}>
-              Settings…
+              {tr('Settings…')}
             </Button>
           </div>
           <PanelGroup
@@ -424,8 +426,8 @@ const Page: React.FC<{ state: StreamState; stream: StreamSettings; video: VideoI
           </PanelGroup>
           <ConfirmDialog
             open={confirmEnd}
-            title="End the stream?"
-            confirmLabel="End stream"
+            title={tr('End the stream?')}
+            confirmLabel={tr('End stream')}
             danger
             onClose={() => setConfirmEnd(false)}
             onConfirm={() => void run(() => window.autosermon['stream:stop']())}

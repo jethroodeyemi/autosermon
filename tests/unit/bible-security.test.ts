@@ -23,7 +23,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-import { canSeal, seal, unseal, SEAL_UNAVAILABLE } from '../../src/main/services/bible/sealed'
+import { canSeal, seal, unseal, sealUnavailable } from '../../src/main/services/bible/sealed'
 import { downloadText, sha256Hex, type StoreDeps } from '../../src/main/services/bible/licensed'
 
 const realPlatform = process.platform
@@ -44,7 +44,7 @@ describe('a translation at rest', () => {
   it('refuses to seal, rather than store it readable, with no OS protection at all', () => {
     fakeStorage.available = false
     expect(canSeal()).toBe(false)
-    expect(() => seal('text')).toThrow(SEAL_UNAVAILABLE)
+    expect(() => seal('text')).toThrow(sealUnavailable())
   })
 
   it('counts Linux’s basic_text fallback as no protection, though isEncryptionAvailable says yes', () => {
@@ -52,7 +52,7 @@ describe('a translation at rest', () => {
     fakeStorage.available = true
     fakeStorage.backend = 'basic_text'
     expect(canSeal(), 'the key would be one built into Chromium, readable by anyone').toBe(false)
-    expect(() => seal('text')).toThrow(SEAL_UNAVAILABLE)
+    expect(() => seal('text')).toThrow(sealUnavailable())
   })
 
   it('a real Linux keyring is not basic_text, and is accepted', () => {

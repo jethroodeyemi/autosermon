@@ -16,6 +16,7 @@
  * Pure: the stream service keeps the memory, and the tests drive it here
  * with a clock of their own.
  */
+import { tr } from './i18n'
 import type { AutoSwitchSettings, StreamAppEvent, StreamSourceKey, SwitchRule } from './types'
 
 /**
@@ -199,12 +200,12 @@ const wants = (rule: SwitchRule, settings: AutoSwitchSettings, m: SwitchMemory, 
         const back = m.presentSince[rule.watch]
         // Someone has been back long enough: the cover is no longer wanted.
         if (back !== undefined && now - back >= secs(rule.backSeconds)) return null
-        return { source: rule.to, ruleId: rule.id, reason: `Nobody on ${names(rule.watch)}` }
+        return { source: rule.to, ruleId: rule.id, reason: tr('Nobody on {source}', { source: names(rule.watch) }) }
       }
       const emptySince = Math.max(m.seenAt[rule.watch] ?? counted, counted)
       if (m.presentSince[rule.watch] !== undefined) return null
       if (now - emptySince < secs(rule.afterSeconds)) return null
-      return { source: rule.to, ruleId: rule.id, reason: `Nobody on ${names(rule.watch)}` }
+      return { source: rule.to, ruleId: rule.id, reason: tr('Nobody on {source}', { source: names(rule.watch) }) }
     }
     case 'activity': {
       const onIt = m.onAir.ruleId === rule.id && m.onAir.source !== null && rule.sources.includes(m.onAir.source)
@@ -212,7 +213,7 @@ const wants = (rule: SwitchRule, settings: AutoSwitchSettings, m: SwitchMemory, 
         const key = `${rule.id}|${m.onAir.source}`
         const still = m.activeSince[key] !== undefined
         if (still && now - m.onAir.since < secs(rule.maxSeconds)) {
-          return { source: m.onAir.source as StreamSourceKey, ruleId: rule.id, reason: `Movement on ${names(m.onAir.source as StreamSourceKey)}` }
+          return { source: m.onAir.source as StreamSourceKey, ruleId: rule.id, reason: tr('Movement on {source}', { source: names(m.onAir.source as StreamSourceKey) }) }
         }
       }
       let best: { source: StreamSourceKey; since: number } | null = null
@@ -225,7 +226,7 @@ const wants = (rule: SwitchRule, settings: AutoSwitchSettings, m: SwitchMemory, 
         // The one moving longest wins: it is what is happening, not a flicker.
         if (!best || since < best.since) best = { source, since }
       }
-      return best ? { source: best.source, ruleId: rule.id, reason: `Movement on ${names(best.source)}` } : null
+      return best ? { source: best.source, ruleId: rule.id, reason: tr('Movement on {source}', { source: names(best.source) }) } : null
     }
     case 'event': {
       if (!m.event || m.event.kind !== rule.event) return null
@@ -236,11 +237,11 @@ const wants = (rule: SwitchRule, settings: AutoSwitchSettings, m: SwitchMemory, 
 }
 
 const EVENT_REASON: Record<StreamAppEvent, string> = {
-  scripture: 'A verse went up',
-  song: 'A song started',
-  slides: 'A slide went up',
-  media: 'Media started',
-  clear: 'The screens cleared'
+  get scripture() { return tr('A verse went up') },
+  get song() { return tr('A song started') },
+  get slides() { return tr('A slide went up') },
+  get media() { return tr('Media started') },
+  get clear() { return tr('The screens cleared') }
 }
 
 /** What the rules want on air now, before any holding back. */
@@ -255,7 +256,7 @@ export const wanted = (
     const choice = wants(rule, settings, memory, now, names)
     if (choice) return choice
   }
-  return settings.lead ? { source: settings.lead, ruleId: null, reason: 'Lead camera' } : null
+  return settings.lead ? { source: settings.lead, ruleId: null, reason: tr('Lead camera') } : null
 }
 
 /** Why a wanted change is not made yet; null when it can be made now. */

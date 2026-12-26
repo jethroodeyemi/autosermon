@@ -7,6 +7,7 @@
  * layout shows is one of these. The schedule has a screen of its own, where
  * the timer its sessions run on is chosen.
  */
+import { tr } from '@shared/i18n'
 import React, { useState } from 'react'
 import type { AppTimer, Id } from '@shared/types'
 import { makeId } from '@shared/defaults'
@@ -35,12 +36,12 @@ export const TimerTab: React.FC = () => {
   const create = (timer: AppTimer): void => {
     void saveTimer(timer)
       .then((saved) => show(saved.id, true))
-      .catch((err: unknown) => push('error', `Could not create a timer. ${errorText(err)}`))
+      .catch((err: unknown) => push('error', tr('Could not create a timer. {reason}', { reason: errorText(err) })))
   }
 
   const menuFor = (timer: AppTimer): MenuItemSpec[] => [
     {
-      label: 'Duplicate',
+      label: tr('Duplicate'),
       onSelect: () =>
         create({
           ...newAppTimer(freeTimerName(timers, timer.name)),
@@ -52,19 +53,19 @@ export const TimerTab: React.FC = () => {
         })
     },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(timer) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDeleting(timer) }
   ]
 
   return (
     <>
       <div className={r.toolbar}>
-        <span className={r.toolbarLabel}>Timers</span>
-        <button type="button" className={r.iconBtn} onClick={() => create(newAppTimer(freeTimerName(timers, 'Timer')))}>
-          + New timer
+        <span className={r.toolbarLabel}>{tr('Timers')}</span>
+        <button type="button" className={r.iconBtn} onClick={() => create(newAppTimer(freeTimerName(timers, tr('Timer'))))}>
+          {tr('+ New timer')}
         </button>
       </div>
       <div className={r.body} data-app-timers="">
-        {timers.length === 0 && <div className={r.empty}>No timers</div>}
+        {timers.length === 0 && <div className={r.empty}>{tr('No timers')}</div>}
         {timers.map((timer) => (
           <TimerCard
             key={timer.id}
@@ -82,15 +83,15 @@ export const TimerTab: React.FC = () => {
       {menu}
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (!deleting) return
           const gone = deleting
           void deleteTimer(gone.id)
             .then(() => show(gone.id, false))
-            .catch((err: unknown) => push('error', `Could not delete “${gone.name}”. ${errorText(err)}`))
+            .catch((err: unknown) => push('error', tr('Could not delete “{name}”. {reason}', { name: gone.name, reason: errorText(err) })))
         }}
         onClose={() => setDeleting(null)}
       />

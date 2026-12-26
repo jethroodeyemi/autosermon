@@ -17,10 +17,13 @@
  * runner (template-sandbox.ts), because that code is untrusted — templates are
  * shared as files — and must run where it cannot reach the app.
  */
+import { sectionInEnglish } from '../../shared/section-names'
+import { tr } from '../../shared/i18n'
 import { Worker } from 'node:worker_threads'
 import { makeId, textSlide } from '@shared/defaults'
 import type { Slide, TextLayer, TextTemplate, Verse, VerseRef } from '@shared/types'
 import type { ServiceContext } from '../context'
+import { formatRef, parseReferences } from './bible/parser'
 
 export interface SlideDraft {
   text: string
@@ -42,13 +45,13 @@ export interface ScriptureSource {
 
 /** What auto-load needs from a service context; null when there is no Bible service. */
 export const scriptureSourceFrom = (ctx: {
-  services: { bible?: Pick<NonNullable<ServiceContext['services']['bible']>, 'parse' | 'verses'> }
+  services: { bible?: Pick<NonNullable<ServiceContext['services']['bible']>, 'parseWritten' | 'verses'> }
   settings: () => { bible: { defaultTranslation: string } }
 }): ScriptureSource | null => {
   const bible = ctx.services.bible
   if (!bible) return null
   return {
-    parse: (text) => bible.parse(text),
+    parse: (text) => bible.parseWritten(text),
     verses: (translation, ref) => bible.verses(translation, ref),
     defaultTranslation: () => ctx.settings().bible.defaultTranslation
   }
@@ -101,7 +104,7 @@ const GROUP_NAMES: Record<string, string> = {
 
 /** "Chorus 2", "[Verse 1]", "PRE-CHORUS:" all name a song section. */
 export const songGroup = (line: string): string | null => {
-  const match = SONG_GROUP_RE.exec(line.trim())
+  const match = SONG_GROUP_RE.exec(sectionInEnglish(line).trim())
   if (!match) return null
   const key = match[1].toLowerCase().replace(/[\s-]/g, '')
   const name = GROUP_NAMES[key]
@@ -199,7 +202,7 @@ const runMatch = (pattern: RegExp, lines: string[]): Promise<LineMatch[]> =>
       // Never what keeps a quitting app, or a test run, alive.
       worker.unref()
     } catch {
-      reject(new Error('The pattern could not be run.'))
+      reject(new Error(tr('The pattern could not be run.')))
       return
     }
     const finish = (): void => {
@@ -213,18 +216,18 @@ const runMatch = (pattern: RegExp, lines: string[]): Promise<LineMatch[]> =>
       matcherIdle = setTimeout(endMatcher, MATCHER_IDLE_MS)
       matcherIdle.unref?.()
       if (data?.ok && Array.isArray(data.matches)) resolve(data.matches)
-      else reject(new Error(data?.error ? `The pattern failed: ${data.error}` : 'The pattern failed.'))
+      else reject(new Error(data?.error ? tr('The pattern failed: {reason}', { reason: data.error }) : tr('The pattern failed.')))
     }
     const onError = (): void => {
       finish()
       if (matcher === worker) matcher = null
-      reject(new Error('The pattern could not be run.'))
+      reject(new Error(tr('The pattern could not be run.')))
     }
     const onExit = onError
     const timer = setTimeout(() => {
       finish()
       if (matcher === worker) endMatcher()
-      reject(new Error('The pattern ran longer than 1 second and was stopped.'))
+      reject(new Error(tr('The pattern ran longer than 1 second and was stopped.')))
     }, PATTERN_TIMEOUT_MS)
     worker.on('message', onMessage)
     worker.on('error', onError)
@@ -356,20 +359,20 @@ export const templateDrafts = async (
         const reason = errorText(err).replace(/\.?$/, '.')
         return {
           drafts: paragraphDrafts(source),
-          warning: `${template.name}: ${reason} Split by paragraph instead.`
+          warning: tr('{name}: {reason} Split by paragraph instead.', { name: template.name, reason })
         }
       }
     }
     case 'javascript': {
       try {
         const drafts = toDrafts(await runScript(template.javascript, source))
-        if (!drafts.length) throw new Error('The template script returned no slides.')
+        if (!drafts.length) throw new Error(tr('The template script returned no slides.'))
         return { drafts }
       } catch (err) {
         const reason = errorText(err).replace(/\.?$/, '.')
         return {
           drafts: paragraphDrafts(source),
-          warning: `${template.name}: ${reason} Split by paragraph instead.`
+          warning: tr('{name}: {reason} Split by paragraph instead.', { name: template.name, reason })
         }
       }
     }
@@ -414,7 +417,9 @@ const scriptureSlideFor = (draft: SlideDraft, template: TextTemplate, bible: Scr
     if (!verses.length) return null
     const body = formatVerses(verses, template.scripture.verseNumbers)
     if (!body) return null
-    return textSlide(body, { kind: 'scripture', title: line, scripture: { ref: line, translation } })
+    // Kept in English, as every reference is; the title is as it was typed.
+    const ref = parseReferences(line).length === 1 ? line : formatRef(refs[0]!)
+    return textSlide(body, { kind: 'scripture', title: line, scripture: { ref, translation } })
   } catch {
     // A bad reference only means "not scripture": it stays a text slide.
     return null

@@ -12,6 +12,8 @@
  * answer means, and what a revalidation removes — are unit-tested directly.
  * Encryption at rest is sealed.ts; the store and IPC are store.ts and index.ts.
  */
+import { tr } from '../../../shared/i18n'
+import { serverText } from '../../../shared/server-texts'
 import { createHash } from 'node:crypto'
 import type { BibleStoreOffer } from '@shared/types'
 
@@ -213,7 +215,7 @@ const request = async (url: string, init: RequestInit, timeoutMs: number): Promi
   try {
     return await fetch(url, { ...init, signal: controller.signal })
   } catch (err) {
-    if (controller.signal.aborted) throw new Error('The AutoSermon store did not answer. Try again later.')
+    if (controller.signal.aborted) throw new Error(tr('The AutoSermon store did not answer. Try again later.'))
     throw err instanceof Error ? err : new Error(String(err))
   } finally {
     clearTimeout(timer)
@@ -227,7 +229,7 @@ const refusal = async (res: Response): Promise<StoreError> => {
   } catch {
     body = {}
   }
-  const error = typeof body.error === 'string' && body.error ? body.error : 'The AutoSermon store is not available. Try again later.'
+  const error = typeof body.error === 'string' && body.error ? serverText(body.error) : tr('The AutoSermon store is not available. Try again later.')
   return new StoreError(error, res.status, typeof body.code === 'string' ? body.code : 'refused')
 }
 
@@ -257,7 +259,7 @@ export async function fetchStoreCatalog(
 /** A Stripe Checkout url for this account, or the store's reason why not. */
 export async function startCheckout(deps: StoreDeps, id: string, timeoutMs: number): Promise<string> {
   const token = await deps.token()
-  if (!token) throw new StoreError('Sign in to buy translations.', 401, 'signed_out')
+  if (!token) throw new StoreError(tr('Sign in to buy translations.'), 401, 'signed_out')
   const res = await request(
     `${deps.gateway()}/api/v1/bibles/checkout`,
     {
@@ -274,9 +276,9 @@ export async function startCheckout(deps: StoreDeps, id: string, timeoutMs: numb
   try {
     parsed = new URL(url)
   } catch {
-    throw new Error('The store did not return a checkout page.')
+    throw new Error(tr('The store did not return a checkout page.'))
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('The store did not return a checkout page.')
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(tr('The store did not return a checkout page.'))
   return parsed.toString()
 }
 
@@ -289,7 +291,7 @@ export const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').upd
  */
 export async function downloadText(deps: StoreDeps, id: string, timeoutMs: number): Promise<string> {
   const token = await deps.token()
-  if (!token) throw new StoreError('Sign in to install licensed translations.', 401, 'signed_out')
+  if (!token) throw new StoreError(tr('Sign in to install licensed translations.'), 401, 'signed_out')
   const res = await request(
     `${deps.gateway()}/api/v1/bibles/${encodeURIComponent(id)}/text`,
     { headers: { accept: 'application/json', authorization: `Bearer ${token}` } },
@@ -298,7 +300,7 @@ export async function downloadText(deps: StoreDeps, id: string, timeoutMs: numbe
   if (!res.ok) throw await refusal(res)
   const bytes = new Uint8Array(await res.arrayBuffer())
   const expected = (res.headers.get('x-autosermon-sha256') ?? '').trim().toLowerCase()
-  if (!expected || sha256Hex(bytes) !== expected) throw new Error('the download did not arrive intact; try again')
+  if (!expected || sha256Hex(bytes) !== expected) throw new Error(tr('the download did not arrive intact; try again'))
   return new TextDecoder('utf-8').decode(bytes)
 }
 

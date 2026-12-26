@@ -35,8 +35,8 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Language',
-          p: 'Set the language of the sermon on the same page: English (US), English (UK), Spanish, French, German, Portuguese, Italian, Dutch, Indonesian, Korean or Chinese.',
-          note: 'The NVIDIA models hear English only. For any other language, Local uses Small or Base. If neither is installed, the page names the one to install.'
+          p: 'Set the language of the sermon on the same page: English (US), English (UK), Spanish, Portuguese, French, German, Italian, Dutch, Polish, Romanian, Russian, Korean, Chinese (Mandarin), Japanese, Vietnamese, Indonesian, Filipino or Swahili. Bible references, quoted verses and “next verse” are then heard in that language.',
+          note: 'The default translation changes with it: to one you have in that language, or the free one, which downloads. Verses are found by its words, and shown with its own book names. No free Indonesian translation is available; import one.'
         },
         {
           h: 'Microphone',
@@ -61,10 +61,11 @@ export const TRANSCRIPTION: DocGroup = {
           list: [
             'NVIDIA Nemotron + Parakeet (fast, accurate): the default. About 1.2 GB. English only.',
             'NVIDIA Nemotron 160 ms + Parakeet (fastest): words, and so Bible references, reach the screen about a fifth of a second sooner. For strong computers: it uses about two and a half times the processor. With the default installed it adds about 660 MB. English only.',
-            'Small (accurate): about 465 MB. Every language on the list.',
+            'NVIDIA Nemotron 3.5 + Parakeet (multilingual): about 1.3 GB. Every language on the list but Indonesian, Filipino and Swahili. Chinese, Japanese, Korean and Vietnamese are heard less accurately than the others.',
+            'Small (accurate): about 465 MB. Every language on the list. Windows and Linux.',
             'Base (fast): about 141 MB. For computers where Small cannot keep up.'
           ],
-          note: 'Needs a faster computer beside NVIDIA Nemotron 160 ms + Parakeet means this computer has fewer than 12 logical processors (Task Manager → Performance → CPU). If transcription falls behind during a service, AutoSermon says so once; choose NVIDIA Nemotron + Parakeet.'
+          note: 'Needs a faster computer beside NVIDIA Nemotron 160 ms + Parakeet means this computer has fewer than 12 logical processors (Task Manager → Performance → CPU). If transcription falls behind during a service, AutoSermon says so once; choose NVIDIA Nemotron + Parakeet. The models are by NVIDIA: Parakeet TDT v2 and v3 under CC BY 4.0, Nemotron 3.5 under OpenMDW 1.1.'
         },
         {
           h: 'Install a model',

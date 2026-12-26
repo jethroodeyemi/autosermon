@@ -3,6 +3,7 @@
  * from what was saved, named, and turned into the press it stands for. The
  * same for this computer's switcher and an ATEM, as the panel's own keys are.
  */
+import { tr } from './i18n'
 import type { Id, SlideAction } from './types'
 import { PIP_POSITIONS, SUPER_LAYOUTS, SWITCHER_STYLES, type AudioMix, type SwitcherCommand, type SwitcherStyle, type SwitcherView } from './switcher'
 
@@ -17,14 +18,14 @@ const ATEM_MACROS = 100
 const MOST = 8
 
 export const PLAYER_OPS: ReadonlyArray<{ id: 'play' | 'pause' | 'restart'; label: string }> = [
-  { id: 'play', label: 'Play' },
-  { id: 'pause', label: 'Pause' },
-  { id: 'restart', label: 'Restart' }
+  { id: 'play', get label() { return tr('Play') } },
+  { id: 'pause', get label() { return tr('Pause') } },
+  { id: 'restart', get label() { return tr('Restart') } }
 ]
 export const AUDIO_MIXES: ReadonlyArray<{ id: AudioMix; label: string }> = [
-  { id: 'on', label: 'On' },
+  { id: 'on', get label() { return tr('On') } },
   { id: 'afv', label: 'AFV' },
-  { id: 'off', label: 'Off' }
+  { id: 'off', get label() { return tr('Off') } }
 ]
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() && v.length <= 200 ? v : null)
@@ -80,12 +81,11 @@ export const readSwitcherAction = (raw: Record<string, unknown>): SwitcherCall |
   }
 }
 
-const quoted = (name: string | undefined): string => (name ? `“${name}”` : '(missing)')
+const quoted = (name: string | undefined): string => (name ? `“${name}”` : tr('(missing)'))
 const label = <T extends string>(id: T, all: ReadonlyArray<{ id: T; label: string }>): string => all.find((x) => x.id === id)?.label ?? id
-const onOff = (on: boolean): string => (on ? 'on' : 'off')
 
 /** Auto's name in a menu or a list: on its own it could be the app's Auto. */
-export const AUTO_LABEL = 'Auto (Preview to Program)'
+export const autoLabel = (): string => tr('Auto (Preview to Program)')
 
 /** What one does, in a few words: "Cut to “Choir”", "Key 1 on". */
 export const describeSwitcherAction = (
@@ -94,31 +94,39 @@ export const describeSwitcherAction = (
 ): string => {
   switch (a.op) {
     case 'cut':
-      return `Cut to ${quoted(names.source?.(a.source))}`
+      return tr('Cut to {source}', { source: quoted(names.source?.(a.source)) })
     case 'preview':
-      return `Preview ${quoted(names.source?.(a.source))}`
+      return tr('Preview {source}', { source: quoted(names.source?.(a.source)) })
     case 'auto':
-      return AUTO_LABEL
+      return autoLabel()
     case 'style':
-      return `${label(a.style, SWITCHER_STYLES)} transition`
+      return tr('{style} transition', { style: label(a.style, SWITCHER_STYLES) })
     case 'key':
-      return `Key ${a.index + 1} ${onOff(a.on)}`
+      return a.on ? tr('Key {n} on', { n: a.index + 1 }) : tr('Key {n} off', { n: a.index + 1 })
     case 'dsk':
-      return `DSK ${a.index + 1} ${onOff(a.on)}`
+      return a.on ? tr('DSK {n} on', { n: a.index + 1 }) : tr('DSK {n} off', { n: a.index + 1 })
     case 'pip':
-      return a.position ? `Picture in picture: ${label(a.position, PIP_POSITIONS)}` : 'Picture in picture off'
+      return a.position
+        ? tr('Picture in picture: {position}', { position: label(a.position, PIP_POSITIONS) })
+        : tr('Picture in picture off')
     case 'super':
-      return `Super source: ${label(a.layout, SUPER_LAYOUTS)}`
+      return tr('Super source: {layout}', { layout: label(a.layout, SUPER_LAYOUTS) })
     case 'player':
-      return `${label(a.do, PLAYER_OPS)} media player ${a.index + 1}`
-    case 'audio':
-      return `Audio ${quoted(names.channel?.(a.channel))} ${a.mix === 'afv' ? 'AFV' : onOff(a.mix === 'on')}`
+      return a.do === 'play'
+        ? tr('Play media player {n}', { n: a.index + 1 })
+        : a.do === 'pause'
+          ? tr('Pause media player {n}', { n: a.index + 1 })
+          : tr('Restart media player {n}', { n: a.index + 1 })
+    case 'audio': {
+      const name = quoted(names.channel?.(a.channel))
+      return a.mix === 'afv' ? tr('Audio {name} AFV', { name }) : a.mix === 'on' ? tr('Audio {name} on', { name }) : tr('Audio {name} off', { name })
+    }
     case 'macro': {
       const name = names.atemMacro?.(a.index)
-      return `ATEM macro ${name ? `“${name}”` : a.index + 1}`
+      return tr('ATEM macro {name}', { name: name ? `“${name}”` : a.index + 1 })
     }
     case 'black':
-      return a.on ? 'Fade to black' : 'Up from black'
+      return a.on ? tr('Fade to black') : tr('Up from black')
   }
 }
 

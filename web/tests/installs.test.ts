@@ -77,7 +77,7 @@ describe('reading a check-in', () => {
     const section = PRIVACY.sections.find((s) => s.heading === 'The daily check-in')
     expect(section, 'the privacy notice must describe the check-in').toBeTruthy()
     const text = [...section!.body, ...(section!.points ?? []), ...(section!.after ?? [])].join(' ')
-    for (const said of ['random id', 'app version', 'operating system', 'Microsoft Store', 'signed in', 'country', 'IP address is not stored', 'Settings → Account']) {
+    for (const said of ['random id', 'app version', 'operating system', 'app store', 'signed in', 'country', 'IP address is not stored', 'Settings → Account']) {
       expect(text).toContain(said)
     }
   })

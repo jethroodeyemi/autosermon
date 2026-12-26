@@ -14,9 +14,11 @@
  * repaints the timer, the clock keeps its own time, and text is refitted only
  * when its words or its box change.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Output, ProgramState, Slide, SlideCanvas, StageLayout, StageObject, TextStyle, Theme, TimerFormat } from '@shared/types'
 import { placePage, sizeOf } from '@shared/sizes'
+import { textLanguage } from '@shared/typesetting'
 import { formatClock } from '@shared/messages'
 import {
   STAGE_OBJECT_LABELS,
@@ -175,14 +177,16 @@ const StageText: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...fitInputs, faces()])
 
+  // A box of words is fitted by them, so its key is what they are, for how their language is set.
   // Tracking is in ems of the type, not of the box: the box's own font size
   // is never set (the fitted size is written straight to `inner.style`), so
   // letter-spacing set here would be ems of whatever the box inherits.
-  const { letterSpacing: tracking, ...boxCss } = textStyleToCss(style, scale)
+  const { letterSpacing: tracking, ...boxCss } = textStyleToCss(style, scale, fitKey)
 
   return (
     <div
       ref={outer}
+      lang={textLanguage(fitKey)}
       style={{
         ...boxCss,
         ...(mono ? { fontVariantNumeric: 'tabular-nums' } : {}),
@@ -469,7 +473,7 @@ const OutputBox = React.memo(function OutputBox({
   if (view.show === 'unset') {
     return placeholders ? <PicturePlaceholder label={STAGE_OBJECT_LABELS.output} width={w} /> : null
   }
-  if (view.show === 'missing') return <PicturePlaceholder label="Output not found" width={w} />
+  if (view.show === 'missing') return <PicturePlaceholder label={tr('Output not found')} width={w} />
 
   const output = view.output
   const frame = pictureFrame(w, h, sizeOf(output))
@@ -536,8 +540,7 @@ const OutputBox = React.memo(function OutputBox({
             textOverflow: 'ellipsis'
           }}
         >
-          {output.name}
-          {output.enabled ? '' : ' · off'}
+          {output.enabled ? output.name : tr('{name} · off', { name: output.name })}
         </span>
       )}
     </div>

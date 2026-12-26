@@ -6,6 +6,7 @@
  * the integration is doing right now rather than implying a connection that is
  * not there. ProPresenter import is a whole workspace coming the other way.
  */
+import { appLocale, tr, trn, trx } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { ProPresenterScan, ProPresenterSelection } from '@shared/ipc'
 import { useEntitlement } from '@/hooks/useEntitlement'
@@ -79,7 +80,7 @@ const ServicesTab: React.FC = () => {
         await patchSettings({ integrations: { proPresenterFolder: res.paths[0] } })
       }
     } catch (err) {
-      push('error', `Could not open the folder picker. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not open the folder picker. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(false)
     }
@@ -88,11 +89,11 @@ const ServicesTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="Services">
+      <Card title={tr('Services')}>
         {!proGate.allowed && <LockNote gate={proGate} />}
         <SwitchRow
           label="ProPresenter"
-          desc="Writes live text to files"
+          desc={tr('Writes live text to files')}
           checked={integrations.proPresenter}
           disabled={!proGate.allowed}
           title={proGate.allowed ? undefined : proGate.message}
@@ -100,22 +101,22 @@ const ServicesTab: React.FC = () => {
         />
         {integrations.proPresenter ? (
           <>
-            <Row label="Output folder" desc="The folder ProPresenter watches">
+            <Row label={tr('Output folder')} desc={tr('The folder ProPresenter watches')}>
               <span className={c.controls}>
-                <span className={c.value} title={folder || 'No folder chosen'}>
-                  {folder ? folder.replace(/^.*[\\/]/, '') || folder : 'Not set'}
+                <span className={c.value} title={folder || tr('No folder chosen')}>
+                  {folder ? folder.replace(/^.*[\\/]/, '') || folder : tr('Not set')}
                 </span>
                 <Button disabled={busy} onClick={() => void chooseFolder()}>
-                  Browse
+                  {tr('Browse')}
                 </Button>
                 {folder ? (
                   <Button variant="subtle" onClick={() => void window.autosermon['app:openPath'](folder)}>
-                    Open
+                    {trx('verb', 'Open')}
                   </Button>
                 ) : null}
               </span>
             </Row>
-            {!folder ? <NoteRow tone="warn">Choose an output folder</NoteRow> : null}
+            {!folder ? <NoteRow tone="warn">{tr('Choose an output folder')}</NoteRow> : null}
           </>
         ) : null}
       </Card>
@@ -146,13 +147,13 @@ const AllNone: React.FC<{ chosen: number; total: number; onAll: () => void; onNo
 }) => (
   <span className={c.controls}>
     <span className={c.pillCount}>
-      {chosen} of {total}
+      {tr('{chosen} of {total}', { chosen, total })}
     </span>
     <Button size="sm" variant="subtle" disabled={chosen === total} onClick={onAll}>
-      All
+      {tr('All')}
     </Button>
     <Button size="sm" variant="subtle" disabled={chosen === 0} onClick={onNone}>
-      None
+      {tr('None')}
     </Button>
   </span>
 )
@@ -201,7 +202,7 @@ const ImportTab: React.FC = () => {
       if (guessed && !next.ok) return
       adopt(next)
     } catch (err) {
-      if (!guessed && mine === asked.current) push('error', `Could not read ${path}. ${err instanceof Error ? err.message : String(err)}`)
+      if (!guessed && mine === asked.current) push('error', tr('Could not read {path}. {reason}', { path, reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       if (mine === asked.current) setScanning(false)
     }
@@ -217,7 +218,7 @@ const ImportTab: React.FC = () => {
         adopt(next)
       }
     } catch (err) {
-      push('error', `Could not open the folder picker. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not open the folder picker. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setScanning(false)
     }
@@ -261,19 +262,19 @@ const ImportTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="ProPresenter workspace" desc="Folder with Libraries, Media and Playlists">
-        <Row label="Folder">
+      <Card title={tr('ProPresenter workspace')} desc={tr('Folder with Libraries, Media and Playlists')}>
+        <Row label={tr('Folder')}>
           <span className={c.controls}>
-            <span className={c.value} title={scan?.path || 'No folder chosen'}>
-              {scan ? scan.path.replace(/^.*[\\/]/, '') || scan.path : 'Not set'}
+            <span className={c.value} title={scan?.path || tr('No folder chosen')}>
+              {scan ? scan.path.replace(/^.*[\\/]/, '') || scan.path : tr('Not set')}
             </span>
             <Button disabled={scanning} onClick={() => void browse()}>
               {scanning ? <Spinner /> : null}
-              Browse
+              {tr('Browse')}
             </Button>
             {scan?.ok ? (
               <Button variant="subtle" disabled={scanning} onClick={() => void rescan(scan.path)}>
-                Rescan
+                {tr('Rescan')}
               </Button>
             ) : null}
           </span>
@@ -282,7 +283,7 @@ const ImportTab: React.FC = () => {
         {!scan && !scanning ? (
           <div style={{ padding: '0 20px 16px' }}>
             {/* Reached only when nothing was remembered and Documents/ProPresenter did not scan. */}
-            <Empty dashed>No ProPresenter workspace found</Empty>
+            <Empty dashed>{tr('No ProPresenter workspace found')}</Empty>
           </div>
         ) : null}
       </Card>
@@ -290,8 +291,8 @@ const ImportTab: React.FC = () => {
       {scan?.ok ? (
         <>
           <Card
-            title="Libraries"
-            desc="Songs import as text, others keep their design"
+            title={tr('Libraries')}
+            desc={tr('Songs import as text, others keep their design')}
             actions={
               <AllNone
                 chosen={libraries.length}
@@ -307,14 +308,14 @@ const ImportTab: React.FC = () => {
                   checked={libraries.includes(library.name)}
                   disabled={library.presentations === 0}
                   onChange={() => setLibraries(toggled(libraries, library.name))}
-                  title={`Import ${library.name}`}
+                  title={tr('Import {name}', { name: library.name })}
                 />
                 <span className={c.listMain}>
                   {library.name}
                   <span className={c.listSub}>
                     {library.presentations === 0
-                      ? 'Empty'
-                      : `${library.presentations.toLocaleString()} presentation${library.presentations === 1 ? '' : 's'}`}
+                      ? tr('Empty')
+                      : trn(library.presentations, '{n} presentation', '{n} presentations', { n: library.presentations.toLocaleString(appLocale()) })}
                   </span>
                 </span>
               </div>
@@ -322,7 +323,7 @@ const ImportTab: React.FC = () => {
           </Card>
 
           <Card
-            title="Media"
+            title={tr('Media')}
             actions={
               <AllNone
                 chosen={mediaFolders.length}
@@ -338,7 +339,7 @@ const ImportTab: React.FC = () => {
                   checked={mediaFolders.includes(folder.name)}
                   disabled={folder.media === 0}
                   onChange={() => setMediaFolders(toggled(mediaFolders, folder.name))}
-                  title={`Copy ${folder.name}`}
+                  title={tr('Copy {name}', { name: folder.name })}
                 />
                 <span className={c.listMain}>
                   {folder.name}
@@ -346,11 +347,11 @@ const ImportTab: React.FC = () => {
                 </span>
               </div>
             ))}
-            {scan.mediaFolders.length === 0 ? <NoteRow>No media folders</NoteRow> : null}
+            {scan.mediaFolders.length === 0 ? <NoteRow>{tr('No media folders')}</NoteRow> : null}
           </Card>
 
           <Card
-            title="Playlists"
+            title={tr('Playlists')}
             actions={
               <AllNone
                 chosen={playlists ? scan.playlists.length : 0}
@@ -361,7 +362,7 @@ const ImportTab: React.FC = () => {
             }
           >
             {scan.playlists.length === 0 ? (
-              <NoteRow>No playlists</NoteRow>
+              <NoteRow>{tr('No playlists')}</NoteRow>
             ) : (
               scan.playlists.map((playlist) => (
                 <div key={playlist.name} className={c.listRow}>
@@ -369,7 +370,7 @@ const ImportTab: React.FC = () => {
                     {playlist.name}
                   </span>
                   <span className={c.listMeta}>
-                    {playlist.items.toLocaleString()} item{playlist.items === 1 ? '' : 's'}
+                    {trn(playlist.items, '{n} item', '{n} items', { n: playlist.items.toLocaleString(appLocale()) })}
                   </span>
                 </div>
               ))
@@ -384,10 +385,10 @@ const ImportTab: React.FC = () => {
         the scan alone, coming back mid-import showed no bar and no Stop.
       */}
       {scan?.ok || run.running ? (
-        <Card title="Import">
+        <Card title={tr('Import')}>
           {run.running ? (
             <Row
-              label={progress ? progressLabel(progress) : 'Starting'}
+              label={progress ? progressLabel(progress) : tr('Starting')}
               /*
                * A name every time, even when there is none. The sync sends
                * an empty name at the open and close of every phase, so a
@@ -402,12 +403,12 @@ const ImportTab: React.FC = () => {
                   <span className={c.meterFill} style={{ width: `${progress ? progressPercent(progress) : 0}%` }} />
                 </span>
                 <Button variant="danger" onClick={() => void cancelSync()}>
-                  Stop
+                  {tr('Stop')}
                 </Button>
               </span>
             </Row>
           ) : (
-            <Row label={totals ? selectionSummary(totals) : 'Nothing chosen'}>
+            <Row label={totals ? selectionSummary(totals) : tr('Nothing chosen')}>
               <Button
                 variant="primary"
                 disabled={!scan || !totals || nothingChosen(totals)}
@@ -415,12 +416,12 @@ const ImportTab: React.FC = () => {
                   if (scan) void runSync(scan.path, selection)
                 }}
               >
-                Import
+                {tr('Import')}
               </Button>
             </Row>
           )}
           {playlists && libraries.length === 0 && (scan?.playlists.length ?? 0) > 0 ? (
-            <NoteRow tone="warn">Choose a library to import playlists</NoteRow>
+            <NoteRow tone="warn">{tr('Choose a library to import playlists')}</NoteRow>
           ) : null}
           {result ? (
             <>

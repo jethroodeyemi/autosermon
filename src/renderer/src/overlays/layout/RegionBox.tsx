@@ -8,6 +8,7 @@
  * move, values snap to whole percent, and the box grabs the canvas centre
  * lines so a "perfectly centred" layout really is centred.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LayoutRegion, Rect } from '@shared/types'
 import { cx } from '@/components/ui'
@@ -52,14 +53,14 @@ export const SnapLines: React.FC<{ lines?: SnapGuide[] }> = ({ lines }) => (
 type HandleId = 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se'
 
 const HANDLES: Array<{ id: HandleId; x: number; y: number; cls: string; title: string }> = [
-  { id: 'nw', x: 0, y: 0, cls: s.hNW, title: 'Resize top-left' },
-  { id: 'n', x: 50, y: 0, cls: s.hN, title: 'Resize top' },
-  { id: 'ne', x: 100, y: 0, cls: s.hNE, title: 'Resize top-right' },
-  { id: 'w', x: 0, y: 50, cls: s.hW, title: 'Resize left' },
-  { id: 'e', x: 100, y: 50, cls: s.hE, title: 'Resize right' },
-  { id: 'sw', x: 0, y: 100, cls: s.hSW, title: 'Resize bottom-left' },
-  { id: 's', x: 50, y: 100, cls: s.hS, title: 'Resize bottom' },
-  { id: 'se', x: 100, y: 100, cls: s.hSE, title: 'Resize bottom-right' }
+  { id: 'nw', x: 0, y: 0, cls: s.hNW, get title() { return tr('Resize top-left') } },
+  { id: 'n', x: 50, y: 0, cls: s.hN, get title() { return tr('Resize top') } },
+  { id: 'ne', x: 100, y: 0, cls: s.hNE, get title() { return tr('Resize top-right') } },
+  { id: 'w', x: 0, y: 50, cls: s.hW, get title() { return tr('Resize left') } },
+  { id: 'e', x: 100, y: 50, cls: s.hE, get title() { return tr('Resize right') } },
+  { id: 'sw', x: 0, y: 100, cls: s.hSW, get title() { return tr('Resize bottom-left') } },
+  { id: 's', x: 50, y: 100, cls: s.hS, get title() { return tr('Resize bottom') } },
+  { id: 'se', x: 100, y: 100, cls: s.hSE, get title() { return tr('Resize bottom-right') } }
 ]
 
 /** Smallest region the operator can make, in percent of the canvas. */
@@ -455,7 +456,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       role="button"
       tabIndex={0}
       aria-pressed={selected}
-      aria-label={`${label} region`}
+      aria-label={tr('{label} region', { label })}
       title={label}
       onPointerDown={begin(null)}
       onContextMenu={onContextMenu}

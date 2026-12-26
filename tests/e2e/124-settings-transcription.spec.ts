@@ -117,7 +117,7 @@ test.describe('mode', () => {
 test.describe('language', () => {
   test('the choice is saved, and every language offered is accepted', async () => {
     await open()
-    const language = selectRow(h.page, 'Language')
+    const language = selectRow(h.page, 'Sermon language')
     const offered = await language.locator('option').evaluateAll((all) => (all as HTMLOptionElement[]).map((o) => o.value))
     expect(offered).toContain('en')
     expect(offered).toContain('es')
@@ -134,10 +134,10 @@ test.describe('language', () => {
     await expect(engineRow()).toBeVisible()
     const before = (await ipcCalls(h, 'transcribe:localModels')).length
 
-    await selectRow(h.page, 'Language').selectOption('de')
+    await selectRow(h.page, 'Sermon language').selectOption('de')
     await expect.poll(async () => (await ipcCalls(h, 'transcribe:localModels')).length).toBeGreaterThan(before)
 
-    await selectRow(h.page, 'Language').selectOption('en')
+    await selectRow(h.page, 'Sermon language').selectOption('en')
     await expect.poll(() => setting(h, 'transcription.language')).toBe('en')
   })
 
@@ -147,10 +147,13 @@ test.describe('language', () => {
     await open()
     await expect(h.page.getByText(/is English only/)).toHaveCount(0)
 
-    await selectRow(h.page, 'Language').selectOption('es')
-    await expect(h.page.getByText(/is English only; install Small for Spanish/)).toBeVisible()
+    await selectRow(h.page, 'Sermon language').selectOption('es')
+    await expect(h.page.getByText(/is English only; install NVIDIA Nemotron 3\.5 \+ Parakeet for Spanish/)).toBeVisible()
+    // One neither pair hears.
+    await selectRow(h.page, 'Sermon language').selectOption('sw')
+    await expect(h.page.getByText(/is English only; install Small for Swahili/)).toBeVisible()
 
-    await selectRow(h.page, 'Language').selectOption('en')
+    await selectRow(h.page, 'Sermon language').selectOption('en')
     await expect(h.page.getByText(/is English only/)).toHaveCount(0)
   })
 })

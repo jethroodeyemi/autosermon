@@ -8,6 +8,8 @@
  * deck; and only the rows near the view draw their slide (rail-view.ts). The
  * slide being edited is kept in view.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
 import { groupColor } from '@/theme/tokens'
@@ -35,7 +37,7 @@ export interface SlideListProps {
 }
 
 const labelFor = (slide: Slide, i: number): string =>
-  slide.title || slide.group || (slide.kind === 'timer' ? 'Timer' : `Slide ${i + 1}`)
+  slide.title || shownName(slide.group ?? '') || (slide.kind === 'timer' ? tr('Timer') : tr('Slide {number}', { number: i + 1 }))
 
 interface SlideRowProps {
   slide: Slide
@@ -89,7 +91,7 @@ const SlideRowView: React.FC<SlideRowProps> = ({
       dragging && s.dragging,
       drop && (drop === 'after' ? s.dropAfter : s.dropBefore)
     )}
-    title={slide.disabled ? `${labelFor(slide, i)} · Disabled` : labelFor(slide, i)}
+    title={slide.disabled ? tr('{slide} · Disabled', { slide: labelFor(slide, i) }) : labelFor(slide, i)}
     onClick={() => onSelect(i)}
     onContextMenu={(e) => onContextMenu(i, e)}
     draggable={!themeMode}
@@ -176,14 +178,14 @@ const SlideListView: React.FC<SlideListProps> = ({
   return (
     <>
       <div className={s.sectionHead} style={{ padding: '12px 12px 0' }}>
-        <span className={s.secLabel}>{themeMode ? 'Theme slide' : `Slides (${slides.length})`}</span>
+        <span className={s.secLabel}>{themeMode ? tr('Theme slide') : tr('Slides ({count})', { count: slides.length })}</span>
         <div style={{ display: 'flex', gap: 4 }}>
           <button
             type="button"
             className={s.miniBtn}
             disabled={themeMode || slides.length === 0 || exporting}
-            title="Export slide images (PNG)"
-            aria-label="Export slide images"
+            title={tr('Export slide images (PNG)')}
+            aria-label={tr('Export slide images')}
             onClick={onExport}
           >
             {exporting ? <Spinner /> : '↓'}
@@ -192,8 +194,8 @@ const SlideListView: React.FC<SlideListProps> = ({
             type="button"
             className={s.miniBtn}
             disabled={themeMode}
-            title="Add slide"
-            aria-label="Add slide"
+            title={tr('Add slide')}
+            aria-label={tr('Add slide')}
             onClick={onAdd}
             style={{ fontSize: 14 }}
           >
@@ -214,9 +216,9 @@ const SlideListView: React.FC<SlideListProps> = ({
         {slides.length === 0 ? (
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
-              <span>No slides</span>
+              <span>{tr('No slides')}</span>
               <button type="button" className={s.textBtn} onClick={onAdd}>
-                Add slide
+                {tr('Add slide')}
               </button>
             </div>
           </Empty>

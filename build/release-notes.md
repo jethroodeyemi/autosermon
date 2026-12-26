@@ -1,8 +1,6 @@
-## One page to record and stream, and slides in any size
-- Live, one page in place of Recorder and Stream, works like an ATEM switcher, with this computer or an ATEM.
-- Slides, themes, props and stage layouts can have any size, for LED walls, upright screens and banners.
-- Output target, in Settings → Outputs, lets one cable feed two, three or four screens.
-- Every text box of a theme can be renamed, hidden, locked and deleted.
-- Props and messages each have a Transition. A click on a message only opens it; Show puts it up.
-- Deleting media asks whether to remove it from the dock or move the file to the Recycle Bin.
-- Presentations and folders can be duplicated.
+## AutoSermon in 17 languages
+- The app is in 17 languages. Change it in Settings → General → Language.
+- Bible references, quoted verses, songs and presentations are followed in 17 languages.
+- Free Bibles in 15 more languages are in the translations window.
+- Bible books have their names in the Bible’s language, such as Juan 3:16.
+- Free translations now have Revelation. Installed copies are repaired automatically.

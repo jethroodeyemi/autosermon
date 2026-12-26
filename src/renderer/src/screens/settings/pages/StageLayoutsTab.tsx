@@ -5,6 +5,7 @@
  * StageView a stage screen uses, with what is up now and, where nothing is,
  * the name of what would be there. Edit opens the stage layout editor.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useState } from 'react'
 import type { StageLayout } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
@@ -82,14 +83,14 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
       const saved = await saveStageLayout(layout)
       openStageEditor(saved.id)
     } catch (err) {
-      push('error', `Could not make a layout. ${errorText(err)}`)
+      push('error', tr('Could not make a layout. {reason}', { reason: errorText(err) }))
     }
   }
 
   const duplicate = (l: StageLayout): void => {
     void duplicateStageLayout(l.id).then(
-      () => push('success', `Duplicated “${l.name}”.`),
-      (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
+      () => push('success', tr('Duplicated “{name}”.', { name: l.name })),
+      (err: unknown) => push('error', tr('Could not duplicate. {reason}', { reason: errorText(err) }))
     )
   }
 
@@ -101,17 +102,17 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
       }
       await deleteStageLayout(l.id)
     } catch (err) {
-      push('error', `Could not delete “${l.name}”. ${errorText(err)}`)
+      push('error', tr('Could not delete “{name}”. {reason}', { name: l.name, reason: errorText(err) }))
     }
   }
 
   const menuFor = (l: StageLayout): MenuItemSpec[] => [
-    { label: 'Edit', onSelect: () => openStageEditor(l.id) },
-    { label: 'Duplicate', onSelect: () => duplicate(l) },
-    { label: 'Rename', onSelect: () => setRenaming(l) },
+    { label: tr('Edit'), onSelect: () => openStageEditor(l.id) },
+    { label: tr('Duplicate'), onSelect: () => duplicate(l) },
+    { label: tr('Rename'), onSelect: () => setRenaming(l) },
     { sep: true },
     // One stays, for a stage screen to fall back to.
-    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'At least one layout is required' : undefined, onSelect: () => setDeleting(l) }
+    { label: tr('Delete'), danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? tr('At least one layout is required') : undefined, onSelect: () => setDeleting(l) }
   ]
 
   return (
@@ -120,13 +121,13 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
         id="themes"
         actions={
           <Button variant="primary" onClick={() => void create()}>
-            + New layout
+            {tr('+ New layout')}
           </Button>
         }
       />
       {tabs}
       <Stack>
-        <Card title="Stage layouts">
+        <Card title={tr('Stage layouts')}>
           <div className={c.themeGrid}>
             {stageLayouts.map((l) => {
               const on = usedBy(l)
@@ -135,7 +136,7 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
                   key={l.id}
                   className={c.themeCard}
                   data-stage-layout-card={l.id}
-                  title="Right-click for options"
+                  title={tr('Right-click for options')}
                   onContextMenu={(e) => openAt(e, menuFor(l))}
                 >
                   <div style={{ position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', background: '#000' }}>
@@ -146,12 +147,12 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
                       <button
                         type="button"
                         className={`${c.circleBtn} ${c.circleBtnPrimary}`}
-                        title="Edit"
+                        title={tr('Edit')}
                         onClick={() => openStageEditor(l.id)}
                       >
                         ✎
                       </button>
-                      <button type="button" className={c.circleBtn} title="Duplicate" onClick={() => duplicate(l)}>
+                      <button type="button" className={c.circleBtn} title={tr('Duplicate')} onClick={() => duplicate(l)}>
                         ⧉
                       </button>
                     </div>
@@ -159,14 +160,14 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
                   <div className={c.themeMeta}>
                     <span className={c.themeName}>{l.name}</span>
                     <span className={c.themeCount}>{on.length ? on.join(', ') : ''}</span>
-                    <Badge>{l.system ? 'System' : 'Yours'}</Badge>
+                    <Badge>{l.system ? tr('System') : tr('Yours')}</Badge>
                   </div>
                 </div>
               )
             })}
             <button type="button" className={c.themeNew} onClick={() => void create()}>
               <span className={c.themeNewPlus}>+</span>
-              New layout
+              {tr('New layout')}
             </button>
           </div>
         </Card>
@@ -174,15 +175,15 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename layout"
-        label="Name"
+        title={tr('Rename layout')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(name) => {
           const stored = renaming ? stageLayouts.find((x) => x.id === renaming.id) : undefined
           if (stored && name.trim()) {
             void saveStageLayout({ ...stored, name: name.trim() }).catch((err: unknown) =>
-              push('error', `Could not rename. ${errorText(err)}`)
+              push('error', tr('Could not rename. {reason}', { reason: errorText(err) }))
             )
           }
         }}
@@ -190,9 +191,9 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        message={deleting && usedBy(deleting).length > 0 ? `Used by ${usedBy(deleting).join(', ')}` : undefined}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        message={deleting && usedBy(deleting).length > 0 ? tr('Used by {screens}', { screens: usedBy(deleting).join(', ') }) : undefined}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (deleting) void remove(deleting)

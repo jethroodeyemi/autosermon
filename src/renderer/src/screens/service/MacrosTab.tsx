@@ -5,6 +5,7 @@
  * moves it between collections, renames it, changes its colour and picture,
  * sets it to run at startup and adds actions to it. Edit… lists its actions.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useMemo, useRef, useState } from 'react'
 import type { Id, Macro, MacroCollection } from '@shared/types'
 import {
@@ -21,6 +22,7 @@ import {
 import { actionKey, newAction, summariseSlideActions, type ActionDraft } from '@shared/slide-actions'
 import { copyName } from '@shared/copy-name'
 import { makeId } from '@shared/defaults'
+import { folded } from '@shared/words'
 import { useStore } from '@/store'
 import { ConfirmDialog, PromptDialog, Select, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { awaitMediaPick } from '@/lib/mediaPick'
@@ -66,24 +68,24 @@ export const MacrosTab: React.FC = () => {
 
   const current: MacroCollection | undefined = collections.find((c) => c.id === picked) ?? collections[0]
   const inCurrent = useMemo(() => macrosIn(current, macros), [current, macros])
-  const query = filter.trim().toLowerCase()
-  const shown = query ? inCurrent.filter((x) => x.name.toLowerCase().includes(query)) : inCurrent
+  const query = folded(filter.trim())
+  const shown = query ? inCurrent.filter((x) => folded(x.name).includes(query)) : inCurrent
 
   /* ------------------------------------------------------------ doing */
 
-  const fail = (what: string) => (err: unknown) => push('error', `${what}. ${errorText(err)}`)
+  const fail = (text: (reason: string) => string) => (err: unknown) => push('error', text(errorText(err)))
 
   const run = (macro: Macro): void => {
     window.clearTimeout(firedTimer.current)
     setFired(macro.id)
     firedTimer.current = window.setTimeout(() => setFired(null), 500)
-    void triggerMacro(macro.id).catch(fail(`Could not run “${macro.name}”`))
+    void triggerMacro(macro.id).catch(fail((reason) => tr('Could not run “{name}”. {reason}', { name: macro.name, reason })))
   }
 
   /** Changes a macro as the library has it now and saves it. */
   const update = (id: Id, mutate: (x: Macro) => Macro): void => {
     const latest = useStore.getState().macros.find((x) => x.id === id)
-    if (latest) void saveMacro(mutate(latest)).catch(fail(`Could not save “${latest.name}”`))
+    if (latest) void saveMacro(mutate(latest)).catch(fail((reason) => tr('Could not save “{name}”. {reason}', { name: latest.name, reason })))
   }
 
   const addAction = (id: Id, draft: ActionDraft): void =>
@@ -98,7 +100,7 @@ export const MacrosTab: React.FC = () => {
   }
 
   const setCollections = (next: MacroCollection[]): void => {
-    void saveMacroCollections(next).catch(fail('Could not change the collections'))
+    void saveMacroCollections(next).catch(fail((reason) => tr('Could not change the collections. {reason}', { reason })))
   }
 
   const create = async (): Promise<void> => {
@@ -106,7 +108,7 @@ export const MacrosTab: React.FC = () => {
       const saved = await saveMacro(newMacro(nextMacroName(macros)), current?.id)
       setEditing(saved.id)
     } catch (err) {
-      fail('Could not create a macro')(err)
+      fail((reason) => tr('Could not create a macro. {reason}', { reason }))(err)
     }
   }
 
@@ -120,7 +122,7 @@ export const MacrosTab: React.FC = () => {
       await saveMacro(next, current?.id)
       if (back) clip = { macro, cut: false }
     } catch (err) {
-      fail('Could not paste the macro')(err)
+      fail((reason) => tr('Could not paste the macro. {reason}', { reason }))(err)
     }
   }
 
@@ -130,45 +132,45 @@ export const MacrosTab: React.FC = () => {
     const others = collections.filter((c) => c.id !== current?.id)
     const homes = collections.filter((c) => c.macroIds.includes(macro.id))
     return [
-      { label: 'Edit…', onSelect: () => setEditing(macro.id) },
+      { label: tr('Edit…'), onSelect: () => setEditing(macro.id) },
       { sep: true },
       {
-        label: 'Add to',
+        label: tr('Add to'),
         items: others.length
           ? others.map((c) => ({
               label: c.name,
               disabled: c.macroIds.includes(macro.id),
               onSelect: () => setCollections(withMacroAdded(collections, c.id, macro.id))
             }))
-          : [{ label: 'No other collections', disabled: true }]
+          : [{ label: tr('No other collections'), disabled: true }]
       },
       {
-        label: 'Move to',
+        label: tr('Move to'),
         items: others.length
           ? others.map((c) => ({ label: c.name, onSelect: () => current && setCollections(withMacroMoved(collections, current.id, c.id, macro.id)) }))
-          : [{ label: 'No other collections', disabled: true }]
+          : [{ label: tr('No other collections'), disabled: true }]
       },
       // In another collection too: it can leave this one and still be found.
       ...(current && homes.length > 1
         ? [
             {
-              label: `Remove from “${current.name}”`,
+              label: tr('Remove from “{name}”', { name: current.name }),
               onSelect: () => setCollections(collections.map((c) => (c.id === current.id ? { ...c, macroIds: c.macroIds.filter((id) => id !== macro.id) } : c)))
             }
           ]
         : []),
-      { label: 'Rename', onSelect: () => setRenaming(macro) },
+      { label: tr('Rename'), onSelect: () => setRenaming(macro) },
       {
-        label: 'Change color',
+        label: tr('Change color'),
         items: MACRO_COLORS.map((c) => ({
-          label: c.name,
+          label: c.label,
           dot: c.hex,
           checked: macro.color === c.hex,
           onSelect: () => update(macro.id, (x) => ({ ...x, color: c.hex }))
         }))
       },
       {
-        label: 'Change icon',
+        label: tr('Change icon'),
         items: MACRO_ICONS.map((icon) => ({
           label: (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -180,10 +182,10 @@ export const MacrosTab: React.FC = () => {
           onSelect: () => update(macro.id, (x) => ({ ...x, icon }))
         }))
       },
-      { label: 'Trigger on startup', checked: macro.startup, onSelect: () => update(macro.id, (x) => ({ ...x, startup: !x.startup })) },
+      { label: tr('Trigger on startup'), checked: macro.startup, onSelect: () => update(macro.id, (x) => ({ ...x, startup: !x.startup })) },
       { sep: true },
       {
-        label: 'Add action',
+        label: tr('Add action'),
         items: choices({
           to: (draft) => () => addAction(macro.id, draft),
           pickMedia: () => pickMedia(macro.id),
@@ -194,33 +196,33 @@ export const MacrosTab: React.FC = () => {
       },
       { sep: true },
       {
-        label: 'Cut',
+        label: tr('Cut'),
         onSelect: () => {
           clip = { macro, cut: true }
-          void deleteMacro(macro.id).catch(fail(`Could not cut “${macro.name}”`))
+          void deleteMacro(macro.id).catch(fail((reason) => tr('Could not cut “{name}”. {reason}', { name: macro.name, reason })))
         }
       },
-      { label: 'Copy', onSelect: () => (clip = { macro, cut: false }) },
-      { label: 'Paste', disabled: !clip, onSelect: () => void paste() },
-      { label: 'Duplicate', onSelect: () => void saveMacro(copyOfMacro(macro, copyName(macro.name, macros.map((x) => x.name))), current?.id).catch(fail('Could not duplicate')) },
+      { label: tr('Copy'), onSelect: () => (clip = { macro, cut: false }) },
+      { label: tr('Paste'), disabled: !clip, onSelect: () => void paste() },
+      { label: tr('Duplicate'), onSelect: () => void saveMacro(copyOfMacro(macro, copyName(macro.name, macros.map((x) => x.name))), current?.id).catch(fail((reason) => tr('Could not duplicate. {reason}', { reason }))) },
       { sep: true },
-      { label: 'Delete', danger: true, onSelect: () => setDeleting(macro) }
+      { label: tr('Delete'), danger: true, onSelect: () => setDeleting(macro) }
     ]
   }
 
   const backgroundMenu = (): MenuItemSpec[] => [
-    { label: 'New macro', onSelect: () => void create() },
-    { label: 'Paste', disabled: !clip, onSelect: () => void paste() }
+    { label: tr('New macro'), onSelect: () => void create() },
+    { label: tr('Paste'), disabled: !clip, onSelect: () => void paste() }
   ]
 
   const collectionMenu = (): MenuItemSpec[] => [
-    { label: 'New collection…', onSelect: () => setCollectionPrompt('new') },
-    { label: 'Rename collection…', disabled: !current, onSelect: () => setCollectionPrompt('rename') },
+    { label: tr('New collection…'), onSelect: () => setCollectionPrompt('new') },
+    { label: tr('Rename collection…'), disabled: !current, onSelect: () => setCollectionPrompt('rename') },
     {
-      label: 'Delete collection',
+      label: tr('Delete collection'),
       danger: true,
       disabled: collections.length < 2,
-      title: collections.length < 2 ? 'At least one collection is required' : undefined,
+      title: collections.length < 2 ? tr('At least one collection is required') : undefined,
       onSelect: () => setDeletingCollection(true)
     }
   ]
@@ -236,12 +238,12 @@ export const MacrosTab: React.FC = () => {
   }
 
   const tile = (macro: Macro): React.ReactNode => {
-    const summary = macro.actions.length ? summariseSlideActions(macro.actions, names) : 'No actions'
+    const summary = macro.actions.length ? summariseSlideActions(macro.actions, names) : tr('No actions')
     const list = view === 'list'
     const face = (
       <span className={list ? m.chip : m.face} style={{ background: macro.color }}>
         <MacroGlyph icon={macro.icon} size={list ? 16 : Math.round(Math.min(34, size / 3.2))} />
-        {!list && macro.startup && <span className={m.startup} title="Trigger on startup" />}
+        {!list && macro.startup && <span className={m.startup} title={tr('Trigger on startup')} />}
       </span>
     )
     return (
@@ -282,8 +284,8 @@ export const MacrosTab: React.FC = () => {
             <span className={r.rowText}>
               <span className={r.rowName}>{macro.name}</span>
             </span>
-            {macro.startup && <span className={m.meta}>Startup</span>}
-            <span className={m.meta}>{macro.actions.length === 1 ? '1 action' : `${macro.actions.length} actions`}</span>
+            {macro.startup && <span className={m.meta}>{tr('Startup')}</span>}
+            <span className={m.meta}>{trn(macro.actions.length, '{n} action', '{n} actions')}</span>
           </>
         ) : (
           <>
@@ -303,20 +305,20 @@ export const MacrosTab: React.FC = () => {
         <Select
           className={m.collection}
           value={current?.id ?? ''}
-          aria-label="Collection"
+          aria-label={tr('Collection')}
           data-macro-collection={current?.id}
           onChange={(e) => setPicked(e.target.value)}
           options={collections.map((c) => ({ value: c.id, label: c.name }))}
         />
-        <button type="button" className={r.iconBtn} title="Collection" aria-label="Collection options" onClick={(e) => openUnder(e, collectionMenu())}>
+        <button type="button" className={r.iconBtn} title={tr('Collection')} aria-label={tr('Collection options')} onClick={(e) => openUnder(e, collectionMenu())}>
           ⋯
         </button>
-        <input className={r.filter} placeholder="Filter" aria-label="Filter macros" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input className={r.filter} placeholder={tr('Filter')} aria-label={tr('Filter macros')} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button
           type="button"
           className={cx(r.iconBtn, view === 'grid' && r.iconBtnOn)}
-          title="Grid"
-          aria-label="Grid"
+          title={tr('Grid')}
+          aria-label={tr('Grid')}
           aria-pressed={view === 'grid'}
           onClick={() => setView('grid')}
         >
@@ -325,14 +327,14 @@ export const MacrosTab: React.FC = () => {
         <button
           type="button"
           className={cx(r.iconBtn, view === 'list' && r.iconBtnOn)}
-          title="List"
-          aria-label="List"
+          title={tr('List')}
+          aria-label={tr('List')}
           aria-pressed={view === 'list'}
           onClick={() => setView('list')}
         >
           ☰
         </button>
-        <button type="button" className={r.iconBtn} title="New macro" aria-label="New macro" onClick={() => void create()}>
+        <button type="button" className={r.iconBtn} title={tr('New macro')} aria-label={tr('New macro')} onClick={() => void create()}>
           +
         </button>
       </div>
@@ -353,7 +355,7 @@ export const MacrosTab: React.FC = () => {
         }}
       >
         {shown.length === 0 ? (
-          <p className={r.empty}>{inCurrent.length === 0 ? 'No macros yet' : `No macros match “${filter.trim()}”`}</p>
+          <p className={r.empty}>{inCurrent.length === 0 ? tr('No macros yet') : tr('No macros match “{text}”', { text: filter.trim() })}</p>
         ) : view === 'grid' ? (
           <div className={r.grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
             {shown.map(tile)}
@@ -372,8 +374,8 @@ export const MacrosTab: React.FC = () => {
             max={200}
             step={8}
             value={size}
-            aria-label="Tile size"
-            title="Tile size"
+            aria-label={tr('Tile size')}
+            title={tr('Tile size')}
             style={{ width: 70 }}
             onChange={(e) => setSize(Number(e.target.value))}
           />
@@ -386,10 +388,10 @@ export const MacrosTab: React.FC = () => {
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename macro"
-        label="Name"
+        title={tr('Rename macro')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(name) => {
           const target = renaming
           if (target && name.trim()) update(target.id, (x) => ({ ...x, name: name.trim() }))
@@ -398,19 +400,19 @@ export const MacrosTab: React.FC = () => {
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
-          if (deleting) void deleteMacro(deleting.id).catch(fail(`Could not delete “${deleting.name}”`))
+          if (deleting) void deleteMacro(deleting.id).catch(fail((reason) => tr('Could not delete “{name}”. {reason}', { name: deleting.name, reason })))
         }}
         onClose={() => setDeleting(null)}
       />
       <PromptDialog
         open={stageFor !== null}
-        title="Stage message"
-        label="Message"
-        confirmLabel="Add"
+        title={tr('Stage message')}
+        label={tr('Message')}
+        confirmLabel={tr('Add')}
         onSubmit={(text) => {
           if (stageFor) addAction(stageFor, { kind: 'stage-message', text })
         }}
@@ -418,10 +420,10 @@ export const MacrosTab: React.FC = () => {
       />
       <PromptDialog
         open={collectionPrompt !== null}
-        title={collectionPrompt === 'rename' ? 'Rename collection' : 'New collection'}
-        label="Name"
+        title={collectionPrompt === 'rename' ? tr('Rename collection') : tr('New collection')}
+        label={tr('Name')}
         defaultValue={collectionPrompt === 'rename' ? (current?.name ?? '') : ''}
-        confirmLabel={collectionPrompt === 'rename' ? 'Rename' : 'Create'}
+        confirmLabel={collectionPrompt === 'rename' ? tr('Rename') : tr('Create')}
         onSubmit={(name) => {
           const value = name.trim()
           if (!value) return
@@ -437,8 +439,8 @@ export const MacrosTab: React.FC = () => {
       />
       <ConfirmDialog
         open={deletingCollection}
-        title={`Delete collection “${current?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete collection “{name}”?', { name: current?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (current) setCollections(collections.filter((c) => c.id !== current.id))

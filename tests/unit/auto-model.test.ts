@@ -11,8 +11,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  MAC_ENGINE_ADVICE,
-  NO_ENGINE_ADVICE,
+  macEngineAdvice,
+  noEngineAdvice,
   autoInstallEnabled,
   createModelSetup,
   engineAdvice,
@@ -21,11 +21,12 @@ import {
   wantsAutoInstall,
   type SetupRecord
 } from '../../src/main/services/transcription/auto-model'
-import { NVIDIA_DEFAULT, componentDir, engineDir, nativeFor, nvidiaModel } from '../../src/main/services/transcription/nvidia/install'
+import { NVIDIA_DEFAULT, NVIDIA_MULTILINGUAL, componentDir, engineDir, fitsNvidia, nativeFor, nvidiaModel } from '../../src/main/services/transcription/nvidia/install'
 import {
   anyLocalModelRunnable,
   findLocalBinary,
   listLocalModels,
+  localModelWanted,
   modelRunnable
 } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
@@ -45,7 +46,9 @@ describe('whether the app installs a model by itself', () => {
     onboarded: true,
     mode: 'local' as const,
     anyRunnable: false,
-    record: null as SetupRecord | null
+    record: null as SetupRecord | null,
+    language: 'en',
+    hears: false
   }
 
   it('installs on a computer with no model, once setup is done', () => {
@@ -70,6 +73,63 @@ describe('whether the app installs a model by itself', () => {
   })
 })
 
+describe('when the sermon’s language changes', () => {
+  const had = { state: 'done' as const, at: 1 }
+  const spanish = { enabled: true, onboarded: true, mode: 'local' as const, anyRunnable: true, record: had as SetupRecord | null, language: 'es', hears: false }
+
+  it('gets the model that hears it, though another can start', () => {
+    expect(wantsAutoInstall(spanish)).toBe(true)
+    // Installed before 1.0.19, which kept no language: English.
+    expect(wantsAutoInstall({ ...spanish, record: { ...had, language: 'en' } })).toBe(true)
+  })
+
+  it('once', () => {
+    expect(wantsAutoInstall({ ...spanish, record: { ...had, language: 'es' } })).toBe(false)
+    expect(wantsAutoInstall({ ...spanish, anyRunnable: false, record: { state: 'declined', at: 1, language: 'es' } })).toBe(false)
+  })
+
+  it('not where the model that hears it is there already', () => {
+    expect(wantsAutoInstall({ ...spanish, hears: true })).toBe(false)
+  })
+
+  it('nor in the cloud', () => {
+    expect(wantsAutoInstall({ ...spanish, mode: 'cloud' })).toBe(false)
+  })
+})
+
+describe('the model for the sermon’s language', () => {
+  /** What is wanted with `localModel` in Settings, `ours` being what the app last got by itself. */
+  const wanted = (language: string, localModel: string, ours?: string): string => {
+    const settings = defaultSettings()
+    settings.transcription = { ...settings.transcription, language, localModel }
+    return localModelWanted({ settings: () => settings } as unknown as ServiceContext, ours)
+  }
+  const fits = fitsNvidia() && fitsNvidia(nvidiaModel(NVIDIA_MULTILINGUAL))
+
+  it.runIf(fits)('is NVIDIA’s that hears it', () => {
+    expect(wanted('en', NVIDIA_DEFAULT)).toBe(NVIDIA_DEFAULT)
+    for (const l of ['es', 'pt', 'fr', 'de', 'it', 'nl', 'pl', 'ro', 'ru', 'ko', 'zh', 'ja', 'vi']) expect(wanted(l, NVIDIA_DEFAULT), l).toBe(NVIDIA_MULTILINGUAL)
+  })
+
+  it('is Whisper’s where neither of NVIDIA’s does', () => {
+    for (const l of ['id', 'tl', 'sw']) {
+      expect(wanted(l, NVIDIA_DEFAULT), l).toMatch(/^whisper-/)
+      expect(wanted(l, NVIDIA_MULTILINGUAL), l).toMatch(/^whisper-/)
+    }
+  })
+
+  it('is the one the church chose, wherever that hears it', () => {
+    expect(wanted('es', 'whisper-small')).toBe('whisper-small')
+    if (nativeFor() !== null) expect(wanted('en', NVIDIA_MULTILINGUAL)).toBe(NVIDIA_MULTILINGUAL)
+  })
+
+  it.runIf(fits)('is not one the app got for the language before', () => {
+    // Swahili, then Spanish: the Whisper model was never the church's choice.
+    expect(wanted('es', 'whisper-small', 'whisper-small')).toBe(NVIDIA_MULTILINGUAL)
+    expect(wanted('en', NVIDIA_MULTILINGUAL, NVIDIA_MULTILINGUAL)).toBe(NVIDIA_DEFAULT)
+  })
+})
+
 describe('what is left to do after the model is in place', () => {
   it('is nothing for NVIDIA’s pair, which brings its own engine', () => {
     const at = { model: NVIDIA_DEFAULT, whisperEngine: false, engineInstallable: false, platform: 'darwin' }
@@ -83,11 +143,11 @@ describe('what is left to do after the model is in place', () => {
 
   it('sends a Mac to Homebrew, and anything else to Locate engine', () => {
     expect(engineAdvice({ model: 'whisper-small', whisperEngine: false, engineInstallable: false, platform: 'darwin' })).toBe(
-      MAC_ENGINE_ADVICE
+      macEngineAdvice()
     )
-    expect(MAC_ENGINE_ADVICE).toContain('brew install whisper.cpp')
+    expect(macEngineAdvice()).toContain('brew install whisper.cpp')
     expect(engineAdvice({ model: 'whisper-base', whisperEngine: false, engineInstallable: false, platform: 'win32' })).toBe(
-      NO_ENGINE_ADVICE
+      noEngineAdvice()
     )
   })
 })
@@ -229,7 +289,7 @@ describe('weights without their engine', () => {
     expect(await anyLocalModelRunnable(ctx), 'weights alone counted as a model that can start').toBe(false)
     expect(await listed(), 'weights alone were listed Installed').toBe(false)
     // So the automatic install goes ahead, and fetches the engine.
-    expect(wantsAutoInstall({ enabled: true, onboarded: true, mode: 'local', anyRunnable: false, record: null })).toBe(true)
+    expect(wantsAutoInstall({ enabled: true, onboarded: true, mode: 'local', anyRunnable: false, record: null, language: 'en', hears: false })).toBe(true)
 
     const native = nativeFor()!
     for (const file of ['sherpa-onnx-node/sherpa-onnx.js', `${native.package.name}/sherpa-onnx.node`, `${native.package.name}/${native.runtime}`]) {

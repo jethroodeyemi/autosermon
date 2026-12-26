@@ -5,6 +5,8 @@
  * paints the program through the same ProgramView the operator previews, so
  * there is exactly one definition of what the congregation sees.
  */
+import './i18n'
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
@@ -18,6 +20,7 @@ import { defaultStageLayouts } from '@shared/defaults'
 import { sizeOf } from '@shared/sizes'
 import { isAudienceOutput, isLiveOutput, isStageOutput, stageLayoutFor } from '@shared/stage'
 import { preloadSlideFonts } from './lib/fonts'
+import { speak } from './lib/language'
 import { reportErrors } from './lib/reportErrors'
 import './theme/global.css'
 
@@ -50,6 +53,8 @@ const LOOKS_WAIT_MS = 1500
 const Projection: React.FC = () => {
   const [program, setProgram] = useState<ProgramState | null>(null)
   const [timer, setTimer] = useState<TimerState | null>(null)
+  // Only so a new language is drawn as it comes; nothing on a screen starts again for it.
+  const [, setLanguage] = useState('')
   // The themes slides, verses and AI notes are set in on this screen.
   const [themes, setThemes] = useState<Theme[]>([])
   // For a stage screen: its stage layouts, and item names for its Item object.
@@ -205,6 +210,9 @@ const Projection: React.FC = () => {
       } else if (e.type === 'timer:state') {
         pushedTimer = true
         setTimer(e.state)
+      } else if (e.type === 'language:changed') {
+        speak(e)
+        setLanguage(e.code)
       } else if (e.type === 'library:changed') {
         namesDue.current = markNames(namesDue.current, e.collections, e.itemIds)
         // A change that names only what this window does not paint with is not fetched for.
@@ -217,8 +225,8 @@ const Projection: React.FC = () => {
     <button
       type="button"
       onClick={() => void exitOutput()}
-      title="Switch this screen off (Esc)"
-      aria-label="Switch this screen off"
+      title={tr('Switch this screen off (Esc)')}
+      aria-label={tr('Switch this screen off')}
       style={{
         position: 'fixed',
         top: 16,

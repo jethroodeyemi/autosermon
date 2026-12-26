@@ -13,6 +13,7 @@
  * Checked by hand because the page and main parse URLs differently: Chromium
  * keeps "not an address" as a host with %20 in it, Node refuses it.
  */
+import { tr } from './i18n'
 const HOST = /^(?:[\w-]+(?:\.[\w-]+)*|\[[0-9a-f:.]+\])$/i
 
 /** "10.0.0.4" / "http://10.0.0.4:9876" / "ws://host/ws" all end up as a /ws URL. */
@@ -47,9 +48,9 @@ export type PeerCheck = { ok: true; entry: string } | { ok: false; why: 'empty' 
  */
 export function checkPeer(typed: string, existing: readonly string[], defaultPort: number): PeerCheck {
   const entry = typed.trim()
-  if (!entry) return { ok: false, why: 'empty', reason: 'Enter an address' }
+  if (!entry) return { ok: false, why: 'empty', reason: tr('Enter an address') }
   const url = peerWsUrl(entry, defaultPort)
-  if (!url) return { ok: false, why: 'invalid', reason: 'Not a valid address' }
-  if (existing.some((other) => peerWsUrl(other, defaultPort) === url)) return { ok: false, why: 'duplicate', reason: 'Already in the list' }
+  if (!url) return { ok: false, why: 'invalid', reason: tr('Not a valid address') }
+  if (existing.some((other) => peerWsUrl(other, defaultPort) === url)) return { ok: false, why: 'duplicate', reason: tr('Already in the list') }
   return { ok: true, entry }
 }

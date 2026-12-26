@@ -6,6 +6,7 @@
  * used to be saved at once under the same name every time. This shows the
  * rows and a name to give them, and saves nothing until Load schedule.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import type { Session } from '@shared/types'
 import { Button, Input, Modal } from '@/components/ui'
@@ -34,25 +35,25 @@ export const ScheduleReview: React.FC<{
     <Modal
       open={open}
       onClose={onClose}
-      title="Schedule from image"
-      sub={`${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'} read from the image`}
+      title={tr('Schedule from image')}
+      sub={trn(sessions.length, '{n} session read from the image', '{n} sessions read from the image')}
       width={520}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{tr('Cancel')}</Button>
           <Button variant="primary" disabled={!name.trim()} onClick={submit}>
-            Load schedule
+            {tr('Load schedule')}
           </Button>
         </>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-muted)' }}>
-          Schedule name
+          {tr('Schedule name')}
           <Input
             size="md"
             autoFocus
-            aria-label="Schedule name"
+            aria-label={tr('Schedule name')}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {

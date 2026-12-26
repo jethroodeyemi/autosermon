@@ -7,6 +7,8 @@
  * clipboard and every menu for slides and presentations;
  * the panes themselves live in their own components.
  */
+import { tr, trn, trx } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ServiceItem, Slide, SlideCanvas, Theme } from '@shared/types'
 import { POWERPOINT_FILTERS, type FileFilter } from '@shared/import-files'
@@ -14,7 +16,7 @@ import { namesText } from '@shared/media'
 import { DECK_SIZES, PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
-import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
+import { aiProviderNeeded } from '@/components/AiProviderNeeded'
 import { useAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
@@ -60,6 +62,7 @@ import { deckEntry, firstItemOf, itemLookup, liveEntryIn } from '@/lib/runningOr
 import { duplicateItems, updateItemsWith, type InPlaylist } from './itemEdits'
 import { SizeDialog, sizeMenuItems } from '@/components/SizePicker'
 import { itemSize, resizeItem, sameSize, sizeOf } from '@shared/sizes'
+import { folded } from '@shared/words'
 import { themeMenuItems } from '@/components/ThemePicker'
 
 const PANELS: PanelSpec[] = [
@@ -195,7 +198,7 @@ const SizeSlider: React.FC<{ deck: React.RefObject<HTMLDivElement> }> = ({ deck 
       min={DECK_SIZES.min}
       max={max}
       value={Math.min(held ?? thumbWidth, max)}
-      aria-label="Thumbnail size"
+      aria-label={tr('Thumbnail size')}
       onChange={(e) => {
         const to = Number(e.target.value)
         heldRef.current = to
@@ -302,7 +305,7 @@ export const ServiceScreen: React.FC = () => {
   /* ------------------------------------------------------- filtering */
   const entries: SlideEntry[] = useMemo(() => {
     if (!item) return []
-    const q = slideFilter.trim().toLowerCase()
+    const q = folded(slideFilter.trim())
     const all = item.slides.map((slide, index) => ({ slide, index }))
     if (!q) return all
     return all.filter(({ slide }) => slideMatches(slide, q))
@@ -418,7 +421,7 @@ export const ServiceScreen: React.FC = () => {
   const heldIndex = useStore((st) =>
     liveSlideIndex(st.program, itemId, itemSlides) === null ? programSlideIndex(st.program, itemId, itemSlides) : null
   )
-  const heldWhy = useStore((st) => (st.program.blackout ? 'blacked out' : 'the audience screens are off'))
+  const heldWhy = useStore((st) => (st.program.blackout ? tr('hidden while blacked out') : tr('hidden while the audience screens are off')))
   /*
    * The same, for a playlist's deck, which shows the slide on the program
    * wherever it is in the running order and not only in the open item.
@@ -486,7 +489,7 @@ export const ServiceScreen: React.FC = () => {
     if (!deleteTarget?.length) return undefined
     const ids = new Set(deleteTarget.map((t) => t.id))
     const using = playlists.filter((p) => p.itemIds.some((id) => ids.has(id)))
-    return using.length > 0 ? `Used in ${namesText(using.map((p) => `“${p.name}”`))}` : undefined
+    return using.length > 0 ? tr('Used in {names}', { names: namesText(using.map((p) => `“${p.name}”`)) }) : undefined
   }, [deleteTarget, playlists])
   /** The slides a Delete is asking about, and the item they are in. */
   const [deleteSlides, setDeleteSlides] = useState<{ itemId: string; indices: number[] } | null>(null)
@@ -505,7 +508,7 @@ export const ServiceScreen: React.FC = () => {
     async (at?: number, target: ServiceItem | null = item): Promise<void> => {
       if (!target) return
       // The preset only shows in an item with no theme; a themed item's own look replaces it.
-      const slide = textSlide('New slide', {
+      const slide = textSlide(tr('New slide'), {
         background: gradientBg(PRESET_BACKGROUNDS[target.slides.length % PRESET_BACKGROUNDS.length])
       })
       await addNewSlides(target.id, [slide], at)
@@ -524,7 +527,7 @@ export const ServiceScreen: React.FC = () => {
       const picked = indices.map((i) => target.slides[i]).filter(Boolean)
       if (picked.length === 0) return
       copySlideObjects(picked)
-      push('info', picked.length === 1 ? 'Slide copied.' : `${picked.length} slides copied.`)
+      push('info', picked.length === 1 ? tr('Slide copied.') : trn(picked.length, '{n} slide copied.', '{n} slides copied.'))
     },
     [item, push]
   )
@@ -540,16 +543,16 @@ export const ServiceScreen: React.FC = () => {
        */
       if (slideClipboard.length && text === slideClipboardText) {
         await addSlides(target.id, slideClipboard.map(cloneSlide), at)
-        push('success', `Pasted ${slideClipboard.length} slide${slideClipboard.length === 1 ? '' : 's'}.`)
+        push('success', trn(slideClipboard.length, 'Pasted {n} slide.', 'Pasted {n} slides.'))
         return
       }
       if (!text) {
-        push('info', 'Nothing to paste.')
+        push('info', tr('Nothing to paste.'))
         return
       }
       // Copied slides keep their look; plain text becomes a new slide of this item.
       await addNewSlides(target.id, [textSlide(text)], at)
-      push('success', 'Pasted as a new slide.')
+      push('success', tr('Pasted as a new slide.'))
     },
     [addNewSlides, addSlides, item, push]
   )
@@ -620,10 +623,10 @@ export const ServiceScreen: React.FC = () => {
       })
 
       if (split === 0) {
-        push('info', 'Nothing to split.')
+        push('info', tr('Nothing to split.'))
         return
       }
-      push('success', `Split ${split} slide${split === 1 ? '' : 's'} into ${produced}.`)
+      push('success', trn(split, 'Split {n} slide into {parts}.', 'Split {n} slides into {parts}.', { parts: produced }))
     },
     [item, push, updateItem]
   )
@@ -637,7 +640,7 @@ export const ServiceScreen: React.FC = () => {
     setSelection([next])
     anchor.current = next
     selectSlide(next)
-    push('success', `Deleted ${doomed.size} slide${doomed.size === 1 ? '' : 's'}.`)
+    push('success', trn(doomed.size, 'Deleted {n} slide.', 'Deleted {n} slides.'))
   }, [deleteSlides, push, selectSlide, updateItem])
 
   const askDelete = useCallback(
@@ -674,14 +677,14 @@ export const ServiceScreen: React.FC = () => {
             ? {
                 label: (
                   <>
-                    {t.name} <Badge title="New presentations start with this theme">Default</Badge>
+                    {t.name} <Badge title={tr('New presentations start with this theme')}>{tr('Default')}</Badge>
                   </>
                 )
               }
             : {}
       }),
       { sep: true },
-      { label: 'Manage themes…', onSelect: () => setSettingsPage('themes') }
+      { label: tr('Manage themes…'), onSelect: () => setSettingsPage('themes') }
     ],
     [defaultThemeId, setSettingsPage, themeCategories, themes]
   )
@@ -691,7 +694,7 @@ export const ServiceScreen: React.FC = () => {
     (target: ServiceItem | null): MenuItemSpec[] =>
       themeRows(target?.themeId ?? null, (t) => {
         if (!target) return
-        void applyTheme(target.id, t.id).then(() => push('success', `Applied “${t.name}”.`))
+        void applyTheme(target.id, t.id).then(() => push('success', tr('Applied “{name}”.', { name: t.name })))
       }),
     [applyTheme, push, themeRows]
   )
@@ -711,7 +714,7 @@ export const ServiceScreen: React.FC = () => {
         void updateSlides(target.id, indices, (sl) => themeItemSlide(sl, t)).then(() =>
           push(
             'success',
-            indices.length === 1 ? `Applied “${t.name}” to the slide.` : `Applied “${t.name}” to ${indices.length} slides.`
+            indices.length === 1 ? tr('Applied “{name}” to the slide.', { name: t.name }) : trn(indices.length, 'Applied “{name}” to {n} slide.', 'Applied “{name}” to {n} slides.', { name: t.name })
           )
         )
       })
@@ -725,7 +728,7 @@ export const ServiceScreen: React.FC = () => {
         // The export says where it went in its own toast.
         await window.autosermon['doc:exportSlideImages'](target.id)
       } catch (err) {
-        push('error', `Could not export images. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not export images. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -737,7 +740,7 @@ export const ServiceScreen: React.FC = () => {
       try {
         await window.autosermon['doc:export']('item', [target.id])
       } catch (err) {
-        push('error', `Could not export “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not export “{name}”. {reason}', { name: target.name, reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -745,12 +748,19 @@ export const ServiceScreen: React.FC = () => {
 
   const duplicate = useCallback(
     async (targets: ServiceItem[], at?: InPlaylist): Promise<void> => {
-      const what = targets.length === 1 ? `“${targets[0]!.name}”` : `${targets.length} presentations`
+      const name = targets.length === 1 ? targets[0]!.name : null
       try {
         await duplicateItems(targets, at)
-        push('success', `Duplicated ${what}.`)
+        push('success', name !== null ? tr('Duplicated “{name}”.', { name }) : trn(targets.length, 'Duplicated {n} presentation.', 'Duplicated {n} presentations.'))
       } catch (err) {
-        push('error', `Could not duplicate ${what}. ${err instanceof Error ? err.message : ''}`.trim())
+        const reason = err instanceof Error ? err.message : ''
+        push(
+          'error',
+          (name !== null
+            ? tr('Could not duplicate “{name}”. {reason}', { name, reason })
+            : trn(targets.length, 'Could not duplicate {n} presentation. {reason}', 'Could not duplicate {n} presentations. {reason}', { reason })
+          ).trim()
+        )
       }
     },
     [push]
@@ -759,7 +769,7 @@ export const ServiceScreen: React.FC = () => {
   const resizeItems = useCallback(
     (targets: ServiceItem[], size: SlideCanvas): void => {
       void updateItemsWith(targets.map((t) => t.id), (it) => resizeItem(it, size)).catch((err: unknown) =>
-        push('error', `Could not change the size. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not change the size. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       )
     },
     [push]
@@ -782,26 +792,26 @@ export const ServiceScreen: React.FC = () => {
   const itemMenuFor = useCallback(
     (target: ServiceItem, opts?: { canDelete?: boolean; toolbar?: boolean; at?: InPlaylist }): MenuItemSpec[] => [
       {
-        label: 'Copy slides',
+        label: tr('Copy slides'),
         onSelect: () => {
           copySlideObjects(target.slides)
-          push('info', target.slides.length === 1 ? '1 slide copied.' : `${target.slides.length} slides copied.`)
+          push('info', trn(target.slides.length, '{n} slide copied.', '{n} slides copied.'))
         }
       },
-      { label: 'Download slide images', onSelect: () => void downloadImages(target) },
+      { label: tr('Download slide images'), onSelect: () => void downloadImages(target) },
       // One item as a .asitem file. File → Export… exports the open playlist instead.
-      { label: 'Export…', onSelect: () => void exportItem(target) },
+      { label: tr('Export…'), onSelect: () => void exportItem(target) },
       ...(opts?.toolbar
         ? []
         : [
-            { label: 'Edit slide', onSelect: () => openEditor(target.id, 0) },
+            { label: tr('Edit slide'), onSelect: () => openEditor(target.id, 0) },
             // Every slide's words in one list, as ProPresenter's Reflow.
-            { label: 'Reflow', onSelect: () => openReflowEditor(target.id, 0) }
+            { label: tr('Reflow'), onSelect: () => openReflowEditor(target.id, 0) }
           ]),
-      { label: 'Edit name', onSelect: () => setRenameTarget(target) },
-      { label: 'Duplicate', onSelect: () => void duplicate([target], opts?.at) },
-      ...(opts?.toolbar ? [] : [{ label: 'Theme', items: themeItems(target) }]),
-      { label: 'Size', items: sizeItems([target]) },
+      { label: tr('Edit name'), onSelect: () => setRenameTarget(target) },
+      { label: tr('Duplicate'), onSelect: () => void duplicate([target], opts?.at) },
+      ...(opts?.toolbar ? [] : [{ label: tr('Theme'), items: themeItems(target) }]),
+      { label: tr('Size'), items: sizeItems([target]) },
       /*
        * Named for what it does, and only offered where it makes sense.
        *
@@ -814,7 +824,7 @@ export const ServiceScreen: React.FC = () => {
         ? []
         : [
             { sep: true },
-            { label: 'Delete from library', right: isMac ? keyLabel('Mod+Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget([target]) }
+            { label: tr('Delete from library'), right: keyLabel(isMac ? 'Mod+Backspace' : 'Delete'), danger: true, onSelect: () => setDeleteTarget([target]) }
           ]),
     ],
     [downloadImages, duplicate, exportItem, openEditor, openReflowEditor, push, sizeItems, themeItems, updateItem]
@@ -830,29 +840,29 @@ export const ServiceScreen: React.FC = () => {
         targets.every((t) => pick(t) === pick(targets[0]!)) ? pick(targets[0]!) : null
       return [
         {
-          label: 'Theme',
+          label: tr('Theme'),
           // What the store's applyTheme does to one item, done to all of them in one update.
           items: themeRows(shared((t) => t.themeId ?? null), (theme) => {
             void updateItemsWith(
               targets.map((x) => x.id),
               (it) => ({ ...it, themeId: theme.id, slides: it.slides.map((sl) => themeItemSlide(sl, theme)) })
-            ).then(() => push('success', `Applied “${theme.name}” to ${targets.length} presentations.`))
+            ).then(() => push('success', trn(targets.length, 'Applied “{name}” to {n} presentation.', 'Applied “{name}” to {n} presentations.', { name: theme.name })))
           })
         },
-        { label: 'Size', items: sizeItems(targets) },
-        { label: `Duplicate ${targets.length} presentations`, onSelect: () => void duplicate(targets, opts?.at) },
+        { label: tr('Size'), items: sizeItems(targets) },
+        { label: trn(targets.length, 'Duplicate {n} presentation', 'Duplicate {n} presentations'), onSelect: () => void duplicate(targets, opts?.at) },
         {
-          label: 'Export…',
+          label: tr('Export…'),
           onSelect: () =>
             void window.autosermon['doc:export']('item', targets.map((t) => t.id)).catch((err: unknown) =>
-              push('error', `Could not export them. ${err instanceof Error ? err.message : ''}`.trim())
+              push('error', tr('Could not export them. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
             )
         },
         ...(opts?.canDelete === false
           ? []
           : [
               { sep: true },
-              { label: `Delete ${targets.length} presentations from library`, right: isMac ? keyLabel('Backspace') : 'Delete', danger: true, onSelect: () => setDeleteTarget(targets) }
+              { label: trn(targets.length, 'Delete {n} presentation from library', 'Delete {n} presentations from library'), right: keyLabel(isMac ? 'Backspace' : 'Delete'), danger: true, onSelect: () => setDeleteTarget(targets) }
             ])
       ]
     },
@@ -862,7 +872,7 @@ export const ServiceScreen: React.FC = () => {
   /** Files of this kind, or any Import reads: picked, then asked about (ImportDialog). */
   const importPicked = useCallback(
     (filters?: FileFilter[]): void => {
-      void pickAndImport(filters).catch((err: unknown) => push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim()))
+      void pickAndImport(filters).catch((err: unknown) => push('error', tr('Import failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim()))
     },
     [push]
   )
@@ -888,21 +898,21 @@ export const ServiceScreen: React.FC = () => {
       const playlist = res.created.playlists[0]
       if (playlist) setActivePlaylist(playlist)
     } catch (err) {
-      push('error', `That service could not be imported. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('That service could not be imported. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     }
   }, [push, refreshLibrary, setActivePlaylist])
 
   const newPresentation = useCallback(
     () =>
       setPlacing({
-        title: 'New presentation',
-        what: 'Untitled presentation',
+        title: tr('New presentation'),
+        what: tr('Untitled presentation'),
         run: async (d) => {
           const made = await createItem({
             name: d.newItemName,
             folderId: d.folderId,
             playlistId: d.playlistId,
-            slides: [textSlide('Click to add text')]
+            slides: [textSlide(tr('Click to add text'))]
           })
           setActiveItem(made.id)
         }
@@ -925,14 +935,14 @@ export const ServiceScreen: React.FC = () => {
    */
   const addContentItems = useCallback(
     (): MenuItemSpec[] => [
-      { label: 'New presentation', onSelect: newPresentation },
+      { label: tr('New presentation'), onSelect: newPresentation },
       { sep: true },
-      { label: 'Import text…', right: keyLabel('Shift+I'), onSelect: () => setOverlay({ quickImportOpen: true }) },
-      { label: 'Import files…', onSelect: () => importPicked() },
-      { label: 'Import PowerPoint…', onSelect: () => importPicked(POWERPOINT_FILTERS) },
-      { label: 'Import a service…', onSelect: () => void importService() },
+      { label: tr('Import text…'), right: keyLabel('Shift+I'), onSelect: () => setOverlay({ quickImportOpen: true }) },
+      { label: tr('Import files…'), onSelect: () => importPicked() },
+      { label: tr('Import PowerPoint…'), onSelect: () => importPicked(POWERPOINT_FILTERS) },
+      { label: tr('Import a service…'), onSelect: () => void importService() },
       { sep: true },
-      { label: 'Media…', onSelect: () => setOverlay({ mediaModal: 'media' }) }
+      { label: tr('Media…'), onSelect: () => setOverlay({ mediaModal: 'media' }) }
     ],
     [importPicked, importService, newPresentation, setOverlay]
   )
@@ -987,34 +997,34 @@ export const ServiceScreen: React.FC = () => {
       }
       return [
         {
-          label: 'Quick edit',
+          label: tr('Quick edit'),
           right: '↵',
           // Text only, in place. The full editor is a separate item below so
           // the fast path stays fast — see QuickEditModal.
           onSelect: () => setOverlay({ quickEdit: { itemId: target.id, slideIndex: index } })
         },
         // E belongs to a song's Ending while section keys are on; Ctrl+E (⌘E) always opens the editor.
-        { label: 'Edit slide', right: isSectionKey('e', target) ? keyLabel('Mod+E') : 'E', onSelect: () => openEditor(target.id, index) },
-        { label: many ? `Copy ${sel.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? sel : [index], target) },
-        { label: 'Rename…', onSelect: () => setSlideRename(index) },
+        { label: tr('Edit slide'), right: isSectionKey('e', target) ? keyLabel('Mod+E') : 'E', onSelect: () => openEditor(target.id, index) },
+        { label: many ? trn(sel.length, 'Copy {n} slide', 'Copy {n} slides') : tr('Copy slide'), right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? sel : [index], target) },
+        { label: tr('Rename…'), onSelect: () => setSlideRename(index) },
         // As ProPresenter's: with a selection part disabled, Disable takes the rest too, and then Enable is offered.
         targets.every((i) => target.slides[i]?.disabled)
-          ? { label: many ? `Enable ${count} slides` : 'Enable', onSelect: () => forEach(({ disabled: _off, ...sl }) => sl) }
-          : { label: many ? `Disable ${count} slides` : 'Disable', onSelect: () => forEach((sl) => ({ ...sl, disabled: true })) },
+          ? { label: many ? trn(count, 'Enable {n} slide', 'Enable {n} slides') : tr('Enable'), onSelect: () => forEach(({ disabled: _off, ...sl }) => sl) }
+          : { label: many ? trn(count, 'Disable {n} slide', 'Disable {n} slides') : tr('Disable'), onSelect: () => forEach((sl) => ({ ...sl, disabled: true })) },
         { sep: true },
         // What the slides do as they go live, as ProPresenter's Add Action.
         ...slideActions.entries(target, targets),
         goToNext.slideEntry(target, targets),
         { sep: true },
         {
-          label: many ? `Group ${count} slides` : 'Group',
+          label: many ? trn(count, 'Group {n} slide', 'Group {n} slides') : trx('slide', 'Group'),
           items: [
             {
-              label: 'Ungroup',
+              label: tr('Ungroup'),
               onSelect: () => forEach((sl) => ({ ...sl, group: undefined }))
             },
             ...groupOptions.map((g) => ({
-              label: g.name,
+              label: shownName(g.name),
               dot: g.color,
               // With a mixed selection the tick means "all of them", not "one".
               checked: targets.every((i) => target.slides[i]?.group === g.name),
@@ -1029,20 +1039,20 @@ export const ServiceScreen: React.FC = () => {
          * nothing. Both looked like settings and did nothing on a Sunday.
          */
         // These slides only; the Theme button and the item's menu restyle the whole item.
-        { label: 'Theme', items: slideThemeItems(target, targets) },
+        { label: tr('Theme'), items: slideThemeItems(target, targets) },
         { sep: true },
         {
-          label: many ? `Duplicate ${count} slides` : 'Duplicate',
+          label: many ? trn(count, 'Duplicate {n} slide', 'Duplicate {n} slides') : tr('Duplicate'),
           right: keyLabel('Mod+D'),
           onSelect: () => void duplicateSlides(targets, target)
         },
         {
-          label: many ? `Split ${count} slides` : 'Split',
+          label: many ? trn(count, 'Split {n} slide', 'Split {n} slides') : tr('Split'),
           onSelect: () => void splitSlides(targets, target)
         },
         {
-          label: many ? `Delete ${sel.length} slides` : 'Delete',
-          right: isMac ? keyLabel('Mod+Backspace') : 'Delete',
+          label: many ? trn(sel.length, 'Delete {n} slide', 'Delete {n} slides') : tr('Delete'),
+          right: keyLabel(isMac ? 'Mod+Backspace' : 'Delete'),
           danger: true,
           onSelect: () => askDelete(index, target, sel)
         }
@@ -1067,12 +1077,12 @@ export const ServiceScreen: React.FC = () => {
   /** The menu of the space around the slides: of the open item, or of the item of a playlist's deck right-clicked. */
   const gridMenu = useCallback(
     (target: ServiceItem | null, shown: number[]): MenuItemSpec[] => [
-      { label: 'New slide', onSelect: () => void newSlide(undefined, target) },
-      { label: 'Paste slide', right: keyLabel('Mod+V'), onSelect: () => void pasteSlides(undefined, target) },
-      { label: 'Insert media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
+      { label: tr('New slide'), onSelect: () => void newSlide(undefined, target) },
+      { label: tr('Paste slide'), right: keyLabel('Mod+V'), onSelect: () => void pasteSlides(undefined, target) },
+      { label: tr('Insert media'), onSelect: () => setOverlay({ mediaModal: 'media' }) },
       { sep: true },
       {
-        label: 'Select all',
+        label: tr('Select all'),
         right: keyLabel('Mod+A'),
         // Only what the filter shows: the rest is not on screen to select.
         onSelect: () => setSelection(shown)
@@ -1133,7 +1143,7 @@ export const ServiceScreen: React.FC = () => {
       const on = opened?.item ?? item
       if (!on) return
       const sel = opened ? [opened.index] : selection
-      const q = slideFilter.trim().toLowerCase()
+      const q = folded(slideFilter.trim())
       const shown = opened ? on.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : [])) : entries.map((en) => en.index)
       /*
        * The slide Enter, E and Ctrl+E act on: the card with focus, else the one
@@ -1308,7 +1318,7 @@ export const ServiceScreen: React.FC = () => {
   })
   const deckSectionContext = useStableCallback((entry: number, target: ServiceItem, e: React.MouseEvent) => {
     deckOpen(entry, target)
-    const q = slideFilter.trim().toLowerCase()
+    const q = folded(slideFilter.trim())
     openAt(e, gridMenu(target, target.slides.flatMap((sl, i) => (!q || slideMatches(sl, q) ? [i] : []))))
   })
   const deckItemMenu = useStableCallback((entry: number, target: ServiceItem, e: React.MouseEvent) => {
@@ -1392,49 +1402,49 @@ export const ServiceScreen: React.FC = () => {
       ref={stageRef}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      aria-label="Slide deck"
+      aria-label={tr('Slide deck')}
     >
       <div className={s.stageHeader}>
         <div className={s.titleWrap}>
           <span className={s.itemName} title={item?.name}>
-            {item?.name ?? 'No presentation'}
+            {item?.name ?? tr('No presentation')}
           </span>
           {/* Each whole or not at all: what does not fit the row goes to a line below, out of sight. */}
-          <span className={s.itemMeta}>{`${item?.slides.length ?? 0} ${item?.slides.length === 1 ? 'slide' : 'slides'}`}</span>
-          {playlist && <span className={s.itemMeta}>{`· in ${playlist.name}`}</span>}
+          <span className={s.itemMeta}>{trn(item?.slides.length ?? 0, '{n} slide', '{n} slides')}</span>
+          {playlist && <span className={s.itemMeta}>{tr('· in {name}', { name: playlist.name })}</span>}
         </div>
         <Button onClick={openAddContent}>
-          + Add content <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
+          {tr('+ Add content')} <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
         <Button
-          title={!slideBuilder.allowed ? slideBuilder.message : aiProvider.ready ? undefined : AI_PROVIDER_NEEDED}
+          title={!slideBuilder.allowed ? slideBuilder.message : aiProvider.ready ? undefined : aiProviderNeeded()}
           onClick={() => setOverlay({ quickImportOpen: 'ai' })}
         >
-          AI slide builder
+          {tr('AI slide builder')}
           <LockBadge gate={slideBuilder} />
         </Button>
         <Button disabled={!item} onClick={(e) => openUnder(e, themeItems(item))}>
-          Theme <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
+          {tr('Theme')} <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
         {/* The selected slide, else the first the filter shows, else the selected one it hides. */}
         <Button
           disabled={!item}
           onClick={() => item && openEditor(item.id, selection[0] ?? entries[0]?.index ?? allSelected[0] ?? 0)}
         >
-          Edit slide
+          {tr('Edit slide')}
         </Button>
         <Button
           disabled={!item}
-          title={`Every slide’s words in one list (${keyLabel('Mod+R')})`}
+          title={tr('Every slide’s words in one list ({key})', { key: keyLabel('Mod+R') })}
           onClick={() => item && openReflowEditor(item.id, selection[0] ?? entries[0]?.index ?? allSelected[0] ?? 0)}
         >
-          Reflow
+          {tr('Reflow')}
         </Button>
         <Button
           icon
           variant="subtle"
-          title="Presentation options"
-          aria-label="Presentation options"
+          title={tr('Presentation options')}
+          aria-label={tr('Presentation options')}
           disabled={!item}
           onClick={(e) =>
             item &&
@@ -1456,16 +1466,16 @@ export const ServiceScreen: React.FC = () => {
           <SearchIcon size={12} color="var(--fg-subtle)" />
           <input
             value={slideFilter}
-            placeholder="Filter slides"
-            aria-label="Filter slides"
+            placeholder={tr('Filter slides')}
+            aria-label={tr('Filter slides')}
             onChange={(e) => setSlideFilter(e.target.value)}
           />
           {slideFilter && (
             <button
               type="button"
               className={s.iconX}
-              title="Clear filter"
-              aria-label="Clear slide filter"
+              title={tr('Clear filter')}
+              aria-label={tr('Clear slide filter')}
               onClick={() => setSlideFilter('')}
             >
               ×
@@ -1475,12 +1485,12 @@ export const ServiceScreen: React.FC = () => {
         <span className="spacer" />
         <Button
           disabled={!item || item.slides.length === 0}
-          title="Go to next timer"
-          aria-label={nextTime ? `Go to next: ${nextTime}` : 'Go to next'}
+          title={tr('Go to next timer')}
+          aria-label={nextTime ? tr('Go to next: {time}', { time: nextTime }) : tr('Go to next')}
           onClick={(e) => item && openUnder(e, goToNext.itemEntries(item), 200)}
         >
           <ClockIcon />
-          <span className={s.toolWords}>{nextTime ? 'Go to next:' : 'Go to next'}</span>
+          <span className={s.toolWords}>{nextTime ? tr('Go to next:') : tr('Go to next')}</span>
           {nextTime}
           <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
@@ -1488,11 +1498,11 @@ export const ServiceScreen: React.FC = () => {
           value={view}
           onChange={setView}
           options={[
-            { value: 'grid', label: 'Grid' },
-            { value: 'list', label: 'List' }
+            { value: 'grid', label: tr('Grid') },
+            { value: 'list', label: tr('List') }
           ]}
         />
-        <span className={cx(s.sizeLabel, s.toolWords)}>Size</span>
+        <span className={cx(s.sizeLabel, s.toolWords)}>{tr('Size')}</span>
         <SizeSlider deck={deckRef} />
       </div>
 
@@ -1514,7 +1524,7 @@ export const ServiceScreen: React.FC = () => {
             key={playlist.id}
             playlist={playlist}
             itemById={itemById}
-            filter={slideFilter.trim().toLowerCase()}
+            filter={folded(slideFilter.trim())}
             view={view}
             thumbWidth={thumbWidth}
             openEntry={openEntry}
@@ -1558,15 +1568,15 @@ export const ServiceScreen: React.FC = () => {
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <p style={{ margin: 0, maxWidth: 380, lineHeight: 1.6 }} className="pretty">
-                {items.length === 0 ? 'Your library is empty' : 'No presentation selected'}
+                {items.length === 0 ? tr('Your library is empty') : tr('No presentation selected')}
               </p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" size="md" onClick={openAddContent}>
-                  + Add content
+                  {tr('+ Add content')}
                 </Button>
                 {offered && (
                   <Button size="md" onClick={() => setActiveItem(offered.item.id, offered.at)}>
-                    Open “{offered.item.name}”
+                    {tr('Open “{name}”', { name: offered.item.name })}
                   </Button>
                 )}
               </div>
@@ -1605,10 +1615,10 @@ export const ServiceScreen: React.FC = () => {
 
       <PromptDialog
         open={renameTarget !== null}
-        title="Rename presentation"
-        label="Name"
+        title={tr('Rename presentation')}
+        label={tr('Name')}
         defaultValue={renameTarget?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(value) => {
           if (renameTarget) void updateItem(renameTarget.id, (it) => ({ ...it, name: value }))
         }}
@@ -1624,11 +1634,11 @@ export const ServiceScreen: React.FC = () => {
 
       <PromptDialog
         open={renamingSlide !== undefined}
-        title="Rename slide"
-        label="Slide name"
+        title={tr('Rename slide')}
+        label={tr('Slide name')}
         defaultValue={renamingSlide?.title ?? ''}
-        placeholder={renamingSlide?.group || (slideRename !== null ? `Slide ${slideRename + 1}` : '')}
-        confirmLabel="Rename"
+        placeholder={shownName(renamingSlide?.group ?? '') || (slideRename !== null ? tr('Slide {n}', { n: slideRename + 1 }) : '')}
+        confirmLabel={tr('Rename')}
         allowEmpty
         onSubmit={(value) => {
           const at = slideRename
@@ -1642,7 +1652,7 @@ export const ServiceScreen: React.FC = () => {
         open={placing !== null}
         title={placing?.title ?? ''}
         what={placing?.what ?? ''}
-        confirmLabel="Continue"
+        confirmLabel={tr('Continue')}
         onConfirm={(destination) => {
           const pending = placing
           if (pending) void pending.run(destination)
@@ -1653,8 +1663,12 @@ export const ServiceScreen: React.FC = () => {
       <ConfirmDialog
         open={deleteTarget !== null}
         danger
-        title={`Delete ${deleteTarget?.length === 1 ? `“${deleteTarget[0]!.name}”` : `${deleteTarget?.length ?? 0} presentations`} from the library?`}
-        confirmLabel="Delete"
+        title={
+          deleteTarget?.length === 1
+            ? tr('Delete “{name}” from the library?', { name: deleteTarget[0]!.name })
+            : trn(deleteTarget?.length ?? 0, 'Delete {n} presentation from the library?', 'Delete {n} presentations from the library?')
+        }
+        confirmLabel={tr('Delete')}
         message={deleteMessage}
         onConfirm={() => {
           if (deleteTarget?.length === 1) void deleteItem(deleteTarget[0].id)
@@ -1666,8 +1680,8 @@ export const ServiceScreen: React.FC = () => {
       <ConfirmDialog
         open={deleteSlides !== null}
         danger
-        title={`Delete ${deleteSlides?.indices.length ?? 0} slide${deleteSlides?.indices.length === 1 ? '' : 's'}?`}
-        confirmLabel="Delete"
+        title={trn(deleteSlides?.indices.length ?? 0, 'Delete {n} slide?', 'Delete {n} slides?')}
+        confirmLabel={tr('Delete')}
         onConfirm={() => void confirmDeleteSlides()}
         onClose={() => setDeleteSlides(null)}
       />

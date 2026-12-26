@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
-import { mkdirSync, mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,7 @@ import { SocketHub } from '../../src/main/services/server/sockets'
 
 vi.mock('electron', () => ({ safeStorage: {}, app: { getPath: () => '' } }))
 const modes = await import('../../src/main/services/transcription/modes')
-const { NVIDIA_DEFAULT, NVIDIA_MODELS, componentDir, engineDir } = await import(
+const { NVIDIA_DEFAULT, NVIDIA_MODELS, NVIDIA_MULTILINGUAL, componentDir, engineDir, fitsNvidia } = await import(
   '../../src/main/services/transcription/nvidia/install'
 )
 
@@ -316,9 +316,10 @@ describe('testRemote', () => {
 /* ---------------------------------------------- language and the model */
 
 describe('a language NVIDIA’s pair cannot hear', () => {
-  it('is never recommended the pair', () => {
-    expect(modes.recommendedLocalModel(undefined, false, 'es')).not.toBe(NVIDIA_DEFAULT)
-    expect(modes.recommendedLocalModel(undefined, true, 'zh')).toBe('whisper-small')
+  it('is recommended the multilingual pair, or Whisper where that cannot hear it either', () => {
+    if (fitsNvidia()) for (const code of ['es', 'pt-BR', 'zh', 'ko']) expect(modes.recommendedLocalModel(undefined, false, code)).toBe(NVIDIA_MULTILINGUAL)
+    else expect(modes.recommendedLocalModel(undefined, true, 'es')).toBe('whisper-small')
+    expect(modes.recommendedLocalModel(undefined, true, 'sw')).toBe('whisper-small')
     // A regional English is English.
     expect(modes.recommendedLocalModel(undefined, false, 'en-GB')).toBe(modes.recommendedLocalModel(undefined, false, 'en'))
   })
@@ -334,7 +335,15 @@ describe('a language NVIDIA’s pair cannot hear', () => {
     expect(modes.whisperStandIn(['whisper-small'], slowSmall, 'whisper-base')).toBe('whisper-small')
   })
 
-  it('runs Whisper in place of the pair, and the pair again for English', async () => {
+  it('runs the multilingual pair once it is installed, and the English one for English', () => {
+    expect(modes.pairFor(NVIDIA_DEFAULT, 'es', [NVIDIA_DEFAULT])).toBeNull()
+    expect(modes.pairFor(NVIDIA_DEFAULT, 'es', [NVIDIA_DEFAULT, NVIDIA_MULTILINGUAL])).toBe(NVIDIA_MULTILINGUAL)
+    expect(modes.pairFor(NVIDIA_DEFAULT, 'sw', [NVIDIA_DEFAULT, NVIDIA_MULTILINGUAL])).toBeNull()
+    expect(modes.pairFor(NVIDIA_MULTILINGUAL, 'en', [NVIDIA_MULTILINGUAL])).toBe(NVIDIA_MULTILINGUAL)
+    expect(modes.pairFor(NVIDIA_MULTILINGUAL, 'en', [NVIDIA_DEFAULT, NVIDIA_MULTILINGUAL])).toBe(NVIDIA_DEFAULT)
+  })
+
+  it('runs one that hears the language in place of the pair, and the pair again for English', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'as-models-'))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const spanish = context(settingsWith({ localModel: NVIDIA_DEFAULT, language: 'es' }), dir)

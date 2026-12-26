@@ -16,6 +16,8 @@
  * the box is and how it looks, and when it shows) and Text (the slide
  * editor's own text controls).
  */
+import { tr, trn, trx } from '@shared/i18n'
+import { settledValue, shownValue } from './editor/numberDraft'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   Id,
@@ -162,7 +164,7 @@ const asRegion = (obj: StageObject, page: SlideCanvas): LayoutRegion => ({
 const objectName = (obj: StageObject, outputs: readonly Output[]): string => {
   if (obj.kind === 'text' && obj.text?.trim()) return obj.text.trim().split('\n')[0]!
   if ((obj.kind === 'output' || isSlidePicture(obj.kind)) && obj.outputId) {
-    return `${STAGE_OBJECT_LABELS[obj.kind]} · ${outputs.find((o) => o.id === obj.outputId)?.name ?? 'not found'}`
+    return `${STAGE_OBJECT_LABELS[obj.kind]} · ${outputs.find((o) => o.id === obj.outputId)?.name ?? tr('not found')}`
   }
   return STAGE_OBJECT_LABELS[obj.kind]
 }
@@ -589,14 +591,14 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       const layout = blankStageLayout()
       layout.objects = [newStageObject('current-text')]
       void saveStageLayout(layout).then(load, (err: unknown) =>
-        toast.push('error', `Could not make a layout. ${errorText(err)}`)
+        toast.push('error', tr('Could not make a layout. {reason}', { reason: errorText(err) }))
       )
     })
 
   const duplicateLayout = (l: StageLayout): void =>
     guard(() => {
       void duplicateStageLayout(l.id).then(load, (err: unknown) =>
-        toast.push('error', `Could not duplicate “${l.name}”. ${errorText(err)}`)
+        toast.push('error', tr('Could not duplicate “{name}”. {reason}', { name: l.name, reason: errorText(err) }))
       )
     })
 
@@ -615,7 +617,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
         }))
       }
     } catch (err) {
-      toast.push('error', `Could not rename “${l.name}”. ${errorText(err)}`)
+      toast.push('error', tr('Could not rename “{name}”. {reason}', { name: l.name, reason: errorText(err) }))
     }
   }
 
@@ -627,9 +629,9 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       }
       await deleteStageLayout(l.id)
       if (draft?.id === l.id) load(stageLayouts.find((x) => x.id !== l.id) ?? null)
-      toast.push('info', `“${l.name}” deleted`)
+      toast.push('info', tr('“{name}” deleted', { name: l.name }))
     } catch (err) {
-      toast.push('error', `Could not delete “${l.name}”. ${errorText(err)}`)
+      toast.push('error', tr('Could not delete “{name}”. {reason}', { name: l.name, reason: errorText(err) }))
     }
   }
 
@@ -641,11 +643,11 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       .join(', ')
 
   const layoutMenu = (l: StageLayout): MenuItemSpec[] => [
-    { label: 'Duplicate', onSelect: () => duplicateLayout(l) },
-    { label: 'Rename', onSelect: () => setRenaming(l) },
+    { label: tr('Duplicate'), onSelect: () => duplicateLayout(l) },
+    { label: tr('Rename'), onSelect: () => setRenaming(l) },
     { sep: true },
     // One stays, for a stage screen to fall back to.
-    { label: 'Delete', danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? 'At least one layout is required' : undefined, onSelect: () => setDeleting(l) }
+    { label: tr('Delete'), danger: true, disabled: stageLayouts.length <= 1, title: stageLayouts.length <= 1 ? tr('At least one layout is required') : undefined, onSelect: () => setDeleting(l) }
   ]
 
   /** Writes the layout to the library; false when it could not, with why above the canvas. */
@@ -658,7 +660,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       setSaved(true)
       return true
     } catch (err) {
-      setError(`Could not save the layout. ${errorText(err)}`)
+      setError(tr('Could not save the layout. {reason}', { reason: errorText(err) }))
       return false
     }
   }
@@ -668,14 +670,14 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     if (!draft) return
     const wrote = dirty
     if (!(await store())) return
-    if (wrote) toast.push('success', `“${draft.name}” saved`)
+    if (wrote) toast.push('success', tr('“{name}” saved', { name: draft.name }))
   }
 
   const moreItems = (): MenuItemSpec[] => [
-    { label: 'Save', right: keyLabel('Mod+S'), disabled: !dirty, onSelect: () => void save() },
+    { label: tr('Save'), right: keyLabel('Mod+S'), disabled: !dirty, onSelect: () => void save() },
     { sep: true },
     {
-      label: 'Discard changes',
+      label: tr('Discard changes'),
       danger: true,
       disabled: !dirty,
       onSelect: () => setConfirmFor({ then: () => load(find(draft?.id ?? null)) })
@@ -824,46 +826,46 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const addItems = (kinds: Array<[StageObjectKind, string]>): MenuItemSpec[] =>
     kinds.map(([kind, label]) => ({ label, onSelect: () => add(kind) }))
   const currentMenu = addItems([
-    ['current-text', 'Text'],
-    ['current-slide', 'Picture'],
-    ['notes', 'Notes']
+    ['current-text', tr('Text')],
+    ['current-slide', tr('Picture')],
+    ['notes', tr('Notes')]
   ])
   const nextMenu = addItems([
-    ['next-text', 'Text'],
-    ['next-slide', 'Picture']
+    ['next-text', tr('Text')],
+    ['next-slide', tr('Picture')]
   ])
   const canvasMenu = (): MenuItemSpec[] => [
-    { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(page), onSelect: paste },
-    { label: 'Select all', right: keyLabel('Mod+A'), disabled: objects.length === 0, onSelect: selectAll },
+    { label: tr('Paste'), right: keyLabel('Mod+V'), disabled: !clipStageObjects(page), onSelect: paste },
+    { label: tr('Select all'), right: keyLabel('Mod+A'), disabled: objects.length === 0, onSelect: selectAll },
     { sep: true },
-    { label: 'Current slide', items: currentMenu },
-    { label: 'Next slide', items: nextMenu },
+    { label: tr('Current slide'), items: currentMenu },
+    { label: tr('Next slide'), items: nextMenu },
     ...addItems([
-      ['clock', 'Clock'],
-      ['timer', 'Timer'],
-      ['message', 'Stage message'],
-      ['item', 'Presentation name'],
-      ['group', 'Group'],
-      ['text', 'Text'],
-      ['output', 'Output']
+      ['clock', tr('Clock')],
+      ['timer', tr('Timer')],
+      ['message', tr('Stage message')],
+      ['item', tr('Presentation name')],
+      ['group', tr('Group')],
+      ['text', tr('Text')],
+      ['output', tr('Output')]
     ])
   ]
 
   const objectMenu = (ids: string[]): MenuItemSpec[] => {
     const hidden = objectsOf(ids).every((o) => !o.visible)
     return [
-      { label: 'Cut', right: keyLabel('Mod+X'), onSelect: () => cutObjects(ids) },
-      { label: 'Copy', right: keyLabel('Mod+C'), onSelect: () => copyObjectsOf(ids) },
-      { label: 'Paste', right: keyLabel('Mod+V'), disabled: !clipStageObjects(page), onSelect: paste },
-      { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateObjects(ids) },
+      { label: tr('Cut'), right: keyLabel('Mod+X'), onSelect: () => cutObjects(ids) },
+      { label: tr('Copy'), right: keyLabel('Mod+C'), onSelect: () => copyObjectsOf(ids) },
+      { label: tr('Paste'), right: keyLabel('Mod+V'), disabled: !clipStageObjects(page), onSelect: paste },
+      { label: tr('Duplicate'), right: keyLabel('Mod+D'), onSelect: () => duplicateObjects(ids) },
       { sep: true },
-      { label: 'Bring forward', right: keyLabel('Mod+]'), onSelect: () => restack('forward', ids) },
-      { label: 'Send backward', right: keyLabel('Mod+['), onSelect: () => restack('backward', ids) },
-      { label: 'Bring to front', right: keyLabel('Mod+Shift+]'), onSelect: () => restack('front', ids) },
-      { label: 'Send to back', right: keyLabel('Mod+Shift+['), onSelect: () => restack('back', ids) },
+      { label: tr('Bring forward'), right: keyLabel('Mod+]'), onSelect: () => restack('forward', ids) },
+      { label: tr('Send backward'), right: keyLabel('Mod+['), onSelect: () => restack('backward', ids) },
+      { label: tr('Bring to front'), right: keyLabel('Mod+Shift+]'), onSelect: () => restack('front', ids) },
+      { label: tr('Send to back'), right: keyLabel('Mod+Shift+['), onSelect: () => restack('back', ids) },
       { sep: true },
-      { label: hidden ? 'Show' : 'Hide', onSelect: () => editObjects(ids, (o) => ({ ...o, visible: hidden })) },
-      { label: 'Delete', right: 'Del', danger: true, onSelect: () => removeObjects(ids) }
+      { label: hidden ? tr('Show') : tr('Hide'), onSelect: () => editObjects(ids, (o) => ({ ...o, visible: hidden })) },
+      { label: tr('Delete'), right: keyLabel('Del'), danger: true, onSelect: () => removeObjects(ids) }
     ]
   }
 
@@ -898,13 +900,13 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       }}
     >
       <header className={s.header}>
-        <span className={s.title}>Stage layout</span>
+        <span className={s.title}>{tr('Stage layout')}</span>
         <span className="spacer" />
         <Button
           variant="subtle"
           size="sm"
-          title={`Undo (${keyLabel('Mod+Z')})`}
-          aria-label="Undo"
+          title={tr('Undo ({key})', { key: keyLabel('Mod+Z') })}
+          aria-label={tr('Undo')}
           disabled={hist.past.length === 0}
           onClick={undo}
         >
@@ -913,19 +915,19 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
         <Button
           variant="subtle"
           size="sm"
-          title={`Redo (${keyLabel('Mod+Shift+Z')})`}
-          aria-label="Redo"
+          title={tr('Redo ({key})', { key: keyLabel('Mod+Shift+Z') })}
+          aria-label={tr('Redo')}
           disabled={hist.future.length === 0}
           onClick={redo}
         >
           ↷
         </Button>
         <SaveStatus unsaved={dirty} asYouWork={false} autosave={{ failed: error !== null, saved }} />
-        <Button variant="subtle" icon title="More" aria-label="More" disabled={!draft} onClick={(e) => openUnder(e, moreItems(), 200)}>
+        <Button variant="subtle" icon title={tr('More')} aria-label={tr('More')} disabled={!draft} onClick={(e) => openUnder(e, moreItems(), 200)}>
           ⋯
         </Button>
-        <Button variant="primary" title="Done (Esc)" onClick={requestClose}>
-          Done
+        <Button variant="primary" title={tr('Done (Esc)')} onClick={requestClose}>
+          {tr('Done')}
         </Button>
       </header>
 
@@ -933,9 +935,9 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
         <div className={s.errorBar} role="alert">
           <span style={{ flex: 1 }}>{error}</span>
           <Button size="md" variant="subtle" onClick={() => void save()}>
-            Try again
+            {tr('Try again')}
           </Button>
-          <Button size="md" variant="subtle" icon title="Dismiss" onClick={() => setError(null)}>
+          <Button size="md" variant="subtle" icon title={tr('Dismiss')} onClick={() => setError(null)}>
             ×
           </Button>
         </div>
@@ -951,10 +953,10 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
         initialSizes={initialSizes}
         onSizes={onSizes}
       >
-        <aside className={s.screens} aria-label="Stage layouts">
+        <aside className={s.screens} aria-label={tr('Stage layouts')}>
           <div className={s.screensHeadRow}>
-            <span className={s.screensHead}>LAYOUTS ({stageLayouts.length})</span>
-            <button type="button" className={s.themeAdd} title="New layout" onClick={create}>
+            <span className={s.screensHead}>{tr('LAYOUTS ({count})', { count: stageLayouts.length })}</span>
+            <button type="button" className={s.themeAdd} title={tr('New layout')} onClick={create}>
               +
             </button>
           </div>
@@ -990,7 +992,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
               }}
             >
               <span className={s.screenName}>{l.id === draft?.id ? draft.name : l.name}</span>
-              <span className={s.screenSub}>{screensOn(l) || (l.system ? 'Built-in' : 'Not in use')}</span>
+              <span className={s.screenSub}>{screensOn(l) || (l.system ? tr('Built-in') : tr('Not in use'))}</span>
             </button>
           ))}
         </aside>
@@ -998,20 +1000,20 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
         <section className={s.stageWrap}>
           {draft ? (
             <>
-              <div className={st.toolbar} role="toolbar" aria-label="Add">
+              <div className={st.toolbar} role="toolbar" aria-label={tr('Add')}>
                 <Button size="sm" variant="subtle" onClick={(e) => openUnder(e, currentMenu, 180)}>
-                  Current slide ▾
+                  {tr('Current slide ▾')}
                 </Button>
                 <Button size="sm" variant="subtle" onClick={(e) => openUnder(e, nextMenu, 180)}>
-                  Next slide ▾
+                  {tr('Next slide ▾')}
                 </Button>
-                {tool('Clock', 'clock')}
-                {tool('Timer', 'timer')}
-                {tool('Stage message', 'message')}
-                {tool('Presentation name', 'item')}
-                {tool('Group', 'group')}
-                {tool('Text', 'text')}
-                {tool('Output', 'output')}
+                {tool(tr('Clock'), 'clock')}
+                {tool(tr('Timer'), 'timer')}
+                {tool(tr('Stage message'), 'message')}
+                {tool(tr('Presentation name'), 'item')}
+                {tool(tr('Group'), 'group')}
+                {tool(tr('Text'), 'text')}
+                {tool(tr('Output'), 'output')}
               </div>
 
               <div
@@ -1093,16 +1095,16 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 {primary && (
                   <span className={s.captionKeys} data-stage-rect="">
                     {`x ${primary.rect.x} y ${primary.rect.y} w ${primary.rect.w} h ${primary.rect.h}`}
-                    {selection.length > 1 ? ` · ${selection.length} selected` : ''}
+                    {selection.length > 1 ? ` · ${trn(selection.length, '{n} selected', '{n} selected')}` : ''}
                   </span>
                 )}
               </p>
             </>
           ) : (
             <div className={st.empty}>
-              No stage layouts
+              {tr('No stage layouts')}
               <Button variant="primary" onClick={create}>
-                New layout
+                {tr('New layout')}
               </Button>
             </div>
           )}
@@ -1112,32 +1114,32 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
           {draft && (
             <>
               <div className={s.section}>
-                <div className={s.label}>Layout</div>
+                <div className={s.label}>{tr('Layout')}</div>
                 <Input
                   value={draft.name}
-                  aria-label="Layout name"
+                  aria-label={tr('Layout name')}
                   onChange={(e) => {
                     const name = e.target.value
                     commit((l) => ({ ...l, name }), 'name')
                   }}
-                  onBlur={() => commit((l) => (l.name.trim() ? l : { ...l, name: 'Untitled layout' }))}
+                  onBlur={() => commit((l) => (l.name.trim() ? l : { ...l, name: tr('Untitled layout') }))}
                   style={{ height: 28 }}
                 />
                 <div className={s.rowLine}>
-                  <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>Size</span>
+                  <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>{tr('Size')}</span>
                   <SizeSelect
                     screens
                     value={page}
-                    aria-label="Size"
+                    aria-label={tr('Size')}
                     onChange={(size) => commit((l) => resizeStageLayout(l, size))}
                   />
                 </div>
                 <div className={s.rowLine}>
-                  <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>Background</span>
+                  <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>{tr('Background')}</span>
                   <HexField
                     value={toHex(draft.background, '#000000')}
                     width={92}
-                    title="Background color"
+                    title={tr('Background color')}
                     onChange={(background) => commit((l) => ({ ...l, background }), 'background')}
                   />
                 </div>
@@ -1162,8 +1164,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     fill
                     value={shownTab}
                     options={[
-                      { value: 'shape', label: 'Shape' },
-                      { value: 'text', label: 'Text', disabled: !words }
+                      { value: 'shape', label: tr('Shape') },
+                      { value: 'text', label: tr('Text'), disabled: !words }
                     ]}
                     onChange={(v) => setTab(v)}
                   />
@@ -1202,8 +1204,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
 
       <ConfirmDialog
         open={confirmFor !== null}
-        title="Discard changes?"
-        confirmLabel="Discard"
+        title={tr('Discard changes?')}
+        confirmLabel={tr('Discard')}
         danger
         onConfirm={() => {
           const next = confirmFor
@@ -1214,8 +1216,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       />
       <ConfirmDialog
         open={leaving !== null}
-        title="Discard changes?"
-        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard'}
+        title={tr('Discard changes?')}
+        confirmLabel={leaving?.quit ? tr('Discard and quit') : tr('Discard')}
         danger
         onConfirm={() => {
           const quit = leaving?.quit ?? true
@@ -1227,10 +1229,10 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       />
       <PromptDialog
         open={renaming !== null}
-        title="Rename layout"
-        label="Name"
+        title={tr('Rename layout')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(name) => {
           if (renaming) void rename(renaming, name)
         }}
@@ -1238,9 +1240,9 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        message={deleting && screensOn(deleting) ? `Used by ${screensOn(deleting)}` : undefined}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        message={deleting && screensOn(deleting) ? tr('Used by {screens}', { screens: screensOn(deleting) }) : undefined}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (deleting) void deleteLayout(deleting)
@@ -1290,11 +1292,11 @@ const ObjectList: React.FC<{
   return (
     <div className={s.section}>
       <div className={s.label}>
-        <span>Objects</span>
-        <span className={s.labelValue}>front → back</span>
+        <span>{tr('Objects')}</span>
+        <span className={s.labelValue}>{tr('front → back')}</span>
       </div>
       {rows.length === 0 ? (
-        <p className={s.hint}>Add one from the toolbar</p>
+        <p className={s.hint}>{tr('Add one from the toolbar')}</p>
       ) : (
         <div className={ed.layersScroll} data-stage-object-list="" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
           {rows.map((obj, i) => (
@@ -1335,8 +1337,8 @@ const ObjectList: React.FC<{
               <button
                 type="button"
                 className={ed.eyeBtn}
-                title={obj.visible ? 'Hide' : 'Show'}
-                aria-label={obj.visible ? 'Hide' : 'Show'}
+                title={obj.visible ? tr('Hide') : tr('Show')}
+                aria-label={obj.visible ? tr('Hide') : tr('Show')}
                 aria-pressed={!obj.visible}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -1377,9 +1379,9 @@ const NumField: React.FC<{
   const [text, setText] = useState<string | null>(null)
   const commitText = (): void => {
     if (text === null) return
-    const n = Number(text)
+    const n = settledValue(text)
     setText(null)
-    if (text.trim() !== '' && Number.isFinite(n) && n !== value) onCommit(n)
+    if (n !== null && n !== value) onCommit(n)
   }
   return (
     <label className={ed.fieldLabel}>
@@ -1389,7 +1391,7 @@ const NumField: React.FC<{
           className={ed.numInput}
           aria-label={label}
           inputMode="decimal"
-          value={text ?? String(Math.round(value * 10) / 10)}
+          value={text ?? shownValue(value, 1)}
           onChange={(e) => setText(e.target.value)}
           onBlur={commitText}
           onKeyDown={(e) => {
@@ -1418,13 +1420,13 @@ const Check: React.FC<{ label: string; checked: boolean; onChange: (on: boolean)
 
 /* --------------------------------------------------------- shape tab */
 
-const ALIGN: Array<[Parameters<typeof alignObjects>[2], string, string]> = [
-  ['left', '⇤', 'Align left'],
-  ['center', '↔', 'Align center'],
-  ['right', '⇥', 'Align right'],
-  ['top', '⤒', 'Align top'],
-  ['middle', '↕', 'Align middle'],
-  ['bottom', '⤓', 'Align bottom']
+const alignments = (): Array<[Parameters<typeof alignObjects>[2], string, string]> => [
+  ['left', '⇤', tr('Align left')],
+  ['center', '↔', tr('Align center')],
+  ['right', '⇥', tr('Align right')],
+  ['top', '⤒', tr('Align top')],
+  ['middle', '↕', tr('Align middle')],
+  ['bottom', '⤓', tr('Align bottom')]
 ]
 
 /** A condition on a timer, as its value in the source list: this and the timer's id. */
@@ -1489,13 +1491,13 @@ const ShapeTab: React.FC<{
       <div className={s.section}>
         <div className={s.label}>
           <span>{STAGE_OBJECT_LABELS[obj.kind]}</span>
-          {count > 1 && <span className={s.labelValue}>{count} selected</span>}
+          {count > 1 && <span className={s.labelValue}>{trn(count, '{n} selected', '{n} selected')}</span>}
         </div>
-        <Check label="Show on screen" checked={obj.visible} onChange={(visible) => onBox({ visible })} />
+        <Check label={tr('Show on screen')} checked={obj.visible} onChange={(visible) => onBox({ visible })} />
         {obj.kind === 'text' && (
           <textarea
             className={st.textarea}
-            aria-label="Text"
+            aria-label={tr('Text')}
             value={obj.text ?? ''}
             onChange={(e) => onOwn({ text: e.target.value }, 'text')}
           />
@@ -1503,38 +1505,38 @@ const ShapeTab: React.FC<{
         {obj.kind === 'output' && (
           <>
             <Select
-              title="Output"
-              aria-label="Output"
+              title={tr('Output')}
+              aria-label={tr('Output')}
               value={obj.outputId ?? ''}
               onChange={(e) => onOwn({ outputId: e.target.value || null })}
               options={[
-                { value: '', label: 'None' },
-                ...outputs.map((o) => ({ value: o.id, label: o.windowed ? `${o.name} · placeholder` : o.name })),
+                { value: '', label: tr('None') },
+                ...outputs.map((o) => ({ value: o.id, label: o.windowed ? tr('{name} · placeholder', { name: o.name }) : o.name })),
                 // One that has gone, or the screen being edited, stays named rather than silently changing.
                 ...(obj.outputId && !outputs.some((o) => o.id === obj.outputId)
-                  ? [{ value: obj.outputId, label: 'Not available' }]
+                  ? [{ value: obj.outputId, label: tr('Not available') }]
                   : [])
               ]}
               style={{ width: '100%', height: 32 }}
             />
-            <Check label="Show name" checked={obj.caption !== false} onChange={(caption) => onOwn({ caption })} />
+            <Check label={tr('Show name')} checked={obj.caption !== false} onChange={(caption) => onOwn({ caption })} />
           </>
         )}
         {isSlidePicture(obj.kind) && (
           <label className={ed.fieldLabel}>
-            Screen
+            {tr('Screen')}
             <Select
-              title="Screen to preview"
-              aria-label="Screen"
+              title={tr('Screen to preview')}
+              aria-label={tr('Screen')}
               value={obj.outputId ?? ''}
               onChange={(e) => onOwn({ outputId: e.target.value || undefined })}
               options={[
-                { value: '', label: 'First screen that’s on' },
+                { value: '', label: tr('First screen that’s on') },
                 ...outputs
                   .filter(isAudienceOutput)
-                  .map((o) => ({ value: o.id, label: o.windowed ? `${o.name} · placeholder` : o.name })),
+                  .map((o) => ({ value: o.id, label: o.windowed ? tr('{name} · placeholder', { name: o.name }) : o.name })),
                 ...(obj.outputId && !outputs.some((o) => o.id === obj.outputId && isAudienceOutput(o))
-                  ? [{ value: obj.outputId, label: 'Not available' }]
+                  ? [{ value: obj.outputId, label: tr('Not available') }]
                   : [])
               ]}
               style={{ width: '100%', height: 32 }}
@@ -1544,24 +1546,24 @@ const ShapeTab: React.FC<{
         {obj.kind === 'clock' && (
           <div className={ed.two}>
             <label className={ed.fieldLabel}>
-              Format
+              {tr('Format')}
               <Select
-                title="Clock format"
+                title={tr('Clock format')}
                 value={obj.clock?.hours ? String(obj.clock.hours) : ''}
                 onChange={(e) => {
                   const v = e.target.value
                   onOwn({ clock: { ...obj.clock, hours: v === '12' ? 12 : v === '24' ? 24 : undefined } })
                 }}
                 options={[
-                  { value: '', label: 'This computer' },
-                  { value: '12', label: '12 hour' },
-                  { value: '24', label: '24 hour' }
+                  { value: '', label: tr('This computer') },
+                  { value: '12', label: tr('12 hour') },
+                  { value: '24', label: tr('24 hour') }
                 ]}
                 style={{ height: 28 }}
               />
             </label>
             <Check
-              label="Seconds"
+              label={tr('Seconds')}
               checked={obj.clock?.seconds === true}
               onChange={(seconds) => onOwn({ clock: { ...obj.clock, seconds } })}
             />
@@ -1576,9 +1578,9 @@ const ShapeTab: React.FC<{
             />
             <div className={ed.two}>
               <label className={ed.fieldLabel}>
-                Format
+                {tr('Format')}
                 <Select
-                  title="Timer format"
+                  title={tr('Timer format')}
                   value={obj.timer?.format ?? 'ms'}
                   onChange={(e) => onOwn({ timer: { ...obj.timer, format: e.target.value as TimerFormat } })}
                   options={[
@@ -1590,17 +1592,17 @@ const ShapeTab: React.FC<{
                 />
               </label>
               <label className={ed.fieldLabel}>
-                Overrun
+                {tr('Overrun')}
                 <HexField
                   value={toHex(obj.timer?.overrunColor ?? '#e5484d', '#e5484d')}
                   width={80}
-                  title="Overrun color"
+                  title={tr('Overrun color')}
                   onChange={(overrunColor) => onOwn({ timer: { ...obj.timer, overrunColor } }, 'overrun')}
                 />
               </label>
             </div>
             <Check
-              label="Show name"
+              label={tr('Show name')}
               checked={obj.timer?.showName !== false}
               onChange={(showName) => onOwn({ timer: { ...obj.timer, showName } })}
             />
@@ -1609,7 +1611,7 @@ const ShapeTab: React.FC<{
         {obj.kind === 'message' && (
           <div className={ed.inline}>
             <Check
-              label="Flash when shown"
+              label={tr('Flash when shown')}
               checked={obj.flash?.on === true}
               onChange={(on) => onOwn({ flash: { on, color: obj.flash?.color ?? '#e5484d' } })}
             />
@@ -1617,7 +1619,7 @@ const ShapeTab: React.FC<{
               <HexField
                 value={toHex(obj.flash.color, '#e5484d')}
                 width={80}
-                title="Flash color"
+                title={tr('Flash color')}
                 onChange={(color) => onOwn({ flash: { on: true, color } }, 'flash')}
               />
             )}
@@ -1626,56 +1628,56 @@ const ShapeTab: React.FC<{
       </div>
 
       <div className={s.section}>
-        <div className={s.label}>Arrange</div>
+        <div className={s.label}>{tr('Arrange')}</div>
         <div className={ed.group}>
-          {ALIGN.map(([edge, glyph, title]) => (
+          {alignments().map(([edge, glyph, title]) => (
             <button key={edge} type="button" className={ed.groupBtn} title={title} aria-label={title} onClick={() => onAlign(edge)}>
               {glyph}
             </button>
           ))}
         </div>
         <div className={ed.group}>
-          <button type="button" className={ed.groupBtn} title={`Bring to front (${keyLabel('Mod+Shift+]')})`} onClick={() => onRestack('front')}>
-            Front
+          <button type="button" className={ed.groupBtn} title={tr('Bring to front ({key})', { key: keyLabel('Mod+Shift+]') })} onClick={() => onRestack('front')}>
+            {tr('Front')}
           </button>
-          <button type="button" className={ed.groupBtn} title={`Bring forward (${keyLabel('Mod+]')})`} onClick={() => onRestack('forward')}>
-            Forward
+          <button type="button" className={ed.groupBtn} title={tr('Bring forward ({key})', { key: keyLabel('Mod+]') })} onClick={() => onRestack('forward')}>
+            {trx('order', 'Forward')}
           </button>
-          <button type="button" className={ed.groupBtn} title={`Send backward (${keyLabel('Mod+[')})`} onClick={() => onRestack('backward')}>
-            Backward
+          <button type="button" className={ed.groupBtn} title={tr('Send backward ({key})', { key: keyLabel('Mod+[') })} onClick={() => onRestack('backward')}>
+            {tr('Backward')}
           </button>
-          <button type="button" className={ed.groupBtn} title={`Send to back (${keyLabel('Mod+Shift+[')})`} onClick={() => onRestack('back')}>
-            Back
+          <button type="button" className={ed.groupBtn} title={tr('Send to back ({key})', { key: keyLabel('Mod+Shift+[') })} onClick={() => onRestack('back')}>
+            {trx('order', 'Back')}
           </button>
         </div>
       </div>
 
       <div className={s.section}>
-        <div className={s.label}>Position and size</div>
+        <div className={s.label}>{tr('Position and size')}</div>
         <div className={ed.two}>
           <NumField label="X" value={r.x} onCommit={(x) => setRect({ x })} />
           <NumField label="Y" value={r.y} onCommit={(y) => setRect({ y })} />
-          <NumField label="Width" value={r.w} onCommit={(w) => setRect({ w })} />
-          <NumField label="Height" value={r.h} onCommit={(h) => setRect({ h })} />
+          <NumField label={tr('Width')} value={r.w} onCommit={(w) => setRect({ w })} />
+          <NumField label={tr('Height')} value={r.h} onCommit={(h) => setRect({ h })} />
         </div>
-        <Check label="Lock ratio" checked={locked} onChange={onLockedChange} />
+        <Check label={tr('Lock ratio')} checked={locked} onChange={onLockedChange} />
         <div className={ed.two}>
           <NumField
-            label="Rotation"
+            label={tr('Rotation')}
             value={obj.rotation ?? 0}
             suffix="°"
             onCommit={(rotation) => onBox({ rotation: Math.round((rotation % 360) * 10) / 10 })}
           />
           <label className={ed.fieldLabel}>
             <span className={ed.rowBetween}>
-              Opacity
+              {tr('Opacity')}
               <span className={ed.mono}>{Math.round((obj.opacity ?? 1) * 100)}%</span>
             </span>
             <input
               type="range"
               min={0}
               max={100}
-              aria-label="Opacity"
+              aria-label={tr('Opacity')}
               value={Math.round((obj.opacity ?? 1) * 100)}
               onChange={(e) => onBox({ opacity: Number(e.target.value) / 100 }, 'opacity')}
               style={{ width: '100%' }}
@@ -1685,9 +1687,9 @@ const ShapeTab: React.FC<{
       </div>
 
       <div className={s.section}>
-        <div className={s.label}>Box</div>
+        <div className={s.label}>{tr('Box')}</div>
         <Check
-          label="Fill"
+          label={tr('Fill')}
           checked={box !== null}
           onChange={(on) => onStyle({ boxBackground: on ? withAlpha('#020617', obj.style.boxOpacity / 100) : null })}
         />
@@ -1696,15 +1698,15 @@ const ShapeTab: React.FC<{
             <HexField
               value={toHex(box, '#020617')}
               width={80}
-              title="Fill color"
+              title={tr('Fill color')}
               onChange={(color) => onStyle({ boxBackground: withAlpha(color, obj.style.boxOpacity / 100) }, 'fill')}
             />
             <input
               type="range"
               min={0}
               max={100}
-              aria-label="Fill opacity"
-              title="Fill opacity"
+              aria-label={tr('Fill opacity')}
+              title={tr('Fill opacity')}
               value={obj.style.boxOpacity}
               onChange={(e) => {
                 const boxOpacity = Number(e.target.value)
@@ -1714,50 +1716,50 @@ const ShapeTab: React.FC<{
             />
           </div>
         )}
-        <Check label="Border" checked={border !== null} onChange={(on) => onBox({ border: on ? { width: 4, color: '#ffffff' } : null })} />
+        <Check label={tr('Border')} checked={border !== null} onChange={(on) => onBox({ border: on ? { width: 4, color: '#ffffff' } : null })} />
         {border && (
           <div className={ed.inline}>
-            <NumField label="Border width" value={border.width} onCommit={(width) => onBox({ border: { ...border, width: clamp(width, 0, 200) } })} />
+            <NumField label={tr('Border width')} value={border.width} onCommit={(width) => onBox({ border: { ...border, width: clamp(width, 0, 200) } })} />
             <HexField
               value={toHex(border.color, '#ffffff')}
               width={80}
-              title="Border color"
+              title={tr('Border color')}
               onChange={(color) => onBox({ border: { ...border, color } }, 'border')}
             />
           </div>
         )}
         <Check
-          label="Shadow"
+          label={tr('Shadow')}
           checked={shadow !== null}
           onChange={(on) => onBox({ boxShadow: on ? { x: 0, y: 8, blur: 24, color: 'rgba(0,0,0,.6)' } : null })}
         />
         {shadow && (
           <>
             <div className={ed.two}>
-              <NumField label="Shadow X" value={shadow.x} onCommit={(x) => onBox({ boxShadow: { ...shadow, x } })} />
-              <NumField label="Shadow Y" value={shadow.y} onCommit={(y) => onBox({ boxShadow: { ...shadow, y } })} />
-              <NumField label="Blur" value={shadow.blur} onCommit={(blur) => onBox({ boxShadow: { ...shadow, blur: Math.max(0, blur) } })} />
+              <NumField label={tr('Shadow X')} value={shadow.x} onCommit={(x) => onBox({ boxShadow: { ...shadow, x } })} />
+              <NumField label={tr('Shadow Y')} value={shadow.y} onCommit={(y) => onBox({ boxShadow: { ...shadow, y } })} />
+              <NumField label={tr('Blur')} value={shadow.blur} onCommit={(blur) => onBox({ boxShadow: { ...shadow, blur: Math.max(0, blur) } })} />
             </div>
             <HexField
               value={toHex(shadow.color, '#000000')}
               width={80}
-              title="Shadow color"
+              title={tr('Shadow color')}
               onChange={(color) => onBox({ boxShadow: { ...shadow, color } }, 'shadow')}
             />
           </>
         )}
         <NumField
-          label="Corner radius"
+          label={tr('Corner radius')}
           value={obj.radius ?? 0}
           onCommit={(radius) => onBox({ radius: clamp(radius, 0, Math.min(page.width, page.height) / 2) })}
         />
       </div>
 
       <div className={s.section} data-stage-conditions="">
-        <div className={s.label}>Visibility</div>
+        <div className={s.label}>{tr('Visibility')}</div>
         <Select
-          title="Shown"
-          aria-label="Shown"
+          title={tr('Shown')}
+          aria-label={tr('Shown')}
           value={showWhen ? showWhen.match : 'always'}
           onChange={(e) => {
             const v = e.target.value
@@ -1769,9 +1771,9 @@ const ShapeTab: React.FC<{
               })
           }}
           options={[
-            { value: 'always', label: 'Always' },
-            { value: 'all', label: 'When all of these are met' },
-            { value: 'any', label: 'When any of these is met' }
+            { value: 'always', label: tr('Always') },
+            { value: 'all', label: tr('When all of these are met') },
+            { value: 'any', label: tr('When any of these is met') }
           ]}
           style={{ width: '100%', height: 30 }}
         />
@@ -1780,8 +1782,8 @@ const ShapeTab: React.FC<{
           return (
             <div key={i} className={ed.inline} data-stage-condition={i}>
               <Select
-                title="Condition source"
-                aria-label="Condition source"
+                title={tr('Condition source')}
+                aria-label={tr('Condition source')}
                 value={c.source === 'timer' ? timerSource(c.timerId) : c.source}
                 onChange={(e) => {
                   const v = e.target.value
@@ -1793,14 +1795,14 @@ const ShapeTab: React.FC<{
                     x.source === 'timer' ? timers.map((t) => ({ value: timerSource(t.id), label: t.name })) : [{ value: x.source, label: x.label }]
                   ),
                   ...(c.source === 'timer' && !timers.some((t) => t.id === timerIdOf(c.timerId))
-                    ? [{ value: timerSource(c.timerId), label: 'Not available' }]
+                    ? [{ value: timerSource(c.timerId), label: tr('Not available') }]
                     : [])
                 ]}
                 style={{ flex: 1, minWidth: 0, height: 28 }}
               />
               <Select
-                title="Condition"
-                aria-label="Condition"
+                title={tr('Condition')}
+                aria-label={tr('Condition')}
                 value={c.test}
                 onChange={(e) => condition(i, { test: e.target.value as StageCondition['test'] })}
                 options={(source?.tests ?? []).map((t) => ({ value: t, label: STAGE_CONDITION_TESTS[t] }))}
@@ -1809,8 +1811,8 @@ const ShapeTab: React.FC<{
               <button
                 type="button"
                 className={ed.groupBtn}
-                title="Remove condition"
-                aria-label="Remove condition"
+                title={tr('Remove condition')}
+                aria-label={tr('Remove condition')}
                 onClick={() => setConditions({ ...showWhen, conditions: showWhen.conditions.filter((_, j) => j !== i) })}
               >
                 ×
@@ -1826,14 +1828,14 @@ const ShapeTab: React.FC<{
               setConditions({ ...showWhen, conditions: [...showWhen.conditions, { source: 'message', test: 'has-text' }] })
             }
           >
-            + Condition
+            {tr('+ Condition')}
           </Button>
         )}
       </div>
 
       <div className={s.section}>
-        <Button size="sm" variant="subtle" title="Delete (Del)" onClick={onDelete}>
-          <span className={s.dangerText}>Delete {count > 1 ? `${count} objects` : 'object'}</span>
+        <Button size="sm" variant="subtle" title={tr('Delete (Del)')} onClick={onDelete}>
+          <span className={s.dangerText}>{trn(count, 'Delete object', 'Delete {n} objects')}</span>
         </Button>
       </div>
     </>
@@ -1866,39 +1868,39 @@ const TextTab: React.FC<{
         hide={{ linked: true, list: true, actions: true }}
       />
       <div className={ed.section}>
-        <div className={ed.secLabel}>Outline and shadow</div>
+        <div className={ed.secLabel}>{tr('Outline and shadow')}</div>
         <Check
-          label="Outline"
+          label={trx('text', 'Outline')}
           checked={stroke !== null}
           onChange={(on) => onStyle({ stroke: on ? { width: 2, color: '#000000' } : null })}
         />
         {stroke && (
           <div className={ed.inline}>
-            <NumField label="Outline width" value={stroke.width} onCommit={(width) => onStyle({ stroke: { ...stroke, width: clamp(width, 0, 40) } })} />
+            <NumField label={tr('Outline width')} value={stroke.width} onCommit={(width) => onStyle({ stroke: { ...stroke, width: clamp(width, 0, 40) } })} />
             <HexField
               value={toHex(stroke.color, '#000000')}
               width={80}
-              title="Outline color"
+              title={tr('Outline color')}
               onChange={(color) => onStyle({ stroke: { ...stroke, color } }, 'stroke')}
             />
           </div>
         )}
         <Check
-          label="Text shadow"
+          label={tr('Text shadow')}
           checked={shadow !== null}
           onChange={(on) => onStyle({ shadow: on ? { x: 0, y: 2, blur: 12, color: 'rgba(0,0,0,.75)' } : null })}
         />
         {shadow && (
           <>
             <div className={ed.two}>
-              <NumField label="Text shadow X" value={shadow.x} onCommit={(x) => onStyle({ shadow: { ...shadow, x } })} />
-              <NumField label="Text shadow Y" value={shadow.y} onCommit={(y) => onStyle({ shadow: { ...shadow, y } })} />
-              <NumField label="Text shadow blur" value={shadow.blur} onCommit={(blur) => onStyle({ shadow: { ...shadow, blur: Math.max(0, blur) } })} />
+              <NumField label={tr('Text shadow X')} value={shadow.x} onCommit={(x) => onStyle({ shadow: { ...shadow, x } })} />
+              <NumField label={tr('Text shadow Y')} value={shadow.y} onCommit={(y) => onStyle({ shadow: { ...shadow, y } })} />
+              <NumField label={tr('Text shadow blur')} value={shadow.blur} onCommit={(blur) => onStyle({ shadow: { ...shadow, blur: Math.max(0, blur) } })} />
             </div>
             <HexField
               value={toHex(shadow.color, '#000000')}
               width={80}
-              title="Text shadow color"
+              title={tr('Text shadow color')}
               onChange={(color) => onStyle({ shadow: { ...shadow, color } }, 'tshadow')}
             />
           </>

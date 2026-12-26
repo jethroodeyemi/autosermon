@@ -16,6 +16,8 @@
  * edits that could not be saved are asked about on leaving. The song's order
  * is kept up as slides are split and joined (reflow.ts).
  */
+import { tr, trn } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { Id, ServiceItem, Slide } from '@shared/types'
 import { REFLOW_SIZES, textSlide } from '@shared/defaults'
@@ -90,7 +92,7 @@ const useSavedSize = (
       return
     }
     void patchSettings({ ui: key === 'reflowTextSize' ? { reflowTextSize: to } : { reflowThumbWidth: to } })
-      .catch((err: unknown) => push('error', `Could not save the size. ${err instanceof Error ? err.message : String(err)}`))
+      .catch((err: unknown) => push('error', tr('Could not save the size. {reason}', { reason: err instanceof Error ? err.message : String(err) })))
       .finally(release)
   }, [key, patchSettings, push])
   return [held ?? saved, onChange, onCommit]
@@ -240,7 +242,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     if (unchanged) return
     if (written.has(incoming)) return
     if (!history.dirtyNow()) history.reset(docOf(item))
-    else push('warn', 'Changed elsewhere. Your edits will replace those changes.')
+    else push('warn', tr('Changed elsewhere. Your edits will replace those changes.'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, item?.arrangement, saveSettled])
 
@@ -286,7 +288,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     if (!into || !gone) return
     // Joined, its words would drop out of the other places the song plays it, or bring the slide before's there.
     if (!joinKeepsOrder(doc.arrangement, into.id, gone.id)) {
-      push('warn', 'This slide is used more than once and can’t be joined.')
+      push('warn', tr('This slide is used more than once and can’t be joined.'))
       return
     }
     const joined = joinUp(doc, index, newId)
@@ -335,17 +337,17 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     const own = groupsIn(slides)
     const library = (songGroups?.map((g) => g.name) ?? Object.keys(GROUP_COLORS)).filter((n) => !own.includes(n))
     const row = (name: string): MenuItemSpec => ({
-      label: name,
+      label: shownName(name),
       dot: groupColorOf(name) ?? 'var(--fg-ghost)',
       checked: slide.group === name,
       onSelect: () => regroup(index, name)
     })
     return [
-      { label: 'No group', checked: !slide.group, onSelect: () => regroup(index, null) },
+      { label: tr('No group'), checked: !slide.group, onSelect: () => regroup(index, null) },
       ...(own.length ? [{ sep: true }, ...own.map(row)] : []),
       ...(library.length ? [{ sep: true }, ...library.map(row)] : []),
       { sep: true },
-      { label: 'New group…', onSelect: () => setNaming(index) }
+      { label: tr('New group…'), onSelect: () => setNaming(index) }
     ]
   }
   /*
@@ -460,7 +462,7 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     if (!item) return
     try {
       await autosave.save(write)
-      push('success', `Saved ${doc.slides.length} slide${doc.slides.length === 1 ? '' : 's'}`)
+      push('success', trn(doc.slides.length, 'Saved {n} slide', 'Saved {n} slides'))
     } catch (err) {
       push('error', saveError(err))
     }
@@ -561,8 +563,8 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
     <div className={e.overlay} data-screen-label="Reflow editor">
       <header className={e.header}>
         <div className={e.titleWrap}>
-          <span className={e.title}>Reflow editor</span>
-          <span className={cx(e.sub, 'truncate')}>{item ? item.name || 'Untitled presentation' : 'Nothing to edit'}</span>
+          <span className={e.title}>{tr('Reflow editor')}</span>
+          <span className={cx(e.sub, 'truncate')}>{item ? item.name || tr('Untitled presentation') : tr('Nothing to edit')}</span>
         </div>
 
         <div className="spacer" />
@@ -571,8 +573,8 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
           <button
             type="button"
             className={e.toolBtn}
-            title={`Undo (${keyLabel('Mod+Z')})`}
-            aria-label="Undo"
+            title={tr('Undo ({key})', { key: keyLabel('Mod+Z') })}
+            aria-label={tr('Undo')}
             disabled={!history.canUndo}
             onMouseDown={(ev) => ev.preventDefault()}
             onClick={() => step(false)}
@@ -582,8 +584,8 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
           <button
             type="button"
             className={e.toolBtn}
-            title={`Redo (${keyLabel('Mod+Shift+Z')})`}
-            aria-label="Redo"
+            title={tr('Redo ({key})', { key: keyLabel('Mod+Shift+Z') })}
+            aria-label={tr('Redo')}
             disabled={!history.canRedo}
             onMouseDown={(ev) => ev.preventDefault()}
             onClick={() => step(true)}
@@ -593,18 +595,18 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
         </div>
 
         <SaveStatus unsaved={dirty} asYouWork autosave={autosave} />
-        <button type="button" className={e.doneBtn} title="Done (Esc)" onClick={attemptClose}>
-          Done
+        <button type="button" className={e.doneBtn} title={tr('Done (Esc)')} onClick={attemptClose}>
+          {tr('Done')}
         </button>
       </header>
 
       {!item ? (
         <div className={s.empty}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-            <Badge mono>Nothing to edit</Badge>
-            <p className={e.note}>This presentation may have been deleted</p>
+            <Badge mono>{tr('Nothing to edit')}</Badge>
+            <p className={e.note}>{tr('This presentation may have been deleted')}</p>
             <Button variant="primary" onClick={close}>
-              Back to service
+              {tr('Back to service')}
             </Button>
           </div>
         </div>
@@ -621,15 +623,15 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
         >
           <section
             className={s.pane}
-            aria-label="Words"
+            aria-label={tr('Words')}
             style={{ '--reflow-text': `${textSize}px` } as React.CSSProperties}
           >
             {slides.length === 0 ? (
               <div className={s.empty}>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-                  <p className={e.note}>No slides yet</p>
+                  <p className={e.note}>{tr('No slides yet')}</p>
                   <Button variant="primary" onClick={addFirstSlide}>
-                    Add slide
+                    {tr('Add slide')}
                   </Button>
                 </div>
               </div>
@@ -646,9 +648,9 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
               />
             )}
             <div className={e.footer}>
-              <span>Text size</span>
+              <span>{tr('Text size')}</span>
               <SizeSlider
-                label="Text size"
+                label={tr('Text size')}
                 range={REFLOW_SIZES.textSize}
                 value={textSize}
                 onChange={sizeText}
@@ -658,28 +660,28 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
               <button
                 type="button"
                 className={e.footBtn}
-                title={`Insert slide break (${breakLabel})`}
+                title={tr('Insert slide break ({key})', { key: breakLabel })}
                 disabled={slides.length === 0}
                 // The field keeps the keyboard, and its caret is where the break goes.
                 onMouseDown={(ev) => ev.preventDefault()}
                 onClick={insertBreak}
               >
-                Insert slide break
+                {tr('Insert slide break')}
               </button>
             </div>
           </section>
 
           <section
             className={cx(s.pane, s.thumbPane)}
-            aria-label="Slides"
+            aria-label={tr('Slides')}
             style={{ '--reflow-thumb': `${thumbWidth}px` } as React.CSSProperties}
           >
             <ReflowThumbs slides={slides} currentId={currentId} groupColorOf={groupColorOf} onPick={onPick} />
             <div className={e.footer}>
               <span className="spacer" />
-              <span>Size</span>
+              <span>{tr('Size')}</span>
               <SizeSlider
-                label="Thumbnail size"
+                label={tr('Thumbnail size')}
                 range={REFLOW_SIZES.thumbWidth}
                 value={thumbWidth}
                 onChange={sizeThumbs}
@@ -694,8 +696,8 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
 
       <ConfirmDialog
         open={confirmClose}
-        title="Discard changes?"
-        confirmLabel="Discard"
+        title={tr('Discard changes?')}
+        confirmLabel={tr('Discard')}
         danger
         onConfirm={() => {
           autosave.letGo()
@@ -706,8 +708,8 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
 
       <ConfirmDialog
         open={leaving !== null}
-        title="Discard changes?"
-        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard'}
+        title={tr('Discard changes?')}
+        confirmLabel={leaving?.quit ? tr('Discard and quit') : tr('Discard')}
         danger
         onConfirm={() => {
           autosave.letGo()
@@ -720,9 +722,9 @@ const ReflowShell: React.FC<{ itemId: Id; request: ReflowRequest }> = ({ itemId,
 
       <PromptDialog
         open={naming !== null}
-        title="New group"
-        label="Group name"
-        confirmLabel="Set group"
+        title={tr('New group')}
+        label={tr('Group name')}
+        confirmLabel={tr('Set group')}
         onSubmit={(name) => {
           const at = naming
           if (at !== null && name.trim()) regroup(at, name.trim())

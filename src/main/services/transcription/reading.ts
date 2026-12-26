@@ -35,6 +35,8 @@ export interface ReadingFollower {
    * one before or began the one after, and that verse is still up.
    */
   answered: () => boolean
+  /** A new transcript: what the last one was following, and what its operator took over, is over. */
+  reset: () => void
 }
 
 /**
@@ -232,6 +234,10 @@ export const createReadingFollower = (ctx: ServiceContext): ReadingFollower => {
       const upRef = content?.type === 'scripture' && content.verses.length === 1 ? content.verses[0]!.ref : null
       if (lastMove.ref !== upRef) return false
       return Date.now() - lastMove.at < (lastMove.why === 'end' ? ANSWERS_AFTER_END_MS : ANSWERS_AFTER_NEXT_MS)
+    },
+
+    reset() {
+      current = lastMove = last = takenOver = null
     }
   }
 }

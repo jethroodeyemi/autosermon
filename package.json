@@ -1,6 +1,6 @@
 {
   "name": "autosermon",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "description": "AutoSermon — live scripture, slides, timers and transcription for church services",
   "main": "./out/main/index.js",
   "author": "AutoSermon",
@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
+    "locales": "node scripts/locales.mjs",
     "icons": "electron scripts/brand-icons.cjs",
     "bible": "node scripts/build-bible.mjs --if-missing",
     "pack:dir": "npm run bible && npm run build && electron-builder --dir",

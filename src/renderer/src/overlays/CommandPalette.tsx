@@ -11,11 +11,15 @@
  * Each item is one row, found by its name or by its words, and the
  * highlighted row's words or slides show beside the list (PalettePreview).
  */
+import { tr } from '@shared/i18n'
+import { rich } from '@/lib/rich'
+import { verseRefShown } from '@shared/book-name'
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SearchResult } from '@shared/types'
 import { quickSearchMode } from '@shared/bible-search'
 import { stepSlide } from '@shared/stage'
+import { folded, wordCount } from '@shared/words'
 import { useStore } from '@/store'
 import { Button, Kbd, SearchIcon, Spinner, cx, useEscapeLayer, useToast } from '@/components/ui'
 import s from './overlays.module.css'
@@ -40,6 +44,15 @@ interface Hit {
 type Row = { key: string; hit: Hit } | { key: string; verse: SearchResult }
 
 const isVerseRow = (r: Row): r is { key: string; verse: SearchResult } => 'verse' in r
+
+/** The kinds of hit in words, but for an item: that says which slide was found. */
+const KIND_NAME: Record<string, string> = {
+  get slide() { return tr('slide') },
+  get playlist() { return tr('playlist') },
+  get theme() { return tr('theme') },
+  get template() { return tr('template') },
+  get session() { return tr('session') }
+}
 
 /** What the open playlist can take: a song or presentation, not a verse, theme or session. */
 const addable = (row: Row | null): row is { key: string; hit: Hit } =>
@@ -167,7 +180,7 @@ export const CommandPalette: React.FC = () => {
       )
       // Scripture: run when the query parses as a reference, or is a phrase.
       const scriptural =
-        trimmed.split(/\s+/).filter(Boolean).length > 3
+        wordCount(trimmed) > 3
           ? Promise.resolve(true)
           : api['bible:parseRef'](trimmed).then(
               (refs) => refs.length > 0,
@@ -204,28 +217,28 @@ export const CommandPalette: React.FC = () => {
   /* "Title and slide content" off = titles only, so drop slide-body matches. */
   const filtered = useMemo(() => {
     if (scopeContent) return hits
-    const lower = trimmed.toLowerCase()
-    return hits.filter((h) => h.kind !== 'slide' && !h.match && h.title.toLowerCase().includes(lower))
+    const typed = folded(trimmed)
+    return hits.filter((h) => h.kind !== 'slide' && !h.match && folded(h.title).includes(typed))
   }, [hits, scopeContent, trimmed])
 
   const sections = useMemo(() => {
     if (short) {
       return recents.length
-        ? [{ id: 'recent', label: 'Recent', rows: recents.map<Row>((h, i) => ({ key: `r${i}`, hit: h })) }]
+        ? [{ id: 'recent', label: tr('Recent'), rows: recents.map<Row>((h, i) => ({ key: `r${i}`, hit: h })) }]
         : []
     }
     const out: Array<{ id: string; label: string; rows: Row[] }> = []
     if (filtered.length) {
       out.push({
         id: 'lib',
-        label: `Results for “${trimmed}”`,
+        label: tr('Results for “{query}”', { query: trimmed }),
         rows: filtered.map<Row>((h, i) => ({ key: `l${i}-${h.id}-${h.slideIndex ?? ''}`, hit: h }))
       })
     }
     if (verses.length) {
       out.push({
         id: 'bible',
-        label: 'Scripture',
+        label: tr('Scripture'),
         rows: verses.map<Row>((v, i) => ({ key: `v${i}-${v.verse.ref}`, verse: v }))
       })
     }
@@ -325,17 +338,17 @@ export const CommandPalette: React.FC = () => {
         inputRef.current?.select()
       }
       if (target.itemIds.includes(hit.id)) {
-        push('info', `Already in “${target.name}”`)
+        push('info', tr('Already in “{name}”', { name: target.name }))
         next()
         return
       }
       try {
         await st.savePlaylist({ ...target, itemIds: [...target.itemIds, hit.id], updatedAt: Date.now() })
         writeRecent(hit)
-        push('success', `Added to “${target.name}”`)
+        push('success', tr('Added to “{name}”', { name: target.name }))
         next()
       } catch (err) {
-        push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not add to “{name}”. {reason}', { name: target.name, reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -403,7 +416,7 @@ export const CommandPalette: React.FC = () => {
         className={s.palette}
         role="dialog"
         aria-modal="true"
-        aria-label="Search the library"
+        aria-label={tr('Search the library')}
         onClick={(e) => e.stopPropagation()}
       >
         <div className={s.palSearch}>
@@ -420,8 +433,8 @@ export const CommandPalette: React.FC = () => {
               setActive(0)
             }}
             onKeyDown={onKeyDown}
-            placeholder="Search title, artist, lyric, chorus or verse…"
-            aria-label="Search title, artist, lyric, chorus or verse"
+            placeholder={tr('Search title, artist, lyric, chorus or verse…')}
+            aria-label={tr('Search title, artist, lyric, chorus or verse')}
             role="combobox"
             aria-expanded
             aria-controls="palette-results"
@@ -430,16 +443,16 @@ export const CommandPalette: React.FC = () => {
             spellCheck={false}
           />
           {busy && <Spinner />}
-          <Kbd>Esc</Kbd>
+          <Kbd>{keyLabel('Escape')}</Kbd>
         </div>
 
         <div className={s.palBody}>
-          <div className={cx(s.palList, shown && s.palListBeside)} ref={listRef} id="palette-results" role="listbox" aria-label="Results">
+          <div className={cx(s.palList, shown && s.palListBeside)} ref={listRef} id="palette-results" role="listbox" aria-label={tr('Results')}>
             {error && (
               <div className={s.errorBox} style={{ margin: 8 }}>
-                <span style={{ flex: 1 }}>Search is unavailable. {error}</span>
+                <span style={{ flex: 1 }}>{tr('Search is unavailable. {reason}', { reason: error })}</span>
                 <Button size="xs" onClick={() => setReload((n) => n + 1)}>
-                  Retry
+                  {tr('Retry')}
                 </Button>
               </div>
             )}
@@ -447,10 +460,10 @@ export const CommandPalette: React.FC = () => {
             {!error && sections.length === 0 && !short && (
               <div className={s.palState}>
                 {busy ? (
-                  <span>Searching…</span>
+                  <span>{tr('Searching…')}</span>
                 ) : (
                   <>
-                    <span>No results for “{trimmed}”</span>
+                    <span>{tr('No results for “{query}”', { query: trimmed })}</span>
                     <Button
                       size="sm"
                       onClick={() => {
@@ -461,7 +474,7 @@ export const CommandPalette: React.FC = () => {
                         close()
                       }}
                     >
-                      Search scripture for “{trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed}”
+                      {tr('Search scripture for “{query}”', { query: trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed })}
                     </Button>
                   </>
                 )}
@@ -476,15 +489,15 @@ export const CommandPalette: React.FC = () => {
                 {sec.rows.map((row) => {
                   cursor += 1
                   const idx = cursor
-                  const title = isVerseRow(row) ? row.verse.verse.ref : row.hit.title
+                  const title = isVerseRow(row) ? verseRefShown(row.verse.verse) : row.hit.title
                   const sub = isVerseRow(row) ? row.verse.verse.text : row.hit.match ? `“${row.hit.match}”` : row.hit.sub
                   const kind = isVerseRow(row)
                     ? row.verse.verse.translation.toLowerCase()
                     : row.hit.kind === 'item'
                       ? row.hit.match && row.hit.slideIndex !== undefined
-                        ? `slide ${row.hit.slideIndex + 1}`
-                        : 'presentation'
-                      : row.hit.kind + (row.hit.slideIndex !== undefined ? ` ${row.hit.slideIndex + 1}` : '')
+                        ? tr('slide {number}', { number: row.hit.slideIndex + 1 })
+                        : tr('presentation')
+                      : (KIND_NAME[row.hit.kind] ?? row.hit.kind) + (row.hit.slideIndex !== undefined ? ` ${row.hit.slideIndex + 1}` : '')
                   return (
                     <button
                       key={row.key}
@@ -536,19 +549,19 @@ export const CommandPalette: React.FC = () => {
               }}
               style={{ accentColor: 'var(--fg)' }}
             />
-            Title and slide content
+            {tr('Title and slide content')}
           </label>
           <span className="spacer" />
           {addable(current) && openPlaylist && (
             <span>
-              <Kbd>{keyLabel('Mod+Enter')}</Kbd> add to playlist
+              {rich('{key} add to playlist', { key: <Kbd>{keyLabel('Mod+Enter')}</Kbd> })}
             </span>
           )}
           <span>
-            <Kbd>↵</Kbd> open
+            {rich('{key} open', { key: <Kbd>↵</Kbd> })}
           </span>
           <span>
-            <Kbd>{keyLabel('Shift+Enter')}</Kbd> go live
+            {rich('{key} go live', { key: <Kbd>{keyLabel('Shift+Enter')}</Kbd> })}
           </span>
         </div>
       </div>

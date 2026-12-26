@@ -9,6 +9,7 @@
  * The browser display's script cannot import it and keeps a port, pinned to
  * this by the unit tests.
  */
+import { tr } from './i18n'
 import type { MediaCrop, MediaFit } from './types'
 
 /** Every mode, in the order ProPresenter lists them. */
@@ -16,11 +17,11 @@ export const MEDIA_FITS: readonly MediaFit[] = ['contain', 'cover', 'fill', 'blu
 
 /** What each is called on screen: ProPresenter's names, so an operator who knows one knows the other. */
 export const MEDIA_FIT_LABELS: Readonly<Record<MediaFit, string>> = {
-  contain: 'Scale to Fit',
-  cover: 'Scale to Fill',
-  fill: 'Stretch to Fill',
-  blur: 'Scale + Blur',
-  custom: 'Custom Fit'
+  get contain() { return tr('Scale to Fit') },
+  get cover() { return tr('Scale to Fill') },
+  get fill() { return tr('Stretch to Fill') },
+  get blur() { return tr('Scale + Blur') },
+  get custom() { return tr('Custom Fit') }
 }
 
 export const isMediaFit = (value: unknown): value is MediaFit =>

@@ -15,6 +15,7 @@
  *
  * Pure: both processes read it, and the tests.
  */
+import { appLanguage, tr } from './i18n'
 import type {
   DisplayLayout,
   Id,
@@ -39,12 +40,13 @@ export const DEFAULT_NOTES_THEME_ID = 'layout-notes'
 export const DEFAULT_VERSE_FORMAT: Readonly<VerseFormat> = { numbers: 'superscript', translation: true }
 
 /** The words a scripture theme shows in the editor and its thumbnails. */
-export const SAMPLE_VERSE =
+export const sampleVerse = (): string => tr(
   '¹⁶ For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.'
-export const SAMPLE_REFERENCE = 'John 3:16 (KJV)'
+)
+export const sampleReference = (): string => tr('John 3:16 (KJV)')
 /** And an AI notes theme. */
-export const SAMPLE_NOTE = 'Grace is not earned. It is received.'
-export const SAMPLE_NOTE_LABEL = 'Key point'
+export const sampleNote = (): string => tr('Grace is not earned. It is received.')
+export const sampleNoteLabel = (): string => tr('Key point')
 
 /*
  * A region with no size of its own was fitted from a share of the screen's
@@ -109,7 +111,7 @@ const labelSlot = (themeId: Id, note: LayoutRegion): ThemeTextSlot => {
     },
     rect: above >= 0 ? { x: rect.x, y: round1(above), w: rect.w, h } : { x: rect.x, y: round1(rect.y + rect.h + 8), w: rect.w, h },
     opacity: 0.6,
-    sampleText: SAMPLE_NOTE_LABEL
+    sampleText: sampleNoteLabel()
   }
 }
 
@@ -138,7 +140,7 @@ export function layoutTheme(layout: DisplayLayout, options: { system?: boolean; 
       rect: layoutRectToCanvas(reference.rect),
       ...(reference.visible === false ? { opacity: 0 } : {}),
       ...wordsMotion(layout),
-      sampleText: SAMPLE_REFERENCE
+      sampleText: sampleReference()
     })
   }
   if (!scripture && main && layout.showNoteType) slots.push(labelSlot(layout.id, main))
@@ -156,7 +158,7 @@ export function layoutTheme(layout: DisplayLayout, options: { system?: boolean; 
     textSlots: slots,
     layers: [],
     categoryId: scripture ? SCRIPTURE_CATEGORY_ID : NOTES_CATEGORY_ID,
-    sampleText: scripture ? SAMPLE_VERSE : SAMPLE_NOTE,
+    sampleText: scripture ? sampleVerse() : sampleNote(),
     createdAt: now,
     updatedAt: now
   }
@@ -190,9 +192,12 @@ export const builtInScriptureThemes = (now = Date.now()): Theme[] =>
 /** The ids of the scripture and AI notes themes that ship. */
 export const SCRIPTURE_THEME_IDS: ReadonlySet<Id> = new Set(defaultLayouts().map((l) => l.id))
 
-let shipped: Theme[] | null = null
-/** As they ship, made once: what a screen falls back to when its library has none of them. */
-const shippedThemes = (): Theme[] => (shipped ??= builtInScriptureThemes(0))
+let shipped: { language: string; themes: Theme[] } | null = null
+/** As they ship, made once a language: what a screen falls back to when its library has none of them. */
+const shippedThemes = (): Theme[] => {
+  if (shipped?.language !== appLanguage()) shipped = { language: appLanguage(), themes: builtInScriptureThemes(0) }
+  return shipped.themes
+}
 
 /** The library's themes, as a list or by id (the main process looks one up). */
 export type ThemesIn = readonly Theme[] | ((id: Id) => Theme | undefined)

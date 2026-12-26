@@ -16,6 +16,7 @@
  * source and what the app does, and either puts its choice on Preview for
  * the operator (Assist) or takes it (Auto).
  */
+import { tr } from '../../../shared/i18n'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { join } from 'node:path'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -144,7 +145,7 @@ const initialState = (): StreamState => ({
 let state: StreamState = initialState()
 
 const settings = (): StreamSettings => {
-  if (!ctx) throw new Error('stream: not started')
+  if (!ctx) throw new Error(tr('stream: not started'))
   return ctx.settings().stream
 }
 
@@ -174,7 +175,7 @@ const nameOf = (key: StreamSourceKey): string => sourceName(key, state.switcher.
 
 const requireSource = (key: unknown): StreamSourceKey => {
   if (typeof key !== 'string' || !state.switcher.sources.some((s) => s.key === key)) {
-    throw new Error(typeof key === 'string' ? `There is no source “${key}” on the switcher.` : 'Name a source on the switcher.')
+    throw new Error(typeof key === 'string' ? tr('There is no source “{key}” on the switcher.', { key }) : tr('Name a source on the switcher.'))
   }
   return key
 }
@@ -283,20 +284,20 @@ const MANUAL: By = { ruleId: null, manual: true }
 const setCamera = async (c: Extract<SwitcherCommand, { kind: 'camera' | 'cameraReset' }>): Promise<void> => {
   const { video } = ctx!.settings().inputs
   const i = video.findIndex((v) => `cam:${v.id}` === c.source)
-  if (i < 0) throw new Error('That is not a camera on the switcher.')
+  if (i < 0) throw new Error(tr('That is not a camera on the switcher.'))
   const reported = state.engine.cameras[c.source] ?? []
   const next = c.kind === 'cameraReset' ? inputReset(video[i], reported) : inputWith(video[i], reported, c)
-  if (!next) throw new Error('This camera has no such control.')
+  if (!next) throw new Error(tr('This camera has no such control.'))
   await ctx!.patchSettings({ inputs: { video: video.map((v, n) => (n === i ? next : v)) } })
 }
 
 /** A picture from the media library, put in the ATEM's media pool and in one of its players. */
 const uploadStill = async (player: number, assetId: string): Promise<void> => {
   const asset = ctx?.services.media?.get(assetId)
-  if (!asset) throw new Error('That file is not in the media library.')
+  if (!asset) throw new Error(tr('That file is not in the media library.'))
   const { width, height } = atem!.picture
   const still = asset.kind === 'image' ? stillFor(join(ctx!.paths.media, asset.file), width, height) : null
-  if (!still) throw new Error('The switcher’s media pool takes PNG and JPEG pictures.')
+  if (!still) throw new Error(tr('The switcher’s media pool takes PNG and JPEG pictures.'))
   await atem!.upload(asset.name, still, player)
 }
 
@@ -306,7 +307,7 @@ const uploadStill = async (player: number, assetId: string): Promise<void> => {
  * and recording go to whichever does them.
  */
 const command = async (c: SwitcherCommand): Promise<void> => {
-  if (!c || typeof c !== 'object' || typeof c.kind !== 'string') throw new Error('The switcher has no such control.')
+  if (!c || typeof c !== 'object' || typeof c.kind !== 'string') throw new Error(tr('The switcher has no such control.'))
   switch (c.kind) {
     case 'program':
       return toProgram(requireSource(c.source), 'cut', MANUAL)
@@ -337,8 +338,8 @@ const command = async (c: SwitcherCommand): Promise<void> => {
       return
     case 'out': {
       const { outs, outSources } = state.switcher
-      if (!outs.some((o) => o.id === c.out)) throw new Error('The switcher has no such output.')
-      if (!outSources.some((s) => s.key === c.source)) throw new Error('That is not a source on the switcher.')
+      if (!outs.some((o) => o.id === c.out)) throw new Error(tr('The switcher has no such output.'))
+      if (!outSources.some((s) => s.key === c.source)) throw new Error(tr('That is not a source on the switcher.'))
       await ctx!.invoke('program:updateOutput', c.out, { liveSource: c.source })
       return
     }
@@ -440,7 +441,7 @@ const cutToGraphics = async (seq: number, since: number): Promise<void> => {
     return
   }
   remember(g.input, { ruleId: null, manual: false })
-  logChoice(g.input, 'A look filled the graphics screen', true)
+  logChoice(g.input, tr('A look filled the graphics screen'), true)
   watchGraphics(seq)
   publish()
 }
@@ -476,7 +477,7 @@ const backFromGraphics = async (): Promise<void> => {
     return publish()
   }
   remember(back, { ruleId: null, manual: false })
-  logChoice(back, 'The look left the graphics screen', true)
+  logChoice(back, tr('The look left the graphics screen'), true)
   publish()
 }
 
@@ -664,7 +665,7 @@ const lookOnline = async (frame: { image: string; tiles: Array<{ source: string;
   if (visionBusy || !ctx) return
   const ai = ctx.services.ai
   if (!ai?.configured()) {
-    state.auto.vision = { state: 'failed', error: 'Add an AI provider in Settings → AI providers, or set Vision to Offline.' }
+    state.auto.vision = { state: 'failed', error: tr('Add an AI provider in Settings → AI providers, or set Vision to Offline.') }
     publish()
     return
   }
@@ -703,7 +704,7 @@ const needEngine = (): boolean => {
  */
 const callEngine = async (call: string): Promise<unknown> => {
   const win = getStreamWindow()
-  if (!win) throw new Error('The stream window is not open.')
+  if (!win) throw new Error(tr('The stream window is not open.'))
   let end: (err: Error) => void = () => undefined
   const gone = new Promise<never>((_resolve, reject) => (end = reject))
   waiting.add(end)
@@ -725,7 +726,7 @@ const kickRecording = (): void => {
 const engineReady = async (): Promise<void> => {
   const until = Date.now() + ENGINE_WAIT_MS
   while (!state.engine.ready) {
-    if (Date.now() > until || !ctx) throw new Error('The stream window did not open.')
+    if (Date.now() > until || !ctx) throw new Error(tr('The stream window did not open.'))
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
 }
@@ -733,12 +734,12 @@ const engineReady = async (): Promise<void> => {
 const capture: StreamCapture = {
   async prepare(id, options) {
     const s = settings()
-    if (isAtem() && !s.atem.programDevice) throw new Error('Choose a Program device in Settings → Live.')
+    if (isAtem() && !s.atem.programDevice) throw new Error(tr('Choose a Program device in Settings → Live.'))
     held = state.run ? { width: state.run.width, height: state.run.height } : RESOLUTIONS[s.resolution]
     syncEngine()
     await engineReady()
     const kinds = (await callEngine(`prepare(${JSON.stringify({ take: id, ...held, fps: state.run?.fps ?? s.fps, ...options })})`)) as { video?: unknown; audio?: unknown } | undefined
-    if (!kinds || typeof kinds.video !== 'string') throw new Error('The stream window could not record.')
+    if (!kinds || typeof kinds.video !== 'string') throw new Error(tr('The stream window could not record.'))
     return { video: kinds.video, audio: typeof kinds.audio === 'string' ? kinds.audio : null }
   },
   async start(id) {
@@ -767,7 +768,7 @@ const engineGone = (): void => {
   unanswered = 0
   encoder?.kill()
   ctx?.services.recorder?.windowLost()
-  for (const end of waiting) end(new Error('The stream window stopped responding.'))
+  for (const end of waiting) end(new Error(tr('The stream window stopped responding.')))
   publish()
 }
 const watched = new WeakSet<object>()
@@ -949,22 +950,22 @@ const begin = async (): Promise<void> => {
   const s = settings()
   const key = ctx?.services.secrets?.getNamed('stream-key') ?? null
   const url = key ? ingestUrl(s, key) : null
-  if (!key || !url) throw new Error(s.service === 'custom' && !s.serverUrl ? 'Enter the server address in Settings → Live.' : 'Add the stream key in Settings → Live.')
-  if (isAtem() && !s.atem.programDevice) throw new Error('Choose a Program device in Settings → Live.')
+  if (!key || !url) throw new Error(s.service === 'custom' && !s.serverUrl ? tr('Enter the server address in Settings → Live.') : tr('Add the stream key in Settings → Live.'))
+  if (isAtem() && !s.atem.programDevice) throw new Error(tr('Choose a Program device in Settings → Live.'))
   const binary = await ensureEncoder()
   if (!wantLive) return
   startEncoder(binary, url, key)
 }
 
 const start = async (): Promise<StreamState> => {
-  if (!ctx) throw new Error('stream: not started')
+  if (!ctx) throw new Error(tr('stream: not started'))
   const s = settings()
   if (atemSends()) {
-    if (!atem?.connected) throw new Error('Connect to the switcher first.')
+    if (!atem?.connected) throw new Error(tr('Connect to the switcher first.'))
     const key = ctx.services.secrets?.getNamed('stream-key') ?? null
-    if (!key) throw new Error('Add the stream key in Settings → Live.')
+    if (!key) throw new Error(tr('Add the stream key in Settings → Live.'))
     const server = s.service === 'youtube' ? YOUTUBE_RTMP : s.serverUrl
-    if (!server) throw new Error('Enter the server address in Settings → Live.')
+    if (!server) throw new Error(tr('Enter the server address in Settings → Live.'))
     await atem.setStreamingService(server, key, s.service === 'youtube' ? 'YouTube' : 'Custom')
     await atem.command({ kind: 'streaming', on: true })
     return state
@@ -1154,8 +1155,8 @@ const mod: ServiceModule = {
     context.handle('stream:state', async () => state)
     context.handle('stream:graphicsCover', graphicsCover)
     context.handle('stream:setKey', async (key: string) => {
-      if (typeof key !== 'string' || !key.trim()) throw new Error('Paste the stream key.')
-      if (key.trim().length > 400 || /\s/.test(key.trim())) throw new Error('That is not a valid stream key.')
+      if (typeof key !== 'string' || !key.trim()) throw new Error(tr('Paste the stream key.'))
+      if (key.trim().length > 400 || /\s/.test(key.trim())) throw new Error(tr('That is not a valid stream key.'))
       await context.services.secrets?.setNamed('stream-key', key)
     })
     context.handle('stream:clearKey', async () => context.services.secrets?.clearNamed('stream-key'))
@@ -1172,7 +1173,7 @@ const mod: ServiceModule = {
     context.handle('stream:command', command)
     context.handle('stream:take', async () => {
       const choice = offered
-      if (!choice) throw new Error('There is no suggestion to take.')
+      if (!choice) throw new Error(tr('There is no suggestion to take.'))
       offered = null
       state.auto.suggestion = null
       state.auto.log = state.auto.log.map((l, i) => (i === 0 && l.source === choice.source ? { ...l, taken: true } : l))
@@ -1181,7 +1182,7 @@ const mod: ServiceModule = {
       publish()
     })
     context.handle('stream:setAutoMode', async (mode) => {
-      if (mode !== 'off' && mode !== 'assist' && mode !== 'auto') throw new Error('Automatic switching is Off, Assist or Auto.')
+      if (mode !== 'off' && mode !== 'assist' && mode !== 'auto') throw new Error(tr('Automatic switching is Off, Assist or Auto.'))
       await context.patchSettings({ stream: { auto: { mode } } })
     })
     context.handle('stream:visionFiles', async () => {

@@ -15,6 +15,7 @@
  * the encoder always sees its full thirty seconds, which is worth seventeen
  * points of word error rate on this church's own recording.
  */
+import { tr } from '../../../shared/i18n'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import path from 'node:path'
@@ -36,7 +37,7 @@ const freePort = (): Promise<number> =>
     probe.listen(0, '127.0.0.1', () => {
       const address = probe.address()
       const port = typeof address === 'object' && address ? address.port : 0
-      probe.close(() => (port ? resolve(port) : reject(new Error('no free port'))))
+      probe.close(() => (port ? resolve(port) : reject(new Error(tr('no free port')))))
     })
   })
 
@@ -304,7 +305,7 @@ export class LocalServer {
 
   /** One pass over one buffer. Returns what was heard, or throws with a reason. */
   async transcribe(wav: Buffer, opts: DecodeOptions = {}): Promise<Hypothesis> {
-    if (!this.url) throw new Error('The speech engine is not running.')
+    if (!this.url) throw new Error(tr('The speech engine is not running.'))
     const bytes = new Uint8Array(wav.byteLength)
     bytes.set(wav)
     const form = new FormData()
@@ -336,7 +337,7 @@ export class LocalServer {
       clearTimeout(timer)
     }
     if (!res.ok) {
-      throw new Error('The speech engine could not transcribe that audio.')
+      throw new Error(tr('The speech engine could not transcribe that audio.'))
     }
     const body = (await res.json().catch(() => null)) as {
       text?: unknown

@@ -140,6 +140,15 @@ export const AMBIGUOUS_ALIASES: ReadonlySet<string> = new Set([
   'apostles'
 ])
 
+/**
+ * A book's name that is an everyday word, and is one here: in small letters
+ * after "my", "the" or a number. "My job 9 to 5", "his job 24/7", "the numbers
+ * 1, 2 and 4" and "the acts 2 and 3 of the play" name no passage.
+ */
+export const isEverydayWord = (text: string, index: number, name: string): boolean =>
+  /^(?:numbers|job|acts|mark|kings|judges)$/.test(name.trim()) &&
+  /(?:^|[^a-z])(?:my|your|his|her|our|their|its|a|an|the|this|that|these|those|some|any|no|every|each|two|three|four|five|day|new|phone)\s+$/i.test(text.slice(Math.max(0, index - 12), index))
+
 /** Lowercase, drop punctuation, collapse whitespace away entirely. */
 export const normaliseBookKey = (s: string): string =>
   s
@@ -225,8 +234,28 @@ const buildCanon = (): BuiltCanon => {
 
 const canon = buildCanon()
 
-/** The 66 books in canonical order. */
+/** The 66 books as the King James divides them, whatever Bible is in use. */
+export const KJV_BOOKS: readonly BibleBook[] = Object.freeze(canon.books.map((book) => ({ ...book })))
+
+/** The 66 books in canonical order, their chapters and verses as the Bible in use divides them (`setNumbering`). */
 export const BOOKS: readonly BibleBook[] = Object.freeze(canon.books)
+
+/**
+ * The chapters and verses references are read against: those of the Bible in
+ * use, given its books, or the King James's again.
+ *
+ * Bibles in other languages divide some books elsewhere. In the Synodal the
+ * psalm with "Thy word is a lamp" is 118 and has 176 verses; the King James's
+ * 118 has 29, so "Псалом 118:105" was past the end, taken for a misheard
+ * number and never shown.
+ */
+export const setNumbering = (books: readonly BibleBook[] | null): void => {
+  for (const book of canon.books) {
+    const own = books?.find((b) => b.index === book.index) ?? KJV_BOOKS[book.index - 1]!
+    book.chapters = own.chapters
+    book.verseCounts = own.verseCounts
+  }
+}
 
 /** Total verses in the KJV (31,102). Used as a sanity check on imports. */
 export const TOTAL_VERSES: number = canon.books.reduce(
@@ -266,6 +295,9 @@ export const verseCount = (bookIndex: number, chapter: number): number => {
   if (!book || chapter < 1 || chapter > book.chapters) return 0
   return book.verseCounts[chapter - 1] ?? 0
 }
+
+/** The same in the King James, whatever Bible is in use. */
+export const kjvVerseCount = (bookIndex: number, chapter: number): number => KJV_BOOKS[bookIndex - 1]?.verseCounts[chapter - 1] ?? 0
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 

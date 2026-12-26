@@ -1,3 +1,4 @@
+import { tr } from '@shared/i18n'
 import { useEffect } from 'react'
 import { leaveRequested } from '@/hooks/useUnsavedWork'
 import { syncMacLights } from '@/lib/macLights'
@@ -64,7 +65,7 @@ export function useMainEvents(): void {
             setOverlay({ menuRequest: event.action })
             break
           case 'doc:import':
-            void pickAndImport().catch((err: unknown) => push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim()))
+            void pickAndImport().catch((err: unknown) => push('error', tr('Import failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim()))
             break
           case 'doc:restore': void window.autosermon['doc:restore'](); break
           // Asks first whether the media files go in (BackUpModal).
@@ -77,7 +78,7 @@ export function useMainEvents(): void {
                 ? ['item', s.activeItemId]
                 : null
             if (!target) {
-              push('info', 'Open a playlist or a presentation to export it.')
+              push('info', tr('Open a playlist or a presentation to export it.'))
               break
             }
             void window.autosermon['doc:export'](target[0], [target[1]])

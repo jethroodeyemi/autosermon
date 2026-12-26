@@ -67,9 +67,9 @@ describe('/bibles matches the desktop', () => {
 
   it('names the file types Import files accepts, and no others', () => {
     const filters = block(store, 'export const IMPORT_FILTERS', '\n]')
-    const lists = [...filters.matchAll(/name:\s*'([^']*)',\s*extensions:\s*\[([^\]]*)\]/g)].map((m) => ({
-      name: m[1],
-      extensions: [...m[2].matchAll(/'([^']*)'/g)].map((e) => e[1])
+    const lists = [...filters.matchAll(/(?:name:\s*'([^']*)'|get name\(\) \{ return tr\('([^']*)'\) \}),\s*extensions:\s*\[([^\]]*)\]/g)].map((m) => ({
+      name: m[1] ?? m[2],
+      extensions: [...m[3].matchAll(/'([^']*)'/g)].map((e) => e[1])
     }))
     // The first filter is every translation type at once; "All files" is last.
     const all = lists.find((l) => l.name === 'Bible translations')

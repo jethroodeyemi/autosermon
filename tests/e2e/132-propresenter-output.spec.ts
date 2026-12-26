@@ -91,7 +91,8 @@ test.describe('on Standard', () => {
     expect(existsSync(watched)).toBe(false)
     await invoke(pro.page, 'settings:patch', { integrations: { proPresenter: true, proPresenterFolder: watched } })
     await expect.poll(() => read('autosermon-text.txt'), { timeout: 10_000 }).toBe('Already up')
-    expect(read('autosermon-status.txt')).toBe('live')
+    // Each file is written on its own: the text is there a moment before the status.
+    await expect.poll(() => read('autosermon-status.txt'), { timeout: 10_000 }).toBe('live')
   })
 
   test('a message is its text, with no reference', async () => {

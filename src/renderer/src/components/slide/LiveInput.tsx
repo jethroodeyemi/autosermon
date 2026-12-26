@@ -17,6 +17,7 @@
  * zoomed, panned and tilted, or following the person in it. Its levels and
  * its focus, shutter and white balance are those set on the Live page.
  */
+import { tr } from '@shared/i18n'
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MediaCrop, VideoInput } from '@shared/types'
 import { pictureFilter, resolutionSize } from '@shared/inputs'
@@ -164,7 +165,7 @@ export const LiveInput: React.FC<{
       <div style={{ ...box, display: 'grid', placeItems: 'center', background: '#111', containerType: 'size' }} data-video-input-placeholder="">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5em', color: '#a1a1aa', fontSize: 'max(10px, 4cqmin)', textAlign: 'center', padding: 4 }}>
           <CameraIcon size={14} />
-          {input?.name ?? 'Video input'}
+          {input?.name ?? tr('Video input')}
         </span>
       </div>
     )
@@ -181,8 +182,8 @@ export const LiveInput: React.FC<{
       />
       {failure && device && showMissing && (
         <div style={{ ...FILL, display: 'grid', placeContent: 'center', gap: 2, padding: 6, textAlign: 'center', color: '#a1a1aa', fontSize: 12 }} data-video-input-failure={failure}>
-          <span>{failure === 'missing' ? `${input.name} is not connected` : `Could not open ${input.name}`}</span>
-          {failure !== 'missing' && <span style={{ fontSize: 11, color: '#71717a' }}>{failure === 'denied' ? 'Allow the camera in Settings → Inputs' : 'Close other apps using it'}</span>}
+          <span>{failure === 'missing' ? tr('{name} is not connected', { name: input.name }) : tr('Could not open {name}', { name: input.name })}</span>
+          {failure !== 'missing' && <span style={{ fontSize: 11, color: '#71717a' }}>{failure === 'denied' ? tr('Allow the camera in Settings → Inputs') : tr('Close other apps using it')}</span>}
         </div>
       )}
     </div>

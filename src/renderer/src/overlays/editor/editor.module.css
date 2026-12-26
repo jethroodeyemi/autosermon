@@ -954,7 +954,9 @@
   font-size: 12px;
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
-  min-width: 0;
+  /* No narrower than its word: a long one takes room from the short ones beside it. */
+  min-width: min-content;
+  white-space: nowrap;
 }
 .groupBtn:hover {
   color: var(--fg);

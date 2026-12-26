@@ -1,3 +1,4 @@
+import { tr } from '@shared/i18n'
 import type { EditCommand } from '@shared/chrome'
 import { isMac } from '@/lib/chord'
 import { isTypingTarget } from '@/lib/typing'
@@ -31,7 +32,7 @@ export function runEdit(command: EditCommand): void {
   }
   const { key, shift, mod } = KEYS[command]
   // The deck on the page showing: Presentation is kept, hidden, while another page shows (App.tsx Freeze).
-  const deck = document.querySelector<HTMLElement>('section[aria-label="Slide deck"]')
+  const deck = document.querySelector<HTMLElement>(`section[aria-label=${JSON.stringify(tr('Slide deck'))}]`)
   const shown = deck?.checkVisibility() ? deck : null
   const target = active && active !== document.body ? active : (shown ?? document.body)
   target.dispatchEvent(

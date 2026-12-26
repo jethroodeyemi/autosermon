@@ -154,7 +154,6 @@
   text-align: center;
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  word-break: normal;
 }
 textarea.field {
   field-sizing: content;

@@ -6,6 +6,8 @@
  * folded once, the first time it is searched, and kept while it is the same list.
  */
 
+import { folded } from '@shared/words'
+
 export interface SearchOption {
   value: string
   label: string
@@ -15,24 +17,21 @@ export interface SearchOption {
   sub?: string
 }
 
-/** Lower case without accents, so "cafe" finds "Café". */
-export const norm = (text: string): string => text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-
-const folded = new WeakMap<readonly SearchOption[], string[]>()
+const found = new WeakMap<readonly SearchOption[], string[]>()
 
 /** What each option is found by: its label, heading and second line, folded. */
 export const searchKeys = (options: readonly SearchOption[]): string[] => {
-  let keys = folded.get(options)
+  let keys = found.get(options)
   if (!keys) {
-    keys = options.map((o) => norm(`${o.label} ${o.group ?? ''} ${o.sub ?? ''}`))
-    folded.set(options, keys)
+    keys = options.map((o) => folded(`${o.label} ${o.group ?? ''} ${o.sub ?? ''}`))
+    found.set(options, keys)
   }
   return keys
 }
 
 /** The options `query` finds, in their order; with nothing typed, `none` first and then all of them. */
 export function filterOptions(options: readonly SearchOption[], query: string, none?: SearchOption): readonly SearchOption[] {
-  const q = norm(query.trim())
+  const q = folded(query.trim())
   if (!q) return none ? [none, ...options] : options
   const keys = searchKeys(options)
   return options.filter((_, i) => keys[i].includes(q))

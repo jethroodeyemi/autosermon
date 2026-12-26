@@ -8,6 +8,7 @@
  * at once (program:mediaTransport); where the video is comes from when it
  * went up and where it was paused, so this reads it without asking a screen.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { MediaTransport as Command, Slide } from '@shared/types'
 import { useStore } from '@/store'
@@ -168,17 +169,17 @@ export const MediaTransport: React.FC = () => {
     setDrag(null)
   }
 
-  const name = asset?.name.replace(/\.[^.]+$/, '') ?? (video ? 'Video' : '')
+  const name = asset?.name.replace(/\.[^.]+$/, '') ?? (video ? tr('Video') : '')
   const shown = drag ?? position
   const volume = useSliderSend(Math.round((video?.volume ?? (onSlide ? slideSound?.volume : undefined) ?? 1) * 100), (level) =>
     send({ action: 'volume', level: level / 100 })
   )
 
   return (
-    <div className={r.transport} data-media-transport="" aria-label="Media controls">
+    <div className={r.transport} data-media-transport="" aria-label={tr('Media controls')}>
       <div className={r.transportHead}>
         <span className={cx(r.transportName, !video && r.transportIdle)} title={asset?.name}>
-          {video ? name : onSlide ? 'Video on the slide' : 'No video playing'}
+          {video ? name : onSlide ? tr('Video on the slide') : tr('No video playing')}
         </span>
         {video && (
           <span className={r.transportTime} data-media-time="">
@@ -190,8 +191,8 @@ export const MediaTransport: React.FC = () => {
       <input
         type="range"
         className={r.transportBar}
-        aria-label="Position"
-        title="Position"
+        aria-label={tr('Position')}
+        title={tr('Position')}
         min={0}
         max={length ? Math.max(0.1, length) : 1}
         step={0.1}
@@ -202,18 +203,18 @@ export const MediaTransport: React.FC = () => {
         onKeyUp={commitDrag}
         onBlur={commitDrag}
       />
-      <div className={r.transportButtons} role="toolbar" aria-label="Playback">
-        <button type="button" className={r.transportBtn} title="Restart" aria-label="Restart" disabled={!video} onClick={() => send({ action: 'restart' })}>
+      <div className={r.transportButtons} role="toolbar" aria-label={tr('Playback')}>
+        <button type="button" className={r.transportBtn} title={tr('Restart')} aria-label={tr('Restart')} disabled={!video} onClick={() => send({ action: 'restart' })}>
           <RestartIcon />
         </button>
-        <button type="button" className={r.transportBtn} title="Back 10 seconds" aria-label="Back 10 seconds" disabled={!video} onClick={() => send({ action: 'skip', seconds: -10 })}>
+        <button type="button" className={r.transportBtn} title={tr('Back 10 seconds')} aria-label={tr('Back 10 seconds')} disabled={!video} onClick={() => send({ action: 'skip', seconds: -10 })}>
           <BackIcon />
         </button>
         <button
           type="button"
           className={cx(r.transportBtn, r.transportPlay)}
-          title={playable ? 'Play' : 'Pause'}
-          aria-label={playable ? 'Play' : 'Pause'}
+          title={playable ? tr('Play') : tr('Pause')}
+          aria-label={playable ? tr('Play') : tr('Pause')}
           disabled={!video}
           /*
            * A clip that has run to its end plays again from the start. Play
@@ -224,15 +225,15 @@ export const MediaTransport: React.FC = () => {
         >
           {playable ? <PlayIcon /> : <PauseIcon />}
         </button>
-        <button type="button" className={r.transportBtn} title="Forward 10 seconds" aria-label="Forward 10 seconds" disabled={!video} onClick={() => send({ action: 'skip', seconds: 10 })}>
+        <button type="button" className={r.transportBtn} title={tr('Forward 10 seconds')} aria-label={tr('Forward 10 seconds')} disabled={!video} onClick={() => send({ action: 'skip', seconds: 10 })}>
           <ForwardIcon />
         </button>
         <span className="spacer" />
         <button
           type="button"
           className={cx(r.transportBtn, loop && video && r.transportOn)}
-          title="Loop"
-          aria-label="Loop"
+          title={tr('Loop')}
+          aria-label={tr('Loop')}
           aria-pressed={Boolean(video) && loop}
           disabled={!video}
           onClick={() => send({ action: 'loop', on: !loop })}
@@ -242,8 +243,8 @@ export const MediaTransport: React.FC = () => {
         <button
           type="button"
           className={cx(r.transportBtn, soundOn && r.transportOn)}
-          title={soundOn ? 'Sound on the audience screens' : 'Sound off'}
-          aria-label="Sound"
+          title={soundOn ? tr('Sound on the audience screens') : tr('Sound off')}
+          aria-label={tr('Sound')}
           aria-pressed={soundOn}
           disabled={!video && !onSlide}
           onClick={() => send({ action: 'sound', on: !soundOn })}
@@ -253,8 +254,8 @@ export const MediaTransport: React.FC = () => {
         <input
           type="range"
           className={r.transportVolume}
-          aria-label="Volume"
-          title="Volume"
+          aria-label={tr('Volume')}
+          title={tr('Volume')}
           min={0}
           max={100}
           step={1}
@@ -265,7 +266,7 @@ export const MediaTransport: React.FC = () => {
           onKeyUp={volume.commit}
           onBlur={volume.commit}
         />
-        <button type="button" className={r.transportBtn} title="Clear media" aria-label="Clear media" disabled={!media} onClick={() => void clearMedia()}>
+        <button type="button" className={r.transportBtn} title={tr('Clear media')} aria-label={tr('Clear media')} disabled={!media} onClick={() => void clearMedia()}>
           <ClearIcon />
         </button>
       </div>

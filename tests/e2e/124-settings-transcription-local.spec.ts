@@ -413,7 +413,8 @@ test.describe('the model list', () => {
     // The app and this runner are on the same computer.
     const short = cpus().length < quickDef.minThreads
     const rows = h.page.locator('[class*="listRow"]').filter({ hasText: /^NVIDIA/ })
-    await expect(rows).toHaveCount(2)
+    await expect(rows).toHaveCount(3)
+    await expect(rows.filter({ hasText: 'multilingual' })).toContainText('NVIDIA Nemotron 3.5 + Parakeet')
     await expect(rows.nth(0)).toContainText('NVIDIA Nemotron + Parakeet')
     const quick = rows.nth(1)
     await expect(quick).toContainText(quickDef.name)

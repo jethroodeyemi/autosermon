@@ -11,6 +11,7 @@
  * Pure: main/services/go-to-next.ts runs the clock, and the desk shows the
  * times on the cards.
  */
+import { decimalMark, inSeconds } from './units'
 import type { Id, ProgramContent, ServiceItem, Slide } from './types'
 import { playbackOrder, slidePosition, stepSlide, type SlideContent } from './stage'
 
@@ -142,7 +143,7 @@ export const goToNextMarks = (item: ServiceItem): ReadonlyMap<Id, GoToNextMark> 
 
 /** A time as the cards and the menu write it: 10 s, and 2:30 from 100 seconds on. */
 export const goToNextLabel = (seconds: number): string => {
-  if (seconds < 100) return `${seconds} s`
+  if (seconds < 100) return inSeconds(String(seconds).replace('.', decimalMark()))
   const whole = Math.round(seconds)
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }

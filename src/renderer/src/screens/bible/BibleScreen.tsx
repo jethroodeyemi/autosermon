@@ -3,6 +3,7 @@
  * browser in the middle, and the shared program + live transcript rail on the
  * right.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
 import { PanelGroup, type PanelSpec } from '@/components/layout/Panels'
@@ -45,8 +46,8 @@ const CENTRE_PANEL_IDS = CENTRE_PANELS.map((p) => p.id)
  * found. Nothing in it is a conversation. The store still calls it 'chat'.
  */
 const TABS: Array<{ value: VerseTab; label: string; title: string }> = [
-  { value: 'chat', label: 'Search', title: 'Search scripture' },
-  { value: 'bible', label: 'Bible', title: 'Chapter browser' }
+  { value: 'chat', get label() { return tr('Search') }, get title() { return tr('Search scripture') } },
+  { value: 'bible', get label() { return tr('Bible') }, get title() { return tr('Chapter browser') } }
 ]
 
 export const BibleScreen: React.FC = () => {
@@ -153,7 +154,7 @@ export const BibleScreen: React.FC = () => {
                 key={id}
                 type="button"
                 className={s.quickTrans}
-                title={`Switch to ${id}`}
+                title={tr('Switch to {translation}', { translation: id })}
                 onClick={() => void setTranslation(id)}
               >
                 {id}
@@ -164,7 +165,7 @@ export const BibleScreen: React.FC = () => {
           <button
             type="button"
             className={cx(s.transBtn, pickerOpen && s.transBtnOn)}
-            title="Change Bible translation"
+            title={tr('Change Bible translation')}
             aria-expanded={pickerOpen}
             onClick={() => setPickerOpen((o) => !o)}
           >
@@ -172,9 +173,9 @@ export const BibleScreen: React.FC = () => {
           </button>
 
           {verseTab === 'chat' && (
-            <label className={s.checkLabel} title="Add searched verses to history" style={{ marginLeft: 8 }}>
+            <label className={s.checkLabel} title={tr('Add searched verses to history')} style={{ marginLeft: 8 }}>
               <input type="checkbox" checked={updateHistory} onChange={(e) => setUpdateHistory(e.target.checked)} />
-              Update history
+              {tr('Update history')}
             </label>
           )}
 
@@ -194,9 +195,9 @@ export const BibleScreen: React.FC = () => {
 
         {error && !loading && (
           <div className={s.screenError}>
-            <span style={{ flex: 1 }}>Could not load translations. {error}</span>
+            <span style={{ flex: 1 }}>{tr('Could not load translations. {reason}', { reason: error })}</span>
             <Button size="xs" onClick={() => reload()}>
-              Retry
+              {tr('Retry')}
             </Button>
           </div>
         )}

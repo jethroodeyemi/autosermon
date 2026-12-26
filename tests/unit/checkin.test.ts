@@ -70,6 +70,7 @@ describe('what a check-in says', () => {
 
   it('names the Store’s copy, the portable one, and the website’s installers', () => {
     expect(installSource({ windowsStore: true, env: {} })).toBe('store')
+    expect(installSource({ mas: true, env: {} })).toBe('store')
     expect(installSource({ env: { PORTABLE_EXECUTABLE_DIR: 'C:\\Tools' } })).toBe('portable')
     expect(installSource({ env: {} })).toBe('website')
   })

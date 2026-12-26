@@ -11,6 +11,7 @@
  * Detected rail and the AI notes panel mark it, and the slide it becomes
  * carries the mark into the library.
  */
+import { tr } from '@shared/i18n'
 import type { AiNote, Slide } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 
@@ -18,7 +19,7 @@ import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 export const heldBack = (note: AiNote): boolean => note.screenable === false
 
 /** What the panels and the slide list call it. */
-export const HELD_BACK = 'Held back'
+export const heldBackLabel = () => tr('Held back')
 
 /**
  * A note filed as a slide.
@@ -34,5 +35,5 @@ export const noteSlide = (note: AiNote): Slide =>
   textSlide(note.text, {
     kind: 'scripture',
     background: gradientBg(PRESET_BACKGROUNDS[2]),
-    ...(heldBack(note) ? { title: HELD_BACK } : {})
+    ...(heldBack(note) ? { title: heldBackLabel() } : {})
   })

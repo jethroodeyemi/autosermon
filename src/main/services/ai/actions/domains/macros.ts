@@ -2,6 +2,7 @@
  * Macros (a set of actions run together at one click, as on a slide) and the
  * collections the Macros tab sorts them into.
  */
+import { tr, trn } from '../../../../../shared/i18n'
 import { MACRO_COLORS, MACRO_ICONS, copyOfMacro, isMacroIcon, macroColor, newMacro, nextMacroName, withMacroAdded, withMacroAt, withMacroMoved } from '@shared/macros'
 import { actionKey, describeSlideAction, type ActionNames } from '@shared/slide-actions'
 import { copyName } from '@shared/copy-name'
@@ -79,7 +80,7 @@ export const macroActions: ActionSpec[] = [
       if (a.icon !== undefined) macro.icon = iconFrom(a.icon)
       if (typeof a.startup === 'boolean') macro.startup = a.startup
       const saved = await saveMacro(env, macro, null, collection?.id)
-      return { summary: `Made the macro ${q(saved.name)}`, data: summaryOf(saved, await actionNamesFor(env)) }
+      return { summary: tr('Made the macro {name}', { name: q(saved.name) }), data: summaryOf(saved, await actionNamesFor(env)) }
     }
   },
   {
@@ -106,7 +107,7 @@ export const macroActions: ActionSpec[] = [
       const macro = await R.macro(env, a.macroId)
       const gone = goneFrom(macro, a, env)
       const names = await actionNamesFor(env)
-      return gone.length ? [`Take ${andList(gone.map((x) => describeSlideAction(x, names)))} out of ${q(macro.name)}`] : []
+      return gone.length ? [tr('Take {actions} out of {name}', { actions: andList(gone.map((x) => describeSlideAction(x, names))), name: q(macro.name) })] : []
     },
     async run(a, env) {
       const before = await R.macro(env, a.macroId)
@@ -126,7 +127,7 @@ export const macroActions: ActionSpec[] = [
         next.actions.splice(at, 0, ...added)
       }
       const saved = await saveMacro(env, next, before)
-      return { summary: `Updated the macro ${q(saved.name)}`, data: summaryOf(saved, await actionNamesFor(env)) }
+      return { summary: tr('Updated the macro {name}', { name: q(saved.name) }), data: summaryOf(saved, await actionNamesFor(env)) }
     }
   },
   {
@@ -150,7 +151,7 @@ export const macroActions: ActionSpec[] = [
         for (const c of holding) next = withMacroAt(next, c.id, saved.id, c.macroIds.indexOf(source.id) + 1)
         await env.ctx.invoke('macros:saveCollections', next)
       }
-      return { summary: `Copied ${q(source.name)} as ${q(saved.name)}`, data: summaryOf(saved, await actionNamesFor(env)) }
+      return { summary: tr('Copied {name} as {name2}', { name: q(source.name), name2: q(saved.name) }), data: summaryOf(saved, await actionNamesFor(env)) }
     }
   },
   {
@@ -162,7 +163,7 @@ export const macroActions: ActionSpec[] = [
     ipc: ['macros:delete'],
     args: object({ macroId: id('Macro') }),
     async describeCall(a, env) {
-      return `Delete the macro ${q((await R.macro(env, a.macroId)).name)}`
+      return tr('Delete the macro {name}', { name: q((await R.macro(env, a.macroId)).name) })
     },
     async run(a, env) {
       const macro = await R.macro(env, a.macroId)
@@ -170,7 +171,7 @@ export const macroActions: ActionSpec[] = [
       remember(env, 'macroCollections', 'macroCollections', await R.macroCollections(env))
       remember(env, 'macro', macro.id, macro, true)
       await env.ctx.invoke('macros:delete', macro.id)
-      return { summary: `Deleted the macro ${q(macro.name)}` }
+      return { summary: tr('Deleted the macro {name}', { name: q(macro.name) }) }
     }
   },
   {
@@ -184,7 +185,7 @@ export const macroActions: ActionSpec[] = [
     async run(a, env) {
       const macro = await R.macro(env, a.macroId)
       const ran = await env.ctx.invoke('program:triggerMacro', macro.id)
-      return { summary: `Ran ${q(macro.name)} (${ran} action${ran === 1 ? '' : 's'})`, data: { macroId: macro.id, actions: ran } }
+      return { summary: trn(ran, 'Ran {name} ({n} action)', 'Ran {name} ({n} actions)', { name: q(macro.name) }), data: { macroId: macro.id, actions: ran } }
     }
   },
   {
@@ -202,8 +203,8 @@ export const macroActions: ActionSpec[] = [
       name: opt(str('Its name (create, rename).'))
     }),
     async describeCall(a, env) {
-      if (a.op !== 'delete') return a.op === 'create' ? 'Make a macro collection' : 'Rename a macro collection'
-      return `Delete the macro collection ${q((await R.macroCollection(env, a.collectionId)).name)}`
+      if (a.op !== 'delete') return a.op === 'create' ? tr('Make a macro collection') : tr('Rename a macro collection')
+      return tr('Delete the macro collection {name}', { name: q((await R.macroCollection(env, a.collectionId)).name) })
     },
     async run(a, env) {
       const collections = await R.macroCollections(env)
@@ -212,18 +213,18 @@ export const macroActions: ActionSpec[] = [
         if (!name) throw new ActionError('name is required to make a collection.')
         const made: MacroCollection = { id: makeId(), name, macroIds: [] }
         await saveCollections(env, [...collections, made])
-        return { summary: `Made the macro collection ${q(name)}`, data: { collectionId: made.id } }
+        return { summary: tr('Made the macro collection {name}', { name: q(name) }), data: { collectionId: made.id } }
       }
       if (!a.collectionId) throw new ActionError('collectionId is required to rename or delete a collection.')
       const target = await R.macroCollection(env, a.collectionId)
       if (a.op === 'rename') {
         if (!name) throw new ActionError('name is required to rename a collection.')
         await saveCollections(env, collections.map((c) => (c.id === target.id ? { ...c, name } : c)))
-        return { summary: `Renamed ${q(target.name)} to ${q(name)}`, data: { collectionId: target.id } }
+        return { summary: tr('Renamed {name} to {name2}', { name: q(target.name), name2: q(name) }), data: { collectionId: target.id } }
       }
       if (collections.length < 2) throw new ActionError('There is always one collection: make another before deleting this one.')
       await saveCollections(env, collections.filter((c) => c.id !== target.id))
-      return { summary: `Deleted the macro collection ${q(target.name)}` }
+      return { summary: tr('Deleted the macro collection {name}', { name: q(target.name) }) }
     }
   },
   {
@@ -258,7 +259,12 @@ export const macroActions: ActionSpec[] = [
       } else next = withMacroAdded(collections, target.id, macro.id)
       if (typeof a.at === 'number' && a.mode !== 'remove') next = withMacroAt(next, target.id, macro.id, Math.round(a.at) - 1)
       await saveCollections(env, next)
-      const done = a.mode === 'remove' ? `Took ${q(macro.name)} out of ${q(target.name)}` : `${a.mode === 'move' ? 'Moved' : 'Added'} ${q(macro.name)} to ${q(target.name)}`
+      const done = 
+        a.mode === 'remove'
+          ? tr('Took {name} out of {collection}', { name: q(macro.name), collection: q(target.name) })
+          : a.mode === 'move'
+            ? tr('Moved {name} to {collection}', { name: q(macro.name), collection: q(target.name) })
+            : tr('Added {name} to {collection}', { name: q(macro.name), collection: q(target.name) })
       return { summary: done, data: { macroId: macro.id, collectionId: target.id } }
     }
   }

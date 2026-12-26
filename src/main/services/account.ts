@@ -11,6 +11,8 @@
  * counting so a spent allowance still holds. What it will not do is fail
  * closed — if the gateway is unreachable, the operator keeps the plan they had.
  */
+import { tr } from '../../shared/i18n'
+import { serverText } from '../../shared/server-texts'
 import { randomUUID } from 'node:crypto'
 import { app, shell, safeStorage } from 'electron'
 import { readFile, writeFile, unlink } from 'node:fs/promises'
@@ -28,6 +30,7 @@ import {
   type GateResult,
   type Usage
 } from '../../shared/entitlements'
+import { refuseSales } from '../app-store'
 import { parsePlan, parsePlanCatalog, storedCatalog, wirePlan, type StoredCatalog, type WirePlan } from '../../shared/plan-catalog'
 import type { ServiceContext, ServiceModule } from '../context'
 import { renameWhenFree } from '../rename'
@@ -273,7 +276,7 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
   if (opts.body !== undefined) headers['content-type'] = 'application/json'
   if (opts.auth) {
     const bearer = await accessToken()
-    if (!bearer) throw new Error('Not signed in.')
+    if (!bearer) throw new Error(tr('Not signed in.'))
     headers.authorization = `Bearer ${bearer}`
   }
 
@@ -314,14 +317,14 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
       const message =
         fromBody ??
         (res.status >= 500
-          ? 'The AutoSermon server is not answering. Try again in a moment.'
-          : 'Something went wrong. Try again.')
-      throw Object.assign(new Error(message), { status: res.status })
+          ? tr('The AutoSermon server is not answering. Try again in a moment.')
+          : tr('Something went wrong. Try again.'))
+      throw Object.assign(new Error(serverText(message)), { status: res.status })
     }
 
     if (parseFailed) {
       throw Object.assign(
-        new Error('Could not reach the AutoSermon server. Check the internet connection.'),
+        new Error(tr('Could not reach the AutoSermon server. Check the internet connection.')),
         { status: res.status }
       )
     }
@@ -367,7 +370,7 @@ const refreshAccess = async (): Promise<string | null> => {
     // not throw away a working session in the middle of a service.
     if (status === 401 || status === 403) {
       log.warn('account: the stored sign-in was rejected; signing out')
-      await hardSignOut('Your session expired. Sign in again.')
+      await hardSignOut(tr('Your session expired. Sign in again.'))
       notifyRevoked()
     }
     return null
@@ -504,7 +507,7 @@ const syncOnce = async (confirming = false): Promise<AccountState> => {
     if (status === 401 || status === 403) {
       log.warn('account: this device was signed out from the workspace')
       access = null
-      await hardSignOut('This device was signed out from your workspace.')
+      await hardSignOut(tr('This device was signed out from your workspace.'))
       notifyRevoked()
       return state
     }
@@ -542,9 +545,9 @@ const deviceLabel = (ctx: ServiceContext): string => {
  * sign-in sends the name again, so one that could not be sent now is sent then.
  */
 const renameDevice = async (ctx: ServiceContext, raw: unknown): Promise<{ name: string; synced: boolean }> => {
-  if (typeof raw !== 'string') throw new Error('Enter a name for this computer.')
+  if (typeof raw !== 'string') throw new Error(tr('Enter a name for this computer.'))
   const name = cleanDeviceName(raw)
-  if (!name) throw new Error('Enter a name for this computer.')
+  if (!name) throw new Error(tr('Enter a name for this computer.'))
   await ctx.patchSettings({ account: { deviceName: name } })
   if (!refreshToken) return { name, synced: false }
   try {
@@ -589,7 +592,7 @@ const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: st
   const poll = async (): Promise<void> => {
     if (abort.aborted) return
     if (Date.now() > deadline) {
-      ctx.emit({ type: 'account:signInResult', ok: false, message: 'The sign-in code expired. Try again.' })
+      ctx.emit({ type: 'account:signInResult', ok: false, message: tr('The sign-in code expired. Try again.') })
       stopPolling()
       return
     }
@@ -603,7 +606,7 @@ const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: st
       access = null
       await syncEntitlements()
       ctx.emit({ type: 'account:signInResult', ok: true })
-      ctx.toast('success', `Signed in as ${state.email ?? 'your account'}.`)
+      ctx.toast('success', state.email ? tr('Signed in as {email}.', { email: state.email }) : tr('Signed in as your account.'))
       stopPolling()
     } catch (err) {
       if (abort.aborted) return
@@ -613,7 +616,7 @@ const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: st
         pollTimer = setTimeout(() => void poll(), interval)
         return
       }
-      const message = err instanceof Error ? err.message : 'Sign-in failed.'
+      const message = err instanceof Error ? err.message : tr('Sign-in failed.')
       ctx.emit({ type: 'account:signInResult', ok: false, message })
       stopPolling()
     }
@@ -635,9 +638,9 @@ let clerk: ClerkSession | null = null
 
 const requireClerk = (): ClerkSession => {
   if (!CLERK_FRONTEND_API) {
-    throw new Error('In-app sign-in is not available. Use the browser instead.')
+    throw new Error(tr('In-app sign-in is not available. Use the browser instead.'))
   }
-  if (!clerk) throw new Error('The sign-in expired. Start again.')
+  if (!clerk) throw new Error(tr('The sign-in expired. Start again.'))
   return clerk
 }
 
@@ -664,7 +667,7 @@ const adopt = async (ctx: ServiceContext, sessionToken: string): Promise<void> =
   await syncEntitlements()
   clerk = null
   ctx.emit({ type: 'account:signInResult', ok: true })
-  ctx.toast('success', `Signed in as ${state.email ?? 'your account'}.`)
+  ctx.toast('success', state.email ? tr('Signed in as {email}.', { email: state.email }) : tr('Signed in as your account.'))
 }
 
 const asFormStep = async (ctx: ServiceContext, step: SignInStep): Promise<FormStep> => {
@@ -679,12 +682,12 @@ const asFormStep = async (ctx: ServiceContext, step: SignInStep): Promise<FormSt
 /** Clerk's own wording is better than anything generic we could substitute. */
 const asError = (err: unknown): Error => {
   if (err instanceof ClerkError) return new Error(err.message)
-  return err instanceof Error ? err : new Error('Sign-in failed.')
+  return err instanceof Error ? err : new Error(tr('Sign-in failed.'))
 }
 
 const formSignIn = async (ctx: ServiceContext, email: string, password: string): Promise<FormStep> => {
   if (!CLERK_FRONTEND_API) {
-    throw new Error('In-app sign-in is not available. Use the browser instead.')
+    throw new Error(tr('In-app sign-in is not available. Use the browser instead.'))
   }
   stopPolling()
   clerk = new ClerkSession(CLERK_FRONTEND_API)
@@ -718,7 +721,7 @@ const formSubmitCode = async (
 
 const formBeginReset = async (email: string): Promise<FormStep> => {
   if (!CLERK_FRONTEND_API) {
-    throw new Error('In-app sign-in is not available. Use the browser instead.')
+    throw new Error(tr('In-app sign-in is not available. Use the browser instead.'))
   }
   clerk = new ClerkSession(CLERK_FRONTEND_API)
   try {
@@ -821,12 +824,14 @@ const mod: ServiceModule = {
      * so the plan is bought for the account this machine is signed into — and
      * never handles a card itself.
      */
-    ctx.handle('account:checkout', async (plan: string) =>
-      call<{ url: string }>('/api/v1/billing/checkout', { method: 'POST', body: { plan }, auth: true })
-    )
-    ctx.handle('account:billingPortal', async () =>
-      call<{ url: string }>('/api/v1/billing/portal', { method: 'POST', auth: true })
-    )
+    ctx.handle('account:checkout', async (plan: string) => {
+      refuseSales()
+      return call<{ url: string }>('/api/v1/billing/checkout', { method: 'POST', body: { plan }, auth: true })
+    })
+    ctx.handle('account:billingPortal', async () => {
+      refuseSales()
+      return call<{ url: string }>('/api/v1/billing/portal', { method: 'POST', auth: true })
+    })
 
     ctx.handle('account:cancelSignIn', async () => {
       stopPolling()
@@ -853,6 +858,7 @@ const mod: ServiceModule = {
     ctx.handle('account:renameDevice', async (name: string) => renameDevice(ctx, name))
 
     ctx.handle('account:openWorkspace', async (page) => {
+      if (page === 'billing') refuseSales()
       const path = page === 'billing' ? '/workspace/billing' : page === 'download' ? '/workspace/download' : '/workspace'
       await shell.openExternal(`${GATEWAY}${path}`)
     })

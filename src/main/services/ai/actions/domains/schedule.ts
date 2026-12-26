@@ -4,7 +4,9 @@
  * schedule's switches, and running a service through the header's Run
  * service. The timers themselves are domains/timers.ts.
  */
+import { tr, trn } from '../../../../../shared/i18n'
 import { copyName } from '@shared/copy-name'
+import { folded, nameWords } from '@shared/words'
 import { makeId } from '@shared/defaults'
 import { SESSION_TIMER_ID, scheduleTimer } from '@shared/timers'
 import { AUTO_LIVE_KINDS, SCHEDULE_VERSION, SEGMENT_KINDS, segmentKind } from '@shared/types'
@@ -21,7 +23,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 const SESSION_KEYS = ['id', 'name', 'minutes', 'seconds', 'durationMinutes', 'start', 'kind', 'minister', 'notes', 'trigger', 'playlistId', 'presentationId', 'autoLive']
 
-const scheduleLink = (scheduleId?: string) => link('Schedule', { kind: 'schedule', ...(scheduleId ? { id: scheduleId } : {}) })
+const scheduleLink = (scheduleId?: string) => link(tr('Schedule'), { kind: 'schedule', ...(scheduleId ? { id: scheduleId } : {}) })
 
 /** A session from a description, laid over the one it replaces when there is one. */
 const buildSession = async (spec: unknown, env: ActionEnv, current: Session | null, path: string): Promise<Session> => {
@@ -189,8 +191,8 @@ const applyStartsAt = (sessions: Session[], startsAt: StartsAt | null): Session[
 /** Items a session's trigger could put up: ones whose names share a word with it, else the presentations. */
 const triggerCandidates = async (env: ActionEnv, sessionName: string): Promise<unknown[]> => {
   const items = (await R.allItems(env)).filter((i) => i.slides.length > 0)
-  const words = sessionName.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2)
-  const named = items.filter((i) => words.some((w) => i.name.toLowerCase().includes(w)))
+  const words = nameWords(sessionName)
+  const named = items.filter((i) => words.some((w) => folded(i.name).includes(w)))
   const pool = (named.length ? named : items.filter((i) => i.kind === 'presentation' || i.kind === 'assets')).slice(0, 5)
   return pool.map((i) => ({
     itemId: i.id,
@@ -286,7 +288,9 @@ const loadedService = async (env: ActionEnv, ref: unknown): Promise<Schedule> =>
 }
 
 /** A session for a card: “Sermon” (35 min, 10:53). */
-const sessionLabel = (s: Session): string => `${q(s.name)} (${minutesOf(s)} min${s.start ? `, ${s.start}` : ''})`
+const sessionLabel = (s: Session): string =>   s.start
+    ? tr('{name} ({minutes} min, {time})', { name: q(s.name), minutes: minutesOf(s), time: s.start })
+    : tr('{name} ({minutes} min)', { name: q(s.name), minutes: minutesOf(s) })
 
 /** What a session is, for comparing: the fields the operator sets. */
 const sessionFacts = (env: ActionEnv, s: Session): Record<string, unknown> => ({
@@ -306,19 +310,19 @@ const sessionLosses = (env: ActionEnv, before: Session[], after: Session[]): str
   const lines: string[] = []
   const kept = new Map(after.map((s) => [s.id, s]))
   const gone = before.filter((s) => !kept.has(s.id))
-  if (gone.length) lines.push(`take out ${andList(gone.map(sessionLabel))}`)
+  if (gone.length) lines.push(tr('take out {sessions}', { sessions: andList(gone.map(sessionLabel)) }))
   const order = (list: Session[]): string[] => list.filter((s) => before.some((b) => b.id === s.id)).map((s) => s.id)
   const was = order(before)
   const now = order(after)
   if (was.join('|') !== now.join('|')) {
     const name = (id: string): string => before.find((s) => s.id === id)?.name ?? id
-    lines.push(`reorder ${was.map(name).join(', ')} → ${now.map(name).join(', ')}`)
+    lines.push(tr('reorder {before} → {after}', { before: was.map(name).join(', '), after: now.map(name).join(', ') }))
   }
   for (const s of before) {
     const next = kept.get(s.id)
     if (!next) continue
     const changes = fieldChanges(sessionFacts(env, s), sessionFacts(env, next), undefined, { filledOnly: true })
-    if (s.name !== next.name) changes.unshift(`renamed ${q(next.name)}`)
+    if (s.name !== next.name) changes.unshift(tr('renamed {name}', { name: q(next.name) }))
     if (changes.length) lines.push(`${q(s.name)}: ${changes.join(', ')}`)
   }
   return lines
@@ -347,7 +351,7 @@ export const scheduleActions: ActionSpec[] = [
     async run(_a, env) {
       await env.ctx.invoke('timer:next')
       const state = await env.ctx.invoke('timer:state')
-      return { summary: state.currentSessionName ? `Moved on to ${q(state.currentSessionName)}` : 'Moved the schedule on' }
+      return { summary: state.currentSessionName ? tr('Moved on to {currentSessionName}', { currentSessionName: q(state.currentSessionName) }) : tr('Moved the schedule on') }
     }
   },
   {
@@ -369,7 +373,7 @@ export const scheduleActions: ActionSpec[] = [
       for (const key of ['autoPlay', 'useDurations', 'triggerOnce', 'overrunPolicy']) if (a[key] !== undefined) patch[key] = a[key]
       if (!Object.keys(patch).length) throw new ActionError('Give at least one switch.')
       await env.ctx.invoke('timer:set', patch)
-      return { summary: `Set the schedule’s ${Object.keys(patch).join(', ')}` }
+      return { summary: tr('Updated the schedule’s settings') }
     }
   },
   {
@@ -382,7 +386,7 @@ export const scheduleActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('timer:resetTriggers')
-      return { summary: 'Re-armed the slide triggers' }
+      return { summary: tr('Re-armed the slide triggers') }
     }
   },
   {
@@ -400,7 +404,7 @@ export const scheduleActions: ActionSpec[] = [
       }
       await env.ctx.invoke('timer:startSession', id)
       const state = await env.ctx.invoke('timer:state')
-      return { summary: `Started ${q(state.currentSessionName ?? 'the session')}`, link: scheduleLink() }
+      return { summary: tr('Started {name}', { name: q(state.currentSessionName ?? 'the session') }), link: scheduleLink() }
     }
   },
 
@@ -433,7 +437,9 @@ export const scheduleActions: ActionSpec[] = [
       const made: Schedule = { id: makeId(), name: String(a.name).trim() || 'New schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }
       const { saved, loaded } = await saveSchedule(env, await onTimer(env, made, a.timerId), null, a.load !== false)
       return {
-        summary: `Made the schedule ${q(saved.name)} with ${saved.sessions.length} session${saved.sessions.length === 1 ? '' : 's'} (${totalMinutes(saved.sessions)} min)${loaded ? ', and loaded it' : ''}`,
+        summary: loaded
+          ? trn(saved.sessions.length, 'Made the schedule {name} with {n} session ({minutes} min), and loaded it', 'Made the schedule {name} with {n} sessions ({minutes} min), and loaded it', { name: q(saved.name), minutes: totalMinutes(saved.sessions) })
+          : trn(saved.sessions.length, 'Made the schedule {name} with {n} session ({minutes} min)', 'Made the schedule {name} with {n} sessions ({minutes} min)', { name: q(saved.name), minutes: totalMinutes(saved.sessions) }),
         data: { scheduleId: saved.id, timer: timerOf(env, saved), totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
         link: scheduleLink(saved.id),
         effects: loaded ? [effect('load_schedule', { id: saved.id })] : []
@@ -461,7 +467,7 @@ export const scheduleActions: ActionSpec[] = [
       const before = await scheduleOf(env, a.scheduleId)
       const sessions = await plannedSessions(env, before, a.sessions, a.startsAt)
       const lines = sessionLosses(env, before.sessions, sessions)
-      return lines.length ? [`Rewrite the schedule ${q(before.name)}`, ...lines] : []
+      return lines.length ? [tr('Rewrite the schedule {name}', { name: q(before.name) }), ...lines] : []
     },
     async run(a, env) {
       const before = await scheduleOf(env, a.scheduleId)
@@ -470,7 +476,7 @@ export const scheduleActions: ActionSpec[] = [
       if (Array.isArray(a.sessions)) next.sessions = await plannedSessions(env, before, a.sessions, a.startsAt)
       const { saved, loaded } = await saveSchedule(env, await onTimer(env, next, a.timerId), before, false)
       return {
-        summary: `Updated the schedule ${q(saved.name)} (${saved.sessions.length} sessions, ${totalMinutes(saved.sessions)} min)`,
+        summary: trn(saved.sessions.length, 'Updated the schedule {name} ({n} session, {minutes} min)', 'Updated the schedule {name} ({n} sessions, {minutes} min)', { name: q(saved.name), minutes: totalMinutes(saved.sessions) }),
         data: { scheduleId: saved.id, timer: timerOf(env, saved), totalMinutes: totalMinutes(saved.sessions), sessions: describeSessions(saved.sessions) },
         link: scheduleLink(saved.id),
         effects: loaded ? [effect('load_schedule', { id: saved.id })] : []
@@ -495,7 +501,7 @@ export const scheduleActions: ActionSpec[] = [
       const sessions = before.sessions.slice()
       sessions.splice(at, 0, session)
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions }, before, false)
-      return { summary: `Added ${q(session.name)} to ${q(saved.name)}`, data: { sessionId: session.id, sessions: describeSessions(saved.sessions) }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: tr('Added {name} to {name2}', { name: q(session.name), name2: q(saved.name) }), data: { sessionId: session.id, sessions: describeSessions(saved.sessions) }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -512,7 +518,7 @@ export const scheduleActions: ActionSpec[] = [
       const current = R.pick(before.sessions, a.sessionId, 'session')
       const changed = await buildSession(a.changes, env, current, 'changes')
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions: before.sessions.map((s) => (s.id === current.id ? changed : s)) }, before, false)
-      return { summary: `Updated ${q(changed.name)} in ${q(saved.name)}`, data: { session: describeSessions([changed])[0] }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: tr('Updated {name} in {name2}', { name: q(changed.name), name2: q(saved.name) }), data: { session: describeSessions([changed])[0] }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -526,13 +532,13 @@ export const scheduleActions: ActionSpec[] = [
     async loses(a, env) {
       const before = await scheduleOf(env, a.scheduleId)
       const current = R.pick(before.sessions, a.sessionId, 'session')
-      return [`Take ${sessionLabel(current)} out of the schedule ${q(before.name)}`]
+      return [tr('Take {session} out of the schedule {name}', { session: sessionLabel(current), name: q(before.name) })]
     },
     async run(a, env) {
       const before = await scheduleOf(env, a.scheduleId)
       const current = R.pick(before.sessions, a.sessionId, 'session')
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions: before.sessions.filter((s) => s.id !== current.id) }, before, false)
-      return { summary: `Took ${q(current.name)} out of ${q(saved.name)}`, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: tr('Took {name} out of {name2}', { name: q(current.name), name2: q(saved.name) }), link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -549,7 +555,7 @@ export const scheduleActions: ActionSpec[] = [
       const sessions = before.sessions.filter((s) => s.id !== current.id)
       sessions.splice(Math.min(Number(a.to), sessions.length), 0, current)
       const { saved, loaded } = await saveSchedule(env, { ...before, sessions }, before, false)
-      return { summary: `Moved ${q(current.name)} to position ${Math.min(Number(a.to), sessions.length - 1) + 1}`, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: tr('Moved {name} to position {to}', { name: q(current.name), to: Math.min(Number(a.to), sessions.length - 1) + 1 }), link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -564,7 +570,7 @@ export const scheduleActions: ActionSpec[] = [
     async run(a, env) {
       const schedule = await R.schedule(env, a.scheduleId)
       await env.ctx.invoke('timer:setSchedule', schedule)
-      return { summary: `Loaded the schedule ${q(schedule.name)}`, data: { scheduleId: schedule.id, timer: timerOf(env, schedule), sessions: describeSessions(schedule.sessions) }, link: scheduleLink(schedule.id), effects: [effect('load_schedule', { id: schedule.id })] }
+      return { summary: tr('Loaded the schedule {name}', { name: q(schedule.name) }), data: { scheduleId: schedule.id, timer: timerOf(env, schedule), sessions: describeSessions(schedule.sessions) }, link: scheduleLink(schedule.id), effects: [effect('load_schedule', { id: schedule.id })] }
     }
   },
   {
@@ -587,7 +593,7 @@ export const scheduleActions: ActionSpec[] = [
         updatedAt: now
       }
       const { saved } = await saveSchedule(env, copy, null, false)
-      return { summary: `Copied ${q(source.name)} as ${q(saved.name)}`, data: { scheduleId: saved.id } }
+      return { summary: tr('Copied {name} as {name2}', { name: q(source.name), name2: q(saved.name) }), data: { scheduleId: saved.id } }
     }
   },
   {
@@ -600,7 +606,7 @@ export const scheduleActions: ActionSpec[] = [
     args: object({ scheduleId: id('Schedule') }),
     async describeCall(a, env) {
       const s = await R.schedule(env, a.scheduleId)
-      return `Delete the schedule ${q(s.name)} (${s.sessions.length} sessions); it can be restored from Recovery`
+      return tr('Delete the schedule {name} ({count} sessions); it can be restored from Recovery', { name: q(s.name), count: s.sessions.length })
     },
     async run(a, env) {
       const s = await R.schedule(env, a.scheduleId)
@@ -611,7 +617,7 @@ export const scheduleActions: ActionSpec[] = [
         const now = Date.now()
         await env.ctx.invoke('timer:setSchedule', { id: makeId(), name: 'Service schedule', sessions: [], createdAt: now, updatedAt: now, version: SCHEDULE_VERSION })
       }
-      return { summary: `Deleted the schedule ${q(s.name)} (in Recovery)`, effects: wasLoaded ? [effect('load_schedule', { id: null })] : [] }
+      return { summary: tr('Deleted the schedule {name} (in Recovery)', { name: q(s.name) }), effects: wasLoaded ? [effect('load_schedule', { id: null })] : [] }
     }
   },
   {
@@ -630,7 +636,7 @@ export const scheduleActions: ActionSpec[] = [
       const taken = (await R.schedules(env)).some((s) => s.id === answer.schedule?.id)
       const copy = { ...answer.schedule, id: taken ? makeId() : answer.schedule.id, updatedAt: Date.now() }
       const { saved, loaded } = await saveSchedule(env, copy, null, a.load !== false)
-      return { summary: `Copied ${q(saved.name)} from the other computer`, data: { scheduleId: saved.id }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: tr('Copied {name} from the other computer', { name: q(saved.name) }), data: { scheduleId: saved.id }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
   {
@@ -648,7 +654,7 @@ export const scheduleActions: ActionSpec[] = [
       if (!sessions.length) throw new ActionError(`No schedule could be read from ${file.name}.`)
       const now = Date.now()
       const { saved, loaded } = await saveSchedule(env, { id: makeId(), name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Service schedule', sessions, createdAt: now, updatedAt: now, version: SCHEDULE_VERSION }, null, a.load !== false)
-      return { summary: `Read ${sessions.length} sessions from ${file.name} into ${q(saved.name)}`, data: { scheduleId: saved.id, sessions: describeSessions(saved.sessions) }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
+      return { summary: tr('Read {n} sessions from {name} into {name2}', { n: sessions.length, name: file.name, name2: q(saved.name) }), data: { scheduleId: saved.id, sessions: describeSessions(saved.sessions) }, link: scheduleLink(saved.id), effects: loaded ? [effect('load_schedule', { id: saved.id })] : [] }
     }
   },
 
@@ -674,7 +680,7 @@ export const scheduleActions: ActionSpec[] = [
       await env.ctx.invoke('transcribe:start').catch(() => undefined)
       const state = await env.ctx.invoke('director:start')
       return {
-        summary: `Started running ${q(state.scheduleName ?? 'the service')}`,
+        summary: tr('Started running {name}', { name: q(state.scheduleName ?? 'the service') }),
         data: { segment: state.segmentName, songs: state.songCount },
         effects: [effect('set_auto_live', { on: true }), ...(named ? [effect('load_schedule', { id: named.id })] : [])]
       }
@@ -690,7 +696,7 @@ export const scheduleActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('director:stop')
-      return { summary: 'Stopped running the service' }
+      return { summary: tr('Stopped running the service') }
     }
   },
   {
@@ -713,7 +719,7 @@ export const scheduleActions: ActionSpec[] = [
       const playlistId = a.playlistId ? (await R.playlist(env, a.playlistId)).id : null
       const state = await env.ctx.invoke('director:use', null, playlistId)
       return {
-        summary: `The service to run is ${q(state.scheduleName ?? 'none')}`,
+        summary: tr('The service to run is {name}', { name: q(state.scheduleName ?? 'none') }),
         data: { scheduleId: state.scheduleId, playlistId: state.playlistId, segments: state.segmentCount },
         effects: named ? [effect('load_schedule', { id: named.id })] : []
       }
@@ -742,7 +748,7 @@ export const scheduleActions: ActionSpec[] = [
       }
       if (index < 0) throw new ActionError('Say which session: item by name ("Sermon"), or index.')
       const state = await env.ctx.invoke('director:goToSegment', index)
-      return { summary: `Moved the service to ${q(state.segmentName ?? `session ${index + 1}`)}`, data: { at: state.segmentName, index: state.segmentIndex } }
+      return { summary: tr('Moved the service to {name}', { name: q(state.segmentName ?? `session ${index + 1}`) }), data: { at: state.segmentName, index: state.segmentIndex } }
     }
   },
   {
@@ -755,7 +761,7 @@ export const scheduleActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('director:resume')
-      return { summary: 'Handed the service back to the clock and the room' }
+      return { summary: tr('Handed the service back to the clock and the room') }
     }
   }
 ]

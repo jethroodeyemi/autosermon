@@ -21,6 +21,7 @@
  *     readable ones are distinct, and a second sync of an unchanged workspace
  *     saves nothing at all: 3,260 unchanged, 0 written, in 2.4 seconds.
  */
+import { tr } from '../../shared/i18n'
 import { createHash } from 'node:crypto'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
@@ -46,6 +47,7 @@ import type {
   ProPresenterSelection,
   ProPresenterSyncResult
 } from '@shared/ipc'
+import { BOOKMARKED, keepAccess } from '../app-store'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { decodeMessage, readPresentation, slidesFrom, type ParsedPresentation } from './docs/propresenter-read'
@@ -299,7 +301,7 @@ export const readPlaylists = (bytes: Uint8Array): ProPlaylist[] => {
       const reference = child(child(entry, 4), 1)
       return { name: text(entry, 2).trim(), path: text(child(reference, 4), 2).trim() }
     })
-    if (items.length > 0) out.push({ name: text(node, 2).trim() || 'Untitled', items })
+    if (items.length > 0) out.push({ name: text(node, 2).trim() || tr('Untitled'), items })
     for (const kid of members(node, 12)) walk(kid, depth + 1)
   }
   walk(root, 0)
@@ -327,13 +329,13 @@ export const scanWorkspace = async (path: string): Promise<ProPresenterScan> => 
   }
 
   const trimmed = path.trim()
-  if (!trimmed) return { ...empty, reason: 'No folder was chosen.' }
+  if (!trimmed) return { ...empty, reason: tr('No folder was chosen.') }
 
   const here = await exists(trimmed)
   if (here !== 'directory') {
     return {
       ...empty,
-      reason: here === 'file' ? 'That is a file, not a folder.' : 'That folder is not there.'
+      reason: here === 'file' ? tr('That is a file, not a folder.') : tr('That folder is not there.')
     }
   }
 
@@ -386,12 +388,12 @@ export const scanWorkspace = async (path: string): Promise<ProPresenterScan> => 
 const wrongFolderReason = async (path: string): Promise<string> => {
   const entries = await dirEntries(path)
   if (entries.some((entry) => !entry.directory && entry.name === LIBRARY_INDEX)) {
-    return 'That is the Libraries folder inside a ProPresenter workspace. Choose the folder it sits in.'
+    return tr('That is the Libraries folder inside a ProPresenter workspace. Choose the folder it sits in.')
   }
   if (entries.some((entry) => !entry.directory && isPresentation(entry.name))) {
-    return 'That is one library inside a ProPresenter workspace. Choose the ProPresenter folder itself.'
+    return tr('That is one library inside a ProPresenter workspace. Choose the ProPresenter folder itself.')
   }
-  return `There is no Libraries folder in ${basename(path) || path}. Choose the ProPresenter folder.`
+  return tr('There is no Libraries folder in {folder}. Choose the ProPresenter folder.', { folder: basename(path) || path })
 }
 
 const loadPlaylists = async (workspace: string): Promise<ProPlaylist[]> => {
@@ -873,7 +875,7 @@ const mod: ServiceModule = {
     const depsFor = (): SyncDeps => {
       const library = ctx.services.library
       const media = ctx.services.media
-      if (!library || !media) throw new Error('The library is not open yet.')
+      if (!library || !media) throw new Error(tr('The library is not open yet.'))
       return {
         snapshot: library.snapshot,
         saveItem: library.saveItem,
@@ -899,8 +901,9 @@ const mod: ServiceModule = {
       }
       const win = ctx.mainWindow()
       const chosen = win
-        ? await dialog.showOpenDialog(win, { properties: ask.properties, title: ask.title })
-        : await dialog.showOpenDialog({ properties: ask.properties, title: ask.title })
+        ? await dialog.showOpenDialog(win, { properties: ask.properties, title: ask.title, ...BOOKMARKED })
+        : await dialog.showOpenDialog({ properties: ask.properties, title: ask.title, ...BOOKMARKED })
+      keepAccess(chosen.filePaths, chosen.bookmarks)
       const path = chosen.canceled ? '' : (chosen.filePaths[0] ?? '')
       if (!path) return null
       return scanWorkspace(path)
@@ -908,7 +911,7 @@ const mod: ServiceModule = {
 
     ctx.handle('propresenter:sync', async (path, selection) => {
       if (running) {
-        return { ...emptyResult(), reason: 'A ProPresenter import is already running.' }
+        return { ...emptyResult(), reason: tr('A ProPresenter import is already running.') }
       }
       running = true
       stopped = false

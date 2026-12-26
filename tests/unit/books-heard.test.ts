@@ -299,3 +299,34 @@ describe('a clock time', () => {
     expect(refs('turn to Filipinos 4:13')).toContain('Philippians 4:13')
   })
 })
+
+describe('an everyday word that shares only its consonants with a book', () => {
+  /*
+   * By consonants alone one common word in four was a book before a number:
+   * "costs 25" was Exodus 25 and "at about 2:30" Obadiah 1:2. The first seven
+   * are what recorded services said, and the book each was turned into.
+   */
+  it.each([
+    'Especially verse 3, three and four',
+    'out of darkness. Seven verse 14 he brought them out',
+    'and all that dwell therein verse 2 it says',
+    'now go into verse 4 of that chapter',
+    'so we skip verse 1 to 2',
+    'the people on the land was 776,000',
+    'I saw fifteen verse 14, he said',
+    'the ticket costs 25 euros',
+    'we start at about 2:30',
+    'I turn 45 this year',
+    'he runs 10 kilometers',
+    'on March 23 we meet',
+    'would 8:30 be better for you'
+  ])('is left as it is: %s', (said) => {
+    expect(repairHeardBooks(said)).toBe(said)
+  })
+
+  it('and what does sound like one is still repaired', () => {
+    expect(repairHeardBooks('in Kronikus chapter 7 verse 14')).toContain('Chronicles')
+    expect(repairHeardBooks('self examination. Lamente 3:4, they say')).toContain('Lamentations 3:4')
+    expect(repairHeardBooks('Filipinos 4:13')).toContain('Philippians')
+  })
+})

@@ -15,6 +15,7 @@
  */
 import { segmentSings } from '@shared/types'
 import type { SegmentKind, Session } from '@shared/types'
+import { heardWords } from './heard-words'
 import { SessionModel, type HeardWindow, type SessionBelief } from './session-model'
 
 /** How long a piece of evidence keeps counting for. */
@@ -230,6 +231,8 @@ const CUES: Array<[RegExp, SegmentKind, number]> = [
 
 /** Which parts of the service a line sounds like, if any. */
 export const cueKinds = (text: string): Array<{ kind: SegmentKind; weight: number }> => {
+  const words = heardWords()
+  if (words) return words.cues.filter((cue) => cue.has(text)).map(({ kind, weight }) => ({ kind, weight }))
   const out: Array<{ kind: SegmentKind; weight: number }> = []
   for (const [pattern, kind, weight] of CUES) {
     if (pattern.test(text)) out.push({ kind, weight })

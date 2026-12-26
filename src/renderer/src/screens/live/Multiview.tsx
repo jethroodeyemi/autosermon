@@ -11,6 +11,7 @@
  *
  * Click a source to put it on Preview; double-click to cut it to air.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import type { StreamState } from '@shared/types'
 import type { SwitcherView } from '@shared/switcher'
@@ -29,7 +30,7 @@ const People: React.FC<{ signal: StreamState['auto']['signals'][string] | undefi
   signal ? (
     <span className={css.signal}>
       {signal.people !== null && (
-        <span title="People">
+        <span title={tr('People')}>
           <svg width="8" height="9" viewBox="0 0 8 9" aria-hidden>
             <circle cx="4" cy="2" r="2" fill="currentColor" />
             <path d="M0 9c0-2.5 1.8-4 4-4s4 1.5 4 4z" fill="currentColor" />
@@ -37,7 +38,7 @@ const People: React.FC<{ signal: StreamState['auto']['signals'][string] | undefi
           {signal.people}
         </span>
       )}
-      <span title="Movement">{Math.round(signal.motion * 100)}%</span>
+      <span title={tr('Movement')}>{Math.round(signal.motion * 100)}%</span>
     </span>
   ) : null
 
@@ -61,7 +62,7 @@ const AtemMultiview: React.FC<{ stream: MediaStream; of: NonNullable<SwitcherVie
               data-source={source.key}
               className={cx(css.window, source.key === view.program ? css.onProgram : source.key === view.preview && css.onPreview)}
               style={{ left: `${t.x * 100}%`, top: `${t.y * 100}%`, width: `${t.w * 100}%`, height: `${t.h * 100}%` }}
-              title={`${source.long}: click for Preview, double-click to cut to air`}
+              title={tr('{source}: click for Preview, double-click to cut to air', { source: source.long })}
               onClick={() => act({ kind: 'preview', source: source.key })}
               onDoubleClick={() => act({ kind: 'program', source: source.key })}
             />

@@ -8,6 +8,7 @@
  * a second and tells every window where to aim. A window opened later hears
  * where within a second.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type { FrameTarget, Id, VideoInput } from '@shared/types'
 import { resolutionSize } from '@shared/inputs'
@@ -104,7 +105,7 @@ const Follower: React.FC<{ input: VideoInput }> = ({ input }) => {
         const detector = await personDetector()
         const opened = await openCamera(input.device, { ...resolutionSize(input.resolution), fps: input.frameRate }, input.deviceIndex ?? 0).catch(
           (err: unknown) => {
-            throw new Error(deviceFailure(err) === 'missing' ? `${input.name} is not connected` : `Could not open ${input.name}`)
+            throw new Error(deviceFailure(err) === 'missing' ? tr('{name} is not connected', { name: input.name }) : tr('Could not open {name}', { name: input.name }))
           }
         )
         if (gone) {

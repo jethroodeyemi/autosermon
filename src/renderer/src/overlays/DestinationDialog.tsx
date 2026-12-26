@@ -11,6 +11,7 @@
  * The folder is required, because nothing exists outside one. The playlist is
  * optional, because plenty of material is filed now and used later.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Id, ItemKind } from '@shared/types'
 import { useStore } from '@/store'
@@ -66,7 +67,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
   what,
   pickItem = false,
   kind,
-  confirmLabel = 'Add',
+  confirmLabel = tr('Add'),
   onConfirm,
   onClose
 }) => {
@@ -145,7 +146,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
       zIndex={96}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{tr('Cancel')}</Button>
           <Button variant="primary" disabled={!ready} onClick={submit}>
             {confirmLabel}
           </Button>
@@ -160,17 +161,17 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
       >
         {folders.length === 0 ? (
           <p style={{ margin: 0, fontSize: 13, color: 'var(--fg-muted)' }}>
-            No library folders yet
+            {tr('No library folders yet')}
           </p>
         ) : (
           <>
             <div style={row}>
-              <span style={label}>Library folder</span>
+              <span style={label}>{tr('Library folder')}</span>
               <select
                 style={select}
                 autoFocus
                 value={folderId}
-                aria-label="Library folder"
+                aria-label={tr('Library folder')}
                 onChange={(e) => {
                   setFolderId(e.target.value)
                   setItemId(NEW_ITEM)
@@ -186,12 +187,12 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
 
             {pickItem && (
               <div style={row}>
-                <span style={label}>Presentation</span>
-                <select style={select} value={chosenItem} aria-label="Presentation" onChange={(e) => setItemId(e.target.value)}>
-                  <option value={NEW_ITEM}>New presentation…</option>
+                <span style={label}>{tr('Presentation')}</span>
+                <select style={select} value={chosenItem} aria-label={tr('Presentation')} onChange={(e) => setItemId(e.target.value)}>
+                  <option value={NEW_ITEM}>{tr('New presentation…')}</option>
                   {inFolder.map((i) => (
                     <option key={i.id} value={i.id}>
-                      {i.name} · {i.slides.length} slides
+                      {i.name} · {trn(i.slides.length, '{n} slides', '{n} slides')}
                     </option>
                   ))}
                 </select>
@@ -199,8 +200,8 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
                   <Input
                     size="md"
                     value={newName}
-                    placeholder="Name"
-                    aria-label="Presentation name"
+                    placeholder={tr('Name')}
+                    aria-label={tr('Presentation name')}
                     onChange={(e) => setNewName(e.target.value)}
                   />
                 )}
@@ -208,14 +209,14 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
             )}
 
             <div style={row}>
-              <span style={label}>Playlist (optional)</span>
+              <span style={label}>{tr('Playlist (optional)')}</span>
               <select
                 style={select}
                 value={playlistId}
-                aria-label="Playlist"
+                aria-label={tr('Playlist')}
                 onChange={(e) => setPlaylistId(e.target.value)}
               >
-                <option value={NO_PLAYLIST}>Not in a playlist</option>
+                <option value={NO_PLAYLIST}>{tr('Not in a playlist')}</option>
                 {playlists.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}

@@ -4,6 +4,7 @@
  * Made in one place so the pane on the Presentation screen and Settings ›
  * Themes make them the same way.
  */
+import { tr } from '@shared/i18n'
 import type { Layer, Message, MessageTheme, Prop, Slide, TextLayer } from '@shared/types'
 import { copyName } from '@shared/copy-name'
 import { CANVAS, defaultTextStyle } from '@shared/defaults'
@@ -16,7 +17,7 @@ const nameOfCopy = (name: string, beside: Beside): string => copyName(name, besi
 const textBox = (text: string, rect: Layer['rect'], size: number): TextLayer => ({
   id: newId(),
   kind: 'text',
-  name: 'Text',
+  name: tr('Text'),
   rect,
   rotation: 0,
   opacity: 1,
@@ -42,8 +43,8 @@ export const blankProp = (): Prop => {
   const now = Date.now()
   return {
     id: newId(),
-    name: 'New prop',
-    slide: clearSlide([textBox('New prop', { x: 160, y: CANVAS.height - 260, w: CANVAS.width - 320, h: 160 }, 72)]),
+    name: tr('New prop'),
+    slide: clearSlide([textBox(tr('New prop'), { x: 160, y: CANVAS.height - 260, w: CANVAS.width - 320, h: 160 }, 72)]),
     createdAt: now,
     updatedAt: now
   }
@@ -68,16 +69,16 @@ export const copyProp = (prop: Prop, beside: Beside): Prop => {
 /** A new message theme: a bar across the bottom with the words in it. */
 export const blankMessageTheme = (): MessageTheme => {
   const now = Date.now()
-  const words = textBox('Message text', { x: 60, y: CANVAS.height - 130, w: CANVAS.width - 120, h: 110 }, 52)
+  const words = textBox(tr('Message text'), { x: 60, y: CANVAS.height - 130, w: CANVAS.width - 120, h: 110 }, 52)
   return {
     id: newId(),
-    name: 'New message theme',
+    name: tr('New message theme'),
     textLayerId: words.id,
     slide: clearSlide([
       {
         id: newId(),
         kind: 'shape',
-        name: 'Bar',
+        name: tr('Bar'),
         rect: { x: 0, y: CANVAS.height - 140, w: CANVAS.width, h: 140 },
         rotation: 0,
         opacity: 1,
@@ -113,7 +114,7 @@ export const blankMessage = (themeId: string | null): Message => {
   const now = Date.now()
   return {
     id: newId(),
-    name: 'New message',
+    name: tr('New message'),
     text: '',
     themeId,
     dismiss: 'manual',

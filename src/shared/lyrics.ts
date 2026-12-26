@@ -14,6 +14,8 @@
  * songs. Of its 28 other presentations with words one did, 55 slides that sing
  * half their lines again; of 33 sermon decks one did, by the sections it names.
  */
+import { sectionInEnglish } from './section-names'
+import { isUnspaced, wordCount } from './words'
 import type { Folder, Id, ItemKind, Slide } from './types'
 
 /** A slide as the rule reads it. */
@@ -31,12 +33,14 @@ const SECTION_LINE =
   /^[[(]?\s*(verse|chorus|refrain|bridge|pre-?\s?chorus|tag|vamp|hook|stanza|intro|ending|outro|interlude|instrumental|solo)\s*\d*\s*[\])]?\s*:?\s*\(?(x\s*\d+|\d+\s*x)?\s*[\])]?\s*:?$/i
 
 const WORD = /[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu
+/** The words on a line. Chinese and Japanese have no spaces to count them by, and by them every line was one. */
+const wordsOn = (line: string): number => (isUnspaced(line) ? wordCount(line) : (line.match(WORD)?.length ?? 0))
 
 /** "x2", "(3x)", "2 times": how often a line is sung, the one place lyrics have a number. */
 const TIMES = /\(?\b(x\s*\d+|\d+\s*x|\d+\s+times)\b\)?/gi
 
 /** What notes, notices and running orders are full of and lyrics are not: a colon, a price, an address, a bullet, a numbered point. */
-const NOTED = /[:•▪●◦%£$€@=]|^\s*[-*–—]\s|^\s*\(?\d+[.)]/
+const NOTED = /[:：•▪●◦%％£$€¥￥₩₽₫₱@=]|^\s*[-*–—]\s|^\s*\(?\d+[.)、．]|^\s*[一二三四五六七八九十]+、/
 
 interface Reading {
   lines: number
@@ -59,10 +63,10 @@ const read = (slides: readonly SlideWords[]): Reading => {
   let filled = 0
   const lines: string[] = []
   for (const slide of slides) {
-    if (slide.group && SONG_SECTION.test(slide.group.trim())) sections += 1
+    if (slide.group && SONG_SECTION.test(sectionInEnglish(`[${slide.group.trim()}]`).slice(1))) sections += 1
     const before = lines.length
     for (const raw of slide.text.split('\n')) {
-      const line = raw.trim()
+      const line = sectionInEnglish(raw.trim())
       if (!line) continue
       if (SECTION_LINE.test(line)) {
         if (SONG_SECTION.test(line.replace(/^[[(]\s*/, ''))) sections += 1
@@ -71,7 +75,7 @@ const read = (slides: readonly SlideWords[]): Reading => {
     if (lines.length > before) filled += 1
   }
   const n = lines.length || 1
-  const counts = lines.map((line) => line.match(WORD)?.length ?? 0)
+  const counts = lines.map(wordsOn)
   const share = (test: (line: string, i: number) => boolean): number => lines.filter(test).length / n
   const plain = new Set(lines.map((line) => line.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()))
   return {
@@ -81,7 +85,7 @@ const read = (slides: readonly SlideWords[]): Reading => {
     sections,
     numbers: share((line) => /\d/.test(line.replace(TIMES, ''))),
     noted: share((line) => NOTED.test(line)),
-    stops: share((line) => /\.\s*$/.test(line)),
+    stops: share((line) => /[.。．]\s*$/.test(line)),
     long: share((_, i) => counts[i] > 12),
     short: share((_, i) => counts[i] < 2),
     repeated: 1 - plain.size / n
@@ -136,7 +140,8 @@ export const slideWords = (slide: Slide): SlideWords => ({
   ...(slide.group ? { group: slide.group } : {})
 })
 
-const SONG_FOLDER = /\b(songs?|hymns?|hymnals?|lyrics|chorus(es)?|psalter)\b/i
+const SONG_FOLDER =
+  /\b(songs?|hymns?|hymnals?|lyrics|chorus(es)?|psalter)\b|(?<!\p{L})(canciones|cantos|himnos|alabanzas|coros|louvores|hinos|músicas|cânticos|chants|cantiques|lieder|liederen|canti|inni|pieśni|cântece|cântări|imnuri|песни|гимны|bài hát|thánh ca|lagu|pujian|awit|nyimbo|tenzi)(?!\p{L})|찬양|찬송|诗歌|詩歌|赞美|讚美|賛美/iu
 
 /** Whether a folder, or one it is in, is named for songs. */
 export const inSongFolder = (folderId: Id | null | undefined, folders: readonly Folder[]): boolean => {

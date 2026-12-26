@@ -17,6 +17,7 @@
  * A Mac has its menus at the top of the screen and its window buttons in the
  * header already, so there this row is not drawn at all.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { AppMenuItem } from '@shared/chrome'
@@ -226,7 +227,7 @@ export const TitleBar: React.FC = () => {
     <div
       className="drag-region"
       role="menubar"
-      aria-label="Application menu"
+      aria-label={tr('Application menu')}
       style={{
         height: TITLE_BAR_HEIGHT,
         flex: 'none',

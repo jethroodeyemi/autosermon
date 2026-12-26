@@ -11,19 +11,22 @@
 import os from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { gzipSync } from 'fflate'
-import { NEMOTRON_160, NEMOTRON_560, NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { NEMOTRON_160, NEMOTRON_560, NVIDIA_DEFAULT, NVIDIA_MODELS, NVIDIA_MULTILINGUAL, PARAKEET_V2, PARAKEET_V3, SPEAKER, TAGGER, componentUrl, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
 import { MEANING_MODEL } from '../../src/main/services/director/meaning'
 import { LOCAL_MODELS, recommendedLocalModel, resolveModelId } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
-import { withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
+import { backToPause, inOtherLetters, inOtherWords, phraseEnded, streamed, withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
+import { wordsToTellBy } from '../../src/shared/words'
 import { endsParagraph, type BreakFacts } from '../../src/main/services/transcription/paragraphs'
 
 describe('the NVIDIA catalogue', () => {
   it('pairs a streaming model with the one that settles, and names every file with its size', () => {
-    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160'])
+    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160', NVIDIA_MULTILINGUAL])
     for (const def of NVIDIA_MODELS) {
-      expect(def.settle).toBe(PARAKEET_V2)
+      expect(def.settle).toBe(def.id === NVIDIA_MULTILINGUAL ? PARAKEET_V3 : PARAKEET_V2)
+      // What settles a language is a language the stream hears.
+      expect(def.settles.filter((l) => !def.languages.includes(l))).toEqual([])
       for (const c of [def.stream, def.settle]) {
         const names = c.files.map(([name]) => name)
         for (const needed of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) expect(names, `${c.dir}`).toContain(needed)
@@ -328,5 +331,96 @@ describe('every model downloaded comes from a fixed commit', () => {
   it('the meaning model and the whisper models', () => {
     expect(MEANING_MODEL.rev).toMatch(COMMIT)
     for (const m of LOCAL_MODELS) if ('url' in m && typeof m.url === 'string' && m.url.includes('huggingface.co')) expect(m.url).toMatch(/\/resolve\/[0-9a-f]{40}\//)
+  })
+})
+
+describe('where the multilingual stream is cut', () => {
+  const RATE = 16_000
+  /** Seconds of sound, loud or quiet, end to end. */
+  const sound = (...parts: Array<[seconds: number, level: number]>): Float32Array =>
+    Float32Array.from(parts.flatMap(([seconds, level]) => Array.from({ length: seconds * RATE }, (_, i) => level * Math.sin(i / 5))))
+
+  it('goes back to the pause when the reader is already into the next sentence', () => {
+    const back = backToPause(sound([3, 0.3], [0.5, 0.001], [0.7, 0.3]))
+    expect(back).toBeGreaterThan(0.7)
+    expect(back).toBeLessThan(1.2)
+  })
+
+  it('stays where it is in silence, and in a clip too short to hold a pause', () => {
+    expect(backToPause(sound([3, 0.3], [1, 0.001]))).toBe(0)
+    expect(backToPause(sound([0.1, 0.3]))).toBe(0)
+  })
+
+  it('knows a phrase and its pause from talking on, from a word too short, and from an empty room', () => {
+    expect(phraseEnded(sound([1.2, 0.3], [0.35, 0.001]))).toBe(true)
+    expect(phraseEnded(sound([1.6, 0.3]))).toBe(false)
+    expect(phraseEnded(sound([0.3, 0.3], [0.35, 0.001]))).toBe(false)
+    expect(phraseEnded(sound([2, 0.001]))).toBe(false)
+  })
+
+  it('leaves out letters of alphabets nobody is speaking', () => {
+    expect(streamed({ text: '当那些日子凯萨อออ有旨意下来' })).toBe('当那些日子凯萨有旨意下来')
+    expect(streamed({ text: '다음절', tokens: [' 다음', ' 절'] })).toBe('다음 절')
+  })
+
+  it('knows a line the settling model took for another language by its letters', () => {
+    expect(inOtherLetters('Исюся распунс', 'ro')).toBe(true)
+    expect(inOtherLetters('Isus i-a răspuns', 'ro')).toBe(false)
+    expect(inOtherLetters('І Ісус отвічав', 'ru')).toBe(true)
+    expect(inOtherLetters('Amen', 'ru')).toBe(true)
+    // A name or a number in it is no other language.
+    expect(inOtherLetters('Иисус отвечал на YouTube', 'ru')).toBe(false)
+    expect(inOtherLetters('3:16', 'ru')).toBe(false)
+    for (const said of ['Señor, ¿adónde irás?', 'où étiez-vous', 'Größe', 'żółć', 'è così']) expect(inOtherLetters(said, 'es'), said).toBe(false)
+  })
+
+  describe('a line the settling model put into another language', () => {
+    const settles = nvidiaModel(NVIDIA_MULTILINGUAL)!.settles
+    const tell = (language: string) => wordsToTellBy(language, settles)
+    /** The same verse, as the stream hears it in each language the pair settles. */
+    const SAID: Record<string, string> = {
+      es: 'porque de tal manera amó Dios al mundo que ha dado a su Hijo unigénito para que todo aquel que en él cree no se pierda',
+      pt: 'porque Deus amou o mundo de tal maneira que deu o seu Filho unigênito para que todo aquele que nele crê não pereça',
+      fr: 'car Dieu a tant aimé le monde qu’il a donné son Fils unique afin que quiconque croit en lui ne périsse point',
+      de: 'denn so hat Gott die Welt geliebt dass er seinen eingeborenen Sohn gab damit alle die an ihn glauben nicht verloren werden',
+      it: 'poiché Iddio ha tanto amato il mondo che ha dato il suo unigenito Figliuolo affinché chiunque crede in lui non perisca',
+      nl: 'want zo lief heeft God de wereld gehad dat Hij zijn eniggeboren Zoon gegeven heeft opdat een ieder die in Hem gelooft niet verderve',
+      pl: 'tak bowiem Bóg umiłował świat że dał swego jednorodzonego Syna aby każdy kto w niego wierzy nie zginął ale miał życie wieczne',
+      ro: 'fiindcă atât de mult a iubit Dumnezeu lumea că a dat pe singurul Lui Fiu pentru ca oricine crede în El să nu piară',
+      ru: 'ибо так возлюбил Бог мир что отдал Сына Своего Единородного дабы всякий верующий в Него не погиб но имел жизнь вечную'
+    }
+    const ENGLISH = 'For God so loved the world that he gave his only begotten Son, that whosoever believeth in him should not perish.'
+
+    it.each(Object.keys(SAID).map((l) => [l]))('%s: English over it is let go, and its own words are kept', (language) => {
+      const heard = SAID[language]!
+      expect(inOtherWords(ENGLISH, heard, tell(language))).toBe(true)
+      expect(inOtherWords(`${heard[0]!.toUpperCase()}${heard.slice(1)}.`, heard, tell(language))).toBe(false)
+      // Read whole where the stream lost most of it.
+      expect(inOtherWords(heard, heard.split(' ').slice(0, 5).join(' '), tell(language))).toBe(false)
+      expect(inOtherWords(heard, '', tell(language))).toBe(false)
+    })
+
+    it('knows one that is half and half', () => {
+      const fr = tell('fr')
+      expect(inOtherWords('We have ce trésor in the vases de terre.', 'nous avons ce trésor dans des vases de terre', fr)).toBe(true)
+      expect(inOtherWords('Il parle at Jérusalem of leur conversion.', 'il parle à Jérusalem de leur conversion', fr)).toBe(true)
+      expect(inOtherWords('And ik lees verder.', 'en ik lees verder', tell('nl'))).toBe(false)
+      // A word the two share, a name, or an English word the stream heard as well.
+      expect(inOtherWords('Il est important, a dit Pierre, on le sait.', 'il est important a dit pierre on le sait', fr)).toBe(false)
+      expect(inOtherWords('Le groupe s’appelle The Way of Life.', 'le groupe s’appelle the way of life', fr)).toBe(false)
+    })
+
+    it('keeps what a guest or an interpreter says in the other language', () => {
+      expect(inOtherWords('It is so good to be with you all this morning.', 'iris so gut tubi wizyu ol dis mornin', tell('es'))).toBe(false)
+      expect(inOtherWords('Turn with me to the book of Romans.', 'turn with me to the book of Romans', tell('es'))).toBe(false)
+    })
+
+    it('lets go of a stray word where the stream heard nothing, and not of a chapter', () => {
+      expect(inOtherWords('And', '', tell('nl'))).toBe(true)
+      expect(inOtherWords('So is', '', tell('ru'))).toBe(true)
+      expect(inOtherWords('Capítulo seis.', '', tell('es'))).toBe(false)
+      expect(inOtherWords('Chapter six.', '', tell('fr'))).toBe(false)
+      expect(inOtherWords('Can you please put that on the screen?', '', tell('ro'))).toBe(false)
+    })
   })
 })

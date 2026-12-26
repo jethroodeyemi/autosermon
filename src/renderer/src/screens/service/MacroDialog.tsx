@@ -4,6 +4,7 @@
  * order. Each change is saved as it is made, as the tile's own menu saves
  * them, so the dialog and the menu never hold different copies.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import type { Id, Macro } from '@shared/types'
 import { MACRO_COLORS, MACRO_ICONS } from '@shared/macros'
@@ -45,7 +46,7 @@ export const MacroDialog: React.FC<{
   const update = (mutate: (x: Macro) => Macro): void => {
     const latest = useStore.getState().macros.find((x) => x.id === macroId)
     if (!latest) return
-    void saveMacro(mutate(latest)).catch((err: unknown) => push('error', `Could not save “${latest.name}”. ${errorText(err)}`))
+    void saveMacro(mutate(latest)).catch((err: unknown) => push('error', tr('Could not save “{name}”. {reason}', { name: latest.name, reason: errorText(err) })))
   }
 
   const add = (draft: ActionDraft): void =>
@@ -73,20 +74,20 @@ export const MacroDialog: React.FC<{
     <Modal
       open={macroId !== null && macro !== undefined}
       onClose={onClose}
-      title="Edit macro"
+      title={tr('Edit macro')}
       width={460}
       footer={
         <>
           <Button
             onClick={() =>
-              macro && void triggerMacro(macro.id).catch((err: unknown) => push('error', `Could not run “${macro.name}”. ${errorText(err)}`))
+              macro && void triggerMacro(macro.id).catch((err: unknown) => push('error', tr('Could not run “{name}”. {reason}', { name: macro.name, reason: errorText(err) })))
             }
           >
-            Run
+            {tr('Run')}
           </Button>
           <span className="spacer" />
           <Button variant="primary" onClick={onClose}>
-            Done
+            {tr('Done')}
           </Button>
         </>
       }
@@ -94,11 +95,11 @@ export const MacroDialog: React.FC<{
       {macro && (
         <div className={m.form} data-macro-dialog={macro.id}>
           <label className={m.form} style={{ gap: 6 }}>
-            <span className={m.label}>Name</span>
+            <span className={m.label}>{tr('Name')}</span>
             <Input
               size="md"
               value={name}
-              aria-label="Name"
+              aria-label={tr('Name')}
               onChange={(e) => setName(e.target.value)}
               onBlur={commitName}
               onKeyDown={(e) => {
@@ -108,16 +109,16 @@ export const MacroDialog: React.FC<{
           </label>
 
           <div className={m.form} style={{ gap: 6 }}>
-            <span className={m.label}>Color</span>
-            <div className={m.swatches} role="radiogroup" aria-label="Color">
+            <span className={m.label}>{tr('Color')}</span>
+            <div className={m.swatches} role="radiogroup" aria-label={tr('Color')}>
               {MACRO_COLORS.map((c) => (
                 <button
                   key={c.hex}
                   type="button"
                   role="radio"
                   aria-checked={macro.color === c.hex}
-                  aria-label={c.name}
-                  title={c.name}
+                  aria-label={c.label}
+                  title={c.label}
                   className={cx(m.swatch, macro.color === c.hex && m.swatchOn)}
                   style={{ background: c.hex }}
                   onClick={() => update((x) => ({ ...x, color: c.hex }))}
@@ -127,8 +128,8 @@ export const MacroDialog: React.FC<{
           </div>
 
           <div className={m.form} style={{ gap: 6 }}>
-            <span className={m.label}>Icon</span>
-            <div className={m.icons} role="radiogroup" aria-label="Icon">
+            <span className={m.label}>{tr('Icon')}</span>
+            <div className={m.icons} role="radiogroup" aria-label={tr('Icon')}>
               {MACRO_ICONS.map((icon) => (
                 <button
                   key={icon}
@@ -148,14 +149,14 @@ export const MacroDialog: React.FC<{
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--fg)' }}>
             <input type="checkbox" checked={macro.startup} onChange={(e) => update((x) => ({ ...x, startup: e.target.checked }))} />
-            Trigger on startup
+            {tr('Trigger on startup')}
           </label>
 
           <div className={m.form} style={{ gap: 6 }}>
-            <span className={m.label}>Actions</span>
+            <span className={m.label}>{tr('Actions')}</span>
             <div className={m.actions} data-macro-actions={macro.actions.length}>
               {macro.actions.length === 0 ? (
-                <span className={m.none}>None</span>
+                <span className={m.none}>{tr('None')}</span>
               ) : (
                 macro.actions.map((a, i) => {
                   const label = describeSlideAction(a, names)
@@ -164,14 +165,14 @@ export const MacroDialog: React.FC<{
                       <span className={m.actionText} title={label}>
                         {label}
                       </span>
-                      <Button size="xs" variant="subtle" aria-label={`Move ${label} up`} title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+                      <Button size="xs" variant="subtle" aria-label={tr('Move {label} up', { label })} title={tr('Move up')} disabled={i === 0} onClick={() => move(i, -1)}>
                         ↑
                       </Button>
                       <Button
                         size="xs"
                         variant="subtle"
-                        aria-label={`Move ${label} down`}
-                        title="Move down"
+                        aria-label={tr('Move {label} down', { label })}
+                        title={tr('Move down')}
                         disabled={i === macro.actions.length - 1}
                         onClick={() => move(i, 1)}
                       >
@@ -180,8 +181,8 @@ export const MacroDialog: React.FC<{
                       <Button
                         size="xs"
                         variant="subtle"
-                        aria-label={`Remove ${label}`}
-                        title="Remove"
+                        aria-label={tr('Remove {label}', { label })}
+                        title={tr('Remove')}
                         onClick={() => update((x) => ({ ...x, actions: x.actions.filter((b) => b.id !== a.id) }))}
                       >
                         ×
@@ -211,7 +212,7 @@ export const MacroDialog: React.FC<{
                   )
                 }
               >
-                Add action
+                {tr('Add action')}
               </Button>
             </div>
           </div>

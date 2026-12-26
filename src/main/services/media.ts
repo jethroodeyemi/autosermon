@@ -11,6 +11,7 @@
  * names by address. Large videos and huge pictures get lighter copies for
  * the screens; see media-playback.ts.
  */
+import { tr, trn } from '../../shared/i18n'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, watch, type FSWatcher } from 'node:fs'
 import { copyFile, mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
@@ -664,7 +665,7 @@ export class PictureCopier {
     }
     try {
       const said: unknown = await Promise.race([drawn(), late, closed])
-      if (said === 'gone') throw new Error('the window closed')
+      if (said === 'gone') throw new Error(tr('the window closed'))
       if (said === 'late') {
         // Closed on it, which stops the decoding: a picture too large to copy in a minute is shown as it is.
         this.dispose()
@@ -1044,7 +1045,7 @@ class MediaStoreImpl implements MediaStore {
     const read = await readJsonFile(this.indexFile)
     if (!read.ok) {
       if (!read.missing) {
-        this.ctx.toast('warn', 'The media library was damaged and has been rebuilt.')
+        this.ctx.toast('warn', tr('The media library was damaged and has been rebuilt.'))
       }
       return
     }
@@ -1293,7 +1294,7 @@ class MediaStoreImpl implements MediaStore {
     // Same reason as update(): this arrives from a renderer, so it is input.
     const raw = (folder ?? {}) as unknown as Record<string, unknown>
     const id = typeof raw.id === 'string' && raw.id ? raw.id : makeId()
-    const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled shelf'
+    const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : tr('Untitled shelf')
     const parentId = typeof raw.parentId === 'string' && raw.parentId ? raw.parentId : null
     const next: Folder = { id, name, parentId }
     if (next.parentId === next.id) next.parentId = null
@@ -1583,10 +1584,10 @@ class MediaStoreImpl implements MediaStore {
    * leaves it alone until the app starts again.
    */
   private async makeDisplayCopy(asset: MediaAsset, box: DisplayBox): Promise<void> {
-    if (this.closed) throw new Error('the media library is closing')
+    if (this.closed) throw new Error(tr('the media library is closing'))
     const stem = displayStem(asset.id, box.height)
     const head = await this.readHead(this.absPath(asset), 256 * 1024)
-    if (!head) throw new Error('the file could not be read')
+    if (!head) throw new Error(tr('the file could not be read'))
     const type = displayCopyType(head)
     // One that moves, or whose file does not say what it is: shown as it is, and not looked at again.
     if (!type) return this.writeDisplay(asset.id, `${stem}.${DISPLAY_NONE}`, Buffer.alloc(0))
@@ -1767,7 +1768,7 @@ class MediaStoreImpl implements MediaStore {
       await writeJsonAtomic(this.indexFile, payload)
     } catch (err) {
       log.error('media: could not save the index', err)
-      this.ctx.toast('error', 'Could not save the media library. Check disk space.')
+      this.ctx.toast('error', tr('Could not save the media library. Check disk space.'))
     }
   }
 
@@ -2225,33 +2226,43 @@ class MediaStoreImpl implements MediaStore {
 
     // Once for the lot: a full disk fails every file, and a toast each buried the screen.
     if (failed.length === 1) {
-      this.ctx.toast('error', `Could not import ${failed[0].name}: ${failed[0].reason}`)
+      this.ctx.toast('error', tr('Could not import {name}: {reason}', { name: failed[0].name, reason: failed[0].reason }))
     } else if (failed.length > 1) {
       const oneReason = failed.every((f) => f.reason === failed[0].reason)
       this.ctx.toast(
         'error',
         oneReason
-          ? `Could not import ${failed.length} files: ${failed[0].reason}`
-          : `Could not import ${failed.length} files. Check the disk has space and the files can be opened.`
+          ? trn(failed.length, 'Could not import {n} file: {reason}', 'Could not import {n} files: {reason}', { reason: failed[0].reason })
+          : trn(
+              failed.length,
+              'Could not import {n} file. Check the disk has space and the files can be opened.',
+              'Could not import {n} files. Check the disk has space and the files can be opened.'
+            )
       )
     }
     // Say what was left behind. A silent drop looks like the import worked.
     if (skipped.length === 1) {
-      this.ctx.toast('warn', `${skipped[0]} is not an image, video or audio file.`)
+      this.ctx.toast('warn', tr('{file} is not an image, video or audio file.', { file: skipped[0] }))
     } else if (skipped.length > 1) {
-      this.ctx.toast('warn', `${skipped.length} files are not image, video or audio files.`)
+      this.ctx.toast('warn', trn(skipped.length, '{n} file is not an image, video or audio file.', '{n} files are not image, video or audio files.'))
     }
     // And what is media but will not play, with what to turn it into.
     if (cannotPlay.length === 1) {
       const [only] = cannotPlay
       this.ctx.toast(
         'warn',
-        `${only.name} is not a supported format. Convert it to ${only.kind === 'video' ? 'MP4 or WebM' : 'JPG or PNG'}.`
+        only.kind === 'video'
+          ? tr('{file} is not a supported format. Convert it to MP4 or WebM.', { file: only.name })
+          : tr('{file} is not a supported format. Convert it to JPG or PNG.', { file: only.name })
       )
     } else if (cannotPlay.length > 1) {
       this.ctx.toast(
         'warn',
-        `${cannotPlay.length} files are not in a supported format. Convert them to MP4, WebM, JPG or PNG.`
+        trn(
+          cannotPlay.length,
+          '{n} file is not in a supported format. Convert it to MP4, WebM, JPG or PNG.',
+          '{n} files are not in a supported format. Convert them to MP4, WebM, JPG or PNG.'
+        )
       )
     }
 
@@ -2286,7 +2297,7 @@ class MediaStoreImpl implements MediaStore {
    */
   async importFile(path: string, name: string, mime?: string, options: FileImport = {}): Promise<MediaAsset> {
     const info = await stat(path)
-    if (!info.isFile()) throw new Error(`“${basename(name) || basename(path)}” is not a file`)
+    if (!info.isFile()) throw new Error(tr('“{file}” is not a file', { file: basename(name) || basename(path) }))
     const resolvedMime = mimeFor(name, mime)
     const ext = cleanExt(name) || EXT_BY_MIME[resolvedMime] || 'bin'
     let staged: string | null = null
@@ -2382,7 +2393,7 @@ class MediaStoreImpl implements MediaStore {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code !== 'ENOENT' && !opts.quiet) {
-        this.ctx.toast('warn', `${asset.name} was removed, but its file could not be deleted.`)
+        this.ctx.toast('warn', tr('{name} was removed, but its file could not be deleted.', { name: asset.name }))
       }
     }
     await this.removeMade(asset)
@@ -2596,11 +2607,11 @@ export const mediaStore = (): MediaStore | null => current
 /* ----------------------------------------------------------- the service */
 
 const MEDIA_FILTERS = [
-  { name: 'Media', extensions: [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS] },
-  { name: 'Images', extensions: IMAGE_EXTENSIONS },
-  { name: 'Video', extensions: VIDEO_EXTENSIONS },
-  { name: 'Audio', extensions: AUDIO_EXTENSIONS },
-  { name: 'All files', extensions: ['*'] }
+  { get name() { return tr('Media') }, extensions: [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS] },
+  { get name() { return tr('Images') }, extensions: IMAGE_EXTENSIONS },
+  { get name() { return tr('Video') }, extensions: VIDEO_EXTENSIONS },
+  { get name() { return tr('Audio') }, extensions: AUDIO_EXTENSIONS },
+  { get name() { return tr('All files') }, extensions: ['*'] }
 ]
 
 let stopCopies = (): void => undefined
@@ -2614,7 +2625,7 @@ const mod: ServiceModule = {
     try {
       await store.load()
     } catch (err) {
-      ctx.toast('error', `The media library could not be opened: ${(err as Error).message}`)
+      ctx.toast('error', tr('The media library could not be opened: {reason}', { reason: (err as Error).message }))
     }
 
     /**
@@ -2703,7 +2714,7 @@ const mod: ServiceModule = {
       await store.flush()
       store.takeGained()
       ctx.emit({ type: 'library:changed', collections: ['media'] })
-      ctx.toast('success', back.length === 1 ? `${back[0].name} restored.` : `${back.length} files restored.`)
+      ctx.toast('success', back.length === 1 ? tr('{name} restored.', { name: back[0].name }) : trn(back.length, '{n} file restored.', '{n} files restored.'))
     }
     const takeBackNow = (): void => void takeBack().catch((err: unknown) => log.warn('media: could not take back what was put back', err))
     store.onPutBack = takeBackNow
@@ -2740,12 +2751,12 @@ const mod: ServiceModule = {
         const win = ctx.mainWindow()
         const res = win
           ? await dialog.showOpenDialog(win, {
-              title: 'Import media',
+              title: tr('Import media'),
               properties: ['openFile', 'multiSelections'],
               filters: MEDIA_FILTERS
             })
           : await dialog.showOpenDialog({
-              title: 'Import media',
+              title: tr('Import media'),
               properties: ['openFile', 'multiSelections'],
               filters: MEDIA_FILTERS
             })
@@ -2758,7 +2769,7 @@ const mod: ServiceModule = {
         // Announced here: the library's next save need not name the media again.
         store.takeGained()
         ctx.emit({ type: 'library:changed', collections: ['media'] })
-        if (picked) ctx.toast('success', `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}.`)
+        if (picked) ctx.toast('success', trn(imported.length, 'Imported {n} file.', 'Imported {n} files.'))
       }
       return imported
     })
@@ -2814,18 +2825,16 @@ const mod: ServiceModule = {
       const one = ids.length === 1 ? store.get(kept[0]!) : undefined
       // A paused track is still loaded on the audio layer, and is kept as a playing one is.
       if (one && state?.audio?.assetId === one.id && state.audio.pausedAt !== undefined) {
-        throw new Error(`“${one.name}” is paused. Stop it first.`)
+        throw new Error(tr('“{name}” is paused. Stop it first.', { name: one.name }))
       }
-      if (one?.kind === 'audio') throw new Error(`“${one.name}” is playing. Stop it first.`)
-      if (one) throw new Error(`“${one.name}” is live. Clear it first.`)
+      if (one?.kind === 'audio') throw new Error(tr('“{name}” is playing. Stop it first.', { name: one.name }))
+      if (one) throw new Error(tr('“{name}” is live. Clear it first.', { name: one.name }))
       // For several, the message stands alone: only it can say whether any went.
       if (doomed.length === 0) {
-        throw new Error('Those files are live. Clear them first.')
+        throw new Error(tr('Those files are live. Clear them first.'))
       }
       throw new Error(
-        kept.length === 1
-          ? '1 file is live and was not deleted.'
-          : `${kept.length} files are live and were not deleted.`
+        trn(kept.length, '{n} file is live and was not deleted.', '{n} files are live and were not deleted.')
       )
     })
 
@@ -2858,7 +2867,7 @@ const mod: ServiceModule = {
       const ids = unusedInternal(store.list(), used).map((asset) => asset.id)
       if (ids.length === 0) return { ids, beforeRestore: [] }
       if (store.loadedAny && !library.intact()) {
-        throw new Error('The library could not be read. Restart AutoSermon and try again.')
+        throw new Error(tr('The library could not be read. Restart AutoSermon and try again.'))
       }
       const earlier = await library.usedInCopies()
       return { ids, beforeRestore: ids.filter((id) => earlier.has(id)) }
@@ -2888,7 +2897,7 @@ const mod: ServiceModule = {
 
     ctx.handle('media:url', async (id: Id) => {
       const url = store.url(id)
-      if (!url) throw new Error('That media file is no longer in the library.')
+      if (!url) throw new Error(tr('That media file is no longer in the library.'))
       return url
     })
 
@@ -2991,7 +3000,7 @@ const mod: ServiceModule = {
     ctx.handle('media:reveal', async (id: Id) => {
       const asset = store.get(id)
       if (!asset) {
-        ctx.toast('warn', 'That media file is no longer in the library.')
+        ctx.toast('warn', tr('That media file is no longer in the library.'))
         return
       }
       shell.showItemInFolder(explorerPath(store.absPath(asset)))

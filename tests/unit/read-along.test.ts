@@ -378,4 +378,22 @@ describe('following a reading', () => {
     const follower = new ReadAlong(GENESIS_4, { first: 3, last: 4 }, 3)
     expect(say(follower, 'p1', 'Now verse 3. Three and verse four. When it was time for the harvest', { now: 0 })).toEqual([])
   })
+
+  // 25 Dec, a Russian reading: 3:3 went up on its opening, and the words of 3:2, settling as a paragraph of their own, took the screens back for a moment.
+  it('is not taken back by words it has used, settling as a new paragraph', () => {
+    const john3 = [
+      { verse: 2, text: 'The same came to Jesus by night, and said unto him, Rabbi, we know that thou art a teacher come from God: for no man can do these miracles that thou doest, except God be with him.' },
+      { verse: 3, text: 'Jesus answered and said unto him, Verily, verily, I say unto thee, Except a man be born again, he cannot see the kingdom of God.' },
+      { verse: 4, text: 'Nicodemus saith unto him, How can a man be born when he is old?' }
+    ]
+    const follower = new ReadAlong(john3, { first: 2, last: 4 }, 2)
+    const settled = 'The same came to Jesus by night and said unto him Rabbi'
+    const settling = 'we know that thou art a teacher come from God for no man can do these miracles that thou doest except God'
+    expect(follower.hear('p1', `${settled} ${settling} Jesus answered and said`, false, 1000)).toMatchObject({ verse: 3, why: 'next' })
+    expect(follower.hear('p1', settled, true, 1500)).toBeNull()
+    expect(follower.hear('p2', settling, true, 1500)).toBeNull()
+    expect(follower.hear('p2', `${settling} Jesus answered and said unto him Verily`, false, 1700)).toBeNull()
+    // Read again after that, it is gone back to.
+    expect(follower.hear('p3', `The same came to Jesus by night and said unto him Rabbi ${settling}`, true, 20_000)).toMatchObject({ verse: 2 })
+  })
 })

@@ -10,9 +10,11 @@
  * under its name.
  */
 
+import { tr } from '@shared/i18n'
+
 export class MissingDevice extends Error {
   constructor(readonly label: string) {
-    super(`${label} is not connected.`)
+    super(tr('{name} is not connected.', { name: label }))
   }
 }
 

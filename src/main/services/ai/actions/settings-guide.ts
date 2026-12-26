@@ -32,7 +32,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'transcription.mode': g('transcription', 'How speech is recognised: on this computer, in the cloud, or by another AutoSermon.', { values: ['local', 'cloud', 'remote'] }),
   'transcription.cloudProvider': g('transcription', 'Which cloud service transcribes in cloud mode.', { values: ['autosermon', 'openai', 'groq', 'gemini'] }),
   'transcription.remoteUrl': g('transcription', 'Address of the other AutoSermon for remote mode.'),
-  'transcription.language': g('transcription', 'Recognition language code (en, es, fr, pt, yo…).'),
+  'transcription.language': g('transcription', 'The language of the sermon, by its code (en, es, fr, pt…); "" is the app’s own.'),
   'transcription.noiseReduction': g('transcription', 'Noise reduction on the microphone (can cut held notes; off for choirs).'),
   'transcription.keepHistory': g('transcription', 'Keep past transcripts.'),
   'transcription.historyDays': g('transcription', 'Days transcripts are kept.', { min: 1, max: 3650 }),

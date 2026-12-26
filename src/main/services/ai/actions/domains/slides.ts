@@ -8,6 +8,7 @@
  * Layer actions work on any slide: an item's, a prop's, a message theme's, or
  * the layers a theme stamps on every slide (see targets.ts).
  */
+import { tr, trn } from '../../../../../shared/i18n'
 import { makeId } from '@shared/defaults'
 import { itemSize, sizeOf, withSize } from '@shared/sizes'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
@@ -15,7 +16,7 @@ import { GO_TO_NEXT_MAX, goToNextLabel, goToNextSeconds, withGoToNext, withGoToN
 import { assetSrc } from '@shared/media'
 import type { Layer, ServiceItem, Slide, SlideAction } from '@shared/types'
 import { SLIDE_ACTION_SHAPES, buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
-import { andList, clone, editItem, fieldChanges, gist, indices, openItem, q, saveItem, stableJson } from '../helpers'
+import { codeWord, andList, clone, editItem, fieldChanges, gist, indices, openItem, q, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
 import { anyObject, anyValue, bool, id, int, list, nullable, num, object, oneOf, opt, str, objectOrText } from '../schema'
 import { SLIDE_FIELDS, TARGET_FIELDS, layerOf, resolveTarget } from '../targets'
@@ -42,11 +43,14 @@ const layerFacts = (layer: Layer): Record<string, unknown> => {
   return { ...rest, ...((rect as Record<string, unknown> | undefined) ?? {}), ...((style as Record<string, unknown> | undefined) ?? {}) }
 }
 
+/** "1, 2 and 5": the slides of a set of 0-based indexes. */
+const slideNumbers = (which: Iterable<number>): string => andList([...new Set(which)].sort((x, y) => x - y).map((n) => String(n + 1)))
+
 /** A slide action for a card: "the timer start action", "the clear (all) action". */
 const describeSlideAction = (action: SlideAction): string => {
   const { id: _id, kind, ...rest } = action as SlideAction & { id?: string }
   const detail = Object.values(rest).filter((v) => typeof v === 'string' || typeof v === 'boolean').map(String).slice(0, 2).join(' ')
-  return `the ${kind}${detail ? ` (${detail})` : ''} action`
+  return detail ? tr('the {kind} ({detail}) action', { kind: codeWord(kind), detail }) : tr('the {kind} action', { kind: codeWord(kind) })
 }
 
 export const slideActions: ActionSpec[] = [
@@ -73,7 +77,7 @@ export const slideActions: ActionSpec[] = [
       slides.splice(at, 0, ...themeNewSlides(made, theme))
       const saved = await saveItem(env, { ...before, slides }, before)
       return {
-        summary: `Added ${made.length} slide${made.length === 1 ? '' : 's'} to ${q(saved.name)}`,
+        summary: trn(made.length, 'Added {n} slide to {name}', 'Added {n} slides to {name}', { name: q(saved.name) }),
         data: { itemId: saved.id, at, count: made.length, total: saved.slides.length },
         link: editItem(saved.id, at)
       }
@@ -144,7 +148,7 @@ export const slideActions: ActionSpec[] = [
       const at = typeof a.at === 'number' ? Math.min(a.at, slides.length) : slides.length
       slides.splice(at, 0, ...made.map((s) => withSize(s, page)))
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Added ${made.length} media slide${made.length === 1 ? '' : 's'} to ${q(saved.name)}`, data: { itemId: saved.id, at }, link: editItem(saved.id, at) }
+      return { summary: trn(made.length, 'Added {n} media slide to {name}', 'Added {n} media slides to {name}', { name: q(saved.name) }), data: { itemId: saved.id, at }, link: editItem(saved.id, at) }
     }
   },
   {
@@ -172,7 +176,7 @@ export const slideActions: ActionSpec[] = [
       if (typeof a.text !== 'string') return []
       const target = await resolveTarget(a, env)
       const was = primaryText(target.slide)?.text ?? ''
-      return was.trim() && was.trim() !== a.text.trim() ? [`Replace the words of ${target.label}: “${gist(was)}” → “${gist(a.text)}”`] : []
+      return was.trim() && was.trim() !== a.text.trim() ? [tr('Replace the words of {target}: “{before}” → “{after}”', { target: target.shown, before: gist(was), after: gist(a.text) })] : []
     },
     async run(a, env) {
       const target = await resolveTarget(a, env)
@@ -194,7 +198,7 @@ export const slideActions: ActionSpec[] = [
       }
       if (a.transition !== undefined) next.transition = buildTransition(a.transition, 'transition')
       await target.save(next)
-      return { summary: `Updated ${target.label}`, data: { words: slideWords(next) }, link: target.link }
+      return { summary: tr('Updated {name}', { name: target.label }), data: { words: slideWords(next) }, link: target.link }
     }
   },
   {
@@ -208,7 +212,10 @@ export const slideActions: ActionSpec[] = [
     async describeCall(a, env) {
       const item = await R.item(env, a.itemId)
       const gone = indices(a.slides, item.slides.length, 'slide')
-      return `Remove slide${gone.length === 1 ? '' : 's'} ${gone.map((n) => n + 1).join(', ')} from ${q(item.name)}`
+      return trn(gone.length, 'Remove slide {numbers} from {name}', 'Remove slides {numbers} from {name}', {
+        numbers: gone.map((n) => n + 1).join(', '),
+        name: q(item.name)
+      })
     },
     async run(a, env) {
       const before = await R.item(env, a.itemId)
@@ -217,7 +224,7 @@ export const slideActions: ActionSpec[] = [
       const next = { ...before, slides: before.slides.filter((_, i) => !gone.has(i)) }
       if (next.arrangement) next.arrangement = next.arrangement.filter((sid) => !goneIds.has(sid))
       const saved = await saveItem(env, next, before)
-      return { summary: `Removed ${gone.size} slide${gone.size === 1 ? '' : 's'} from ${q(saved.name)}`, data: { itemId: saved.id, total: saved.slides.length }, link: editItem(saved.id) }
+      return { summary: trn(gone.size, 'Removed {n} slide from {name}', 'Removed {n} slides from {name}', { name: q(saved.name) }), data: { itemId: saved.id, total: saved.slides.length }, link: editItem(saved.id) }
     }
   },
   {
@@ -243,7 +250,9 @@ export const slideActions: ActionSpec[] = [
       })
       const saved = await saveItem(env, { ...before, slides }, before)
       return {
-        summary: `${off ? 'Disabled' : 'Enabled'} slide${which.size === 1 ? '' : 's'} ${andList([...which].sort((x, y) => x - y).map((n) => String(n + 1)))} of ${q(saved.name)}`,
+        summary: off
+          ? trn(which.size, 'Disabled slide {slides} of {name}', 'Disabled slides {slides} of {name}', { slides: slideNumbers(which), name: q(saved.name) })
+          : trn(which.size, 'Enabled slide {slides} of {name}', 'Enabled slides {slides} of {name}', { slides: slideNumbers(which), name: q(saved.name) }),
         data: { itemId: saved.id, disabled: saved.slides.flatMap((slide, i) => (slide.disabled ? [i] : [])) },
         link: editItem(saved.id, Math.min(...which))
       }
@@ -273,14 +282,16 @@ export const slideActions: ActionSpec[] = [
       const which = Array.isArray(a.slides) ? indices(a.slides, before.slides.length, 'slide') : null
       const timed = a.seconds === undefined ? before : which ? withSlideGoToNext(before, which, seconds) : withGoToNext(before, seconds)
       const saved = await saveItem(env, typeof a.loop === 'boolean' ? withGoToNextLoop(timed, a.loop) : timed, before)
-      const what = which ? `Slide${which.length === 1 ? '' : 's'} ${andList([...new Set(which)].sort((x, y) => x - y).map((n) => String(n + 1)))} of ${q(saved.name)}` : q(saved.name)
+      const what = which ? trn(new Set(which).size, 'Slide {slides} of {name}', 'Slides {slides} of {name}', { slides: slideNumbers(which), name: q(saved.name) }) : q(saved.name)
       return {
         summary:
           a.seconds === undefined
-            ? `${q(saved.name)} ${saved.goToNext?.loop ? 'goes back to the first slide after the last' : 'stops at the last slide'}`
+            ? saved.goToNext?.loop
+              ? tr('{name} goes back to the first slide after the last', { name: q(saved.name) })
+              : tr('{name} stops at the last slide', { name: q(saved.name) })
             : seconds === null
-              ? `${what} stay${which && which.length > 1 ? '' : 's'} up until someone moves on`
-              : `${what} go${which && which.length > 1 ? '' : 'es'} on after ${goToNextLabel(seconds)}`,
+              ? trn(which?.length ?? 1, '{what} stays up until someone moves on', '{what} stay up until someone moves on', { what })
+              : trn(which?.length ?? 1, '{what} goes on after {time}', '{what} go on after {time}', { what, time: goToNextLabel(seconds) }),
         data: { itemId: saved.id, goToNext: saved.goToNext ?? null },
         link: openItem(saved.id, which ? Math.min(...which) : 0)
       }
@@ -302,7 +313,7 @@ export const slideActions: ActionSpec[] = [
       const [moved] = slides.splice(from, 1)
       slides.splice(to, 0, moved)
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Moved slide ${from + 1} of ${q(saved.name)} to position ${to + 1} of ${saved.slides.length}`, data: { to, total: saved.slides.length }, link: editItem(saved.id, to) }
+      return { summary: tr('Moved slide {n} of {name} to position {to} of {total}', { n: from + 1, name: q(saved.name), to: to + 1, total: saved.slides.length }), data: { to, total: saved.slides.length }, link: editItem(saved.id, to) }
     }
   },
   {
@@ -328,7 +339,7 @@ export const slideActions: ActionSpec[] = [
       const at = a.at === undefined ? index + 1 : placeAt({ ...before, slides: [...slides, copy] }, a.at)
       slides.splice(at, 0, copy)
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Copied slide ${index + 1} of ${q(saved.name)} to position ${at + 1} of ${saved.slides.length}`, data: { at, total: saved.slides.length }, link: editItem(saved.id, at) }
+      return { summary: tr('Copied slide {n} of {name} to position {to} of {total}', { n: index + 1, name: q(saved.name), to: at + 1, total: saved.slides.length }), data: { at, total: saved.slides.length }, link: editItem(saved.id, at) }
     }
   },
   {
@@ -353,7 +364,7 @@ export const slideActions: ActionSpec[] = [
       // A theme has one slide box: this one now.
       if (layer.slideBox) next.layers = withSlideBox(next.layers, layer.id)
       await target.save(next)
-      return { summary: `Added a ${layer.kind} layer ${q(layer.name)} to ${target.label}`, data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
+      return { summary: tr('Added a {kind} layer {name} to {name2}', { kind: codeWord(layer.kind), name: q(layer.name), name2: target.label }), data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
     }
   },
   {
@@ -378,11 +389,18 @@ export const slideActions: ActionSpec[] = [
       const layer = buildLayer(a.changes, env, current, 'changes', sizeOf(target.slide))
       const out: string[] = []
       if (current.kind === 'text' && layer.kind === 'text' && current.text.trim() && current.text.trim() !== layer.text.trim()) {
-        out.push(`Replace the words of ${q(current.name)} on ${target.label}: “${gist(current.text)}” → “${gist(layer.text)}”`)
+        out.push(
+          tr('Replace the words of {name} on {target}: “{before}” → “{after}”', {
+            name: q(current.name),
+            target: target.shown,
+            before: gist(current.text),
+            after: gist(layer.text)
+          })
+        )
       }
       if (a.themeId || a.messageThemeId) {
         const changes = fieldChanges(layerFacts(current), layerFacts(layer))
-        if (changes.length) out.push(`Restyle ${q(current.name)} on ${target.label}, which everything wearing it shows: ${changes.join(', ')}`)
+        if (changes.length) out.push(tr('Restyle {name} on {target}, which everything wearing it shows: {changes}', { name: q(current.name), target: target.shown, changes: changes.join(', ') }))
       }
       return out
     },
@@ -394,7 +412,7 @@ export const slideActions: ActionSpec[] = [
       next.layers = next.layers.map((l) => (l.id === current.id ? layer : l))
       if (layer.slideBox) next.layers = withSlideBox(next.layers, layer.id)
       await target.save(next)
-      return { summary: `Changed the layer ${q(layer.name)} on ${target.label}`, data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
+      return { summary: tr('Changed the layer {name} on {name2}', { name: q(layer.name), name2: target.label }), data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
     }
   },
   {
@@ -408,8 +426,12 @@ export const slideActions: ActionSpec[] = [
     async loses(a, env) {
       const target = await resolveTarget(a, env)
       const layer = layerOf(target, a.layerId)
-      const words = layer.kind === 'text' && layer.text.trim() ? `: “${gist(layer.text)}”` : ''
-      return [`Remove the ${layer.kind} layer ${q(layer.name)} from ${target.label}${words}`]
+      const said = { kind: codeWord(layer.kind), name: q(layer.name), target: target.shown }
+      return [
+        layer.kind === 'text' && layer.text.trim()
+          ? tr('Remove the {kind} layer {name} from {target}: “{text}”', { ...said, text: gist(layer.text) })
+          : tr('Remove the {kind} layer {name} from {target}', said)
+      ]
     },
     async run(a, env) {
       const target = await resolveTarget(a, env)
@@ -417,7 +439,7 @@ export const slideActions: ActionSpec[] = [
       const next = clone(target.slide)
       next.layers = next.layers.filter((l) => l.id !== layer.id)
       await target.save(next)
-      return { summary: `Removed the layer ${q(layer.name)} from ${target.label}`, link: target.link }
+      return { summary: tr('Removed the layer {name} from {name2}', { name: q(layer.name), name2: target.label }), link: target.link }
     }
   },
   {
@@ -437,7 +459,13 @@ export const slideActions: ActionSpec[] = [
       const to = a.to === 'front' ? layers.length : a.to === 'back' ? 0 : a.to === 'forward' ? Math.min(layers.length, from + 1) : Math.max(0, from - 1)
       layers.splice(to, 0, layer)
       await target.save({ ...target.slide, layers })
-      return { summary: `Moved ${q(layer.name)} ${a.to === 'front' ? 'to the front' : a.to === 'back' ? 'to the back' : String(a.to)} on ${target.label}`, link: target.link }
+      return { summary: (a.to === 'front'
+          ? tr('Moved {name} to the front on {place}', { name: q(layer.name), place: target.label })
+          : a.to === 'back'
+            ? tr('Moved {name} to the back on {place}', { name: q(layer.name), place: target.label })
+            : a.to === 'forward'
+              ? tr('Moved {name} forward on {place}', { name: q(layer.name), place: target.label })
+              : tr('Moved {name} backward on {place}', { name: q(layer.name), place: target.label })), link: target.link }
     }
   },
   {
@@ -457,7 +485,7 @@ export const slideActions: ActionSpec[] = [
       if (!had.length) return []
       const kept = new Set((a.actions as unknown[]).map((spec, i) => actionKey(buildSlideAction(spec, env, `actions[${i}]`))))
       const gone = had.filter((x) => !kept.has(actionKey(x)))
-      return gone.length ? [`Take ${andList(gone.map(describeSlideAction))} off ${q(item.name)} slide ${index + 1}`] : []
+      return gone.length ? [tr('Take {actions} off {name} slide {number}', { actions: andList(gone.map(describeSlideAction)), name: q(item.name), number: index + 1 })] : []
     },
     async run(a, env) {
       const before = await R.item(env, a.itemId)
@@ -469,7 +497,7 @@ export const slideActions: ActionSpec[] = [
       else delete next.actions
       slides[index] = next
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Set ${actions.length} action${actions.length === 1 ? '' : 's'} on ${q(saved.name)} slide ${index + 1}`, data: { actions }, link: editItem(saved.id, index) }
+      return { summary: trn(actions.length, 'Set {n} action on {name} slide {slide}', 'Set {n} actions on {name} slide {slide}', { name: q(saved.name), slide: index + 1 }), data: { actions }, link: editItem(saved.id, index) }
     }
   },
   {
@@ -487,7 +515,7 @@ export const slideActions: ActionSpec[] = [
       const slides = before.slides.slice()
       slides[index] = { ...slides[index], actions: [...(slides[index].actions ?? []), action] }
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Added a ${action.kind} action to ${q(saved.name)} slide ${index + 1}`, data: { actionId: action.id }, link: editItem(saved.id, index) }
+      return { summary: tr('Added an action to {name} slide {n}', { name: q(saved.name), n: index + 1 }), data: { actionId: action.id }, link: editItem(saved.id, index) }
     }
   },
   {
@@ -502,7 +530,7 @@ export const slideActions: ActionSpec[] = [
       const item = await R.item(env, a.itemId)
       const index = R.slideIndex(item, a.slide)
       const action = (item.slides[index].actions ?? []).find((x) => x.id === a.actionId)
-      return action ? [`Take ${describeSlideAction(action)} off ${q(item.name)} slide ${index + 1}`] : []
+      return action ? [tr('Take {actions} off {name} slide {number}', { actions: describeSlideAction(action), name: q(item.name), number: index + 1 })] : []
     },
     async run(a, env) {
       const before = await R.item(env, a.itemId)
@@ -518,7 +546,7 @@ export const slideActions: ActionSpec[] = [
       else delete next.actions
       slides[index] = next
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Removed an action from ${q(saved.name)} slide ${index + 1}`, link: editItem(saved.id, index) }
+      return { summary: tr('Removed an action from {name} slide {n}', { name: q(saved.name), n: index + 1 }), link: editItem(saved.id, index) }
     }
   }
 ]

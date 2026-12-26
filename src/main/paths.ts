@@ -5,6 +5,7 @@
  * directory is created on first run so no service ever has to guard a write
  * against a missing parent.
  */
+import { tr } from '../shared/i18n'
 import { app } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
@@ -46,7 +47,7 @@ export function resolvePaths(): AppPaths {
       // Without these directories nothing else can work, so fail loudly and
       // early rather than surfacing a hundred confusing write errors later.
       const reason = err instanceof Error ? err.message : String(err)
-      throw new Error(`Could not create the data folder "${dir}": ${reason}`)
+      throw new Error(tr('Could not create the data folder "{dir}": {reason}', { dir, reason }))
     }
   }
 

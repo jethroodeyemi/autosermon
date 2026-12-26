@@ -11,6 +11,7 @@
  * service by it. When they disagreed, the sidebar labelled the ten o'clock
  * correctly while the director followed the eight.
  */
+import { tr } from '@shared/i18n'
 import type { Id, Playlist, Schedule } from '@shared/types'
 
 /**
@@ -49,14 +50,14 @@ export const cannotRun = (
   schedule: Schedule | null,
   songCount: number
 ): string | null => {
-  if (!playlist) return 'Choose a service playlist first.'
+  if (!playlist) return tr('Choose a service playlist first.')
   if (!schedule) {
-    return `“${playlist.name}” has no schedule.`
+    return tr('“{playlist}” has no schedule.', { playlist: playlist.name })
   }
   if (!schedule.sessions.some((s) => s.kind && s.kind !== 'other')) {
-    return `Set the type of each session in “${schedule.name}” first.`
+    return tr('Set the type of each session in “{schedule}” first.', { schedule: schedule.name })
   }
-  if (songCount === 0) return `“${playlist.name}” has no songs.`
+  if (songCount === 0) return tr('“{playlist}” has no songs.', { playlist: playlist.name })
   return null
 }
 

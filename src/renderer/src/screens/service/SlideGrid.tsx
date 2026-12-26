@@ -10,6 +10,8 @@
  * The deck of one item wraps it in its scroller here; a playlist's deck
  * (PlaylistDeck) puts one under each item's bar.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
@@ -163,7 +165,7 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     data-slide-live={live || undefined}
     data-slide-held={held !== null || undefined}
     data-slide-disabled={slide.disabled || undefined}
-    title={held !== null ? `Slide ${index + 1} · hidden while ${held}` : slide.disabled ? 'Disabled' : undefined}
+    title={held !== null ? `${tr('Slide {n}', { n: index + 1 })} · ${held}` : slide.disabled ? tr('Disabled') : undefined}
     className={cx(
       s.listRow,
       selected && s.listRowOn,
@@ -194,7 +196,7 @@ const SlideRowView: React.FC<SlideRowProps> = ({
     {slide.group ? (
       <span className={s.groupChip} style={{ width: 96 }}>
         <span className={s.groupDot} style={{ background: groupColor ?? 'var(--fg-subtle)' }} />
-        {slide.group}
+        {shownName(slide.group)}
       </span>
     ) : (
       <span style={{ width: 96, color: 'var(--fg-ghost)', fontSize: 11 }}>—</span>
@@ -515,7 +517,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
           onClick={onNewSlide}
         >
           <span className={s.newTilePlus}>+</span>
-          New slide
+          {tr('New slide')}
         </button>
       ) : undefined,
     [onNewSlide, pageHeight, pageWidth, thumbWidth, view]
@@ -544,14 +546,14 @@ const SlideGridView: React.FC<SlideGridProps> = ({
       <Empty dashed>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
           <p style={{ margin: 0, maxWidth: 360, lineHeight: 1.6 }} className="pretty">
-            No slides yet
+            {tr('No slides yet')}
           </p>
           <div style={{ display: 'flex', gap: 8 }}>
             <Button variant="primary" size="md" onClick={onNewSlide}>
-              New slide
+              {tr('New slide')}
             </Button>
             <Button size="md" onClick={onAddContent}>
-              + Add content
+              {tr('+ Add content')}
             </Button>
           </div>
         </div>
@@ -563,9 +565,9 @@ const SlideGridView: React.FC<SlideGridProps> = ({
     return wrap(
       <Empty dashed>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-          <p style={{ margin: 0 }}>No matching slides</p>
+          <p style={{ margin: 0 }}>{tr('No matching slides')}</p>
           <Button size="md" onClick={onClearFilter}>
-            Clear filter
+            {tr('Clear filter')}
           </Button>
         </div>
       </Empty>
@@ -603,7 +605,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
         {body}
         <div style={{ marginTop: 12 }}>
           <Button size="md" onClick={onNewSlide}>
-            + New slide
+            {tr('+ New slide')}
           </Button>
         </div>
       </>

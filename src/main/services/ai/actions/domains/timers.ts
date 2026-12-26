@@ -5,6 +5,7 @@
  * actions can at a moment on their clock. The schedule is
  * domains/schedule.ts.
  */
+import { tr } from '../../../../../shared/i18n'
 import type { AppTimer, AppTimerMode, TimerCue, TimerCueAction } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { APP_TIMER_MODES, APP_TIMER_MODE_LABELS, TIMER_LENGTH_MAX, freeTimerName, newAppTimer, timerName } from '@shared/timers'
@@ -17,7 +18,7 @@ import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const timersLink = () => link('Timer', { kind: 'rail', tab: 'timer' })
+const timersLink = () => link(tr('Timer'), { kind: 'rail', tab: 'timer' })
 
 const CUE_NOTES =
   'actions: what it does by itself, each {atSeconds (seconds left on a countdown, gone on an elapsed timer; 0 is its end or start)} with either {itemId, slide (0-based index, default 0)}, which puts that slide up, or a slide action’s kind and fields. ' +
@@ -84,10 +85,10 @@ const save = async (env: ActionEnv, next: AppTimer, before: AppTimer | null): Pr
 
 const setTo = (timer: AppTimer): string =>
   timer.mode === 'countto'
-    ? `countdown to ${timer.targetTime}`
+    ? tr('countdown to {time}', { time: timer.targetTime })
     : timer.mode === 'elapsed'
       ? APP_TIMER_MODE_LABELS.elapsed.toLowerCase()
-      : `${Math.floor(timer.duration / 60)}:${String(timer.duration % 60).padStart(2, '0')} countdown`
+      : tr('{time} countdown', { time: `${Math.floor(timer.duration / 60)}:${String(timer.duration % 60).padStart(2, '0')}` })
 
 /** Which timer an action means when it names none; what the shortcuts and the phone remote drive too. */
 const UNNAMED = 'Without timerId: the timer of the session running, else the Session timer, else the first.'
@@ -126,7 +127,7 @@ export const appTimerActions: ActionSpec[] = [
       await env.ctx.invoke('timers:reset', saved.id)
       if (a.start !== false) await env.ctx.invoke('timers:start', saved.id)
       return {
-        summary: `${a.start !== false ? 'Started' : 'Set'} ${q(saved.name)} (${setTo(saved)})`,
+        summary: a.start !== false ? tr('Started {name} ({time})', { name: q(saved.name), time: setTo(saved) }) : tr('Set {name} ({time})', { name: q(saved.name), time: setTo(saved) }),
         data: { timerId: saved.id, name: saved.name, mode: saved.mode, duration: saved.duration, targetTime: saved.targetTime },
         link: timersLink()
       }
@@ -148,7 +149,7 @@ export const appTimerActions: ActionSpec[] = [
         if (!timer) throw new ActionError('There are no timers. Make one with create_timer or set_timer.')
         if (a.timerId) await env.ctx.invoke(`timers:${op}` as const, timer.id)
         else await env.ctx.invoke(`timer:${op}` as const)
-        return { summary: `${op === 'start' ? 'Started' : op === 'pause' ? 'Paused' : 'Reset'} ${q(timer.name)}` }
+        return { summary: op === 'start' ? tr('Started {name}', { name: q(timer.name) }) : op === 'pause' ? tr('Paused {name}', { name: q(timer.name) }) : tr('Reset {name}', { name: q(timer.name) }) }
       }
     })
   ),
@@ -174,7 +175,7 @@ export const appTimerActions: ActionSpec[] = [
       const saved = await save(env, timer, null)
       if (a.start === true) await env.ctx.invoke('timers:start', saved.id)
       return {
-        summary: `Made the timer ${q(saved.name)} (${setTo(saved)})${a.start === true ? ' and started it' : ''}`,
+        summary: a.start === true ? tr('Made the timer {name} ({time}) and started it', { name: q(saved.name), time: setTo(saved) }) : tr('Made the timer {name} ({time})', { name: q(saved.name), time: setTo(saved) }),
         data: { timerId: saved.id, name: saved.name },
         link: timersLink()
       }
@@ -196,7 +197,7 @@ export const appTimerActions: ActionSpec[] = [
       const saved = await save(env, next, before)
       const waits = env.ctx.services.timers?.states().find((t) => t.id === saved.id)?.pending === true
       return {
-        summary: `Updated the timer ${q(saved.name)} (${setTo(saved)})${waits ? '; the new time waits for Reset' : ''}`,
+        summary: waits ? tr('Updated the timer {name} ({time}); the new time waits for Reset', { name: q(saved.name), time: setTo(saved) }) : tr('Updated the timer {name} ({time})', { name: q(saved.name), time: setTo(saved) }),
         data: { timerId: saved.id, ...(waits ? { waitsForReset: true } : {}) },
         link: timersLink()
       }
@@ -211,13 +212,13 @@ export const appTimerActions: ActionSpec[] = [
     ipc: ['timers:delete'],
     args: object({ timerId: id('Timer') }),
     async describeCall(a, env) {
-      return `Delete the timer ${q((await R.timer(env, a.timerId)).name)}`
+      return tr('Delete the timer {name}', { name: q((await R.timer(env, a.timerId)).name) })
     },
     async run(a, env) {
       const timer = await R.timer(env, a.timerId)
       remember(env, 'timer', timer.id, timer, true)
       await env.ctx.invoke('timers:delete', timer.id)
-      return { summary: `Deleted the timer ${q(timer.name)}` }
+      return { summary: tr('Deleted the timer {name}', { name: q(timer.name) }) }
     }
   }
 ]

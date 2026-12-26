@@ -7,6 +7,7 @@
  * A to Z among its siblings, with how deep it is. They were in the order they
  * were made, so a library grown over a year was in no order at all (12 Oct).
  */
+import { shownName } from './shownName'
 import type { Folder, Id, ItemKind } from '@shared/types'
 
 export interface FolderRow {
@@ -52,7 +53,7 @@ export const folderTree = (folders: Folder[]): FolderRow[] => {
 const NBSP = String.fromCharCode(160)
 
 /** A folder's name indented for a <select>, which has no other way to show depth. */
-export const indentedName = (row: FolderRow): string => `${NBSP.repeat(row.depth * 3)}${row.folder.name}`
+export const indentedName = (row: FolderRow): string => `${NBSP.repeat(row.depth * 3)}${shownName(row.folder.name)}`
 
 /**
  * The folder each kind of item is filed in when it has none.

@@ -11,21 +11,29 @@
  * with every Cloud answer. There is no cloud transcription meter while cloud
  * transcription is not live.
  */
+import { appLocale, tr } from '@shared/i18n'
 import React, { useCallback, useState } from 'react'
+import { APP_STORE } from '@/lib/appStore'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
 import { checkInDescription } from '@shared/checkin-fields'
 import { errorReportDescription } from '@shared/error-report'
 import { CLOUD_AI_LIVE } from '@shared/cloud'
-import { effectivePlan, formatPlanPrice, type Plan } from '@shared/entitlements'
+import { effectivePlan, formatPlanPrice, type Period, type Plan } from '@shared/entitlements'
 import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
 import { SignInForm } from '@/overlays/SignInForm'
 import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, TextRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const monthly = (plan: Plan): string => `${formatPlanPrice(plan.cents.monthly, plan.cents.currency)} / month`
+const monthly = (plan: Plan): string => tr('{price} / month', { price: formatPlanPrice(plan.cents.monthly, plan.cents.currency) })
 
-const count = (n: number): string => (Number.isFinite(n) ? n.toLocaleString() : 'Unlimited')
+const count = (n: number): string => (Number.isFinite(n) ? n.toLocaleString(appLocale()) : tr('Unlimited'))
+
+const CREDITS_LABEL: Record<Period, string> = {
+  get week() { return tr('AI credits this week') },
+  get month() { return tr('AI credits this month') },
+  get lifetime() { return tr('AI credits this lifetime') }
+}
 
 /** A used/total bar. The same shape the workspace uses, so the two agree. */
 const Meter: React.FC<{ label: string; used: string; cap: string; fraction: number; note?: string }> = ({
@@ -67,7 +75,7 @@ const Meter: React.FC<{ label: string; used: string; cap: string; fraction: numb
  * this page revokes this computer's credentials but leaves its seat taken, so
  * the button beside the note opens the workspace, where a seat is released.
  */
-const seatNote = (seats: DeviceSeats): string => (seats.overLimit ? 'Over the device limit' : 'Device limit reached')
+const seatNote = (seats: DeviceSeats): string => (seats.overLimit ? tr('Over the device limit') : tr('Device limit reached'))
 
 export const AccountPage: React.FC = () => {
   const settings = useSettings()
@@ -85,7 +93,7 @@ export const AccountPage: React.FC = () => {
   const signOut = useCallback(async () => {
     const next = await window.autosermon['account:signOut']()
     useStore.setState({ account: next })
-    push('info', 'Signed out.')
+    push('info', tr('Signed out.'))
   }, [push])
 
   const refresh = useCallback(async () => {
@@ -102,9 +110,9 @@ export const AccountPage: React.FC = () => {
     async (name: string) => {
       try {
         const res = await window.autosermon['account:renameDevice'](name)
-        push('success', `Renamed to “${res.name}”.`)
+        push('success', tr('Renamed to “{name}”.', { name: res.name }))
       } catch (err) {
-        push('error', err instanceof Error ? err.message : 'Could not rename this computer.')
+        push('error', err instanceof Error ? err.message : tr('Could not rename this computer.'))
       }
     },
     [account.signedIn, push]
@@ -123,9 +131,9 @@ export const AccountPage: React.FC = () => {
             <>
               <Button onClick={() => void refresh()} disabled={refreshing}>
                 {refreshing ? <Spinner /> : null}
-                Refresh
+                {tr('Refresh')}
               </Button>
-              <Button onClick={() => void signOut()}>Sign out</Button>
+              <Button onClick={() => void signOut()}>{tr('Sign out')}</Button>
             </>
           ) : null
         }
@@ -133,29 +141,29 @@ export const AccountPage: React.FC = () => {
 
       <Stack>
         {!account.signedIn && (
-          <Card title="Sign in">
+          <Card title={tr('Sign in')}>
             <div style={{ padding: '16px 20px 20px', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <SignInForm />
             </div>
           </Card>
         )}
 
-        <Card title="Plan">
+        <Card title={tr('Plan')}>
           <InfoRow
-            label="Current plan"
+            label={tr('Current plan')}
             value={
               <Row>
                 <Badge>{plan.name}</Badge>
                 {account.signedIn && !account.active && (
-                  <span style={{ color: 'var(--warning)', fontSize: 12 }}>subscription inactive</span>
+                  <span style={{ color: 'var(--warning)', fontSize: 12 }}>{tr('subscription inactive')}</span>
                 )}
               </Row>
             }
           />
-          <InfoRow label="Signed in as" value={account.email ?? 'Not signed in'} />
+          <InfoRow label={tr('Signed in as')} value={account.email ?? tr('Not signed in')} />
           {CLOUD_AI_LIVE && account.signedIn && (
             <Meter
-              label={`AI credits this ${plan.limits.creditPeriod}`}
+              label={CREDITS_LABEL[plan.limits.creditPeriod]}
               used={count(credits.used)}
               cap={count(credits.cap)}
               fraction={credits.fraction}
@@ -164,18 +172,20 @@ export const AccountPage: React.FC = () => {
           {account.offlineReason && (
             <NoteRow tone="warn">{account.offlineReason}</NoteRow>
           )}
-          <ActionRow
-            label="Plans and billing"
-            desc={plan.cents.monthly === 0 ? undefined : monthly(plan)}
-            button={plan.id === 'free' ? 'See plans' : 'Manage'}
-            title="Opens in your browser"
-            onClick={() => void window.autosermon['account:openWorkspace']('billing')}
-          />
+          {!APP_STORE && (
+            <ActionRow
+              label={tr('Plans and billing')}
+              desc={plan.cents.monthly === 0 ? undefined : monthly(plan)}
+              button={plan.id === 'free' ? tr('See plans') : tr('Manage')}
+              title={tr('Opens in your browser')}
+              onClick={() => void window.autosermon['account:openWorkspace']('billing')}
+            />
+          )}
         </Card>
 
-        <Card title="Devices">
+        <Card title={tr('Devices')}>
           <Meter
-            label="Devices signed in"
+            label={tr('Devices signed in')}
             used={count(seats.used)}
             cap={count(seats.cap)}
             fraction={seats.fraction}
@@ -185,7 +195,7 @@ export const AccountPage: React.FC = () => {
               tone="warn"
               right={
                 <Button size="sm" onClick={() => void window.autosermon['account:openWorkspace']('overview')}>
-                  Manage devices
+                  {tr('Manage devices')}
                 </Button>
               }
             >
@@ -194,37 +204,37 @@ export const AccountPage: React.FC = () => {
           )}
         </Card>
 
-        <Card title="This device">
+        <Card title={tr('This device')}>
           <TextRow
-            label="Name"
+            label={tr('Name')}
             value={device.deviceName}
             mono={false}
-            placeholder="Computer name"
+            placeholder={tr('Computer name')}
             onCommit={(name) => void rename(name)}
           />
           <InfoRow
-            label="Device ID"
+            label={tr('Device ID')}
             value={<span className="mono">{device.deviceId}</span>}
             right={
               <Button
                 size="sm"
                 onClick={() => {
                   void window.autosermon['system:clipboardWrite'](device.deviceId)
-                  push('success', 'Device ID copied.')
+                  push('success', tr('Device ID copied.'))
                 }}
               >
-                Copy
+                {tr('Copy')}
               </Button>
             }
           />
           <SwitchRow
-            label="Anonymous check-in"
+            label={tr('Anonymous check-in')}
             desc={checkInDescription()}
             checked={device.checkIn !== false}
             onChange={(checkIn) => void patchSettings({ account: { checkIn } })}
           />
           <SwitchRow
-            label="Error reports"
+            label={tr('Error reports')}
             desc={errorReportDescription()}
             checked={device.errorReports === true}
             onChange={(errorReports) => void patchSettings({ account: { errorReports } })}

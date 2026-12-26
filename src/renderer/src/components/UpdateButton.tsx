@@ -7,6 +7,7 @@
  * update restarts the app, which an operator should choose with the release's
  * notes in front of them, not with one stray click in the header mid-service.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import { useStore } from '@/store'
 import s from './update.module.css'
@@ -23,24 +24,26 @@ export const UpdateButton: React.FC = () => {
 
   const label =
     failed
-      ? 'Update failed'
+      ? tr('Update failed')
       : update.state === 'installing'
-      ? 'Restarting…'
+      ? tr('Restarting…')
       : update.state === 'ready'
-        ? 'Restart to update'
+        ? tr('Restart to update')
         : update.state === 'downloading'
-          ? `Downloading${typeof update.percent === 'number' ? ` ${Math.round(update.percent)}%` : '…'}`
+          ? typeof update.percent === 'number'
+            ? tr('Downloading {percent}%', { percent: Math.round(update.percent) })
+            : tr('Downloading…')
           : update.state === 'error'
             // The dialog's own "Try again" is one click further; this is
             // the only way back to it once the button itself has gone.
-            ? 'Update failed'
-            : 'Update available'
+            ? tr('Update failed')
+            : tr('Update available')
 
   return (
     <button
       type="button"
       className={`no-drag ${s.button}`}
-      title={update.state === 'error' ? 'Try again' : update.version ? `What's new in ${update.version}` : "What's new"}
+      title={update.state === 'error' ? tr('Try again') : update.version ? tr("What's new in {version}", { version: update.version }) : tr("What's new")}
       onClick={() => setOverlay({ updateOpen: true })}
     >
       {label}

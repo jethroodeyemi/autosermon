@@ -1,4 +1,6 @@
 /** The page's own controls: the panel's keys, and the palettes' rows, sliders and lists. */
+import { tr } from '@shared/i18n'
+import { fixed } from '@shared/units'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { SwitcherSource } from '@shared/switcher'
 import { ChevronIcon, Select, Toggle, cx } from '@/components/ui'
@@ -98,8 +100,8 @@ export const FaderBar: React.FC<{ position: number; onMove: (position: number) =
       min={0}
       max={1000}
       value={Math.round((held ?? position) * 1000)}
-      aria-label="Fader bar"
-      title="Fader bar"
+      aria-label={tr('Fader bar')}
+      title={tr('Fader bar')}
       disabled={off}
       onChange={(e) => {
         const p = Number(e.target.value) / 1000
@@ -207,7 +209,7 @@ export const Slider: React.FC<{
   )
 }
 export const percent = (v: number): string => `${Math.round(v * 100)}%`
-export const decibels = (v: number): string => (v <= -60 ? '-∞' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`)
+export const decibels = (v: number): string => (v <= -60 ? '-∞' : `${v > 0 ? '+' : ''}${fixed(v, 1)}`)
 
 /** A length of time, typed in seconds and kept in ms; set when it is left or Enter is pressed, and not with Escape. */
 export const Seconds: React.FC<{ label: string; name?: string; ms: number; min?: number; max?: number; disabled?: boolean; onChange: (ms: number) => void }> = ({
@@ -221,7 +223,7 @@ export const Seconds: React.FC<{ label: string; name?: string; ms: number; min?:
 }) => (
   <Line label={label}>
     <SecondsField name={name ?? label} ms={ms} min={min} max={max} disabled={disabled} onChange={onChange} />
-    <span className={css.unit}>s</span>
+    <span className={css.unit}>{tr('s')}</span>
   </Line>
 )
 
@@ -282,9 +284,9 @@ export const SourceSelect: React.FC<{
       disabled={disabled}
       onChange={(e) => onChange(e.target.value || null)}
       options={[
-        ...(none !== undefined || value === null ? [{ value: '', label: none ?? 'Choose…', disabled: none === undefined }] : []),
+        ...(none !== undefined || value === null ? [{ value: '', label: none ?? tr('Choose…'), disabled: none === undefined }] : []),
         ...sources.map((s) => ({ value: s.key, label: s.long })),
-        ...(gone ? [{ value: value!, label: 'Not connected' }] : [])
+        ...(gone ? [{ value: value!, label: tr('Not connected') }] : [])
       ]}
       style={{ flex: 1, minWidth: 0 }}
     />

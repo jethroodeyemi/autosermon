@@ -6,6 +6,8 @@
  * 3,534 files and 19,399,703,893 bytes; a tick box that does not say what it
  * costs is an hour of disk discovered afterwards.
  */
+import { appLocale, tr, trn } from '@shared/i18n'
+import { fixed, inMs, inSeconds } from '@shared/units'
 import type { ProPresenterProgress } from '@shared/types'
 import type {
   ProPresenterMediaScan,
@@ -15,9 +17,10 @@ import type {
 } from '@shared/ipc'
 import { bytes } from './format'
 
-const n = (v: number): string => v.toLocaleString()
+const n = (v: number): string => v.toLocaleString(appLocale())
 
-const plural = (v: number, one: string, many = `${one}s`): string => `${n(v)} ${v === 1 ? one : many}`
+const filesText = (v: number): string => trn(v, '{n} file', '{n} files', { n: n(v) })
+const presentationsText = (v: number): string => trn(v, '{n} presentation', '{n} presentations', { n: n(v) })
 
 /**
  * Where the workspace almost always is.
@@ -42,9 +45,9 @@ export const workspaceGuess = (documents: string): string => {
  * importable count leads because it is the one that gets copied.
  */
 export const mediaLine = (m: ProPresenterMediaScan): string => {
-  if (m.files === 0) return 'Empty'
-  if (m.media === 0) return `No media · ${plural(m.files, 'file')}`
-  const files = m.media === m.files ? plural(m.media, 'file') : `${n(m.media)} of ${plural(m.files, 'file')}`
+  if (m.files === 0) return tr('Empty')
+  if (m.media === 0) return `${tr('No media')} · ${filesText(m.files)}`
+  const files = m.media === m.files ? filesText(m.media) : trn(m.files, '{media} of {n} file', '{media} of {n} files', { n: n(m.files), media: n(m.media) })
   return `${files} · ${bytes(m.mediaBytes)}`
 }
 
@@ -94,10 +97,10 @@ export const nothingChosen = (t: ProPresenterTotals): boolean =>
 /** The line on the import row: what is about to happen, and what it weighs. */
 export const selectionSummary = (t: ProPresenterTotals): string => {
   const parts: string[] = []
-  if (t.presentations) parts.push(plural(t.presentations, 'presentation'))
-  if (t.mediaFiles) parts.push(`${plural(t.mediaFiles, 'media file')}, ${bytes(t.mediaBytes)}`)
-  if (t.playlists) parts.push(`${plural(t.playlists, 'playlist')}, ${plural(t.playlistItems, 'item')}`)
-  return parts.length ? parts.join(' · ') : 'Nothing chosen'
+  if (t.presentations) parts.push(presentationsText(t.presentations))
+  if (t.mediaFiles) parts.push(`${trn(t.mediaFiles, '{n} media file', '{n} media files', { n: n(t.mediaFiles) })}, ${bytes(t.mediaBytes)}`)
+  if (t.playlists) parts.push(`${trn(t.playlists, '{n} playlist', '{n} playlists', { n: n(t.playlists) })}, ${trn(t.playlistItems, '{n} item', '{n} items', { n: n(t.playlistItems) })}`)
+  return parts.length ? parts.join(' · ') : tr('Nothing chosen')
 }
 
 /**
@@ -115,13 +118,13 @@ export const progressPercent = (p: ProPresenterProgress): number => {
 export const progressLabel = (p: ProPresenterProgress): string => {
   switch (p.phase) {
     case 'media':
-      return 'Media'
+      return tr('Media')
     case 'playlists':
-      return 'Playlists'
+      return tr('Playlists')
     case 'done':
-      return 'Done'
+      return tr('Done')
     default:
-      return 'Presentations'
+      return tr('Presentations')
   }
 }
 
@@ -130,16 +133,16 @@ export const progressCount = (p: ProPresenterProgress): string =>
 
 /** 3078 ms reads as 3.1 s, 145 ms as itself, 74,000 ms as 1 min 14 s. */
 export const took = (elapsedMs: number): string => {
-  if (elapsedMs < 1000) return `${Math.round(elapsedMs)} ms`
-  if (elapsedMs < 60_000) return `${(elapsedMs / 1000).toFixed(1)} s`
+  if (elapsedMs < 1000) return inMs(Math.round(elapsedMs))
+  if (elapsedMs < 60_000) return inSeconds(fixed(elapsedMs / 1000, 1))
   const seconds = Math.round(elapsedMs / 1000)
-  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+  return tr('{minutes} min {seconds} s', { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })
 }
 
 export const outcomeHeadline = (r: ProPresenterSyncResult): string => {
-  if (!r.ok) return r.reason ?? 'The import did not run.'
-  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}.`
-  return `Finished in ${took(r.elapsedMs)}.`
+  if (!r.ok) return r.reason ?? tr('The import did not run.')
+  if (r.cancelled) return tr('Stopped after {time}.', { time: took(r.elapsedMs) })
+  return tr('Finished in {time}.', { time: took(r.elapsedMs) })
 }
 
 export interface OutcomeLine {
@@ -147,11 +150,13 @@ export interface OutcomeLine {
   value: string
 }
 
+const addedText = (v: number): string => trn(v, '{n} added', '{n} added', { n: n(v) })
+
 const changed = (created: number, updated: number, unchanged: number): string => {
   const parts: string[] = []
-  if (created) parts.push(`${n(created)} added`)
-  if (updated) parts.push(`${n(updated)} updated`)
-  if (unchanged) parts.push(`${n(unchanged)} unchanged`)
+  if (created) parts.push(addedText(created))
+  if (updated) parts.push(trn(updated, '{n} updated', '{n} updated', { n: n(updated) }))
+  if (unchanged) parts.push(trn(unchanged, '{n} unchanged', '{n} unchanged', { n: n(unchanged) }))
   return parts.join(', ')
 }
 
@@ -165,17 +170,17 @@ const changed = (created: number, updated: number, unchanged: number): string =>
 export const outcomeLines = (r: ProPresenterSyncResult): OutcomeLine[] => {
   const out: OutcomeLine[] = []
   const items = changed(r.itemsCreated, r.itemsUpdated, r.itemsUnchanged)
-  if (items) out.push({ label: 'Presentations', value: items })
-  if (r.foldersCreated) out.push({ label: 'Folders', value: `${n(r.foldersCreated)} added` })
-  if (r.slides) out.push({ label: 'Slides', value: `${n(r.slides)} · ${plural(r.lines, 'line')}` })
+  if (items) out.push({ label: tr('Presentations'), value: items })
+  if (r.foldersCreated) out.push({ label: tr('Folders'), value: addedText(r.foldersCreated) })
+  if (r.slides) out.push({ label: tr('Slides'), value: `${n(r.slides)} · ${trn(r.lines, '{n} line', '{n} lines', { n: n(r.lines) })}` })
   if (r.mediaImported || r.mediaSkipped) {
     const parts: string[] = []
-    if (r.mediaImported) parts.push(`${plural(r.mediaImported, 'file')}, ${bytes(r.mediaBytes)}`)
-    if (r.mediaSkipped) parts.push(`${n(r.mediaSkipped)} already here`)
-    out.push({ label: 'Media', value: parts.join(' · ') })
+    if (r.mediaImported) parts.push(`${filesText(r.mediaImported)}, ${bytes(r.mediaBytes)}`)
+    if (r.mediaSkipped) parts.push(trn(r.mediaSkipped, '{n} already here', '{n} already here', { n: n(r.mediaSkipped) }))
+    out.push({ label: tr('Media'), value: parts.join(' · ') })
   }
   const playlists = changed(r.playlistsCreated, r.playlistsUpdated, r.playlistsUnchanged)
-  if (playlists) out.push({ label: 'Playlists', value: playlists })
+  if (playlists) out.push({ label: tr('Playlists'), value: playlists })
   return out
 }
 
@@ -194,16 +199,22 @@ export const outcomeLines = (r: ProPresenterSyncResult): OutcomeLine[] => {
  */
 export const outcomeWarnings = (r: ProPresenterSyncResult): string[] => {
   const out: string[] = []
-  if (r.unreadable) out.push(`${plural(r.unreadable, 'file')} could not be read.`)
+  if (r.unreadable) out.push(trn(r.unreadable, '{n} file could not be read.', '{n} files could not be read.', { n: n(r.unreadable) }))
   if (r.emptyItems) {
-    out.push(`${plural(r.emptyItems, 'presentation')} imported with no slides.`)
+    out.push(trn(r.emptyItems, '{n} presentation imported with no slides.', '{n} presentations imported with no slides.', { n: n(r.emptyItems) }))
   }
   if (r.mediaMissing) {
-    out.push(`${plural(r.mediaMissing, 'picture')} could not be found in the Media folder.`)
+    out.push(trn(r.mediaMissing, '{n} picture could not be found in the Media folder.', '{n} pictures could not be found in the Media folder.', { n: n(r.mediaMissing) }))
   }
   if (r.playlistItemsMissing) {
-    const entries = r.playlistItemsMissing === 1 ? 'entry points' : 'entries point'
-    out.push(`${n(r.playlistItemsMissing)} playlist ${entries} at a presentation that was not imported.`)
+    out.push(
+      trn(
+        r.playlistItemsMissing,
+        '{n} playlist entry points at a presentation that was not imported.',
+        '{n} playlist entries point at a presentation that was not imported.',
+        { n: n(r.playlistItemsMissing) }
+      )
+    )
   }
   return out
 }

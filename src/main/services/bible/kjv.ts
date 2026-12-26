@@ -11,12 +11,17 @@
  * incomplete, so it carries `partial: true` and the caller warns the operator.
  * Nothing here ever invents wording: every verse is transcribed KJV text.
  */
+import { tr, trn, appLocale } from '../../../shared/i18n'
+import { bookInAnyLanguage } from './spoken'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOOKS, findBook, verseCount } from './books'
+import { KJV_BOOKS as BOOKS, findBook, kjvVerseCount } from './books'
 import type { AppPaths } from '../../context'
 import { renameWhenFree } from '../../rename'
 import type { BibleBook, BibleDocument, BibleTranslation } from '@shared/types'
+
+/** A book by the name a file gives it, in whatever language the file is. */
+const bookNamed = (name: string): BibleBook | undefined => findBook(name) ?? BOOKS[(bookInAnyLanguage(name)?.index ?? 0) - 1]
 
 export const KJV_ID = 'KJV'
 export const KJV_NAME = 'King James Version'
@@ -48,6 +53,8 @@ export interface VerseRow {
   c: number
   v: number
   t: string
+  /** The last verse in this text, where a translation prints verses together ("49:8-9"). */
+  to?: number
 }
 
 /* ------------------------------------------------------------------ http */
@@ -63,7 +70,7 @@ export const fetchWithTimeout = async (url: string, timeoutMs: number): Promise<
       headers: { accept: 'application/json,text/plain,*/*' }
     })
   } catch (err) {
-    if (controller.signal.aborted) throw new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)
+    if (controller.signal.aborted) throw new Error(tr('timed out after {seconds}s', { seconds: Math.round(timeoutMs / 1000) }))
     throw err instanceof Error ? err : new Error(String(err))
   } finally {
     clearTimeout(timer)
@@ -76,7 +83,18 @@ export type FetchJsonResult = { ok: true; value: unknown } | { ok: false; error:
  * Fetch and parse JSON, retrying once. Returns a result rather than throwing so
  * callers can fall through to the next source.
  */
-export const fetchJson = async (url: string, timeoutMs: number, attempts = 2): Promise<FetchJsonResult> => {
+export const fetchJson = (url: string, timeoutMs: number, attempts = 2): Promise<FetchJsonResult> =>
+  fetchAs(url, timeoutMs, attempts, async (res) => {
+    const text = await res.text()
+    try {
+      return JSON.parse(text) as unknown
+    } catch {
+      throw new Error('the response was not valid JSON')
+    }
+  })
+
+/** A file fetched and read by `read`; a refusal or an unreadable answer is tried again. */
+export const fetchAs = async <T>(url: string, timeoutMs: number, attempts: number, read: (res: Response) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: string }> => {
   let last = 'unknown error'
   for (let attempt = 0; attempt < Math.max(1, attempts); attempt++) {
     try {
@@ -85,12 +103,7 @@ export const fetchJson = async (url: string, timeoutMs: number, attempts = 2): P
         last = `HTTP ${res.status} ${res.statusText}`.trim()
         continue
       }
-      const text = await res.text()
-      try {
-        return { ok: true, value: JSON.parse(text) as unknown }
-      } catch {
-        last = 'the response was not valid JSON'
-      }
+      return { ok: true, value: await read(res) }
     } catch (err) {
       last = err instanceof Error ? err.message : String(err)
     }
@@ -113,7 +126,27 @@ const toInt = (v: unknown): number => {
   return 0
 }
 
-const cleanText = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
+/**
+ * A verse as it is read. The free files carry marks that are not the text:
+ * the verse's number in the Hebrew count ("(H30:2)", "(H26-34)"), a tag round
+ * a quotation ("<FO>"), a space between two Chinese characters.
+ * The space before 神 stays: the Union Version is printed with it.
+ */
+const cleanText = (v: unknown): string =>
+  typeof v === 'string'
+    ? v
+        .replace(/\([HG]\d+[:-]\d+\)|<\/?[A-Za-z]{2}>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/(?<=[\u4e00-\u9fff，。：；、]) (?=[\u4e00-\u9fff])(?! ?神)/g, '')
+        .trim()
+    : ''
+
+/**
+ * The book a file means. "Revelation of John" is how the free files name the
+ * last book, and a file in another language numbers its books ("nr").
+ */
+const bookInFile = (name: string, nr?: unknown): BibleBook | undefined =>
+  bookNamed(name) ?? (/^(the )?(revelation|apocalypse) (of|to) /i.test(name) ? BOOKS[65] : undefined) ?? BOOKS[toInt(nr) - 1]
 
 /** Pull `{verse, text}` rows out of one chapter object. */
 const rowsFromChapter = (raw: unknown, bookIndex: number, fallbackChapter: number): VerseRow[] => {
@@ -141,7 +174,7 @@ const rowsFromChapter = (raw: unknown, bookIndex: number, fallbackChapter: numbe
 const rowsFromBook = (raw: unknown, forcedIndex?: number): VerseRow[] => {
   if (!isRec(raw)) return []
   const name = typeof raw.name === 'string' ? raw.name : typeof raw.book === 'string' ? raw.book : ''
-  const book = forcedIndex !== undefined ? BOOKS[forcedIndex - 1] : findBook(name)
+  const book = forcedIndex !== undefined ? BOOKS[forcedIndex - 1] : bookInFile(name, raw.nr)
   if (!book) return []
   const chapters = raw.chapters ?? raw.c
   if (!Array.isArray(chapters)) return []
@@ -173,7 +206,7 @@ export const rowsFromUnknown = (raw: unknown): VerseRow[] => {
       const text = cleanText(entry.text ?? entry.t)
       if (!text) continue
       const name = entry.book_name ?? entry.book ?? entry.b
-      const book = typeof name === 'string' ? findBook(name) : BOOKS[toInt(name) - 1]
+      const book = typeof name === 'string' ? bookInFile(name) : BOOKS[toInt(name) - 1]
       if (!book) continue
       const c = toInt(entry.chapter ?? entry.c)
       const v = toInt(entry.verse ?? entry.v)
@@ -237,22 +270,35 @@ export interface BuildOptions {
   fullCanon?: boolean
 }
 
+const JOEL = 29
 const canonKey = (row: VerseRow): number => row.b * 1_000_000 + row.c * 1000 + row.v
+
+/** Whether every verse from the canon's last to this one is there. */
+const runsOn = (given: ReadonlySet<number>, row: VerseRow, max: number): boolean => {
+  if (row.v > 176) return false
+  for (let v = max; v < row.v; v++) if (!given.has(canonKey({ ...row, v }))) return false
+  return true
+}
 
 /**
  * Turn loose verse rows into a `BibleDocument`: canonical order, no duplicates,
- * chapter and verse numbers clamped to the canon so a bad feed can never
- * produce a "Genesis 51:9".
+ * chapter numbers clamped to the canon so a bad feed can never produce a
+ * "Genesis 51:9". A verse past the King James count is kept when the chapter
+ * runs on to it: the Synodal and the Segond divide some chapters elsewhere,
+ * and a thousand verses were lost. So is the fourth chapter of Joel, which
+ * the Hebrew has and the King James reads on from the second.
  */
 export const buildDocument = (id: string, rows: VerseRow[], options: BuildOptions): BibleDocument => {
   const seen = new Set<number>()
   const clean: VerseRow[] = []
+  const given = new Set(rows.map(canonKey))
   for (const row of rows) {
     const book = BOOKS[row.b - 1]
     if (!book) continue
-    if (row.c < 1 || row.c > book.chapters) continue
-    const max = verseCount(row.b, row.c)
-    if (row.v < 1 || (max > 0 && row.v > max)) continue
+    if (row.c < 1 || row.c > (row.b === JOEL ? 4 : book.chapters)) continue
+    const max = kjvVerseCount(row.b, row.c)
+    if (row.v < 1) continue
+    if (max > 0 && row.v > max && !runsOn(given, row, max)) continue
     if (!row.t) continue
     const key = canonKey(row)
     if (seen.has(key)) continue
@@ -310,7 +356,7 @@ const downloadPerBook = async (notify?: Notify): Promise<VerseRow[]> => {
     }
     return rowsFromBook(res.value, book.index)
   })
-  if (failed > 0) notify?.('warn', `${failed} of 66 books could not be downloaded.`)
+  if (failed > 0) notify?.('warn', trn(failed, '{n} of 66 books could not be downloaded.', '{n} of 66 books could not be downloaded.'))
   return results.flat()
 }
 
@@ -345,7 +391,7 @@ export async function ensureKjv(paths: AppPaths, notify?: Notify): Promise<void>
       fullCanon: true
     })
     await writeDocumentAtomic(file, doc)
-    notify?.('success', `King James Version installed (${doc.verses.length.toLocaleString()} verses).`)
+    notify?.('success', trn(doc.verses.length, 'King James Version installed ({n} verses).', 'King James Version installed ({n} verses).', { n: doc.verses.length.toLocaleString(appLocale()) }))
     return
   }
 
@@ -1031,7 +1077,7 @@ const FALLBACK: ReadonlyArray<readonly [string, number, number, string]> = [
 export const fallbackRows = (): VerseRow[] => {
   const out: VerseRow[] = []
   for (const [name, c, v, t] of FALLBACK) {
-    const book = findBook(name)
+    const book = bookNamed(name)
     if (!book) continue
     out.push({ b: book.index, c, v, t })
   }

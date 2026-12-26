@@ -13,6 +13,7 @@
  * only the dimensions the query set. Nothing in the query path allocates per
  * verse.
  */
+import { tr } from '../../../shared/i18n'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { log } from '../../log'
 import { renameWhenFree } from '../../rename'
@@ -24,6 +25,12 @@ import type { BibleStore, LoadedBible } from './store'
 export const DIMS = 512
 /** Bumped when the vector recipe changes, which invalidates every index. */
 const INDEX_VERSION = 2
+/**
+ * One more for a Bible in another language: its words are read in their own
+ * letters now (shared/words.ts). An English Bible's come out the same, so its
+ * index is still good.
+ */
+const versionFor = (doc: LoadedBible): number => (/^en\b/i.test(doc.translation.language ?? 'en') ? INDEX_VERSION : INDEX_VERSION + 1)
 /** Verses hashed between yields, so a build never blocks the event loop. */
 const CHUNK = 400
 /**
@@ -241,13 +248,13 @@ export const dropIndex = (id: string): void => {
 
 /* ----------------------------------------------------------- disk load */
 
-const readHeader = async (file: string): Promise<IndexHeader | null> => {
+const readHeader = async (file: string, doc: LoadedBible): Promise<IndexHeader | null> => {
   try {
     const raw = JSON.parse(await readFile(file, 'utf8')) as unknown
     if (typeof raw !== 'object' || raw === null) return null
     const header = raw as Partial<IndexHeader>
     if (
-      header.version !== INDEX_VERSION ||
+      header.version !== versionFor(doc) ||
       typeof header.count !== 'number' ||
       header.dims !== DIMS ||
       typeof header.fingerprint !== 'number' ||
@@ -278,7 +285,7 @@ const loadIndex = async (deps: EmbedDeps, id: string, doc: LoadedBible): Promise
   }
 
   const files = deps.store.indexFiles(id)
-  const header = await readHeader(files.header)
+  const header = await readHeader(files.header, doc)
   if (!header) return null
   if (header.count !== doc.verses.length || header.fingerprint !== fingerprintOf(doc)) return null
 
@@ -325,7 +332,7 @@ export async function buildIndex(
     if (!doc || doc.verses.length === 0) return { ok: false, vectors: 0 }
 
     const total = doc.verses.length
-    onProgress?.(0, `Preparing verse matching for ${doc.translation.name}…`)
+    onProgress?.(0, tr('Preparing verse matching for {name}…', { name: doc.translation.name }))
 
     // Pass 1: document frequency per stem.
     const df = new Map<string, number>()
@@ -349,13 +356,13 @@ export async function buildIndex(
         const percent = Math.floor(((i + 1) / total) * 100)
         if (percent >= lastPercent + 25 && percent < 100) {
           lastPercent = percent - (percent % 25)
-          onProgress?.(lastPercent, `Verse matching: ${lastPercent}%`)
+          onProgress?.(lastPercent, tr('Verse matching: {percent}%', { percent: lastPercent }))
         }
       }
     }
 
     const header: IndexHeader = {
-      version: INDEX_VERSION,
+      version: versionFor(doc),
       translation: id,
       dims: DIMS,
       count: total,
@@ -381,7 +388,7 @@ export async function buildIndex(
 
     keep(id, { header, postings: toPostings(vectors, total) })
     failed.delete(id)
-    onProgress?.(100, `Verse matching ready for ${doc.translation.name}.`)
+    onProgress?.(100, tr('Verse matching ready for {name}.', { name: doc.translation.name }))
     return { ok: true, vectors: total }
   })()
     .catch((err) => {

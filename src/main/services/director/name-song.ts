@@ -21,6 +21,7 @@
  * can do is name a song the follower had given up on, which is the failure a
  * congregation actually sees: a set sung to a blank screen.
  */
+import { tr } from '../../../shared/i18n'
 import type { ServiceContext } from '../../context'
 import type { Id, ServiceItem } from '@shared/types'
 

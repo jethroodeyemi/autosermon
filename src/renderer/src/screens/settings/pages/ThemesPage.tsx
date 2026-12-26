@@ -6,6 +6,7 @@
  * categories (shared/theme-categories.ts): a chip for each narrows the grid,
  * and every theme menu in the app lists them first.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useMemo, useState } from 'react'
 import type { Id, Slide, Theme, ThemeCategory } from '@shared/types'
 import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, gradientBg } from '@shared/defaults'
@@ -59,13 +60,13 @@ export const newTheme = (over: Partial<Theme> = {}): Theme => {
   const now = Date.now()
   return {
     id: newId(),
-    name: 'New theme',
+    name: tr('New theme'),
     system: false,
     active: true,
     background: gradientBg(PRESET_BACKGROUNDS[0]),
     textStyle: defaultTextStyle(),
     layers: [],
-    sampleText: 'Sample text',
+    sampleText: tr('Sample text'),
     createdAt: now,
     updatedAt: now,
     ...over
@@ -129,7 +130,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       await saveTheme(theme)
       openThemeEditor(theme.id)
     } catch (err) {
-      push('error', `Could not make a theme. ${errorText(err)}`)
+      push('error', tr('Could not make a theme. {reason}', { reason: errorText(err) }))
     }
   }
 
@@ -146,20 +147,28 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
         updatedAt: Date.now()
       })
       await saveTheme(copy)
-      push('success', `Duplicated “${t.name}”.`)
+      push('success', tr('Duplicated “{name}”.', { name: t.name }))
     } catch (err) {
-      push('error', `Could not duplicate “${t.name}”. ${errorText(err)}`)
+      push('error', tr('Could not duplicate “{name}”. {reason}', { name: t.name, reason: errorText(err) }))
     }
   }
 
   /** Whatever changes one theme, with the reason shown when it cannot be kept. */
-  const change = async (t: Theme, what: string, patch: Partial<Theme>): Promise<void> => {
+  const change = async (t: Theme, what: 'move' | 'change' | 'rename', patch: Partial<Theme>): Promise<void> => {
     try {
       // The record as it is now: the one the menu or dialog was opened on may have been changed since.
       const latest = themes.find((x) => x.id === t.id) ?? t
       await saveTheme({ ...latest, ...patch, updatedAt: Date.now() })
     } catch (err) {
-      push('error', `Could not ${what} “${t.name}”. ${errorText(err)}`)
+      const values = { name: t.name, reason: errorText(err) }
+      push(
+        'error',
+        what === 'move'
+          ? tr('Could not move “{name}”. {reason}', values)
+          : what === 'rename'
+            ? tr('Could not rename “{name}”. {reason}', values)
+            : tr('Could not change “{name}”. {reason}', values)
+      )
     }
   }
 
@@ -167,7 +176,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     try {
       await deleteTheme(t.id)
     } catch (err) {
-      push('error', `Could not delete “${t.name}”. ${errorText(err)}`)
+      push('error', tr('Could not delete “{name}”. {reason}', { name: t.name, reason: errorText(err) }))
     }
   }
 
@@ -176,7 +185,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       // Main names the file and its size when it is written.
       await window.autosermon['doc:export']('theme', [t.id])
     } catch (err) {
-      push('error', `Export failed. ${errorText(err)}`)
+      push('error', tr('Export failed. {reason}', { reason: errorText(err) }))
     }
   }
 
@@ -192,7 +201,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
         push('error', res.error)
       }
     } catch (err) {
-      push('error', `Import failed. ${errorText(err)}`)
+      push('error', tr('Import failed. {reason}', { reason: errorText(err) }))
     } finally {
       setBusy(false)
     }
@@ -209,7 +218,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       if (theme) await moveTo(theme, made)
       else setFilter(made.id)
     } catch (err) {
-      push('error', `Could not make the category. ${errorText(err)}`)
+      push('error', tr('Could not make the category. {reason}', { reason: errorText(err) }))
     }
   }
 
@@ -217,7 +226,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     try {
       await saveThemeCategory({ ...category, name, updatedAt: Date.now() })
     } catch (err) {
-      push('error', `Could not rename “${category.name}”. ${errorText(err)}`)
+      push('error', tr('Could not rename “{name}”. {reason}', { name: category.name, reason: errorText(err) }))
     }
   }
 
@@ -226,27 +235,27 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       await deleteThemeCategory(category.id)
       if (filter === category.id) setFilter('all')
     } catch (err) {
-      push('error', `Could not delete “${category.name}”. ${errorText(err)}`)
+      push('error', tr('Could not delete “{name}”. {reason}', { name: category.name, reason: errorText(err) }))
     }
   }
 
   const categoryMenu = (category: ThemeCategory): MenuItemSpec[] => [
-    { label: 'Rename…', onSelect: () => setNaming({ mode: 'rename', category }) },
+    { label: tr('Rename…'), onSelect: () => setNaming({ mode: 'rename', category }) },
     // System and My themes stay: every theme falls back to one of them.
     ...(isFixedCategory(category.id)
       ? []
-      : [{ label: 'Delete', danger: true, onSelect: () => setRemovingCategory(category) } satisfies MenuItemSpec])
+      : [{ label: tr('Delete'), danger: true, onSelect: () => setRemovingCategory(category) } satisfies MenuItemSpec])
   ]
 
   const themeMenu = (t: Theme): MenuItemSpec[] => {
     const filed = categoryOf(t, listed)
     return [
-      { label: 'Preview', onSelect: () => setPreviewing(t) },
-      { label: 'Edit theme', onSelect: () => openThemeEditor(t.id) },
-      { label: 'Duplicate', onSelect: () => void duplicate(t) },
-      { label: 'Rename', onSelect: () => setRenaming(t) },
+      { label: tr('Preview'), onSelect: () => setPreviewing(t) },
+      { label: tr('Edit theme'), onSelect: () => openThemeEditor(t.id) },
+      { label: tr('Duplicate'), onSelect: () => void duplicate(t) },
+      { label: tr('Rename'), onSelect: () => setRenaming(t) },
       {
-        label: 'Move to',
+        label: tr('Move to'),
         items: [
           ...listed.map((category) => ({
             label: category.name,
@@ -256,12 +265,12 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
             }
           })),
           { sep: true },
-          { label: 'New category…', onSelect: () => setNaming({ mode: 'new', theme: t }) }
+          { label: tr('New category…'), onSelect: () => setNaming({ mode: 'new', theme: t }) }
         ]
       },
       { sep: true },
-      { label: 'Export', onSelect: () => void exportTheme(t) },
-      { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
+      { label: tr('Export'), onSelect: () => void exportTheme(t) },
+      { label: tr('Delete'), danger: true, onSelect: () => setDeleting(t) }
     ]
   }
 
@@ -277,12 +286,12 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
               computers and telling the operator to open a library page that
               no AutoSermon serves.
             */}
-            <Button onClick={() => void importThemes()} disabled={busy} title="Import theme files">
+            <Button onClick={() => void importThemes()} disabled={busy} title={tr('Import theme files')}>
               {busy ? <Spinner /> : null}
-              Import
+              {tr('Import')}
             </Button>
             <Button variant="primary" onClick={() => void create()}>
-              + New theme
+              {tr('+ New theme')}
             </Button>
           </>
         }
@@ -293,16 +302,16 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       <div style={{ marginBottom: 20 }}>
         <Card>
           {/* The themes shown in menus, by category, and the default even if it has since been hidden, so the field still says what it is. */}
-          <Row label="Default theme for new presentations">
+          <Row label={tr('Default theme for new presentations')}>
             <ThemeSelect
               value={defaultThemeId && themes.some((t) => t.id === defaultThemeId) ? defaultThemeId : null}
-              none="None"
-              aria-label="Default theme for new presentations"
+              none={tr('None')}
+              aria-label={tr('Default theme for new presentations')}
               data-default-theme="items"
               style={{ width: 240 }}
               onChange={(id) =>
                 void patchSettings({ ui: { defaultThemeId: id } }).catch((err: unknown) =>
-                  push('error', `Could not change the default theme. ${errorText(err)}`)
+                  push('error', tr('Could not change the default theme. {reason}', { reason: errorText(err) }))
                 )
               }
             />
@@ -311,7 +320,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       </div>
 
       {/* A chip per category; right-click one to rename or delete it. */}
-      <div className={c.pills} role="group" aria-label="Categories">
+      <div className={c.pills} role="group" aria-label={tr('Categories')}>
         <button
           type="button"
           className={cx(c.pill, filter === 'all' && c.pillOn)}
@@ -319,7 +328,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
           data-category-chip="all"
           onClick={() => setFilter('all')}
         >
-          All
+          {tr('All')}
           <span className={c.pillCount}>{themes.length}</span>
         </button>
         {groups.map(({ category, themes: filed }) => (
@@ -329,7 +338,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
             className={cx(c.pill, shownCategory?.id === category.id && c.pillOn)}
             aria-pressed={shownCategory?.id === category.id}
             data-category-chip={category.id}
-            title="Right-click for options"
+            title={tr('Right-click for options')}
             onClick={() => setFilter(category.id)}
             onContextMenu={(e) => openAt(e, categoryMenu(category))}
           >
@@ -343,18 +352,18 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
           data-new-category=""
           onClick={() => setNaming({ mode: 'new', theme: null })}
         >
-          + New category
+          {tr('+ New category')}
         </button>
       </div>
 
       <Stack>
-        <Card title={shownCategory ? shownCategory.name : 'All themes'}>
+        <Card title={shownCategory ? shownCategory.name : tr('All themes')}>
           {themes.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
-                No themes yet
+                {tr('No themes yet')}
                 <Button variant="primary" size="sm" onClick={() => void create()}>
-                  + New theme
+                  {tr('+ New theme')}
                 </Button>
               </Empty>
             </div>
@@ -365,7 +374,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                   key={t.id}
                   className={c.themeCard}
                   data-theme-card={t.id}
-                  title="Right-click for options"
+                  title={tr('Right-click for options')}
                   onContextMenu={(e) => openAt(e, themeMenu(t))}
                 >
                   <div style={PREVIEW}>
@@ -374,7 +383,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                       <button
                         type="button"
                         className={c.circleBtn}
-                        title="Preview"
+                        title={tr('Preview')}
                         onClick={() => setPreviewing(t)}
                       >
                         ◉
@@ -382,7 +391,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                       <button
                         type="button"
                         className={cx(c.circleBtn, c.circleBtnPrimary)}
-                        title="Edit"
+                        title={tr('Edit')}
                         onClick={() => openThemeEditor(t.id)}
                       >
                         ✎
@@ -390,7 +399,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                       <button
                         type="button"
                         className={c.circleBtn}
-                        title="Duplicate"
+                        title={tr('Duplicate')}
                         onClick={() => void duplicate(t)}
                       >
                         ⧉
@@ -399,18 +408,18 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                   </div>
                   <div className={c.themeMeta}>
                     <span className={c.themeName}>{t.name}</span>
-                    <span className={c.themeCount} title="Layers added to every slide">
-                      {t.layers.length} layer{t.layers.length === 1 ? '' : 's'}
+                    <span className={c.themeCount} title={tr('Layers added to every slide')}>
+                      {trn(t.layers.length, '{n} layer', '{n} layers')}
                     </span>
-                    <Badge>{t.system ? 'System' : 'Yours'}</Badge>
+                    <Badge>{t.system ? tr('System') : tr('Yours')}</Badge>
                   </div>
                   <div className={c.themeFoot}>
-                    Show in menus
+                    {tr('Show in menus')}
                     <label style={{ display: 'flex' }}>
                       <input
                         type="checkbox"
                         checked={t.active}
-                        aria-label={`Show ${t.name} in theme menus`}
+                        aria-label={tr('Show {name} in theme menus', { name: t.name })}
                         onChange={(e) => void change(t, 'change', { active: e.target.checked })}
                       />
                     </label>
@@ -419,12 +428,12 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
               ))}
               <button type="button" className={c.themeNew} onClick={() => void create()}>
                 <span className={c.themeNewPlus}>+</span>
-                New theme
+                {tr('New theme')}
               </button>
             </div>
           )}
           {themes.length > 0 && visible.length === 0 ? (
-            <NoteRow>No themes in this category</NoteRow>
+            <NoteRow>{tr('No themes in this category')}</NoteRow>
           ) : null}
         </Card>
       </Stack>
@@ -448,7 +457,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
         bodyPadding="0"
         footer={
           <Button variant="primary" onClick={() => setPreviewing(null)}>
-            Done
+            {tr('Done')}
           </Button>
         }
       >
@@ -459,8 +468,8 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename theme"
-        label="Theme name"
+        title={tr('Rename theme')}
+        label={tr('Theme name')}
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
           if (renaming) void change(renaming, 'rename', { name })
@@ -470,9 +479,9 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
         danger
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         onConfirm={() => {
           if (deleting) void remove(deleting)
         }}
@@ -481,11 +490,11 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
       <PromptDialog
         open={naming !== null}
-        title={naming?.mode === 'rename' ? 'Rename category' : 'New category'}
-        label="Name"
-        placeholder="Christmas"
+        title={naming?.mode === 'rename' ? tr('Rename category') : tr('New category')}
+        label={tr('Name')}
+        placeholder={tr('Christmas')}
         defaultValue={naming?.mode === 'rename' ? naming.category.name : ''}
-        confirmLabel={naming?.mode === 'rename' ? 'Rename' : 'Create'}
+        confirmLabel={naming?.mode === 'rename' ? tr('Rename') : tr('Create')}
         onSubmit={(name) => {
           const n = naming
           if (!n || !name.trim()) return
@@ -497,9 +506,9 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
       <ConfirmDialog
         open={removingCategory !== null}
-        title={`Delete category “${removingCategory?.name ?? ''}”?`}
+        title={tr('Delete category “{name}”?', { name: removingCategory?.name ?? '' })}
         danger
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         onConfirm={() => {
           if (removingCategory) void removeCategory(removingCategory)
         }}
